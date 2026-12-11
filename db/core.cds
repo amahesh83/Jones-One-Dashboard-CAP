@@ -10,9 +10,9 @@ entity InvoiceLines {
       posting_date      : Date not null;
       origin            : String(6) not null;
       event_kind        : String(11) not null;
-      net_document      : Decimal(28, 6) not null;
+      net_document      : String(30) not null;
       currency_document : String(3) not null;
-      net_local         : Decimal(28, 6) not null;
+      net_local         : String(30) not null;
       currency_local    : String(3) not null;
       reversal_document : String(40) not null;
       reversal_line     : String(60) not null;

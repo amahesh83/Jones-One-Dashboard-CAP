@@ -2,7 +2,8 @@
 // dates stay YYYYMMDD text (00000000 included), amounts stay as stored (see load/synthetic/README.md).
 namespace jod.raw;
 
-type Amount   : Decimal(23, 2);
+// Keep SAP amount text exact in SQLite; decimal arithmetic is done with decimal strings in JS.
+type Amount   : String(25);
 type Quantity : Decimal(13, 3);
 
 // One row per load. The load job sets source and client; no caller can.

@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
+import { buildInvoiced } from '../srv/core-invoiced.ts';
+import { activeVersion, publishInvoiced, rollbackInvoiced, stageInvoiced } from '../srv/publish.ts';
+
+const model = await cds.load('db');
+const { SELECT } = cds.ql;
+
+async function database() {
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  return db;
+}
+
+// The source system's totals for the synthetic invoiced load, stated by hand.
+const total = (company_code, basis, currency, lines, amount) =>
+  ({ company_code, period: '2026-01', basis, currency, lines, total: amount });
+const controls = [
+  total('S001', 'DOCUMENT', 'BHD', 4, '80.000'),
+  total('S001', 'LOCAL', 'JPY', 4, '800'),
+  total('S002', 'DOCUMENT', 'JPY', 1, '100'),
+  total('S002', 'LOCAL', 'BHD', 1, '0.250'),
+];
+
+async function invoicedLoad(db) {
+  const load_id = await loadSynthetic(db, 'invoiced');
+  await buildInvoiced(db, load_id);
+  return load_id;
+}
+
+async function stage(db, expected = controls) {
+  const load_id = await invoicedLoad(db);
+  return stageInvoiced(db, load_id, expected);
+}
+
+const count = async (db, entity, where = {}) => (await db.run(SELECT.from(`jod.mart.${entity}`).where(where))).length;
+const everything = async (db) => [await count(db, 'Versions'), await count(db, 'ControlTotals'), await count(db, 'InvoiceLines')];
+
+test('a load that matches its control totals goes live only when published', async () => {
+  const db = await database();
+  assert.deepEqual(await stage(db), { version: 1, status: 'checked', problem: '' });
+  assert.equal(await activeVersion(db), null);
+  await publishInvoiced(db, 1);
+  assert.equal(await activeVersion(db), 1);
+  assert.equal(await count(db, 'InvoiceLines', { version: 1 }), 5);
+  assert.equal(await count(db, 'ControlTotals', { version: 1 }), 4);
+});
+
+test('a failed batch never goes live and the last good version stays', async () => {
+  const db = await database();
+  await stage(db);
+  await publishInvoiced(db, 1);
+  const bad = {
+    'one fils out': [{ ...controls[0], total: '80.001' }, ...controls.slice(1)],
+    'a row missing': [{ ...controls[0], lines: 5 }, ...controls.slice(1)],
+    'a group the source does not have': controls.slice(1),
+    'a group we did not load': [...controls, total('S003', 'LOCAL', 'EUR', 1, '1.00')],
+    'another month': controls.map((c) => ({ ...c, period: '2026-02' })),
+    'a repeated total': [...controls, controls[0]],
+    'no totals at all': [],
+  };
+  for (const [label, expected] of Object.entries(bad)) {
+    const { version, status, problem } = await stage(db, expected);
+    assert.equal(status, 'failed', label);
+    assert.ok(problem, label);
+    await assert.rejects(publishInvoiced(db, version), /Only a checked version/, label);
+    assert.equal(await count(db, 'InvoiceLines', { version }), 0, label);
+  }
+  await assert.rejects(publishInvoiced(db, 99), /Only a checked version/);
+  assert.equal(await activeVersion(db), 1);
+});
+
+test('a failed load cannot be restaged with replacement controls', async () => {
+  const db = await database();
+  const load_id = await invoicedLoad(db);
+  const bad = [{ ...controls[0], total: '80.001' }, ...controls.slice(1)];
+  const first = await stageInvoiced(db, load_id, bad);
+  assert.equal(first.status, 'failed');
+  await assert.rejects(stageInvoiced(db, load_id, controls), /Load has already been staged/);
+  await assert.rejects(publishInvoiced(db, first.version), /Only a checked version/);
+  assert.equal(await count(db, 'Versions'), 1);
+  assert.equal(await activeVersion(db), null);
+});
+
+test('a very large amount reconciles exactly; one too long to hold is refused, not rounded', async () => {
+  const db = await database();
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const invoice = (DMBTR) => db.run(cds.ql.UPDATE('jod.raw.BSIK').set({ DMBTR })
+    .where({ load_id, MANDT: '300', BELNR: '1900000002' }));
+  // Sixteen digits: left to itself SQLite would store ...409.94 and staging would reconcile that.
+  await assert.rejects(invoice('90071992547409.93'), /cannot hold this amount exactly/);
+  // SAP stores two decimals and BHD has three, so this invoice is 900719925474.093 dinars.
+  await invoice('9007199254740.93');
+  await buildInvoiced(db, load_id);
+  const expected = controls.map((c) => (c.company_code === 'S002' && c.basis === 'LOCAL'
+    ? { ...c, total: '900719925474.093' } : c));
+  assert.deepEqual(await stageInvoiced(db, load_id, expected), { version: 1, status: 'checked', problem: '' });
+  const [kept] = await db.run(SELECT.from('jod.mart.ControlTotals')
+    .where({ version: 1, company_code: 'S002', basis: 'LOCAL' }));
+  assert.equal(kept.total, '900719925474.093000');
+});
+
+test('the switch is all or nothing', async () => {
+  const db = await database();
+  await stage(db);
+  await publishInvoiced(db, 1);
+  await stage(db);
+  // The connection drops after the pointer was written but before the commit.
+  const broken = { tx: (work) => db.tx(async (tx) => { await work(tx); throw new Error('connection lost'); }) };
+  await assert.rejects(publishInvoiced(broken, 2), /connection lost/);
+  assert.equal(await activeVersion(db), 1);
+  await publishInvoiced(db, 2);
+  assert.equal(await activeVersion(db), 2);
+});
+
+test('rollback points back to the previous version and deletes nothing', async () => {
+  const db = await database();
+  await stage(db);
+  await assert.rejects(rollbackInvoiced(db), /No previous version/);
+  await publishInvoiced(db, 1);
+  await assert.rejects(rollbackInvoiced(db), /No previous version/);
+  await stage(db);
+  await publishInvoiced(db, 2);
+  await assert.rejects(publishInvoiced(db, 1), /use rollback/);
+  const before = await everything(db);
+  assert.equal(await rollbackInvoiced(db), 1);
+  assert.equal(await activeVersion(db), 1);
+  assert.deepEqual(await everything(db), before);
+  await assert.rejects(rollbackInvoiced(db), /No previous version/);
+  await publishInvoiced(db, 2);
+  assert.equal(await activeVersion(db), 2);
+});

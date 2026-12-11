@@ -49,9 +49,24 @@ test('synthetic data holds no business identifiers', () => {
   }
 });
 
+test('every table with a client also holds a row of another client', () => {
+  for (const { folder, name, columns, rows } of tables) {
+    if (columns.includes('MANDT')) assert.ok(rows.some((r) => r.MANDT === '100'), `${folder}/${name} has no client 100 row`);
+  }
+});
+
+test('the refused load stands alone, so each refusal is reached', () => {
+  const own = (name) => tables.find((t) => t.folder === 'refused' && t.name === name).rows.filter((r) => r.MANDT === '300');
+  for (const line of own('EKPO')) assert.ok(own('EKKO').some((h) => h.EBELN === line.EBELN), 'EKPO line without a header');
+  for (const header of own('RBKP')) {
+    assert.ok(own('RSEG').some((l) => l.BELNR === header.BELNR && own('EKKO').some((h) => h.EBELN === l.EBELN)), 'invoice without a PO line');
+    assert.ok(own('EKBE').some((e) => e.BELNR === header.BELNR && e.BUDAT === header.BUDAT), 'invoice without a PO history line');
+  }
+});
+
 test('every parity pitfall has a row', () => {
   const cases = [
-    ['other client', 'invoiced', 'RSEG', (r) => r.MANDT === '100'],
+    ['rate boundary', 'purchasing', 'EKKO', (r) => r.WAERS === 'JPY' && r.BEDAT === '20260301'],
     ['parked invoice', 'invoiced', 'RBKP', (r) => r.RBSTAT !== '5'],
     ['vendor line from invoice verification', 'invoiced', 'BKPF', (r) => r.AWTYP === 'RMRP'],
     ['special G/L line', 'invoiced', 'BSIK', (r) => r.UMSKZ !== ''],

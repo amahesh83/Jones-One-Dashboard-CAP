@@ -67,11 +67,17 @@ export async function buildInvoiced(db: any, load_id: string): Promise<void> {
 
   // Non-PO type B: RBCO G/L lines of invoice documents without PO lines.
   const withPoLines = new Set(rseg.map(invoice));
+  const withReceipts = new Set(ekbe.filter((e) => e.VGABE === '2').map(invoice));
   for (const r of rbco) {
     const header = headers.get(invoice(r));
     if (!header) throw new Error('RBCO line without an invoice header');
     const company = header.BUKRS;
+    if (!currencies[company]) throw new Error('Company without a currency in T001');
     const has_po_lines = withPoLines.has(invoice(r));
+    // PO amounts come from EKBE: receipts without RSEG rows would count the invoice twice.
+    if (!has_po_lines && withReceipts.has(invoice(r))) {
+      throw new Error('Invoice document counted as both PO-based and non-PO');
+    }
     // RBCO carries no local amount, so only a line already in company currency has one. Never converted.
     if (!has_po_lines && header.RBSTAT === '5' && header.WAERS !== currencies[company]) {
       skip(company, 'G/L lines: foreign currency, no local amount available');

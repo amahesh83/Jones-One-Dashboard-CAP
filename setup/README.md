@@ -8,6 +8,26 @@
 3. **Reference repository:** keep `Jones IT Procurement Dashboard` cloned and at commit `0446c82`
    or later; parity cases are taken from it.
 
+## Node, on each laptop
+
+`.node-version` holds the Node version for both CI and local work. To get it, once per laptop:
+
+```powershell
+winget install Schniz.fnm
+```
+
+Then in each new PowerShell window, from the repository folder:
+
+```powershell
+fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression
+```
+
+```powershell
+fnm install; fnm use; node -v
+```
+
+Then `npm ci`. CI (`verify`) took about 20 seconds on 2026-12-11; keep it under 5 minutes.
+
 ## First build PR: project skeleton (any tool)
 
 1. `cds init` with CAP Node.js and TypeScript, pinning the versions Jones Vendor Onboarding uses

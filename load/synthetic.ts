@@ -8,11 +8,12 @@ import cds from '@sap/cds';
 export type Scenario = string;
 const ROOT = new URL('./synthetic/', import.meta.url);
 // A folder URL without its closing slash would make `new URL('masters/', root)` resolve beside it, so every
-// function that takes a root puts the slash on once, here, before it lists or reads anything.
+// function that takes a root puts the slash on once, here, and then lists and reads that same URL.
 const folder = (root: URL): URL => new URL(root.href.endsWith('/') ? root.href : `${root.href}/`);
-export const scenarios = (root: URL = ROOT): string[] => readdirSync(folder(root), { withFileTypes: true })
+const listed = (base: URL): string[] => readdirSync(base, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && entry.name !== 'masters' && /^[a-z0-9-]+$/.test(entry.name))
   .map((entry) => entry.name).sort();
+export const scenarios = (root: URL = ROOT): string[] => listed(folder(root));
 
 export type Row = Record<string, string>;
 
@@ -41,14 +42,14 @@ function tables(scenario: Scenario, base: URL): Map<string, { columns: string[];
 
 // Returns the new load id. Source and client are set here and nowhere else.
 export async function loadSynthetic(db: any, scenario: Scenario, root: URL = ROOT): Promise<string> {
-  if (!scenarios(root).includes(scenario)) throw new Error('Unknown synthetic scenario');
-  root = folder(root);
+  const base = folder(root);
+  if (!listed(base).includes(scenario)) throw new Error('Unknown synthetic scenario');
   const load_id = randomUUID();
   const source = 'synthetic';
   const { INSERT } = (cds as any).ql;
   await db.tx(async (tx: any) => {
     await tx.run(INSERT.into('jod.raw.Loads').entries({ load_id, source, client: '300', loaded_at: new Date().toISOString() }));
-    for (const [table, { columns, rows }] of tables(scenario, root)) {
+    for (const [table, { columns, rows }] of tables(scenario, base)) {
       const elements = db.model.definitions[`jod.raw.${table}`]?.elements;
       const unknown = elements ? columns.filter((column) => !elements[column]) : columns;
       if (unknown.length) throw new Error(`RAW has no ${table} column ${unknown.join(', ')}`);

@@ -18,7 +18,8 @@ test('incomplete origin parity reports missing origins and contributing keys wit
 });
 
 test('Finance expected-origin settings are mandatory and have no implicit default', () => {
-  const { settings: _ignored, ...withoutSettings } = options;
+  const withoutSettings = { ...options };
+  delete withoutSettings.settings;
   assert.throws(() => calculateIncompleteOrigin(rows, withoutSettings), /required Finance settings missing/);
   assert.throws(() => calculateIncompleteOrigin(rows, { ...options, settings: { metric_revision: 'incomplete-origin-v1' } }), /expected_origins/);
   assert.throws(() => calculateIncompleteOrigin(rows, { ...options, settings: { ...settings, expected_origins: [] } }), /expected_origins/);

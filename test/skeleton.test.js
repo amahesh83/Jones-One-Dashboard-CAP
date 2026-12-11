@@ -17,6 +17,23 @@ test('MTA paths match the modules emitted by the CAP production build', () => {
   assert.match(mta, /path:\s*gen\/db/);
 });
 
+test('deployment and CLI names use the JOD identity', () => {
+  const mta = readFileSync(new URL('../mta.yaml', import.meta.url), 'utf8');
+  const security = JSON.parse(readFileSync(new URL('../xs-security.json', import.meta.url), 'utf8'));
+  const router = JSON.parse(readFileSync(new URL('../approuter/xs-app.json', import.meta.url), 'utf8'));
+  const packageConfig = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const routerPackage = JSON.parse(readFileSync(new URL('../approuter/package.json', import.meta.url), 'utf8'));
+
+  assert.match(mta, /^ID: jod$/m);
+  assert.match(mta, /description: Jones One Dashboard/);
+  assert.ok([...mta.matchAll(/^\s*- name: (\S+)/gm)].every(([, name]) => name.startsWith('jod-')));
+  assert.equal(security.xsappname, 'jod');
+  assert.equal(security.description, 'Jones One Dashboard');
+  assert.equal(packageConfig.name, 'jod-cap');
+  assert.equal(routerPackage.name, 'jod-approuter');
+  assert.ok(router.routes.filter((route) => route.source !== '^/logout\\.html$').every((route) => route.destination === 'jod-srv'));
+});
+
 test('production CAP auth middleware initializes with the pinned XSUAA runtime', () => {
   const require = createRequire(import.meta.url);
   const cds = require('@sap/cds');
@@ -33,7 +50,7 @@ test('production CAP auth middleware initializes with the pinned XSUAA runtime',
         clientid: 'local-test',
         clientsecret: 'local-test',
         url: 'https://localhost',
-        xsappname: 'jones-one-dashboard',
+        xsappname: 'jod',
       },
     });
 

@@ -43,12 +43,19 @@ flowchart LR
 | Load | DP Agent ABAP adapter, batch only, no triggers on ECC; synthetic loader first |
 | Deployment | One MTA archive, promoted unchanged; one extension file per subaccount |
 
+Application display name: **Jones One Dashboard**. Cloud Foundry spaces and HANA containers use
+`jod-<environment>`; CLI-visible package, module, service, and destination names use the `jod-` prefix.
+
+The base MTA provisions the app HDI resource as `jod-db`. The source-specific HANA container names
+below (`jod-tst`, `jod-qas`, `jod-prd`) are reserved targets for future source integration, not
+resources provisioned by the current MTA.
+
 ### Environments
 
 | Subaccount | Space | HANA Cloud | Sources |
 |---|---|---|---|
-| Test | `dev` | Test instance: containers `dash-tst`, `dash-qas` | TST and QAS client 300, read-only users |
-| Production | `prd` | Production instance: container `dash-prd` | PRD, owner-only |
+| Test | `jod-dev` | Test instance: containers `jod-tst`, `jod-qas` | TST and QAS client 300, read-only users |
+| Production | `jod-prd` | Production instance: container `jod-prd` | PRD, owner-only |
 
 Each HANA Cloud instance has its own DP Agent and Cloud Connector location (confirm with Basis).
 

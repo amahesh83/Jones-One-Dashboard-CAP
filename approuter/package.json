@@ -1,5 +1,5 @@
 {
-  "name": "jones-dashboard-approuter",
+  "name": "jod-approuter",
   "private": true,
   "dependencies": {
     "@sap/approuter": "23.4.0"

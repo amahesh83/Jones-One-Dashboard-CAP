@@ -1,5 +1,5 @@
 {
-  "xsappname": "jones-one-dashboard",
+  "xsappname": "jod",
   "tenant-mode": "dedicated",
   "description": "Jones One Dashboard",
   "scopes": [

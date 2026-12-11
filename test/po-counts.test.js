@@ -43,4 +43,3 @@ test('empty eligible slice has no zero group and duplicate canonical lines are r
   assert.deepEqual(calculatePoCounts(rows, { ...options, companies: ['S009'] }), []);
   assert.throws(() => calculatePoCounts([...rows, rows[0]], options), /duplicate/i);
 });
-

@@ -37,6 +37,25 @@ function read(x, { scale }) {
   return `CASE WHEN ${x} IS NULL THEN NULL ELSE ${shown} END`;
 }
 
+// A stored amount as a whole number of 1e-14, taken from the same 15 digits that are read back.
+function units(x) {
+  const [mantissa, exponent] = Number(x).toExponential(DIGITS - 1).split('e');
+  const digits = BigInt(mantissa.replace('.', ''));
+  return exponent < 0 ? digits / 10n ** BigInt(-exponent) : digits * 10n ** BigInt(exponent);
+}
+
+// Replaces SQLite's sum, which adds floats and can be wrong in the last digit. The total is exact,
+// or refused like any other amount.
+const exactSum = {
+  start: null,
+  step: (total, x) => (x === null ? total : (total ?? 0n) + units(x)),
+  result: (total) => {
+    if (total === null) return null;
+    const text = String(total < 0n ? -total : total).padStart(DIGITS, '0');
+    return Number(exactAmount(`${total < 0n ? '-' : ''}${text.slice(0, 1 - DIGITS)}.${text.slice(1 - DIGITS)}`));
+  },
+};
+
 class ExactCQN2SQL extends SQLite.CQN2SQL {
   static InputConverters = { ...super.InputConverters, Decimal: (x) => `exact_amount(${x})` };
 
@@ -53,6 +72,7 @@ export default class ExactSQLite extends SQLite {
       create: async (tenant) => {
         const connection = await factory.create(tenant);
         connection.function('exact_amount', { deterministic: true }, exactAmount);
+        connection.aggregate('sum', exactSum);
         return connection;
       },
     };

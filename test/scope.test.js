@@ -13,8 +13,12 @@ const { INSERT, DELETE } = cds.ql;
 
 const load_id = await loadSynthetic(db, 'invoiced');
 await buildInvoiced(db, load_id);
+const now = new Date().toISOString();
 await db.run(INSERT.into('jod.mart.Versions')
-  .entries({ measure: 'invoiced', version: 1, load_id, status: 'checked', problem: '', staged_at: new Date().toISOString() }));
+  .entries({ measure: 'invoiced', version: 1, load_id, status: 'checked', problem: '', staged_at: now }));
+await db.run(INSERT.into('jod.mart.ControlTotals').entries(['S001', 'S002'].map((company_code) =>
+  ({ measure: 'invoiced', version: 1, company_code, period: '2026-01', basis: 'LOCAL', currency: 'JPY', lines: 1, total: 0 }))));
+await db.run(INSERT.into('jod.mart.Active').entries({ measure: 'invoiced', version: 1, changed_at: now }));
 const grant = (user_id, company_code) => db.run(INSERT.into('jod.access.UserCompanies').entries({ user_id, company_code }));
 await grant('alice', 'S001');
 await grant('bob', 'S001');
@@ -80,6 +84,15 @@ test('there is no default scope: companies are named, and all only by asking for
   }
   assert.deepEqual(companies((await get('bob', 'Lines?companies=S002')).body), ['S002']);
   assert.equal(Number((await get('bob', 'Lines/$count?companies=S001,S002')).body), 5);
+});
+
+test('a code repeated in the list counts once; a repeated parameter is refused', async () => {
+  assert.equal(Number((await get('bob', 'Lines/$count?companies=S001,S001')).body), 4);
+  assert.equal((await get('bob', 'Lines?companies=S001,S001')).body.value.length, 4);
+  for (const query of ['companies=S001&companies=S002', 'companies=S001&companies=S001', 'companies=all&companies=all']) {
+    assert.equal((await get('bob', `Lines?${query}`)).status, 400, query);
+    assert.equal((await get('bob', `Lines/$count?${query}`)).status, 400, query);
+  }
 });
 
 test('asking for a company without access is refused, not trimmed', async () => {

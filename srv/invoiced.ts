@@ -315,6 +315,11 @@ export function controlTotals(rows: InvoiceRow[], options: InvoiceOptions): Cont
     ({ ...group, total: fixed(amount, currencyPlaces(group.currency, options)) }));
 }
 
+// Exact text in the currency's own places; refuses an amount with more.
+export function formatAmount(value: string, currency: string, currency_decimals: Record<string, number>): string {
+  return fixed(decimal(value), currencyPlaces(currency, { currency_decimals, company_currencies: {} }));
+}
+
 export function sameAmount(left: string, right: string): boolean {
   return compare(decimal(left), decimal(right)) === 0;
 }

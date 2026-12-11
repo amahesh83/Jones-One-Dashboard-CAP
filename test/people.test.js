@@ -22,6 +22,7 @@ test('A65 audits counts only, canonicalizes valid keys, bounds input and refuses
   assert.equal(parseCreatorList(boundary).audit.offered, 2);
   assert.equal(Buffer.byteLength('é'.repeat(150_009)), 300_018);
   assert.throws(() => parseCreatorList('é'.repeat(150_009)), /size limit/);
+  assert.equal(parseCreatorList('BATCH01,technical\u2028U0009,business').audit.accepted, 2);
 });
 
 test('B11 groups exact amounts without IDs, and keeps company, date and currencies separate', () => {
@@ -85,9 +86,18 @@ test('B11 exact decimal sum supports carry beyond operand width and exponent amo
   const options = { identities, creatorList: parseCreatorList('BATCH01,technical').list, ...scope };
   const carry = creatorSplit([row({ amount: '9'.repeat(64) }), row({ document_key: 'R2', amount: '1' })], options);
   assert.equal(carry.groups[0].amount, `1${'0'.repeat(64)}`);
-  assert.equal(creatorSplit([row({ amount: '1E+50' })], options).groups[0].amount, '1E+50');
   const exponent = creatorSplit([row({ amount: '1E+50' }), row({ document_key: 'R2', amount: '1' })], options);
   assert.equal(exponent.groups[0].amount, '100000000000000000000000000000000000000000000000001');
+  assert.equal(creatorSplit([row({ amount: '1E+50' })], options).groups[0].amount, '1.000000000000000000000000000E+50');
+  assert.equal(creatorSplit([row({ amount: '1E-7' })], options).groups[0].amount, '1E-7');
+  assert.equal(creatorSplit([row({ amount: ' ١٢.٣٠ ' })], options).groups[0].amount, '12.30');
+});
+
+test('B11 company scope uses exact printable keys and rejects nonprintable values', () => {
+  const options = { identities, creatorList: parseCreatorList('BATCH01,technical').list, ...scope };
+  const mismatch = creatorSplit([row({ company_code: 'r1' })], { ...options, companies: new Set(['R1']) });
+  assert.deepEqual([mismatch.documents, mismatch.groups], [0, []]);
+  assert.throws(() => creatorSplit([], { ...options, companies: new Set(['C\u20281']) }), /Explicit company scope/);
 });
 
 test('B11 exact parity matches the reference split on the synthetic ledger', () => {

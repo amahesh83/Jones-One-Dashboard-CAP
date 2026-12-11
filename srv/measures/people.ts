@@ -16,6 +16,18 @@ const MAX_LIST_BYTES = 256 * 1024;
 const MAX_AMOUNT_DIGITS = 80;
 const MAX_AMOUNT_EXPONENT = 1_000;
 const MAX_AMOUNT_ADJUSTED = 1_000;
+const DECIMAL_ZEROES = [
+  0x0030, 0x0660, 0x06f0, 0x07c0, 0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66, 0x0be6,
+  0x0c66, 0x0ce6, 0x0d66, 0x0de6, 0x0e50, 0x0ed0, 0x0f20, 0x1040, 0x1090, 0x17e0,
+  0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620,
+  0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10, 0x104a0, 0x10d30, 0x11066,
+  0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650, 0x116c0, 0x11730,
+  0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50, 0x16a60, 0x16ac0, 0x16b50,
+  0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950,
+  0x1fbf0,
+];
+const DECIMAL_DIGITS = new Map<number, string>(DECIMAL_ZEROES.flatMap((zero) =>
+  Array.from({ length: 10 }, (_, digit) => [zero + digit, String(digit)] as const)));
 
 interface ExactAmount { coefficient: bigint; scale: number }
 
@@ -54,9 +66,18 @@ function validKey(value: string): boolean {
   return Boolean(value) && value === value.trim() && !/[\p{C}\p{Z}]/u.test(value.replace(/ /g, ''));
 }
 
+function normalizeDecimalDigits(value: string): string {
+  return Array.from(value, (character) => {
+    const codePoint = character.codePointAt(0)!;
+    return DECIMAL_DIGITS.get(codePoint) ?? character;
+  }).join('');
+}
+
 function parseAmount(text: string): ExactAmount {
-  const match = /^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?$/.exec(text);
-  if (!match || text.includes('_')) refuse('Amount must be an exact decimal');
+  if (typeof text !== 'string' || text.includes('_')) refuse('Amount must be an exact decimal');
+  const normalized = normalizeDecimalDigits(text.trim());
+  const match = /^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?$/.exec(normalized);
+  if (!match) refuse('Amount must be an exact decimal');
   const exponent = Number(match[3] ?? 0);
   const [whole, fraction = ''] = match[2].replace(/^\./, '0.').split('.');
   const decimalExponent = exponent - fraction.length;
@@ -70,21 +91,43 @@ function parseAmount(text: string): ExactAmount {
   return { coefficient, scale: -decimalExponent };
 }
 
-function addAmount(left: ExactAmount, right: ExactAmount): ExactAmount {
+function roundAmount(amount: ExactAmount, precision: number): ExactAmount {
+  const digits = (amount.coefficient < 0n ? -amount.coefficient : amount.coefficient).toString().length;
+  if (digits <= precision) return amount;
+  const dropped = digits - precision;
+  const divisor = 10n ** BigInt(dropped);
+  const remainder = amount.coefficient % divisor;
+  let coefficient = amount.coefficient / divisor;
+  const remainderTwice = (remainder < 0n ? -remainder : remainder) * 2n;
+  if (remainderTwice > divisor || (remainderTwice === divisor &&
+    (coefficient < 0n ? -coefficient : coefficient) % 2n === 1n)) {
+    coefficient += amount.coefficient < 0n ? -1n : 1n;
+  }
+  let scale = amount.scale - dropped;
+  if ((coefficient < 0n ? -coefficient : coefficient).toString().length > precision) {
+    coefficient /= 10n;
+    scale -= 1;
+  }
+  return { coefficient, scale };
+}
+
+function addAmount(left: ExactAmount, right: ExactAmount, precision: number): ExactAmount {
   const scale = Math.max(left.scale, right.scale);
-  return {
+  return roundAmount({
     coefficient: left.coefficient * 10n ** BigInt(scale - left.scale) +
       right.coefficient * 10n ** BigInt(scale - right.scale),
     scale,
-  };
+  }, precision);
 }
 
 function amountText(amount: ExactAmount): string {
   const negative = amount.coefficient < 0n;
   const digits = (negative ? -amount.coefficient : amount.coefficient).toString();
-  if (amount.scale < 0) {
+  const exponent = -amount.scale;
+  const adjusted = digits.length - 1 + exponent;
+  if (exponent > 0 || adjusted < -6) {
     const mantissa = digits.length === 1 ? digits : `${digits[0]}.${digits.slice(1)}`;
-    return `${negative ? '-' : ''}${mantissa}E+${digits.length - 1 - amount.scale}`;
+    return `${negative ? '-' : ''}${mantissa}E${adjusted >= 0 ? '+' : ''}${adjusted}`;
   }
   const padded = digits.padStart(amount.scale + 1, '0');
   const value = amount.scale ? `${padded.slice(0, -amount.scale)}.${padded.slice(-amount.scale)}` : padded;
@@ -118,7 +161,7 @@ export function parseCreatorList(text: string): ParsedCreatorList {
   if (typeof text !== 'string' || !text || Buffer.byteLength(text, 'utf8') > MAX_LIST_BYTES) {
     refuse('Creator list must be text within the size limit');
   }
-  const rows = text.split(/\r\n|\r|\n/).map((row) => row.trim()).filter(Boolean);
+  const rows = text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/).map((row) => row.trim()).filter(Boolean);
   if (!rows.length) refuse('Creator list is empty');
   if (rows.length > MAX_LIST_ROWS) refuse('Creator list row limit exceeded');
   const choices = new Map<string, string>();
@@ -248,13 +291,26 @@ export function creatorSplit(
       ruleset: PEOPLE_RULESET,
     };
   }
+  let precision = 28;
+  if (inScope.length) {
+    let lowestExponent = Infinity;
+    let highestAdjusted = -Infinity;
+    for (const row of inScope) {
+      const exponent = -row.amount.scale;
+      const digits = (row.amount.coefficient < 0n ? -row.amount.coefficient : row.amount.coefficient).toString().length;
+      const adjusted = row.amount.coefficient === 0n ? 0 : digits - 1 + exponent;
+      lowestExponent = Math.min(lowestExponent, exponent);
+      highestAdjusted = Math.max(highestAdjusted, adjusted);
+    }
+    precision = Math.max(precision, highestAdjusted - lowestExponent + String(inScope.length).length + 2);
+  }
   const totals = new Map<string, { amount: ExactAmount; documents: number }>();
   for (const row of inScope) {
     const classification = classificationFor(row.creator, identities, list);
     const key = `${row.company}\u0000${row.kind}\u0000${row.currency}\u0000${classification}`;
     const previous = totals.get(key);
     totals.set(key, {
-      amount: previous ? addAmount(previous.amount, row.amount) : row.amount,
+      amount: addAmount(previous?.amount ?? { coefficient: 0n, scale: 0 }, row.amount, precision),
       documents: (previous?.documents ?? 0) + 1,
     });
   }

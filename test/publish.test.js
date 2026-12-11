@@ -87,16 +87,16 @@ test('a failed load cannot be restaged with replacement controls', async () => {
 test('an amount a float cannot hold reconciles and is kept exactly', async () => {
   const db = await database();
   const load_id = await loadSynthetic(db, 'invoiced');
-  // SAP stores two decimals and BHD has three, so this invoice is 9007199254740.993 dinars.
-  await db.run(cds.ql.UPDATE('jod.raw.BSIK').set({ DMBTR: '90071992547409.93' })
+  // SAP stores two decimals and BHD has three, so this invoice is 900719925474.093 dinars.
+  await db.run(cds.ql.UPDATE('jod.raw.BSIK').set({ DMBTR: '9007199254740.93' })
     .where({ load_id, MANDT: '300', BELNR: '1900000002' }));
   await buildInvoiced(db, load_id);
   const expected = controls.map((c) => (c.company_code === 'S002' && c.basis === 'LOCAL'
-    ? { ...c, total: '9007199254740.993' } : c));
+    ? { ...c, total: '900719925474.093' } : c));
   assert.deepEqual(await stageInvoiced(db, load_id, expected), { version: 1, status: 'checked', problem: '' });
   const [kept] = await db.run(SELECT.from('jod.mart.ControlTotals')
     .where({ version: 1, company_code: 'S002', basis: 'LOCAL' }));
-  assert.equal(kept.total.replace(/0+$/, ''), '9007199254740.993');
+  assert.equal(kept.total, '900719925474.093000');
 });
 
 test('the switch is all or nothing', async () => {

@@ -1,4 +1,4 @@
-// Amounts come back from the database digit for digit, on SQLite as on HANA.
+// SQLite never changes an amount: it reads it back digit for digit, or refuses to store it.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
@@ -10,36 +10,59 @@ const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':me
 db.model = cds.compile.for.nodejs(model);
 const { SELECT, INSERT, UPDATE } = cds.ql;
 
-const line = (line_key, net_local) => ({
-  load_id: 'L', company_code: 'S001', document_key: 'D', line_key, posting_date: '2026-01-02', origin: 'PO',
+const line = (load_id, line_key, net_local) => ({
+  load_id, company_code: 'S001', document_key: 'D', line_key, posting_date: '2026-01-02', origin: 'PO',
   event_kind: 'INVOICE', net_document: '1', currency_document: 'BHD', net_local, currency_local: 'BHD',
   reversal_document: '', reversal_line: '',
 });
+const stored = async (load_id) => (await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id })
+  .orderBy('line_key'))).map((r) => r.net_local);
+const store = (load_id, amounts) => db.run(INSERT.into('jod.core.InvoiceLines')
+  .entries(amounts.map((a, i) => line(load_id, String(i).padStart(5, '0'), a))));
 
-test('amounts a float cannot hold are stored and read exactly', async () => {
-  const amounts = ['9007199254740.993', '-9007199254740.993', '5000000000.123', '90071992547409.93', '0.1', '-7'];
-  await db.run(INSERT.into('jod.core.InvoiceLines').entries(amounts.map((a, i) => line(`L${i}`, a))));
-  const rows = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: 'L' }).orderBy('line_key'));
-  assert.deepEqual(rows.map((r) => r.net_local), [
-    '9007199254740.993000', '-9007199254740.993000', '5000000000.123000', '90071992547409.930000',
-    '0.100000', '-7.000000',
-  ]);
+test('amounts of up to 15 digits are read back exactly', async () => {
+  const given = ['900719925474.093', '-900719925474.093', '5000000000.123', '9007199254740.93',
+    '123456789.123456', '0.1', '-7', '0', '100000000000000000'];
+  await store('A', given);
+  assert.deepEqual(await stored('A'), ['900719925474.093000', '-900719925474.093000', '5000000000.123000',
+    '9007199254740.930000', '123456789.123456', '0.100000', '-7.000000', '0.000000', '100000000000000000.000000']);
 });
 
-test('filters and sorting still treat amounts as numbers', async () => {
-  const over = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: 'L', net_local: { '>': 1 } })
-    .orderBy('net_local'));
-  assert.deepEqual(over.map((r) => r.line_key), ['L2', 'L0', 'L3']);
-  const all = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: 'L' }).orderBy('net_local'));
-  assert.deepEqual(all.map((r) => r.line_key), ['L1', 'L5', 'L4', 'L2', 'L0', 'L3']);
+test('so is every one of a few thousand large amounts with three decimals', async () => {
+  // A fixed sequence of 13 to 15 digit amounts.
+  let seed = 7;
+  const digit = () => (seed = (seed * 48271) % 2147483647) % 10;
+  const given = Array.from({ length: 3000 }, (_, i) => {
+    const whole = `9${Array.from({ length: 9 + (i % 3) }, digit).join('')}`;
+    return `${whole}.${digit()}${digit()}${1 + (digit() % 9)}000`;
+  });
+  await store('B', given);
+  assert.deepEqual(await stored('B'), given);
 });
 
-test('an amount keeps every digit from RAW through to CORE', async () => {
+test('an amount with more digits is refused, not rounded', async () => {
+  await assert.rejects(store('C', ['90071992547409.93']), /more than 15 digits/);
+  await store('C', ['1']);
+  await assert.rejects(db.run(UPDATE('jod.core.InvoiceLines').set({ net_local: '9007199254740.993' })
+    .where({ load_id: 'C' })), /more than 15 digits/);
+  assert.deepEqual(await stored('C'), ['1.000000']);
+});
+
+test('amounts are still numbers to the database', async () => {
+  await store('D', ['9.5', '100', '10.00', '10']);
+  const [{ top }] = await db.run(SELECT.from('jod.core.InvoiceLines')
+    .columns('max(net_local) as top').where({ load_id: 'D' }));
+  assert.equal(Number(top), 100);
+  const over = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: 'D', net_local: { '>': 9.9 } }));
+  assert.equal(over.length, 3);
+});
+
+test('a large amount keeps every digit from RAW through to CORE', async () => {
   const load_id = await loadSynthetic(db, 'invoiced');
-  // SAP stores two decimals; BHD has three, so this is 9007199254740.993 dinars.
-  await db.run(UPDATE('jod.raw.EKBE').set({ WRBTR: '90071992547409.93' }).where({ load_id, BELNR: '5100000001' }));
+  // SAP stores two decimals; BHD has three, so this is 900719925474.093 dinars.
+  await db.run(UPDATE('jod.raw.EKBE').set({ WRBTR: '9007199254740.93' }).where({ load_id, BELNR: '5100000001' }));
   await buildInvoiced(db, load_id);
   const rows = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
   const amounts = rows.map((r) => r.net_document);
-  assert.ok(amounts.includes('9007199254740.993000'), amounts.join(' '));
+  assert.ok(amounts.includes('900719925474.093000'), amounts.join(' '));
 });

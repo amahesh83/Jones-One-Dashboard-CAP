@@ -85,6 +85,10 @@ test('unknown LOEKZ values refuse instead of becoming a known state or zero', ()
   assert.throws(() => calculateCommitted(contradictory, options()), /LOEKZ and canonical state/);
   const blockedOnActive = rows.map((row, index) => index === 0 ? { ...row, loekz: 'S' } : row);
   assert.throws(() => calculateCommitted(blockedOnActive, options()), /LOEKZ and canonical state/);
+  const blockedWithBlankLoekz = rows.map((row, index) => index === 4 ? { ...row, loekz: '' } : row);
+  assert.throws(() => calculateCommitted(blockedWithBlankLoekz, options()), /LOEKZ and canonical state/);
+  const blockedWithS = rows.map((row, index) => index === 4 ? { ...row, loekz: 'S' } : row);
+  assert.doesNotThrow(() => calculateCommitted(blockedWithS, options()));
 });
 test('the complete ledger controls are checked before scope or filters', () => {
   const changed = rows.map((row) => row.document_key === '4500000001'
@@ -133,7 +137,7 @@ test('same-company document currencies stay separate and keep exact tuple row ke
     ['4500000002', '00010'], ['A', 'B/C'], ['A/B', 'C'],
   ]);
   for (const field of ['document_key', 'line_key']) {
-    for (const badKey of ['', ' leading', 'trailing ', 'line\nfeed', 'null\0byte']) {
+    for (const badKey of ['', ' leading', 'trailing ', 'line\nfeed', 'null\0byte', 'line\u00a0break']) {
       const paddedOrNonprintable = rows.map((row, index) => index === 0 ? { ...row, [field]: badKey } : row);
       assert.throws(() => calculateCommitted(paddedOrNonprintable, options()), /line keys/);
     }

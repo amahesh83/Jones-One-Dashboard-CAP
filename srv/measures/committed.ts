@@ -95,7 +95,8 @@ function validateDate(value: string): void {
 }
 
 function validTextKey(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value === value.trim() && !/\p{C}/u.test(value);
+  return typeof value === 'string' && value.length > 0 && value === value.trim() &&
+    !/[\p{C}\p{Z}]/u.test(value.replaceAll(' ', ''));
 }
 
 function key(row: CommittedRow): [string, string] {
@@ -172,7 +173,7 @@ export function calculateCommitted(rows: CommittedRow[], options: CommittedOptio
       if (!['', 'L', 'S'].includes(row.loekz)) fail('unknown LOEKZ deletion indicator');
       if ((row.loekz === 'L' && row.item_state !== 'DELETED') ||
         (row.loekz === 'S' && !['BLOCKED', 'HELD'].includes(row.item_state)) ||
-        (row.loekz === '' && row.item_state === 'DELETED')) fail('LOEKZ and canonical state differ');
+        (row.loekz === '' && ['BLOCKED', 'DELETED'].includes(row.item_state))) fail('LOEKZ and canonical state differ');
     }
     if (!/^[A-Z]{3}$/.test(row.currency_document) || !/^[A-Z]{3}$/.test(row.currency_local) ||
       options.company_currencies[row.company_code] !== row.currency_local) fail('declared currencies required');

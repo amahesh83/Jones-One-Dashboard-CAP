@@ -40,11 +40,13 @@ test('P5/P7: key-21, unclassified and down-payment amounts stay out of vendor pa
 
 test('settlement-only, key-21-only and down-payment-only months retain zero Paid and separate source rows', () => {
   const groups = calculatePaid(ledger, precision).groups.filter((group) => group.basis === 'DOCUMENT' && group.company_code === 'S001' && group.currency === 'BHD');
-  assert.deepEqual(groups.filter((group) => ['2026-04', '2026-05', '2026-06'].includes(group.month)).map((group) => [group.month, group.paid_total, group.classes]), [
+  assert.deepEqual(groups.filter((group) => ['2026-04', '2026-05'].includes(group.month)).map((group) => [group.month, group.paid_total, group.classes]), [
     ['2026-04', '0.000', [{ entry_class: 'UNCLASSIFIED', total: '20.000', row_keys: ['1500000011/001'] }]],
     ['2026-05', '0.000', [{ entry_class: 'NON_CASH_21', total: '5.500', row_keys: ['1500000012/001'] }]],
-    ['2026-06', '0.000', [{ entry_class: 'DOWN_PAYMENT', total: '7.000', row_keys: ['1500000013/001'] }]],
   ]);
+  const downPaymentOnly = groups.find((group) => group.month === '2026-06');
+  assert.equal(Object.hasOwn(downPaymentOnly ?? {}, 'paid_total'), false, 'down-payment-only month has no PAID_GROSS total');
+  assert.deepEqual(downPaymentOnly?.classes, [{ entry_class: 'DOWN_PAYMENT', total: '7.000', row_keys: ['1500000013/001'] }]);
   assert.equal(groups.some((group) => group.month === '2026-07'), false, 'months without observed rows stay absent');
 });
 
@@ -62,8 +64,8 @@ test('P8: reversed down payments have a positive and a negative event on their o
   const original = { ...ledger[5], payment_key: '1600000001', payment_date: '2026-01-29', gross_document: '30.000', gross_local: '300' };
   const reversal = { ...original, payment_key: '1600000002', payment_date: '2026-02-02', reversal: 'Y' };
   const groups = calculatePaid([original, reversal], precision).groups;
-  assert.deepEqual(groups.filter((group) => group.basis === 'DOCUMENT').map(({ month, paid_total, classes }) => [month, paid_total, classes[0].total]), [
-    ['2026-01', '0.000', '30.000'], ['2026-02', '0.000', '-30.000'],
+  assert.deepEqual(groups.filter((group) => group.basis === 'DOCUMENT').map((group) => [group.month, Object.hasOwn(group, 'paid_total'), group.classes[0].total]), [
+    ['2026-01', false, '30.000'], ['2026-02', false, '-30.000'],
   ]);
 });
 

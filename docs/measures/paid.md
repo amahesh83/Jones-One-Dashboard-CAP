@@ -4,7 +4,7 @@ Status: **synthetic implementation; SAP source mapping not certified; not reconc
 
 ## Definition
 
-Paid is the signed vendor payment posting amount for payment document types ZP and KZ, grouped by its event month, company, currency and basis. Reversals subtract on the reversal document's own date. Key-21 non-cash postings and other unclassified settlements are reported in separate classes; down payments are separate from Paid. An observed class-only month retains `Paid = 0` and its class rows; a month with no observed rows stays absent. ZR is excluded.
+Paid is the signed vendor payment posting amount for payment document types ZP and KZ, grouped by its event month, company, currency and basis. Reversals subtract on the reversal document's own date. Key-21 non-cash postings and other unclassified settlements are reported in separate classes; down payments are separate from Paid. Observed settlement-only and key-21-only months retain `Paid = 0`; a down-payment-only month retains its down-payment class but has no Paid total, matching the reference monthly query. A month with no observed rows stays absent. ZR is excluded.
 
 ## Tooltip
 
@@ -37,7 +37,7 @@ Amounts are exact decimal strings. Vendor payment is positive; a reversal is neg
 
 ## Parity cases
 
-`parity/paid/input/ledger.csv` and `expected.json` adapt the canonical payment fixture and reference rule cases. Expected groups include the contributing payment and line keys. The case covers ZP and KZ, ZR exclusion, a reversal in its own month, class-only months with observed zero Paid, down payment, three-decimal BHD, zero-decimal JPY and separate local currency.
+`parity/paid/input/ledger.csv` and `expected.json` adapt the canonical payment fixture and reference rule cases. Expected groups include the contributing payment and line keys. The case covers ZP and KZ, ZR exclusion, a reversal in its own month, settlement/key-21-only months with observed zero Paid, down-payment-only month without a Paid total, three-decimal BHD, zero-decimal JPY and separate local currency.
 
 ## Reconciliation test
 

@@ -22,7 +22,7 @@
       "classes": [{ "entry_class": "NON_CASH_21", "total": "5.500", "row_keys": ["1500000012/001"] }]
     },
     {
-      "basis": "DOCUMENT", "company_code": "S001", "currency": "BHD", "month": "2026-06", "paid_total": "0.000",
+      "basis": "DOCUMENT", "company_code": "S001", "currency": "BHD", "month": "2026-06",
       "classes": [{ "entry_class": "DOWN_PAYMENT", "total": "7.000", "row_keys": ["1500000013/001"] }]
     },
     {
@@ -62,7 +62,7 @@
       "classes": [{ "entry_class": "NON_CASH_21", "total": "55", "row_keys": ["1500000012/001"] }]
     },
     {
-      "basis": "LOCAL", "company_code": "S001", "currency": "JPY", "month": "2026-06", "paid_total": "0",
+      "basis": "LOCAL", "company_code": "S001", "currency": "JPY", "month": "2026-06",
       "classes": [{ "entry_class": "DOWN_PAYMENT", "total": "70", "row_keys": ["1500000013/001"] }]
     },
     {

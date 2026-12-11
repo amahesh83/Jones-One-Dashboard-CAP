@@ -7,7 +7,7 @@ export interface PaidGroup {
   company_code: string;
   currency: string;
   month: string;
-  paid_total: string;
+  paid_total?: string;
   classes: PaidClassTotal[];
 }
 
@@ -40,6 +40,7 @@ interface ClassAccumulator {
 
 interface GroupAccumulator extends Omit<PaidGroup, 'paid_total' | 'classes'> {
   paid_amount: Decimal;
+  hasMonthlyPaidSource: boolean;
   classes: Map<PaidClass, ClassAccumulator>;
 }
 
@@ -115,6 +116,7 @@ export function calculatePaid(rows: PaymentRow[], currencyDecimals: Record<strin
           currency,
           month: day.slice(0, 7),
           paid_amount: parseDecimal('0'),
+          hasMonthlyPaidSource: false,
           classes: new Map(),
         };
         groups.set(key, current);
@@ -126,6 +128,7 @@ export function calculatePaid(rows: PaymentRow[], currencyDecimals: Record<strin
       } else {
         current.classes.set(entryClass, { amount: signed, row_keys: [rowKey] });
       }
+      if (entryClass !== 'DOWN_PAYMENT') current.hasMonthlyPaidSource = true;
       if (entryClass === 'VENDOR_PAYMENT') current.paid_amount = addDecimal(current.paid_amount, signed);
     }
   }
@@ -134,9 +137,9 @@ export function calculatePaid(rows: PaymentRow[], currencyDecimals: Record<strin
   const result = [...groups.values()].sort((a, b) =>
     order[a.basis] - order[b.basis] || a.company_code.localeCompare(b.company_code) ||
     a.currency.localeCompare(b.currency) || a.month.localeCompare(b.month),
-  ).map(({ paid_amount, classes, ...group }) => ({
+  ).map(({ paid_amount, hasMonthlyPaidSource, classes, ...group }) => ({
     ...group,
-    paid_total: toFixedDecimal(paid_amount, currencyDecimals[group.currency]!),
+    ...(hasMonthlyPaidSource ? { paid_total: toFixedDecimal(paid_amount, currencyDecimals[group.currency]!) } : {}),
     classes: [...classes.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([entry_class, value]) => ({
       entry_class,
       total: toFixedDecimal(value.amount, currencyDecimals[group.currency]!),

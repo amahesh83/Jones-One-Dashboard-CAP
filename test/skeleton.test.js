@@ -61,6 +61,14 @@ test('production CAP auth middleware initializes with the pinned XSUAA runtime',
   }
 });
 
+test('the root path does not redirect to itself and sign-in may only return to this app', () => {
+  const router = JSON.parse(readFileSync(new URL('../approuter/xs-app.json', import.meta.url), 'utf8'));
+  const mta = readFileSync(new URL('../mta.yaml', import.meta.url), 'utf8');
+
+  assert.notEqual(router.welcomeFile, '/');
+  assert.match(mta, /redirect-uris:\s*- ~\{jod-approuter-api\/app-url\}\/\*\*\s*$/m);
+});
+
 test('logout uses a public static page while app and OData routes require XSUAA', () => {
   const router = JSON.parse(readFileSync(new URL('../approuter/xs-app.json', import.meta.url), 'utf8'));
   const logoutRoute = router.routes.find((route) => route.source === '^/logout\\.html$');

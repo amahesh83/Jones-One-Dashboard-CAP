@@ -5,6 +5,7 @@ using { jod.core } from './core';
 namespace jod.mart;
 
 // One staged batch of a measure. Only status 'checked' can ever go live.
+@assert.unique.load: [measure, load_id]
 entity Versions {
   key measure   : String(20);
   key version   : Integer;

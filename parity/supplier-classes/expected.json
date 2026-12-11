@@ -1,0 +1,46 @@
+{
+  "groups": [
+    {
+      "basis": "DOCUMENT",
+      "company_code": "S001",
+      "currency": "EUR",
+      "invoiced": "2470.25",
+      "buckets": [
+        { "bucket": "CREDITOR", "amount": "900.00", "row_keys": ["row-001", "row-009"] },
+        { "bucket": "SUBCONTRACTOR", "amount": "250.50", "row_keys": ["row-002"] },
+        { "bucket": "INTERNAL_EMPLOYEE", "amount": "300.00", "row_keys": ["row-003"] },
+        { "bucket": "INTERCOMPANY", "amount": "-50.25", "row_keys": ["row-004"] },
+        { "bucket": "PROVISIONAL_OTHER", "amount": "460.00", "row_keys": ["row-005", "row-006"] },
+        { "bucket": "UNCLASSIFIED", "amount": "610.00", "row_keys": ["row-007", "row-008"] }
+      ]
+    },
+    {
+      "basis": "DOCUMENT",
+      "company_code": "S001",
+      "currency": "JPY",
+      "invoiced": "1000",
+      "buckets": [
+        { "bucket": "CREDITOR", "amount": "0", "row_keys": [] },
+        { "bucket": "SUBCONTRACTOR", "amount": "0", "row_keys": [] },
+        { "bucket": "INTERNAL_EMPLOYEE", "amount": "0", "row_keys": [] },
+        { "bucket": "INTERCOMPANY", "amount": "0", "row_keys": [] },
+        { "bucket": "PROVISIONAL_OTHER", "amount": "0", "row_keys": [] },
+        { "bucket": "UNCLASSIFIED", "amount": "1000", "row_keys": ["row-011"] }
+      ]
+    },
+    {
+      "basis": "LOCAL",
+      "company_code": "S001",
+      "currency": "EUR",
+      "invoiced": "900.00",
+      "buckets": [
+        { "bucket": "CREDITOR", "amount": "900.00", "row_keys": ["row-010"] },
+        { "bucket": "SUBCONTRACTOR", "amount": "0.00", "row_keys": [] },
+        { "bucket": "INTERNAL_EMPLOYEE", "amount": "0.00", "row_keys": [] },
+        { "bucket": "INTERCOMPANY", "amount": "0.00", "row_keys": [] },
+        { "bucket": "PROVISIONAL_OTHER", "amount": "0.00", "row_keys": [] },
+        { "bucket": "UNCLASSIFIED", "amount": "0.00", "row_keys": [] }
+      ]
+    }
+  ]
+}

@@ -179,7 +179,8 @@ check.
 ### Phase 4: Measures
 
 Each measure has a sheet (definition, source fields, sign, currency basis, reconciliation test), synthetic tests
-and parity. Building starts after M1. Live checks: 4.17 for the pilot set, 6.16 for the rest.
+and parity. Phase 4 calculations may start during Phase 1; wiring them into the app starts after M1. Live checks:
+4.17 for the pilot set, 6.16 for the rest.
 
 | # | What we build | In simple words | Who | Needs | Done when | Agent h | Cal d |
 |---|---|---|---|---|---|---|---|

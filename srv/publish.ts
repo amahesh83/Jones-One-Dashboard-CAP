@@ -30,6 +30,8 @@ export async function stageInvoiced(db: any, load_id: string, expected: ControlT
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
+  const [alreadyStaged] = await db.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));
+  if (alreadyStaged) throw new Error('Load has already been staged');
   const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
   const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {
     const row = { ...line };
@@ -46,6 +48,8 @@ export async function stageInvoiced(db: any, load_id: string, expected: ControlT
   const status = problem ? 'failed' : 'checked';
 
   return db.tx(async (tx: any) => {
+    const [duplicate] = await tx.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));
+    if (duplicate) throw new Error('Load has already been staged');
     const earlier = await tx.run(SELECT.from(VERSIONS).columns('version').where({ measure }));
     const version = Math.max(0, ...earlier.map((v: any) => v.version)) + 1;
     await tx.run(INSERT.into(VERSIONS).entries({ measure, version, load_id, status, problem, staged_at: new Date().toISOString() }));

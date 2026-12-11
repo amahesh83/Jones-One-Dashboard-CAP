@@ -1,0 +1,7 @@
+{
+  "currency_decimals": {"BHD": 3, "JPY": 0},
+  "company_currencies": {"S001": "JPY", "S002": "BHD"},
+  "controls": [["DOCUMENT", "S001", "BHD", 8, "1195.125"], ["LOCAL", "S001", "JPY", 8, "11950"],
+    ["DOCUMENT", "S002", "JPY", 2, "300"], ["LOCAL", "S002", "BHD", 2, "0.750"]],
+  "settings": {"metric_revision": "committed-v1", "categories": ["PO"], "included_states": ["ACTIVE"]}
+}

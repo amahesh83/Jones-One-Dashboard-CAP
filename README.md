@@ -46,6 +46,10 @@ flowchart LR
 Application display name: **Jones One Dashboard**. Cloud Foundry spaces and HANA containers use
 `jod-<environment>`; CLI-visible package, module, service, and destination names use the `jod-` prefix.
 
+The base MTA provisions the app HDI resource as `jod-db`. The source-specific HANA container names
+below (`jod-tst`, `jod-qas`, `jod-prd`) are reserved targets for future source integration, not
+resources provisioned by the current MTA.
+
 ### Environments
 
 | Subaccount | Space | HANA Cloud | Sources |

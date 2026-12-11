@@ -16,4 +16,4 @@ in a one-page ADR in `docs/adr/`.
 | 9 | 2026-12-11 | CI on GitHub-hosted runners with a spending limit | Agreed by Claude, Codex |
 | 10 | 2026-12-11 | Document and local currency only until reporting-rate evidence exists | Agreed by Claude, Codex |
 | 11 | 2026-12-11 | Repository `amahesh83/Jones-One-Dashboard-CAP`, private; `main` protected by the required `verify` check | Owner |
-| 12 | 2026-12-11 | Application display name `Jones One Dashboard`; spaces and HANA containers use `jod-<environment>`, CLI-visible resource names use the `jod-` prefix | Owner |
+| 12 | 2026-12-11 | Application display name `Jones One Dashboard`; spaces use `jod-<environment>`, source-specific HANA container targets use `jod-<source>`, and CLI-visible resource names use the `jod-` prefix | Owner |

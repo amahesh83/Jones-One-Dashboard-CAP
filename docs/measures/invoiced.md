@@ -20,10 +20,10 @@ currencies are shown separately. This is not cash paid or clearing."
 | I1 | Only posted invoice documents count (`RBKP-RBSTAT = 5`) | `backend/first_run_command.py:545` |
 | I2 | Debit adds, credit subtracts (`SHKZG` S = +1, H = -1) | `backend/first_run_command.py:498` |
 | I3 | Classify origin per line, never per document; a mixed document contributes to both origins | PR #109, `tests/test_invoiced_receipt_attribution.py` |
-| I4 | Non-PO lines are vendor lines with posting keys 21/22 (S) and 31/32 (H); 21 is a credit memo | `backend/first_run_non_po.py:36-37`, TBSL evidence |
+| I4 | Non-PO includes FI vendor lines with posting keys 21/22 and 31/32, plus posted RBKP/RBCO type-B lines with no RSEG lines; posting key 21 is a credit memo | `backend/first_run_non_po.py:36-37,316-350`, TBSL evidence |
 | I5 | Vendor lines posted by invoice verification (`BKPF-AWTYP = RMRP`) are PO-based, never non-PO | `backend/first_run_non_po.py:303` |
 | I6 | Special G/L lines never reach Invoiced | `backend/first_run_non_po.py`, `docs/metric-definitions.md` |
-| I7 | Net of tax: non-PO uses `WRBTR` less `WMWST`; a line with a tax code but zero tax is flagged as possibly gross | `backend/first_run_non_po.py:311` |
+| I7 | Type-A FI vendor lines use `WRBTR` less `WMWST`; a line with a tax code but zero tax is flagged as possibly gross. Type-B RBCO lines use signed `WRBTR` | `backend/first_run_non_po.py:221,311,316-350` |
 | I8 | Amounts are shifted by `TCURX` decimals exactly once (`scaleb(2 - places)`; missing entry = 2 places); decimals outside 0-6 refuse the run | `backend/first_run_command.py:1752-1757` |
 | I8a | A posting date that is not eight digits, or is `00000000`, refuses the run | `backend/first_run_command.py:1745-1749` |
 | I9 | Lines in another company's local currency are excluded and counted, with a reason | `tests/test_first_run_local_currency.py` |

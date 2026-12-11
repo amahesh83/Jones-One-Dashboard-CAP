@@ -1,0 +1,4 @@
+{
+  "currency_decimals": { "BHD": 3, "JPY": 0 },
+  "company_currencies": { "S001": "JPY", "S002": "BHD" }
+}

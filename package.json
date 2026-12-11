@@ -11,7 +11,7 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.js",
-    "parity": "node --test test/*.test.js",
+    "parity": "node parity/run.js",
     "build": "cds build --production",
     "e2e": "playwright test"
   },

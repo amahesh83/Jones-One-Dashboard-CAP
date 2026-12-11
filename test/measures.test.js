@@ -21,6 +21,11 @@ test('exact decimal helpers preserve precision and round half up', () => {
   assert.equal(toFixedDecimal(shiftDecimal(parseDecimal('1.23'), 2), 2), '123.00');
   assert.equal(toFixedDecimal(roundHalfUp(parseDecimal('1.005'), 2), 2), '1.01');
   assert.equal(toFixedDecimal(roundHalfUp(parseDecimal('-1.005'), 2), 2), '-1.01');
+  assert.equal(toFixedDecimal(roundHalfUp(parseDecimal('0.1'), 64), 64), `0.${'1'}${'0'.repeat(63)}`);
+  assert.throws(() => roundHalfUp(parseDecimal('1'), 64), /precision/);
+  assert.throws(() => toFixedDecimal(parseDecimal('1'), 64), /precision/);
+  assert.throws(() => roundHalfUp(parseDecimal('9'.repeat(64)), 1), /precision/);
+  assert.throws(() => toFixedDecimal(parseDecimal('9'.repeat(64)), 1), /precision/);
   assert.throws(() => parseDecimal('1e3'), /plain decimal/);
   assert.throws(() => toFixedDecimal(parseDecimal('1.001'), 2), /precision/);
 });

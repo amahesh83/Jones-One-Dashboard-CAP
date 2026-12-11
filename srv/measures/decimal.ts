@@ -5,6 +5,7 @@ export interface Decimal {
 
 const MAX_DIGITS = 64;
 const MAX_SCALE = 64;
+const MAX_TEXT_LENGTH = MAX_DIGITS + 2;
 
 function validate(value: Decimal): void {
   if (!Number.isInteger(value.scale) || value.scale < 0 || value.scale > MAX_SCALE ||
@@ -26,7 +27,7 @@ function atScale(value: Decimal, scale: number): bigint {
 }
 
 export function parseDecimal(value: string): Decimal {
-  if (typeof value !== 'string' || value.length > MAX_DIGITS || !/^[+-]?\d+(?:\.\d+)?$/.test(value)) {
+  if (typeof value !== 'string' || value.length > MAX_TEXT_LENGTH || !/^[+-]?\d+(?:\.\d+)?$/.test(value)) {
     throw new Error('Amount must be finite plain decimal text');
   }
   const negative = value.startsWith('-');
@@ -75,7 +76,10 @@ export function roundHalfUp(value: Decimal, places: number): Decimal {
     throw new Error('Decimal scale is out of range');
   }
   if (value.scale <= places) {
-    return { coefficient: atScale(value, places), scale: places };
+    const result = { coefficient: atScale(value, places), scale: places };
+    validate(result);
+    toFixedDecimal(result, places);
+    return result;
   }
   const divisor = power10(value.scale - places);
   const remainder = value.coefficient % divisor;
@@ -85,6 +89,7 @@ export function roundHalfUp(value: Decimal, places: number): Decimal {
   }
   const result = { coefficient, scale: places };
   validate(result);
+  toFixedDecimal(result, places);
   return result;
 }
 
@@ -103,5 +108,7 @@ export function toFixedDecimal(value: Decimal, places: number): string {
   }
   const digits = coefficient.toString().padStart(places + 1, '0');
   const formatted = places === 0 ? digits : `${digits.slice(0, -places)}.${digits.slice(-places)}`;
-  return `${negative && coefficient !== 0n ? '-' : ''}${formatted}`;
+  const result = `${negative && coefficient !== 0n ? '-' : ''}${formatted}`;
+  parseDecimal(result);
+  return result;
 }

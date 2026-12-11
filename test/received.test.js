@@ -18,11 +18,11 @@ test('Received equals reference golden event values and currencies', () => {
 
 test('half-up happens per event and respects zero- and three-decimal currencies', () => {
   assert.equal(calculateReceivedEvent({ quantity: '1', net_price: '1.005', price_unit: '1',
-    currency_document: 'EUR', currency_local: 'EUR', currency_decimals }).amount_document, '1.01');
+    currency_document: 'EUR', currency_local: 'EUR', currency_decimals, shkzg: 'S' }).amount_document, '1.01');
   assert.equal(calculateReceivedEvent({ quantity: '1', net_price: '1.5', price_unit: '1',
-    currency_document: 'JPY', currency_local: 'JPY', currency_decimals }).amount_document, '2');
+    currency_document: 'JPY', currency_local: 'JPY', currency_decimals, shkzg: 'S' }).amount_document, '2');
   assert.equal(calculateReceivedEvent({ quantity: '1', net_price: '10.0005', price_unit: '1',
-    currency_document: 'KWD', currency_local: 'KWD', currency_decimals }).amount_document, '10.001');
+    currency_document: 'KWD', currency_local: 'KWD', currency_decimals, shkzg: 'S' }).amount_document, '10.001');
 });
 
 test('invalid or missing valuation inputs refuse, including a foreign currency without a rate', () => {

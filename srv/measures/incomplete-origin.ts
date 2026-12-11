@@ -1,0 +1,71 @@
+import { calculateInvoiced, type InvoiceOptions, type InvoiceRow, type Origin } from '../invoiced.ts';
+
+export interface IncompleteOriginSettings {
+  metric_revision: 'incomplete-origin-v1';
+  expected_origins: Origin[];
+}
+
+export interface IncompleteOriginOptions extends InvoiceOptions {
+  settings: IncompleteOriginSettings;
+}
+
+export interface IncompleteOriginGroup {
+  basis: 'DOCUMENT' | 'LOCAL';
+  company_code: string;
+  currency: string;
+  po_total: string | null;
+  non_po_total: string | null;
+  total: string | null;
+  missing_origins: Origin[];
+  contributing_rows: Array<{ origin: Origin; row_keys: string[] }>;
+}
+
+function fail(message: string): never {
+  throw new Error(`Incomplete origin input rejected: ${message}`);
+}
+
+function validateSettings(settings: IncompleteOriginSettings | undefined): void {
+  if (!settings || settings.metric_revision !== 'incomplete-origin-v1') fail('required Finance settings missing or invalid');
+  const expected = settings.expected_origins;
+  if (!Array.isArray(expected) || expected.length === 0 || new Set(expected).size !== expected.length ||
+    expected.some((origin) => origin !== 'PO' && origin !== 'NON_PO')) {
+    fail('expected_origins must explicitly name PO and/or NON_PO');
+  }
+}
+
+/** List only observed company/currency groups that lack an origin required by Finance settings.
+ * A missing origin and combined total remain null; they are never represented as zero.
+ */
+export function calculateIncompleteOrigin(rows: InvoiceRow[], options: IncompleteOriginOptions): IncompleteOriginGroup[] {
+  validateSettings(options?.settings);
+  const invoiced = calculateInvoiced(rows, options);
+  const groups = new Map<string, Map<Origin, { total: string; row_keys: string[] }>>();
+  for (const group of invoiced.groups) {
+    const key = JSON.stringify([group.basis, group.company_code, group.currency]);
+    const origins = groups.get(key) ?? new Map<Origin, { total: string; row_keys: string[] }>();
+    origins.set(group.origin, { total: group.total, row_keys: group.row_keys });
+    groups.set(key, origins);
+  }
+
+  const expected = options.settings.expected_origins;
+  const result: IncompleteOriginGroup[] = [];
+  for (const [key, origins] of groups) {
+    const [basis, company_code, currency] = JSON.parse(key) as ['DOCUMENT' | 'LOCAL', string, string];
+    const missing_origins = expected.filter((origin) => !origins.has(origin));
+    if (missing_origins.length === 0) continue;
+    const po = origins.get('PO');
+    const nonPo = origins.get('NON_PO');
+    result.push({
+      basis,
+      company_code,
+      currency,
+      po_total: po?.total ?? null,
+      non_po_total: nonPo?.total ?? null,
+      total: null,
+      missing_origins,
+      contributing_rows: [...origins].map(([origin, group]) => ({ origin, row_keys: group.row_keys })),
+    });
+  }
+  return result.sort((a, b) => JSON.stringify([a.basis, a.company_code, a.currency])
+    .localeCompare(JSON.stringify([b.basis, b.company_code, b.currency])));
+}

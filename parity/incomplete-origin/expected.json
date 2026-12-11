@@ -1,0 +1,22 @@
+[
+  {
+    "basis": "DOCUMENT",
+    "company_code": "S002",
+    "currency": "JPY",
+    "po_total": null,
+    "non_po_total": "100",
+    "total": null,
+    "missing_origins": ["PO"],
+    "contributing_rows": [{"origin": "NON_PO", "row_keys": ["00000000000000000005/001"]}]
+  },
+  {
+    "basis": "LOCAL",
+    "company_code": "S002",
+    "currency": "BHD",
+    "po_total": null,
+    "non_po_total": "0.250",
+    "total": null,
+    "missing_origins": ["PO"],
+    "contributing_rows": [{"origin": "NON_PO", "row_keys": ["00000000000000000005/001"]}]
+  }
+]

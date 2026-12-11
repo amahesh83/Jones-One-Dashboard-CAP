@@ -88,7 +88,32 @@ Owner questions go in the PR or `docs/decisions.md`; other work carries on meanw
 Report status from a fresh read of GitHub, giving for each PR: pushed, CI on the head, reviewed
 (verdict and head), merged.
 
+## Units and the project manager
+
+Three units work in parallel. Each has its own builder and reviewer from the table above, and builds,
+reviews and merges its own PRs by the rules in this file.
+
+| Unit | Does | From |
+|---|---|---|
+| Claude | The platform: publish, scope, export, audit, sign-in, roles, load, deploy files, admin | now |
+| Codex | Wiring finished calculations into the app, and the report screens | now |
+| OpenCode | Pure calculations and SAP evidence look-ups | 2026-12-17 |
+
+- A unit edits only the paths its owner-given starting prompt assigns it. A change needed in another
+  unit's files is asked for in a PR comment. Only one open PR at a time may touch `package.json`,
+  `package-lock.json` or `docs/decisions.md`.
+- Claim a step by opening a draft PR with your first commit. Skip any step that has an open PR.
+- A PR that touches shared platform files (publish, scope, summary, export, audit, roles, the
+  database model or the loader) also needs an `APPROVE` at the same head from a reviewer of another unit.
+- Keep going from `docs/build-plan.md`. While a PR waits for a review, start the next step in your lane.
+  When your lane has nothing left, say so once in a PR comment and take free work only as listed in your prompt.
+- The project manager is one session on a timer. It reads GitHub and the plan, finds stalled work
+  (a PR waiting for a review or behind `main`, a unit with nothing in progress, a missed hand-off),
+  nudges the unit, and may run a missing review as a tracked job and post that reviewer's verdict
+  unchanged. It tells the owner only about owner-only steps, decisions only the owner can make, and
+  exhausted usage. It does not build, merge, or change the plan's scope.
+
 ## Not used in this project
 
-No broker, coordinators, hand-off labels, mission boards, night runners, lane scaling,
-self-hosted runners, per-PR review files, blueprint updates or numbered register IDs.
+No broker, hand-off labels, mission boards, lane scaling, self-hosted runners, per-PR review
+files, blueprint updates or numbered register IDs. The project manager above is the only coordinator.

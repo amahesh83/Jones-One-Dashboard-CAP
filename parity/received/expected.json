@@ -1,0 +1,8 @@
+[
+  {"id":"direct-factor-debit","amount_document":"3000","currency_document":"JPY","amount_local":"19.50","currency_local":"EUR"},
+  {"id":"indirect-nonunit-factors-credit","amount_document":"-3000","currency_document":"JPY","amount_local":"-450.00","currency_local":"EUR"},
+  {"id":"same-currency-half-up-with-unused-po-rate","amount_document":"3.33","currency_document":"EUR","amount_local":"3.33","currency_local":"EUR"},
+  {"id":"zero-bpmng","amount_document":"0","currency_document":"EUR","amount_local":"0","currency_local":"EUR"},
+  {"id":"round-before-convert","amount_document":"1.01","currency_document":"EUR","amount_local":"202","currency_local":"JPY"},
+  {"id":"credit-rounds-to-zero","amount_document":"0","currency_document":"EUR","amount_local":"0","currency_local":"EUR"}
+]

@@ -31,9 +31,20 @@ reference repository.
 | RBCO-WRBTR, currency DRSEG-WAERS | TST 300 | exists | TST `:143-145` |
 | TCURX decimals (62 rows; keys 7-14 outside 0-6) | TST 300; QAS 300 | exists | TST `:49`; QAS `:36` |
 | T001-WAERS | TST 300 | exists | TST `:240` |
+| EKBE key MANDT, EBELN, EBELP, ZEKKN, VGABE, GJAHR, BELNR, BUZEI | TST 300 | exists | TST `:17` |
+| EKKO key MANDT, EBELN; EKKO-BSTYP | TST 300; QAS 300 | exists | TST `:24,159`; QAS `:12` |
+| EKKO-BSTYP = F Purchase Order | QAS 300 | meaning | QAS `:12` |
+| BSIK / BSAK-EBELN, EBELP (PO reference on down-payment lines) | TST 300 | exists | TST `:159` |
+| BSIK / BSAK-UMSKZ A (down payment), F (down-payment request) | TST 300 | meaning | TST `:192-193` |
 
 **Not yet evidenced for Invoiced:** any `reconciled` row; QAS `exists` for most fields (QAS
 covered the PO pilot selection only, `docs/data-dictionary-qas-po-pilot.md:49-57`); `PRD` anything.
+
+**Searched in the reference repository and not found as real evidence:** `EKKN`, `EKET` (only
+`EKET-ETENR` is noted, as unverified: `docs/data-dictionary-notes.md:59-70`) and `BSEG` (never
+read: TST `:125`). Their dictionary entries there are synthetic. The down-payment chain names
+`DPCPT`, `DPCDT`, `DOC_STAT`, `DPCTP`, `AMT_DOCCUR_NET`, `DIDPC` and `SUBC` are "pending TST"
+(`docs/down-payment-chains-pending-tst.md`), and `/SAPPCE/TDPC*` failed discovery.
 
 ## Later measures
 

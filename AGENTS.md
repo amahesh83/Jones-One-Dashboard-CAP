@@ -62,6 +62,10 @@ PR or removing a feature, and list what the removal loses.
 - TST, QAS and DEV client 300 only. Display and read only. Every read bounded: 200 rows for
   routine checks, 500 at most, filtered by client and key. Bulk data only through the load job.
 - Only metadata and aggregate counts go into the repository.
+- Look in the old project first. Before asking the owner about an SAP table, field, code value or
+  measure rule, search `docs/field-evidence.md` and then the reference repository's `docs/` (local
+  clone: `%USERPROFILE%\Documents\Codex\projects\Jones IT Procurement Dashboard`, read only).
+  Ask only when neither has it, and add what you find to `docs/field-evidence.md`.
 
 ## Owner only (the owner merges these)
 

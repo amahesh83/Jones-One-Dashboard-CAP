@@ -39,7 +39,7 @@ Amounts are unsigned in the source ledger. `return_item=Y` negates each basis af
 
 ## Parity cases
 
-`parity/committed/input/ledger.csv` and `controls.json` use the reference canonical PO-line v1 synthetic ledger and controls. `expected.json` uses the reference committed golden totals with contributing `document_key/line_key` pairs. It covers returns, deleted values with and without history, settings exclusions, a second company and currency pair, and separate DOCUMENT/LOCAL groups. Unknown `LOEKZ` refusal is also asserted against the reference `test_po_line_publish` rule.
+`parity/committed/input/ledger.csv` and `controls.json` use the reference canonical PO-line v1 synthetic ledger and controls. `expected.json` uses the reference committed golden totals with contributing `[document_key, line_key]` pairs. It covers returns, deleted values with and without history, settings exclusions, a second company and currency pair, and separate DOCUMENT/LOCAL groups. Unknown `LOEKZ` refusal is also asserted against the reference `test_po_line_publish` rule.
 
 ## Reconciliation test
 

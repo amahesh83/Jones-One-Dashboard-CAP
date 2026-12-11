@@ -53,7 +53,7 @@ export interface CommittedGroup {
   currency: string;
   category: 'PO' | 'SCHEDULING_AGREEMENT';
   total: string;
-  row_keys: string[];
+  row_keys: Array<[string, string]>;
 }
 
 const categories = ['PO', 'CONTRACT', 'SCHEDULING_AGREEMENT', 'RFQ'];
@@ -94,8 +94,16 @@ function validateDate(value: string): void {
   if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== value) fail('invalid document date');
 }
 
-function key(row: CommittedRow): string {
-  return `${row.document_key}/${row.line_key}`;
+function validTextKey(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value === value.trim() && !/\p{C}/u.test(value);
+}
+
+function key(row: CommittedRow): [string, string] {
+  return [row.document_key, row.line_key];
+}
+
+function compareRowKey(left: [string, string], right: [string, string]): number {
+  return compareText(left[0], right[0]) || compareText(left[1], right[1]);
 }
 
 function compareText(left: string, right: string): number {
@@ -153,15 +161,19 @@ export function calculateCommitted(rows: CommittedRow[], options: CommittedOptio
   const identities = new Set<string>();
   for (const row of rows) {
     if (!row || typeof row !== 'object' || !keyPattern.test(row.company_code) ||
-      typeof row.document_key !== 'string' || row.document_key.length === 0 ||
-      typeof row.line_key !== 'string' || row.line_key.length === 0) fail('invalid line keys');
-    const identity = `${row.company_code}\0${row.document_key}\0${row.line_key}`;
+      !validTextKey(row.document_key) || !validTextKey(row.line_key)) fail('invalid line keys');
+    const identity = JSON.stringify([row.company_code, row.document_key, row.line_key]);
     if (identities.has(identity)) fail('duplicate canonical PO line');
     identities.add(identity);
     validateDate(row.document_date);
     if (!categories.includes(row.document_category) || !states.includes(row.item_state) ||
       !['Y', 'N'].includes(row.return_item)) fail('unknown category, state, or return flag');
-    if (row.loekz !== undefined && !['', 'L', 'S'].includes(row.loekz)) fail('unknown LOEKZ deletion indicator');
+    if (row.loekz !== undefined) {
+      if (!['', 'L', 'S'].includes(row.loekz)) fail('unknown LOEKZ deletion indicator');
+      if ((row.loekz === 'L' && row.item_state !== 'DELETED') ||
+        (row.loekz === 'S' && !['BLOCKED', 'HELD'].includes(row.item_state)) ||
+        (row.loekz === '' && row.item_state === 'DELETED')) fail('LOEKZ and canonical state differ');
+    }
     if (!/^[A-Z]{3}$/.test(row.currency_document) || !/^[A-Z]{3}$/.test(row.currency_local) ||
       options.company_currencies[row.company_code] !== row.currency_local) fail('declared currencies required');
     amount(row.net_document, row.currency_document, options);
@@ -183,7 +195,7 @@ export function calculateCommitted(rows: CommittedRow[], options: CommittedOptio
   const selectedCategories = new Set(options.settings.categories);
   const selectedStates = new Set(options.settings.included_states);
   const groups = new Map<string, { basis: 'DOCUMENT' | 'LOCAL'; company_code: string; currency: string;
-    category: 'PO' | 'SCHEDULING_AGREEMENT'; total: Decimal; row_keys: string[] }>();
+    category: 'PO' | 'SCHEDULING_AGREEMENT'; total: Decimal; row_keys: Array<[string, string]> }>();
 
   for (const row of rows) {
     if (!selectedCompanies.has(row.company_code) || !selectedCategories.has(row.document_category) ||
@@ -221,6 +233,6 @@ export function calculateCommitted(rows: CommittedRow[], options: CommittedOptio
       currency: group.currency,
       category: group.category,
       total: toFixedDecimal(group.total, options.currency_decimals[group.currency]),
-      row_keys: group.row_keys.sort(compareText),
+      row_keys: group.row_keys.sort(compareRowKey),
     }));
 }

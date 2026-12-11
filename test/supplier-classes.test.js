@@ -48,6 +48,28 @@ test('the six reference rules classify exclusively and unknown stays unclassifie
   assert.deepEqual(group.buckets.at(-1).row_keys, ['missing-key', 'unknown-key']);
 });
 
+test('a padded four-digit key is an employee before its overlapping 1-prefix rule', () => {
+  const [group] = calculateSupplierClasses([
+    { basis: 'DOCUMENT', company_code: 'SYNTH', currency: 'EUR', supplier_key: '00001234', amount: '7.00', row_key: 'padded-employee' },
+  ]).groups;
+  assert.equal(group.invoiced, '7.00');
+  assert.equal(group.buckets[0].amount, '0.00');
+  assert.equal(group.buckets[0].row_keys.length, 0);
+  assert.equal(group.buckets[2].amount, '7.00');
+  assert.deepEqual(group.buckets[2].row_keys, ['padded-employee']);
+});
+
+test('signed mixed-scale decimal sums stay exact beyond Number precision', () => {
+  const [group] = calculateSupplierClasses([
+    { basis: 'DOCUMENT', company_code: 'SYNTH', currency: 'EUR', supplier_key: '0000100001', amount: '9007199254740992.01', row_key: 'large-positive' },
+    { basis: 'DOCUMENT', company_code: 'SYNTH', currency: 'EUR', supplier_key: '0000100001', amount: '0.009', row_key: 'small-positive' },
+    { basis: 'DOCUMENT', company_code: 'SYNTH', currency: 'EUR', supplier_key: '0000100001', amount: '-9007199254740992.00', row_key: 'large-negative' },
+  ]).groups;
+  assert.equal(group.invoiced, '0.019');
+  assert.equal(group.buckets[0].amount, '0.019');
+  assert.deepEqual(group.buckets[0].row_keys, ['large-negative', 'large-positive', 'small-positive']);
+});
+
 test('groups stay separate by basis, company and currency; empty input is no groups', () => {
   const rows = [
     { basis: 'DOCUMENT', company_code: 'A', currency: 'EUR', supplier_key: '1001', amount: '1', row_key: 'one' },

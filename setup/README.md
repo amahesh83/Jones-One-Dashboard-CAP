@@ -28,6 +28,23 @@ fnm install; fnm use; node -v
 
 Then `npm ci`. CI (`verify`) took about 20 seconds on 2026-12-11; keep it under 5 minutes.
 
+## Database changes and recovery
+
+Every database change must work with the app version before it, so the app can go back without
+touching the data.
+
+- Add tables, views, and columns that are optional or have a default. Do not drop, rename or retype
+  anything in the release that stops using it; remove it in a later one.
+- A change that cannot meet this needs its undo written and tested before it merges, and the pull
+  request says so.
+- To roll back the app, deploy only the application modules of the previous archive and leave the
+  database as it is: `cf deploy <previous>.mtar -e <subaccount>.mtaext --version-rule ALL -m jod-srv -m jod-approuter`.
+- To roll back published numbers, point the measure back to its previous version. Nothing is deleted.
+
+Recovering lost data means recovering the whole HANA Cloud instance, not one container. The test
+instance `vob-hana-dev` is shared with Jones Vendor Onboarding (decision 21), so a recovery rewinds
+that app too: agree it with its owner first. The practice run is step 8.6 and the BTP admin runs it.
+
 ## First build PR: project skeleton (any tool)
 
 1. `cds init` with CAP Node.js and TypeScript, pinning the versions Jones Vendor Onboarding uses

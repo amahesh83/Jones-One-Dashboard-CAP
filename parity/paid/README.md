@@ -1,0 +1,3 @@
+# Paid parity
+
+The cash rows and amounts come from `tests/fixtures/canonical-payment-ledger-v1.csv` and `canonical-payment-golden.json` at reference commit `0446c82`; the reversal uses the reference payment rules and monthly query. Synthetic type `CREDIT_OFFSET` is marked key 21 from `tests/test_paid_rules.py`; `CLEARING` uses the unclassified rule there. Expected groups keep vendor payment, key-21 non-cash, unclassified and down-payment rows separate, by basis, company, currency and month, with source row keys. The reference golden includes `PAID_NET`, but rule P3 and `docs/lessons.md` section 4 withhold it, so this case has no net amount.

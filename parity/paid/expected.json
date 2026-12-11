@@ -1,0 +1,18 @@
+{
+  "groups": [
+    { "basis": "DOCUMENT", "company_code": "S001", "currency": "BHD", "entry_class": "DOWN_PAYMENT", "month": "2026-01", "total": "44.000", "row_keys": ["1500000006/001"] },
+    { "basis": "DOCUMENT", "company_code": "S001", "currency": "BHD", "entry_class": "NON_CASH_21", "month": "2026-01", "total": "11.000", "row_keys": ["1500000005/001"] },
+    { "basis": "DOCUMENT", "company_code": "S001", "currency": "BHD", "entry_class": "UNCLASSIFIED", "month": "2026-01", "total": "55.000", "row_keys": ["1500000004/001"] },
+    { "basis": "DOCUMENT", "company_code": "S001", "currency": "BHD", "entry_class": "VENDOR_PAYMENT", "month": "2026-01", "total": "132.000", "row_keys": ["1500000001/001", "1500000002/001"] },
+    { "basis": "DOCUMENT", "company_code": "S001", "currency": "BHD", "entry_class": "VENDOR_PAYMENT", "month": "2026-02", "total": "31.900", "row_keys": ["1500000003/001", "1500000007/001", "1500000008/001"] },
+    { "basis": "DOCUMENT", "company_code": "S001", "currency": "JPY", "entry_class": "VENDOR_PAYMENT", "month": "2026-03", "total": "10", "row_keys": ["1500000009/001"] },
+    { "basis": "DOCUMENT", "company_code": "S002", "currency": "JPY", "entry_class": "VENDOR_PAYMENT", "month": "2026-01", "total": "1100", "row_keys": ["0000000001/001"] },
+    { "basis": "LOCAL", "company_code": "S001", "currency": "JPY", "entry_class": "DOWN_PAYMENT", "month": "2026-01", "total": "440", "row_keys": ["1500000006/001"] },
+    { "basis": "LOCAL", "company_code": "S001", "currency": "JPY", "entry_class": "NON_CASH_21", "month": "2026-01", "total": "110", "row_keys": ["1500000005/001"] },
+    { "basis": "LOCAL", "company_code": "S001", "currency": "JPY", "entry_class": "UNCLASSIFIED", "month": "2026-01", "total": "550", "row_keys": ["1500000004/001"] },
+    { "basis": "LOCAL", "company_code": "S001", "currency": "JPY", "entry_class": "VENDOR_PAYMENT", "month": "2026-01", "total": "1320", "row_keys": ["1500000001/001", "1500000002/001"] },
+    { "basis": "LOCAL", "company_code": "S001", "currency": "JPY", "entry_class": "VENDOR_PAYMENT", "month": "2026-02", "total": "319", "row_keys": ["1500000003/001", "1500000007/001", "1500000008/001"] },
+    { "basis": "LOCAL", "company_code": "S001", "currency": "JPY", "entry_class": "VENDOR_PAYMENT", "month": "2026-03", "total": "10", "row_keys": ["1500000009/001"] },
+    { "basis": "LOCAL", "company_code": "S002", "currency": "BHD", "entry_class": "VENDOR_PAYMENT", "month": "2026-01", "total": "0.110", "row_keys": ["0000000001/001"] }
+  ]
+}

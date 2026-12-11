@@ -34,6 +34,11 @@
       "ieee754compatible": true
     },
     "requires": {
+      "kinds": {
+        "sqlite": {
+          "impl": "./db/sqlite-exact.js"
+        }
+      },
       "[development]": {
         "db": {
           "kind": "sqlite",

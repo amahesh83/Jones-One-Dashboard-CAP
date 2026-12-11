@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  addDecimal,
+  compareDecimal,
+  parseDecimal,
+  roundHalfUp,
+  shiftDecimal,
+  subtractDecimal,
+  toFixedDecimal,
+} from '../srv/measures/decimal.ts';
+import { parseCsv } from '../srv/measures/csv.ts';
+
+test('exact decimal helpers preserve precision and round half up', () => {
+  const large = parseDecimal('12345678901234567890.01');
+  const cents = parseDecimal('0.02');
+  assert.equal(toFixedDecimal(addDecimal(large, cents), 2), '12345678901234567890.03');
+  assert.equal(toFixedDecimal(subtractDecimal(cents, large), 2), '-12345678901234567889.99');
+  assert.equal(compareDecimal(large, cents), 1);
+  assert.equal(compareDecimal(parseDecimal('-0'), parseDecimal('0.00')), 0);
+  assert.equal(toFixedDecimal(shiftDecimal(parseDecimal('1.23'), 2), 2), '123.00');
+  assert.equal(toFixedDecimal(roundHalfUp(parseDecimal('1.005'), 2), 2), '1.01');
+  assert.equal(toFixedDecimal(roundHalfUp(parseDecimal('-1.005'), 2), 2), '-1.01');
+  assert.throws(() => parseDecimal('1e3'), /plain decimal/);
+  assert.throws(() => toFixedDecimal(parseDecimal('1.001'), 2), /precision/);
+});
+
+test('CSV helper handles quoting, CRLF, embedded newlines and final record breaks', () => {
+  assert.deepEqual(parseCsv('key,note\r\n1,"a, b"\r\n2,"say ""yes""\nnow"\r\n'), [
+    ['key', 'note'],
+    ['1', 'a, b'],
+    ['2', 'say "yes"\nnow'],
+  ]);
+  assert.deepEqual(parseCsv(''), []);
+  assert.deepEqual(parseCsv('a,b\n,'), [['a', 'b'], ['', '']]);
+  assert.throws(() => parseCsv('a,"unfinished'), /unterminated/i);
+  assert.throws(() => parseCsv('"a"x,b'), /after closing quote/);
+});

@@ -84,12 +84,15 @@ test('a failed load cannot be restaged with replacement controls', async () => {
   assert.equal(await activeVersion(db), null);
 });
 
-test('an amount a float cannot hold reconciles and is kept exactly', async () => {
+test('a very large amount reconciles exactly; one too long to hold is refused, not rounded', async () => {
   const db = await database();
   const load_id = await loadSynthetic(db, 'invoiced');
-  // SAP stores two decimals and BHD has three, so this invoice is 900719925474.093 dinars.
-  await db.run(cds.ql.UPDATE('jod.raw.BSIK').set({ DMBTR: '9007199254740.93' })
+  const invoice = (DMBTR) => db.run(cds.ql.UPDATE('jod.raw.BSIK').set({ DMBTR })
     .where({ load_id, MANDT: '300', BELNR: '1900000002' }));
+  // Sixteen digits: left to itself SQLite would store ...409.94 and staging would reconcile that.
+  await assert.rejects(invoice('90071992547409.93'), /cannot hold this amount exactly/);
+  // SAP stores two decimals and BHD has three, so this invoice is 900719925474.093 dinars.
+  await invoice('9007199254740.93');
   await buildInvoiced(db, load_id);
   const expected = controls.map((c) => (c.company_code === 'S002' && c.basis === 'LOCAL'
     ? { ...c, total: '900719925474.093' } : c));

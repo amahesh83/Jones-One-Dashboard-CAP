@@ -1,0 +1,56 @@
+// MART: what screens read. A load goes live only as a checked version, by moving one pointer.
+// Nothing here is ever deleted, so rolling back is moving the pointer back.
+using { jod.core } from './core';
+
+namespace jod.mart;
+
+// One staged batch of a measure. Only status 'checked' can ever go live.
+@assert.unique.load: [measure, load_id]
+entity Versions {
+  key measure   : String(20);
+  key version   : Integer;
+      load_id   : String(36) not null;
+      status    : String(7) not null; // checked or failed
+      problem   : String(500) not null;
+      staged_at : Timestamp not null;
+}
+
+// A version's control totals by company, posting month and currency.
+entity ControlTotals {
+  key measure      : String(20);
+  key version      : Integer;
+  key company_code : String(4);
+  key period       : String(7);
+  key basis        : String(8);
+  key currency     : String(3);
+      lines        : Integer not null;
+      total        : Decimal(28, 6) not null;
+}
+
+// One row per measure: the live version, and the one that was live before it.
+entity Active {
+  key measure    : String(20);
+      version    : Integer not null;
+      previous   : Integer;
+      changed_at : Timestamp not null;
+}
+
+view InvoiceLines as
+  select from core.InvoiceLines as line
+  inner join Versions as batch
+    on batch.load_id = line.load_id and batch.measure = 'invoiced' and batch.status = 'checked'
+  {
+    key batch.version,
+    key line.company_code,
+    key line.document_key,
+    key line.line_key,
+        line.posting_date,
+        line.origin,
+        line.event_kind,
+        line.net_document,
+        line.currency_document,
+        line.net_local,
+        line.currency_local,
+        line.reversal_document,
+        line.reversal_line
+  };

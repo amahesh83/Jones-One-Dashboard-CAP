@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { allocatePlanned, applySavedScope, parseSavedScope } from '../srv/measures/allocation.ts';
+
+const root = new URL('../parity/allocation/', import.meta.url);
+const input = JSON.parse(readFileSync(new URL('input.json', root), 'utf8'));
+const expected = JSON.parse(readFileSync(new URL('expected.json', root), 'utf8'));
+test('planned shares match reference golden and saved scope filters only after allocation', () => {
+  const allocated = allocatePlanned(input.lines, input.options);
+  assert.deepEqual(allocated, expected.allocated);
+  const scoped = applySavedScope(allocated, parseSavedScope(JSON.stringify(input.scope)));
+  assert.deepEqual(scoped, expected.scoped);
+  assert.equal(scoped[0].amount, '0.02'); // account share, not PO1's unsplit 0.10
+  assert.equal(allocated.find(row => row.document_key === 'PO3').amount, '2.000');
+});
+test('split is once-only, half-even, and remainder follows the largest share then first tie', () => {
+  const first = input.lines[0];
+  assert.deepEqual(allocatePlanned([first], input.options).map(row => row.amount), ['0.04','0.02','0.02','0.02']);
+  const negative = { ...first, amount: '-0.100' };
+  assert.deepEqual(allocatePlanned([negative], input.options).map(row => row.amount), ['-0.04','-0.02','-0.02','-0.02']);
+  assert.throws(() => allocatePlanned([first, first], input.options), /more than once/);
+  assert.throws(() => allocatePlanned([first], { ...input.options, rounding: undefined }), /rounding/);
+});
+test('saved scopes are strict, versioned, and ALL or ANY across listed dimensions', () => {
+  const allocated = allocatePlanned(input.lines, input.options);
+  const base = { revision: 'scope-v1', name: 'IT', version: 2, combine: 'ALL', cost_centers: ['CC10'], wbs_elements: [], gl_accounts: ['620000'] };
+  assert.deepEqual(applySavedScope(allocated, parseSavedScope(JSON.stringify(base))), []);
+  assert.throws(() => parseSavedScope(JSON.stringify({ ...base, version: 0 })), /scope/);
+  assert.throws(() => parseSavedScope(JSON.stringify({ ...base, cost_centers: [] , gl_accounts: [] })), /criterion/);
+  assert.throws(() => parseSavedScope(JSON.stringify({ ...base, cost_centers: ['CC 10'] })), /scope/);
+});

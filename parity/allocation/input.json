@@ -1,0 +1,17 @@
+{
+  "options": { "currency_decimals": { "BHD": 3, "EUR": 2, "JPY": 0 }, "rounding": "HALF_EVEN" },
+  "lines": [
+    { "company_code": "C001", "document_key": "PO1", "line_key": "10", "basis": "DOCUMENT", "currency": "EUR", "amount": "0.10", "shares": [
+      { "account_line": "001", "share": "1", "cost_center": "CC10", "wbs_element": "", "gl_account": "600000" },
+      { "account_line": "002", "share": "1", "cost_center": "CC20", "wbs_element": "", "gl_account": "600000" },
+      { "account_line": "003", "share": "1", "cost_center": "CC30", "wbs_element": "", "gl_account": "600000" },
+      { "account_line": "004", "share": "1", "cost_center": "CC40", "wbs_element": "", "gl_account": "600000" }
+    ] },
+    { "company_code": "C001", "document_key": "PO2", "line_key": "20", "basis": "LOCAL", "currency": "JPY", "amount": "10", "shares": [
+      { "account_line": "001", "share": "1", "cost_center": "CC10", "wbs_element": "", "gl_account": "610000" },
+      { "account_line": "002", "share": "3", "cost_center": "", "wbs_element": "WB1", "gl_account": "610000" }
+    ] },
+    { "company_code": "C001", "document_key": "PO3", "line_key": "30", "basis": "DOCUMENT", "currency": "BHD", "amount": "2.000", "shares": [] }
+  ],
+  "scope": { "revision": "scope-v1", "name": "Synthetic IT", "version": 1, "combine": "ANY", "cost_centers": ["CC40"], "wbs_elements": [], "gl_accounts": [] }
+}

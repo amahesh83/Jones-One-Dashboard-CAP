@@ -38,6 +38,16 @@ function checkEntity(entity: any, entityName: string): string {
   for (const clause of ['where', 'having', 'groupBy', 'limit', 'orderBy', 'distinct', 'excluding', 'one']) {
     if (select[clause]) throw bad(`it uses ${clause}`);
   }
+  // The rows are read from the table, not through the entity, so a read policy on the entity would not apply.
+  // The service's own @requires is checked before the function runs; anything finer is refused.
+  for (const key of Object.keys(entity)) {
+    if (/^@(restrict|requires|ams|cds\.query\.restrict)/.test(key)) throw bad(`it carries ${key}, which an export cannot enforce`);
+  }
+  for (const [name, element] of Object.entries<any>(entity.elements ?? {})) {
+    for (const key of Object.keys(element)) {
+      if (/^@(restrict|requires|ams)/.test(key)) throw bad(`${name} carries ${key}, which an export cannot enforce`);
+    }
+  }
   for (const column of select.columns ?? []) {
     const plain = column === '*' || (column?.ref?.length === 1 && (column.as ?? column.ref[0]) === column.ref[0]
       && Object.keys(column).every((key) => key === 'ref' || key === 'as'));
@@ -58,13 +68,18 @@ function checkEntity(entity: any, entityName: string): string {
   }
   if (!/^[a-z0-9-]+$/.test(entity['@jod.export.file'])) throw bad('@jod.export.file is a lowercase word');
   const date = entity['@jod.export.date'];
-  if (date !== undefined && !known(date)) throw bad('@jod.export.date must be a column of the entity');
+  // A date range is compared as YYYY-MM-DD bounds, which only a date column answers correctly.
+  if (date !== undefined && !(known(date) && elements[date].type === 'cds.Date')) {
+    throw bad('@jod.export.date must be a column of type Date');
+  }
   if (!known('company_code') || !known('version')) throw bad('it needs company_code and version columns');
   for (const name of columns) {
     const currency = elements[name]['@jod.currency'];
     if (currency !== undefined && !(known(currency) && columns.includes(currency))) {
       throw bad(`${name} is an amount whose currency column is not exported`);
     }
+    // An amount is only shown with its currency, so the currency is never a name that gets withheld.
+    if (currency !== undefined && elements[currency]['@jod.name']) throw bad(`${name} has a currency column marked @jod.name`);
     // A decimal is an amount, and an amount is only shown with its currency.
     if (/^cds\.(Decimal|DecimalFloat|Double)$/.test(elements[name].type) && currency === undefined) {
       throw bad(`${name} is a decimal without @jod.currency`);
@@ -111,6 +126,13 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
     if (element['@jod.name'] && !named) continue;
     columns.push([name, element['@jod.currency'] ? 'amount' : 'text']);
     if (name === 'company_code' && named) columns.push(['company_name', 'text']);
+  }
+  // What the reader sees is checked again after withholding: no amount without its currency beside it.
+  for (const [name, kind] of columns) {
+    const currency = entity.elements[name]?.['@jod.currency'];
+    if (kind === 'amount' && !columns.some(([other]) => other === currency)) {
+      throw new Error(`${name} would be exported without its currency column ${currency}`);
+    }
   }
   // Every cell is a string: an unknown value is a blank cell, an amount carries its currency's places, and an
   // amount that has a value but no currency stops the export rather than showing a bare number.

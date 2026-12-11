@@ -21,7 +21,7 @@ const entity = (extra = {}) => ({
   kind: 'entity',
   query: { SELECT: { from: { ref: ['jod.mart.InvoiceLines'] } } },
   elements: {
-    version: element(), company_code: element(), posting_date: element(), document_key: element(),
+    version: element(), company_code: element(), posting_date: element({ type: 'cds.Date' }), document_key: element(),
     net_document: element({ type: 'cds.Decimal', '@jod.currency': 'currency_document' }), currency_document: element(),
     reversal_document: element({ '@jod.name': true }),
   },
@@ -45,8 +45,9 @@ cds.model.definitions['TestService.Totals'] = {
     lines: element({ type: 'cds.Integer' }), total: element({ type: 'cds.Decimal', '@jod.currency': 'currency' }),
   },
   '@jod.export.measure': 'invoiced', '@jod.export.view': 'Totals', '@jod.export.definition': 'A test.',
-  '@jod.export.file': 'totals', '@jod.export.date': 'period',
-  '@jod.export.order': ['company_code', 'period', 'basis', 'currency'],
+  '@jod.export.file': 'totals',
+  // Not the table's own key order (company, period, basis, currency), so removing the sort shows.
+  '@jod.export.order': ['currency', 'company_code', 'period', 'basis'],
   '@jod.export.columns': ['company_code', 'period', 'basis', 'currency', 'lines', 'total'],
 };
 
@@ -66,6 +67,11 @@ const wrong = {
   AmountWithoutCurrency: entity({ '@jod.export.columns': ['document_key', 'net_document'] }),
   DecimalWithoutCurrency: entity({ elements: { ...entity().elements, net_local: element({ type: 'cds.Decimal' }) },
     '@jod.export.columns': ['document_key', 'net_local'] }),
+  NotADate: entity({ '@jod.export.date': 'company_code' }),
+  CurrencyIsAName: entity({ elements: { ...entity().elements, currency_document: element({ '@jod.name': true }) } }),
+  Restricted: entity({ '@restrict': [{ grant: 'READ', to: 'DASH_Admin' }] }),
+  RequiresRole: entity({ '@requires': 'DASH_Admin' }),
+  ColumnRestricted: entity({ elements: { ...entity().elements, document_key: element({ '@restrict': [{ grant: 'READ', to: 'x' }] }) } }),
   UnmarkedName: entity({ '@jod.export.columns': ['document_key', 'supplier_name'],
     elements: { ...entity().elements, supplier_name: element() } }),
 };
@@ -102,13 +108,17 @@ test('amounts take their currency places from the column they are marked with', 
   assert.match(text, /,-?\d+,JPY\r\n/);
 });
 
-test('the date range filters on the entity\'s date column, and an entity without one refuses it', async () => {
-  const all = (await run(viewer, 'TestService.Rows')).text.split('\r\n').length;
-  const some = (await run(viewer, 'TestService.Rows', { date_from: '2026-01-01', date_to: '2026-01-01' })).text.split('\r\n').length;
-  assert.ok(some < all);
+test("the date range filters on the entity's date column, and an entity without one refuses it", async () => {
+  const keys = async (data) => (await run(viewer, 'TestService.Rows', data)).text.replace(/^\uFEFF/, '').split('\r\n')
+    .filter((line) => line && !line.startsWith('# ')).slice(1).map((line) => line.split(',').slice(0, 2).join(' '));
+  // In the entity's order (document key first), not the table's (company first).
+  assert.deepEqual(await keys({}), [
+    'FI-2026-1700000001 S001', 'FI-2026-1900000001 S001', 'FI-2026-1900000002 S002',
+    'MM-2026-5100000001 S001', 'MM-2026-5100000002 S001',
+  ]);
+  assert.deepEqual(await keys({ date_from: '2026-01-02', date_to: '2026-01-03' }), ['FI-2026-1900000001 S001', 'MM-2026-5100000002 S001']);
   await assert.rejects(run(viewer, 'TestService.NoDate', { date_from: '2026-01-01', date_to: '2026-01-31' }), /no date to filter/);
 });
-
 test('scope, version and the export audit do not depend on the entity', async () => {
   await assert.rejects(run(viewer, 'TestService.Rows', { companies: 'S003' }), /No access to a chosen company/);
   await assert.rejects(run(viewer, 'TestService.Rows', { expected_version: 2 }), /changed since this view was loaded/);
@@ -129,21 +139,20 @@ test('an entity that is not set up for export is refused', async () => {
   await assert.rejects(run(viewer, 'TestService.Missing'), /not set up for export/);
 });
 
-test("rows come out in the entity's own order, with its own date column and an unannotated integer", async () => {
+test("rows come out in the entity's own order, with an unannotated integer and no date range", async () => {
   const expected = [
     'company_code,period,basis,currency,lines,total',
     'S001,2026-01,DOCUMENT,BHD,4,80.000',
+    'S002,2026-01,LOCAL,BHD,1,0.250',
     'S001,2026-01,LOCAL,JPY,4,800',
     'S002,2026-01,DOCUMENT,JPY,1,100',
-    'S002,2026-01,LOCAL,BHD,1,0.250',
   ];
   const body = (result) => result.text.replace(/^\uFEFF/, '').split('\r\n').filter((line) => line && !line.startsWith('# '));
   const { header, ...all } = await run(viewer, 'TestService.Totals');
   assert.deepEqual(body(all), expected);
   assert.equal(header, expected[0]);
-  // The range is on `period`: it keeps January and drops what is after it, which no posting date could do.
-  assert.equal(body(await run(viewer, 'TestService.Totals', { date_from: '2025-12-01', date_to: '2026-01-31' })).length, 5);
-  assert.deepEqual(body(await run(viewer, 'TestService.Totals', { date_from: '2026-02-01', date_to: '2026-03-01' })), [expected[0]]);
+  // It has no date column, so a range is refused rather than ignored.
+  await assert.rejects(run(viewer, 'TestService.Totals', { date_from: '2026-01-01', date_to: '2026-01-31' }), /no date to filter/);
   // The same through the Excel writer, where an integer is not a string.
   const sheet = await run(viewer, 'TestService.Totals', { format: 'xlsx' });
   assert.equal(sheet.out.$mediaContentDispositionFilename, 'jod_totals_v1.xlsx');

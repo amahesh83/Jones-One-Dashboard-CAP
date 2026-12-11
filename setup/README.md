@@ -38,7 +38,7 @@ touching the data.
 - A change that cannot meet this needs its undo written and tested before it merges, and the pull
   request says so.
 - To roll back the app, deploy only the application modules of the previous archive and leave the
-  database as it is: `cf deploy <previous>.mtar -m jod-srv -m jod-approuter`.
+  database as it is: `cf deploy <previous>.mtar -e <subaccount>.mtaext --version-rule ALL -m jod-srv -m jod-approuter`.
 - To roll back published numbers, point the measure back to its previous version. Nothing is deleted.
 
 Recovering lost data means recovering the whole HANA Cloud instance, not one container. The test

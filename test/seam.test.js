@@ -1,7 +1,7 @@
 // The seam: staging, publishing and reading work for any measure name, and synthetic scenarios are
 // found by folder. Invoiced is only the first measure to use it.
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -84,6 +84,31 @@ test('synthetic scenarios are the folders next to the masters, and nothing else 
   assert.ok(!found.includes('masters'));
   for (const name of ['masters', 'nope', '../synthetic/invoiced', 'Invoiced', '']) {
     await assert.rejects(loadSynthetic(db, name), /Unknown synthetic scenario/, name);
+  }
+});
+
+test('a root given without its closing slash loads from that folder, not from beside it', async () => {
+  const real = new URL('../load/synthetic/', import.meta.url);
+  const [header, ...lines] = readFileSync(new URL('invoiced/BKPF.csv', real), 'utf8').trim().split('\n');
+  const outer = mkdtempSync(join(tmpdir(), 'jod-synthetic-'));
+  try {
+    // The same scenario name in the folder and in its parent, with different rows in each.
+    for (const [dir, count] of [[join(outer, 'inner'), 2], [outer, 5]]) {
+      mkdirSync(join(dir, 'probe'), { recursive: true });
+      cpSync(new URL('masters/', real), join(dir, 'masters'), { recursive: true });
+      writeFileSync(join(dir, 'probe', 'BKPF.csv'), [header, ...lines.slice(0, count)].join('\n'));
+    }
+    const rows = async (root) => {
+      const load_id = await loadSynthetic(db, 'probe', root);
+      return (await db.run(cds.ql.SELECT.from('jod.raw.BKPF').where({ load_id }))).length;
+    };
+    const inner = join(outer, 'inner');
+    assert.deepEqual(scenarios(pathToFileURL(inner)), ['probe']);
+    assert.equal(await rows(pathToFileURL(inner)), 2, 'without the slash');
+    assert.equal(await rows(pathToFileURL(`${inner}/`)), 2, 'with the slash');
+    assert.equal(await rows(pathToFileURL(outer)), 5, 'the parent, as itself');
+  } finally {
+    rmSync(outer, { recursive: true, force: true });
   }
 });
 

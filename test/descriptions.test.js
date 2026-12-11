@@ -39,6 +39,20 @@ test('missing, blank, or ambiguous text retains the code and says unavailable', 
   }
 });
 
+test('ambiguous workspace-language text cannot be masked by a unique English fallback', () => {
+  const result = resolveDescription('company', 'C001', [
+    row('company', 'C001', 'DE', 'Synthetische Firma Eins'),
+    row('company', 'C001', 'DE', 'Synthetische Firma Zwei'),
+    row('company', 'C001', 'EN', 'Synthetic Company'),
+  ], 'DE', 'EN');
+
+  assert.equal(result.code, 'C001');
+  assert.equal(result.description, null);
+  assert.equal(result.language, null);
+  assert.equal(result.status, 'unavailable');
+  assert.equal(result.label, 'C001 (Description unavailable)');
+});
+
 test('text for another kind or code cannot become a guessed description', () => {
   const rows = [row('material', 'M001', 'EN', 'Synthetic Material')];
   assert.equal(resolveDescription('material-group', 'M001', rows, 'EN', 'EN').status, 'unavailable');

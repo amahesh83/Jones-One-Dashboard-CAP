@@ -34,11 +34,17 @@ export interface DescriptionLabel {
   readonly label: string;
 }
 
-function textFor(rows: readonly SapTextRow[], kind: DescriptionKind, code: string, language: string): string | null {
+type TextLookup =
+  | { readonly status: 'missing' }
+  | { readonly status: 'ambiguous' }
+  | { readonly status: 'found'; readonly text: string };
+
+function textFor(rows: readonly SapTextRow[], kind: DescriptionKind, code: string, language: string): TextLookup {
   const matches = rows.filter((row) => row.kind === kind && row.code === code && row.language === language);
-  if (matches.length !== 1) return null;
+  if (matches.length > 1) return { status: 'ambiguous' };
+  if (matches.length === 0) return { status: 'missing' };
   const text = matches[0].text.trim();
-  return text.length === 0 ? null : text;
+  return text.length === 0 ? { status: 'missing' } : { status: 'found', text };
 }
 
 /**
@@ -56,9 +62,16 @@ export function resolveDescription(
   if (!workspaceLanguage || !englishLanguage) throw new Error('Workspace and English language keys are required');
 
   const localized = textFor(rows, kind, code, workspaceLanguage);
-  const fallback = workspaceLanguage === englishLanguage ? null : textFor(rows, kind, code, englishLanguage);
-  const description = localized ?? fallback;
-  const language = localized ? workspaceLanguage : fallback ? englishLanguage : null;
+  // Ambiguity is a data-quality failure, not a missing translation: do not mask it with English.
+  const fallback = localized.status === 'missing' && workspaceLanguage !== englishLanguage
+    ? textFor(rows, kind, code, englishLanguage)
+    : { status: 'missing' } as const;
+  const selected = localized.status === 'found' ? localized
+    : localized.status === 'ambiguous' ? localized : fallback;
+  const description = selected.status === 'found' ? selected.text : null;
+  const language = localized.status === 'found' ? workspaceLanguage
+    : localized.status === 'ambiguous' ? null
+      : fallback.status === 'found' ? englishLanguage : null;
   return {
     kind,
     code,

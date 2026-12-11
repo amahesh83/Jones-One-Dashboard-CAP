@@ -20,7 +20,8 @@ item category, material, and material group.
 | Workspace SAP-language text | Preferred when exactly one nonblank row matches kind, code and language |
 | English SAP-language text | Fallback when the workspace text is absent; the language key is supplied by the evidence-backed loader |
 | Missing or blank text | `description: null`, `status: unavailable`, and `<code> (Description unavailable)` |
-| Duplicate matching rows | Treated as ambiguous; no text is selected for that language |
+| Duplicate workspace-language rows | Treated as ambiguous; fail unavailable without English fallback |
+| Duplicate English fallback rows | Treated as ambiguous; no text is selected |
 | Available text | `<code> — <description>`; result records the language actually used |
 
 The resolver consumes normalized rows only. It does not connect to SAP, choose source tables,

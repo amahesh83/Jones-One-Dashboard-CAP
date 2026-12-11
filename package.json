@@ -36,7 +36,7 @@
     "requires": {
       "kinds": {
         "sqlite": {
-          "impl": "./db/sqlite-exact.js"
+          "impl": "./srv/sqlite-exact.js"
         }
       },
       "[development]": {

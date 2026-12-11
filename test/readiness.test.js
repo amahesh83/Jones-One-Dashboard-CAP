@@ -73,7 +73,12 @@ test('the card is the sum of its rows, for the caller\'s companies only', async 
   const rows = (await get('alice', "Lines?companies=all&$filter=origin eq 'PO'")).body.value;
   const card = body.totals.find((t) => t.basis === 'DOCUMENT' && t.origin === 'PO');
   assert.equal(rows.length, card.lines);
-  assert.equal(rows.reduce((sum, row) => sum + Number(row.net_document), 0), Number(card.total));
+  // Added as whole numbers of a millionth, so no float can hide a lost digit.
+  const millionths = (text) => {
+    const [whole, places = ''] = text.split('.');
+    return BigInt(whole + places.padEnd(6, '0'));
+  };
+  assert.equal(rows.reduce((sum, row) => sum + millionths(row.net_document), 0n), millionths(card.total));
 });
 
 test('no data: the period is covered but holds nothing', async () => {

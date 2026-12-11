@@ -53,6 +53,22 @@ test('an amount that cannot be held exactly is refused, not rounded', async () =
   assert.deepEqual(await stored('C'), ['1.000000']);
 });
 
+test('a total is exact, or refused, never rounded', async () => {
+  const total = async (load_id, amounts) => {
+    if (amounts.length) await store(load_id, amounts);
+    const [row] = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }).columns(
+      { func: 'sum', args: [{ ref: ['net_local'] }], as: 'total', cast: { type: 'cds.Decimal', precision: 28, scale: 6 } }));
+    return row.total;
+  };
+  assert.equal(await total('E', ['999999999999.999', '-0.998', '0.1']), '999999999999.101000');
+  assert.equal(await total('F', ['-0.250', '0.1', '0.2', '-80']), '-79.950000');
+  assert.equal(await total('none', []), null);
+  // Each line fits; the totals take sixteen digits (…999.998 and …111.111).
+  const refused = /cannot hold this amount exactly/;
+  await assert.rejects(total('G', ['999999999999.999', '999999999999.999']), refused);
+  await assert.rejects(total('H', ['123456789012.345', '987654321098.765', '0.001']), refused);
+});
+
 test('amounts are still numbers to the database', async () => {
   await store('D', ['9.5', '100', '10.00', '10']);
   const [{ top }] = await db.run(SELECT.from('jod.core.InvoiceLines')

@@ -91,6 +91,12 @@ test('B11 exact decimal sum supports carry beyond operand width and exponent amo
   assert.equal(creatorSplit([row({ amount: '1E+50' })], options).groups[0].amount, '1.000000000000000000000000000E+50');
   assert.equal(creatorSplit([row({ amount: '1E-7' })], options).groups[0].amount, '1E-7');
   assert.equal(creatorSplit([row({ amount: ' ١٢.٣٠ ' })], options).groups[0].amount, '12.30');
+  // A zero's exponent raises the precision of the total, as in the reference.
+  const zero = creatorSplit([row({ amount: '1E+50' }), row({ document_key: 'R2', amount: '0E+80' })], options);
+  assert.equal(zero.groups[0].amount, `1.${'0'.repeat(32)}E+50`);
+  // Python's whitespace is stripped from an amount; a byte-order mark is not whitespace to it.
+  assert.equal(creatorSplit([row({ amount: '\x1c5\x85' })], options).groups[0].amount, '5');
+  assert.throws(() => creatorSplit([row({ amount: '\ufeff5' })], options), /exact decimal/);
 });
 
 test('B11 company scope uses exact printable keys and rejects nonprintable values', () => {

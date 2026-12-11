@@ -73,9 +73,13 @@ function normalizeDecimalDigits(value: string): string {
   }).join('');
 }
 
+// What the reference strips from around an amount: Python's whitespace, which counts U+001C to
+// U+001F and U+0085 and, unlike String.trim(), not U+FEFF.
+const AMOUNT_PADDING = /^[\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+
 function parseAmount(text: string): ExactAmount {
   if (typeof text !== 'string' || text.includes('_')) refuse('Amount must be an exact decimal');
-  const normalized = normalizeDecimalDigits(text.trim());
+  const normalized = normalizeDecimalDigits(text.replace(AMOUNT_PADDING, ''));
   const match = /^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?$/.exec(normalized);
   if (!match) refuse('Amount must be an exact decimal');
   const exponent = Number(match[3] ?? 0);
@@ -298,7 +302,8 @@ export function creatorSplit(
     for (const row of inScope) {
       const exponent = -row.amount.scale;
       const digits = (row.amount.coefficient < 0n ? -row.amount.coefficient : row.amount.coefficient).toString().length;
-      const adjusted = row.amount.coefficient === 0n ? 0 : digits - 1 + exponent;
+      // A zero counts its exponent too, as the reference does: 0E+80 has magnitude 80.
+      const adjusted = digits - 1 + exponent;
       lowestExponent = Math.min(lowestExponent, exponent);
       highestAdjusted = Math.max(highestAdjusted, adjusted);
     }

@@ -13,6 +13,15 @@ All three tools read this file (`CLAUDE.md` points here). These are the only pro
   and model; the review comment names the reviewer's.
 - **Merger**: the reviewer that approved, once the merge conditions below hold.
 
+| Tool | Developer | Reviewer |
+|---|---|---|
+| Claude Code | `claude-sonnet-5-5`, effort high | `claude-opus-5-5`, effort medium |
+| Codex | `gpt-6-luna`, `model_reasoning_effort` high | `gpt-6.2-sol`, `model_reasoning_effort` medium |
+| OpenCode | `opencode-go/deepseek-v4.1-flash`, `#high` variant | `opencode-go/glm-5.3`, `#high` variant |
+
+- Whoever has usage and availability takes the work.
+- Run the model and effort listed for your role. If the model you are running does not
+  match, stop and tell the owner before building or reviewing.
 ## Pull requests
 
 - One purpose per PR, about 400 lines or less. A new finding during review becomes a new PR.

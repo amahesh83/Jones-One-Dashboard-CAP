@@ -1,4 +1,4 @@
-import { addDecimal, parseDecimal, toFixedDecimal } from './decimal.ts';
+import { addDecimal, parseDecimal, toFixedDecimal, type Decimal } from './decimal.ts';
 
 export type PaidClass = 'VENDOR_PAYMENT' | 'NON_CASH_21' | 'UNCLASSIFIED' | 'DOWN_PAYMENT';
 
@@ -6,8 +6,13 @@ export interface PaidGroup {
   basis: 'DOCUMENT' | 'LOCAL';
   company_code: string;
   currency: string;
-  entry_class: PaidClass;
   month: string;
+  paid_total: string;
+  classes: PaidClassTotal[];
+}
+
+export interface PaidClassTotal {
+  entry_class: PaidClass;
   total: string;
   row_keys: string[];
 }
@@ -28,8 +33,14 @@ interface PaymentRow {
   currency_local: string;
 }
 
-interface GroupAccumulator extends Omit<PaidGroup, 'total'> {
-  amount: ReturnType<typeof parseDecimal>;
+interface ClassAccumulator {
+  amount: Decimal;
+  row_keys: string[];
+}
+
+interface GroupAccumulator extends Omit<PaidGroup, 'paid_total' | 'classes'> {
+  paid_amount: Decimal;
+  classes: Map<PaidClass, ClassAccumulator>;
 }
 
 const fields = [
@@ -48,13 +59,13 @@ function validDate(value: string): string {
 
 function classify(row: PaymentRow): PaidClass | undefined {
   if (row.document_type === 'ZR') return undefined;
+  if (row.posting_key === '21') return 'NON_CASH_21';
   if (row.entry_type === 'DOWN_PAYMENT') {
     return row.document_type === 'ZP' || row.document_type === 'KZ' ? 'DOWN_PAYMENT' : undefined;
   }
   if (row.entry_type === 'CASH_PAYMENT') {
     return row.document_type === 'ZP' || row.document_type === 'KZ' ? 'VENDOR_PAYMENT' : undefined;
   }
-  if (row.posting_key === '21') return 'NON_CASH_21';
   if (row.entry_type === 'CLEARING') return 'UNCLASSIFIED';
   return undefined;
 }
@@ -92,30 +103,45 @@ export function calculatePaid(rows: PaymentRow[], currencyDecimals: Record<strin
       const places = currencyDecimals[currency];
       if (!Number.isInteger(places) || places < 0 || places > 6) throw new Error(`Unsupported currency precision: ${currency}`);
       const amount = parseDecimal(amountText);
+      if (amount.coefficient < 0n) throw new Error('Paid source amounts must be unsigned magnitudes');
+      toFixedDecimal(amount, places);
       const signed = sign < 0 ? { ...amount, coefficient: -amount.coefficient } : amount;
-      const key = [basis, row.company_code, currency, entryClass, day.slice(0, 7)].join('|');
-      const current = groups.get(key);
-      if (current) {
-        current.amount = addDecimal(current.amount, signed);
-        current.row_keys.push(rowKey);
-      } else {
-        groups.set(key, {
+      const key = [basis, row.company_code, currency, day.slice(0, 7)].join('|');
+      let current = groups.get(key);
+      if (!current) {
+        current = {
           basis,
           company_code: row.company_code,
           currency,
-          entry_class: entryClass,
           month: day.slice(0, 7),
-          row_keys: [rowKey],
-          amount: signed,
-        });
+          paid_amount: parseDecimal('0'),
+          classes: new Map(),
+        };
+        groups.set(key, current);
       }
+      const classGroup = current.classes.get(entryClass);
+      if (classGroup) {
+        classGroup.amount = addDecimal(classGroup.amount, signed);
+        classGroup.row_keys.push(rowKey);
+      } else {
+        current.classes.set(entryClass, { amount: signed, row_keys: [rowKey] });
+      }
+      if (entryClass === 'VENDOR_PAYMENT') current.paid_amount = addDecimal(current.paid_amount, signed);
     }
   }
 
   const order: Record<string, number> = { DOCUMENT: 0, LOCAL: 1 };
   const result = [...groups.values()].sort((a, b) =>
     order[a.basis] - order[b.basis] || a.company_code.localeCompare(b.company_code) ||
-    a.currency.localeCompare(b.currency) || a.entry_class.localeCompare(b.entry_class) || a.month.localeCompare(b.month),
-  ).map(({ amount, ...group }) => ({ ...group, total: toFixedDecimal(amount, currencyDecimals[group.currency]!) }));
+    a.currency.localeCompare(b.currency) || a.month.localeCompare(b.month),
+  ).map(({ paid_amount, classes, ...group }) => ({
+    ...group,
+    paid_total: toFixedDecimal(paid_amount, currencyDecimals[group.currency]!),
+    classes: [...classes.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([entry_class, value]) => ({
+      entry_class,
+      total: toFixedDecimal(value.amount, currencyDecimals[group.currency]!),
+      row_keys: value.row_keys,
+    })),
+  }));
   return { groups: result };
 }

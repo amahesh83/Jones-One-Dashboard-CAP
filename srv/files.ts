@@ -9,7 +9,8 @@ export interface Sheet {
   about: Array<[string, string]>;
 }
 
-const FORMULA = /^[=+\-@\t\r]/;
+// A formula starts with one of these, or does once spaces and line breaks are trimmed off.
+const FORMULA = /^[\t\r]|^\s*[=+\-@]/;
 const AMOUNT = /^-?\d+(\.\d+)?$/;
 
 function checked(value: string | null | undefined, kind: Kind): string {

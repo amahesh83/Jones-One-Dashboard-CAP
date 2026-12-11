@@ -7,7 +7,7 @@ import cds from '@sap/cds';
 import { grant, publishSynthetic, startServer } from './server.js';
 
 const { db, call, stop } = await startServer({
-  alice: { roles: ['DASH_Viewer'] }, bob: { roles: ['DASH_Viewer'] },
+  alice: { roles: ['DASH_Viewer'] }, bob: { roles: ['DASH_Viewer'] }, dave: { roles: ['DASH_Viewer'] },
   admin: { roles: ['DASH_Admin', 'DASH_Viewer'] },
 });
 after(stop);
@@ -16,6 +16,7 @@ await publishSynthetic(db);
 await grant(db, 'alice', 'S001');
 await grant(db, 'bob', 'S001', 'S002');
 await grant(db, 'admin', 'S001', 'S002');
+await grant(db, 'dave', 'S003'); // allowed to see it, but the live version holds nothing for it
 
 const exportAs = (user, args) => call(user, `invoiced/exportLines(${args})`);
 const csv = (user, extra = '', version = 1) => exportAs(user, `companies='all',format='csv',expected_version=${version}${extra}`);
@@ -109,6 +110,22 @@ test('text that looks like a formula stays text', async () => {
   assert.ok(sheet.includes('<t xml:space="preserve">=HYPERLINK(&quot;x&quot;)</t>'));
   assert.ok(!sheet.includes('<f>'));
   await remove();
+});
+
+test('text that looks like a formula stays text even after spaces or a line break', async () => {
+  // A spreadsheet that trims on import would otherwise run these.
+  for (const text of [' =1+1', '  @x', ' +x', '\n=1+1', '\t-2', ' =1+1']) {
+    const remove = await addLines(1, text);
+    assert.ok((await csv('alice')).body.includes(`'${text}`), JSON.stringify(text));
+    await remove();
+  }
+});
+
+test('a selection with nothing published is refused with 424 and no file', async () => {
+  const { status, headers, body } = await exportAs('dave', "companies='S003',format='csv',expected_version=1");
+  assert.equal(status, 424);
+  assert.equal(body.error.code, 'SourceNotPublished');
+  assert.equal(headers.get('content-disposition'), null);
 });
 
 test('a negative amount stays a number', async () => {

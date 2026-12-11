@@ -49,6 +49,8 @@ test('I2: debit and credit directions are signed for PO and FI vendor lines', ()
   const nonPo = result.groups.find((g) => g.basis === 'DOCUMENT' && g.origin === 'NON_PO');
   assert.equal(po?.total, '6.00');
   assert.equal(nonPo?.total, '97.00');
+  const zeroDocumentCredit = calculate([raw({ debit_credit: 'H', document_amount: '0.00', local_amount: '10.00' })]);
+  assert.equal(zeroDocumentCredit.result.groups[1].total, '-10.00');
 });
 
 test('I3: a mixed invoice is classified per line, not per document', () => {
@@ -68,11 +70,14 @@ test('I4: valid vendor posting keys and RSEG-free G/L type-B lines count as non-
     vendor({ document_key: 'FI32', posting_key: '32', debit_credit: 'H', document_amount: '7.00', tax_document: '0.00', local_amount: '7.00', tax_local: '0.00', tax_code: '' }),
     vendor({ document_key: 'OTHER', posting_key: '25' }),
     raw({ source: 'GL', document_key: 'GL1', has_po_lines: false, document_amount: '11.00', local_amount: '11.00' }),
+    raw({ source: 'GL', document_key: 'GL2', has_po_lines: false, debit_credit: 'H', document_amount: '4.00', local_amount: '4.00' }),
+    raw({ source: 'GL', document_key: 'GL-PO', has_po_lines: true, document_amount: '99.00', local_amount: '99.00' }),
   ]);
   const group = result.groups.find((g) => g.basis === 'DOCUMENT' && g.origin === 'NON_PO');
-  assert.equal(group?.total, '18.00');
-  assert.deepEqual(group?.row_keys, ['FI21/001', 'FI22/001', 'FI31/001', 'FI32/001', 'GL1/001']);
-  assert.equal(exclusions[0].count, 1);
+  assert.equal(group?.total, '14.00');
+  assert.deepEqual(group?.row_keys, ['FI21/001', 'FI22/001', 'FI31/001', 'FI32/001', 'GL1/001', 'GL2/001']);
+  assert.equal(exclusions.reduce((count, item) => count + item.count, 0), 2);
+  assert.match(exclusions.map((item) => item.reason).join(' '), /not non-PO/);
 });
 
 test('I5: RMRP vendor lines are not double-counted as non-PO', () => {
@@ -94,6 +99,7 @@ test('I7: vendor invoices are net of tax; zero-tax coded lines remain counted an
     raw({ source: 'GL', document_key: 'GL1', has_po_lines: false, document_amount: '30.00', local_amount: '30.00' }),
   ]);
   assert.equal(result.groups.find((g) => g.basis === 'DOCUMENT')?.total, '150.00');
+  assert.equal(result.groups.find((g) => g.basis === 'LOCAL')?.total, '150.00');
   assert.equal(diagnostics[0].count, 1);
 });
 
@@ -109,20 +115,26 @@ test('I8: TCURX scaling happens once and a missing entry defaults to two places'
 });
 
 test('I8a: invalid SAP dates, including 00000000, refuse calculation', () => {
-  for (const posting_date of ['00000000', '20260230', '2026-02-01']) {
+  for (const posting_date of ['00000000', '00000101', '20260230', '2026-02-01']) {
     assert.throws(() => calculate([raw({ posting_date })]), /posting date/);
   }
+  assert.throws(() => calculateInvoiced([], { ...options, date_from: '0000-01-01', date_to: '0000-01-01' }), /posting date/);
+  assert.throws(() => calculate([vendor({ posting_date: '00000000', posting_key: '25' })]), /posting date/);
 });
 
 test('I9: lines in another company\'s local currency are excluded and counted', () => {
-  const { result, exclusions } = calculate([raw({ currency_local: 'JPY', company_currency: 'EUR' })]);
-  assert.equal(result.groups.length, 0);
+  const { result, exclusions } = calculate([
+    raw({ document_key: 'CROSS', currency_local: 'JPY', company_currency: 'JPY' }),
+    raw({ document_key: 'GOOD' }),
+  ]);
+  assert.equal(result.groups[0].row_keys.join(','), 'GOOD/001');
   assert.equal(exclusions[0].count, 1);
+  assert.throws(() => calculate([raw({ currency_local: '', company_currency: 'EUR' })]), /Invalid source currency/);
 });
 
 test('I10: PO invoice receipts without a same-company header are excluded with controls', () => {
   const { result, exclusions } = calculate([
-    raw({ document_key: 'NOHDR', header_company_code: null }),
+    raw({ document_key: 'NOHDR', status: undefined, header_company_code: null }),
     raw({ document_key: 'FOREIGN', header_company_code: 'C2' }),
     raw({ document_key: 'GOOD' }),
   ]);
@@ -152,6 +164,23 @@ test('canonical calculation rejects duplicate lines and validates exact linked r
   assert.equal(result.groups[0].total, '0.00');
   assert.throws(() => calculateInvoiced([original, original], options), /Duplicate/);
   assert.throws(() => calculateInvoiced([original, { ...reversal, net_document: '-9.00' }], options), /exactly negate/);
+});
+
+test('posting-date bounds are inclusive after full-ledger reversal and control validation', () => {
+  const original = {
+    company_code: 'C1', document_key: 'D1', line_key: '001', posting_date: '2026-02-01', origin: 'PO', event_kind: 'INVOICE',
+    net_document: '10.00', currency_document: 'EUR', net_local: '10.00', currency_local: 'EUR', reversal_document: '', reversal_line: '',
+  };
+  const reversal = { ...original, document_key: 'D2', posting_date: '2026-02-02', event_kind: 'REVERSAL', net_document: '-10.00', net_local: '-10.00', reversal_document: 'D1', reversal_line: '001' };
+  const scoped = calculateInvoiced([original, reversal], {
+    ...options, date_from: '2026-02-02', date_to: '2026-02-02',
+    controls: [['DOCUMENT', 'C1', 'EUR', 2, '0.00'], ['LOCAL', 'C1', 'EUR', 2, '0.00']],
+  });
+  assert.equal(scoped.groups[0].total, '-10.00');
+  assert.deepEqual(scoped.groups[0].row_keys, ['D2/001']);
+  assert.throws(() => calculateInvoiced([original, reversal], {
+    ...options, controls: [['DOCUMENT', 'C1', 'EUR', 2, '1.00']],
+  }), /controls differ/);
 });
 
 test('decimal totals remain exact beyond JavaScript safe integer precision', () => {

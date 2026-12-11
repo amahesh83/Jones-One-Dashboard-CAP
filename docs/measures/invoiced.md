@@ -18,7 +18,7 @@ currencies are shown separately. This is not cash paid or clearing."
 | # | Rule | Reference |
 |---|---|---|
 | I1 | Only posted invoice documents count (`RBKP-RBSTAT = 5`) | `backend/first_run_command.py:545` |
-| I2 | Debit adds, credit subtracts (`SHKZG` S = +1, H = -1) | `backend/first_run_command.py:498` |
+| I2 | PO and type-B G/L lines: debit adds, credit subtracts (`SHKZG` S = +1, H = -1); type-A vendor lines invert that sign (H = +1, S = -1) | `backend/first_run_command.py:498`, `backend/first_run_non_po.py:313` |
 | I3 | Classify origin per line, never per document; a mixed document contributes to both origins | PR #109, `tests/test_invoiced_receipt_attribution.py` |
 | I4 | Non-PO includes FI vendor lines with posting keys 21/22 and 31/32, plus posted RBKP/RBCO type-B lines with no RSEG lines; posting key 21 is a credit memo | `backend/first_run_non_po.py:36-37,316-350`, TBSL evidence |
 | I5 | Vendor lines posted by invoice verification (`BKPF-AWTYP = RMRP`) are PO-based, never non-PO | `backend/first_run_non_po.py:303` |

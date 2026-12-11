@@ -33,6 +33,9 @@ export interface InvoiceOptions {
   currency_decimals: Record<string, number>;
   company_currencies: Record<string, string>;
   max_rows?: number;
+  date_from?: string;
+  date_to?: string;
+  controls?: Array<[Basis, string, string, number, string]>;
 }
 
 export interface SourceRow {
@@ -141,7 +144,7 @@ function date(value: unknown, sap = false): string {
   if (typeof value !== 'string') return fail('Posting date required');
   const iso = sap ? (/^\d{8}$/.test(value) && value !== '00000000'
     ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6)}` : '') : value;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return fail('Unexpected posting date');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso.startsWith('0000')) return fail('Unexpected posting date');
   const parsed = new Date(`${iso}T00:00:00Z`);
   if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== iso) return fail('Invalid posting date');
   return iso;
@@ -171,6 +174,10 @@ function groupKey(basis: Basis, company: string, currency: string, origin: Origi
 export function calculateInvoiced(rows: InvoiceRow[], options: InvoiceOptions): Calculation {
   const maxRows = options.max_rows ?? 100_000;
   if (!Number.isInteger(maxRows) || maxRows < 1 || rows.length > maxRows) return fail('Invoice row bound exceeded');
+  if ((options.date_from === undefined) !== (options.date_to === undefined)) return fail('Both posting-date bounds are required');
+  const from = options.date_from === undefined ? undefined : date(options.date_from);
+  const to = options.date_to === undefined ? undefined : date(options.date_to);
+  if (from && to && from > to) return fail('Posting-date bounds are reversed');
   const seen = new Set<string>();
   const normalized: Array<{ row: InvoiceRow; document: Decimal; local: Decimal; day: string }> = [];
   for (const row of rows) {
@@ -223,8 +230,38 @@ export function calculateInvoiced(rows: InvoiceRow[], options: InvoiceOptions): 
     reversed.add(originalKey);
   }
 
+  if (options.controls) {
+    if (!options.controls.length) return fail('Invoice controls required');
+    const actual = new Map<string, { count: number; amount: Decimal }>();
+    for (const item of normalized) {
+      for (const [basis, currency, amount] of [
+        ['DOCUMENT', item.row.currency_document, item.document],
+        ['LOCAL', item.row.currency_local, item.local],
+      ] as const) {
+        const key = groupKey(basis, item.row.company_code, currency, 'PO');
+        const current = actual.get(key) ?? { count: 0, amount: { coefficient: 0n, scale: 0 } };
+        current.count += 1;
+        current.amount = add(current.amount, amount);
+        actual.set(key, current);
+      }
+    }
+    const expected = new Map<string, { count: number; amount: Decimal }>();
+    for (const [basis, company, currency, count, total] of options.controls) {
+      if (!['DOCUMENT', 'LOCAL'].includes(basis) || !validKey(company) || !/^[A-Z]{3}$/.test(currency) ||
+        !Number.isInteger(count) || count < 1) return fail('Invalid invoice control');
+      const key = groupKey(basis, company, currency, 'PO');
+      if (expected.has(key)) return fail('Duplicate invoice control');
+      expected.set(key, { count, amount: canonicalAmount(total, currency, options) });
+    }
+    if (actual.size !== expected.size || [...actual].some(([key, value]) => {
+      const control = expected.get(key);
+      return !control || value.count !== control.count || compare(value.amount, control.amount) !== 0;
+    })) return fail('Invoice count or signed amount controls differ');
+  }
+
   const groups = new Map<string, { basis: Basis; company_code: string; currency: string; origin: Origin; amount: Decimal; keys: string[] }>();
   for (const item of normalized) {
+    if ((from && item.day < from) || (to && item.day > to)) continue;
     for (const [basis, currency, amount] of [
       ['DOCUMENT', item.row.currency_document, item.document],
       ['LOCAL', item.row.currency_local, item.local],
@@ -266,10 +303,7 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
   };
   for (const source of sourceRows) {
     const company = source.company_code;
-    if (source.source !== 'VENDOR' && source.status?.trim() !== '5') {
-      skip(company, `Invoice documents: status ${source.status?.trim() || '(blank)'} is not posted`);
-      continue;
-    }
+    const postingDate = date(source.posting_date, true);
     if (source.source === 'PO') {
       if (!source.purchase_order?.trim()) {
         skip(company, 'Invoice documents: line without a PO');
@@ -280,6 +314,13 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
         continue;
       }
     }
+    if (source.source !== 'VENDOR' && source.status?.trim() !== '5') {
+      skip(company, `Invoice documents: status ${source.status?.trim() || '(blank)'} is not posted`);
+      continue;
+    }
+    if (!/^[A-Z]{3}$/.test(source.currency_document) || !/^[A-Z]{3}$/.test(source.currency_local)) return fail('Invalid source currency');
+    const companyCurrency = options.company_currencies[company];
+    if (!companyCurrency) return fail('Declared company currency required');
     if (source.source === 'VENDOR') {
       if (source.special_gl?.trim()) {
         skip(company, `Vendor lines: special G/L indicator ${source.special_gl.trim()} is not Invoiced`);
@@ -299,12 +340,10 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
       continue;
     }
     if (source.source === 'GL' && typeof source.has_po_lines !== 'boolean') return fail('PO-document membership required for G/L lines');
-    if (source.currency_local !== source.company_currency) {
+    if (source.currency_local !== companyCurrency) {
       skip(company, 'Invoice line in another company\'s local currency');
       continue;
     }
-    const postingDate = date(source.posting_date, true);
-    if (!/^[A-Z]{3}$/.test(source.currency_document) || !/^[A-Z]{3}$/.test(source.currency_local)) return fail('Invalid source currency');
     const documentPlaces = currencyPlaces(source.currency_document, options);
     const localPlaces = currencyPlaces(source.currency_local, options);
     let document = external(source.document_amount, source.currency_document, options);
@@ -328,7 +367,7 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
     }
     const reversalDocument = source.reversal_document ?? '';
     const reversalLine = source.reversal_line ?? '';
-    const event_kind = reversalDocument ? 'REVERSAL' : (document.coefficient < 0n ? 'CREDIT_MEMO' : 'INVOICE');
+    const event_kind = reversalDocument ? 'REVERSAL' : (document.coefficient < 0n || local.coefficient < 0n ? 'CREDIT_MEMO' : 'INVOICE');
     rows.push({
       company_code: company,
       document_key: source.document_key,

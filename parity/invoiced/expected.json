@@ -48,5 +48,29 @@
       "total": "0.250",
       "row_keys": ["00000000000000000005/001"]
     }
+  ],
+  "posting_date_cases": [
+    {
+      "from": "2026-01-04",
+      "to": "2026-01-04",
+      "groups": [
+        {
+          "basis": "DOCUMENT",
+          "company_code": "S001",
+          "currency": "BHD",
+          "origin": "NON_PO",
+          "total": "-50.000",
+          "row_keys": ["00000000000000000004/001"]
+        },
+        {
+          "basis": "LOCAL",
+          "company_code": "S001",
+          "currency": "JPY",
+          "origin": "NON_PO",
+          "total": "-500",
+          "row_keys": ["00000000000000000004/001"]
+        }
+      ]
+    }
   ]
 }

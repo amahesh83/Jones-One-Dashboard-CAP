@@ -12,6 +12,10 @@ const inputDir = new URL('./invoiced/input/', import.meta.url);
 const rows = csv(readFileSync(new URL('ledger.csv', inputDir), 'utf8'));
 const controls = JSON.parse(readFileSync(new URL('controls.json', inputDir), 'utf8'));
 const expected = JSON.parse(readFileSync(new URL('./invoiced/expected.json', import.meta.url), 'utf8'));
-const actual = calculateInvoiced(rows, controls);
-assert.deepEqual(actual, expected, 'Invoiced totals and contributing row keys differ from reference parity');
-process.stdout.write('Invoiced parity passed (totals and row keys match).\n');
+const { groups, posting_date_cases: dateCases = [] } = expected;
+assert.deepEqual(calculateInvoiced(rows, controls), { groups }, 'Invoiced totals and contributing row keys differ from reference parity');
+for (const range of dateCases) {
+  const actual = calculateInvoiced(rows, { ...controls, date_from: range.from, date_to: range.to });
+  assert.deepEqual(actual, { groups: range.groups }, `Invoiced posting-date parity differs for ${range.from}..${range.to}`);
+}
+process.stdout.write('Invoiced parity passed (totals, row keys, and date scope match).\n');

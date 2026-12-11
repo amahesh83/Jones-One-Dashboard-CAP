@@ -1,13 +1,15 @@
 // Staged publish: check a CORE load against the source's control totals, keep it as a version,
 // and move one pointer. A load that fails the check is recorded and can never go live.
 //
-// To wire a measure (any name, e.g. 'paid'):
+// To wire a measure (a lowercase name of at most 20 characters, e.g. 'paid'):
 //   1. Build its CORE table from RAW, one load at a time (srv/core-<measure>.ts).
-//   2. stageMeasure(db, '<measure>', load_id, expected, totals): expected is the source system's own
-//      control totals; 	otals(load) works out the same groups from the CORE rows.
+//   2. stageMeasure(db, '<measure>', load_id, expected, totals): `expected` is the source system's own
+//      control totals; `totals(load)` works out the same groups from the CORE rows.
 //   3. publishMeasure(db, '<measure>', version) takes a checked version live; rollbackMeasure goes one back.
-//   4. Read it with liveVersion(db, companies, '<measure>') from summary.ts, so every read is on the live
-//      version and inside the caller's companies (scope.ts); a read that pages also calls checkVersion.
+//   4. Reads: chosenCompanies(db, user.id, choice) in scope.ts gives the caller's companies, and
+//      liveVersion(db, companies, '<measure>') in summary.ts the live version and which of them it holds.
+//      Then limit() the query to company_code and version (scope.ts), so a read is on the live version and
+//      inside the caller's companies; a read that pages also calls checkVersion (summary.ts).
 // Invoiced does this through stageInvoiced, publishInvoiced and rollbackInvoiced at the end of this file.
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
@@ -39,6 +41,8 @@ export async function stageMeasure(
   totals: (load: Record<string, any>) => Promise<ControlTotal[]>,
 ): Promise<Staged> {
   const { SELECT, INSERT } = (cds as any).ql;
+  // HANA would reject a longer name than the column holds; SQLite would not notice.
+  if (!/^[a-z][a-z0-9-]{0,19}$/.test(measure)) throw new Error('A measure name is lowercase and at most 20 characters');
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   const [alreadyStaged] = await db.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));

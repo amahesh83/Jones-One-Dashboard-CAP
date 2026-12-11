@@ -29,6 +29,13 @@ test('a second measure stages, publishes and rolls back on its own pointer', asy
   assert.equal(await activeVersion(db, 'paid'), 1);
 });
 
+test('a measure name the version table could not hold is refused', async () => {
+  const load_id = await loadSynthetic(db, 'invoiced');
+  for (const name of ['a-measure-name-that-is-too-long', 'Paid', '', 'pa id']) {
+    await assert.rejects(stageMeasure(db, name, load_id, [group], totals([group])), /lowercase and at most 20/, name);
+  }
+});
+
 test('totals that differ from the source fail the version for any measure', async () => {
   const load_id = await loadSynthetic(db, 'invoiced');
   const staged = await stageMeasure(db, 'paid', load_id, [group], totals([{ ...group, total: '10.001' }]));

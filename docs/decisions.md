@@ -26,4 +26,4 @@ in a one-page ADR in `docs/adr/`.
 | 19 | 2026-12-11 | History is strictly fiscal year 2025: nothing from later years and no older open items are loaded (replaces decision 15) | Owner |
 | 20 | 2026-12-11 | Codex builds the Phase 4 calculations while Claude builds Phase 1; they are wired into the app after M1 | Owner |
 | 21 | 2026-12-11 | The test space `jod-dev` shares the HANA Cloud instance `vob-hana-dev` with Jones Vendor Onboarding; the `vob-dev` space that owns it is kept | Owner |
-| 22 | 2026-12-11 | Before asking the owner about an SAP table, field, code value or measure rule, agents search `docs/field-evidence.md` and then the old project's docs | Owner |
+| 22 | 2026-12-11 | Before asking the owner or calling something unknown, agents search the old project's docs (read only); for SAP fields they check `docs/field-evidence.md` first. Current rules win for current decisions | Owner |

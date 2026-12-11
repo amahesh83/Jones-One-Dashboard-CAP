@@ -41,19 +41,22 @@ reference repository.
 **Not yet evidenced for Invoiced:** any `reconciled` row; QAS `exists` for most fields (QAS
 covered the PO pilot selection only, `docs/data-dictionary-qas-po-pilot.md:49-57`); `PRD` anything.
 
-**Partly evidenced in the reference repository (existence and counts, not field lists):**
+**Partly evidenced in the reference repository (counts, observations and recorded field lists; not yet confirmed against live data):**
 - `EKET`, `EKKN`, `BSEG`: SELECT granted on TST 300, with 2025 row counts and the `EKKN-AEDAT`
   date field recorded in `docs/operations/tst-2025-source-counts-2026-11-27.md:32-37`. A count is
   not field meaning. Their entries in `docs/data-dictionary.md` are synthetic, `EKET-ETENR` is
   unverified (`docs/data-dictionary-notes.md:59-70`), and the TST first run did not read `BSEG`
   (`docs/data-dictionary-tst-first-run.md:125`).
-- Down-payment chains: the tables `/SAPPCE/TDPC01`, `TDPC20`, `TDPC21`, `TDPC22`, their keys and
-  field names were verified in TST `DD03L` on 2026-11-16, and `DPCPT`, `SUBC` and `DIDPC` were
-  observed in the TST GUI (decisions A48 and A49, `docs/decisions/register.md:109-110`; design in
-  `docs/a44-dpc-design.md`). Automated discovery of these tables failed
-  (`docs/data-dictionary.md`), and the field types and currency references are still open
-  (`docs/operations/sap-field-read-2026-11-18.md`, prepared, not run;
-  `docs/down-payment-chains-pending-tst.md`).
+- Down-payment chains (`/SAPPCE/TDPC01`, `TDPC20`, `TDPC21`, `TDPC22`). The reference sources
+  disagree, so treat the fields as recorded, not confirmed. Decision A48 records `DPCPT`, `SUBC`
+  and `DIDPC` observed in the TST GUI, and A49 records the four tables' keys and field names as
+  verified in TST `DD03L` on 2026-11-16 (`docs/decisions/register.md:109-110`). The design says
+  its field list comes from the data dictionary rather than a live read, some of it recalled
+  (`docs/a44-dpc-design.md:266-281`). The failed automated discovery came from the synthetic
+  dictionary run (`docs/data-dictionary.md`). Still open: field types and currency references
+  (`docs/operations/sap-field-read-2026-11-18.md`, prepared, not run), the join
+  `TDPC20.OBJ_KEY` = `BKPF.AWKEY` with `AWTYP = DIDPC`, and reconciliation of amounts to SAP.
+  FI special G/L A and F (above) are a different thing from these subcontract chains.
 
 ## Later measures
 

@@ -6,10 +6,11 @@
 //   2. stageMeasure(db, '<measure>', load_id, expected, totals): `expected` is the source system's own
 //      control totals; `totals(load)` works out the same groups from the CORE rows.
 //   3. publishMeasure(db, '<measure>', version) takes a checked version live; rollbackMeasure goes one back.
-//   4. Reads: chosenCompanies(db, user.id, choice) in scope.ts gives the caller's companies, and
-//      liveVersion(db, companies, '<measure>') in summary.ts the live version and which of them it holds.
-//      Then limit() the query to company_code and version (scope.ts), so a read is on the live version and
-//      inside the caller's companies; a read that pages also calls checkVersion (summary.ts).
+//   4. Reads: in the measure's service, scopeReads(this, '<measure>', '<Entity>') (scoped-service.ts) limits
+//      every read to the caller's companies and the live version and writes the audit row. For anything
+//      else, chosenCompanies (scope.ts) and liveVersion (summary.ts) give the companies and the version,
+//      limit() puts them on a query, and a read that pages also calls checkVersion (summary.ts).
+//   5. Export: annotate the service entity and call exportRows (export.ts); its header says how.
 // Invoiced does this through stageInvoiced, publishInvoiced and rollbackInvoiced at the end of this file.
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';

@@ -42,6 +42,10 @@ modules:
     parameters:
       memory: 256M
       disk-quota: 512M
+    provides:
+      - name: jod-approuter-api
+        properties:
+          app-url: ${default-url}
     requires:
       - name: jod-uaa
       - name: jod-srv-api
@@ -59,7 +63,13 @@ resources:
       service-plan: hdi-shared
   - name: jod-uaa
     type: org.cloudfoundry.managed-service
+    requires:
+      - name: jod-approuter-api
     parameters:
       service: xsuaa
       service-plan: application
       path: ./xs-security.json
+      config:
+        oauth2-configuration:
+          redirect-uris:
+            - ~{jod-approuter-api/app-url}/**

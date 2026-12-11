@@ -128,6 +128,14 @@ test('company names are withheld except for the roles the setting names', async 
   }
 });
 
+test('a company name comes from the load\'s own SAP client only', async () => {
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').orderBy('version desc').limit(1));
+  const [company] = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: '300', BUKRS: 'S001' }));
+  await db.run(INSERT.into('jod.raw.T001').entries({ ...company, MANDT: '900', BUTXT: 'Another Client' }));
+  const { body } = await csv('admin');
+  assert.ok(body.includes(',Synthetic Company 01,') && !body.includes('Another Client'));
+});
+
 test('the format must be known and the version must be stated', async () => {
   assert.equal((await exportAs('bob', "companies='all',format='pdf',expected_version=1")).status, 400);
   assert.equal((await exportAs('bob', "companies='all',format='csv'")).status, 400);

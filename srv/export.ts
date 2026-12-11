@@ -5,7 +5,7 @@ import cds from '@sap/cds';
 import { recordExport } from './audit.ts';
 import { toCsv, toXlsx, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
-import { chosenCompanies, refuse } from './scope.ts';
+import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts';
 import { checkDates, liveVersion } from './summary.ts';
 
 export const MAX_EXPORT_ROWS = 5000;
@@ -13,10 +13,6 @@ const TYPES = {
   csv: 'text/csv; charset=utf-8',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
-
-// Company names go only to these roles: admins only until UAT (decision 14).
-const namesAllowed = (user: any): boolean =>
-  ((cds as any).env.jod?.names_roles ?? ['DASH_Admin']).some((role: string) => user.is(role));
 
 export async function exportLines(db: any, user: any, data: any) {
   const { companies: choice, date_from, date_to, format, expected_version } = data;
@@ -40,12 +36,7 @@ export async function exportLines(db: any, user: any, data: any) {
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
   const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
   const named = namesAllowed(user);
-  const companyNames = new Map<string, string>();
-  if (named) {
-    for (const r of await db.run(SELECT.from('jod.raw.T001').where({ load_id: live.load_id }))) {
-      companyNames.set(r.BUKRS, r.BUTXT);
-    }
-  }
+  const names = await companyNames(db, user, live.load_id);
   const sheet: Sheet = {
     columns: [
       ['company_code', 'text'], ...(named ? [['company_name', 'text'] as ['company_name', 'text']] : []),
@@ -55,7 +46,7 @@ export async function exportLines(db: any, user: any, data: any) {
     ],
     rows: found.map((row: any) => ({
       ...row,
-      company_name: companyNames.get(row.company_code),
+      company_name: names.get(row.company_code),
       net_document: formatAmount(String(row.net_document), row.currency_document, decimals),
       net_local: formatAmount(String(row.net_local), row.currency_local, decimals),
     })),

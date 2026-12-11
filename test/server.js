@@ -48,9 +48,10 @@ export async function startServer(users) {
     const headers = { ...options.headers };
     if (user) headers.authorization = `Basic ${Buffer.from(`${user}:`).toString('base64')}`;
     const response = await globalThis.fetch(base + encodeURI(path), { ...options, headers });
-    const text = await response.text();
+    const bytes = Buffer.from(await response.arrayBuffer());
     const json = response.headers.get('content-type')?.includes('json');
-    return { status: response.status, headers: response.headers, body: json ? JSON.parse(text) : text };
+    const body = json ? JSON.parse(bytes.toString('utf8')) : bytes.toString('utf8');
+    return { status: response.status, headers: response.headers, body, bytes };
   }
 
   return { db, call, stop: () => server.close() };

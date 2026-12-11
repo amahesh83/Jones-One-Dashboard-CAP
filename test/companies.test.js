@@ -2,6 +2,7 @@
 // names and only from a published load.
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
+import { loadSynthetic } from '../load/synthetic.ts';
 import { grant, publishSynthetic, startServer } from './server.js';
 
 const { db, call, stop } = await startServer({
@@ -16,7 +17,8 @@ await grant(db, 'admin', 'S001', 'S002');
 
 const listed = async (user) => (await call(user, 'companies/myCompanies()')).body.value;
 
-test('with nothing published nobody gets names, not even an admin', async () => {
+test('with nothing published nobody gets names, not even an admin, though a load is in the database', async () => {
+  await loadSynthetic(db, 'invoiced'); // loaded, not checked and not taken live
   assert.deepEqual(await listed('admin'), [{ code: 'S001', name: null }, { code: 'S002', name: null }]);
 });
 

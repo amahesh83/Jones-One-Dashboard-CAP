@@ -1,0 +1,117 @@
+// One test per readiness state of the Invoiced service.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test, { after } from 'node:test';
+import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
+import { buildInvoiced } from '../srv/core-invoiced.ts';
+import { controlTotals } from '../srv/invoiced.ts';
+import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
+import { startServer } from './server.js';
+
+const viewer = { roles: ['DASH_Viewer'] };
+const { db, call, stop } = await startServer({ alice: viewer, bob: viewer, carol: viewer });
+after(stop);
+const { SELECT, INSERT } = cds.ql;
+const grant = (user_id, ...codes) => db.run(INSERT.into('jod.access.UserCompanies')
+  .entries(codes.map((company_code) => ({ user_id, company_code }))));
+await grant('alice', 'S001');
+await grant('bob', 'S001', 'S002', 'S003');
+
+const get = (user, path) => call(user, `invoiced/${path}`);
+const summary = (user, args) => get(user, `summary(${args})`);
+
+// Publishes the synthetic load, plus one zero line on 1 March so there is an empty month between.
+async function publish() {
+  const load_id = await loadSynthetic(db, 'invoiced');
+  await buildInvoiced(db, load_id);
+  await db.run(INSERT.into('jod.core.InvoiceLines').entries({
+    load_id, company_code: 'S001', document_key: 'ZERO', line_key: '001', posting_date: '2026-03-01',
+    origin: 'PO', event_kind: 'INVOICE', net_document: '0', currency_document: 'BHD',
+    net_local: '0', currency_local: 'JPY', reversal_document: '', reversal_line: '',
+  }));
+  const rows = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
+  for (const row of rows) delete row.load_id;
+  const expected = controlTotals(rows, {
+    company_currencies: { S001: 'JPY', S002: 'BHD' }, currency_decimals: { BHD: 3, JPY: 0 },
+  });
+  const { version, problem } = await stageInvoiced(db, load_id, expected);
+  assert.equal(problem, '');
+  await publishInvoiced(db, version);
+}
+
+const shown = (totals) => totals.map((t) => `${t.basis} ${t.company_code} ${t.currency} ${t.origin} ${t.total}`).sort();
+
+test('not published: 424 SourceNotPublished on the card and the rows, never zero', async () => {
+  for (const path of ["summary(companies='all')", 'Lines?companies=all', 'Lines/$count?companies=all']) {
+    const { status, body } = await get('bob', path);
+    assert.equal(status, 424, path);
+    assert.equal(body.error.code, 'SourceNotPublished', path);
+  }
+});
+
+test('not permitted comes first, so it reveals nothing about what is published', async () => {
+  assert.equal((await summary('alice', "companies='S002'")).status, 403);
+  assert.equal((await summary('carol', "companies='all'")).status, 403);
+  assert.equal((await summary('alice', '')).status, 400);
+});
+
+test('ready: the card shows the parity totals of the live version', async () => {
+  await publish();
+  const { status, body } = await summary('bob', "companies='S001,S002',date_from=2026-01-01,date_to=2026-01-31");
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.readiness, 'ready');
+  assert.equal(body.version, 1);
+  assert.deepEqual([body.covered_from, body.covered_to, body.not_published], ['2026-01-01', '2026-03-01', []]);
+  const parity = JSON.parse(readFileSync(new URL('../parity/invoiced/expected.json', import.meta.url), 'utf8'));
+  assert.deepEqual(shown(body.totals), shown(parity.groups));
+});
+
+test('the card is the sum of its rows, for the caller\'s companies only', async () => {
+  const { body } = await summary('alice', "companies='all'");
+  assert.deepEqual([...new Set(body.totals.map((t) => t.company_code))], ['S001']);
+  const rows = (await get('alice', "Lines?companies=all&$filter=origin eq 'PO'")).body.value;
+  const card = body.totals.find((t) => t.basis === 'DOCUMENT' && t.origin === 'PO');
+  assert.equal(rows.length, card.lines);
+  // Added as whole numbers of a millionth, so no float can hide a lost digit.
+  const millionths = (text) => {
+    const [whole, places = ''] = text.split('.');
+    return BigInt(whole + places.padEnd(6, '0'));
+  };
+  assert.equal(rows.reduce((sum, row) => sum + millionths(row.net_document), 0n), millionths(card.total));
+});
+
+test('no data: the period is covered but holds nothing', async () => {
+  const { body } = await summary('bob', "companies='S001',date_from=2026-02-01,date_to=2026-02-28");
+  assert.deepEqual([body.readiness, body.totals], ['no-data', []]);
+});
+
+test('a real zero is ready, not no data', async () => {
+  const { body } = await summary('bob', "companies='S001',date_from=2026-03-01,date_to=2026-03-31");
+  assert.equal(body.readiness, 'ready');
+  assert.deepEqual(body.totals.map((t) => t.total), ['0.000', '0']);
+});
+
+test('wrong period: outside what is published, and the answer says what is covered', async () => {
+  const { body } = await summary('bob', "companies='all',date_from=2025-01-01,date_to=2025-12-31");
+  assert.deepEqual([body.readiness, body.totals], ['wrong-period', []]);
+  assert.deepEqual([body.covered_from, body.covered_to], ['2026-01-01', '2026-03-01']);
+});
+
+test('a chosen company the version does not hold is named, and alone it is 424', async () => {
+  assert.deepEqual((await summary('bob', "companies='all'")).body.not_published, ['S003']);
+  assert.equal((await summary('bob', "companies='S003'")).status, 424);
+  assert.equal((await get('bob', 'Lines?companies=S003')).status, 424);
+});
+
+test('half a date range, or a reversed one, is refused', async () => {
+  assert.equal((await summary('bob', "companies='all',date_from=2026-01-01")).status, 400);
+  assert.equal((await summary('bob', "companies='all',date_from=2026-02-01,date_to=2026-01-01")).status, 400);
+});
+
+test('rows and card follow the live version only', async () => {
+  await publish();
+  assert.equal(Number((await get('bob', 'Lines/$count?companies=all')).body), 6);
+  assert.deepEqual((await get('bob', 'Lines?companies=all&$apply=groupby((version))')).body.value, [{ version: 2 }]);
+  assert.equal((await summary('bob', "companies='all'")).body.version, 2);
+});

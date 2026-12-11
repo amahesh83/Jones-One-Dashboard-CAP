@@ -78,6 +78,19 @@ test('a load with an empty posting date is refused and writes nothing', async ()
   assert.deepEqual([await lines(load_id), await notes(load_id)], [[], []]);
 });
 
+// 5100000001 has PO history receipts and an RBCO line. Without its RSEG rows it would count twice.
+test('an invoice that would count as both PO-based and non-PO is refused', async () => {
+  await assert.rejects(built('non-po', (load_id) =>
+    db.run(cds.ql.DELETE.from('jod.raw.RSEG').where({ load_id, BELNR: '5100000001' }))
+  ), /both PO-based and non-PO/);
+});
+
+test('a G/L invoice of a company without a currency in T001 is refused', async () => {
+  await assert.rejects(built('non-po', (load_id) =>
+    db.run(cds.ql.DELETE.from('jod.raw.T001').where({ load_id, BUKRS: 'S003' }))
+  ), /Company without a currency in T001/);
+});
+
 test('an item that is both open and cleared is refused', async () => {
   await assert.rejects(built('invoiced', async (load_id) => {
     const [open] = await db.run(SELECT.from('jod.raw.BSIK').where({ load_id, MANDT: '300', BELNR: '1900000002' }));

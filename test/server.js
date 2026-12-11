@@ -2,6 +2,34 @@
 import { Buffer } from 'node:buffer';
 import cds from '@sap/cds';
 import express from 'express';
+import { loadSynthetic } from '../load/synthetic.ts';
+import { buildInvoiced } from '../srv/core-invoiced.ts';
+import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
+
+// The source system's totals for the synthetic invoiced load: 4 lines in S001, 1 in S002.
+const total = (company_code, basis, currency, lines, amount) =>
+  ({ company_code, period: '2026-01', basis, currency, lines, total: amount });
+export const CONTROLS = [
+  total('S001', 'DOCUMENT', 'BHD', 4, '80.000'),
+  total('S001', 'LOCAL', 'JPY', 4, '800'),
+  total('S002', 'DOCUMENT', 'JPY', 1, '100'),
+  total('S002', 'LOCAL', 'BHD', 1, '0.250'),
+];
+
+// Loads, checks and publishes the synthetic invoiced data; returns the new live version.
+export async function publishSynthetic(db) {
+  const load_id = await loadSynthetic(db, 'invoiced');
+  await buildInvoiced(db, load_id);
+  const { version, problem } = await stageInvoiced(db, load_id, CONTROLS);
+  if (problem) throw new Error(problem);
+  await publishInvoiced(db, version);
+  return version;
+}
+
+export async function grant(db, user_id, ...companies) {
+  await db.run(cds.ql.INSERT.into('jod.access.UserCompanies')
+    .entries(companies.map((company_code) => ({ user_id, company_code }))));
+}
 
 export async function startServer(users) {
   cds.env.requires.auth = { kind: 'mocked', users };

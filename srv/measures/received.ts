@@ -1,4 +1,4 @@
-import { parseDecimal, roundHalfUp, toFixedDecimal, type Decimal } from './decimal.ts';
+import { parseDecimal, toFixedDecimal, type Decimal } from './decimal.ts';
 
 export interface ReceivedEventInput {
   quantity: string;
@@ -39,18 +39,16 @@ function multiply(...values: Decimal[]): Decimal {
   }), { coefficient: 1n, scale: 0 });
 }
 
-function divide(numerator: Decimal, denominator: Decimal): Decimal {
+function roundRatioHalfUp(numerator: Decimal, denominator: Decimal, places: number): Decimal {
   if (denominator.coefficient === 0n) fail('nonzero divisor required');
-  // Preserve ample decimal precision, then round only at the currency boundary.
-  const scale = 40;
-  const scaled = numerator.coefficient * 10n ** BigInt(denominator.scale + scale);
+  const scaled = numerator.coefficient * 10n ** BigInt(denominator.scale + places);
   const divisor = denominator.coefficient * 10n ** BigInt(numerator.scale);
   const negative = (scaled < 0n) !== (divisor < 0n);
   const a = scaled < 0n ? -scaled : scaled;
   const b = divisor < 0n ? -divisor : divisor;
   let coefficient = a / b;
   if ((a % b) * 2n >= b) coefficient += 1n;
-  return { coefficient: negative ? -coefficient : coefficient, scale };
+  return { coefficient: negative ? -coefficient : coefficient, scale: places };
 }
 
 function amount(value: string, places: number, label: string, allowNegative = false): Decimal {
@@ -68,7 +66,9 @@ function amount(value: string, places: number, label: string, allowNegative = fa
 
 function rawAmount(value: string, label: string): Decimal {
   try {
-    return parseDecimal(value);
+    const parsed = parseDecimal(value);
+    if (parsed.coefficient < 0n) fail(`nonnegative ${label} required`);
+    return parsed;
   } catch {
     return fail(`valid ${label} required`);
   }
@@ -87,7 +87,7 @@ export function calculateReceivedEvent(input: ReceivedEventInput): ReceivedEvent
   const priceUnit = amount(input.price_unit, 12, 'PEINH price unit');
   if (priceUnit.coefficient <= 0n) fail('positive PEINH price unit required');
 
-  const document = roundHalfUp(divide(multiply(quantity, price), priceUnit), documentPlaces);
+  const document = roundRatioHalfUp(multiply(quantity, price), priceUnit, documentPlaces);
   let local: Decimal;
   if (input.currency_document === input.currency_local) {
     if (input.exchange_rate !== undefined) fail('same-currency event cannot supply an exchange rate');
@@ -102,10 +102,13 @@ export function calculateReceivedEvent(input: ReceivedEventInput): ReceivedEvent
     if (rate.coefficient === 0n || fromFactor.coefficient <= 0n || toFactor.coefficient <= 0n) {
       fail('nonzero PO rate and positive factors required');
     }
-    const converted = rate.coefficient > 0n
-      ? divide(multiply(document, rate, toFactor), fromFactor)
-      : divide(multiply(document, toFactor), multiply({ coefficient: -rate.coefficient, scale: rate.scale }, fromFactor));
-    local = roundHalfUp(converted, localPlaces);
+    const localNumerator = rate.coefficient > 0n
+      ? multiply(document, rate, toFactor)
+      : multiply(document, toFactor);
+    const localDenominator = rate.coefficient > 0n
+      ? fromFactor
+      : multiply({ coefficient: -rate.coefficient, scale: rate.scale }, fromFactor);
+    local = roundRatioHalfUp(localNumerator, localDenominator, localPlaces);
   }
 
   const sign = input.shkzg === 'H' ? -1n : 1n;

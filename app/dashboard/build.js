@@ -1,13 +1,11 @@
 // Builds the screen. Every folder under app/dashboard/pages/ is a page: it needs an index.jsx whose default
 // export is { id, title, Page }. A new page adds a folder and edits no shared file.
-import { readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { pageFolders } from './pages.js';
 
 const here = fileURLToPath(new URL('./', import.meta.url));
-const pages = readdirSync(`${here}pages`, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && existsSync(`${here}pages/${entry.name}/index.jsx`))
-  .map((entry) => entry.name).sort();
+const pages = pageFolders(`${here}pages`);
 
 const contents = [
   ...pages.map((name, i) => `import page${i} from './pages/${name}/index.jsx';`),

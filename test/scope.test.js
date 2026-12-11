@@ -107,6 +107,15 @@ test('no companies, no role or no sign-in means no rows', async () => {
   assert.equal((await get(null, 'Lines?companies=all')).status, 401);
 });
 
+test("the picker lists only the caller's companies, without names", async () => {
+  const listed = async (user) => (await call(user, 'companies/myCompanies()')).body.value;
+  assert.deepEqual(await listed('alice'), [{ code: 'S001', name: null }]);
+  assert.deepEqual((await listed('bob')).map((c) => c.code), ['S001', 'S002']);
+  assert.equal((await call('carol', 'companies/myCompanies()')).status, 403);
+  assert.equal((await call('guest', 'companies/myCompanies()')).status, 403);
+  assert.equal((await call(null, 'companies/myCompanies()')).status, 401);
+});
+
 test('lines cannot be written', async () => {
   const { status } = await call('bob', 'invoiced/Lines', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',

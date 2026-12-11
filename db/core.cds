@@ -1,0 +1,28 @@
+// CORE: canonical ledgers built from one RAW load. Screens never read RAW or CORE; they read MART.
+namespace jod.core;
+
+// One invoice posting line, signed and net of tax, in document and company currency.
+entity InvoiceLines {
+  key load_id          : String(36);
+  key company_code     : String(4);
+  key document_key     : String(40);
+  key line_key         : String(60);
+      posting_date      : Date not null;
+      origin            : String(6) not null;
+      event_kind        : String(11) not null;
+      net_document      : Decimal(28, 6) not null;
+      currency_document : String(3) not null;
+      net_local         : Decimal(28, 6) not null;
+      currency_local    : String(3) not null;
+      reversal_document : String(40) not null;
+      reversal_line     : String(60) not null;
+}
+
+// What the build left out, or counted with a warning: always with a reason and a count.
+entity InvoiceNotes {
+  key load_id      : String(36);
+  key company_code : String(4);
+  key kind         : String(8); // excluded or flagged
+  key reason       : String(200);
+      items        : Integer not null;
+}

@@ -22,6 +22,12 @@ Counts have no currency or monetary basis.
 The reference code is authoritative where prose and code differ. This calculation implements only
 the pure count; serving, publication pinning, SAP mapping and reconciliation are separate work.
 
+## Scope note
+
+The build-plan row for 4.7 says “unique POs per vendor,” but the pinned reference implementation,
+its API contract and its tests group only by company and contain no vendor grouping. Per the stage
+prompt, this implementation follows the reference code; vendor-grouped counts are not returned.
+
 ## Parity
 
 `parity/po-counts/input/lines.csv` and `expected.json` contain synthetic canonical PO lines and the

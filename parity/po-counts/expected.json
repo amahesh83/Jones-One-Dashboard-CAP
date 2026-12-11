@@ -1,0 +1,6 @@
+{
+  "groups": [
+    {"company_code":"S001","po_headers":2,"po_lines":4},
+    {"company_code":"S002","po_headers":2,"po_lines":3}
+  ]
+}

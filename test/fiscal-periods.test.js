@@ -45,7 +45,7 @@ test('special periods resolve only from explicit fiscal year and period fields',
 test('period comparisons cross fiscal-year boundaries and preserve missing values as unknown', () => {
   const selected = { fiscalYear: '2025', period: 1 };
   assert.deepEqual(fiscalPeriodComparisons(calendar, selected), {
-    previousPeriod: { fiscalYear: '2024', period: 12 },
+    previousPeriod: { fiscalYear: '2024', period: 13 },
     samePeriodPreviousYear: { fiscalYear: '2024', period: 1 },
   });
   const noPriorYear = { ...calendar, periods: calendar.periods.filter((period) => period.fiscalYear !== '2024') };
@@ -59,12 +59,12 @@ test('period comparisons cross fiscal-year boundaries and preserve missing value
   });
   const comparison = compareFiscalPeriodAmounts(calendar, selected, {
     currency: 'GBP',
-    amounts: new Map([['2025-001', '100.00'], ['2024-012', '25.00']]),
+    amounts: new Map([['2025-001', '100.00'], ['2024-012', '25.00'], ['2024-013', '10.00']]),
   });
   assert.deepEqual(comparison, {
     currency: 'GBP',
-    previousPeriodAmount: '25.00',
-    previousPeriodChange: '75.00',
+    previousPeriodAmount: '10.00',
+    previousPeriodChange: '90.00',
     samePeriodPreviousYearAmount: null,
     samePeriodPreviousYearChange: null,
   });

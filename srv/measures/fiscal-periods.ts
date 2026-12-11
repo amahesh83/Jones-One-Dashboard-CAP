@@ -123,8 +123,14 @@ export function fiscalPeriodComparisons(
     }
   } else {
     const previousYear = String(Number(selected.fiscalYear) - 1).padStart(4, '0');
-    if (calendar.periods.some((period) => period.fiscalYear === previousYear && period.period === 12)) {
-      previousPeriod = { fiscalYear: previousYear, period: 12 };
+    const finalPriorPeriod = calendar.periods
+      .filter((period) => period.fiscalYear === previousYear)
+      .reduce<FiscalPeriodDefinition | undefined>(
+        (last, period) => last === undefined || period.period > last.period ? period : last,
+        undefined,
+      );
+    if (finalPriorPeriod !== undefined) {
+      previousPeriod = { fiscalYear: previousYear, period: finalPriorPeriod.period };
     }
   }
   const priorYear = calendar.periods.find((period) => Number(period.fiscalYear) === Number(selected.fiscalYear) - 1 &&

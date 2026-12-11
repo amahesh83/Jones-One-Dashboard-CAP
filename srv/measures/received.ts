@@ -22,6 +22,11 @@ export interface ReceivedEvent {
   currency_local: string;
 }
 
+function eventAmount(value: Decimal, places: number): string {
+  // The reference receipt boundary normalizes signed zero to Decimal(0) before formatting.
+  return value.coefficient === 0n ? '0' : toFixedDecimal(value, places);
+}
+
 function fail(reason: string): never {
   throw new Error(`Received input rejected: ${reason}`);
 }
@@ -90,7 +95,7 @@ export function calculateReceivedEvent(input: ReceivedEventInput): ReceivedEvent
   const document = roundRatioHalfUp(multiply(quantity, price), priceUnit, documentPlaces);
   let local: Decimal;
   if (input.currency_document === input.currency_local) {
-    if (input.exchange_rate !== undefined) fail('same-currency event cannot supply an exchange rate');
+    // The PO collector bypasses conversion when the currencies match, even when WKURS is set.
     local = document;
   } else {
     if (input.exchange_rate === undefined || input.from_factor === undefined || input.to_factor === undefined) {
@@ -113,9 +118,9 @@ export function calculateReceivedEvent(input: ReceivedEventInput): ReceivedEvent
 
   const sign = input.shkzg === 'H' ? -1n : 1n;
   return {
-    amount_document: toFixedDecimal({ coefficient: document.coefficient * sign, scale: document.scale }, documentPlaces),
+    amount_document: eventAmount({ coefficient: document.coefficient * sign, scale: document.scale }, documentPlaces),
     currency_document: input.currency_document,
-    amount_local: toFixedDecimal({ coefficient: local.coefficient * sign, scale: local.scale }, localPlaces),
+    amount_local: eventAmount({ coefficient: local.coefficient * sign, scale: local.scale }, localPlaces),
     currency_local: input.currency_local,
   };
 }

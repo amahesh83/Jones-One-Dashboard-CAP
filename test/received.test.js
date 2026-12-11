@@ -16,6 +16,15 @@ test('Received equals reference golden event values and currencies', () => {
   assert.deepEqual(inputs.map(calculate), expected);
 });
 
+test('document rounding precedes conversion and indirect rates include both non-unit factors', () => {
+  const rounded = inputs.find(({ id }) => id === 'round-before-convert');
+  const indirect = inputs.find(({ id }) => id === 'indirect-nonunit-factors-credit');
+  assert.deepEqual(calculate(rounded), expected.find(({ id }) => id === rounded.id));
+  assert.equal(calculate(rounded).amount_local, '202'); // Without early rounding this is 201.
+  assert.deepEqual(calculate(indirect), expected.find(({ id }) => id === indirect.id));
+  assert.equal(calculate(indirect).amount_local, '-450.00'); // (3000 × 3) / (2 × 10), then H subtracts.
+});
+
 test('half-up happens per event and respects zero- and three-decimal currencies', () => {
   assert.equal(calculateReceivedEvent({ quantity: '1', net_price: '1.005', price_unit: '1',
     currency_document: 'EUR', currency_local: 'EUR', currency_decimals, shkzg: 'S' }).amount_document, '1.01');
@@ -38,8 +47,11 @@ test('invalid or missing valuation inputs refuse, including a foreign currency w
 test('zero BPMNG stays zero even when unrelated fallback amounts or quantities exist', () => {
   const event = { ...inputs[3], wrbtr: '999', dmbtr: '888', menge: '50' };
   const result = calculate({ ...event, currency_decimals });
-  assert.equal(result.amount_document, '0.00');
-  assert.equal(result.amount_local, '0.00');
+  assert.equal(result.amount_document, '0');
+  assert.equal(result.amount_local, '0');
+  const roundedAwayCredit = calculate(inputs.find(({ id }) => id === 'credit-rounds-to-zero'));
+  assert.equal(roundedAwayCredit.amount_document, '0');
+  assert.equal(roundedAwayCredit.amount_local, '0');
 });
 
 test('regression: reference valuation differs from old raw WRBTR history amount', () => {

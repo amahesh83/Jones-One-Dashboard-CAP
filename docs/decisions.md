@@ -1,4 +1,4 @@
-﻿# Decisions
+# Decisions
 
 One line each, newest last. A decision is in force once it is on `main`. Detail, if needed, goes
 in a one-page ADR in `docs/adr/`.

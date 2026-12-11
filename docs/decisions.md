@@ -22,3 +22,5 @@ in a one-page ADR in `docs/adr/`.
 | 15 | 2026-12-11 | Release 1 keeps 3 years of history; a backfill to 2012 is separate, sized work | Owner |
 | 16 | 2026-12-11 | Replacements for old workflows: technical queries in HANA Database Explorer on a company-scoped copy; accounts in Entra, roles and companies in the app; a release record per deploy; a product name change reaches open screens within 30 seconds | Owner |
 | 17 | 2026-12-11 | Finance reports in release 1: G/L spend, trial balance, month-end close, project/WBS cost; WBS margin only if Finance defines it by 2027-06-10; other finance reports after go-live; a named Finance lead signs off | Owner |
+| 18 | 2026-12-11 | The first QAS load and pilot cover all company codes; the owner checks the numbers after the demo and creates user IDs for test Finance users | Owner |
+| 19 | 2026-12-11 | History is strictly fiscal year 2025: nothing from later years and no older open items are loaded (replaces decision 15) | Owner |

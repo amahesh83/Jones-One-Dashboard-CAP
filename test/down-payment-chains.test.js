@@ -11,7 +11,10 @@ function csv(name) {
 }
 
 const expected = JSON.parse(readFileSync(new URL('../parity/down-payment-chains/expected.json', import.meta.url), 'utf8'));
-const actual = calculateDownPaymentChains(csv('chains.csv'), csv('documents.csv'), csv('segments.csv'), expected.windows);
+const inputs = { chains: csv('chains.csv'), documents: csv('documents.csv'), segments: csv('segments.csv'), controls: csv('fi-controls.csv') };
+const calculate = (windows = expected.windows, controlRows = inputs.controls, data = inputs) =>
+  calculateDownPaymentChains(data.chains, data.documents, data.segments, windows, controlRows);
+const actual = calculate();
 
 test('DPC parity matches reference totals, chain rows and contributing keys exactly', () => {
   assert.deepEqual({ groups: actual.groups, chains: actual.chains }, { groups: expected.groups, chains: expected.chains });
@@ -47,4 +50,96 @@ test('Certified running total stays separate; identities, reversals and flags ar
 test('owner card explanation text is copied exactly', () => {
   assert.equal(actual.card_text, expected.card_text);
   assert.equal(DPC_CARD_TEXT, expected.card_text);
+});
+
+test('FI 39 K/J reconciliation reports exact signed differences and keeps ledger figures', () => {
+  const eur = actual.groups.find((group) => group.currency === 'EUR');
+  assert.deepEqual(eur.reconciliation, {
+    verdict: 'mismatch',
+    awaiting_release: { ledger: '40.00', control: '39.75', difference: '0.25', verdict: 'mismatch' },
+    retention_held: { ledger: '5.00', control: '5.50', difference: '-0.50', verdict: 'mismatch' },
+  });
+  assert.equal(eur.awaiting_release, '40.00');
+  assert.equal(eur.retention_held, '5.00');
+  const usd = actual.groups.find((group) => group.currency === 'USD');
+  assert.equal(usd.reconciliation.verdict, 'not_available');
+  assert.equal(usd.reconciliation.awaiting_release.difference, null);
+  assert.equal(usd.reconciliation.retention_held.control, null);
+  const unavailable = calculate(expected.windows, []);
+  const noControls = unavailable.groups.find((group) => group.currency === 'EUR');
+  assert.equal(noControls.reconciliation.verdict, 'not_available');
+  assert.equal(noControls.retention_held, '5.00');
+  assert.equal(noControls.reconciliation.retention_held.ledger, '5.00');
+});
+
+test('FI controls stay separate by company within the same currency', () => {
+  const data = {
+    chains: [...inputs.chains, { ...inputs.chains[0], BUKRS: 'C2', DPCNR: '50', EBELN: '8000000050', WAERS: 'EUR' }],
+    documents: [...inputs.documents, { BUKRS: 'C2', DPCNR: '50', DCPNR: '0000000050', DPNRB: '0001', DOC_STAT: '1', PSTNG_DATE: '2026-03-09' }],
+    segments: [...inputs.segments,
+      { BUKRS: 'C2', DPCNR: '50', DCPNR: '0000000050', DPNRB: '0001', DPNRS: '0001', DPCPT: '1', SHKZG: 'H', CURRENCY: 'EUR', AMT_DOCCUR_NET: '10.00' },
+      { BUKRS: 'C2', DPCNR: '50', DCPNR: '0000000050', DPNRB: '0001', DPNRS: '0002', DPCPT: 'G', SHKZG: 'H', SP_GL_IND: 'K', CURRENCY: 'EUR', AMT_DOCCUR_NET: '10.00' }],
+  };
+  const controls = [...inputs.controls, { BUKRS: 'C2', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '9.50' }];
+  const result = calculate(expected.windows, controls, data);
+  const c1 = result.groups.find((group) => group.company === 'C1' && group.currency === 'EUR');
+  const c2 = result.groups.find((group) => group.company === 'C2' && group.currency === 'EUR');
+  assert.equal(c1.awaiting_release, '40.00');
+  assert.equal(c2.awaiting_release, '10.00');
+  assert.equal(c2.reconciliation.awaiting_release.difference, '0.50');
+});
+
+test('selected-period groups omit history-only currencies but retain history within a selected group', () => {
+  const noMarch = calculate({ period: { from: '2026-04-01', through: '2026-04-30' }, running_total: { from: '2026-01-01', through: '2026-04-30' } });
+  assert.deepEqual(noMarch.groups, []);
+  assert.deepEqual(noMarch.chains, []);
+  assert.equal(actual.groups.find((group) => group.currency === 'EUR').certified_running_total, '165.00');
+  assert.equal(actual.groups.find((group) => group.currency === 'EUR').certified_period, '140.00');
+});
+
+test('status 2 is skipped before parsing its invalid posting date', () => {
+  const data = { ...inputs, documents: inputs.documents.map((doc) => doc.DPCNR === '20' ? { ...doc, DOC_STAT: '2', PSTNG_DATE: '00000000' } : doc) };
+  const result = calculate(expected.windows, inputs.controls, data);
+  assert.equal(result.chains.some((chain) => chain.chain === '20'), false);
+  assert.equal(result.groups.find((group) => group.currency === 'EUR').certified_period, '100.00');
+});
+
+test('vendor scope excludes non-vendor chains', () => {
+  const data = { ...inputs, chains: inputs.chains.map((chain) => chain.DPCNR === '20' ? { ...chain, KOART: 'D' } : chain) };
+  const result = calculate(expected.windows, [], data);
+  assert.equal(result.chains.some((chain) => chain.chain === '20'), false);
+});
+
+test('G/K and F/J indicators remain required for Awaiting release and Retention held', () => {
+  const gData = { ...inputs, segments: inputs.segments.map((row) => row.DPCNR === '20' && row.DPCPT === 'G' ? { ...row, SP_GL_IND: '' } : row) };
+  const noGk = calculate(expected.windows, [], gData).chains.find((chain) => chain.chain === '20');
+  assert.equal(noGk.awaiting_release, '0');
+  assert.equal(noGk.flags.includes('identity_break'), true);
+  const fData = { ...inputs, segments: inputs.segments.map((row) => row.DPCNR === '10' && row.DPCPT === 'F' ? { ...row, SP_GL_IND: '' } : row) };
+  const noFj = calculate(expected.windows, [], fData).chains.find((chain) => chain.chain === '10');
+  assert.equal(noFj.retention_held, '0');
+  assert.equal(noFj.flags.includes('identity_break'), true);
+});
+
+test('D is Paid only on PA documents and excludes 0100 housekeeping', () => {
+  const addDLine = (data, number, kind, objectKey) => ({
+    documents: [...data.documents, { BUKRS: 'C1', DPCNR: '10', DCPNR: number, DPNRB: '0001', DPCDT: kind, DOC_STAT: '1', PSTNG_DATE: '2026-03-08', OBJ_KEY: objectKey }],
+    segments: [...data.segments, { BUKRS: 'C1', DPCNR: '10', DCPNR: number, DPNRB: '0001', DPNRS: '0001', DPCPT: 'D', SHKZG: 'S', SP_GL_IND: '', CURRENCY: 'EUR', AMT_DOCCUR_NET: '20.00' }],
+  });
+  for (const [number, kind, objectKey] of [['0000000005', 'IN', '5100000005'], ['0000000006', 'PA', '0100000006']]) {
+    const added = addDLine(inputs, number, kind, objectKey);
+    const result = calculate(expected.windows, [], { ...inputs, ...added }).chains.find((chain) => chain.chain === '10');
+    assert.equal(result.paid, '95.00');
+  }
+});
+
+test('Still to pay remains payable less paid and reversals count on their own posting date', () => {
+  const data = { ...inputs, segments: inputs.segments.map((row) => row.DPCNR === '10' && row.DPCPT === 'D' ? { ...row, AMT_DOCCUR_NET: '40.00' } : row) };
+  const partiallyPaid = calculate(expected.windows, [], data).chains.find((chain) => chain.chain === '10');
+  assert.equal(partiallyPaid.still_to_pay, '55.00');
+  const reversalData = { ...inputs, documents: inputs.documents.map((doc) => doc.DPCNR === '30' && doc.DOC_STAT === '4' ? { ...doc, PSTNG_DATE: '2026-04-01' } : doc) };
+  const march = calculate(expected.windows, [], reversalData).chains.find((chain) => chain.chain === '30');
+  assert.equal(march.certified_period, '30.00');
+  const april = calculate({ period: { from: '2026-04-01', through: '2026-04-30' }, running_total: { from: '2026-01-01', through: '2026-04-30' } }, [], reversalData).chains.find((chain) => chain.chain === '30');
+  assert.equal(april.certified_period, '-30.00');
 });

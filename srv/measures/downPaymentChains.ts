@@ -46,7 +46,9 @@ export type DpcChainAmount = {
   paid: string; still_to_pay: string; contributing_row_keys: string[];
 };
 export type DpcGroup = { basis: 'DOCUMENT'; company: string; currency: string; certified_period: string; certified_running_total: string;
-  awaiting_release: string; released: string; payable: string; retention_held: string; paid: string; still_to_pay: string; contributing_row_keys: string[] };
+  awaiting_release: string; released: string; payable: string; retention_held: string; paid: string; still_to_pay: string; contributing_row_keys: string[];
+  reconciliation: { verdict: 'reconciled' | 'mismatch' | 'not_available'; awaiting_release: DpcControlCheck; retention_held: DpcControlCheck } };
+export type DpcControlCheck = { ledger: string; control: string | null; difference: string | null; verdict: 'reconciled' | 'mismatch' | 'not_available' };
 
 function required(row: Row, field: string): string {
   const value = row[field]?.trim() ?? '';
@@ -135,19 +137,22 @@ function measures(amounts: Amounts, running?: Decimal): Record<string, string> {
     still_to_pay: fmt(subtractDecimal(amounts.payable, amounts.paid)) };
 }
 
-export function calculateDownPaymentChains(chains: Chain[], documents: Row[], segments: Row[], windows: DpcWindow) {
+export function calculateDownPaymentChains(chains: Chain[], documents: Row[], segments: Row[], windows: DpcWindow, fiControls: Row[] = []) {
   if (!chains.length || !documents.length || !segments.length) throw new Error('Down-payment inputs are unavailable, not zero');
   const period = deriveRun(chains, documents, segments, windows.period);
   const cumulative = deriveRun(chains, documents, segments, windows.running_total);
   const identity = new Set([...period.breaks, ...cumulative.breaks]);
+  const selectedGroups = new Set([...period.amounts.keys()].map((key) => key.split('/').slice(0, 2).join('/')));
   const docIndex = new Map(documents.map((doc) => [[doc.BUKRS, doc.DPCNR, doc.DCPNR, doc.DPNRB].join('/'), doc]));
   const rows = new Map<string, { chain: Chain; currency: string }>();
   for (const row of segments) {
     const chain = chainIndexFor(chains, row);
     const doc = docIndex.get([row.BUKRS, row.DPCNR, row.DCPNR, row.DPNRB].join('/'));
     if (!chain || !doc) continue;
+    if (!['1', '3', '4'].includes(required(doc, 'DOC_STAT'))) continue;
     const date = isoDay(required(doc, 'PSTNG_DATE'));
     if (!windowContains(date, windows.period) && !windowContains(date, windows.running_total)) continue;
+    if (!selectedGroups.has(`${row.BUKRS}/${row.CURRENCY}`)) continue;
     rows.set(`${row.BUKRS}/${row.CURRENCY}/${chain.DPCNR}`, { chain, currency: required(row, 'CURRENCY') });
   }
   const chainResults: DpcChainAmount[] = [...rows.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => {
@@ -168,16 +173,40 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
       paid: period.breaks.has(key) ? fmt(ZERO) : values.paid, still_to_pay: period.breaks.has(key) ? fmt(ZERO) : values.still_to_pay,
       contributing_row_keys: rowKeys };
   }).sort((a, b) => a.company.localeCompare(b.company) || a.chain.localeCompare(b.chain) || a.currency.localeCompare(b.currency));
-  const groupKeys = [...new Set(chainResults.map((row) => `${row.company}/${row.currency}`))].sort();
+  const groupKeys = [...selectedGroups].sort();
+  const controls = controlTotals(fiControls);
   const groups: DpcGroup[] = groupKeys.map((groupKey) => {
     const [company, currency] = groupKey.split('/'); const groupRows = chainResults.filter((row) => row.company === company && row.currency === currency);
     const sum = (field: keyof DpcChainAmount) => groupRows.reduce((total, row) => addDecimal(total, parseDecimal(row[field] as string)), ZERO);
     const rowKeys = [...new Set(groupRows.flatMap((row) => row.contributing_row_keys))].sort();
+    const ledgerAwaiting = sum('awaiting_release'); const ledgerRetention = sum('retention_held');
+    const awaitingControl = reconciliationLine(ledgerAwaiting, controls.get(`${company}/${currency}/awaiting_release`));
+    const retentionControl = reconciliationLine(ledgerRetention, controls.get(`${company}/${currency}/retention_held`));
+    const verdict = [awaitingControl.verdict, retentionControl.verdict].includes('mismatch') ? 'mismatch'
+      : [awaitingControl.verdict, retentionControl.verdict].includes('not_available') ? 'not_available' : 'reconciled';
     return { basis: 'DOCUMENT' as const, company, currency, certified_period: fmt(sum('certified_period')), certified_running_total: fmt(sum('certified_running_total')),
-      awaiting_release: fmt(sum('awaiting_release')), released: fmt(sum('released')), payable: fmt(sum('payable')), retention_held: fmt(sum('retention_held')),
-      paid: fmt(sum('paid')), still_to_pay: fmt(sum('still_to_pay')), contributing_row_keys: rowKeys };
+      awaiting_release: fmt(ledgerAwaiting), released: fmt(sum('released')), payable: fmt(sum('payable')), retention_held: fmt(ledgerRetention),
+      paid: fmt(sum('paid')), still_to_pay: fmt(sum('still_to_pay')), contributing_row_keys: rowKeys,
+      reconciliation: { verdict, awaiting_release: awaitingControl, retention_held: retentionControl } };
   });
   return { groups, chains: chainResults, skipped: [...period.skipped, ...cumulative.skipped], card_text: DPC_CARD_TEXT };
+}
+
+function controlTotals(rows: Row[]): Map<string, Decimal> {
+  const totals = new Map<string, Decimal>();
+  for (const row of rows) {
+    if (row.POSTING_KEY !== '39' || (row.SP_GL_IND !== 'K' && row.SP_GL_IND !== 'J')) continue;
+    const account = row.SP_GL_IND === 'K' ? 'awaiting_release' : 'retention_held';
+    const key = `${required(row, 'BUKRS')}/${required(row, 'CURRENCY')}/${account}`;
+    totals.set(key, addDecimal(totals.get(key) ?? ZERO, signed(row)));
+  }
+  return totals;
+}
+
+function reconciliationLine(ledger: Decimal, control?: Decimal): DpcControlCheck {
+  if (control === undefined) return { ledger: fmt(ledger), control: null, difference: null, verdict: 'not_available' };
+  const difference = subtractDecimal(ledger, control);
+  return { ledger: fmt(ledger), control: fmt(control), difference: fmt(difference), verdict: compareDecimal(difference, ZERO) === 0 ? 'reconciled' : 'mismatch' };
 }
 
 function chainIndexFor(chains: Chain[], row: Row): Chain | undefined {

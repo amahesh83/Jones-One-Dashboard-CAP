@@ -78,6 +78,15 @@ function windowContains(date: string, window: Window): boolean {
 }
 function zeroes(): Amounts { return { certified: ZERO, awaiting_release: ZERO, payable: ZERO, retention_held: ZERO, paid: ZERO }; }
 function rowKey(row: Row): string { return [row.BUKRS, row.DPCNR, row.DCPNR, row.DPNRB, row.DPNRS].map((part) => part ?? '').join('/'); }
+function documentKey(row: Row): string { return [row.BUKRS, row.DPCNR, row.DCPNR, row.DPNRB].join('/'); }
+function indexDocuments(documents: Row[]): Map<string, Row> {
+  const index = new Map<string, Row>();
+  for (const document of documents) {
+    const key = documentKey(document);
+    if (!index.has(key)) index.set(key, document);
+  }
+  return index;
+}
 
 type Run = { amounts: Map<string, Amounts>; keys: Map<string, Set<string>>; flags: Map<string, Set<string>>; breaks: Set<string>; skipped: { company: string; row_key: string; reason: string; code?: string }[] };
 function deriveRun(chains: Chain[], documents: Row[], segments: Row[], window: Window): Run {
@@ -88,16 +97,12 @@ function deriveRun(chains: Chain[], documents: Row[], segments: Row[], window: W
     if (order.replace(/[0 ]/g, '') && !order.startsWith('8')) continue;
     chainIndex.set(`${chain.BUKRS}/${chain.DPCNR}`, chain);
   }
-  const docIndex = new Map<string, Row>();
-  for (const document of documents) {
-    const key = [document.BUKRS, document.DPCNR, document.DCPNR, document.DPNRB].join('/');
-    if (!docIndex.has(key)) docIndex.set(key, document);
-  }
+  const docIndex = indexDocuments(documents);
   const buckets = new Map<string, Amounts>(); const keys = new Map<string, Set<string>>(); const flags = new Map<string, Set<string>>();
   const skipped: Run['skipped'] = [];
   for (const row of segments) {
     const key = rowKey(row); const company = required(row, 'BUKRS'); const chain = chainIndex.get(`${company}/${required(row, 'DPCNR')}`);
-    const doc = docIndex.get([row.BUKRS, row.DPCNR, row.DCPNR, row.DPNRB].join('/'));
+    const doc = docIndex.get(documentKey(row));
     if (!doc || !chain) { skipped.push({ company, row_key: key, reason: !doc ? 'missing document' : 'chain outside scope' }); continue; }
     if (doc.DOC_STAT === '2') { skipped.push({ company, row_key: key, reason: 'status 2 excluded' }); continue; }
     if (!['1', '3', '4'].includes(required(doc, 'DOC_STAT'))) { skipped.push({ company, row_key: key, reason: 'no counting rule for status' }); continue; }
@@ -142,14 +147,21 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
   const period = deriveRun(chains, documents, segments, windows.period);
   const cumulative = deriveRun(chains, documents, segments, windows.running_total);
   const identity = new Set([...period.breaks, ...cumulative.breaks]);
-  const selectedGroups = new Set([...period.amounts.keys()].map((key) => key.split('/').slice(0, 2).join('/')));
-  const docIndex = new Map(documents.map((doc) => [[doc.BUKRS, doc.DPCNR, doc.DCPNR, doc.DPNRB].join('/'), doc]));
+  const docIndex = indexDocuments(documents);
+  const selectedGroups = new Set<string>();
+  for (const row of segments) {
+    const chain = chainIndexFor(chains, row); const doc = docIndex.get(documentKey(row));
+    if (!chain || !doc || required(doc, 'DOC_STAT') === '2') continue;
+    if (windowContains(isoDay(required(doc, 'PSTNG_DATE')), windows.period)) {
+      selectedGroups.add(`${row.BUKRS}/${required(row, 'CURRENCY')}`);
+    }
+  }
   const rows = new Map<string, { chain: Chain; currency: string }>();
   for (const row of segments) {
     const chain = chainIndexFor(chains, row);
-    const doc = docIndex.get([row.BUKRS, row.DPCNR, row.DCPNR, row.DPNRB].join('/'));
+    const doc = docIndex.get(documentKey(row));
     if (!chain || !doc) continue;
-    if (!['1', '3', '4'].includes(required(doc, 'DOC_STAT'))) continue;
+    if (required(doc, 'DOC_STAT') === '2') continue;
     const date = isoDay(required(doc, 'PSTNG_DATE'));
     if (!windowContains(date, windows.period) && !windowContains(date, windows.running_total)) continue;
     if (!selectedGroups.has(`${row.BUKRS}/${row.CURRENCY}`)) continue;

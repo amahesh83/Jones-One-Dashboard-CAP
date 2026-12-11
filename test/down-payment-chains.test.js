@@ -143,3 +143,38 @@ test('Still to pay remains payable less paid and reversals count on their own po
   const april = calculate({ period: { from: '2026-04-01', through: '2026-04-30' }, running_total: { from: '2026-01-01', through: '2026-04-30' } }, [], reversalData).chains.find((chain) => chain.chain === '30');
   assert.equal(april.certified_period, '-30.00');
 });
+
+test('a later duplicate status-2 document cannot suppress the first valid chain document', () => {
+  const valid = inputs.documents.find((doc) => doc.DPCNR === '20');
+  const data = {
+    ...inputs,
+    documents: [...inputs.documents, { ...valid, DOC_STAT: '2', PSTNG_DATE: '00000000' }],
+    segments: inputs.segments.map((row) => row.DPCNR === '20' ? { ...row, AMT_DOCCUR_NET: '25.00' } : row),
+  };
+  const result = calculate(expected.windows, [], data);
+  const chain = result.chains.find((item) => item.chain === '20');
+  assert.equal(chain.certified_period, '25.00');
+  assert.equal(chain.awaiting_release, '25.00');
+});
+
+test('a March status-5 posting retains its group and January Certified running total', () => {
+  const data = {
+    chains: [{ BUKRS: 'C3', DPCNR: '60', KOART: 'K', DPCTP: 'SUBC', EBELN: '8000000060', EBELP: '00060', LIFNR: '0000000060', WAERS: 'EUR' }],
+    documents: [
+      { BUKRS: 'C3', DPCNR: '60', DCPNR: 'JAN', DPNRB: '0001', DOC_STAT: '1', PSTNG_DATE: '2026-01-15' },
+      { BUKRS: 'C3', DPCNR: '60', DCPNR: 'MAR', DPNRB: '0001', DOC_STAT: '5', PSTNG_DATE: '2026-03-15' },
+    ],
+    segments: [
+      { BUKRS: 'C3', DPCNR: '60', DCPNR: 'JAN', DPNRB: '0001', DPNRS: '0001', DPCPT: '1', SHKZG: 'H', CURRENCY: 'EUR', AMT_DOCCUR_NET: '25.00' },
+      { BUKRS: 'C3', DPCNR: '60', DCPNR: 'JAN', DPNRB: '0001', DPNRS: '0002', DPCPT: 'G', SHKZG: 'H', SP_GL_IND: 'K', CURRENCY: 'EUR', AMT_DOCCUR_NET: '25.00' },
+      { BUKRS: 'C3', DPCNR: '60', DCPNR: 'MAR', DPNRB: '0001', DPNRS: '0001', DPCPT: 'X', SHKZG: 'H', CURRENCY: 'EUR', AMT_DOCCUR_NET: '1.00' },
+    ],
+  };
+  const windows = { period: { from: '2026-03-01', through: '2026-03-31' }, running_total: { from: '2026-01-01', through: '2026-03-31' } };
+  const result = calculate(windows, [], data);
+  assert.equal(result.groups.length, 1);
+  assert.equal(result.groups[0].certified_period, '0');
+  assert.equal(result.groups[0].certified_running_total, '25.00');
+  assert.equal(result.chains[0].certified_period, '0');
+  assert.equal(result.chains[0].certified_running_total, '25.00');
+});

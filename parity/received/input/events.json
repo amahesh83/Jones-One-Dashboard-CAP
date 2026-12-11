@@ -1,0 +1,6 @@
+[
+  {"id":"direct-factor-debit","quantity":"24","net_price":"1250","price_unit":"10","currency_document":"JPY","currency_local":"EUR","exchange_rate":"0.65","from_factor":"100","to_factor":"1","shkzg":"S"},
+  {"id":"indirect-credit","quantity":"24","net_price":"1250","price_unit":"10","currency_document":"JPY","currency_local":"EUR","exchange_rate":"-2","from_factor":"1","to_factor":"1","shkzg":"H"},
+  {"id":"same-currency-half-up","quantity":"1","net_price":"10","price_unit":"3","currency_document":"EUR","currency_local":"EUR","shkzg":"S"},
+  {"id":"zero-bpmng","quantity":"0","net_price":"20","price_unit":"1","currency_document":"EUR","currency_local":"EUR","shkzg":"S"}
+]

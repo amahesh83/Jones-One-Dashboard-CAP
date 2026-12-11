@@ -32,7 +32,7 @@ currencies are shown separately. This is not cash paid or clearing."
 | I12 | Drill-through rows sum exactly to the card at the same version, filters and scope | `docs/metric-definitions.md:27-32` |
 | I13 | PO-based lines are PO history invoice receipts (`EKBE-VGABE = 2`), checked against their `RBKP` header; document amount `WRBTR`, local amount `DMBTR` | `backend/dashboard_publish.py:126-141` |
 | I14 | Only receipts on selected purchasing document categories count; the default is `F` (purchase orders) | `backend/first_run_command.py:931`, `:1797` |
-| I15 | A PO invoice document whose lines have different PO vendors, currencies or dates is left out whole, with a count | `backend/first_run_command.py` (`settle_invoiced`) |
+| I15 | A PO invoice document whose lines have different PO vendors, currencies or dates is left out whole, with a count | `backend/first_run_command.py:2321` (`settle_invoiced`) |
 | I16 | `RBCO` has no local amount: a type-B line counts only when its currency is the company currency; otherwise it is left out with a count | New: the reference ledger did not publish type B. Open until the source of the local amount is verified (plan step 3.1) |
 
 Before building, re-read each reference line; if the code and this table disagree, the code

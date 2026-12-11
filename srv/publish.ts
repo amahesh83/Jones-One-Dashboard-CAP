@@ -58,7 +58,11 @@ export async function stageMeasure(
     const version = Math.max(0, ...earlier.map((v: any) => v.version)) + 1;
     await tx.run(INSERT.into(VERSIONS).entries({ measure, version, load_id, status, problem, staged_at: new Date().toISOString() }));
     if (actual.length) {
-      await tx.run(INSERT.into('jod.mart.ControlTotals').entries(actual.map((c) => ({ measure, version, ...c }))));
+      // The fields are named one by one, so nothing a measure adds to a row can change whose control it is.
+      await tx.run(INSERT.into('jod.mart.ControlTotals').entries(actual.map((c) => ({
+        company_code: c.company_code, period: c.period, basis: c.basis, currency: c.currency,
+        lines: c.lines, total: c.total, measure, version,
+      }))));
     }
     return { version, status, problem };
   });

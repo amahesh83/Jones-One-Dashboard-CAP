@@ -8,9 +8,9 @@ All three tools read this file (`CLAUDE.md` points here). These are the only pro
 - **Owner** (Mahesh): decides, and alone does anything under "Owner only".
 - **Builder**: whichever tool is free. Builds one small PR on its own branch, in its own
   worktree. Branch prefix names the tool: `claude/`, `codex/`, `opencode/`.
-- **Reviewer**: a tool **and model different from the builder's**. The same model never reviews
-  its own work, even when run through another tool. The PR description names the builder's tool
-  and model; the review comment names the reviewer's.
+- **Reviewer**: a **model different from the builder's**; the same tool is fine. The same
+  model never reviews its own work, even when run through another tool. The PR
+  description names the builder's tool and model; the review comment names the reviewer's.
 - **Merger**: the reviewer that approved, once the merge conditions below hold.
 
 | Tool | Developer | Reviewer |
@@ -22,6 +22,7 @@ All three tools read this file (`CLAUDE.md` points here). These are the only pro
 - Whoever has usage and availability takes the work.
 - Run the model and effort listed for your role. If the model you are running does not
   match, stop and tell the owner before building or reviewing.
+
 ## Pull requests
 
 - One purpose per PR, about 400 lines or less. A new finding during review becomes a new PR.

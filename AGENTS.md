@@ -107,7 +107,7 @@ reviews and merges its own PRs by the rules in this file.
   database model or the loader) also needs an `APPROVE` at the same head from a reviewer of another unit.
   Each of the two reviewers' latest verdict must be `APPROVE` at the PR's current head (a later
   `APPROVE` never cancels an earlier `CHANGES REQUIRED` from the other); the assigned reviewer of the
-  builder's own unit merges once every gate below holds.
+  builder's own unit merges once every condition in the Merging section above holds.
 - Keep going from `docs/build-plan.md`. While a PR waits for a review, start the next step in your lane.
   When your lane has nothing left, say so once in a PR comment and take free work only as listed in your prompt.
 - The project manager is one session on a timer. It reads GitHub and the plan, finds stalled work

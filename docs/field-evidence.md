@@ -102,13 +102,20 @@ corrected the `FAGLFLEXA` client field to `RCLNT`.
 - **Recorded reference evidence (TST client 300):** `EKKO-BEDAT` exists as DATS; `EKPO` key is
   `MANDT, EBELN, EBELP`; `EKPO-NETWR` is CURR referencing `EKKO-WAERS`; `EKPO-LOEKZ` and
   `EKPO-RETPO` exist; `EKBE` key is `MANDT, EBELN, ZEKKN, VGABE, GJAHR, BELNR, BUZEI` plus
-  `EBELP` as recorded in the dictionary, and fields `BPMNG`, `MENGE`, `SHKZG`, `VGABE`,
-  `BUDAT`, `WRBTR`, `WAERS` are recorded. `EKBE-VGABE=1` is labelled Goods Receipt and
-  `SHKZG=S/H` Debit/Credit in the TST record. `EKBE-DMBTR` references `T001-WAERS`; this is
-  metadata evidence, not validation of Received valuation. See [TST first-run record at 0446c82](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L13-L45),
+  `EBELP` as recorded in the dictionary, and fields `SHKZG`, `VGABE`, `BUDAT`, `WRBTR`, `WAERS`
+  are recorded. `EKBE-VGABE=1` is labelled Goods Receipt and `SHKZG=S/H` Debit/Credit in the
+  TST record. `EKBE-DMBTR` references `T001-WAERS`; this is metadata evidence, not validation of
+  Received valuation. See [TST first-run record at 0446c82](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L13-L45),
   [TST code values](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L99-L110),
-  [A24j price-input metadata](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L278-L294),
-  and [A39 rule](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L537-L572).
+  and [A24j PO-line fields/domain notes](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L250-L263).
+- **Conflicting A39 evidence:** the owner decision record says `EKBE-BPMNG`, `EKBE-MENGE`,
+  `EKPO-NETPR` and `EKPO-PEINH` were verified in a metadata-only TST check ([A39 decision](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/decisions/register.md#L101-L102)).
+  However, the TST dictionary's A39 section calls those fields “Expected, still unverified,” says
+  the mapping was pending target verification, and explicitly says `PEINH`/`BPMNG` semantics
+  still await owner-run field verification and business reconciliation ([A39 evidence record](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L277-L291)).
+  This conflict is unresolved: do not treat the A39 valuation inputs or their semantics as verified
+  from these records. The PO-price formula is an approved measure rule, not by itself field metadata
+  proof ([A39 rule](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L537-L572)).
 - **QAS:** the PO pilot documents only its listed selection and explicitly says it is not a complete
   independent QAS DD03L capture. No QAS evidence was found there for Received valuation inputs
   `BPMNG`, `NETPR`, `PEINH`, nor a Received reconciliation. See [QAS pilot scope and gaps](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-qas-po-pilot.md#L49-L57).
@@ -120,8 +127,10 @@ corrected the `FAGLFLEXA` client field to `RCLNT`.
 ### 4.4 Open commitment
 
 - **Recorded reference evidence (TST client 300):** PO header/item/history keys and PO item fields
-  `EKPO-ELIKZ`, `EREKZ`, `REPOS`, `RETPO`, `LOEKZ`, `NETWR`, plus history `EKBE-BPMNG`,
-  `MENGE`, `SHKZG`, `VGABE`, `BUDAT` are recorded. `ELIKZ`, `EREKZ`, `REPOS`, `RETPO` are CHAR
+  `EKPO-ELIKZ`, `EREKZ`, `REPOS`, `RETPO`, `LOEKZ`, `NETWR`, plus history `EKBE-SHKZG`,
+  `VGABE`, `BUDAT` are recorded. `BPMNG` and `MENGE` are listed in the A39 mapping, but their
+  TST evidence conflicts as described in 4.3; they are not claimed as verified here. `ELIKZ`,
+  `EREKZ`, `REPOS`, `RETPO` are CHAR
   fields in the XFELD domain with X=yes; `LOEKZ` has no fixed values in ELOEK. L=deleted and
   S=blocked are **owner-confirmed**, not DDIC code meanings. `EKBE-VGABE=1/2` and `SHKZG=S/H`
   have TST text evidence. See [TST PO-line field/domain notes](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L250-L261),
@@ -139,7 +148,7 @@ corrected the `FAGLFLEXA` client field to `RCLNT`.
 
 - **Recorded fields:** ageing inherits the TST PO inputs documented for 4.4, including `EKKO-BEDAT`
   (PO document date) and `EKPO` delivery/final-invoice flags. The source record gives `EKKO-BEDAT`
-  as DATS and the TST PO fields/owner-only `LOEKZ` semantics at [TST dictionary lines 27, 250–261](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L27-L45).
+  as DATS and the TST PO fields/owner-only `LOEKZ` semantics at [TST dictionary lines 257–261](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L257-L261).
 - **Source state:** TST 300 dictionary evidence only for the stated fields; no QAS complete-field
   verification or SAP ageing reconciliation located. The 0–30/31–60/61–90/91+ buckets, 730-day
   window, out-of-window count, list cap, workspace business date and timezone are application
@@ -153,14 +162,15 @@ corrected the `FAGLFLEXA` client field to `RCLNT`.
 
 - **Recorded reference evidence (TST client 300):** `EKKO` key `MANDT, EBELN`, `EKKO-BEDAT`
   DATS, and `EKPO` key `MANDT, EBELN, EBELP` are in the first-run metadata record. `EKKO-BSTYP`
-  exists on TST and QAS; QAS identifies `BSTYP=F` as Purchase Order. TST/QAS proof is limited to
-  the referenced metadata/domain checks, not counts reconciliation. See [TST keys and dates](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L13-L33),
-  [TST PO type evidence](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L199-L220),
+  exists on TST and QAS; the recorded TST value table documents `F` as Purchase Order. This
+  measure's population is Committed's eligible canonical PO lines: count distinct `document_key`
+  for headers and count those same lines for `po_lines`; it is not an independent count of all
+  `EKKO` headers. The reference implementation confirms this in [`po_header_count.py`](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/datastore/po_header_count.py#L45-L62)
+  and its [source/inclusion description](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/datastore/po_header_count.py#L1-L14),
+  in line with [F07 definition](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L693-L710).
+  TST/QAS metadata proof is not counts reconciliation. See [TST keys and dates](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L13-L33),
+  [TST BSTYP evidence](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L250-L252),
   and [QAS PO pilot fields/type](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-qas-po-pilot.md#L8-L15).
-- **Not established:** counting unique headers from `EKKO` independently of joined `EKPO` rows,
-  inclusion filters, vendor-level distinct-P.O. behavior and the headline figures are application
-  rules/design ([A57 F07](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L693-L728));
-  no measure reconciliation for these counts was located.
 
 ### 4.8 Lifecycle statuses
 

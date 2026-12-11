@@ -49,7 +49,7 @@ The owner approved the answers to N2 to N5 on 2026-12-11 (`docs/decisions.md`). 
 | # | Question | Answer (N1: recommendation only) |
 |---|---|---|
 | N1 | Which company and closed month should the first QAS load and pilot use? Which 2 or 3 Finance users will check the numbers, and who books Finance and Basis time (section 7.3)? | One company with many POs and both PO and non-PO invoices; the latest closed month; two Finance users and one procurement user. The owner books the time |
-| N2 | Who gives and removes access? Who may see supplier and company names on screens and in exports? Must the app be reachable only inside the company network or VPN (A34)? | Two named admins give and remove access. Names visible to admins only (option B) until UAT. Enforce the network rule through Entra Conditional Access (company network or managed device), because BTP apps are internet-facing by default; confirm with the security team |
+| N2 | Who gives and removes access? Who may see supplier and company names on screens and in exports? Must the app work only on the company network or company devices (A34)? | Two named admins give and remove access. Names visible to admins only (option B) until UAT. The app works only from the company network or VPN, or from a company-managed device; a device that is neither is refused. Entra Conditional Access enforces it, because BTP apps are internet-facing by default; confirm with the security team |
 | N3 | What HANA budget and history window should we plan for? | 3 years for release 1, as decided before. Measure size after the first load (3.7). Treat a backfill to 2012 as a separate, sized piece of work |
 | N4 | Four old workflows change on the new platform (section 10): technical queries, user administration, release approvals, product name. Do the planned replacements do the job for you? | Yes to all four defaults. The other choices: an in-app SQL workbench (about 30-45 agent hours more, no date change) or instant push of a name change (about 4 hours more) |
 | N5 | Which finance reports are in release 1, and who signs off their definitions? | G/L spend, trial balance (A28's RTP-001), month-end close and project/WBS cost in release 1. WBS margin only if Finance defines the formula by 2027-06-10. The rest of A28 (P&L, VAT, consolidation, costing, aged debtors, treasury) after go-live, as the owner recorded. A named Finance lead signs off |
@@ -62,7 +62,7 @@ Later questions, with the date each is needed, are in section 13.
 
 | Word | Meaning |
 |---|---|
-| TST, QAS, PRD | Test, quality and production copies of SAP ECC. We read client 300 |
+| TST, QAS, PRD | Test, quality and production copies of SAP ECC, client 300. Agents read only TST, QAS and DEV, bounded (`AGENTS.md`). The owner does every PRD read and load |
 | BTP, subaccount, space | SAP's cloud. Test subaccount with space `jod-dev`; production with `jod-prd` |
 | HANA Cloud, HDI container | The cloud database and one box in it: `jod-db` for the app, `jod-tst`, `jod-qas`, `jod-prd` per SAP source |
 | React, Fiori elements (FE) | React for the overview and money drill-through; Fiori elements for lists, worklists and admin (decision 4) |
@@ -115,7 +115,7 @@ check.
 | 0.1 | Pilot answers (N1) | Choose who tries it first | O | from 2026-12-14 | Recorded in `docs/decisions.md` | 0.5-1 | 5-10 |
 | 0.2 | BTP entitlements for test (CF runtime, HANA Cloud, `hdi-shared`, XSUAA, Destination, Connectivity); production capacity request with a provisional budget | Ask for the cloud space | O, Adm (OO) | from 2026-12-21 | Entitlements visible; production request logged | 1-2 | 5-10 |
 | 0.3 | HANA Cloud test instance, mapped to `jod-dev` | Get the test database | Adm | 0.2 | An HDI container can be created | 0.5-1 | 5-10 |
-| 0.4 | Sign-in trust (subaccount, IAS, Entra) and the network rule (N2) | Fit the front-door lock | Adm | 0.2 | A test user signs in; access from outside the allowed network is refused | 1-2 | 10-15 |
+| 0.4 | Sign-in trust (subaccount, IAS, Entra) and the access rule (N2, decision 14) | Fit the front-door lock | Adm | 0.2 | A test user signs in from the company network or VPN and from a company-managed device; sign-in from a device that is neither is refused | 1-2 | 10-15 |
 | 0.5 | Basis and contract check: agent version, JCo, network path, Cloud Connector need, contract cover, SAP Note 3255746 | Check the SAP pipe fits and is allowed | O, Ba | from 2026-12-21 | Written answer to each point | 1-2 | 10-20 |
 | 0.6 | Install the DP Agent; register the ABAP adapter; TST then QAS remote sources | Lay the SAP pipe | Ba, Adm (OO) | 0.3, 0.5, from 2027-01-18 | Table metadata visible; no data copied | 1-2 | 10-20 |
 | 0.7 | Only if 0.6 fails: the owner decides another route (no direct-database fallback, decision 5). Adds 10-30 days to every later step | Plan B for the pipe | O | 0.6 | New decision recorded | 0-1 | 0-0 |
@@ -170,7 +170,7 @@ check.
 | 3.1 | QAS field evidence for Invoiced, including RBCO, with bounded reads | Check the real labels | Agents, O | 0.6, 0.11 | Evidence row per Invoiced field | 3-5 | 2-4 |
 | 3.2 | Loader through the DP Agent into RAW: batch only, bound by client, company and period; filters proven to run in SAP, including header to line (BKPF to BSEG); load source and cut-off defined | Taps that let through only what we ask for | Agents, O (OO) | 3.1, 2.4, 2.7 | Probe shows push-down; no unbounded statement | 8-14 | 4-7 |
 | 3.3 | Nightly run (built on synthetic data first): staged batch, control totals against SAP, publish only after reconciliation, retry, missed-run alert, re-load window for late postings, reversals and clearing changes; no whole-run row ceilings, each statement bounded (A-pending-621) | The night shift that checks each delivery | Agents | 1.13, 2.3 | A failed check keeps the last good batch; test per case | 10-16 | 3-5 |
-| 3.4 | First bounded QAS load: pilot company, one closed month, staged and not visible | The first small delivery | O (OO) | 3.2, 3.3, 0.10 | Batch staged with control totals | 2-4 | 2-4 |
+| 3.4 | First bounded QAS load: pilot company, one closed month, staged and not visible | The first small delivery | O (OO) | 3.2, 3.3, 0.10, 0.1 | Batch staged with control totals | 2-4 | 2-4 |
 | 3.6 | The dashboard's database user reads MART only, never RAW or SAP | Shop staff stay out of the storeroom | Agents | 3.4 | Negative test passes on BTP | 2-3 | 1-2 |
 | 3.8 | First-look checks on the exact small build, before any person sees real data: sign-in, removed access, direct links, `$count` and `$apply`, totals, exports, hidden names, usability, speed | Safety check before opening the door | Reviewer, O | 3.6 | Written pass for each check | 4-6 | 2-4 |
 | 3.5 | Finance reconciles in the app against SAP (FBL1N, MIR5, ME80FN); only counts and pass or fail go into the repo; then published to the Finance users | Finance checks our scale against SAP | F, O, Agents | 3.8, 0.9, 0.20, from 2027-02-15 | Signed result; batch published | 2-4 | 5-10 |
@@ -184,7 +184,7 @@ and parity. Building starts after M1. Live checks: 4.17 for the pilot set, 6.16 
 
 | # | What we build | In simple words | Who | Needs | Done when | Agent h | Cal d |
 |---|---|---|---|---|---|---|---|
-| 4.1 | Sheet template and one test per known pitfall | One recipe format | Agents | 1.12 | Used by every measure | 1-2 | 1-1 |
+| 4.1 | Sheet template and one test per known pitfall | One recipe format | Agents | 1.13 | Used by every measure | 1-2 | 1-1 |
 | 4.2 | Committed: PO document date; returns negative; deleted lines only consumed value; categories and states from config | What we promised to buy | Agents | 4.1 | Parity passes | 6-10 | 2-3 |
 | 4.3 | Received (A39): `BPMNG × NETPR ÷ PEINH`; reversal sign from the debit/credit flag; local amount at the PO's own exchange rate; half-up; no fallback | What arrived, at the PO price | Agents | 4.2 | Reversal and exchange-rate cases pass | 4-6 | 1-2 |
 | 4.4 | Open commitment (B2): needs received and invoice history; per line 0 if deleted, final invoice or no invoice expected; delivery complete gives received minus invoiced, otherwise net minus invoiced; floor at 0, then negate returns | What we still owe | Agents | 4.3 | Sheet lists every input; parity passes | 8-12 | 2-4 |
@@ -198,10 +198,10 @@ and parity. Building starts after M1. Live checks: 4.17 for the pilot set, 6.16 
 | 4.12 | Planned allocation (B5) and saved scopes after allocation (B12), including the optional IT scope | Split an order fairly | Agents | 4.2 | Synthetic tests; live in 6.2 | 6-10 | 2-3 |
 | 4.13 | People (B11) and the technical-creator list (A65), counts-only audit | Who created what | Agents | 4.1 | Synthetic tests; live in 6.4 | 6-8 | 2-3 |
 | 4.14 | Fiscal periods per company variant; period-over-period | The company calendar | Agents | 4.1 | Test per variant | 3-5 | 1-2 |
-| 4.15 | Display names (T001 `BUTXT`, LFA1 `NAME1`) behind the names option (A27e); exports drop hidden names | Names only for those allowed | Agents | 1.8 | Test per option | 3-5 | 1-2 |
+| 4.15 | Display names (T001 `BUTXT`, LFA1 `NAME1`) behind the names option (A27e); exports drop hidden names | Names only for those allowed | Agents | 1.13 | Test per option | 3-5 | 1-2 |
 | 4.16 | Descriptions for company, plant, purchasing org and group, document type, item category, material, material group; SAP texts in the workspace language | Labels everywhere | Agents | 4.1 | Code plus description on every list | 4-6 | 1-2 |
 | 4.18 | Supplier invoice ageing (Payables): open vendor items by invoice age on the 0.9 basis; "Invoice age" wording (due dates stay off unless L5 says otherwise); separate from commitment ageing | How old unpaid invoices are | Agents | 4.6, 0.9 | Never mixed with 4.5 | 4-6 | 1-2 |
-| 4.19 | Incomplete invoice origin: invoices whose PO or non-PO origin is missing, per company and currency, with the contributing rows; unknown stays empty, never zero | Invoices we cannot place | Agents | 1.4, 0.9 | Rows add to the total | 3-5 | 1-2 |
+| 4.19 | Incomplete invoice origin: invoices whose PO or non-PO origin is missing, per company and currency, with the contributing rows; unknown stays empty, never zero | Invoices we cannot place | Agents | 1.13, 0.9 | Rows add to the total | 3-5 | 1-2 |
 | 4.17 | Pilot reconciliation on QAS for the pilot companies: 4.2-4.8, 4.10, 4.11, 4.14-4.16, 4.18, 4.19 (B5, B9, B11, B12 wait for 6.16) | Check the pilot recipes against SAP | Agents, F, O (OO) | 3.9, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8, 4.10, 4.11, 4.14, 4.15, 4.16, 4.18, 4.19 | Each measure signed and published | 8-14 | 25-45 |
 
 ### Phase 5: Wave-1 screens and the pilot
@@ -268,13 +268,13 @@ show "Not loaded yet".
 | 7.11 | Release records (A-pending-743, 774; N4 default): each deploy records commit, archive, approver (admins for test, owner for production) and the evidence minimum (row counts, totals by company and currency, scope, reconciliation result); data rollback by choosing the previous version; code rollback by owner decision | A signed record of every release | Agents, O (OO) | 2.7, 3.3 | First test deploy has a complete record | 4-6 | 2-3 |
 | 7.12 | Admin walk-through of 7.1-7.11 by an admin user | Check the control room works | O, Agents | 7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 7.7, 7.8, 7.9, 7.10, 7.11 | Signed walk-through | 1-2 | 1-2 |
 
-### Phase 8: Release tests (only after everything is built)
+### Phase 8: Release tests (8.1-8.3 and UAT only after everything is built and the DPIA is approved)
 
 | # | What we build | In simple words | Who | Needs | Done when | Agent h | Cal d |
 |---|---|---|---|---|---|---|---|
-| 8.1 | Security review by another model: scope on every read and export, audit, roles, access removal, technical query isolation, uploads, common web risks | Safety inspection | Reviewer | 6.16, 6.17, 6.18, 7.12 | No open blocker | 8-12 | 4-6 |
-| 8.2 | Accessibility (WCAG AA, keyboard) on Edge and Chrome | Everyone can use it | Agents | 6.16, 6.17, 6.18, 7.12 | axe clean; keyboard walk-through passes | 6-10 | 2-4 |
-| 8.3 | Performance: p95 under 3 s at full QAS volume and history; HANA size check | Quick at busy times | Agents | 6.16, 6.17, 6.18, 7.12 | Measured and recorded | 6-10 | 2-4 |
+| 8.1 | Security review by another model: scope on every read and export, audit, roles, access removal, technical query isolation, uploads, common web risks | Safety inspection | Reviewer | 6.15, 6.16, 6.17, 6.18, 7.12, 8.4 | No open blocker | 8-12 | 4-6 |
+| 8.2 | Accessibility (WCAG AA, keyboard) on Edge and Chrome | Everyone can use it | Agents | 6.15, 6.16, 6.17, 6.18, 7.12, 8.4 | axe clean; keyboard walk-through passes | 6-10 | 2-4 |
+| 8.3 | Performance: p95 under 3 s at full QAS volume and history; HANA size check | Quick at busy times | Agents | 6.15, 6.16, 6.17, 6.18, 7.12, 8.4 | Measured and recorded | 6-10 | 2-4 |
 | 8.4 | DPIA approved | Privacy paperwork signed | O | 0.10, 6.4 | Approved | 1-2 | 10-20 |
 | 8.6 | Recovery drill on the test instance with the approved instance recovery; compatible rollback rehearsed | Practise the undo | Adm, Agents | 2.7, 7.5 | Restore time measured | 3-5 | 2-4 |
 | 8.5 | UAT with the five user groups, page by page | A full test drive | U, O, Agents | 8.1, 8.2, 8.3, 8.4, 8.6, 0.12 | Each page signed | 6-12 | 15-20 |
@@ -284,9 +284,9 @@ show "Not loaded yet".
 
 | # | What we build | In simple words | Who | Needs | Done when | Agent h | Cal d |
 |---|---|---|---|---|---|---|---|
-| 9.2 | PRD field evidence for every field used, bounded reads (no deploy) | Check production's labels | O (OO), Agents | 0.13, 6.16 | Evidence complete for PRD | 6-10 | 5-8 |
+| 9.2 | PRD field evidence for every field used: the owner runs the bounded PRD reads and records the results; agents only review the recorded evidence (no deploy) | Check production's labels | O (OO) | 0.13, 6.16 | Evidence complete for PRD | 6-10 | 5-8 |
 | 9.1 | Deploy the release candidate unchanged to `jod-prd`, after UAT | Install the same build | O (OO), Agents | 8.7, 9.2 | App runs in production | 3-5 | 1-3 |
-| 9.3 | PRD loads for all companies and the history window, reconciled per measure | Fill and check production | O (OO), F, Agents | 9.1 | Every measure published | 6-10 | 8-12 |
+| 9.3 | PRD loads for all companies and the history window, run by the owner and reconciled per measure; agents review the reconciliation results only | Fill and check production | O (OO), F | 9.1 | Every measure published | 6-10 | 8-12 |
 | 9.4 | Launch checks: source and role isolation, compatible rollback, recovery drill result, alerts, one complete scheduled production load | Final checks | Reviewer, O | 9.3, 8.6 | Written pass | 4-6 | 2-4 |
 | 9.5 | Go-live: release-1 users get access; old app timetable (L8) | Open the doors | O (OO) | 9.4 | Users signed in | 1-2 | 1-1 |
 | 9.6 | Hypercare: two weeks of daily load watch and fixes | Stand by for two weeks | Agents, O | 9.5 | No open severe issue | 8-16 | 10-10 |
@@ -319,12 +319,12 @@ show "Not loaded yet".
 | 1 Workshop | 13 | 62-98 | 2026-12-14 | 2027-01-20 | 2027-01-22 |
 | 2 On BTP | 7 | 24-41 | 2027-01-21 | 2027-02-10 | 2027-02-19 |
 | 3 SAP pipe, first real data | 9 | 34-58 | 2027-02-02 | 2027-04-07 | 2027-05-04 |
-| 4 Measures | 19 | 96-153 | 2027-01-07 | 2027-05-27 | 2027-07-07 |
-| 5 Wave-1 screens, pilot | 16 | 132-204 | 2027-01-22 | 2027-06-29 | 2027-08-26 |
+| 4 Measures | 19 | 96-153 | 2027-01-21 | 2027-05-27 | 2027-07-07 |
+| 5 Wave-1 screens, pilot | 16 | 132-204 | 2027-02-09 | 2027-06-29 | 2027-08-26 |
 | 6 Rest of release 1 | 18 | 182-284 | 2027-03-19 | 2027-08-24 | 2027-10-19 |
-| 7 Admin and operations | 12 | 70-107 | 2027-03-03 | 2027-07-07 | 2027-09-07 |
+| 7 Admin and operations | 12 | 70-107 | 2027-03-12 | 2027-07-07 | 2027-09-07 |
 | 8 Release tests | 7 | 34-57 | 2027-04-02 | 2027-09-29 | 2027-11-30 |
-| 9 Production, hand-over | 8 | 32-56 | 2027-08-30 | 2027-11-11 | 2028-02-07 |
+| 9 Production, hand-over | 8 | 32-56 | 2027-08-25 | 2027-11-11 | 2028-02-07 |
 | **Total** | **129** | **680.5-1087.5** | | | |
 
 Phase 0's end is its last request (production, 0.13). Owner hours by phase (assumed): 0: 30-50, 1: 4-8,
@@ -350,12 +350,12 @@ Reviewer models: one review per build PR, on the AGENTS roster. Re-check all boo
 |---|---|---|
 | DP Agent connected (0.6) | 2027-02-18 | Everything with real data |
 | Permission batch B1 (0.11) | 2027-02-18 | First load and pilot measures |
-| Finance batch 1 (0.9) | 2027-02-16 | First-look reconciliation, 4.18, 4.19 |
+| Finance batch 1 (0.9) | 2027-02-17 | First-look reconciliation, 4.18, 4.19 |
 | Permission batch B2 (0.17) | 2027-03-19 | Masters, assignments, requisitions, people |
 | Permission batch B3 (0.18) | 2027-04-19 | Schedule lines, contracts, parked, rates, G/L totals |
 | Finance batch 2 (0.16) | 2027-06-10 | Contracts, AP extras, finance, G/L pages |
 | Notification channel (0.19) | 2027-04-06 | Collaboration |
-| Production building (0.13) | 2027-08-30 | Production |
+| Production building (0.13) | 2027-08-25 | Production |
 
 On the critical path (section 8), each week late moves go-live by about a week.
 
@@ -369,7 +369,11 @@ On the critical path (section 8), each week late moves go-live by about a week.
 
 ## 8. Critical path (computed)
 
-(from 2026-12-21) → 0.5 → 0.11 → 3.1 → 3.2 → 3.4 → 3.6 → 3.8 → 3.5 → 3.9 → 4.17 → 6.2 → 6.9 → 6.8 → 6.6 → 6.7 → 6.14 → 6.16 → 8.1 → 8.5 → 8.7 → 9.1 → 9.3 → 9.4 → 9.5 → go-live 2027-10-21.
+(from 2026-12-21) → 0.5 → 0.11 → 3.1 → 3.2 → 3.4 → 3.6 → 3.8 → 3.5 → 3.9 → 4.17 → [Finance queue] 6.2 → 6.9 → [Finance queue] 6.8 → [Finance queue] 6.6 → [Finance queue] 6.7 → 6.14 → 6.16 → 8.1 → 8.5 → 8.7 → 9.1 → 9.3 → 9.4 → 9.5 → go-live 2027-10-21.
+
+An arrow is a dependency from the step table. A link marked [Finance queue] or [build queue] is resource-driven:
+the step has no dependency on the one before it, but waits because Finance checks one batch at a time, or at most
+three build steps run at once (assumption A5).
 
 The longest waits are Basis work after the freeze (permission batch B1, then the DP Agent), Finance
 reconciliation one batch at a time, and UAT. Agents keep building on synthetic data while they wait.
@@ -386,7 +390,7 @@ reconciliation one batch at a time, and UAT. Agents keep building on synthetic d
 | G4 | 3.8 | Checks pass on the exact build before any person sees real data |
 | G5 | 3.5 (M3) and each batch after | Finance reconciles before publishing |
 | G6 | 5.14 (M4) | Pilot checks pass on the exact pilot build |
-| G7 | 6.16, 7.12 (M5) | Everything reconciled on QAS; admin walk-through signed |
+| G7 | 6.15, 6.16, 6.17, 6.18, 7.12 (M5) | Links, non-SAP datasets and collaboration built; everything reconciled on QAS; admin walk-through signed |
 | G8 | 8.5 | UAT signed only after security, accessibility, performance, privacy and the recovery drill |
 | G9 | 9.4 | PRD evidence, isolation, compatible rollback, recovery, alerts and a full scheduled run proven |
 | G10 | 9.7 | Support model live; someone else has tested the runbook |
@@ -431,7 +435,7 @@ Each replacement must do the same job. The owner approved the four that change h
 | R12 | Late postings, reversals or clearing changes alter closed months | Re-load window and control totals (3.3) |
 | R13 | No reviewer of another model is available | Fallback reviewer from the AGENTS roster |
 | R14 | Recovery or rollback is unproven | Compatible changes (2.7); drill (8.6) before launch |
-| R15 | BTP is reachable from the internet, but A34 wants network-only access | N2; Conditional Access tested in 0.4 |
+| R15 | BTP is reachable from the internet, but decision 14 allows only the company network or VPN, or company-managed devices | Conditional Access; refusal from any other device tested in 0.4 |
 
 ---
 
@@ -452,7 +456,7 @@ event-driven alerts; no same-day data; no real-time replication or triggers on E
 | L3 | Scheduled email of a saved view (N-20, never decided)? | No; A33 notices cover the approved need | 2027-04-06 |
 | L4 | Which non-SAP datasets come first (A31)? | One simple template to prove the flow | 2027-06-21 |
 | L5 | Due dates: enable with Finance's rule, or keep "Invoice age" only? | "Invoice age" only, unless Finance gives the rule in 0.16 | 2027-07-02 |
-| L6 | Buyer workload, vendor concentration, PO-text search, glossary page (never decided)? | PO-text search yes (already a filter); glossary is the Information page; the other two later | 2027-02-11 |
+| L6 | Buyer workload, vendor concentration, PO-text search, glossary page (never decided)? | PO-text search yes (already a filter); glossary is the Information page; the other two later | 2027-02-19 |
 | L7 | Creator credit and the greeting row (F01 not agreed)? | Credit on the Information page; no greeting | 2027-05-28 |
 | L8 | When does the old app stop? | Four weeks after go-live | 2027-10-21 |
 | L9 | Row scope by company code only (the old SEC-03 also named purchasing org)? | Company code only, as later decided | 2027-02-04 |
@@ -467,8 +471,8 @@ event-driven alerts; no same-day data; no real-time replication or triggers on E
 | MUST 2: approved workflows | Section 10 replacements and N4. Four roles (2.5) and account safety (7.1) restored; branding (7.8) and release records (7.11) restored | Technical queries use HANA Database Explorer on a scoped copy by default, not an in-app workbench; the owner may choose otherwise (N4) |
 | MUST 3: missing deliverables and labels | 5.16 Needs you page, no-receipt report (5.8), receipt by currency (5.5), supplier invoice ageing (4.18, 5.10) separate from commitment ageing, incomplete origin defined (4.19), appendix states corrected | None |
 | MUST 4: measure rules | 4.3, 4.4, 4.5, 4.6, 5.2 (A58), 5.7 (stage counts, F08), 6.12 (P/EURX, per-line rounding, 0.01 EUR, off until on `main`) | None |
-| MUST 5: first real data | 1.2 (RBCO), 1.10, 1.13, 3.6 before 3.8 before 3.5, 3.9 | None |
-| MUST 6: schedule loops | 4.17 vs 6.16 split; release tests after 7.12 and 8.4; UAT after all checks; production after UAT; launch gates in 9.4; owner runs and merges OO work | None |
+| MUST 5: first real data | 1.2 (RBCO), 1.10, 1.13, 3.4 after the pilot choice (0.1), 3.6 before 3.8 before 3.5, 3.9 | None |
+| MUST 6: schedule loops | 4.17 vs 6.16 split; release tests (8.1-8.3) after 6.15-6.18, 7.12 and the DPIA (8.4); UAT after all checks; production after UAT; launch gates in 9.4; owner runs and merges OO work | None |
 | SHOULD 1: certainty | WBS margin and A28 reports under N5; greeting out (L7); early partial launch removed | None |
 | SHOULD 2: bookings and one table | 7.3; one milestone table in section 1; dates generated from the step table | None |
 
@@ -809,7 +813,7 @@ cat = `requirements-catalogue.md`; reg = decision register; fe = `frontend/src`;
 | 263 | Technical query tool over copied data, admin and technical roles (A27, A27a) | reg A27, A27a | W | 7.10 (N4) |
 | 264 | Release approval and verification records (A-pending-743, 774) | reg | P (record store never worked) | 7.11 (N4) |
 | 265 | Data-only rollback to the previous working version (A-pending-743) | reg | P | 1.5, 7.11 |
-| 266 | App reachable only inside the company network or VPN (A34, direction) | reg A34 | N | 0.4 (N2) |
+| 266 | App works only from the company network or VPN, or a company-managed device (A34; decision 14) | reg A34 | N | 0.4 (N2) |
 | 267 | Accounts: create, enable, disable, reset password (A69) | reg A69; fe SettingsUsers | W | Entra for accounts and passwords; 7.1 for roles, companies, enable and disable (N4) |
 | 268 | Account-safety rules: at least one enabled admin, no self role change, audit of every change (A69) | reg A69 | N | 7.1 |
 

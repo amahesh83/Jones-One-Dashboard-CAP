@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
+import { recordExport } from '../srv/audit.ts';
 import { grant, publishSynthetic, startServer } from './server.js';
 
 const { db, call, stop } = await startServer({
@@ -39,6 +40,47 @@ test('not even an admin can change or remove an entry', async () => {
       method, headers: { 'content-type': 'application/json' }, body: method === 'PATCH' ? '{"user_id":"x"}' : undefined,
     });
     assert.equal(status, 405, method);
+  }
+});
+
+test('only an admin can reach an entry by key, count, property, metadata or batch', async () => {
+  const [{ ID }] = await events();
+  for (const path of [`audit/Events(${ID})`, `audit/Events(${ID})/user_id`, 'audit/Events/$count', 'audit/$metadata', 'audit/']) {
+    assert.equal((await call('alice', path)).status, 403, path);
+    assert.equal((await call('admin', path)).status, 200, path);
+  }
+  const batch = { requests: [{ id: '1', method: 'GET', url: 'Events' }] };
+  const post = (user) => call(user, 'audit/$batch', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(batch),
+  });
+  assert.equal((await post('alice')).status, 403);
+  assert.equal((await post('admin')).body.responses[0].status, 200);
+});
+
+test('an export writes who, how many rows, which version and a hash of the filter, and no data', async () => {
+  const filter = { companies: ['S001'], range: { from: '2026-01-01', to: '2026-01-31' } };
+  await recordExport(db, 'alice', 'Lines', filter, 4, 7);
+  const row = (await events()).find((r) => r.action === 'export');
+  assert.deepEqual([row.user_id, row.subject, row.row_count, row.version], ['alice', 'Lines', 4, 7]);
+  assert.match(row.filter_hash, /^[0-9a-f]{64}$/);
+  assert.equal(row.filter, null);
+  assert.ok(!JSON.stringify(row).includes('2026-01-31'), 'the filter itself is not stored');
+});
+
+test('the filter hash is the same for the same filter in any key order and differs when any value does', async () => {
+  const hash = async (filter) => {
+    await recordExport(db, 'alice', 'Lines', filter, 1, 1);
+    return (await events()).filter((r) => r.action === 'export').at(-1).filter_hash;
+  };
+  const base = await hash({ companies: ['S001', 'S002'], range: { from: '2026-01-01', to: '2026-01-31' }, names: false });
+  assert.equal(await hash({ names: false, range: { to: '2026-01-31', from: '2026-01-01' }, companies: ['S001', 'S002'] }), base);
+  for (const other of [
+    { companies: ['S001', 'S002'], range: { from: '2026-01-01', to: '2026-02-28' }, names: false },
+    { companies: ['S001', 'S002'], range: { from: '2026-02-01', to: '2026-01-31' }, names: false },
+    { companies: ['S001'], range: { from: '2026-01-01', to: '2026-01-31' }, names: false },
+    { companies: ['S001', 'S002'], range: { from: '2026-01-01', to: '2026-01-31' }, names: true },
+  ]) {
+    assert.notEqual(await hash(other), base, JSON.stringify(other));
   }
 });
 

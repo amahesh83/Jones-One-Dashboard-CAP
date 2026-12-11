@@ -98,7 +98,7 @@ test('a load with an empty posting date is refused and writes nothing', async ()
 
 test('an item that is both open and cleared is refused', async () => {
   await assert.rejects(built('invoiced', async (load_id) => {
-    const [open] = await db.run(SELECT.from('jod.raw.BSIK').where({ load_id, BELNR: '1900000002' }));
+    const [open] = await db.run(SELECT.from('jod.raw.BSIK').where({ load_id, MANDT: '300', BELNR: '1900000002' }));
     await db.run(INSERT.into('jod.raw.BSAK').entries(open));
   }), /both open and cleared/);
 });

@@ -34,7 +34,7 @@ test('RAW keeps SAP text and exact amounts, and keeps earlier loads', async () =
   for (const load_id of [first, second]) {
     const lines = await read('RSEG', { load_id, BELNR: '5100000001' });
     assert.deepEqual(lines.map((l) => [l.MANDT, l.BUZEI, l.WRBTR]).sort(), [['100', '000001', '9999.00'], ['300', '000001', '1001.25']]);
-    const [open] = await read('BSIK', { load_id, BELNR: '1900000002' });
+    const [open] = await read('BSIK', { load_id, MANDT: '300', BELNR: '1900000002' });
     assert.deepEqual([open.AUGDT, open.UMSKZ, open.DMBTR], ['00000000', '', '2.50']);
   }
 });

@@ -13,8 +13,12 @@ const { INSERT, DELETE } = cds.ql;
 
 const load_id = await loadSynthetic(db, 'invoiced');
 await buildInvoiced(db, load_id);
+const now = new Date().toISOString();
 await db.run(INSERT.into('jod.mart.Versions')
-  .entries({ measure: 'invoiced', version: 1, load_id, status: 'checked', problem: '', staged_at: new Date().toISOString() }));
+  .entries({ measure: 'invoiced', version: 1, load_id, status: 'checked', problem: '', staged_at: now }));
+await db.run(INSERT.into('jod.mart.ControlTotals').entries(['S001', 'S002'].map((company_code) =>
+  ({ measure: 'invoiced', version: 1, company_code, period: '2026-01', basis: 'LOCAL', currency: 'JPY', lines: 1, total: 0 }))));
+await db.run(INSERT.into('jod.mart.Active').entries({ measure: 'invoiced', version: 1, changed_at: now }));
 const grant = (user_id, company_code) => db.run(INSERT.into('jod.access.UserCompanies').entries({ user_id, company_code }));
 await grant('alice', 'S001');
 await grant('bob', 'S001');

@@ -2,8 +2,8 @@
 // each read names its companies, and "all the ones I can access" has to be asked for (A58).
 import cds from '@sap/cds';
 
-function refuse(status: number, message: string): never {
-  throw Object.assign(new Error(message), { status, statusCode: status, code: String(status) });
+export function refuse(status: number, message: string, code = String(status)): never {
+  throw Object.assign(new Error(message), { status, statusCode: status, code });
 }
 
 // Read from the table on every request, so removing access takes effect at once.
@@ -18,11 +18,11 @@ export async function chosenCompanies(db: any, user_id: string, choice: unknown)
   return asked;
 }
 
-// Adds the company filter to the innermost SELECT, which is the one that reads the table.
-// The caller's own filter stays in brackets, so an `or` in it cannot widen the scope.
-export function limitToCompanies(query: any, companies: string[]): void {
+// Adds a filter to the innermost SELECT, which is the one that reads the table.
+// The caller's own filter stays in brackets, so an `or` in it cannot widen the result.
+export function limit(query: any, column: string, values: Array<string | number>): void {
   let select = query.SELECT;
   while (select.from?.SELECT) select = select.from.SELECT;
-  const scope = [{ ref: ['company_code'] }, 'in', { list: companies.map((val) => ({ val })) }];
-  select.where = select.where?.length ? [{ xpr: select.where }, 'and', ...scope] : scope;
+  const filter = [{ ref: [column] }, 'in', { list: values.map((val) => ({ val })) }];
+  select.where = select.where?.length ? [{ xpr: select.where }, 'and', ...filter] : filter;
 }

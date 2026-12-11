@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { recordQuery } from './audit.ts';
 import { chosenCompanies, limit } from './scope.ts';
 import { liveVersion, summarise } from './summary.ts';
 
@@ -12,11 +13,14 @@ export default class InvoicedService extends (cds as any).ApplicationService {
       const live = await liveVersion(db, companies);
       limit(req.query, 'company_code', companies);
       limit(req.query, 'version', [live.version]);
+      await recordQuery(db, req.user.id, 'Lines', decodeURIComponent(req.req.url));
     });
     (this as any).on('summary', async (req: any) => {
       const db = (cds as any).db;
       const companies = await chosenCompanies(db, req.user.id, req.data.companies);
-      return summarise(db, companies, req.data.date_from, req.data.date_to);
+      const answer = await summarise(db, companies, req.data.date_from, req.data.date_to);
+      await recordQuery(db, req.user.id, 'summary', JSON.stringify(req.data));
+      return answer;
     });
     return super.init();
   }

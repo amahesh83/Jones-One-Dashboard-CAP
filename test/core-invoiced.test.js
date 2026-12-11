@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
@@ -11,7 +10,6 @@ const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':me
 db.model = cds.compile.for.nodejs(model);
 const { SELECT, INSERT } = cds.ql;
 
-const parity = (file) => JSON.parse(readFileSync(new URL(`../parity/invoiced/${file}`, import.meta.url), 'utf8'));
 const lines = (load_id) => db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
 const notes = async (load_id) => (await db.run(SELECT.from('jod.core.InvoiceNotes').where({ load_id })))
   .map((n) => `${n.company_code} ${n.kind} ${n.items} ${n.reason}`).sort();
@@ -29,25 +27,9 @@ async function built(scenario, change = async () => {}) {
   return load_id;
 }
 
-// The reference ledger's document numbers, and the SAP documents that stand for them.
-const sapKeys = {
-  '00000000000000000001/001': 'MM-2026-5100000001/4500000001-00010-00-2-000001',
-  '00000000000000000002/001': 'FI-2026-1900000001/001',
-  '00000000000000000003/001': 'MM-2026-5100000002/4500000001-00010-00-2-000001',
-  '00000000000000000004/001': 'FI-2026-1700000001/001',
-  '00000000000000000005/001': 'FI-2026-1900000002/001',
-};
-const asSap = (groups) => groups.map((g) => ({ ...g, row_keys: g.row_keys.map((key) => sapKeys[key]).sort() }));
-
-test('CORE Invoiced from RAW matches the parity totals and contributing rows', async () => {
+// Totals and row keys of this load are checked by `npm run parity`.
+test('CORE Invoiced leaves out each excluded row with a reason and a count', async () => {
   const load_id = await built('invoiced');
-  const options = parity('input/controls.json');
-  delete options.controls;
-  const expected = parity('expected.json');
-  assert.deepEqual(await invoiced(load_id, options), asSap(expected.groups));
-  for (const { from, to, groups } of expected.posting_date_cases) {
-    assert.deepEqual(await invoiced(load_id, options, { date_from: from, date_to: to }), asSap(groups));
-  }
   assert.deepEqual(await notes(load_id), [
     'S001 excluded 1 Invoice documents: status A is not posted',
     "S001 excluded 1 Invoice line in another company's local currency",

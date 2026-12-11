@@ -285,6 +285,45 @@ export function calculateInvoiced(rows: InvoiceRow[], options: InvoiceOptions): 
   };
 }
 
+export interface ControlTotal {
+  company_code: string;
+  period: string; // YYYY-MM of the posting date
+  basis: Basis;
+  currency: string;
+  lines: number;
+  total: string;
+}
+
+// Totals by company, posting month and currency: what a load is checked against before it goes live.
+export function controlTotals(rows: InvoiceRow[], options: InvoiceOptions): ControlTotal[] {
+  const found = new Map<string, Omit<ControlTotal, 'total'> & { amount: Decimal }>();
+  for (const row of rows) {
+    const period = date(row.posting_date).slice(0, 7);
+    for (const [basis, currency, value] of [
+      ['DOCUMENT', row.currency_document, row.net_document],
+      ['LOCAL', row.currency_local, row.net_local],
+    ] as const) {
+      const key = [row.company_code, period, basis, currency].join(' ');
+      const group = found.get(key)
+        ?? { company_code: row.company_code, period, basis, currency, lines: 0, amount: { coefficient: 0n, scale: 0 } };
+      group.lines += 1;
+      group.amount = add(group.amount, canonicalAmount(value, currency, options));
+      found.set(key, group);
+    }
+  }
+  return [...found].sort(([a], [b]) => a.localeCompare(b)).map(([, { amount, ...group }]) =>
+    ({ ...group, total: fixed(amount, currencyPlaces(group.currency, options)) }));
+}
+
+// Exact text in the currency's own places; refuses an amount with more.
+export function formatAmount(value: string, currency: string, currency_decimals: Record<string, number>): string {
+  return fixed(decimal(value), currencyPlaces(currency, { currency_decimals, company_currencies: {} }));
+}
+
+export function sameAmount(left: string, right: string): boolean {
+  return compare(decimal(left), decimal(right)) === 0;
+}
+
 export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOptions): SourceResult {
   const rows: InvoiceRow[] = [];
   const excluded = new Map<string, { company_code: string; reason: string; count: number }>();

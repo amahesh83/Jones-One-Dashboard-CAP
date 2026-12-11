@@ -41,10 +41,10 @@ reference repository.
 **Not yet evidenced for Invoiced:** any `reconciled` row; QAS `exists` for most fields (QAS
 covered the PO pilot selection only, `docs/data-dictionary-qas-po-pilot.md:49-57`); `PRD` anything.
 
-**Partly evidenced in the reference repository (counts, observations and recorded field lists; not yet confirmed against live data):**
-- `EKET`, `EKKN`, `BSEG`: SELECT granted on TST 300, with 2025 row counts and the `EKKN-AEDAT`
-  date field recorded in `docs/operations/tst-2025-source-counts-2026-11-27.md:32-37`. A count is
-  not field meaning. Their entries in `docs/data-dictionary.md` are synthetic, `EKET-ETENR` is
+**Partly evidenced in the reference repository (counts, observations and recorded field lists):**
+- `EKET`, `EKKN`, `BSEG`: SELECT granted on TST 300, with 2025 row counts filtered by `EKET-BEDAT`,
+  `EKKN-AEDAT` and `BSEG-GJAHR` respectively, recorded in
+  `docs/operations/tst-2025-source-counts-2026-11-27.md:32-37`. A count is not field meaning. Their entries in `docs/data-dictionary.md` are synthetic, `EKET-ETENR` is
   unverified (`docs/data-dictionary-notes.md:59-70`), and the TST first run did not read `BSEG`
   (`docs/data-dictionary-tst-first-run.md:125`).
 - Down-payment chains (`/SAPPCE/TDPC01`, `TDPC20`, `TDPC21`, `TDPC22`). The reference sources
@@ -53,9 +53,11 @@ covered the PO pilot selection only, `docs/data-dictionary-qas-po-pilot.md:49-57
   verified in TST `DD03L` on 2026-11-16 (`docs/decisions/register.md:109-110`). The design says
   its field list comes from the data dictionary rather than a live read, some of it recalled
   (`docs/a44-dpc-design.md:266-281`). The failed automated discovery came from the synthetic
-  dictionary run (`docs/data-dictionary.md`). Still open: field types and currency references
+  dictionary run (`docs/data-dictionary.md`). Still open, needing live confirmation: that the
+  fields are present with the code values read, their types and currency references
   (`docs/operations/sap-field-read-2026-11-18.md`, prepared, not run), the join
-  `TDPC20.OBJ_KEY` = `BKPF.AWKEY` with `AWTYP = DIDPC`, and reconciliation of amounts to SAP.
+  `TDPC20.OBJ_KEY` = `BKPF.AWKEY` with `AWTYP = DIDPC` and `BLART = YA`, and reconciliation of
+  amounts to SAP.
   FI special G/L A and F (above) are a different thing from these subcontract chains.
 
 ## Later measures

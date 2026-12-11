@@ -111,7 +111,7 @@ check.
 
 | # | What we build | In simple words | Who | Needs | Done when | Agent h | Cal d |
 |---|---|---|---|---|---|---|---|
-| 0.1 | Pilot answers (N1) | Choose who tries it first | O | from 2026-12-14 | Recorded in `docs/decisions.md` | 0.5-1 | 5-10 |
+| 0.1 | Pilot answers (N1). **Done 2026-12-11** (decision 18) | Choose who tries it first | O | from 2026-12-14 | Done: all company codes, recorded in `docs/decisions.md` | 0.5-1 | 5-10 |
 | 0.2 | BTP entitlements for test (CF runtime, HANA Cloud, `hdi-shared`, XSUAA, Destination, Connectivity); production capacity request with a provisional budget | Ask for the cloud space | O, Adm (OO) | from 2026-12-21 | Entitlements visible; production request logged | 1-2 | 5-10 |
 | 0.3 | HANA Cloud test instance, mapped to `jod-dev` | Get the test database | Adm | 0.2 | An HDI container can be created | 0.5-1 | 5-10 |
 | 0.4 | Sign-in trust (subaccount, IAS, Entra) and the access rule (N2, decision 14) | Fit the front-door lock | Adm | 0.2 | A test user signs in from the company network or VPN and from a company-managed device; sign-in from a device that is neither is refused | 1-2 | 10-15 |
@@ -172,7 +172,7 @@ check.
 | 3.4 | First bounded QAS load: all company codes, one batch per company, one closed FY 2025 month, staged and not visible | The first small delivery | O (OO) | 3.2, 3.3, 0.10, 0.1 | Batch staged with control totals | 2-4 | 2-4 |
 | 3.6 | The dashboard's database user reads MART only, never RAW or SAP | Shop staff stay out of the storeroom | Agents | 3.4 | Negative test passes on BTP | 2-3 | 1-2 |
 | 3.8 | First-look checks on the exact small build, before any person sees real data: sign-in, removed access, direct links, `$count` and `$apply`, totals, exports, hidden names, usability, speed | Safety check before opening the door | Reviewer, O | 3.6 | Written pass for each check | 4-6 | 2-4 |
-| 3.5 | Finance reconciles in the app against SAP (FBL1N, MIR5, ME80FN); only counts and pass or fail go into the repo; then published to the Finance users | Finance checks our scale against SAP | F, O, Agents | 3.8, 0.9, 0.20, from 2027-02-15 | Signed result; batch published | 2-4 | 5-10 |
+| 3.5 | Finance reconciles in the app against SAP (FBL1N, MIR5, ME80FN) limited to FY 2025; only counts and pass or fail go into the repo; then published to the Finance users; then a demo, after which the owner checks the numbers (decision 18) | Finance and the owner check our scale against SAP | F, O, Agents | 3.8, 0.9, 0.20, from 2027-02-15 | Signed result; batch published; owner has checked the numbers after the demo | 2-4 | 5-10 |
 | 3.7 | Re-plan from the measured load (time, volume, HANA size) | Re-plan with real numbers | Agents, O | 3.5 | Sections 1 and 7 updated | 1-2 | 1-1 |
 | 3.9 | Widen in controlled batches to the rest of FY 2025 for all company codes; each batch reconciled before it is published | Grow one checked step at a time | O (OO), F, Agents | 3.5 | Each batch signed | 2-4 | 5-10 |
 
@@ -258,7 +258,7 @@ show "Not loaded yet".
 | 7.2 | Settings: thresholds, committed categories and states, status mapping, CAPEX/OPEX mapping, PO-without-PR exceptions (D6), saved scopes, names option, creator list (A65), payment document types with their counts report (A38), workspace (time zone, business date, history, retention, language, schedule), notification rules; every change audited | The control dials | Agents | 4.2, 4.9, 4.12, 4.13, 4.15, 6.8 | Each setting changes its measure in a test | 14-22 | 4-7 |
 | 7.3 | Data quality (Proof against SAP): as-of time, last good and failed loads, reconciliation status and SAP control totals per measure | The quality board | Agents | 3.3 | Shows each check's result and totals | 6-8 | 2-3 |
 | 7.4 | Data pulls (A37), technical and admin roles: run now or schedule within approved bounds (period, companies, allow-listed tables); one job at a time per source; cancel; per table rows, duration, control totals and completeness; plain refusal reasons; history; link to the table in 7.10. Never publishes a failed reconciliation. SAP connections and their changes stay owner-only | Run the night shift by hand, safely | Agents, O (OO) | 3.3, 2.5 | Bounds, single job, cancel and refusal tested | 8-12 | 3-5 |
-| 7.5 | Snapshots and history: retention, two previous full versions, history window (N3), backfill | Keep last month's figures | Agents, O (OO) | 3.9 | Backfill reconciled; rollback tested | 6-10 | 5-10 |
+| 7.5 | Snapshots and history: retention, two previous full versions; backfill strictly FY 2025, with nothing from later years and no older open items (N3, decision 19) | Keep earlier versions of the figures | Agents, O (OO) | 3.9 | FY 2025 backfill reconciled; nothing outside FY 2025 loaded; rollback tested | 6-10 | 5-10 |
 | 7.6 | Alerts and runbook: failed or missed load, failed reconciliation, sign-in errors, quota | Who is called, and what they do | Agents | 2.6, 3.3 | Each alert tested once | 4-6 | 1-2 |
 | 7.7 | Information page: measure definitions, EUR policy, worked examples, data as of | How things are counted | Agents | 4.17 | Matches the measure sheets | 3-5 | 1-2 |
 | 7.8 | Name and look (A-pending-649): admin sets product and module names; strict, audited; the saver sees it at once, other open screens within 30 seconds (N4) | Rename the app | Agents | 2.5 | Audit row; other screen updates | 4-6 | 1-2 |
@@ -387,7 +387,7 @@ reconciliation one batch at a time, and UAT. Agents keep building on synthetic d
 | G2 | 2.4, 2.5 (M2) | Company sign-in works, four roles are enforced, and removed access stops working |
 | G3 | Before any live mapping | Field evidence exists for every SAP field used on that system |
 | G4 | 3.8 | Checks pass on the exact build before any person sees real data |
-| G5 | 3.5 (M3) and each batch after | Finance reconciles before publishing |
+| G5 | 3.5 (M3) and each batch after | Finance reconciles before publishing; at M3 the owner also checks the numbers after a demo |
 | G6 | 5.14 (M4) | Pilot checks pass on the exact pilot build |
 | G7 | 6.15, 6.16, 6.17, 6.18, 7.12 (M5) | Links, non-SAP datasets and collaboration built; everything reconciled on QAS; admin walk-through signed |
 | G8 | 8.5 | UAT signed only after security, accessibility, performance, privacy and the recovery drill |
@@ -470,7 +470,7 @@ event-driven alerts; no same-day data; no real-time replication or triggers on E
 | MUST 2: approved workflows | Section 10 replacements and N4. Four roles (2.5) and account safety (7.1) restored; branding (7.8) and release records (7.11) restored | Technical queries use HANA Database Explorer on a scoped copy by default, not an in-app workbench; the owner may choose otherwise (N4) |
 | MUST 3: missing deliverables and labels | 5.16 Needs you page, no-receipt report (5.8), receipt by currency (5.5), supplier invoice ageing (4.18, 5.10) separate from commitment ageing, incomplete origin defined (4.19), appendix states corrected | None |
 | MUST 4: measure rules | 4.3, 4.4, 4.5, 4.6, 5.2 (A58), 5.7 (stage counts, F08), 6.12 (P/EURX, per-line rounding, 0.01 EUR, off until on `main`) | None |
-| MUST 5: first real data | 1.2 (RBCO), 1.10, 1.13, 3.4 after the pilot choice (0.1), 3.6 before 3.8 before 3.5, 3.9 | None |
+| MUST 5: first real data | 1.2 (RBCO), 1.10, 1.13, 3.4 after the pilot choice (0.1, done), 3.6 before 3.8 before 3.5, 3.9 | None |
 | MUST 6: schedule loops | 4.17 vs 6.16 split; release tests (8.1-8.3) after 6.15-6.18, 7.12 and the DPIA (8.4); UAT after all checks; production after UAT; launch gates in 9.4; owner runs and merges OO work | None |
 | SHOULD 1: certainty | WBS margin and A28 reports under N5; greeting out (L7); early partial launch removed | None |
 | SHOULD 2: bookings and one table | 7.3; one milestone table in section 1; dates generated from the step table | None |
@@ -843,7 +843,7 @@ Every catalogue ID and register decision maps to the items above or to a step:
 | N-21, 22, 23 | #230, D10 (Edge, Chrome; English) |
 | NG-01 to 08 | Section 12 |
 | AI-01 to 03 | L1 |
-| Old brief owner decisions (catalogue section 8.1) | spend = invoiced, switchable: #44, #138. Category = material group plus cost centre: #133, #140. No budget vs actual: section 12. CAPEX/OPEX, accruals, AP worklist, Non-PO in: #35, #34, #64, #133. IT as optional scope: #22. Contracts, after-the-fact POs, spend under contract %, self-service in: #62, #27, #24, #65. Under 50 users, previous-day data: #233. Nightly copy plus snapshots: #225. Fiscal periods: #169. ±3 days on time: #30. English: #197. Five user groups: #190, 8.5. My documents for key users: #65. 3 years of history: N3, 7.5. Ageing buckets: #5. Non-PO block: #133. Access by company code: #209. Document flow from the copy: #60 |
+| Old brief owner decisions (catalogue section 8.1) | spend = invoiced, switchable: #44, #138. Category = material group plus cost centre: #133, #140. No budget vs actual: section 12. CAPEX/OPEX, accruals, AP worklist, Non-PO in: #35, #34, #64, #133. IT as optional scope: #22. Contracts, after-the-fact POs, spend under contract %, self-service in: #62, #27, #24, #65. Under 50 users, previous-day data: #233. Nightly copy plus snapshots: #225. Fiscal periods: #169. ±3 days on time: #30. English: #197. Five user groups: #190, 8.5. My documents for key users: #65. 3 years of history: superseded by decision 19, strictly FY 2025: N3, 7.5. Ageing buckets: #5. Non-PO block: #133. Access by company code: #209. Document flow from the copy: #60 |
 | Register A14, A22, A15 | 6.13; L2 |
 | A23, A23a, A23b | #193, #194, 6.1 |
 | A25, A-pending-568 (Open Ledger) | 5.1, 5.3 |

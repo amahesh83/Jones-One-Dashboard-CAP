@@ -13,7 +13,7 @@ const options = {
   companies: ['S001', 'S002'],
   date_from: '2025-01-01',
   date_to: '2025-01-31',
-  settings: { categories: ['PO'], included_states: ['ACTIVE'] },
+  settings: { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] },
 };
 
 test('PO counts match reference parity by company', () => {
@@ -34,12 +34,42 @@ test('bounds are inclusive; category and state selection follow Committed settin
   assert.deepEqual(calculatePoCounts(rows, { ...options, date_from: '2025-01-31', date_to: '2025-01-31' }), [
     { company_code: 'S001', po_headers: 2, po_lines: 2 },
   ]);
-  assert.deepEqual(calculatePoCounts(rows, { ...options, settings: { categories: ['PO'], included_states: ['BLOCKED'] } }), [
-    { company_code: 'S001', po_headers: 2, po_lines: 2 },
+  assert.deepEqual(calculatePoCounts(rows, { ...options, companies: ['S001'], settings: {
+    ...options.settings, included_states: ['ACTIVE', 'BLOCKED'],
+  } }), [
+    { company_code: 'S001', po_headers: 3, po_lines: 5 },
   ]);
 });
 
-test('empty eligible slice has no zero group and duplicate canonical lines are refused', () => {
+test('Committed settings reject categories or states that cannot be selected', () => {
+  assert.throws(() => calculatePoCounts(rows, { ...options, settings: {
+    ...options.settings, categories: ['CONTRACT'],
+  } }), /category settings/i);
+  assert.throws(() => calculatePoCounts(rows, { ...options, settings: {
+    ...options.settings, included_states: ['ACTIVE', 'HELD'],
+  } }), /state settings/i);
+  assert.throws(() => calculatePoCounts(rows, { ...options, settings: {
+    ...options.settings, included_states: ['BLOCKED'],
+  } }), /active must be included/i);
+});
+
+test('unknown canonical classifications are refused instead of silently filtered out', () => {
+  assert.throws(() => calculatePoCounts(rows.map((row, index) => index === 0
+    ? { ...row, item_state: 'CANCELED' } : row), options), /canonical PO item state/i);
+  assert.throws(() => calculatePoCounts(rows.map((row, index) => index === 0
+    ? { ...row, document_category: 'OTHER' } : row), options), /canonical PO document category/i);
+});
+
+test('empty input and an empty eligible slice have no groups; duplicate lines are refused', () => {
+  assert.deepEqual(calculatePoCounts([], options), []);
   assert.deepEqual(calculatePoCounts(rows, { ...options, companies: ['S009'] }), []);
   assert.throws(() => calculatePoCounts([...rows, rows[0]], options), /duplicate/i);
+});
+
+test('missing or nonstring company keys are refused before pattern matching', () => {
+  for (const company_code of [undefined, null, 12]) {
+    assert.throws(() => calculatePoCounts(rows.map((row, index) => index === 0
+      ? { ...row, company_code } : row), options), /company/i);
+    assert.throws(() => calculatePoCounts(rows, { ...options, companies: [company_code] }), /scope/i);
+  }
 });

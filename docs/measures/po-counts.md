@@ -13,7 +13,11 @@ header and forty lines; joined row multiplicity never increases the header count
 Eligibility applies the selected company scope, inclusive PO document-date bounds `[start, end]`,
 the configured Committed categories, and configured Committed included states. A line whose state is
 `DELETED` is eligible independently of the configured state list, as in Committed's inclusion rule.
-Empty eligible company groups are absent. Counts have no currency or monetary basis.
+The settings must use revision `committed-v1`; selectable categories are `PO` and
+`SCHEDULING_AGREEMENT`; selectable states are `ACTIVE`, `BLOCKED`, and `UNRELEASED`, and `ACTIVE`
+is required. Canonical ledger categories and states outside Committed's recognized sets are refused,
+not silently filtered. Empty input and empty eligible slices return no groups. Counts have no
+currency or monetary basis.
 
 ## Rules
 
@@ -22,6 +26,7 @@ Empty eligible company groups are absent. Counts have no currency or monetary ba
 | Source distinct PO documents from eligible Committed PO-line ledger v2 rows; do not count independent EKKO headers. | Reference `docs/metric-definitions.md:693-705`; `datastore/po_header_count.py` (`PO_LINES_SOURCE`, `PO_HEADER_FOLD`) |
 | Count distinct `document_key` for headers and `count(*)` for lines over the exact same scoped eligible lines. | Reference `datastore/po_header_count.py` (`PO_HEADER_FOLD`, `po_header_counts`); `tests/test_po_header_count.py` (`test_forty_lines_on_one_po_count_once`, `test_forty_lines_produce_one_header_in_real_sql`) |
 | Apply company scope, inclusive PO document-date bounds, configured Committed categories, and included states; `DELETED` lines remain eligible independently of the state list. | Reference `docs/metric-definitions.md:700-708`; `datastore/po_header_count.py` (`PO_LINES_SOURCE`, `scoped_lines`); Committed inclusion is `datastore/committed.py` (`scoped_lines`) |
+| Validate settings and canonical classifications as Committed does: require `committed-v1` and `ACTIVE`, allow only selectable categories/states, and refuse unknown ledger classifications. | CAP `srv/measures/committed.ts` (`validateSettings`, canonical `categories` and `states`); reference `datastore/committed.py:140-153,252-275`; regression tests in `test/po-counts.test.js` |
 | Return one group per company and omit companies without eligible lines. | Reference `datastore/po_header_count.py` (`po_header_counts`); `tests/test_po_header_count.py` (`test_counts_are_per_company_and_two_companies_are_two_groups`, `test_no_matching_lines_is_no_groups_never_a_zero`) |
 
 The reference code is authoritative where prose and code differ. This calculation implements only

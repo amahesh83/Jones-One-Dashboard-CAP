@@ -8,6 +8,7 @@ export interface PoLine {
 }
 
 export interface PoCountSettings {
+  metric_revision: string;
   categories: string[];
   included_states: string[];
 }
@@ -26,6 +27,10 @@ export interface PoCountOptions {
 }
 
 const codePattern = /^[A-Za-z0-9]{1,10}$/;
+const canonicalCategories = ['PO', 'CONTRACT', 'SCHEDULING_AGREEMENT', 'RFQ'];
+const canonicalStates = ['ACTIVE', 'BLOCKED', 'UNRELEASED', 'HELD', 'DELETED'];
+const selectableCategories = ['PO', 'SCHEDULING_AGREEMENT'];
+const selectableStates = ['ACTIVE', 'BLOCKED', 'UNRELEASED'];
 
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -39,29 +44,44 @@ function requireText(value: unknown, name: string): asserts value is string {
   }
 }
 
+function requireSelections(values: unknown, allowed: string[], name: string): asserts values is string[] {
+  if (!Array.isArray(values) || values.length === 0 || new Set(values).size !== values.length ||
+      values.some((value) => typeof value !== 'string' || !allowed.includes(value))) {
+    throw new Error(`Invalid Committed ${name}`);
+  }
+}
+
 /** Count distinct PO documents and their eligible canonical lines, per company. */
 export function calculatePoCounts(rows: PoLine[], options: PoCountOptions): PoCountGroup[] {
-  if (!Array.isArray(rows) || rows.length === 0) throw new Error('One complete PO-line ledger required');
+  if (!Array.isArray(rows)) throw new Error('PO-line ledger required');
   if (!Array.isArray(options.companies) || options.companies.length === 0 ||
-      new Set(options.companies).size !== options.companies.length || options.companies.some((code) => !codePattern.test(code))) {
+      new Set(options.companies).size !== options.companies.length ||
+      options.companies.some((code) => typeof code !== 'string' || !codePattern.test(code))) {
     throw new Error('Explicit company scope required');
   }
   if (!validDate(options.date_from) || !validDate(options.date_to) || options.date_from > options.date_to) {
     throw new Error('Ordered document-date bounds required');
   }
-  if (!options.settings || !Array.isArray(options.settings.categories) || options.settings.categories.length === 0 ||
-      !Array.isArray(options.settings.included_states) || options.settings.included_states.length === 0) {
-    throw new Error('Committed settings required');
-  }
+  if (!options.settings || options.settings.metric_revision !== 'committed-v1') throw new Error('Invalid Committed settings revision');
+  requireSelections(options.settings.categories, selectableCategories, 'category settings');
+  requireSelections(options.settings.included_states, selectableStates, 'state settings');
+  if (!options.settings.included_states.includes('ACTIVE')) throw new Error('ACTIVE must be included in Committed state settings');
+  if (rows.length === 0) return [];
 
   const seen = new Set<string>();
   for (const row of rows) {
-    if (!row || typeof row !== 'object' || !codePattern.test(row.company_code)) throw new Error('Invalid PO line company');
+    if (!row || typeof row !== 'object' || typeof row.company_code !== 'string' || !codePattern.test(row.company_code)) {
+      throw new Error('Invalid PO line company');
+    }
     requireText(row.document_key, 'document key');
     requireText(row.line_key, 'line key');
     if (!validDate(row.document_date)) throw new Error('Invalid PO document date');
-    requireText(row.document_category, 'document category');
-    requireText(row.item_state, 'item state');
+    if (typeof row.document_category !== 'string' || !canonicalCategories.includes(row.document_category)) {
+      throw new Error('Invalid canonical PO document category');
+    }
+    if (typeof row.item_state !== 'string' || !canonicalStates.includes(row.item_state)) {
+      throw new Error('Invalid canonical PO item state');
+    }
     const identity = JSON.stringify([row.company_code, row.document_key, row.line_key]);
     if (seen.has(identity)) throw new Error('Duplicate canonical PO line');
     seen.add(identity);

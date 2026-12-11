@@ -30,6 +30,9 @@
     "typescript": "5.9.3"
   },
   "cds": {
+    "features": {
+      "ieee754compatible": true
+    },
     "requires": {
       "[development]": {
         "db": {

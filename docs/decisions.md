@@ -17,3 +17,8 @@ in a one-page ADR in `docs/adr/`.
 | 10 | 2026-12-11 | Document and local currency only until reporting-rate evidence exists | Agreed by Claude, Codex |
 | 11 | 2026-12-11 | Repository `amahesh83/Jones-One-Dashboard-CAP`, private; `main` protected by the required `verify` check | Owner |
 | 12 | 2026-12-11 | Application display name `Jones One Dashboard`; spaces use `jod-<environment>`, source-specific HANA container targets use `jod-<source>`, and CLI-visible resource names use the `jod-` prefix | Owner |
+| 13 | 2026-12-11 | Build plan `docs/build-plan.md` approved: every feature of the previous app and every requirement already approved for it is in release 1 | Owner |
+| 14 | 2026-12-11 | Two named admins give and remove access; supplier and company names are visible to admins only until UAT; the app is reachable only from the company network or a company-managed device, enforced by Entra Conditional Access and to be confirmed with the security team | Owner |
+| 15 | 2026-12-11 | Release 1 keeps 3 years of history; a backfill to 2012 is separate, sized work | Owner |
+| 16 | 2026-12-11 | Replacements for old workflows: technical queries in HANA Database Explorer on a company-scoped copy; accounts in Entra, roles and companies in the app; a release record per deploy; a product name change reaches open screens within 30 seconds | Owner |
+| 17 | 2026-12-11 | Finance reports in release 1: G/L spend, trial balance, month-end close, project/WBS cost; WBS margin only if Finance defines it by 2027-06-10; other finance reports after go-live; a named Finance lead signs off | Owner |

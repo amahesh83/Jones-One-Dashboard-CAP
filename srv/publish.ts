@@ -1,0 +1,98 @@
+// Staged publish: check a CORE load against the source's control totals, keep it as a version,
+// and move one pointer. A load that fails the check is recorded and can never go live.
+import cds from '@sap/cds';
+import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
+
+const measure = 'invoiced';
+const VERSIONS = 'jod.mart.Versions';
+const ACTIVE = 'jod.mart.Active';
+
+export interface Staged { version: number; status: 'checked' | 'failed'; problem: string }
+
+const group = (c: ControlTotal) => `${c.company_code} ${c.period} ${c.basis} ${c.currency}`;
+
+// Empty text means the totals match. The message names the groups, never the amounts.
+function differences(actual: ControlTotal[], expected: ControlTotal[]): string {
+  if (!expected.length) return 'No control totals from the source';
+  const wanted = new Map(expected.map((c) => [group(c), c]));
+  if (wanted.size !== expected.length) return 'The source repeats a control total';
+  const found = new Map(actual.map((c) => [group(c), c]));
+  const wrong = [...new Set([...found.keys(), ...wanted.keys()])].filter((key) => {
+    const a = found.get(key);
+    const b = wanted.get(key);
+    return !a || !b || a.lines !== b.lines || !sameAmount(a.total, b.total);
+  });
+  return wrong.length ? `Control totals differ: ${wrong.sort().join('; ')}`.slice(0, 500) : '';
+}
+
+// `expected` is the source system's own totals for the load, never totals derived from the rows here.
+export async function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+  const { SELECT, INSERT } = (cds as any).ql;
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  if (!load) throw new Error('Unknown load');
+  const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
+  const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {
+    const row = { ...line };
+    delete row.load_id;
+    return row as unknown as InvoiceRow;
+  });
+  const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
+  const decimals = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
+  const actual = controlTotals(rows, {
+    company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, r.WAERS])),
+    currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)])),
+  });
+  const problem = differences(actual, expected);
+  const status = problem ? 'failed' : 'checked';
+
+  return db.tx(async (tx: any) => {
+    const earlier = await tx.run(SELECT.from(VERSIONS).columns('version').where({ measure }));
+    const version = Math.max(0, ...earlier.map((v: any) => v.version)) + 1;
+    await tx.run(INSERT.into(VERSIONS).entries({ measure, version, load_id, status, problem, staged_at: new Date().toISOString() }));
+    if (actual.length) {
+      await tx.run(INSERT.into('jod.mart.ControlTotals').entries(actual.map((c) => ({ measure, version, ...c }))));
+    }
+    return { version, status, problem };
+  });
+}
+
+export async function activeVersion(db: any): Promise<number | null> {
+  const { SELECT } = (cds as any).ql;
+  const [active] = await db.run(SELECT.from(ACTIVE).where({ measure }));
+  return active?.version ?? null;
+}
+
+// One row changes, and only if it still says what we read: readers see the old version or the new one.
+async function move(tx: any, from: number, to: number, previous: number | null): Promise<void> {
+  const { UPDATE } = (cds as any).ql;
+  const changed = await tx.run(UPDATE(ACTIVE)
+    .set({ version: to, previous, changed_at: new Date().toISOString() })
+    .where({ measure, version: from }));
+  if (changed !== 1) throw new Error('The live version changed meanwhile');
+}
+
+export async function publishInvoiced(db: any, version: number): Promise<void> {
+  const { SELECT, INSERT } = (cds as any).ql;
+  await db.tx(async (tx: any) => {
+    const [batch] = await tx.run(SELECT.from(VERSIONS).where({ measure, version }));
+    if (batch?.status !== 'checked') throw new Error('Only a checked version can go live');
+    const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
+    if (!active) {
+      await tx.run(INSERT.into(ACTIVE).entries({ measure, version, previous: null, changed_at: new Date().toISOString() }));
+      return;
+    }
+    if (version <= active.version) throw new Error('Only a newer version can be published; use rollback to go back');
+    await move(tx, active.version, version, active.version);
+  });
+}
+
+// Data-only: points at the version that was live before. One step back; nothing is deleted.
+export async function rollbackInvoiced(db: any): Promise<number> {
+  const { SELECT } = (cds as any).ql;
+  return db.tx(async (tx: any) => {
+    const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
+    if (!active?.previous) throw new Error('No previous version to go back to');
+    await move(tx, active.version, active.previous, null);
+    return active.previous;
+  });
+}

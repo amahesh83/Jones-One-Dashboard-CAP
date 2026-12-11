@@ -6,12 +6,16 @@ import SQLite from '@cap-js/sqlite';
 
 const DIGITS = 15;
 
+// Accepted: plain digits with at most 15 that matter, at most 15 before the point (a longer whole
+// number is not safe even when it ends in zeros) and at most 14 after it (all that is read back).
 function exactAmount(value) {
-  if (value !== null) {
-    const digits = String(value).replace(/[-.]/g, '').replace(/^0+|0+$/g, '');
-    if (!/^\d*$/.test(digits) || digits.length > DIGITS) {
-      throw new Error(`SQLite cannot hold an amount of more than ${DIGITS} digits exactly`);
-    }
+  if (value === null) return value;
+  const parts = /^-?(\d*)(?:\.(\d*))?$/.exec(String(value));
+  const whole = parts?.[1].replace(/^0+/, '') ?? '';
+  const places = parts?.[2]?.replace(/0+$/, '') ?? '';
+  const significant = (whole + places).replace(/^0+|0+$/g, '');
+  if (!parts || whole.length > DIGITS || places.length >= DIGITS || significant.length > DIGITS) {
+    throw new Error(`SQLite cannot hold this amount exactly: it takes plain numbers of up to ${DIGITS} digits`);
   }
   return value;
 }

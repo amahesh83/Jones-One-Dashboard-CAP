@@ -22,10 +22,10 @@ const store = (load_id, amounts) => db.run(INSERT.into('jod.core.InvoiceLines')
 
 test('amounts of up to 15 digits are read back exactly', async () => {
   const given = ['900719925474.093', '-900719925474.093', '5000000000.123', '9007199254740.93',
-    '123456789.123456', '0.1', '-7', '0', '100000000000000000'];
+    '123456789.123456', '0.1', '-7', '0', '999999999999999'];
   await store('A', given);
   assert.deepEqual(await stored('A'), ['900719925474.093000', '-900719925474.093000', '5000000000.123000',
-    '9007199254740.930000', '123456789.123456', '0.100000', '-7.000000', '0.000000', '100000000000000000.000000']);
+    '9007199254740.930000', '123456789.123456', '0.100000', '-7.000000', '0.000000', '999999999999999.000000']);
 });
 
 test('so is every one of a few thousand large amounts with three decimals', async () => {
@@ -40,11 +40,16 @@ test('so is every one of a few thousand large amounts with three decimals', asyn
   assert.deepEqual(await stored('B'), given);
 });
 
-test('an amount with more digits is refused, not rounded', async () => {
-  await assert.rejects(store('C', ['90071992547409.93']), /more than 15 digits/);
+test('an amount that cannot be held exactly is refused, not rounded', async () => {
+  const refused = /cannot hold this amount exactly/;
+  // Sixteen digits; a whole number of 18 that ends in zeros; too many places; not a plain number.
+  for (const amount of ['90071992547409.93', '864000924007144000', '1000000000000000',
+    '0.000123456789012345', '1e3', '+5']) {
+    await assert.rejects(store('C', [amount]), refused, amount);
+  }
   await store('C', ['1']);
   await assert.rejects(db.run(UPDATE('jod.core.InvoiceLines').set({ net_local: '9007199254740.993' })
-    .where({ load_id: 'C' })), /more than 15 digits/);
+    .where({ load_id: 'C' })), refused);
   assert.deepEqual(await stored('C'), ['1.000000']);
 });
 

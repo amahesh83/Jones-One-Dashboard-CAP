@@ -1,10 +1,12 @@
 // The synthetic load: load/synthetic/<scenario> plus masters into RAW, in one transaction.
 import { randomUUID } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import cds from '@sap/cds';
 
-export const SCENARIOS = ['invoiced', 'non-po', 'purchasing', 'payments', 'down-payments', 'refused'] as const;
-export type Scenario = (typeof SCENARIOS)[number];
+// A scenario is a folder under load/synthetic/ next to the shared masters; adding a folder adds one.
+export type Scenario = string;
+export const scenarios = (): string[] => readdirSync(new URL('./synthetic/', import.meta.url), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && entry.name !== 'masters').map((entry) => entry.name).sort();
 
 export type Row = Record<string, string>;
 
@@ -33,7 +35,8 @@ function tables(scenario: Scenario): Map<string, { columns: string[]; rows: Row[
 
 // Returns the new load id. Source and client are set here and nowhere else.
 export async function loadSynthetic(db: any, scenario: Scenario): Promise<string> {
-  if (!SCENARIOS.includes(scenario)) throw new Error('Unknown synthetic scenario');
+  if (!/^[a-z0-9-]+$/.test(scenario) || scenario === 'masters' ||
+    !existsSync(new URL(`./synthetic/${scenario}/`, import.meta.url))) throw new Error('Unknown synthetic scenario');
   const load_id = randomUUID();
   const source = 'synthetic';
   const { INSERT } = (cds as any).ql;

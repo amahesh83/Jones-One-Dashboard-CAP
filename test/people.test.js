@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { BUSINESS, CREATOR_CLASSIFICATION_UNAVAILABLE, TECHNICAL, UNCLASSIFIED, creatorSplit, parseCreatorList } from '../srv/measures/people.ts';
@@ -14,25 +15,34 @@ test('A65 audits counts only, canonicalizes valid keys, bounds input and refuses
   assert.throws(() => parseCreatorList('U0001,technical\nU0001,business'), /two classes/);
   assert.throws(() => parseCreatorList('x'.repeat(256 * 1024 + 1)), /size limit/);
   assert.throws(() => parseCreatorList(Array(5_001).fill('U0001,technical').join('\n')), /row limit/);
+  assert.equal(parseCreatorList('BATCH01,technical\rU0009,business').audit.accepted, 2);
+  const prefix = 'U0001,technical\n';
+  const boundary = prefix + 'é'.repeat((256 * 1024 - Buffer.byteLength(prefix)) / 2);
+  assert.equal(Buffer.byteLength(boundary), 256 * 1024);
+  assert.equal(parseCreatorList(boundary).audit.offered, 2);
+  assert.equal(Buffer.byteLength('é'.repeat(150_009)), 300_018);
+  assert.throws(() => parseCreatorList('é'.repeat(150_009)), /size limit/);
 });
 
 test('B11 groups exact amounts without IDs, and keeps company, date and currencies separate', () => {
-  const creatorList = parseCreatorList('BATCH01,technical\nU0009,business').list;
+  const creatorList = parseCreatorList('BATCH01,technical\nU0009,business\nU0100,business').list;
   const rows = [
-    row({ amount: '100.00' }), row({ document_key: 'R1B', amount: '0.10' }),
+    row({ created_on: '2026-01-01', amount: '100.00' }), row({ document_key: 'R1B', created_on: '2026-01-31', amount: '0.10' }),
     row({ document_key: 'R2', creator_id: 'U0009', amount: '250.50' }),
     row({ document_kind: 'PO', document_key: 'P1', creator_id: 'U0001', amount: '40.00' }),
     row({ document_kind: 'PO', document_key: 'P2', creator_id: 'BATCH02', currency_code: 'JPY', amount: '12000' }),
+    row({ document_kind: 'PO', document_key: 'P2B', created_on: '2026-01-31', creator_id: 'U0100', amount: '5.00' }),
     row({ document_kind: 'PO', document_key: 'P3', created_on: '2026-02-01' }),
     row({ company_code: 'C2', document_kind: 'PO', document_key: 'P4' }),
   ];
   const split = creatorSplit(rows, { identities, creatorList, ...scope });
   assert.equal(split.state, 'available');
-  assert.equal(split.documents, 5);
+  assert.equal(split.documents, 6);
   assert.equal(split.unclassified_documents, 1);
   assert.deepEqual(split.groups.map(({ kind, currency, classification, amount, documents, basis }) => [kind, currency, classification, amount, documents, basis]), [
-    ['PO', 'EUR', UNCLASSIFIED, '40.00', 1, 'exact'], ['PO', 'JPY', TECHNICAL, '12000', 1, 'exact'],
-    ['PR', 'EUR', BUSINESS, '250.50', 1, 'floor'], ['PR', 'EUR', TECHNICAL, '100.10', 2, 'exact'],
+    ['PO', 'EUR', BUSINESS, '5.00', 1, 'floor'], ['PO', 'EUR', UNCLASSIFIED, '40.00', 1, 'exact'],
+    ['PO', 'JPY', TECHNICAL, '12000', 1, 'exact'], ['PR', 'EUR', BUSINESS, '250.50', 1, 'floor'],
+    ['PR', 'EUR', TECHNICAL, '100.10', 2, 'exact'],
   ]);
   for (const id of ['BATCH01', 'BATCH02', 'U0001', 'U0009']) assert.equal(JSON.stringify(split).includes(id), false);
 });
@@ -62,8 +72,22 @@ test('B11 validates bounded source rows and refuses output ID collisions', () =>
   const options = { identities, creatorList: parseCreatorList('BATCH01,technical').list, ...scope };
   assert.throws(() => creatorSplit([row(), row()], options), /duplicate document/);
   assert.throws(() => creatorSplit([row({ created_on: '2026-02-30' })], options), /Creation date/);
-  assert.throws(() => creatorSplit([row({ amount: '1_000' })], options), /plain decimal/);
+  assert.throws(() => creatorSplit([row({ document_key: ' R1' })], options), /duplicate document/);
+  assert.throws(() => creatorSplit([row({ amount: '1_000' })], options), /exact decimal/);
   assert.throws(() => creatorSplit([row({ company_code: 'C001', creator_id: 'C001' })], { ...options, companies: new Set(['C001']) }), /must never carry a creator ID/);
+  const caseSensitive = creatorSplit([row({ company_code: 'c-1', document_key: 'r1' }), row({ company_code: 'c-1', document_key: 'R1' })], { ...options, companies: new Set(['c-1']) });
+  assert.equal(caseSensitive.documents, 2);
+  assert.equal(caseSensitive.groups[0].company, 'c-1');
+  assert.throws(() => creatorSplit([], { ...options, companies: new Set([' c-1']) }), /Explicit company scope/);
+});
+
+test('B11 exact decimal sum supports carry beyond operand width and exponent amounts', () => {
+  const options = { identities, creatorList: parseCreatorList('BATCH01,technical').list, ...scope };
+  const carry = creatorSplit([row({ amount: '9'.repeat(64) }), row({ document_key: 'R2', amount: '1' })], options);
+  assert.equal(carry.groups[0].amount, `1${'0'.repeat(64)}`);
+  assert.equal(creatorSplit([row({ amount: '1E+50' })], options).groups[0].amount, '1E+50');
+  const exponent = creatorSplit([row({ amount: '1E+50' }), row({ document_key: 'R2', amount: '1' })], options);
+  assert.equal(exponent.groups[0].amount, '100000000000000000000000000000000000000000000000001');
 });
 
 test('B11 exact parity matches the reference split on the synthetic ledger', () => {
@@ -76,7 +100,7 @@ test('B11 exact parity matches the reference split on the synthetic ledger', () 
   const actual = creatorSplit(rows, {
     ...scope,
     identities,
-    creatorList: parseCreatorList('BATCH01,technical\nU0009,business').list,
+    creatorList: parseCreatorList('BATCH01,technical\nU0009,business\nU0100,business').list,
   });
   assert.deepEqual(actual, expected);
 });

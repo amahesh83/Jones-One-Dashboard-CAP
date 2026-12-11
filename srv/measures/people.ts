@@ -1,5 +1,3 @@
-import { addDecimal, parseDecimal, toFixedDecimal, type Decimal } from './decimal.ts';
-
 export const PEOPLE_RULESET = 'creator-classification-v1';
 export const TECHNICAL = 'TECHNICAL';
 export const BUSINESS = 'BUSINESS';
@@ -7,15 +5,19 @@ export const UNCLASSIFIED = 'UNCLASSIFIED';
 export const CREATOR_CLASSIFICATION_UNAVAILABLE =
   'creator classification not available: no technical-creator list supplied';
 export const BUSINESS_FLOOR_LABEL =
-  'business creator figure is a floor, not a total: creators not named as a person are unclassified and are not counted here';
+  'business creator figure is a floor, not a total: creators the identity map does not name as a person are unclassified and are not counted here';
 
 const KINDS = new Set(['PR', 'PO']);
 const USER_ID = /^[A-Z0-9._-]{1,12}$/;
 const CURRENCY = /^[A-Z]{3}$/;
-const COMPANY = /^[A-Z0-9]{1,4}$/;
 const MAX_LEDGER_ROWS = 100_000;
 const MAX_LIST_ROWS = 5_000;
-const MAX_LIST_CHARS = 256 * 1024;
+const MAX_LIST_BYTES = 256 * 1024;
+const MAX_AMOUNT_DIGITS = 80;
+const MAX_AMOUNT_EXPONENT = 1_000;
+const MAX_AMOUNT_ADJUSTED = 1_000;
+
+interface ExactAmount { coefficient: bigint; scale: number }
 
 export interface CreatorRow { company_code: string; document_kind: string; document_key: string; created_on: string; currency_code: string; amount: string; creator_id: string }
 export interface IdentityMap { technicalUsers: ReadonlySet<string>; requesterAliases: ReadonlyMap<string, string> }
@@ -36,7 +38,7 @@ export type CreatorSplit =
       ruleset: string;
     };
 
-interface ValidDocument { company: string; kind: string; document: string; created: string; currency: string; amount: Decimal; creator: string }
+interface ValidDocument { company: string; kind: string; document: string; created: string; currency: string; amount: ExactAmount; creator: string }
 
 function refuse(message: string): never {
   throw new Error(message);
@@ -46,6 +48,47 @@ function isIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function validKey(value: string): boolean {
+  return Boolean(value) && value === value.trim() && !/[\p{C}\p{Z}]/u.test(value.replace(/ /g, ''));
+}
+
+function parseAmount(text: string): ExactAmount {
+  const match = /^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match || text.includes('_')) refuse('Amount must be an exact decimal');
+  const exponent = Number(match[3] ?? 0);
+  const [whole, fraction = ''] = match[2].replace(/^\./, '0.').split('.');
+  const decimalExponent = exponent - fraction.length;
+  const digits = `${whole}${fraction}`.replace(/^0+(?=\d)/, '');
+  const adjusted = digits === '0' ? 0 : digits.length - 1 + decimalExponent;
+  if (!Number.isInteger(exponent) || Math.abs(decimalExponent) > MAX_AMOUNT_EXPONENT ||
+    digits.length > MAX_AMOUNT_DIGITS || Math.abs(adjusted) > MAX_AMOUNT_ADJUSTED) {
+    refuse('Amount must be an exact decimal');
+  }
+  const coefficient = BigInt(digits) * (match[1] === '-' ? -1n : 1n);
+  return { coefficient, scale: -decimalExponent };
+}
+
+function addAmount(left: ExactAmount, right: ExactAmount): ExactAmount {
+  const scale = Math.max(left.scale, right.scale);
+  return {
+    coefficient: left.coefficient * 10n ** BigInt(scale - left.scale) +
+      right.coefficient * 10n ** BigInt(scale - right.scale),
+    scale,
+  };
+}
+
+function amountText(amount: ExactAmount): string {
+  const negative = amount.coefficient < 0n;
+  const digits = (negative ? -amount.coefficient : amount.coefficient).toString();
+  if (amount.scale < 0) {
+    const mantissa = digits.length === 1 ? digits : `${digits[0]}.${digits.slice(1)}`;
+    return `${negative ? '-' : ''}${mantissa}E+${digits.length - 1 - amount.scale}`;
+  }
+  const padded = digits.padStart(amount.scale + 1, '0');
+  const value = amount.scale ? `${padded.slice(0, -amount.scale)}.${padded.slice(-amount.scale)}` : padded;
+  return `${negative && amount.coefficient !== 0n ? '-' : ''}${value}`;
 }
 
 function validateIdentities(identities: IdentityMap): void {
@@ -72,10 +115,10 @@ function validateCreatorList(list: CreatorList): { technical: ReadonlySet<string
 
 /** Parse an owner list; returned audit data contains counts and no keys. */
 export function parseCreatorList(text: string): ParsedCreatorList {
-  if (typeof text !== 'string' || !text || text.length > MAX_LIST_CHARS) {
+  if (typeof text !== 'string' || !text || Buffer.byteLength(text, 'utf8') > MAX_LIST_BYTES) {
     refuse('Creator list must be text within the size limit');
   }
-  const rows = text.split(/\r?\n/).map((row) => row.trim()).filter(Boolean);
+  const rows = text.split(/\r\n|\r|\n/).map((row) => row.trim()).filter(Boolean);
   if (!rows.length) refuse('Creator list is empty');
   if (rows.length > MAX_LIST_ROWS) refuse('Creator list row limit exceeded');
   const choices = new Map<string, string>();
@@ -134,21 +177,21 @@ function validateRows(rows: readonly CreatorRow[]): ValidDocument[] {
       columns.some((column) => typeof row[column as keyof CreatorRow] !== 'string')) {
       refuse('Creator row shape or limit rejected');
     }
-    const company = row.company_code.toUpperCase();
+    const company = row.company_code;
     const kind = row.document_kind;
-    const document = row.document_key.toUpperCase();
+    const document = row.document_key;
     const created = row.created_on;
     const currency = row.currency_code;
     const creator = row.creator_id;
     const docKey = `${company}\u0000${kind}\u0000${document}`;
-    if (!COMPANY.test(company) || !document || !KINDS.has(kind) || seen.has(docKey)) {
+    if (!validKey(company) || !validKey(document) || !KINDS.has(kind) || seen.has(docKey)) {
       refuse('Unknown document kind or duplicate document');
     }
     if (!isIsoDate(created) || !CURRENCY.test(currency) || !USER_ID.test(creator)) {
       refuse('Creation date, currency and creator user ID required');
     }
     seen.add(docKey);
-    return { company, kind, document, created, currency, amount: parseDecimal(row.amount), creator };
+    return { company, kind, document, created, currency, amount: parseAmount(row.amount), creator };
   });
 }
 
@@ -194,7 +237,7 @@ export function creatorSplit(
   const list = validateCreatorList(creatorList);
   validateListAgreement(list, identities);
   if (!(companies instanceof Set) || !companies.size ||
-    [...companies].some((company) => typeof company !== 'string' || !COMPANY.test(company) || company !== company.toUpperCase()) ||
+    [...companies].some((company) => typeof company !== 'string' || !validKey(company)) ||
     !isIsoDate(start) || !isIsoDate(end) || end < start) refuse('Explicit company scope and ordered creation-date bounds required');
   const inScope = validateRows(rows).filter((row) => companies.has(row.company) && row.created >= start && row.created <= end);
   if (!list.technical.size && !identities.technicalUsers.size) {
@@ -205,22 +248,22 @@ export function creatorSplit(
       ruleset: PEOPLE_RULESET,
     };
   }
-  const totals = new Map<string, { amount: Decimal; documents: number }>();
+  const totals = new Map<string, { amount: ExactAmount; documents: number }>();
   for (const row of inScope) {
     const classification = classificationFor(row.creator, identities, list);
     const key = `${row.company}\u0000${row.kind}\u0000${row.currency}\u0000${classification}`;
     const previous = totals.get(key);
     totals.set(key, {
-      amount: previous ? addDecimal(previous.amount, row.amount) : row.amount,
+      amount: previous ? addAmount(previous.amount, row.amount) : row.amount,
       documents: (previous?.documents ?? 0) + 1,
     });
   }
-  const groups: CreatorGroup[] = [...totals].sort(([left], [right]) => left.localeCompare(right)).map(([key, total]) => {
+  const groups: CreatorGroup[] = [...totals].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([key, total]) => {
     const [company, kind, currency, classification] = key.split('\u0000');
     const basis = classification === BUSINESS ? 'floor' : 'exact';
     return {
       company, kind, currency, classification,
-      amount: toFixedDecimal(total.amount, total.amount.scale),
+      amount: amountText(total.amount),
       documents: total.documents,
       basis,
       label: basis === 'floor' ? BUSINESS_FLOOR_LABEL : '',

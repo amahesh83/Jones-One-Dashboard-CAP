@@ -1,0 +1,21 @@
+{
+  "welcomeFile": "/",
+  "authenticationMethod": "route",
+  "logout": {
+    "logoutEndpoint": "/do/logout",
+    "logoutPage": "/"
+  },
+  "routes": [
+    {
+      "source": "^/odata/(.*)$",
+      "destination": "dashboard-srv",
+      "authenticationType": "xsuaa",
+      "csrfProtection": true
+    },
+    {
+      "source": "^/(.*)$",
+      "destination": "dashboard-srv",
+      "authenticationType": "xsuaa"
+    }
+  ]
+}

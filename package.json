@@ -1,0 +1,48 @@
+{
+  "name": "jones-one-dashboard-cap",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.0.0"
+  },
+  "scripts": {
+    "start": "cds-serve",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.js",
+    "parity": "node --test test/*.test.js",
+    "build": "cds build --production",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@cap-js/hana": "3.1.2",
+    "@sap/cds": "10.2.2",
+    "@sap/xssec": "4.16.0"
+  },
+  "devDependencies": {
+    "@cap-js/sqlite": "3.1.2",
+    "@eslint/js": "9.39.5",
+    "@playwright/test": "1.65.0",
+    "@sap/cds-dk": "10.2.1",
+    "@types/node": "24.10.1",
+    "eslint": "9.39.5",
+    "typescript": "5.9.3"
+  },
+  "cds": {
+    "requires": {
+      "[development]": {
+        "db": {
+          "kind": "sqlite",
+          "credentials": {
+            "url": ":memory:"
+          }
+        }
+      },
+      "[production]": {
+        "auth": "xsuaa",
+        "db": "hana"
+      }
+    }
+  }
+}

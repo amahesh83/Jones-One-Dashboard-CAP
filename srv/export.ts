@@ -1,13 +1,14 @@
 // Export of any scoped measure's rows: the same scope and version as the screen, labelled, whole or
 // not at all, and recorded before the file leaves.
 //
-// To export a measure, annotate its service entity (see srv/invoiced-service.cds) and call
+// To export a measure, make its service entity a plain projection of its MART view (no filter, rename or
+// calculation: the file must hold what the screen holds), annotate it (see srv/invoiced-service.cds) and call
 // exportRows(db, user, data, '<Service>.<Entity>') from a function of that service:
 //   @jod.export.measure    the measure name used for publishing
 //   @jod.export.view       what the file says it holds
 //   @jod.export.definition one sentence on how the numbers are defined
 //   @jod.export.file       start of the file name
-//   @jod.export.columns    the columns, in order (never `version`)
+//   @jod.export.columns    the columns, in order (never `version`; a column with "name" in it is marked @jod.name)
 //   @jod.export.order      the columns the rows are sorted by
 //   @jod.export.date       the column the date range filters on (leave out if there is none)
 // and on a column: `@jod.currency: '<column>'` marks an amount in that currency column, and `@jod.name`
@@ -26,11 +27,54 @@ const TYPES = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 
+// The rows are read from the entity's own table, so the entity must be nothing but a plain projection of it:
+// a filter, a rename, a calculated column or a join would make the file differ from the screen. Anything
+// else, and any setting that is missing or wrong, is refused before a row is read.
+function checkEntity(entity: any, entityName: string): string {
+  const bad = (why: string) => new Error(`${entityName} cannot be exported: ${why}`);
+  const select = entity?.query?.SELECT;
+  const source = select?.from?.ref?.length === 1 ? select.from.ref[0] : undefined;
+  if (typeof source !== 'string' || !entity['@jod.export.measure']) throw new Error(`${entityName} is not set up for export`);
+  for (const clause of ['where', 'having', 'groupBy', 'limit', 'orderBy', 'distinct', 'excluding', 'one']) {
+    if (select[clause]) throw bad(`it uses ${clause}`);
+  }
+  for (const column of select.columns ?? []) {
+    const plain = column === '*' || (column?.ref?.length === 1 && (column.as ?? column.ref[0]) === column.ref[0]
+      && Object.keys(column).every((key) => key === 'ref' || key === 'as'));
+    if (!plain) throw bad('it renames or calculates a column');
+  }
+  const elements = entity.elements ?? {};
+  const known = (name: unknown) => typeof name === 'string' && elements[name] !== undefined;
+  const list = (key: string) => {
+    const value = entity[`@jod.export.${key}`];
+    if (!Array.isArray(value) || !value.length || !value.every(known)) throw bad(`@jod.export.${key} must list columns of the entity`);
+    return value as string[];
+  };
+  const columns = list('columns');
+  list('order');
+  if (columns.includes('version')) throw bad('the version column is never exported');
+  for (const key of ['view', 'definition', 'file']) {
+    if (typeof entity[`@jod.export.${key}`] !== 'string' || !entity[`@jod.export.${key}`]) throw bad(`@jod.export.${key} is missing`);
+  }
+  if (!/^[a-z0-9-]+$/.test(entity['@jod.export.file'])) throw bad('@jod.export.file is a lowercase word');
+  const date = entity['@jod.export.date'];
+  if (date !== undefined && !known(date)) throw bad('@jod.export.date must be a column of the entity');
+  if (!known('company_code') || !known('version')) throw bad('it needs company_code and version columns');
+  for (const name of columns) {
+    const currency = elements[name]['@jod.currency'];
+    if (currency !== undefined && !(known(currency) && columns.includes(currency))) {
+      throw bad(`${name} is an amount whose currency column is not exported`);
+    }
+    // A name column nobody marked would go to every viewer, so one has to say so.
+    if (/name/i.test(name) && !elements[name]['@jod.name']) throw bad(`${name} looks like a name but is not marked @jod.name`);
+  }
+  return source;
+}
+
 export async function exportRows(db: any, user: any, data: any, entityName: string) {
   const entity = (cds as any).model.definitions[entityName];
-  const setting = (key: string): any => entity?.[`@jod.export.${key}`];
-  const source = entity?.query?.SELECT?.from?.ref?.[0];
-  if (!setting('measure') || typeof source !== 'string') throw new Error(`${entityName} is not set up for export`);
+  const source = checkEntity(entity, entityName);
+  const setting = (key: string): any => entity[`@jod.export.${key}`];
   const measure: string = setting('measure');
   const wanted: string[] = setting('columns');
 

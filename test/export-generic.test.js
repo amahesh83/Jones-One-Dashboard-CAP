@@ -20,7 +20,7 @@ const entity = (extra = {}) => ({
   kind: 'entity',
   query: { SELECT: { from: { ref: ['jod.mart.InvoiceLines'] } } },
   elements: {
-    company_code: element(), posting_date: element(), document_key: element(),
+    version: element(), company_code: element(), posting_date: element(), document_key: element(),
     net_document: element({ '@jod.currency': 'currency_document' }), currency_document: element(),
     reversal_document: element({ '@jod.name': true }),
   },
@@ -33,6 +33,25 @@ const entity = (extra = {}) => ({
 cds.model.definitions['TestService.Rows'] = entity();
 cds.model.definitions['TestService.NoDate'] = entity({ '@jod.export.date': undefined });
 cds.model.definitions['TestService.Bare'] = { kind: 'entity', elements: {} };
+
+// Shapes that would make the file differ from the screen, or that are set up wrongly.
+const select = (extra) => ({ SELECT: { from: { ref: ['jod.mart.InvoiceLines'] }, ...extra } });
+const wrong = {
+  Filtered: entity({ query: select({ where: [{ ref: ['origin'] }, '=', { val: 'PO' }] }) }),
+  Renamed: entity({ query: select({ columns: [{ ref: ['document_key'], as: 'doc' }] }) }),
+  Calculated: entity({ query: select({ columns: [{ func: 'upper', args: [{ ref: ['origin'] }], as: 'origin' }] }) }),
+  Joined: entity({ query: { SELECT: { from: { join: 'inner', args: [{ ref: ['a'] }, { ref: ['b'] }] } } } }),
+  Grouped: entity({ query: select({ groupBy: [{ ref: ['company_code'] }] }) }),
+  UnknownColumn: entity({ '@jod.export.columns': ['document_key', 'nowhere'] }),
+  UnknownOrder: entity({ '@jod.export.order': ['nowhere'] }),
+  UnknownDate: entity({ '@jod.export.date': 'nowhere' }),
+  ExportsVersion: entity({ '@jod.export.columns': ['version', 'document_key'] }),
+  NoLabel: entity({ '@jod.export.view': undefined }),
+  AmountWithoutCurrency: entity({ '@jod.export.columns': ['document_key', 'net_document'] }),
+  UnmarkedName: entity({ '@jod.export.columns': ['document_key', 'supplier_name'],
+    elements: { ...entity().elements, supplier_name: element() } }),
+};
+for (const [name, definition] of Object.entries(wrong)) cds.model.definitions[`TestService.${name}`] = definition;
 
 const run = async (user, name, data = {}) => {
   const out = await exportRows(db, user, {
@@ -77,6 +96,14 @@ test('scope, version and the export audit do not depend on the entity', async ()
   await assert.rejects(run(viewer, 'TestService.Rows', { expected_version: 2 }), /changed since this view was loaded/);
   const rows = await db.run(cds.ql.SELECT.from('jod.audit.Events').where({ action: 'export', subject: 'Rows' }));
   assert.ok(rows.length >= 4 && rows.every((r) => r.row_count > 0 && r.version === 1));
+});
+
+test('an entity that would export something other than its screen shows, or is set up wrongly, is refused first', async () => {
+  const before = (await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length;
+  for (const name of Object.keys(wrong)) {
+    await assert.rejects(run(admin, `TestService.${name}`), /cannot be exported|not set up for export/, name);
+  }
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before, 'nothing was read or recorded');
 });
 
 test('an entity that is not set up for export is refused', async () => {

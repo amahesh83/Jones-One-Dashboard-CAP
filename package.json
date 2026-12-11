@@ -17,7 +17,8 @@
   },
   "dependencies": {
     "@cap-js/hana": "3.1.2",
-    "@sap/cds": "10.2.2"
+    "@sap/cds": "10.2.2",
+    "@sap/xssec": "4.16.0"
   },
   "devDependencies": {
     "@cap-js/sqlite": "3.1.2",
@@ -30,11 +31,17 @@
   },
   "cds": {
     "requires": {
-      "db": {
-        "kind": "sqlite",
-        "credentials": {
-          "url": ":memory:"
+      "[development]": {
+        "db": {
+          "kind": "sqlite",
+          "credentials": {
+            "url": ":memory:"
+          }
         }
+      },
+      "[production]": {
+        "auth": "xsuaa",
+        "db": "hana"
       }
     }
   }

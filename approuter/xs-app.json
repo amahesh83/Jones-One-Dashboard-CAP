@@ -3,9 +3,14 @@
   "authenticationMethod": "route",
   "logout": {
     "logoutEndpoint": "/do/logout",
-    "logoutPage": "/"
+    "logoutPage": "/logout.html"
   },
   "routes": [
+    {
+      "source": "^/logout\\.html$",
+      "localDir": "resources",
+      "authenticationType": "none"
+    },
     {
       "source": "^/odata/(.*)$",
       "destination": "dashboard-srv",

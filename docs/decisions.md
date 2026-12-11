@@ -24,3 +24,4 @@ in a one-page ADR in `docs/adr/`.
 | 17 | 2026-12-11 | Finance reports in release 1: G/L spend, trial balance, month-end close, project/WBS cost; WBS margin only if Finance defines it by 2027-06-10; other finance reports after go-live; a named Finance lead signs off | Owner |
 | 18 | 2026-12-11 | The first QAS load and pilot cover all company codes; the owner checks the numbers after the demo and creates user IDs for test Finance users | Owner |
 | 19 | 2026-12-11 | History is strictly fiscal year 2025: nothing from later years and no older open items are loaded (replaces decision 15) | Owner |
+| 20 | 2026-12-11 | Codex builds the Phase 4 calculations while Claude builds Phase 1; they are wired into the app after M1 | Owner |

@@ -1,6 +1,7 @@
 // Export is driven by the annotations on a service entity, not by anything specific to Invoiced.
 // A second entity, annotated differently, stands in for the next measure.
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { exportRows } from '../srv/export.ts';
@@ -21,7 +22,7 @@ const entity = (extra = {}) => ({
   query: { SELECT: { from: { ref: ['jod.mart.InvoiceLines'] } } },
   elements: {
     version: element(), company_code: element(), posting_date: element(), document_key: element(),
-    net_document: element({ '@jod.currency': 'currency_document' }), currency_document: element(),
+    net_document: element({ type: 'cds.Decimal', '@jod.currency': 'currency_document' }), currency_document: element(),
     reversal_document: element({ '@jod.name': true }),
   },
   '@jod.export.measure': 'invoiced', '@jod.export.view': 'Test rows', '@jod.export.definition': 'A test.',
@@ -33,6 +34,21 @@ const entity = (extra = {}) => ({
 cds.model.definitions['TestService.Rows'] = entity();
 cds.model.definitions['TestService.NoDate'] = entity({ '@jod.export.date': undefined });
 cds.model.definitions['TestService.Bare'] = { kind: 'entity', elements: {} };
+
+// Another table altogether: its own date column (a period, not a posting date), an integer count that no
+// annotation mentions, and an amount whose currency column has another name.
+cds.model.definitions['TestService.Totals'] = {
+  kind: 'entity',
+  query: { SELECT: { from: { ref: ['jod.mart.ControlTotals'] } } },
+  elements: {
+    version: element({ type: 'cds.Integer' }), company_code: element(), period: element(), basis: element(), currency: element(),
+    lines: element({ type: 'cds.Integer' }), total: element({ type: 'cds.Decimal', '@jod.currency': 'currency' }),
+  },
+  '@jod.export.measure': 'invoiced', '@jod.export.view': 'Totals', '@jod.export.definition': 'A test.',
+  '@jod.export.file': 'totals', '@jod.export.date': 'period',
+  '@jod.export.order': ['company_code', 'period', 'basis', 'currency'],
+  '@jod.export.columns': ['company_code', 'period', 'basis', 'currency', 'lines', 'total'],
+};
 
 // Shapes that would make the file differ from the screen, or that are set up wrongly.
 const select = (extra) => ({ SELECT: { from: { ref: ['jod.mart.InvoiceLines'] }, ...extra } });
@@ -48,6 +64,8 @@ const wrong = {
   ExportsVersion: entity({ '@jod.export.columns': ['version', 'document_key'] }),
   NoLabel: entity({ '@jod.export.view': undefined }),
   AmountWithoutCurrency: entity({ '@jod.export.columns': ['document_key', 'net_document'] }),
+  DecimalWithoutCurrency: entity({ elements: { ...entity().elements, net_local: element({ type: 'cds.Decimal' }) },
+    '@jod.export.columns': ['document_key', 'net_local'] }),
   UnmarkedName: entity({ '@jod.export.columns': ['document_key', 'supplier_name'],
     elements: { ...entity().elements, supplier_name: element() } }),
 };
@@ -109,4 +127,59 @@ test('an entity that would export something other than its screen shows, or is s
 test('an entity that is not set up for export is refused', async () => {
   await assert.rejects(run(viewer, 'TestService.Bare'), /not set up for export/);
   await assert.rejects(run(viewer, 'TestService.Missing'), /not set up for export/);
+});
+
+test("rows come out in the entity's own order, with its own date column and an unannotated integer", async () => {
+  const expected = [
+    'company_code,period,basis,currency,lines,total',
+    'S001,2026-01,DOCUMENT,BHD,4,80.000',
+    'S001,2026-01,LOCAL,JPY,4,800',
+    'S002,2026-01,DOCUMENT,JPY,1,100',
+    'S002,2026-01,LOCAL,BHD,1,0.250',
+  ];
+  const body = (result) => result.text.replace(/^\uFEFF/, '').split('\r\n').filter((line) => line && !line.startsWith('# '));
+  const { header, ...all } = await run(viewer, 'TestService.Totals');
+  assert.deepEqual(body(all), expected);
+  assert.equal(header, expected[0]);
+  // The range is on `period`: it keeps January and drops what is after it, which no posting date could do.
+  assert.equal(body(await run(viewer, 'TestService.Totals', { date_from: '2025-12-01', date_to: '2026-01-31' })).length, 5);
+  assert.deepEqual(body(await run(viewer, 'TestService.Totals', { date_from: '2026-02-01', date_to: '2026-03-01' })), [expected[0]]);
+  // The same through the Excel writer, where an integer is not a string.
+  const sheet = await run(viewer, 'TestService.Totals', { format: 'xlsx' });
+  assert.equal(sheet.out.$mediaContentDispositionFilename, 'jod_totals_v1.xlsx');
+});
+
+// The same query, but with what the database returned changed, to reach rows the fixture does not have.
+const changing = (change) => Object.assign(Object.create(db), {
+  run: async (query) => {
+    const rows = await db.run(query);
+    if (query?.SELECT?.from?.ref?.[0] === 'jod.mart.InvoiceLines') change(rows);
+    return rows;
+  },
+});
+const bytes = async (out) => {
+  const chunks = [];
+  for await (const chunk of out.value) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString('latin1');
+};
+
+test('an amount that is not known is a blank cell, not the text "null"', async () => {
+  const altered = changing((rows) => { rows[0].net_document = null; });
+  const csv = await bytes(await exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'));
+  assert.ok(!csv.includes('null'));
+  assert.match(csv, /FI-2026-1700000001,S001,,BHD\r\n/);
+  const xlsx = await bytes(await exportRows(altered, viewer, { companies: 'all', format: 'xlsx', expected_version: 1 }, 'TestService.Rows'));
+  assert.ok(xlsx.length > 0);
+});
+
+test('an amount with a value but no currency stops the export and records nothing', async () => {
+  const before = (await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length;
+  const altered = changing((rows) => { rows[0].currency_document = null; });
+  await assert.rejects(exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'),
+    /no currency/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before);
+});
+
+test('the 409 keeps its wording', async () => {
+  await assert.rejects(run(viewer, 'TestService.Rows', { expected_version: 2 }), /refresh and export again/);
 });

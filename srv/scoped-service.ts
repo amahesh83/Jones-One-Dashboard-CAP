@@ -12,7 +12,8 @@ export function scopeReads(service: any, measure: string, subject: string): void
     // req.req is this request's own HTTP request, also for one inside a $batch.
     const companies = await chosenCompanies(db, req.user.id, req.req?.query.companies);
     const live = await liveVersion(db, companies, measure);
-    limit(req.query, 'company_code', companies);
+    // Only the companies the live version holds: an authorised company it has no data for is not read.
+    limit(req.query, 'company_code', live.published);
     limit(req.query, 'version', [live.version]);
     await recordQuery(db, req.user.id, subject, decodeURIComponent(req.req.url));
   });

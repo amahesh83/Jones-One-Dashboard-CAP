@@ -19,7 +19,7 @@ import { recordExport } from './audit.ts';
 import { toCsv, toXlsx, type Kind, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
 import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts';
-import { checkDates, checkVersion, liveVersion } from './summary.ts';
+import { checkDates, liveVersion } from './summary.ts';
 
 export const MAX_EXPORT_ROWS = 5000;
 const TYPES = {
@@ -65,6 +65,10 @@ function checkEntity(entity: any, entityName: string): string {
     if (currency !== undefined && !(known(currency) && columns.includes(currency))) {
       throw bad(`${name} is an amount whose currency column is not exported`);
     }
+    // A decimal is an amount, and an amount is only shown with its currency.
+    if (/^cds\.(Decimal|DecimalFloat|Double)$/.test(elements[name].type) && currency === undefined) {
+      throw bad(`${name} is a decimal without @jod.currency`);
+    }
     // A name column nobody marked would go to every viewer, so one has to say so.
     if (/name/i.test(name) && !elements[name]['@jod.name']) throw bad(`${name} looks like a name but is not marked @jod.name`);
   }
@@ -85,7 +89,9 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   if (date_from && !setting('date')) refuse(400, 'This view has no date to filter on');
   checkDates(date_from, date_to);
   const live = await liveVersion(db, companies, measure);
-  checkVersion(live, expected_version);
+  if (live.version !== expected_version) {
+    refuse(409, 'The data has changed since this view was loaded; refresh and export again', 'VersionChanged');
+  }
 
   const { SELECT } = (cds as any).ql;
   const where: Record<string, unknown> = { version: live.version, company_code: { in: live.published } };
@@ -106,17 +112,25 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
     columns.push([name, element['@jod.currency'] ? 'amount' : 'text']);
     if (name === 'company_code' && named) columns.push(['company_name', 'text']);
   }
-  const amounts = wanted.filter((name) => entity.elements[name]['@jod.currency']);
+  // Every cell is a string: an unknown value is a blank cell, an amount carries its currency's places, and an
+  // amount that has a value but no currency stops the export rather than showing a bare number.
+  const shown = (value: unknown) => (value == null ? '' : value instanceof Date ? value.toISOString().slice(0, 10) : String(value));
   const sheet: Sheet = {
     columns,
-    rows: found.map((row: any) => ({
-      ...row,
-      company_name: names.get(row.company_code),
-      ...Object.fromEntries(amounts.map((name) => {
-        const currency = row[entity.elements[name]['@jod.currency']];
-        return [name, formatAmount(String(row[name]), currency, decimals)];
-      })),
-    })),
+    rows: found.map((row: any) => {
+      const cells: Record<string, string> = { company_name: names.get(row.company_code) ?? '' };
+      for (const name of wanted) {
+        const currencyColumn = entity.elements[name]['@jod.currency'];
+        if (!currencyColumn || row[name] == null) {
+          cells[name] = shown(row[name]);
+        } else if (!row[currencyColumn]) {
+          throw new Error(`${name} has a value but no currency on a row of ${entityName}`);
+        } else {
+          cells[name] = formatAmount(String(row[name]), row[currencyColumn], decimals);
+        }
+      }
+      return cells;
+    }),
     about: [
       ['product', 'Jones One Dashboard'],
       ['view', setting('view')],

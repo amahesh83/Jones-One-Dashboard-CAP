@@ -23,7 +23,7 @@ which is the screens.
 |---|---|---|---|
 | M1 | The full journey on synthetic data: card, rows, export, audit | **2027-01-20** | 2027-01-22 |
 | M2 | The same build on BTP with company sign-in | **2027-02-10** | 2027-02-19 |
-| M3 | First usable: Finance works with reconciled QAS Invoiced for one company and month, with drill-through and export | **2027-03-25** | 2027-04-19 |
+| M3 | First usable: the owner checks reconciled QAS Invoiced for all company codes, one FY 2025 month, with drill-through and export | **2027-03-25** | 2027-04-19 |
 | M4 | Pilot starts on QAS with the core measures and wave-1 screens | **2027-06-03** | 2027-07-15 |
 | M5 | Everything in release 1 built and reconciled on QAS | **2027-08-24** | 2027-10-19 |
 | M6 | Full release 1 live in production | **2027-10-21** | 2028-01-17 |
@@ -36,21 +36,20 @@ which is the screens.
 | People time (assumed) | Owner 128-222 h; Finance 42-70 h; Basis 20-40 h; BTP and identity admins 10-20 h |
 | What sets the dates | The year-end freeze, Basis installing the DP Agent, three SAP permission batches, Finance decisions and reconciliation, user testing, then production. Coding is not the bottleneck |
 
-**Your next step:** give the pilot names (N1, section 2) by 2026-12-18, then send the requests in steps
-0.2, 0.5 and 0.11.
+**Your next step:** send the requests in steps 0.2, 0.5 and 0.11.
 
 ---
 
 ## 2. Owner decisions
 
-The owner approved the answers to N2 to N5 on 2026-12-11 (`docs/decisions.md`). **N1 is still open**, needed by
-2026-12-18.
+The owner answered all five on 2026-12-11 (`docs/decisions.md`). Dates and hours were estimated for one pilot
+company and 3 years of history; re-estimate them after the first load (3.7).
 
-| # | Question | Answer (N1: recommendation only) |
+| # | Question | Answer |
 |---|---|---|
-| N1 | Which company and closed month should the first QAS load and pilot use? Which 2 or 3 Finance users will check the numbers, and who books Finance and Basis time (section 7.3)? | One company with many POs and both PO and non-PO invoices; the latest closed month; two Finance users and one procurement user. The owner books the time |
+| N1 | Which company and closed month should the first QAS load and pilot use? Which 2 or 3 Finance users will check the numbers, and who books Finance and Basis time (section 7.3)? | All company codes (decision 18); the first check is one closed FY 2025 month. The owner checks the numbers after the demo and creates user IDs for test Finance users. The owner books the time |
 | N2 | Who gives and removes access? Who may see supplier and company names on screens and in exports? Must the app work only on the company network or company devices (A34)? | Two named admins give and remove access. Names visible to admins only (option B) until UAT. The app works only from the company network or VPN, or from a company-managed device; a device that is neither is refused. Entra Conditional Access enforces it, because BTP apps are internet-facing by default; confirm with the security team |
-| N3 | What HANA budget and history window should we plan for? | 3 years for release 1, as decided before. Measure size after the first load (3.7). Treat a backfill to 2012 as a separate, sized piece of work |
+| N3 | What HANA budget and history window should we plan for? | Fiscal year 2025 only (decision 19). Measure size after the first load (3.7) |
 | N4 | Four old workflows change on the new platform (section 10): technical queries, user administration, release approvals, product name. Do the planned replacements do the job for you? | Yes to all four defaults. The other choices: an in-app SQL workbench (about 30-45 agent hours more, no date change) or instant push of a name change (about 4 hours more) |
 | N5 | Which finance reports are in release 1, and who signs off their definitions? | G/L spend, trial balance (A28's RTP-001), month-end close and project/WBS cost in release 1. WBS margin only if Finance defines the formula by 2027-06-10. The rest of A28 (P&L, VAT, consolidation, costing, aged debtors, treasury) after go-live, as the owner recorded. A named Finance lead signs off |
 
@@ -170,12 +169,12 @@ check.
 | 3.1 | QAS field evidence for Invoiced, including RBCO, with bounded reads | Check the real labels | Agents, O | 0.6, 0.11 | Evidence row per Invoiced field | 3-5 | 2-4 |
 | 3.2 | Loader through the DP Agent into RAW: batch only, bound by client, company and period; filters proven to run in SAP, including header to line (BKPF to BSEG); load source and cut-off defined | Taps that let through only what we ask for | Agents, O (OO) | 3.1, 2.4, 2.7 | Probe shows push-down; no unbounded statement | 8-14 | 4-7 |
 | 3.3 | Nightly run (built on synthetic data first): staged batch, control totals against SAP, publish only after reconciliation, retry, missed-run alert, re-load window for late postings, reversals and clearing changes; no whole-run row ceilings, each statement bounded (A-pending-621) | The night shift that checks each delivery | Agents | 1.13, 2.3 | A failed check keeps the last good batch; test per case | 10-16 | 3-5 |
-| 3.4 | First bounded QAS load: pilot company, one closed month, staged and not visible | The first small delivery | O (OO) | 3.2, 3.3, 0.10, 0.1 | Batch staged with control totals | 2-4 | 2-4 |
+| 3.4 | First bounded QAS load: all company codes, one batch per company, one closed FY 2025 month, staged and not visible | The first small delivery | O (OO) | 3.2, 3.3, 0.10, 0.1 | Batch staged with control totals | 2-4 | 2-4 |
 | 3.6 | The dashboard's database user reads MART only, never RAW or SAP | Shop staff stay out of the storeroom | Agents | 3.4 | Negative test passes on BTP | 2-3 | 1-2 |
 | 3.8 | First-look checks on the exact small build, before any person sees real data: sign-in, removed access, direct links, `$count` and `$apply`, totals, exports, hidden names, usability, speed | Safety check before opening the door | Reviewer, O | 3.6 | Written pass for each check | 4-6 | 2-4 |
 | 3.5 | Finance reconciles in the app against SAP (FBL1N, MIR5, ME80FN); only counts and pass or fail go into the repo; then published to the Finance users | Finance checks our scale against SAP | F, O, Agents | 3.8, 0.9, 0.20, from 2027-02-15 | Signed result; batch published | 2-4 | 5-10 |
 | 3.7 | Re-plan from the measured load (time, volume, HANA size) | Re-plan with real numbers | Agents, O | 3.5 | Sections 1 and 7 updated | 1-2 | 1-1 |
-| 3.9 | Widen in controlled batches: more months for the pilot company, then all pilot companies; each batch reconciled before it is published | Grow one checked step at a time | O (OO), F, Agents | 3.5 | Each batch signed | 2-4 | 5-10 |
+| 3.9 | Widen in controlled batches to the rest of FY 2025 for all company codes; each batch reconciled before it is published | Grow one checked step at a time | O (OO), F, Agents | 3.5 | Each batch signed | 2-4 | 5-10 |
 
 ### Phase 4: Measures
 
@@ -334,7 +333,7 @@ Phase 0's end is its last request (production, 0.13). Owner hours by phase (assu
 
 | Check batch | Step | Finance h | When (target) |
 |---|---|---|---|
-| C1 First look: Invoiced, one company and month | 3.5 | 6-10 | 2027-03-15 to 2027-03-25 |
+| C1 First look: Invoiced, all company codes, one month | 3.5 | 6-10 | 2027-03-15 to 2027-03-25 |
 | C2 Widening | 3.9 | 4-6 | 2027-03-26 to 2027-04-07 |
 | C3 Pilot measures | 4.17 | 10-16 | 2027-04-08 to 2027-05-27 |
 | C4 Phase 6 measures as they land | 6.2, 6.6, 6.7, 6.8, 6.9 | 12-20 | 2027-05-28 to 2027-07-07 |

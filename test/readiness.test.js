@@ -73,7 +73,12 @@ test('the card is the sum of its rows, for the caller\'s companies only', async 
   const rows = (await get('alice', "Lines?companies=all&$filter=origin eq 'PO'")).body.value;
   const card = body.totals.find((t) => t.basis === 'DOCUMENT' && t.origin === 'PO');
   assert.equal(rows.length, card.lines);
-  assert.equal(rows.reduce((sum, row) => sum + Number(row.net_document), 0), Number(card.total));
+  // Added as whole numbers of a millionth, so no float can hide a lost digit.
+  const millionths = (text) => {
+    const [whole, places = ''] = text.split('.');
+    return BigInt(whole + places.padEnd(6, '0'));
+  };
+  assert.equal(rows.reduce((sum, row) => sum + millionths(row.net_document), 0n), millionths(card.total));
 });
 
 test('no data: the period is covered but holds nothing', async () => {
@@ -82,9 +87,19 @@ test('no data: the period is covered but holds nothing', async () => {
 });
 
 test('a real zero is ready, not no data', async () => {
-  const { body } = await summary('bob', "companies='S001',date_from=2026-03-01,date_to=2026-03-31");
+  const { body } = await summary('bob', "companies='S001',date_from=2026-03-01,date_to=2026-03-01");
   assert.equal(body.readiness, 'ready');
   assert.deepEqual(body.totals.map((t) => t.total), ['0.000', '0']);
+});
+
+test('partial: a range that reaches past the published dates, with the covered dates and what is there', async () => {
+  for (const range of ['date_from=2025-12-01,date_to=2026-01-31', 'date_from=2026-02-01,date_to=2026-12-31']) {
+    const { body } = await summary('bob', `companies='S001',${range}`);
+    assert.equal(body.readiness, 'partial', range);
+    assert.deepEqual([body.covered_from, body.covered_to], ['2026-01-01', '2026-03-01']);
+  }
+  const { body } = await summary('bob', "companies='S001',date_from=2025-12-01,date_to=2026-01-31");
+  assert.ok(body.totals.length > 0);
 });
 
 test('wrong period: outside what is published, and the answer says what is covered', async () => {

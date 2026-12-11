@@ -65,5 +65,7 @@ export async function summarise(db: any, companies: string[], date_from?: string
       });
     }
   }
-  return { ...answer, readiness: totals.length ? 'ready' : 'no-data', totals };
+  // A range that reaches past the published dates is only partly covered, whatever it holds.
+  const partial = Boolean(date_from && date_to && (date_from < covered.first || date_to > covered.last));
+  return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals };
 }

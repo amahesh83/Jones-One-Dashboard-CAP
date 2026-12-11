@@ -84,19 +84,29 @@ test('a failed load cannot be restaged with replacement controls', async () => {
   assert.equal(await activeVersion(db), null);
 });
 
-test('an amount a float cannot hold reconciles and is kept exactly', async () => {
+test('RAW BSIK amount survives CORE, staging and MART exactly', async () => {
   const db = await database();
   const load_id = await loadSynthetic(db, 'invoiced');
-  // SAP stores two decimals and BHD has three, so this invoice is 900719925474.093 dinars.
-  await db.run(cds.ql.UPDATE('jod.raw.BSIK').set({ DMBTR: '9007199254740.93' })
+  const invoice = (DMBTR) => db.run(cds.ql.UPDATE('jod.raw.BSIK').set({ DMBTR })
     .where({ load_id, MANDT: '300', BELNR: '1900000002' }));
+  // Sixteen significant digits: stock SQLite stores a different last digit.
+  await assert.rejects(invoice('90071992547409.93'), /cannot hold this amount exactly/);
+  // Independent BHD control: SAP DMBTR 9007199254740.03 shifts one decimal place to 900719925474.003.
+  await invoice('9007199254740.03');
+  const [{ DMBTR }] = await db.run(SELECT.from('jod.raw.BSIK').columns('DMBTR').where({
+    load_id, MANDT: '300', BELNR: '1900000002',
+  }));
+  assert.equal(DMBTR, '9007199254740.03');
   await buildInvoiced(db, load_id);
+  const [core] = await db.run(SELECT.from('jod.core.InvoiceLines').columns('net_local')
+    .where({ load_id, company_code: 'S002' }));
+  assert.equal(core.net_local, '900719925474.003000');
   const expected = controls.map((c) => (c.company_code === 'S002' && c.basis === 'LOCAL'
-    ? { ...c, total: '900719925474.093' } : c));
+    ? { ...c, total: '900719925474.003' } : c));
   assert.deepEqual(await stageInvoiced(db, load_id, expected), { version: 1, status: 'checked', problem: '' });
   const [kept] = await db.run(SELECT.from('jod.mart.ControlTotals')
     .where({ version: 1, company_code: 'S002', basis: 'LOCAL' }));
-  assert.equal(kept.total, '900719925474.093000');
+  assert.equal(kept.total, '900719925474.003000');
 });
 
 test('the switch is all or nothing', async () => {

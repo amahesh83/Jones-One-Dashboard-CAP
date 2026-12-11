@@ -1,21 +1,25 @@
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { calculateInvoiced } from '../srv/invoiced.ts';
+// `npm run parity`: every folder here is one measure, and all must match the reference.
+// A measure is checked by its folder's check.js (which loads it through RAW and CORE) or, until it
+// has one, by test/<measure>.test.js. A folder with neither fails.
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
-function csv(text) {
-  const [header, ...lines] = text.trim().split(/\r?\n/);
-  const columns = header.split(',');
-  return lines.map((line) => Object.fromEntries(line.split(',').map((value, index) => [columns[index], value])));
-}
+const here = (path) => fileURLToPath(new URL(path, import.meta.url));
+const measures = readdirSync(here('./'), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+if (!measures.length) throw new Error('No parity cases');
 
-const inputDir = new URL('./invoiced/input/', import.meta.url);
-const rows = csv(readFileSync(new URL('ledger.csv', inputDir), 'utf8'));
-const controls = JSON.parse(readFileSync(new URL('controls.json', inputDir), 'utf8'));
-const expected = JSON.parse(readFileSync(new URL('./invoiced/expected.json', import.meta.url), 'utf8'));
-const { groups, posting_date_cases: dateCases = [] } = expected;
-assert.deepEqual(calculateInvoiced(rows, controls), { groups }, 'Invoiced totals and contributing row keys differ from reference parity');
-for (const range of dateCases) {
-  const actual = calculateInvoiced(rows, { ...controls, date_from: range.from, date_to: range.to });
-  assert.deepEqual(actual, { groups: range.groups }, `Invoiced posting-date parity differs for ${range.from}..${range.to}`);
+for (const measure of measures) {
+  const started = Date.now();
+  if (existsSync(here(`./${measure}/check.js`))) {
+    const { default: check } = await import(`./${measure}/check.js`);
+    await check();
+  } else {
+    const test = here(`../test/${measure}.test.js`);
+    if (!existsSync(test)) throw new Error(`Parity case ${measure} has no check`);
+    const { status } = spawnSync(process.execPath, ['--test', test], { stdio: 'inherit' });
+    if (status !== 0) throw new Error(`Parity case ${measure} failed`);
+  }
+  process.stdout.write(`${measure} parity passed in ${Date.now() - started} ms.\n`);
 }
-process.stdout.write('Invoiced parity passed (totals, row keys, and date scope match).\n');

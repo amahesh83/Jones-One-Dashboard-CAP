@@ -1,12 +1,24 @@
-// Export of Invoiced rows: the same scope and version as the screen, labelled, whole or not at all,
-// and recorded before the file leaves.
+// Export of any scoped measure's rows: the same scope and version as the screen, labelled, whole or
+// not at all, and recorded before the file leaves.
+//
+// To export a measure, annotate its service entity (see srv/invoiced-service.cds) and call
+// exportRows(db, user, data, '<Service>.<Entity>') from a function of that service:
+//   @jod.export.measure    the measure name used for publishing
+//   @jod.export.view       what the file says it holds
+//   @jod.export.definition one sentence on how the numbers are defined
+//   @jod.export.file       start of the file name
+//   @jod.export.columns    the columns, in order (never `version`)
+//   @jod.export.order      the columns the rows are sorted by
+//   @jod.export.date       the column the date range filters on (leave out if there is none)
+// and on a column: `@jod.currency: '<column>'` marks an amount in that currency column, and `@jod.name`
+// marks a name, which is left out of the file unless the user's role may see names (scope.ts).
 import { Readable } from 'node:stream';
 import cds from '@sap/cds';
 import { recordExport } from './audit.ts';
-import { toCsv, toXlsx, type Sheet } from './files.ts';
+import { toCsv, toXlsx, type Kind, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
 import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts';
-import { checkDates, liveVersion } from './summary.ts';
+import { checkDates, checkVersion, liveVersion } from './summary.ts';
 
 export const MAX_EXPORT_ROWS = 5000;
 const TYPES = {
@@ -14,50 +26,61 @@ const TYPES = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 
-export async function exportLines(db: any, user: any, data: any) {
+export async function exportRows(db: any, user: any, data: any, entityName: string) {
+  const entity = (cds as any).model.definitions[entityName];
+  const setting = (key: string): any => entity?.[`@jod.export.${key}`];
+  const source = entity?.query?.SELECT?.from?.ref?.[0];
+  if (!setting('measure') || typeof source !== 'string') throw new Error(`${entityName} is not set up for export`);
+  const measure: string = setting('measure');
+  const wanted: string[] = setting('columns');
+
   const { companies: choice, date_from, date_to, format, expected_version } = data;
   const companies = await chosenCompanies(db, user.id, choice);
   if (format !== 'csv' && format !== 'xlsx') refuse(400, 'format must be csv or xlsx');
   if (!expected_version) refuse(400, 'expected_version is required: the version shown on screen');
+  if (date_from && !setting('date')) refuse(400, 'This view has no date to filter on');
   checkDates(date_from, date_to);
-  const live = await liveVersion(db, companies);
-  if (live.version !== expected_version) {
-    refuse(409, 'The data has changed since this view was loaded; refresh and export again', 'VersionChanged');
-  }
+  const live = await liveVersion(db, companies, measure);
+  checkVersion(live, expected_version);
 
   const { SELECT } = (cds as any).ql;
   const where: Record<string, unknown> = { version: live.version, company_code: { in: live.published } };
-  if (date_from) where.posting_date = { between: date_from, and: date_to };
+  if (date_from) where[setting('date')] = { between: date_from, and: date_to };
   // One more than the limit, so "too many" is known without reading them all.
-  const found = await db.run(SELECT.from('jod.mart.InvoiceLines').where(where)
-    .orderBy('company_code', 'posting_date', 'document_key', 'line_key').limit(MAX_EXPORT_ROWS + 1));
+  const found = await db.run(SELECT.from(source).where(where).orderBy(...setting('order')).limit(MAX_EXPORT_ROWS + 1));
   if (found.length > MAX_EXPORT_ROWS) refuse(422, 'Narrow the filter: more than 5,000 rows', 'TooManyRows');
 
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
   const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
   const named = namesAllowed(user);
   const names = await companyNames(db, user, live.load_id);
+  const columns: Array<[string, Kind]> = [];
+  for (const name of wanted) {
+    const element = entity.elements[name];
+    if (!element) throw new Error(`${entityName} has no column ${name}`);
+    if (element['@jod.name'] && !named) continue;
+    columns.push([name, element['@jod.currency'] ? 'amount' : 'text']);
+    if (name === 'company_code' && named) columns.push(['company_name', 'text']);
+  }
+  const amounts = wanted.filter((name) => entity.elements[name]['@jod.currency']);
   const sheet: Sheet = {
-    columns: [
-      ['company_code', 'text'], ...(named ? [['company_name', 'text'] as ['company_name', 'text']] : []),
-      ['posting_date', 'text'], ['document_key', 'text'], ['line_key', 'text'], ['origin', 'text'],
-      ['event_kind', 'text'], ['net_document', 'amount'], ['currency_document', 'text'],
-      ['net_local', 'amount'], ['currency_local', 'text'], ['reversal_document', 'text'], ['reversal_line', 'text'],
-    ],
+    columns,
     rows: found.map((row: any) => ({
       ...row,
       company_name: names.get(row.company_code),
-      net_document: formatAmount(String(row.net_document), row.currency_document, decimals),
-      net_local: formatAmount(String(row.net_local), row.currency_local, decimals),
+      ...Object.fromEntries(amounts.map((name) => {
+        const currency = row[entity.elements[name]['@jod.currency']];
+        return [name, formatAmount(String(row[name]), currency, decimals)];
+      })),
     })),
     about: [
       ['product', 'Jones One Dashboard'],
-      ['view', 'Invoiced rows'],
-      ['definition', 'Signed, net of tax, credits and reversals netted, by posting date. No total across currencies.'],
+      ['view', setting('view')],
+      ['definition', setting('definition')],
       ['data_version', String(live.version)],
       ['companies', live.published.join(' ')],
       ['companies_not_published', live.missing.join(' ') || 'none'],
-      ['posting_dates', date_from ? `${date_from} to ${date_to}` : 'all'],
+      [setting('date') ? `${setting('date')}s` : 'dates', date_from ? `${date_from} to ${date_to}` : 'all'],
       ['company_names', named ? 'shown' : 'withheld'],
       ['exported_at', new Date().toISOString()],
       ['exported_by', user.id],
@@ -67,13 +90,13 @@ export async function exportLines(db: any, user: any, data: any) {
   };
   const file = format === 'csv' ? toCsv(sheet) : toXlsx(sheet);
   // If this fails, the request fails and no file is sent.
-  await recordExport(db, user.id, 'Lines',
+  await recordExport(db, user.id, entityName.split('.').pop() as string,
     { companies: live.published.join(','), date_from: date_from ?? '', date_to: date_to ?? '', format },
     found.length, live.version);
   return {
     value: Readable.from([file]),
     $mediaContentType: TYPES[format as keyof typeof TYPES],
-    $mediaContentDispositionFilename: `jod_invoiced_v${live.version}.${format}`,
+    $mediaContentDispositionFilename: `jod_${setting('file')}_v${live.version}.${format}`,
     $mediaContentDispositionType: 'attachment',
   };
 }

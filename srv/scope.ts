@@ -18,6 +18,19 @@ export async function chosenCompanies(db: any, user_id: string, choice: unknown)
   return asked;
 }
 
+// Company names go only to these roles: admins only until UAT (decision 14).
+export const namesAllowed = (user: any): boolean =>
+  ((cds as any).env.jod?.names_roles ?? ['DASH_Admin']).some((role: string) => user.is(role));
+
+// Code to name, as the load's own SAP client has it; empty for a user who may not see names.
+export async function companyNames(db: any, user: any, load_id: string): Promise<Map<string, string>> {
+  if (!namesAllowed(user)) return new Map();
+  const { SELECT } = (cds as any).ql;
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  const rows = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
+  return new Map(rows.map((r: { BUKRS: string; BUTXT: string }) => [r.BUKRS, r.BUTXT]));
+}
+
 // Adds a filter to the innermost SELECT, which is the one that reads the table.
 // The caller's own filter stays in brackets, so an `or` in it cannot widen the result.
 export function limit(query: any, column: string, values: Array<string | number>): void {

@@ -68,9 +68,11 @@ test('an export writes who, how many rows, which version and a hash of the filte
 });
 
 test('the filter hash is the same for the same filter in any key order and differs when any value does', async () => {
+  // Each call has its own row count, so its row can be found whatever order the timestamps give.
+  let calls = 1000;
   const hash = async (filter) => {
-    await recordExport(db, 'alice', 'Lines', filter, 1, 1);
-    return (await events()).filter((r) => r.action === 'export').at(-1).filter_hash;
+    await recordExport(db, 'alice', 'Lines', filter, ++calls, 1);
+    return (await events()).find((r) => r.row_count === calls).filter_hash;
   };
   const base = await hash({ companies: ['S001', 'S002'], range: { from: '2026-01-01', to: '2026-01-31' }, names: false });
   assert.equal(await hash({ names: false, range: { to: '2026-01-31', from: '2026-01-01' }, companies: ['S001', 'S002'] }), base);

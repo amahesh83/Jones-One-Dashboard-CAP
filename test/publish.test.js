@@ -24,9 +24,14 @@ const controls = [
   total('S002', 'LOCAL', 'BHD', 1, '0.250'),
 ];
 
-async function stage(db, expected = controls) {
+async function invoicedLoad(db) {
   const load_id = await loadSynthetic(db, 'invoiced');
   await buildInvoiced(db, load_id);
+  return load_id;
+}
+
+async function stage(db, expected = controls) {
+  const load_id = await invoicedLoad(db);
   return stageInvoiced(db, load_id, expected);
 }
 
@@ -65,6 +70,18 @@ test('a failed batch never goes live and the last good version stays', async () 
   }
   await assert.rejects(publishInvoiced(db, 99), /Only a checked version/);
   assert.equal(await activeVersion(db), 1);
+});
+
+test('a failed load cannot be restaged with replacement controls', async () => {
+  const db = await database();
+  const load_id = await invoicedLoad(db);
+  const bad = [{ ...controls[0], total: '80.001' }, ...controls.slice(1)];
+  const first = await stageInvoiced(db, load_id, bad);
+  assert.equal(first.status, 'failed');
+  await assert.rejects(stageInvoiced(db, load_id, controls), /Load has already been staged/);
+  await assert.rejects(publishInvoiced(db, first.version), /Only a checked version/);
+  assert.equal(await count(db, 'Versions'), 1);
+  assert.equal(await activeVersion(db), null);
 });
 
 test('the switch is all or nothing', async () => {

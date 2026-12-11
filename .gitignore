@@ -1,0 +1,21 @@
+node_modules/
+gen/
+mta_archives/
+*.mtar
+coverage/
+playwright-report/
+test-results/
+.env
+.env.*
+default-env.json
+.cdsrc-private.json
+*.sqlite
+*.db
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/worktrees/
+# SAP downloads and extracts never live in the repository
+extracts/
+downloads/

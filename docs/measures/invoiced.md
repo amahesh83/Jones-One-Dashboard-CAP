@@ -1,0 +1,52 @@
+# Invoiced
+
+Status: **synthetic implementation in the reference app; source fields verified on TST
+(metadata); not reconciled to SAP.**
+
+## Definition
+
+Invoiced = PO-based invoiced + non-PO invoiced. Signed, net of tax, credit memos and exact
+linked reversals netted. Grouped by basis (DOCUMENT or LOCAL currency), company code, currency
+and origin (PO or NON_PO). Spend is the sum of the two origins within the same group. No total
+across currencies. Date basis: posting date, inclusive range.
+
+Tooltip: "Invoiced = PO-based + non-PO. Net of credits and reversals; document and company local
+currencies are shown separately. This is not cash paid or clearing."
+
+## Rules
+
+| # | Rule | Reference |
+|---|---|---|
+| I1 | Only posted invoice documents count (`RBKP-RBSTAT = 5`) | `backend/first_run_command.py:545` |
+| I2 | Debit adds, credit subtracts (`SHKZG` S = +1, H = -1) | `backend/first_run_command.py:498` |
+| I3 | Classify origin per line, never per document; a mixed document contributes to both origins | PR #109, `tests/test_invoiced_receipt_attribution.py` |
+| I4 | Non-PO lines are vendor lines with posting keys 21/22 (S) and 31/32 (H); 21 is a credit memo | `backend/first_run_non_po.py:36-37`, TBSL evidence |
+| I5 | Vendor lines posted by invoice verification (`BKPF-AWTYP = RMRP`) are PO-based, never non-PO | `backend/first_run_non_po.py:303` |
+| I6 | Special G/L lines never reach Invoiced | `backend/first_run_non_po.py`, `docs/metric-definitions.md` |
+| I7 | Net of tax: non-PO uses `WRBTR` less `WMWST`; a line with a tax code but zero tax is flagged as possibly gross | `backend/first_run_non_po.py:311` |
+| I8 | Amounts are shifted by `TCURX` decimals exactly once (`scaleb(2 - places)`; missing entry = 2 places); decimals outside 0-6 refuse the run | `backend/first_run_command.py:1752-1757` |
+| I8a | A posting date that is not eight digits, or is `00000000`, refuses the run | `backend/first_run_command.py:1745-1749` |
+| I9 | Lines in another company's local currency are excluded and counted, with a reason | `tests/test_first_run_local_currency.py` |
+| I10 | An invoice receipt with no matching header, or a foreign-company link, is excluded with a reason and a control count, never silently dropped | PR #308, `tests/test_invoiced_receipt_attribution.py:94`, `:153` |
+| I11 | A group with no rows is absent (null), not zero | `docs/metric-definitions.md:43` |
+| I12 | Drill-through rows sum exactly to the card at the same version, filters and scope | `docs/metric-definitions.md:27-32` |
+
+Before building, re-read each reference line; if the code and this table disagree, the code
+and its tests win and this table is corrected in the same PR.
+
+## Parity cases
+
+1. `tests/fixtures/canonical-invoice-ledger-v1.csv` and `canonical-invoice-controls.json`.
+2. Translate `test_invoiced`, `test_first_run_non_po`, `test_first_run_local_currency`,
+   `test_invoiced_receipt_attribution`.
+3. End to end: `test_dashboard_publish`, `test_source_not_published`, `test_report_detail_api`,
+   `test_report_export`.
+
+Must cover: PO/non-PO overlap, tax, cross-period reversals, zero- and three-decimal currencies,
+large amounts, 0.005 rounding, missing and foreign-company links, access denied, unavailable
+versus zero, failed load keeping the last good version.
+
+## Open
+
+- How the owner's 2025 workbook treats credit memos and reversals (reconciliation, not definition).
+- Invoicing party (`RBKP-LIFNR`) versus PO vendor (`EKKO-LIFNR`) for supplier views.

@@ -1,0 +1,44 @@
+name: checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  # A newer push to the same PR cancels the older run; runs on main are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  # Required check. Kept as one job so a skipped job can never read as passing.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test            # unit and CAP service tests on SQLite
+      - run: npm run parity      # synthetic parity cases against the reference results
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e         # a few journeys with axe accessibility checks
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-evidence
+          path: |
+            playwright-report/
+            test-results/
+
+  # HANA gate: runs the parity, scope and publication tests against a disposable HDI container
+  # in the test subaccount. Manual for now; becomes required before the first real-data load.
+  # Its credentials are set up by the owner as repository secrets; agents never see them.
+  # hana-gate:
+  #   if: github.event_name == 'workflow_dispatch'
+  #   ...

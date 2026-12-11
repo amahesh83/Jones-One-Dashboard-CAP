@@ -32,7 +32,8 @@ reference repository.
 | TCURX decimals (62 rows; keys 7-14 outside 0-6) | TST 300; QAS 300 | exists | TST `:49`; QAS `:36` |
 | T001-WAERS | TST 300 | exists | TST `:240` |
 | EKBE key MANDT, EBELN, EBELP, ZEKKN, VGABE, GJAHR, BELNR, BUZEI | TST 300 | exists | TST `:17` |
-| EKKO key MANDT, EBELN; EKKO-BSTYP | TST 300; QAS 300 | exists | TST `:24,159`; QAS `:12` |
+| EKKO key MANDT, EBELN | TST 300 | exists | TST `:15,159` |
+| EKKO-BSTYP | TST 300; QAS 300 | exists | TST `:24`; QAS `:12` |
 | EKKO-BSTYP = F Purchase Order | QAS 300 | meaning | QAS `:12` |
 | BSIK / BSAK-EBELN, EBELP (PO reference on down-payment lines) | TST 300 | exists | TST `:159` |
 | BSIK / BSAK-UMSKZ A (down payment), F (down-payment request) | TST 300 | meaning | TST `:192-193` |
@@ -40,11 +41,19 @@ reference repository.
 **Not yet evidenced for Invoiced:** any `reconciled` row; QAS `exists` for most fields (QAS
 covered the PO pilot selection only, `docs/data-dictionary-qas-po-pilot.md:49-57`); `PRD` anything.
 
-**Searched in the reference repository and not found as real evidence:** `EKKN`, `EKET` (only
-`EKET-ETENR` is noted, as unverified: `docs/data-dictionary-notes.md:59-70`) and `BSEG` (never
-read: TST `:125`). Their dictionary entries there are synthetic. The down-payment chain names
-`DPCPT`, `DPCDT`, `DOC_STAT`, `DPCTP`, `AMT_DOCCUR_NET`, `DIDPC` and `SUBC` are "pending TST"
-(`docs/down-payment-chains-pending-tst.md`), and `/SAPPCE/TDPC*` failed discovery.
+**Partly evidenced in the reference repository (existence and counts, not field lists):**
+- `EKET`, `EKKN`, `BSEG`: SELECT granted on TST 300, with 2025 row counts and the `EKKN-AEDAT`
+  date field recorded in `docs/operations/tst-2025-source-counts-2026-11-27.md:32-37`. A count is
+  not field meaning. Their entries in `docs/data-dictionary.md` are synthetic, `EKET-ETENR` is
+  unverified (`docs/data-dictionary-notes.md:59-70`), and the TST first run did not read `BSEG`
+  (`docs/data-dictionary-tst-first-run.md:125`).
+- Down-payment chains: the tables `/SAPPCE/TDPC01`, `TDPC20`, `TDPC21`, `TDPC22`, their keys and
+  field names were verified in TST `DD03L` on 2026-11-16, and `DPCPT`, `SUBC` and `DIDPC` were
+  observed in the TST GUI (decisions A48 and A49, `docs/decisions/register.md:109-110`; design in
+  `docs/a44-dpc-design.md`). Automated discovery of these tables failed
+  (`docs/data-dictionary.md`), and the field types and currency references are still open
+  (`docs/operations/sap-field-read-2026-11-18.md`, prepared, not run;
+  `docs/down-payment-chains-pending-tst.md`).
 
 ## Later measures
 

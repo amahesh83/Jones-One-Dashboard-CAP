@@ -1,11 +1,10 @@
 import { addDecimal, parseDecimal, toFixedDecimal, type Decimal } from './decimal.ts';
 
-export type InvoiceAgeBasis = 'invoice_date' | 'document_date' | 'posting_date';
+export type InvoiceAgeBasis = 'posting_date';
 
 export interface PayablesAgeingSettings {
   /** Finance decision 0.9 must explicitly select a date basis. There is no default. */
   age_basis?: InvoiceAgeBasis;
-  bucket_ends?: number[];
 }
 
 export interface PayablesAgeRow {
@@ -30,7 +29,7 @@ export interface PayablesAgeGroup {
   row_keys: string[];
 }
 
-const DATE_FIELDS: InvoiceAgeBasis[] = ['invoice_date', 'document_date', 'posting_date'];
+const DATE_FIELDS: InvoiceAgeBasis[] = ['posting_date'];
 
 function validDate(value: unknown, label: string): string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -61,11 +60,7 @@ export function calculatePayablesAgeing(
   if (!ageBasis) throw new Error('Supplier invoice ageing is unavailable: Finance decision 0.9 must set the invoice-age basis');
   if (!DATE_FIELDS.includes(ageBasis)) throw new Error('Supplier invoice ageing has an unsupported age basis');
   const asOf = validDate(options.as_of, 'as-of date');
-  const ends = options.settings.bucket_ends ?? [30, 60, 90];
-  if (!Array.isArray(ends) || ends.length === 0 || ends.some((end, index) =>
-    !Number.isInteger(end) || end < 0 || (index > 0 && end <= ends[index - 1]!))) {
-    throw new Error('Supplier invoice ageing bucket ends must be strictly increasing non-negative integers');
-  }
+  const ends = [30, 60, 90];
   const labels = [...ends.map((end, index) => `${index === 0 ? 0 : ends[index - 1]! + 1}-${end}`), `${ends.at(-1)! + 1}+`];
   const seen = new Set<string>();
   const groups = new Map<string, { basis: 'DOCUMENT' | 'LOCAL'; company_code: string; currency: string; bucket: string; amount: Decimal; row_keys: string[] }>();

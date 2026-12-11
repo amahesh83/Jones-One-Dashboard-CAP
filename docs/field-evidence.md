@@ -54,11 +54,30 @@ covered the PO pilot selection only, `docs/data-dictionary-qas-po-pilot.md:49-57
   its field list comes from the data dictionary rather than a live read, some of it recalled
   (`docs/a44-dpc-design.md:266-281`). The failed automated discovery came from the synthetic
   dictionary run (`docs/data-dictionary.md`). Still open, needing live confirmation: that the
-  fields are present with the code values read, their types and currency references
-  (`docs/operations/sap-field-read-2026-11-18.md`, prepared, not run), the join
-  `TDPC20.OBJ_KEY` = `BKPF.AWKEY` with `AWTYP = DIDPC` and `BLART = YA`, and reconciliation of
-  amounts to SAP.
-  FI special G/L A and F (above) are a different thing from these subcontract chains.
+  types and currency references (`docs/operations/sap-field-read-2026-11-18.md`, prepared, not
+  run). FI special G/L A and F (above) are a different thing from these subcontract chains.
+
+**Additional live evidence, QAS client 300 (DB02 SQL Editor, 2026-12-11):**
+- `T003T` English texts: `YA` = Vendor Invoice SUB.; `YB` = Customer Invoice SUB.
+- In 2025, 44,305 `/SAPPCE/TDPC20` rows with `OBJ_TYPE = DIDPC` joined to `BKPF` on client,
+  company code and `TDPC20.OBJ_KEY = BKPF.AWKEY`, with `BKPF.AWTYP = TDPC20.OBJ_TYPE`:
+  37,494 were `BLART=YA`, `KOART=K`, `DPCTP=SUBC`, `DPCDT=IN`; 1,638 were `BLART=YB`,
+  `KOART=D`, `DPCTP=R001`, `DPCDT=DR`; 5,173 were the same YB/customer group with `DPCDT=IN`.
+  Bounded transaction-level samples (10 vendor invoice rows, 5 customer invoice rows) all had
+  the described BKPF match. A separate bounded sample of 5 payment rows (`DPCDT=PA`,
+  `OBJ_TYPE=BKPF`) all matched BKPF by `OBJ_KEY=AWKEY` and `AWTYP=BKPF`; their FI document type
+  was `ZP` in this sample only. These results establish observed links and sample code meanings,
+  not amount reconciliation or universal document-type rules.
+- In the same 2025 parent/segment check, the selected `/SAPPCE/TDPC20` parent rows had no orphan
+  `/SAPPCE/TDPC21` segments. There were 181,797 selected `TDPC21` segments and zero matching
+  `/SAPPCE/TDPC22` currency rows using the table key relationship; whether this means the
+  currency table is unused or reflects a QAS data gap remains unresolved.
+- Live `EKET` dictionary metadata confirms key `MANDT, EBELN, EBELP, ETENR`; `ETENR` is NUMC(4).
+  `EKBE` key metadata includes `MANDT, EBELN, EBELP, GJAHR`; no `EKBE-ETENR` field was found.
+  Thus no direct EKBE-to-EKET schedule-line key is evidenced. In a bounded 2025 QAS aggregate,
+  222,460 `EKET` schedule lines with nonblank `BANFN/BNFPO` all matched `EBAN` on
+  `MANDT/BANFN/BNFPO`; no unmatched lines were counted. This confirms the requisition reference
+  join, not an EKBE schedule-line join.
 
 ## Later measures
 

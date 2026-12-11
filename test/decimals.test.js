@@ -53,6 +53,20 @@ test('an amount that cannot be held exactly is refused, not rounded', async () =
   assert.deepEqual(await stored('C'), ['1.000000']);
 });
 
+test('decimal binds reject malformed and out-of-scale values, including computed updates', async () => {
+  const refused = /cannot hold this amount exactly/;
+  for (const amount of ['', '.', '-', '0.1234567']) {
+    await assert.rejects(store('SCALE', [amount]), refused, JSON.stringify(amount));
+  }
+  await store('SCALE', ['1']);
+  await assert.rejects(db.run(UPDATE('jod.core.InvoiceLines').set({ net_local: '0.1234567' })
+    .where({ load_id: 'SCALE' })), refused, 'out-of-scale update');
+  await assert.rejects(db.run(UPDATE('jod.core.InvoiceLines').set({
+    net_local: { xpr: [{ ref: ['net_local'] }, '+', { val: '0.1234567' }] },
+  }).where({ load_id: 'SCALE' })), refused, 'out-of-scale computed update');
+  assert.deepEqual(await stored('SCALE'), ['1.000000']);
+});
+
 test('a total is exact, or refused, never rounded', async () => {
   const total = async (load_id, amounts) => {
     if (amounts.length) await store(load_id, amounts);

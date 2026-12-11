@@ -1,0 +1,8 @@
+{
+  "single_positive_exponent": "1.000000000000000000000000000E+50",
+  "single_negative_exponent": "1E-7",
+  "surrounding_whitespace": "10.00",
+  "unicode_digits": "12.30",
+  "zero_exponent": "1.00000000000000000000000000000000E+50",
+  "python_whitespace": "5"
+}

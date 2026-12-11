@@ -8,13 +8,19 @@ const DIGITS = 15;
 
 // Accepted: plain digits with at most 15 that matter, at most 15 before the point (a longer whole
 // number is not safe even when it ends in zeros) and at most 14 after it (all that is read back).
-function exactAmount(value) {
+function exactAmount(value, scale) {
   if (value === null) return value;
-  const parts = /^-?(\d*)(?:\.(\d*))?$/.exec(String(value));
-  const whole = parts?.[1].replace(/^0+/, '') ?? '';
-  const places = parts?.[2]?.replace(/0+$/, '') ?? '';
+  scale ??= -1;
+  const parts = /^(-?)(\d*)(?:\.(\d*))?$/.exec(String(value));
+  if (!parts || (!parts[2] && !parts[3])) {
+    throw new Error(`SQLite cannot hold this amount exactly: it takes plain numbers of up to ${DIGITS} digits`);
+  }
+  const whole = parts[2].replace(/^0+/, '');
+  const fraction = parts[3] ?? '';
+  const places = fraction.replace(/0+$/, '');
   const significant = (whole + places).replace(/^0+|0+$/g, '');
-  if (!parts || whole.length > DIGITS || places.length >= DIGITS || significant.length > DIGITS) {
+  if ((scale >= 0 && fraction.length > scale) || whole.length > DIGITS || places.length >= DIGITS
+    || significant.length > DIGITS) {
     throw new Error(`SQLite cannot hold this amount exactly: it takes plain numbers of up to ${DIGITS} digits`);
   }
   return value;
@@ -57,7 +63,10 @@ const exactSum = {
 };
 
 class ExactCQN2SQL extends SQLite.CQN2SQL {
-  static InputConverters = { ...super.InputConverters, Decimal: (x) => `exact_amount(${x})` };
+  static InputConverters = {
+    ...super.InputConverters,
+    Decimal: (x, element) => `exact_amount(${x}, ${element.scale ?? -1})`,
+  };
 
   static OutputConverters = { ...super.OutputConverters, Decimal: read };
 }

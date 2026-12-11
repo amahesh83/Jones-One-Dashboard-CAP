@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
+import { exportLines } from './export.ts';
 import { chosenCompanies, limit } from './scope.ts';
 import { liveVersion, summarise } from './summary.ts';
 
@@ -22,6 +23,7 @@ export default class InvoicedService extends (cds as any).ApplicationService {
       await recordQuery(db, req.user.id, 'summary', JSON.stringify(req.data));
       return answer;
     });
+    (this as any).on('exportLines', (req: any) => exportLines((cds as any).db, req.user, req.data));
     return super.init();
   }
 }

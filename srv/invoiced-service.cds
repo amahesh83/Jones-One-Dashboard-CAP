@@ -27,4 +27,9 @@ service InvoicedService {
   }
 
   function summary(companies : String, date_from : Date, date_to : Date) returns Summary;
+
+  // CSV or XLSX of the rows. `expected_version` is the version on screen; another one is 409.
+  function exportLines(
+    companies : String, date_from : Date, date_to : Date, format : String, expected_version : Integer
+  ) returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }

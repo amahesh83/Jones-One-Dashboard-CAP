@@ -26,10 +26,14 @@ export async function liveVersion(db: any, companies: string[]): Promise<Live> {
 
 const money = { type: 'cds.Decimal', precision: 28, scale: 6 };
 
-export async function summarise(db: any, companies: string[], date_from?: string, date_to?: string) {
-  const { SELECT } = (cds as any).ql;
+export function checkDates(date_from?: string, date_to?: string): void {
   if (!date_from !== !date_to) refuse(400, 'Give both dates or neither');
   if (date_from && date_to && date_from > date_to) refuse(400, 'The dates are the wrong way round');
+}
+
+export async function summarise(db: any, companies: string[], date_from?: string, date_to?: string) {
+  const { SELECT } = (cds as any).ql;
+  checkDates(date_from, date_to);
   const live = await liveVersion(db, companies);
   const scope = { version: live.version, company_code: { in: live.published } };
   const [covered] = await db.run(SELECT.from(LINES)

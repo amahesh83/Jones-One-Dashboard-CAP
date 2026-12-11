@@ -86,6 +86,15 @@ test('there is no default scope: companies are named, and all only by asking for
   assert.equal(Number((await get('bob', 'Lines/$count?companies=S001,S002')).body), 5);
 });
 
+test('a code repeated in the list counts once; a repeated parameter is refused', async () => {
+  assert.equal(Number((await get('bob', 'Lines/$count?companies=S001,S001')).body), 4);
+  assert.equal((await get('bob', 'Lines?companies=S001,S001')).body.value.length, 4);
+  for (const query of ['companies=S001&companies=S002', 'companies=S001&companies=S001', 'companies=all&companies=all']) {
+    assert.equal((await get('bob', `Lines?${query}`)).status, 400, query);
+    assert.equal((await get('bob', `Lines/$count?${query}`)).status, 400, query);
+  }
+});
+
 test('asking for a company without access is refused, not trimmed', async () => {
   for (const choice of ['S002', 'S001,S002', 'ALL', '*']) {
     assert.equal((await get('alice', `Lines?companies=${choice}`)).status, 403, choice);

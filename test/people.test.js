@@ -84,13 +84,15 @@ test('B11 validates bounded source rows and refuses output ID collisions', () =>
 
 test('B11 exact decimal sum supports carry beyond operand width and exponent amounts', () => {
   const options = { identities, creatorList: parseCreatorList('BATCH01,technical').list, ...scope };
+  const expected = JSON.parse(readFileSync(new URL('../parity/people/decimal-expected.json', import.meta.url), 'utf8'));
   const carry = creatorSplit([row({ amount: '9'.repeat(64) }), row({ document_key: 'R2', amount: '1' })], options);
   assert.equal(carry.groups[0].amount, `1${'0'.repeat(64)}`);
   const exponent = creatorSplit([row({ amount: '1E+50' }), row({ document_key: 'R2', amount: '1' })], options);
   assert.equal(exponent.groups[0].amount, '100000000000000000000000000000000000000000000000001');
-  assert.equal(creatorSplit([row({ amount: '1E+50' })], options).groups[0].amount, '1.000000000000000000000000000E+50');
-  assert.equal(creatorSplit([row({ amount: '1E-7' })], options).groups[0].amount, '1E-7');
-  assert.equal(creatorSplit([row({ amount: ' ١٢.٣٠ ' })], options).groups[0].amount, '12.30');
+  assert.equal(creatorSplit([row({ amount: '1E+50' })], options).groups[0].amount, expected.single_positive_exponent);
+  assert.equal(creatorSplit([row({ amount: '1E-7' })], options).groups[0].amount, expected.single_negative_exponent);
+  assert.equal(creatorSplit([row({ amount: ' 10.00 ' })], options).groups[0].amount, expected.surrounding_whitespace);
+  assert.equal(creatorSplit([row({ amount: ' ١٢.٣٠ ' })], options).groups[0].amount, expected.unicode_digits);
 });
 
 test('B11 company scope uses exact printable keys and rejects nonprintable values', () => {

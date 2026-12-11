@@ -3,6 +3,16 @@
 All three tools read this file (`CLAUDE.md` points here). These are the only process rules;
 `README.md` holds the product rules.
 
+## Look in the old project first
+
+Before asking the owner, or calling something unknown, search the previous project's docs (read
+only): <https://github.com/amahesh83/Jones-Procurement-Dashboard/tree/main/docs>, commit `0446c82`.
+A local clone is an equivalent source: `%USERPROFILE%\Documents\Codex\projects\Jones IT Procurement
+Dashboard`. It holds earlier answers, decisions and SAP discoveries. For current decisions, this
+file, `README.md` and `docs/decisions.md` win. For SAP tables and fields, check
+`docs/field-evidence.md` first and add what you find there. Ask the owner only when none of them
+has the answer.
+
 ## Roles
 
 - **Owner** (Mahesh): decides, and alone does anything under "Owner only".

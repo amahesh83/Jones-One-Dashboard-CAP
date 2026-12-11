@@ -5,7 +5,7 @@ export interface Decimal {
 
 const MAX_DIGITS = 64;
 const MAX_SCALE = 64;
-const MAX_TEXT_LENGTH = MAX_DIGITS + 2;
+const MAX_TEXT_LENGTH = MAX_DIGITS + 3;
 
 function validate(value: Decimal): void {
   if (!Number.isInteger(value.scale) || value.scale < 0 || value.scale > MAX_SCALE ||

@@ -1,0 +1,8 @@
+{
+  "groups": [
+    {"basis":"DOCUMENT","company_code":"S001","currency":"BHD","category":"PO","total":"110.125","row_keys":["4500000001/00010","4500000001/00020","4500000002/00010"]},
+    {"basis":"DOCUMENT","company_code":"S002","currency":"JPY","category":"PO","total":"100","row_keys":["4500000006/00010","4500000007/00010"]},
+    {"basis":"LOCAL","company_code":"S001","currency":"JPY","category":"PO","total":"1100","row_keys":["4500000001/00010","4500000001/00020","4500000002/00010"]},
+    {"basis":"LOCAL","company_code":"S002","currency":"BHD","category":"PO","total":"0.250","row_keys":["4500000006/00010","4500000007/00010"]}
+  ]
+}

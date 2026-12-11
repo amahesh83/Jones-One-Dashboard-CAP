@@ -13,13 +13,13 @@
     },
     {
       "source": "^/odata/(.*)$",
-      "destination": "dashboard-srv",
+      "destination": "jod-srv",
       "authenticationType": "xsuaa",
       "csrfProtection": true
     },
     {
       "source": "^/(.*)$",
-      "destination": "dashboard-srv",
+      "destination": "jod-srv",
       "authenticationType": "xsuaa"
     }
   ]

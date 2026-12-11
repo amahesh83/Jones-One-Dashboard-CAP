@@ -1,5 +1,5 @@
 _schema-version: "3.1"
-ID: jones-one-dashboard
+ID: jod
 version: 1.0.0
 description: Jones One Dashboard
 parameters:
@@ -11,7 +11,7 @@ build-parameters:
         - npm run build
 
 modules:
-  - name: jones-dashboard-srv
+  - name: jod-srv
     type: nodejs
     path: gen/srv
     parameters:
@@ -21,43 +21,43 @@ modules:
     build-parameters:
       builder: npm-ci
     provides:
-      - name: srv-api
+      - name: jod-srv-api
         properties:
           srv-url: ${default-url}
     requires:
-      - name: dashboard-db
-      - name: dashboard-uaa
+      - name: jod-db
+      - name: jod-uaa
 
-  - name: jones-dashboard-db-deployer
+  - name: jod-db-deployer
     type: hdb
     path: gen/db
     parameters:
       buildpack: nodejs_buildpack
     requires:
-      - name: dashboard-db
+      - name: jod-db
 
-  - name: jones-dashboard-approuter
+  - name: jod-approuter
     type: approuter.nodejs
     path: approuter
     parameters:
       memory: 256M
       disk-quota: 512M
     requires:
-      - name: dashboard-uaa
-      - name: srv-api
+      - name: jod-uaa
+      - name: jod-srv-api
         group: destinations
         properties:
-          name: dashboard-srv
+          name: jod-srv
           url: ~{srv-url}
           forwardAuthToken: true
 
 resources:
-  - name: dashboard-db
+  - name: jod-db
     type: com.sap.xs.hdi-container
     parameters:
       service: hana
       service-plan: hdi-shared
-  - name: dashboard-uaa
+  - name: jod-uaa
     type: org.cloudfoundry.managed-service
     parameters:
       service: xsuaa

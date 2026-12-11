@@ -1,0 +1,10 @@
+{
+  "currency_decimals": { "BHD": 3, "JPY": 0 },
+  "company_currencies": { "S001": "JPY", "S002": "BHD" },
+  "controls": [
+    ["DOCUMENT", "S001", "BHD", 4, "80"],
+    ["LOCAL", "S001", "JPY", 4, "800"],
+    ["DOCUMENT", "S002", "JPY", 1, "100"],
+    ["LOCAL", "S002", "BHD", 1, "0.250"]
+  ]
+}

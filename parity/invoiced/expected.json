@@ -1,0 +1,76 @@
+{
+  "groups": [
+    {
+      "basis": "DOCUMENT",
+      "company_code": "S001",
+      "currency": "BHD",
+      "origin": "NON_PO",
+      "total": "0.000",
+      "row_keys": ["00000000000000000002/001", "00000000000000000004/001"]
+    },
+    {
+      "basis": "DOCUMENT",
+      "company_code": "S001",
+      "currency": "BHD",
+      "origin": "PO",
+      "total": "80.000",
+      "row_keys": ["00000000000000000001/001", "00000000000000000003/001"]
+    },
+    {
+      "basis": "DOCUMENT",
+      "company_code": "S002",
+      "currency": "JPY",
+      "origin": "NON_PO",
+      "total": "100",
+      "row_keys": ["00000000000000000005/001"]
+    },
+    {
+      "basis": "LOCAL",
+      "company_code": "S001",
+      "currency": "JPY",
+      "origin": "NON_PO",
+      "total": "0",
+      "row_keys": ["00000000000000000002/001", "00000000000000000004/001"]
+    },
+    {
+      "basis": "LOCAL",
+      "company_code": "S001",
+      "currency": "JPY",
+      "origin": "PO",
+      "total": "800",
+      "row_keys": ["00000000000000000001/001", "00000000000000000003/001"]
+    },
+    {
+      "basis": "LOCAL",
+      "company_code": "S002",
+      "currency": "BHD",
+      "origin": "NON_PO",
+      "total": "0.250",
+      "row_keys": ["00000000000000000005/001"]
+    }
+  ],
+  "posting_date_cases": [
+    {
+      "from": "2026-01-04",
+      "to": "2026-01-04",
+      "groups": [
+        {
+          "basis": "DOCUMENT",
+          "company_code": "S001",
+          "currency": "BHD",
+          "origin": "NON_PO",
+          "total": "-50.000",
+          "row_keys": ["00000000000000000004/001"]
+        },
+        {
+          "basis": "LOCAL",
+          "company_code": "S001",
+          "currency": "JPY",
+          "origin": "NON_PO",
+          "total": "-500",
+          "row_keys": ["00000000000000000004/001"]
+        }
+      ]
+    }
+  ]
+}

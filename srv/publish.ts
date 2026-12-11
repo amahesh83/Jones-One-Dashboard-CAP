@@ -1,9 +1,19 @@
 // Staged publish: check a CORE load against the source's control totals, keep it as a version,
 // and move one pointer. A load that fails the check is recorded and can never go live.
+//
+// To wire a measure (a lowercase name of at most 20 characters, e.g. 'paid'):
+//   1. Build its CORE table from RAW, one load at a time (srv/core-<measure>.ts).
+//   2. stageMeasure(db, '<measure>', load_id, expected, totals): `expected` is the source system's own
+//      control totals; `totals(load)` works out the same groups from the CORE rows.
+//   3. publishMeasure(db, '<measure>', version) takes a checked version live; rollbackMeasure goes one back.
+//   4. Reads: chosenCompanies(db, user.id, choice) in scope.ts gives the caller's companies, and
+//      liveVersion(db, companies, '<measure>') in summary.ts the live version and which of them it holds.
+//      Then limit() the query to company_code and version (scope.ts), so a read is on the live version and
+//      inside the caller's companies; a read that pages also calls checkVersion (summary.ts).
+// Invoiced does this through stageInvoiced, publishInvoiced and rollbackInvoiced at the end of this file.
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
 
-const measure = 'invoiced';
 const VERSIONS = 'jod.mart.Versions';
 const ACTIVE = 'jod.mart.Active';
 
@@ -26,24 +36,18 @@ function differences(actual: ControlTotal[], expected: ControlTotal[]): string {
 }
 
 // `expected` is the source system's own totals for the load, never totals derived from the rows here.
-export async function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+export async function stageMeasure(
+  db: any, measure: string, load_id: string, expected: ControlTotal[],
+  totals: (load: Record<string, any>) => Promise<ControlTotal[]>,
+): Promise<Staged> {
   const { SELECT, INSERT } = (cds as any).ql;
+  // HANA would reject a longer name than the column holds; SQLite would not notice.
+  if (!/^[a-z][a-z0-9-]{0,19}$/.test(measure)) throw new Error('A measure name is lowercase and at most 20 characters');
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   const [alreadyStaged] = await db.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));
   if (alreadyStaged) throw new Error('Load has already been staged');
-  const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
-  const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {
-    const row = { ...line };
-    delete row.load_id;
-    return row as unknown as InvoiceRow;
-  });
-  const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
-  const decimals = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
-  const actual = controlTotals(rows, {
-    company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, r.WAERS])),
-    currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)])),
-  });
+  const actual = await totals(load);
   const problem = differences(actual, expected);
   const status = problem ? 'failed' : 'checked';
 
@@ -54,20 +58,24 @@ export async function stageInvoiced(db: any, load_id: string, expected: ControlT
     const version = Math.max(0, ...earlier.map((v: any) => v.version)) + 1;
     await tx.run(INSERT.into(VERSIONS).entries({ measure, version, load_id, status, problem, staged_at: new Date().toISOString() }));
     if (actual.length) {
-      await tx.run(INSERT.into('jod.mart.ControlTotals').entries(actual.map((c) => ({ measure, version, ...c }))));
+      // The fields are named one by one, so nothing a measure adds to a row can change whose control it is.
+      await tx.run(INSERT.into('jod.mart.ControlTotals').entries(actual.map((c) => ({
+        company_code: c.company_code, period: c.period, basis: c.basis, currency: c.currency,
+        lines: c.lines, total: c.total, measure, version,
+      }))));
     }
     return { version, status, problem };
   });
 }
 
-export async function activeVersion(db: any): Promise<number | null> {
+export async function activeVersion(db: any, measure = 'invoiced'): Promise<number | null> {
   const { SELECT } = (cds as any).ql;
   const [active] = await db.run(SELECT.from(ACTIVE).where({ measure }));
   return active?.version ?? null;
 }
 
 // One row changes, and only if it still says what we read: readers see the old version or the new one.
-async function move(tx: any, from: number, to: number, previous: number | null): Promise<void> {
+async function move(tx: any, measure: string, from: number, to: number, previous: number | null): Promise<void> {
   const { UPDATE } = (cds as any).ql;
   const changed = await tx.run(UPDATE(ACTIVE)
     .set({ version: to, previous, changed_at: new Date().toISOString() })
@@ -75,7 +83,7 @@ async function move(tx: any, from: number, to: number, previous: number | null):
   if (changed !== 1) throw new Error('The live version changed meanwhile');
 }
 
-export async function publishInvoiced(db: any, version: number): Promise<void> {
+export async function publishMeasure(db: any, measure: string, version: number): Promise<void> {
   const { SELECT, INSERT } = (cds as any).ql;
   await db.tx(async (tx: any) => {
     const [batch] = await tx.run(SELECT.from(VERSIONS).where({ measure, version }));
@@ -86,17 +94,38 @@ export async function publishInvoiced(db: any, version: number): Promise<void> {
       return;
     }
     if (version <= active.version) throw new Error('Only a newer version can be published; use rollback to go back');
-    await move(tx, active.version, version, active.version);
+    await move(tx, measure, active.version, version, active.version);
   });
 }
 
 // Data-only: points at the version that was live before. One step back; nothing is deleted.
-export async function rollbackInvoiced(db: any): Promise<number> {
+export async function rollbackMeasure(db: any, measure: string): Promise<number> {
   const { SELECT } = (cds as any).ql;
   return db.tx(async (tx: any) => {
     const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
     if (!active?.previous) throw new Error('No previous version to go back to');
-    await move(tx, active.version, active.previous, null);
+    await move(tx, measure, active.version, active.previous, null);
     return active.previous;
   });
 }
+
+// Invoiced: the totals come from its CORE lines, in each company's own currency decimals.
+export function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+  const { SELECT } = (cds as any).ql;
+  return stageMeasure(db, 'invoiced', load_id, expected, async (load) => {
+    const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
+    const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {
+      const row = { ...line };
+      delete row.load_id;
+      return row as unknown as InvoiceRow;
+    });
+    const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
+    const decimals = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
+    return controlTotals(rows, {
+      company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, r.WAERS])),
+      currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)])),
+    });
+  });
+}
+export const publishInvoiced = (db: any, version: number): Promise<void> => publishMeasure(db, 'invoiced', version);
+export const rollbackInvoiced = (db: any): Promise<number> => rollbackMeasure(db, 'invoiced');

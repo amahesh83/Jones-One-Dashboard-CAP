@@ -8,13 +8,14 @@ const LINES = 'jod.mart.InvoiceLines';
 
 export interface Live { version: number; load_id: string; published: string[]; missing: string[] }
 
-// The live version, and which of the chosen companies it holds. None of them: nothing is published.
-export async function liveVersion(db: any, companies: string[]): Promise<Live> {
+// The live version of a measure, and which of the chosen companies it holds. None of them: nothing is published.
+export async function liveVersion(db: any, companies: string[], measure = 'invoiced'): Promise<Live> {
   const { SELECT } = (cds as any).ql;
-  const notPublished = () => refuse(424, 'Invoiced has not been published for this selection', 'SourceNotPublished');
-  const version = await activeVersion(db);
+  const name = measure[0].toUpperCase() + measure.slice(1);
+  const notPublished = () => refuse(424, `${name} has not been published for this selection`, 'SourceNotPublished');
+  const version = await activeVersion(db, measure);
   if (version === null) return notPublished();
-  const key = { measure: 'invoiced', version };
+  const key = { measure, version };
   const [batch] = await db.run(SELECT.from('jod.mart.Versions').where(key));
   const held = await db.run(SELECT.from('jod.mart.ControlTotals').columns('company_code')
     .where({ ...key, company_code: { in: companies } }));
@@ -22,6 +23,14 @@ export async function liveVersion(db: any, companies: string[]): Promise<Live> {
   const published = companies.filter((code) => found.has(code));
   if (!published.length) return notPublished();
   return { version, load_id: batch.load_id, published, missing: companies.filter((code) => !found.has(code)) };
+}
+
+// A view stays on the version it started with: anything else asks the user to refresh.
+export function checkVersion(live: Live, expected: unknown): void {
+  if (expected === undefined || expected === null) return;
+  if (String(expected) !== String(live.version)) {
+    refuse(409, 'The data has changed since this view was loaded; refresh to continue', 'VersionChanged');
+  }
 }
 
 const money = { type: 'cds.Decimal', precision: 28, scale: 6 };

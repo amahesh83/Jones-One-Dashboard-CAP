@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { loadSynthetic, parseCsv, SCENARIOS } from '../load/synthetic.ts';
+import { loadSynthetic, parseCsv, scenarios } from '../load/synthetic.ts';
 
 const model = await cds.load('db');
 const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
@@ -16,7 +16,7 @@ function csvRows(folder) {
 }
 
 test('every synthetic scenario loads into RAW with its load id, source and client', async () => {
-  for (const scenario of SCENARIOS) {
+  for (const scenario of scenarios()) {
     const load_id = await loadSynthetic(db, scenario);
     const [load] = await read('Loads', { load_id });
     assert.deepEqual([load.source, load.client], ['synthetic', '300'], scenario);

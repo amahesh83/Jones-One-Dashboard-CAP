@@ -150,13 +150,30 @@ test('a caller who is no longer an admin changes no company list, even mid-reque
   await assert.rejects(setCompaniesRule(db, 'root', 'boss', ['S001']), { status: 403 });
 });
 
-test('a change too large to record in full is refused', async () => {
+test('a long company list is recorded in full over several rows, and one company can still be removed', async () => {
   await reset();
-  const many = Array.from({ length: 300 }, (_, i) => String(1000 + i));
+  const many = Array.from({ length: 250 }, (_, i) => String(1000 + i));
   await grant(db, 'root', ...many);
-  assert.equal((await post('root', 'setCompanies', { user_id: 'boss', companies: many })).status, 400);
-  const rows_ = await db.run(cds.ql.SELECT.from('jod.access.UserCompanies').where({ user_id: 'boss' }));
-  assert.equal(rows_.length, 0, 'nothing granted');
+  const count = (await audit()).length;
+  assert.equal((await post('root', 'setCompanies', { user_id: 'boss', companies: many })).status, 204);
+  const recorded = (await audit()).slice(count).map((e) => JSON.parse(e.filter));
+  assert.equal(recorded.length, 3);
+  assert.deepEqual(recorded.flatMap((r) => r.added).sort(), many);
+  assert.equal((await post('root', 'setCompanies', { user_id: 'boss', companies: many.slice(1) })).status, 204);
+  const last = (await audit()).map((e) => JSON.parse(e.filter)).filter((f) => f.removed?.length);
+  assert.deepEqual(last.at(-1), { added: [], removed: ['1000'], user: 'boss' });
+});
+
+test('turning someone on again needs every company they hold', async () => {
+  await reset();
+  await setUser('root', { user_id: 'gone', role: 'viewer', enabled: false });
+  await grant(db, 'gone', 'S009');
+  const count = (await audit()).length;
+  assert.equal((await setUser('root', { user_id: 'gone', role: 'viewer', enabled: true })).status, 403);
+  assert.equal((await rows()).find((r) => r.user_id === 'gone').enabled, false);
+  assert.equal((await audit()).length, count);
+  assert.equal((await post('root', 'setCompanies', { user_id: 'gone', companies: ['S001'] })).status, 204);
+  assert.equal((await setUser('root', { user_id: 'gone', role: 'viewer', enabled: true })).status, 204);
 });
 
 test('the two lists can only be read: a direct write changes nothing', async () => {
@@ -195,8 +212,8 @@ test('every change is audited with who, whom, before and after, and nothing else
   const added = events.find((e) => e.subject === 'newbie' && JSON.parse(e.filter).after?.role === 'viewer');
   assert.equal(added.user_id, 'root');
   assert.deepEqual(JSON.parse(added.filter), { after: { enabled: true, role: 'viewer' }, before: null, user: 'newbie' });
-  const companies = events.find((e) => e.filter.includes('"companies"'));
-  assert.deepEqual(JSON.parse(companies.filter).companies, { after: ['S002'], before: [] });
+  const companies = events.find((e) => e.filter.includes('"added"'));
+  assert.deepEqual(JSON.parse(companies.filter), { added: ['S002'], removed: [], user: 'newbie' });
   assert.equal((await call('root', 'audit/Events?$filter=action eq \'access\'')).body.value.length, events.length);
 });
 

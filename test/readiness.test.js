@@ -13,7 +13,7 @@ import { startServer } from './server.js';
 const viewer = { roles: ['DASH_Viewer'] };
 const { db, call, stop } = await startServer({ alice: viewer, bob: viewer, carol: viewer });
 after(stop);
-const { SELECT, INSERT } = cds.ql;
+const { SELECT, INSERT, UPDATE } = cds.ql;
 const grant = (user_id, ...codes) => db.run(INSERT.into('jod.access.UserCompanies')
   .entries(codes.map((company_code) => ({ user_id, company_code }))));
 await grant('alice', 'S001');
@@ -71,25 +71,52 @@ test('ready: the card shows the parity totals of the live version', async () => 
 test('supplier spend returns six exact buckets for the same Invoiced version and selection', async () => {
   const args = "companies='S001,S002',date_from=2026-01-01,date_to=2026-01-31";
   const invoice = (await summary('bob', args)).body;
-  const { status, body } = await get('bob', `supplierSpend(${args},expected_version=${invoice.version})`);
-  assert.equal(status, 200, JSON.stringify(body));
-  assert.equal(body.version, invoice.version);
-  assert.deepEqual(body.not_published, invoice.not_published);
-  assert.equal(body.groups.length, 4); // BHD/JPY document and local currency groups stay separate.
-  const units = (text) => {
-    const negative = text.startsWith('-');
-    const [whole, places = ''] = text.replace(/^-/, '').split('.');
-    const value = BigInt(`${whole}${places.padEnd(6, '0')}`);
-    return negative ? -value : value;
-  };
-  for (const group of body.groups) {
-    assert.deepEqual(group.buckets.map((bucket) => bucket.bucket), [...SUPPLIER_CLASSES]);
-    assert.equal(group.buckets.reduce((sum, bucket) => sum + units(bucket.amount), 0n), units(group.invoiced));
-    const parent = invoice.totals.filter((total) => total.basis === group.basis &&
-      total.company_code === group.company_code && total.currency === group.currency);
-    assert.equal(parent.reduce((sum, total) => sum + units(total.total), 0n), units(group.invoiced));
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: invoice.version }));
+  const supplierByDocument = new Map([
+    ['FI-2026-1700000001', '0000100001'],
+    ['FI-2026-1900000001', '0000800001'],
+    ['MM-2026-5100000001', '0000001234'],
+    ['MM-2026-5100000002', 'IC000001'],
+    ['FI-2026-1900000002', '0000500001'],
+  ]);
+  for (const [document_key, supplier_key] of supplierByDocument) {
+    await db.run(UPDATE('jod.core.InvoiceLines').set({ supplier_key }).where({ load_id, document_key }));
   }
-  assert.equal(JSON.stringify(body).includes('0000900001'), false); // supplier keys stay private.
+  // This nonzero March posting is outside January. Ignoring the date filter adds it to Unclassified.
+  await db.run(UPDATE('jod.core.InvoiceLines').set({ net_document: '1.000000', net_local: '1.000000' })
+    .where({ load_id, document_key: 'ZERO' }));
+  try {
+    const { status, body } = await get('bob', `supplierSpend(${args},expected_version=${invoice.version})`);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.version, invoice.version);
+    assert.deepEqual(body.not_published, invoice.not_published);
+    const key = (group) => `${group.basis}/${group.company_code}/${group.currency}`;
+    const expected = new Map([
+      ['DOCUMENT/S001/BHD', ['-50.000000', '50.000000', '100.125000', '-20.125000', '0.000000', '0.000000', '80.000000']],
+      ['LOCAL/S001/JPY', ['-500.000000', '500.000000', '1000.000000', '-200.000000', '0.000000', '0.000000', '800.000000']],
+      ['DOCUMENT/S002/JPY', ['0.000000', '0.000000', '0.000000', '0.000000', '100.000000', '0.000000', '100.000000']],
+      ['LOCAL/S002/BHD', ['0.000000', '0.000000', '0.000000', '0.000000', '0.250000', '0.000000', '0.250000']],
+    ]);
+    assert.deepEqual(body.groups.map((group) => key(group)).sort(), [...expected.keys()].sort());
+    for (const group of body.groups) {
+      const totals = [...group.buckets.map((bucket) => bucket.amount), group.invoiced];
+      assert.deepEqual(totals, expected.get(key(group)), key(group));
+      assert.deepEqual(group.buckets.map((bucket) => bucket.bucket), [...SUPPLIER_CLASSES]);
+      const parent = invoice.totals.filter((total) => total.basis === group.basis &&
+        total.company_code === group.company_code && total.currency === group.currency);
+      const millionths = (text) => {
+        const negative = text.startsWith('-');
+        const [whole, places = ''] = text.replace(/^-/, '').split('.');
+        const value = BigInt(`${whole}${places.padEnd(6, '0')}`);
+        return negative ? -value : value;
+      };
+      assert.equal(parent.reduce((sum, total) => sum + millionths(total.total), 0n), millionths(group.invoiced));
+    }
+    assert.equal(JSON.stringify(body).includes('0000100001'), false); // supplier keys stay private.
+  } finally {
+    await db.run(UPDATE('jod.core.InvoiceLines').set({ net_document: '0', net_local: '0' })
+      .where({ load_id, document_key: 'ZERO' }));
+  }
   assert.equal((await get('bob', `supplierSpend(${args},expected_version=${invoice.version + 1})`)).status, 409);
 });
 

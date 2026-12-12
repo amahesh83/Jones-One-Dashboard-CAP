@@ -39,8 +39,22 @@ function passesThrough(entity: any, name: string): boolean {
     && named[0].ref?.length === 1 && named[0].ref[0] === name;
 }
 
+// The measure each service was registered with (scoped-service.ts), so the export uses the one its screen does.
+const bound = new Map<string, string>();
+export const bindMeasure = (service: string, measure: string): void => { bound.set(service, measure); };
+export const boundMeasure = (entityName: string): string | undefined => bound.get(entityName.slice(0, entityName.lastIndexOf('.')));
+
+// A column that looks like a name and is not marked `@jod.name` would be shown to every role.
+export const unmarkedName = (elements: Record<string, any>, names: string[]): string | undefined =>
+  names.find((name) => /name/i.test(name) && !elements[name]['@jod.name'] && !elements[name].isAssociation);
+
 // Whether the entity's rows must also be filtered by measure; throws if they cannot be shown to be the measure's.
 export function needsMeasureFilter(entity: any, measure: string): boolean {
+  // One measure for the screen and the file: an export annotation may not name another than the service's.
+  const exported = entity?.['@jod.export.measure'];
+  if (exported && exported !== measure) {
+    throw new Error(`${entity.name ?? 'The entity'} is annotated for '${exported}' on a service registered for '${measure}'`);
+  }
   const name = sourceOf(entity);
   const source = (cds as any).model?.definitions?.[name];
   if (!source) throw new Error(`${entity?.name ?? 'The entity'} reads ${name}, which is not in the model`);

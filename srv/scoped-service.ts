@@ -7,7 +7,7 @@
 // here and in the export, because version numbers are counted per measure.
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
-import { needsMeasureFilter } from './measure-source.ts';
+import { bindMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
 import { chosenCompanies, limit, namesAllowed, refuse } from './scope.ts';
 import { liveVersion } from './summary.ts';
 
@@ -76,10 +76,15 @@ function withholdNames(req: any): void {
 }
 
 export function scopeReads(service: any, measure: string, subject: string): void {
+  if (service.name) bindMeasure(service.name, measure);
   // '*' so an entity added later is scoped without anyone remembering to.
   service.before('READ', '*', async (req: any) => {
     // First, before anything is read: a refused query touches no data and leaves no audit row.
     refuseTraversal(req);
+    // As in the export: an entity with a name column nobody marked is set up wrongly, and nobody reads it.
+    const elements = req.target?.elements ?? {};
+    const unmarked = unmarkedName(elements, Object.keys(elements));
+    if (unmarked) throw new Error(`${unmarked} looks like a name but is not marked @jod.name`);
     const db = (cds as any).db;
     // req.req is this request's own HTTP request, also for one inside a $batch.
     const companies = await chosenCompanies(db, req.user.id, req.req?.query.companies);

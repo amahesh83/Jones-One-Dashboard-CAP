@@ -21,7 +21,7 @@ import cds from '@sap/cds';
 import { recordExport } from './audit.ts';
 import { toCsv, toXlsx, type Kind, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
-import { needsMeasureFilter } from './measure-source.ts';
+import { boundMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
 import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts';
 import { checkDates, liveVersion } from './summary.ts';
 
@@ -59,7 +59,7 @@ function checkEntity(entity: any, entityName: string): string {
   }
   // Rows are only this measure's if their source says so (srv/measure-source.ts); refused before anything is read.
   try {
-    needsMeasureFilter(entity, entity['@jod.export.measure']);
+    needsMeasureFilter(entity, boundMeasure(entityName) ?? entity['@jod.export.measure']);
   } catch (error) {
     throw bad((error as Error).message);
   }
@@ -109,7 +109,7 @@ function checkEntity(entity: any, entityName: string): string {
     }
   }
   // A name column nobody marked would go to every viewer, or order the rows for them, so it has to say so.
-  const unmarked = [...columns, ...order].find((name) => /name/i.test(name) && !elements[name]['@jod.name']);
+  const unmarked = unmarkedName(elements, [...columns, ...order]);
   if (unmarked) throw bad(`${unmarked} looks like a name but is not marked @jod.name`);
   return source;
 }

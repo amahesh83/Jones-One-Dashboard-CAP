@@ -13,7 +13,9 @@ const source = `
   namespace t;
   entity Rows { key id : Integer; company_code : String(4); version : Integer; }
   entity Heads { key id : Integer; company_code : String(4); version : Integer; link : Association to Rows; lines : Association to many Rows on lines.id = id; }
-  service TestService { entity Rows as projection on t.Rows; entity Heads as projection on t.Heads; }
+  entity Suppliers { key id : Integer; company_code : String(4); version : Integer; supplier_name : String(40); }
+  entity Marked { key id : Integer; company_code : String(4); version : Integer; @jod.name supplier_name : String(40); }
+  service TestService { entity Suppliers as projection on t.Suppliers; entity Marked as projection on t.Marked; entity Rows as projection on t.Rows; entity Heads as projection on t.Heads; }
 `;
 const model = cds.compile.for.nodejs(cds.parse.cdl(source));
 cds.model = model;
@@ -46,4 +48,11 @@ test('navigating from one entity to another is refused before anything is read',
 test('a read of one entity by its key is not navigation', async () => {
   // It goes on to the company rule, which this user has no companies for.
   assert.doesNotMatch((await get('Rows(1)')).text, /association/);
+});
+
+test('an entity with a name column nobody marked is not read at all; a marked one goes on to the company rule', async () => {
+  const unmarked = await get('Suppliers');
+  assert.equal(unmarked.status, 500, unmarked.text);
+  assert.match(unmarked.text, /supplier_name looks like a name/);
+  assert.doesNotMatch((await get('Marked')).text, /looks like a name/);
 });

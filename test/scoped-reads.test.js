@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
+import { exportRows } from '../srv/export.ts';
 import { publishMeasure, stageMeasure } from '../srv/publish.ts';
 import { scopeReads } from '../srv/scoped-service.ts';
 
@@ -95,4 +96,23 @@ test('a viewer who selects, filters or sorts by a name is refused', async () => 
   // An admin may.
   const admin = await read('paid', 'all', { elements, roles: ['DASH_Admin'], select: tries.filters });
   assert.match(JSON.stringify(admin.query.SELECT.where), /supplier_name/);
+});
+
+test('the screen and the export use one measure: an entity annotated for another is refused by both', async () => {
+  // Two measures live at the same version number (paid from the first test), so the version check cannot tell
+  // them apart: only the binding can.
+  const load_id = await loadSynthetic(db, 'invoiced');
+  await stageMeasure(db, 'invoiced', load_id, [group], async () => [group]);
+  await publishMeasure(db, 'invoiced', 1);
+  cds.model.definitions['BoundService.Rows'] = {
+    kind: 'entity', name: 'BoundService.Rows', query: { SELECT: { from: { ref: ['test.Shared'] } } },
+    elements: { ...COLUMNS, measure: {} }, '@jod.export.measure': 'invoiced',
+  };
+  const handlers = [];
+  scopeReads({ name: 'BoundService', before: (_event, _entity, fn) => handlers.push(fn) }, 'paid', 'Rows');
+  const req = { user: { id: 'bob', is: () => false }, query: cds.ql.SELECT.from('jod.mart.InvoiceLines'),
+    target: cds.model.definitions['BoundService.Rows'], req: { query: { companies: 'S001' }, url: '/rows' } };
+  await assert.rejects(handlers[0](req), /annotated for 'invoiced' on a service registered for 'paid'/);
+  await assert.rejects(exportRows(db, req.user, { companies: 'S001', format: 'csv', expected_version: 1 }, 'BoundService.Rows'),
+    /annotated for 'invoiced' on a service registered for 'paid'/);
 });

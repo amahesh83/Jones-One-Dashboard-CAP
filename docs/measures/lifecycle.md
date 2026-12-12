@@ -34,7 +34,7 @@ A deleted line always retains history as CANCELLED. PO category and state filter
 
 Payment status uses invoice events only, plus reversals of those invoice events. Credit memos and their reversals do not receive a payment status. A document's status is decided from its full net and settlement; a mixed PO/non-PO invoice shares that status, with its amount reported under each origin. Reversal payments subtract on their own event. A linked down payment is not an invoice settlement and stays in the separate down-payment count.
 
-The payment ledger must be bounded and reconcile counts plus gross and net controls by basis, company, and currency before any company or date filter. The reversal flag negates every payment entry type, including clearing and credit offsets. Inclusive date bounds select invoice documents by their earliest original invoice-line posting date and down payments by their payment date; settlements and reversals for an in-range invoice count regardless of their dates.
+Both source ledgers must be complete and bounded before statuses are returned. Invoice counts and signed totals, plus payment counts and gross/net totals, reconcile by basis, company, and currency before any company or date filter. The reversal flag negates every payment entry type, including clearing and credit offsets. Inclusive date bounds select invoice documents by their earliest original invoice-line posting date and down payments by their payment date; settlements and reversals for an in-range invoice count regardless of their dates.
 
 ## Unknown and source limits
 

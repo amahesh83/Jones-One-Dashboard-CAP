@@ -248,8 +248,10 @@ export function calculatePaymentStatuses(
 ): { groups: PaymentStatusGroup[]; down_payments: Array<{ company_code: string; count: number }> } {
   if (!Array.isArray(companies) || !companies.length || new Set(companies).size !== companies.length ||
     companies.some((company) => !/^[A-Za-z0-9]{1,10}$/.test(company))) throw new Error('Explicit company scope required');
-  // The existing measure validators guard invoice reversals and payment row fields. B8 additionally
-  // requires the verified-to-be-available invoice reference and net amount for each payment row.
+  // Lifecycle requires complete invoice and payment ledgers; callers cannot omit the source control boundary.
+  if (!Array.isArray(invoiceOptions.controls) || !invoiceOptions.controls.length) {
+    throw new Error('Complete invoice ledger controls required');
+  }
   calculateInvoiced(invoiceRows, invoiceOptions);
   validatePaymentCompleteness(paymentRows, paymentOptions);
   calculatePaid(paymentRows, paymentOptions.currency_decimals);

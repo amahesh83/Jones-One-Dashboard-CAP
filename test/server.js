@@ -41,7 +41,7 @@ export async function addUser(db, user_id, role, enabled = true) {
 // `access: 'table'` takes roles from the app access table; the default keeps the roles the mocked user claims.
 export async function startServer(users, { port = 0, files = false, access = 'token' } = {}) {
   cds.env.requires.auth = { kind: 'mocked', users };
-  cds.env.jod = { ...cds.env.jod, access };
+  cds.env.jod = { ...cds.env.jod, access, admins: Object.keys(users) }; // every mocked admin is a named one
   if (access === 'token' && accessMode() !== 'token') {
     throw new Error('These tests need token mode, which production never allows: unset NODE_ENV=production and CDS_ENV.');
   }

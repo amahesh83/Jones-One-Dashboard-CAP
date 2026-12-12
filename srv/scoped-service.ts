@@ -15,13 +15,17 @@ import { liveVersion } from './summary.ts';
 const searches = (node: unknown): boolean => Array.isArray(node) ? node.some(searches)
   : !!node && typeof node === 'object' && ('search' in node || Object.values(node).some(searches));
 
-// Every column a query mentions: selected, filtered, sorted, grouped.
+// Every column a query mentions: selected, filtered, sorted, grouped, or tested inside a step of a path
+// (a read by key, `Lines(name='x')`, is a filter written on the step of the source).
 function mentioned(node: unknown, found = new Set<string>()): Set<string> {
   if (Array.isArray(node)) node.forEach((item) => mentioned(item, found));
   else if (node && typeof node === 'object') {
     const { ref } = node as { ref?: unknown };
     if (Array.isArray(ref) && typeof ref[0] === 'string') found.add(ref[0]);
-    for (const [key, value] of Object.entries(node)) if (key !== 'ref') mentioned(value, found);
+    // A step that is an object ({ id, where }) carries its own predicates; a name step is already counted.
+    for (const [key, value] of Object.entries(node)) {
+      mentioned(key === 'ref' && Array.isArray(value) ? value.filter((step) => typeof step === 'object') : value, found);
+    }
   }
   return found;
 }

@@ -80,6 +80,11 @@ const wrong = {
   SortsByName: entity({ '@jod.export.order': ['reversal_document', 'document_key'] }),
   ListsCompanyName: entity({ '@jod.export.columns': ['document_key', 'company_code', 'company_name'],
     elements: { ...entity().elements, company_name: element({ '@jod.name': true }) } }),
+  CurrencyIsTheAmount: entity({ elements: { ...entity().elements,
+    net_document: element({ type: 'cds.Decimal', '@jod.currency': 'net_document' }) } }),
+  CurrencyIsANumber: entity({ elements: { ...entity().elements, currency_document: element({ type: 'cds.Integer' }) } }),
+  CurrencyIsAnAmount: entity({ elements: { ...entity().elements,
+    currency_document: element({ '@jod.currency': 'document_key' }) } }),
   UnmarkedName: entity({ '@jod.export.columns': ['document_key', 'supplier_name'],
     elements: { ...entity().elements, supplier_name: element() } }),
 };
@@ -219,6 +224,14 @@ test('an amount with a value but no currency stops the export and records nothin
   await assert.rejects(exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'),
     /no currency/);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before);
+});
+
+test('a value that is not a currency code stops the export before a file is written', async () => {
+  for (const value of ['80.000', '80', 'bhd', 'B']) {
+    const altered = changing((rows) => { rows[0].currency_document = value; });
+    await assert.rejects(exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'),
+      /no currency code/, value);
+  }
 });
 
 test('the date range is applied to the column the annotation names, whichever column that is', async () => {

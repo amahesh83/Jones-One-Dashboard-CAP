@@ -53,3 +53,18 @@ test('a viewer who selects, filters, sorts or groups by a name is refused; an ad
   }
   assert.equal((await read('admin', "$filter=reversal_document eq 'x'")).status, 200);
 });
+
+test('a viewer cannot test a guessed name by reading it as a key', async () => {
+  // A key marked as a name, for this test: a keyed read is a filter written on the step of the path.
+  const key = cds.model.definitions['InvoicedService.Lines'].elements.document_key;
+  key['@jod.name'] = true;
+  try {
+    for (const guess of ['FI-2026-1700000001', 'NOPEXYZ']) {
+      const path = `invoiced/Lines(version=1,company_code='S001',document_key='${guess}',line_key='1')?companies=all`;
+      assert.equal((await call('viewer', path)).status, 403, guess);
+      assert.notEqual((await call('admin', path)).status, 403, `${guess} as admin`);
+    }
+  } finally {
+    delete key['@jod.name'];
+  }
+});

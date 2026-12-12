@@ -88,10 +88,18 @@ function checkEntity(entity: any, entityName: string): string {
     throw bad('@jod.export.date must be a column of type Date');
   }
   if (!known('company_code') || !known('version')) throw bad('it needs company_code and version columns');
+  // What the OData contract leaves out must not come back through the file, by value or by the order of the rows.
+  const hidden = [...columns, ...order, ...(date === undefined ? [] : [date])].find((name) => elements[name]['@cds.api.ignore']);
+  if (hidden) throw bad(`${hidden} is marked @cds.api.ignore`);
   for (const name of columns) {
     const currency = elements[name]['@jod.currency'];
     if (currency !== undefined && !(known(currency) && columns.includes(currency))) {
       throw bad(`${name} is an amount whose currency column is not exported`);
+    }
+    // The currency is a text column of its own: a number, an amount or the amount itself would pass for one.
+    if (currency !== undefined && !(currency !== name && elements[currency].type === 'cds.String'
+      && elements[currency]['@jod.currency'] === undefined)) {
+      throw bad(`${name} has a currency column that is not a currency code`);
     }
     // An amount is only shown with its currency, so the currency is never a name that gets withheld.
     if (currency !== undefined && elements[currency]['@jod.name']) throw bad(`${name} has a currency column marked @jod.name`);
@@ -162,8 +170,9 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
         const currencyColumn = entity.elements[name]['@jod.currency'];
         if (!currencyColumn || row[name] == null) {
           cells[name] = shown(row[name]);
-        } else if (!row[currencyColumn]) {
-          throw new Error(`${name} has a value but no currency on a row of ${entityName}`);
+        } else if (!/^[A-Z]{3,5}$/.test(String(row[currencyColumn] ?? ''))) {
+          // Before anything is written: a value that is no currency code would be rounded and shown as money.
+          throw new Error(`${name} has a value but no currency code on a row of ${entityName}`);
         } else {
           cells[name] = formatAmount(String(row[name]), row[currencyColumn], decimals);
         }

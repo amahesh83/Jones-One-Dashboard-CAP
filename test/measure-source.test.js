@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
+import { exportRows } from '../srv/export.ts';
 import { needsMeasureFilter } from '../srv/measure-source.ts';
 import { scopeReads } from '../srv/scoped-service.ts';
 
@@ -26,6 +27,10 @@ const model = cds.compile.for.nodejs(cds.parse.cdl(`
   entity MarkedDerived as projection on PaidView { id, version, 1 as company_code : Integer };
   entity Unmarked as projection on Quiet;
   entity Linked as projection on Heads;
+
+  @jod.measure: 'paid' entity Payments { key version : Integer; key company_code : String(4); key id : String(10);
+    reference : String(20); @cds.api.ignore internal_note : String(20); }
+  entity Exported as projection on Payments;
 `));
 cds.model = model;
 const entity = (name) => model.definitions[`t.${name}`];
@@ -82,4 +87,25 @@ test('a read that expands, inlines, selects or tests an association is refused',
   for (const [name, select] of Object.entries(follows)) {
     await assert.rejects(readLinked(select), (error) => error.status === 400 && /association/.test(error.message), name);
   }
+});
+
+// An export reads the table itself, so what the OData contract leaves out has to be refused by the export.
+async function exportAs(settings) {
+  const target = entity('Exported');
+  const base = {
+    '@jod.export.measure': 'paid', '@jod.export.view': 'Paid', '@jod.export.definition': 'A test.',
+    '@jod.export.file': 'paid', '@jod.export.order': ['id'], '@jod.export.columns': ['id', 'company_code', 'reference'],
+  };
+  Object.assign(target, base, settings);
+  // Any database call would mean validation let it through.
+  const db = { run: async () => { throw new Error('the database was read'); } };
+  await exportRows(db, { id: 'bob', is: () => false }, { companies: 'all', format: 'csv', expected_version: 1 }, 't.Exported');
+}
+
+test('a column marked @cds.api.ignore cannot be exported or sorted by', async () => {
+  assert.ok(entity('Exported').elements.internal_note['@cds.api.ignore'], 'the compiled projection keeps the mark');
+  await assert.rejects(exportAs({ '@jod.export.columns': ['id', 'company_code', 'internal_note'] }), /internal_note is marked @cds.api.ignore/);
+  await assert.rejects(exportAs({ '@jod.export.order': ['internal_note'] }), /internal_note is marked @cds.api.ignore/);
+  // Without it the same entity passes validation and goes on to read.
+  await assert.rejects(exportAs({}), /the database was read/);
 });

@@ -16,6 +16,7 @@ entity InvoiceLines {
       currency_local    : String(3) not null;
       reversal_document : String(40) not null;
       reversal_line     : String(60) not null;
+      supplier_key      : String(10);
 }
 
 // What the build left out, or counted with a warning: always with a reason and a count.

@@ -122,6 +122,7 @@ export function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]
     const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {
       const row = { ...line };
       delete row.load_id;
+      delete row.supplier_key;
       return row as unknown as InvoiceRow;
     });
     const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));

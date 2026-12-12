@@ -8,6 +8,9 @@ import { refuse } from './scope.ts';
 const COMPANY = /^[A-Z0-9]{1,4}$/; // SAP company codes are upper case; a lower-case one would never match
 const PER_ROW = 100; // company codes added or removed per audit row, well inside its 2000 characters
 
+// Decision 26: the named admins of decision 14 are a deployment setting, and only they can be made admin here.
+const namedAdmins = (): string[] => [(cds as any).env.jod?.admins ?? []].flat();
+
 const text = (value: unknown, what: string): string => {
   if (typeof value !== 'string' || !value || value !== value.trim() || value.length > 255) {
     refuse(400, `${what} is required, without surrounding spaces`);
@@ -50,6 +53,11 @@ export async function setUser(db: any, actor: string, data: { user_id?: unknown;
   const enabled: boolean = (data.enabled as boolean | null | undefined) ?? (before ? !!before.enabled : true); // omitted: unchanged
   if (before?.role === 'admin' && before.enabled && (role !== 'admin' || !enabled) && !admins.some((id) => id !== user_id)) {
     refuse(409, 'At least one enabled admin must remain');
+  }
+  // Giving someone the admin role, or turning a turned-off admin on again, needs their id on that list.
+  const adminAlready = before?.role === 'admin' && (before.enabled || !enabled);
+  if (role === 'admin' && !adminAlready && !namedAdmins().includes(user_id)) {
+    refuse(403, 'Only a named admin can be given the admin role: the owner sets that list');
   }
   // Turning someone on again, or raising their role, widens what they see in their companies (an admin also sees
   // names), so the caller must hold every one of those companies.

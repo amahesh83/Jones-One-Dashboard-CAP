@@ -10,6 +10,7 @@ const claim = { roles: ['DASH_Viewer', 'DASH_Admin'] }; // claims that must coun
 const { db, call, stop } = await startServer(
   { root: claim, boss: claim, viewer: claim, newbie: claim }, { access: 'table' });
 after(stop);
+cds.env.jod.admins = ['root', 'boss', 'other']; // the named admins (decision 26)
 await addUser(db, 'root', 'admin');
 await addUser(db, 'viewer', 'viewer');
 await grant(db, 'viewer', 'S001');
@@ -72,6 +73,9 @@ test('nobody changes their own entry', async () => {
 
 const reset = async () => {
   await db.run(cds.ql.DELETE.from('jod.access.AppUsers'));
+  await db.run(cds.ql.DELETE.from('jod.access.UserCompanies'));
+  await grant(db, 'root', 'S001', 'S002');
+  await grant(db, 'viewer', 'S001');
   await addUser(db, 'root', 'admin');
   await addUser(db, 'boss', 'admin');
 };
@@ -271,4 +275,38 @@ test('a refused change leaves no audit row', async () => {
   await setUser('root', { user_id: 'root', role: 'viewer', enabled: true });
   await setUser('root', { user_id: 'x', role: 'root', enabled: true });
   assert.equal((await audit()).length, count);
+});
+
+test('the admin role goes only to a named admin', async () => {
+  await reset();
+  const make = (user_id, enabled = true) => setUser('root', { user_id, role: 'admin', enabled });
+  assert.equal((await make('stranger')).status, 403);
+  assert.equal((await make('stranger', false)).status, 403);
+  assert.equal((await make('other')).status, 204);
+  const named = cds.env.jod.admins;
+  try {
+    cds.env.jod.admins = undefined;
+    assert.equal((await make('late')).status, 403, 'no list, no new admin');
+    assert.equal((await make('boss', false)).status, 204, 'an admin can still be turned off');
+    assert.equal((await make('boss')).status, 403, 'and not on again without the list');
+  } finally {
+    cds.env.jod.admins = named;
+  }
+  assert.ok(!(await rows()).some((r) => r.user_id === 'stranger' || r.user_id === 'late'));
+});
+
+test('the audit trail opens only to an admin who has every company in use', async () => {
+  await reset();
+  await db.run(cds.ql.DELETE.from('jod.access.UserCompanies'));
+  await grant(db, 'root', 'S001', 'S009');
+  await grant(db, 'boss', 'S001');
+  assert.equal((await call('root', 'audit/Events')).status, 200);
+  for (const path of ['audit/Events', 'audit/Events/$count', "audit/Events?$filter=contains(filter,'S009')"]) {
+    assert.equal((await call('boss', path)).status, 403, path);
+  }
+  const batch = await call('boss', 'audit/$batch', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ requests: [{ id: '1', method: 'GET', url: 'Events' }] }),
+  });
+  assert.equal(batch.body.responses[0].status, 403);
 });

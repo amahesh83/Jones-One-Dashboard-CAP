@@ -17,6 +17,7 @@ for (const role of ROLES) {
   await grant(db, role, 'S001');
 }
 await grant(db, 'stranger', 'S001'); // companies but no row in the access table
+await grant(db, 'admin', 'S002'); // the audit trail needs every company in use
 
 // Each route: the lowest role that may use it. Add a row here for every route a later step adds.
 const ROUTES = [

@@ -10,7 +10,8 @@ service AccessAdminService {
   @readonly entity Companies as projection on access.UserCompanies;
 
   // Adds a person or changes their role and whether they may sign in (left out: unchanged). Nobody changes their
-  // own role or turns themselves off, and one enabled admin always remains.
+  // own role or turns themselves off, and one enabled admin always remains. The admin role goes only to ids in the
+  // deployment setting `jod.admins`; with none set, nobody can be made admin here.
   action setUser(user_id : String(255), role : String(10), enabled : Boolean);
 
   // Sets an existing person's companies, as far as the admin's own go: an admin lists only companies they have

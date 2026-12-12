@@ -6,7 +6,8 @@ export default class AccessAdminService extends (cds as any).ApplicationService 
   init(): Promise<void> {
     // Company scope holds for the directory too: an admin reads only rows of companies they hold, counts included.
     (this as any).before('READ', 'Companies', async (req: any) => {
-      limit(req.query, 'company_code', await companiesOf((cds as any).db, req.user.id));
+      const own = await companiesOf((cds as any).db, req.user.id);
+      limit(req.query, 'company_code', own.length ? own : ['']); // no code is empty; HANA may reject an empty list
     });
     // The handlers run inside the request's transaction, so a change and its audit row stand or fall together.
     (this as any).on('setUser', async (req: any) => {

@@ -66,3 +66,14 @@ test('duplicate keys and future-dated source rows are rejected', () => {
   const future = { ...ledger[0], dates: { posting_date: '2026-07-01' } };
   assert.throws(() => calculatePayablesAgeing([future], options), /after the as-of date/);
 });
+
+test('the same FI item can contribute separate document- and local-currency groups', () => {
+  const document = { ...ledger[0], basis: 'DOCUMENT', currency: 'EUR', open_amount: '10.25' };
+  const local = { ...ledger[0], basis: 'LOCAL', currency: 'JPY', open_amount: '5' };
+  const { groups } = calculatePayablesAgeing([document, local], options);
+  assert.deepEqual(groups.map(({ basis, currency, total, line_count, row_keys }) => [basis, currency, total, line_count, row_keys]), [
+    ['DOCUMENT', 'EUR', '10.25', 1, ['1900000001/001']],
+    ['LOCAL', 'JPY', '5', 1, ['1900000001/001']],
+  ]);
+  assert.throws(() => calculatePayablesAgeing([document, { ...document }], options), /Duplicate/);
+});

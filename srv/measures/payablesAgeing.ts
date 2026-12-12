@@ -11,11 +11,12 @@ export interface PayablesAgeRow {
   company_code: string;
   document_key: string;
   line_key: string;
-  /** The source item's current open/cleared classification, supplied by the canonical ledger. */
+  /** Open/cleared classification in the position already reconstructed as of the requested date. */
   item_state: 'OPEN' | 'CLEARED';
   dates: Partial<Record<InvoiceAgeBasis, string>>;
   basis: 'DOCUMENT' | 'LOCAL';
   currency: string;
+  /** Amount in the already reconstructed net open position at as_of, not a current balance. */
   open_amount: string;
 }
 
@@ -49,8 +50,9 @@ function bucketFor(days: number, ends: number[]): string {
 }
 
 /**
- * Age open vendor items using the explicit Finance-selected age basis. No due-date rule,
- * clearing rule, look-back, or default basis is inferred here.
+ * Group vendor items from a position already reconstructed at the requested as-of date.
+ * The caller supplies status and amount as of that date; current status is not historical
+ * reconstruction. No due-date rule, clearing rule, look-back, or default basis is inferred here.
  */
 export function calculatePayablesAgeing(
   rows: PayablesAgeRow[],
@@ -70,8 +72,9 @@ export function calculatePayablesAgeing(
       !/^[A-Za-z0-9]{1,10}$/.test(row.company_code) || !/^\d{1,20}$/.test(row.document_key) || !/^\d{1,3}$/.test(row.line_key) ||
       !/^[A-Z]{3}$/.test(row.currency)) throw new Error('Supplier invoice ageing row is invalid');
     const rowKey = `${row.company_code}/${row.document_key}/${row.line_key}`;
-    if (seen.has(rowKey)) throw new Error('Duplicate supplier invoice ageing row key');
-    seen.add(rowKey);
+    const duplicateKey = JSON.stringify([row.company_code, row.document_key, row.line_key, row.basis]);
+    if (seen.has(duplicateKey)) throw new Error('Duplicate supplier invoice ageing row key within basis');
+    seen.add(duplicateKey);
     // Validate every row before filtering so malformed/unknown source data cannot become a zero.
     const date = validDate(row.dates?.[ageBasis], `${ageBasis} for ${rowKey}`);
     const precision = options.currencyDecimals[row.currency];

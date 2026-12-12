@@ -25,6 +25,8 @@ const ROUTES = [
   ['export', "invoiced/exportLines(companies='S001',format='csv',expected_version=1)", 'viewer'],
   ['the company picker', 'companies/myCompanies()', 'viewer'],
   ['the audit trail', 'audit/Events', 'admin'],
+  ['the list of users', 'access-admin/Users', 'admin'], // the two actions are tried in access-admin.test.js
+  ['the list of company access', 'access-admin/Companies', 'admin'],
 ];
 const rank = (role) => ROLES.indexOf(role);
 

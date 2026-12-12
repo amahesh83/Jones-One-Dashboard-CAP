@@ -17,7 +17,7 @@ test('each query writes who asked and what filter, and nothing of the result', a
   assert.equal((await call('alice', "invoiced/Lines?companies=all&$filter=origin eq 'PO'")).status, 200);
   assert.equal((await call('alice', "invoiced/summary(companies='S001')")).status, 200);
   const rows = await events();
-  assert.deepEqual(rows.map((r) => [r.user_id, r.action, r.subject]), [['alice', 'query', 'Lines'], ['alice', 'query', 'summary']]);
+  assert.deepEqual(rows.map((r) => [r.user_id, r.action, r.subject]), [['alice', 'query', 'InvoicedService.Lines'], ['alice', 'query', 'InvoicedService.summary']]);
   assert.ok(rows[0].filter.includes("$filter=origin eq 'PO'"), rows[0].filter);
   assert.deepEqual(JSON.parse(rows[1].filter), { companies: 'S001' });
   for (const row of rows) {
@@ -95,4 +95,10 @@ test('if the entry cannot be written, no data is returned', async () => {
     assert.equal(body.totals, undefined, path);
   }
   assert.ok(cds.db);
+});
+
+test('the subject column holds a service and entity name of any sensible length', () => {
+  // SQLite does not enforce the length and HANA does: a short column would fail every export of a long name.
+  const { length } = cds.model.definitions['jod.audit.Events'].elements.subject;
+  assert.ok(length >= 'IncompleteInvoiceOriginService.ExpectedOriginRows'.length && length >= 255);
 });

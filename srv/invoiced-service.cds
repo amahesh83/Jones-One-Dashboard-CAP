@@ -28,8 +28,23 @@ service InvoicedService {
 
   function summary(companies : String, date_from : Date, date_to : Date) returns Summary;
 
-  // CSV or XLSX of the rows. `expected_version` is the version on screen; another one is 409.
+  // CSV or XLSX of the rows (srv/export.ts). `expected_version` is the version on screen; another one is 409.
   function exportLines(
     companies : String, date_from : Date, date_to : Date, format : String, expected_version : Integer
   ) returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }
+
+// What the export of these rows says and holds; the rules are in srv/export.ts.
+annotate InvoicedService.Lines with @(
+  jod.export.measure   : 'invoiced',
+  jod.export.view      : 'Invoiced rows',
+  jod.export.definition: 'Signed, net of tax, credits and reversals netted, by posting date. No total across currencies.',
+  jod.export.file      : 'invoiced',
+  jod.export.date      : 'posting_date',
+  jod.export.order     : ['company_code', 'posting_date', 'document_key', 'line_key'],
+  jod.export.columns   : ['company_code', 'posting_date', 'document_key', 'line_key', 'origin', 'event_kind',
+    'net_document', 'currency_document', 'net_local', 'currency_local', 'reversal_document', 'reversal_line']
+) {
+  net_document @jod.currency: 'currency_document';
+  net_local    @jod.currency: 'currency_local';
+};

@@ -31,7 +31,8 @@ export async function grant(db, user_id, ...companies) {
     .entries(companies.map((company_code) => ({ user_id, company_code }))));
 }
 
-export async function startServer(users) {
+// `files` also serves the built screen from app/dashboard/, as the browser test needs.
+export async function startServer(users, { port = 0, files = false } = {}) {
   cds.env.requires.auth = { kind: 'mocked', users };
   cds.log('odata', { level: 'silent' });
   const model = await cds.load(['db', 'srv']);
@@ -40,8 +41,9 @@ export async function startServer(users) {
   db.model = cds.model;
   cds.db = cds.services.db = db;
   const app = express();
+  if (files) app.use(express.static('app/dashboard'));
   await cds.serve('all').from(cds.model).in(app);
-  const server = app.listen(0);
+  const server = app.listen(port);
   const base = `http://localhost:${server.address().port}/odata/v4/`;
 
   async function call(user, path, options = {}) {

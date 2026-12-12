@@ -189,6 +189,32 @@ test('an amount with a value but no currency stops the export and records nothin
   assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before);
 });
 
+test('the date range is applied to the column the annotation names, whichever column that is', async () => {
+  // A Date-typed column other than Invoiced's posting_date (declared so here; the table holds text in it).
+  cds.model.definitions['TestService.OtherDate'] = entity({
+    elements: { ...entity().elements, document_key: element({ type: 'cds.Date' }), posting_date: element() },
+    '@jod.export.date': 'document_key',
+  });
+  const queries = [];
+  const watching = Object.assign(Object.create(db), {
+    run: async (query) => {
+      if (query?.SELECT?.from?.ref?.[0] === 'jod.mart.InvoiceLines') queries.push(JSON.stringify(query.SELECT.where));
+      return db.run(query);
+    },
+  });
+  await exportRows(watching, viewer, { companies: 'all', format: 'csv', expected_version: 1, date_from: '1700-01-01', date_to: '1999-12-31' },
+    'TestService.OtherDate');
+  assert.equal(queries.length, 1);
+  assert.match(queries[0], /document_key/);
+  assert.doesNotMatch(queries[0], /posting_date/);
+  // And it really is the filter: document keys FI-... fall outside a range of dates after them.
+  const none = await exportRows(watching, viewer, { companies: 'all', format: 'csv', expected_version: 1, date_from: '2030-01-01', date_to: '2030-12-31' },
+    'TestService.OtherDate');
+  let text = '';
+  for await (const chunk of none.value) text += chunk;
+  assert.match(text, /# row_count,0/);
+});
+
 test('the 409 keeps its wording', async () => {
   await assert.rejects(run(viewer, 'TestService.Rows', { expected_version: 2 }), /refresh and export again/);
 });

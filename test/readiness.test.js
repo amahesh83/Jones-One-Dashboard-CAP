@@ -7,6 +7,7 @@ import { loadSynthetic } from '../load/synthetic.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { controlTotals } from '../srv/invoiced.ts';
 import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
+import { SUPPLIER_CLASSES } from '../srv/measures/supplier-classes.ts';
 import { startServer } from './server.js';
 
 const viewer = { roles: ['DASH_Viewer'] };
@@ -65,6 +66,31 @@ test('ready: the card shows the parity totals of the live version', async () => 
   assert.deepEqual([body.covered_from, body.covered_to, body.not_published], ['2026-01-01', '2026-03-01', []]);
   const parity = JSON.parse(readFileSync(new URL('../parity/invoiced/expected.json', import.meta.url), 'utf8'));
   assert.deepEqual(shown(body.totals), shown(parity.groups));
+});
+
+test('supplier spend returns six exact buckets for the same Invoiced version and selection', async () => {
+  const args = "companies='S001,S002',date_from=2026-01-01,date_to=2026-01-31";
+  const invoice = (await summary('bob', args)).body;
+  const { status, body } = await get('bob', `supplierSpend(${args},expected_version=${invoice.version})`);
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.version, invoice.version);
+  assert.deepEqual(body.not_published, invoice.not_published);
+  assert.equal(body.groups.length, 4); // BHD/JPY document and local currency groups stay separate.
+  const units = (text) => {
+    const negative = text.startsWith('-');
+    const [whole, places = ''] = text.replace(/^-/, '').split('.');
+    const value = BigInt(`${whole}${places.padEnd(6, '0')}`);
+    return negative ? -value : value;
+  };
+  for (const group of body.groups) {
+    assert.deepEqual(group.buckets.map((bucket) => bucket.bucket), [...SUPPLIER_CLASSES]);
+    assert.equal(group.buckets.reduce((sum, bucket) => sum + units(bucket.amount), 0n), units(group.invoiced));
+    const parent = invoice.totals.filter((total) => total.basis === group.basis &&
+      total.company_code === group.company_code && total.currency === group.currency);
+    assert.equal(parent.reduce((sum, total) => sum + units(total.total), 0n), units(group.invoiced));
+  }
+  assert.equal(JSON.stringify(body).includes('0000900001'), false); // supplier keys stay private.
+  assert.equal((await get('bob', `supplierSpend(${args},expected_version=${invoice.version + 1})`)).status, 409);
 });
 
 test('the card is the sum of its rows, for the caller\'s companies only', async () => {

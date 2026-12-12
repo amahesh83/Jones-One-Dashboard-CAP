@@ -26,7 +26,29 @@ service InvoicedService {
     totals        : many Total;
   }
 
+  type SupplierBucket {
+    bucket : String(24);
+    amount : String;
+  }
+
+  type SupplierGroup {
+    company_code : String(4);
+    basis        : String(8);
+    currency     : String(3);
+    invoiced     : String;
+    buckets      : many SupplierBucket;
+  }
+
+  type SupplierSpend {
+    version       : Integer;
+    not_published : many String;
+    groups        : many SupplierGroup;
+  }
+
   function summary(companies : String, date_from : Date, date_to : Date) returns Summary;
+  function supplierSpend(
+    companies : String, date_from : Date, date_to : Date, expected_version : Integer
+  ) returns SupplierSpend;
 
   // CSV or XLSX of the rows (srv/export.ts). `expected_version` is the version on screen; another one is 409.
   function exportLines(

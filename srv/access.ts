@@ -37,7 +37,7 @@ export async function roleOf(db: any, user_id: string): Promise<string | null> {
   return row?.enabled ? row.role : null;
 }
 
-// Only the four own entries count: a stored value like 	oString must not reach an inherited property.
+// Only the four own entries count: a stored value like toString must not reach an inherited property.
 export const rolesFor = (role: string | null): string[] =>
   (role && Object.hasOwn(ROLE_MAP, role) ? ROLE_MAP[role] : []);
 

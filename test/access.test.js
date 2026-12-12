@@ -130,8 +130,9 @@ test('a signed-in account called anonymous goes through the table; the real anon
 test('started through cds-serve, a claimed admin without a row or with a disabled row is refused', async () => {
   const child = spawn(process.execPath, ['test/boot-child.js'], { stdio: ['ignore', 'pipe', 'pipe'] });
   try {
+    let out = '';
+    const output = () => out.slice(-1500);
     const url = await new Promise((resolve, reject) => {
-      let out = '';
       const timer = setTimeout(() => reject(new Error(`the app did not start: ${out}`)), 60000);
       const fail = (error) => { clearTimeout(timer); reject(error); };
       const read = (chunk) => {
@@ -148,7 +149,7 @@ test('started through cds-serve, a claimed admin without a row or with a disable
       headers: { authorization: `Basic ${Buffer.from(`${user}:`).toString('base64')}` },
       signal: globalThis.AbortSignal.timeout(15000), // a stuck app fails the test instead of hanging CI
     })).status;
-    assert.equal(await status('rowed'), 200, 'an admin in the table');
+    assert.equal(await status('rowed'), 200, n admin in the table; the app said: );
     assert.equal(await status('ghost'), 403, 'claims admin, no row');
     assert.equal(await status('off'), 403, 'claims admin, row disabled');
     assert.equal(await status('anonymous'), 403, 'an account called anonymous, no row');

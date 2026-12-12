@@ -3,7 +3,8 @@
 //
 // To export a measure, make its service entity a plain projection of its MART view (no filter, rename or
 // calculation: the file must hold what the screen holds), annotate it (see srv/invoiced-service.cds) and call
-// exportRows(db, user, data, '<Service>.<Entity>') from a function of that service:
+// exportRows(db, user, data, '<Service>.<Entity>', this) from a function of that service (the service
+// passes itself, and can export only its own entities):
 //   @jod.export.measure    the measure name used for publishing
 //   @jod.export.view       what the file says it holds
 //   @jod.export.definition one sentence on how the numbers are defined
@@ -11,6 +12,8 @@
 //   @jod.export.columns    the columns, in order (never `version`; a column with "name" in it is marked @jod.name;
 //                          never `company_name`, which the export adds beside company_code for those who may see it)
 //   @jod.export.order      the columns the rows are sorted by
+// A decimal column is money, with @jod.currency naming its currency column, or a plain number marked
+// @jod.number (a quantity, a percentage).
 //   @jod.export.date       the column the date range filters on, of type Date (leave out if there is none)
 // The entity's source must be shown to hold one measure only: a view marked `@jod.measure`, or a shared table
 // whose `measure` column the entity keeps (srv/measure-source.ts). The order must not use a `@jod.name` column.
@@ -93,6 +96,8 @@ function checkEntity(entity: any, entityName: string): string {
   if (hidden) throw bad(`${hidden} is marked @cds.api.ignore`);
   for (const name of columns) {
     const currency = elements[name]['@jod.currency'];
+    const plain = elements[name]['@jod.number'];
+    if (plain && currency !== undefined) throw bad(`${name} is marked both @jod.number and @jod.currency`);
     if (currency !== undefined && !(known(currency) && columns.includes(currency))) {
       throw bad(`${name} is an amount whose currency column is not exported`);
     }
@@ -103,9 +108,10 @@ function checkEntity(entity: any, entityName: string): string {
     }
     // An amount is only shown with its currency, so the currency is never a name that gets withheld.
     if (currency !== undefined && elements[currency]['@jod.name']) throw bad(`${name} has a currency column marked @jod.name`);
-    // A decimal is an amount, and an amount is only shown with its currency.
-    if (/^cds\.(Decimal|DecimalFloat|Double)$/.test(elements[name].type) && currency === undefined) {
-      throw bad(`${name} is a decimal without @jod.currency`);
+    // A decimal is an amount, shown only with its currency, unless it is marked as a plain number (a quantity,
+    // a percentage). Nothing is assumed: an unmarked one is refused.
+    if (/^cds\.(Decimal|DecimalFloat|Double)$/.test(elements[name].type) && currency === undefined && !plain) {
+      throw bad(`${name} is a decimal without @jod.currency or @jod.number`);
     }
   }
   // A name column nobody marked would go to every viewer, or order the rows for them, so it has to say so.
@@ -114,7 +120,12 @@ function checkEntity(entity: any, entityName: string): string {
   return source;
 }
 
-export async function exportRows(db: any, user: any, data: any, entityName: string) {
+export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string }) {
+  // The rows are read straight from the table, so the only role check is the calling service's own: it may
+  // export its own entities and no other's.
+  if (entityName.slice(0, entityName.lastIndexOf('.')) !== service?.name) {
+    throw new Error(`${entityName} is not an entity of ${service?.name}`);
+  }
   const entity = (cds as any).model.definitions[entityName];
   const source = checkEntity(entity, entityName);
   const setting = (key: string): any => entity[`@jod.export.${key}`];
@@ -150,13 +161,14 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
     const element = entity.elements[name];
     if (!element) throw new Error(`${entityName} has no column ${name}`);
     if (element['@jod.name'] && !named) continue;
-    columns.push([name, element['@jod.currency'] ? 'amount' : 'text']);
+    // 'amount' is a number cell; only one with a currency is money.
+    columns.push([name, element['@jod.currency'] || element['@jod.number'] ? 'amount' : 'text']);
     if (name === 'company_code' && named) columns.push(['company_name', 'text']);
   }
   // What the reader sees is checked again after withholding: no amount without its currency beside it.
   for (const [name, kind] of columns) {
     const currency = entity.elements[name]?.['@jod.currency'];
-    if (kind === 'amount' && !columns.some(([other]) => other === currency)) {
+    if (kind === 'amount' && currency !== undefined && !columns.some(([other]) => other === currency)) {
       throw new Error(`${name} would be exported without its currency column ${currency}`);
     }
   }
@@ -197,7 +209,8 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   };
   const file = format === 'csv' ? toCsv(sheet) : toXlsx(sheet);
   // If this fails, the request fails and no file is sent.
-  await recordExport(db, user.id, entityName.split('.').pop() as string,
+  // The full name: two services may each have an entity called Rows.
+  await recordExport(db, user.id, entityName,
     { companies: live.published.join(','), date_from: date_from ?? '', date_to: date_to ?? '', format },
     found.length, live.version);
   return {

@@ -108,6 +108,7 @@ export function scopeReads(service: any, measure: string, subject: string): void
     limit(req.query, 'version', [live.version]);
     if (needsMeasureFilter(req.target, measure)) limit(req.query, 'measure', [measure]);
     withholdNames(req);
-    await recordQuery(db, req.user.id, subject, decodeURIComponent(req.req.url));
+    // Named with its service, as an export is: two services may each have a Lines.
+    await recordQuery(db, req.user.id, service.name ? `${service.name}.${subject}` : subject, decodeURIComponent(req.req.url));
   });
 }

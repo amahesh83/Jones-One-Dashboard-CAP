@@ -113,6 +113,6 @@ test('the screen and the export use one measure: an entity annotated for another
   const req = { user: { id: 'bob', is: () => false }, query: cds.ql.SELECT.from('jod.mart.InvoiceLines'),
     target: cds.model.definitions['BoundService.Rows'], req: { query: { companies: 'S001' }, url: '/rows' } };
   await assert.rejects(handlers[0](req), /annotated for 'invoiced' on a service registered for 'paid'/);
-  await assert.rejects(exportRows(db, req.user, { companies: 'S001', format: 'csv', expected_version: 1 }, 'BoundService.Rows'),
+  await assert.rejects(exportRows(db, req.user, { companies: 'S001', format: 'csv', expected_version: 1 }, 'BoundService.Rows', { name: 'BoundService' }),
     /annotated for 'invoiced' on a service registered for 'paid'/);
 });

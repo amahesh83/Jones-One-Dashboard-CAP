@@ -99,7 +99,7 @@ async function exportAs(settings) {
   Object.assign(target, base, settings);
   // Any database call would mean validation let it through.
   const db = { run: async () => { throw new Error('the database was read'); } };
-  await exportRows(db, { id: 'bob', is: () => false }, { companies: 'all', format: 'csv', expected_version: 1 }, 't.Exported');
+  await exportRows(db, { id: 'bob', is: () => false }, { companies: 'all', format: 'csv', expected_version: 1 }, 't.Exported', { name: 't' });
 }
 
 test('a column marked @cds.api.ignore cannot be exported or sorted by', async () => {

@@ -56,8 +56,8 @@ test('card to rows to export, on one version, with an audit trail', async () => 
 
   // The trail an administrator sees: the queries, and one export with its count.
   const trail = (await call('admin', 'audit/Events?$orderby=at')).body.value;
-  assert.ok(trail.some((e) => e.action === 'query' && e.subject === 'summary' && e.user_id === 'bob'));
-  assert.ok(trail.some((e) => e.action === 'query' && e.subject === 'Lines'));
+  assert.ok(trail.some((e) => e.action === 'query' && e.subject === 'InvoicedService.summary' && e.user_id === 'bob'));
+  assert.ok(trail.some((e) => e.action === 'query' && e.subject === 'InvoicedService.Lines'));
   const exports = trail.filter((e) => e.action === 'export');
   assert.deepEqual(exports.map((e) => [e.user_id, e.row_count, e.version]), [['bob', 5, card.version]]);
   assert.equal((await call('bob', 'audit/Events')).status, 403);

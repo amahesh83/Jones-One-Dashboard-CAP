@@ -103,7 +103,7 @@ const run = async (user, name, data = {}) => {
 };
 
 test('the columns, order, file name and labels come from the entity', async () => {
-  const { out, notes, header } = await run(viewer, 'TestService.Rows', { name: 'TestService' });
+  const { out, notes, header } = await run(viewer, 'TestService.Rows');
   assert.equal(header, 'document_key,company_code,net_document,currency_document');
   assert.equal(out.$mediaContentDispositionFilename, 'jod_test_v1.csv');
   assert.ok(notes.includes('# view,Test rows') && notes.includes('# definition,A test.'));
@@ -111,14 +111,14 @@ test('the columns, order, file name and labels come from the entity', async () =
 });
 
 test('a column marked as a name is left out, and company names too, unless the role may see names', async () => {
-  const shown = await run(admin, 'TestService.Rows', { name: 'TestService' });
+  const shown = await run(admin, 'TestService.Rows');
   assert.equal(shown.header, 'document_key,company_code,company_name,net_document,currency_document,reversal_document');
   assert.ok(shown.notes.includes('# company_names,shown'));
-  assert.ok((await run(viewer, 'TestService.Rows', { name: 'TestService' })).notes.includes('# company_names,withheld'));
+  assert.ok((await run(viewer, 'TestService.Rows')).notes.includes('# company_names,withheld'));
 });
 
 test('amounts take their currency places from the column they are marked with', async () => {
-  const { text } = await run(viewer, 'TestService.Rows', { name: 'TestService' });
+  const { text } = await run(viewer, 'TestService.Rows');
   assert.match(text, /,-?\d+\.\d{3},BHD\r\n/);
   assert.match(text, /,-?\d+,JPY\r\n/);
 });

@@ -304,3 +304,15 @@ test('every admin reads the whole audit trail, companies they do not hold includ
   assert.equal(status, 200);
   assert.ok(body.value.some((e) => e.filter.includes('S009')));
 });
+
+test('an admin who is not on the named list cannot open the audit trail', async () => {
+  await reset();
+  const named = cds.env.jod.admins;
+  cds.env.jod.admins = ['root']; // boss keeps the admin role but is no longer named
+  try {
+    for (const path of ['audit/Events', 'audit/Events/$count']) assert.equal((await call('boss', path)).status, 403, path);
+    assert.equal((await call('root', 'audit/Events')).status, 200);
+  } finally {
+    cds.env.jod.admins = named;
+  }
+});

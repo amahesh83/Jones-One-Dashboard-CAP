@@ -1,4 +1,4 @@
-﻿// The rules for changing who may use the app (plan step 7.1). Each change and its audit row are written in the
+// The rules for changing who may use the app (plan step 7.1). Each change and its audit row are written in the
 // caller's transaction. The very first admin is not created here: it comes from the deployment's seed data.
 import cds from '@sap/cds';
 import { recordAccessChange } from './audit.ts';
@@ -9,7 +9,7 @@ const COMPANY = /^[A-Z0-9]{1,4}$/; // SAP company codes are upper case; a lower-
 const PER_ROW = 100; // company codes added or removed per audit row, well inside its 2000 characters
 
 // Decision 26: the named admins of decision 14 are a deployment setting, and only they can be made admin here.
-const namedAdmins = (): string[] => [(cds as any).env.jod?.admins ?? []].flat();
+export const namedAdmins = (): string[] => [(cds as any).env.jod?.admins ?? []].flat();
 
 const text = (value: unknown, what: string): string => {
   if (typeof value !== 'string' || !value || value !== value.trim() || value.length > 255) {

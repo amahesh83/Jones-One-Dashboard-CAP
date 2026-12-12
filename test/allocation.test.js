@@ -22,6 +22,9 @@ test('split is once-only, half-even, and remainder follows the largest share the
   assert.throws(() => allocatePlanned([first, first], input.options), /more than once/);
   assert.throws(() => allocatePlanned([first], { ...input.options, rounding: undefined }), /rounding/);
 });
+test('a valid empty line selection returns no allocation rows', () => {
+  assert.deepEqual(allocatePlanned([], input.options), []);
+});
 test('saved scopes are strict, versioned, and ALL or ANY across listed dimensions', () => {
   const allocated = allocatePlanned(input.lines, input.options);
   const base = { revision: 'scope-v1', name: 'IT', version: 2, combine: 'ALL', cost_centers: ['CC10'], wbs_elements: [], gl_accounts: ['620000'] };
@@ -29,4 +32,13 @@ test('saved scopes are strict, versioned, and ALL or ANY across listed dimension
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, version: 0 })), /scope/);
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, cost_centers: [] , gl_accounts: [] })), /criterion/);
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, cost_centers: ['CC 10'] })), /scope/);
+  assert.throws(() => parseSavedScope(JSON.stringify({ ...base, combine: ['ALL'] })), /scope/);
+});
+test('rounding remainder goes to the largest share after the first line', () => {
+  const line = { ...input.lines[0], amount: '0.01', shares: [
+    { account_line: '001', share: '1', cost_center: 'CC10', wbs_element: '', gl_account: '600000' },
+    { account_line: '002', share: '2', cost_center: 'CC20', wbs_element: '', gl_account: '600000' },
+    { account_line: '003', share: '1', cost_center: 'CC30', wbs_element: '', gl_account: '600000' }
+  ] };
+  assert.deepEqual(allocatePlanned([line], input.options).map(row => row.amount), ['0.00','0.01','0.00']);
 });

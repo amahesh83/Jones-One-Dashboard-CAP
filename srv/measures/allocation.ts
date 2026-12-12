@@ -25,7 +25,8 @@ function roundedRatio(amount: Decimal, share: Decimal, total: Decimal, places: n
   return { coefficient: q, scale: places };
 }
 export function allocatePlanned(lines: PlannedLine[], options: AllocationOptions): AllocatedShare[] {
-  if (!Array.isArray(lines) || lines.length === 0 || !options || options.rounding !== 'HALF_EVEN' || !options.currency_decimals) fail('required owner rounding setting or rows missing');
+  if (!Array.isArray(lines) || !options || options.rounding !== 'HALF_EVEN' || !options.currency_decimals) fail('required owner rounding setting or rows missing');
+  if (lines.length === 0) return [];
   const seen = new Set<string>(); const result: AllocatedShare[] = [];
   for (const line of lines) {
     if (!line || !['DOCUMENT', 'LOCAL'].includes(line.basis) || !line.company_code || !line.document_key || !line.line_key || !line.currency) fail('invalid line identity');
@@ -60,7 +61,7 @@ export function parseSavedScope(raw: string): SavedScope {
   let s: unknown; try { s = JSON.parse(raw); } catch { return fail('invalid saved scope JSON'); }
   if (!s || typeof s !== 'object') return fail('invalid saved scope');
   const v = s as Record<string, unknown>;
-  if (Object.keys(v).sort().join('|') !== ['combine','cost_centers','gl_accounts','name','revision','version','wbs_elements'].sort().join('|') || v.revision !== 'scope-v1' || typeof v.name !== 'string' || !/^[A-Za-z0-9 ._-]{1,60}$/.test(v.name) || !Number.isInteger(v.version) || (v.version as number) < 1 || !['ALL','ANY'].includes(String(v.combine))) fail('invalid saved scope');
+  if (Object.keys(v).sort().join('|') !== ['combine','cost_centers','gl_accounts','name','revision','version','wbs_elements'].sort().join('|') || v.revision !== 'scope-v1' || typeof v.name !== 'string' || !/^[A-Za-z0-9 ._-]{1,60}$/.test(v.name) || !Number.isInteger(v.version) || (v.version as number) < 1 || (v.combine !== 'ALL' && v.combine !== 'ANY')) fail('invalid saved scope');
   for (const key of scopeKeys) if (!Array.isArray(v[key]) || (v[key] as unknown[]).length > 1000 || new Set(v[key] as unknown[]).size !== (v[key] as unknown[]).length || (v[key] as unknown[]).some(x => typeof x !== 'string' || !/^[A-Za-z0-9._/-]{1,24}$/.test(x))) fail('invalid saved scope criteria');
   if (!scopeKeys.some(key => (v[key] as string[]).length)) fail('scope criterion required');
   return v as unknown as SavedScope;

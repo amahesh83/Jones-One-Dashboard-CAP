@@ -15,6 +15,12 @@ import { checkVersion, liveVersion } from './summary.ts';
 const searches = (node: unknown): boolean => Array.isArray(node) ? node.some(searches)
   : !!node && typeof node === 'object' && ('search' in node || Object.values(node).some(searches));
 
+// Whether a query, at any depth, asks for a later page (`$skip`, `$skiptoken`, `$apply=skip`): it continues
+// rows already on screen, so it has to say which version they came from.
+const pages = (node: unknown): boolean => Array.isArray(node) ? node.some(pages)
+  : !!node && typeof node === 'object'
+    && (Number((node as any).limit?.offset?.val) > 0 || Object.values(node).some(pages));
+
 // Every column a query mentions: selected, filtered, sorted, grouped, or tested inside a step of a path
 // (a read by key, `Lines(name='x')`, is a filter written on the step of the source).
 function mentioned(node: unknown, found = new Set<string>()): Set<string> {
@@ -90,8 +96,13 @@ export function scopeReads(service: any, measure: string, subject: string): void
     const companies = await chosenCompanies(db, req.user.id, req.req?.query.companies);
     const live = await liveVersion(db, companies, measure);
     // A view that pages stays on the version it started with: `expected_version` is the one on screen, and a
-    // newer live version is 409 so the user is asked to refresh. Left out, the read is of the live version.
-    checkVersion(live, req.req?.query.expected_version);
+    // newer live version is 409 so the user is asked to refresh. A first page may leave it out and reads the
+    // live version; a later page may not, or a publish in between would mix two versions unnoticed.
+    const expected = req.req?.query.expected_version;
+    if (expected === undefined && pages(req.query.SELECT)) {
+      refuse(400, 'expected_version is required for a later page: the version the first page came from');
+    }
+    checkVersion(live, expected);
     // Only the companies the live version holds: an authorised company it has no data for is not read.
     limit(req.query, 'company_code', live.published);
     limit(req.query, 'version', [live.version]);

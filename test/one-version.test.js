@@ -47,3 +47,14 @@ test('a read without the version still gets the live one, and a version that is 
   assert.equal((await rows('$top=1&expected_version=abc')).status, 409);
   assert.equal((await rows('$top=1&expected_version=')).status, 409);
 });
+
+test('a later page has to name the version it continues, so a publish between pages cannot go unnoticed', async () => {
+  for (const query of ['$top=2&$skip=2', '$skip=1', '$skiptoken=2', '$apply=orderby(document_key)/skip(2)/top(2)']) {
+    const refused = await rows(query);
+    assert.equal(refused.status, 400, query);
+    assert.match(refused.body.error.message, /expected_version/, query);
+  }
+  // A first page and a count start a view, and need no version.
+  assert.equal((await rows('$top=2&$skip=0&$count=true')).status, 200);
+  assert.equal((await rows(`$top=2&$skip=2&expected_version=${(await card()).version}`)).status, 200);
+});

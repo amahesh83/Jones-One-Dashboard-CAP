@@ -3,6 +3,10 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import process from 'node:process';
 import { clearTimeout, setTimeout } from 'node:timers';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
@@ -128,7 +132,10 @@ test('a signed-in account called anonymous goes through the table; the real anon
 // The one test that starts the app the way production does (`cds-serve`, which runs srv/server.ts). The other tests
 // install the middleware themselves, so only this one notices if the bootstrap hook were removed.
 test('started through cds-serve, a claimed admin without a row or with a disabled row is refused', async () => {
-  const child = spawn(process.execPath, ['test/boot-child.js'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const dbDir = mkdtempSync(join(tmpdir(), 'jod-boot-'));
+  const child = spawn(process.execPath, ['test/boot-child.js'], {
+    stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BOOT_DB_DIR: dbDir },
+  });
   try {
     let out = '';
     const output = () => out.slice(-1500);
@@ -156,5 +163,9 @@ test('started through cds-serve, a claimed admin without a row or with a disable
   } finally {
     child.removeAllListeners('exit');
     child.kill();
+    if (child.exitCode === null && child.signalCode === null) { // the file is locked until the app has ended
+      await new Promise((done) => child.once('exit', done).once('error', done));
+    }
+    rmSync(dbDir, { recursive: true, force: true, maxRetries: 5 });
   }
 });

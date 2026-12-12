@@ -96,6 +96,9 @@ function checkEntity(entity: any, entityName: string): string {
   if (period !== undefined && !(known(period) && elements[period].type === 'cds.String')) {
     throw bad('@jod.export.period must be a string column');
   }
+  if (period !== undefined && elements[period]['@jod.name']) {
+    throw bad('@jod.export.period cannot be a name column');
+  }
   if (date !== undefined && period !== undefined) throw bad('choose either @jod.export.date or @jod.export.period');
   if (!known('company_code') || !known('version')) throw bad('it needs company_code and version columns');
   // What the OData contract leaves out must not come back through the file, by value or by the order of the rows.
@@ -123,7 +126,7 @@ function checkEntity(entity: any, entityName: string): string {
     }
   }
   // A name column nobody marked would go to every viewer, or order the rows for them, so it has to say so.
-  const unmarked = unmarkedName(elements, [...columns, ...order]);
+  const unmarked = unmarkedName(elements, [...columns, ...order, ...(period === undefined ? [] : [period])]);
   if (unmarked) throw bad(`${unmarked} looks like a name but is not marked @jod.name`);
   return source;
 }

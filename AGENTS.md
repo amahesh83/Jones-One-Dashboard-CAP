@@ -56,9 +56,10 @@ The approving reviewer merges when **all** of these hold at the moment of mergin
    branch, where every file the merge changed ends up identical to `main`'s version and
    none of the PR's own changes moved. Verdicts at the earlier head then count at the new head
    (up to 8 such merges in a row). Any other change, even one line, needs a new verdict.
-   The launcher checks this (`Get-CarriedShas`); a reviewer checking by hand compares
-   `git diff <old head> <new head> --name-only` with `git diff origin/main <new head> --name-only`
-   and sees no file in both lists.
+   The launcher checks this (`Get-CarriedShas`). By hand, for each merge in the chain (`<new>^1`
+   is the old head, `<new>^2` is on `main`): no file is in both `git diff <new>^1 <new> --name-only`
+   and `git diff <new>^2 <new> --name-only`, and every file in `git diff <new>^2...<new>^1
+   --name-only` is still in the second list (so no change of the PR was dropped).
 2. The required `verify` check is green on that head (it reruns on every catch-up).
 3. The PR touches nothing under "Owner only", and no owner question on it is open.
 
@@ -112,7 +113,8 @@ reviews and merges its own PRs by the rules in this file.
 - Claim a step by opening a draft PR with your first commit. Skip any step that has an open PR.
 - A PR that touches shared platform files (publish, scope, summary, export, audit, roles, the
   database model or the loader) also needs an `APPROVE` at the same head from a reviewer of another unit.
-  Each of the two reviewers' latest verdict must be `APPROVE` at the PR's current head (a later
+  Each of the two reviewers' latest verdict must be `APPROVE` at the PR's current head, or carried
+  to it by plain catch-ups as described under Merging (a later
   `APPROVE` never cancels an earlier `CHANGES REQUIRED` from the other); the assigned reviewer of the
   builder's own unit merges once every condition in the Merging section above holds.
 - Keep going from `docs/build-plan.md`. While a PR waits for a review, start the next step in your lane.

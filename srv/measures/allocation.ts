@@ -3,13 +3,14 @@ import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecim
 export interface PlannedLine {
   company_code: string; document_key: string; line_key: string;
   basis: 'DOCUMENT' | 'LOCAL'; currency: string; amount: string;
-  shares: Array<{ account_line: string; share: string; cost_center: string; wbs_element: string; gl_account: string }>;
+  shares: Array<{ account_line: string; distribution: 'SINGLE'|'PERCENT'|'QUANTITY'|'VALUE'; share: string; cost_center: string; wbs_element: string; gl_account: string }>;
 }
 export interface AllocationOptions { currency_decimals: Record<string, number>; rounding: 'HALF_EVEN'; }
 export interface AllocatedShare { company_code: string; document_key: string; line_key: string; basis: 'DOCUMENT' | 'LOCAL'; currency: string; account_line: string; cost_center: string; wbs_element: string; gl_account: string; amount: string; }
 const fail = (reason: string): never => { throw new Error(`Allocation input rejected: ${reason}`); };
 const zero = (): Decimal => parseDecimal('0');
 const cmpText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+const distributions = ['SINGLE', 'PERCENT', 'QUANTITY', 'VALUE'] as const;
 function roundedRatio(amount: Decimal, share: Decimal, total: Decimal, places: number): Decimal {
   const pow = (n: number) => 10n ** BigInt(n);
   let numerator = amount.coefficient * share.coefficient;
@@ -41,9 +42,13 @@ export function allocatePlanned(lines: PlannedLine[], options: AllocationOptions
       wbs_element: '', gl_account: '', amount: toFixedDecimal(amount, places) }); continue; }
     const ordered = [...line.shares].sort((a,b) => cmpText(a.account_line,b.account_line));
     if (ordered.some(s => !s.account_line || !s.gl_account || !(s.cost_center || s.wbs_element)) || new Set(ordered.map(s => s.account_line)).size !== ordered.length) fail('invalid account line');
+    const distribution = ordered[0]!.distribution;
+    if (!distributions.includes(distribution) || ordered.some(s => s.distribution !== distribution)) fail('account split distribution required and consistent');
     const shares = ordered.map(s => parseDecimal(s.share));
     if (shares.some(s => compareDecimal(s, zero()) <= 0)) fail('positive shares required');
     const total = shares.reduce(addDecimal, zero());
+    if (distribution === 'SINGLE' && (shares.length !== 1 || compareDecimal(shares[0]!, parseDecimal('1')) !== 0)) fail('SINGLE distribution requires one share of 1');
+    if (distribution === 'PERCENT' && compareDecimal(total, parseDecimal('100')) !== 0) fail('PERCENT shares must total 100');
     const parts = shares.map(s => roundedRatio(amount, s, total, places));
     const largest = shares.reduce((best, cur, i) => compareDecimal(cur, shares[best]!) > 0 ? i : best, 0);
     parts[largest] = addDecimal(parts[largest]!, subtractDecimal(amount, parts.reduce(addDecimal, zero())));
@@ -60,7 +65,7 @@ const scopeKeys = ['cost_centers','wbs_elements','gl_accounts'] as const;
 function validateSavedScope(s: unknown): asserts s is SavedScope {
   if (!s || typeof s !== 'object') return fail('invalid saved scope');
   const v = s as Record<string, unknown>;
-  if (Object.keys(v).sort().join('|') !== ['combine','cost_centers','gl_accounts','name','revision','version','wbs_elements'].sort().join('|') || v.revision !== 'scope-v1' || typeof v.name !== 'string' || !/^[A-Za-z0-9 ._-]{1,60}$/.test(v.name) || !Number.isInteger(v.version) || (v.version as number) < 1 || (v.combine !== 'ALL' && v.combine !== 'ANY')) fail('invalid saved scope');
+  if (Object.keys(v).sort().join('|') !== ['combine','cost_centers','gl_accounts','name','revision','version','wbs_elements'].sort().join('|') || v.revision !== 'scope-v1' || typeof v.name !== 'string' || !/^[A-Za-z0-9 ._-]{1,60}$/.test(v.name) || !Number.isSafeInteger(v.version) || (v.version as number) < 1 || (v.combine !== 'ALL' && v.combine !== 'ANY')) fail('invalid saved scope');
   for (const key of scopeKeys) if (!Array.isArray(v[key]) || (v[key] as unknown[]).length > 1000 || new Set(v[key] as unknown[]).size !== (v[key] as unknown[]).length || (v[key] as unknown[]).some(x => typeof x !== 'string' || !/^[A-Za-z0-9._/-]{1,24}$/.test(x))) fail('invalid saved scope criteria');
   if (!scopeKeys.some(key => (v[key] as string[]).length)) fail('scope criterion required');
 }

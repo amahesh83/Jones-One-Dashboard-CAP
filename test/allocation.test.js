@@ -30,17 +30,32 @@ test('saved scopes are strict, versioned, and ALL or ANY across listed dimension
   const base = { revision: 'scope-v1', name: 'IT', version: 2, combine: 'ALL', cost_centers: ['CC10'], wbs_elements: [], gl_accounts: ['620000'] };
   assert.deepEqual(applySavedScope(allocated, parseSavedScope(JSON.stringify(base))), []);
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, version: 0 })), /scope/);
+  for (const version of ['9007199254740992', '9007199254740993']) {
+    assert.throws(() => parseSavedScope(`{"revision":"scope-v1","name":"IT","version":${version},"combine":"ALL","cost_centers":["CC10"],"wbs_elements":[],"gl_accounts":["620000"]}`), /scope/);
+  }
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, cost_centers: [] , gl_accounts: [] })), /criterion/);
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, cost_centers: ['CC 10'] })), /scope/);
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, combine: ['ALL'] })), /scope/);
   assert.throws(() => applySavedScope(allocated, { ...base, combine: ['ALL'] }), /scope/);
   assert.throws(() => applySavedScope(allocated, { ...base, cost_centers: [], gl_accounts: [] }), /criterion/);
 });
+test('ANY and ALL differ for the same criteria when only one row matches one criterion', () => {
+  const rows = [
+    { company_code: 'C001', document_key: 'PO1', line_key: '10', basis: 'DOCUMENT', currency: 'EUR', account_line: '001', cost_center: 'CC10', wbs_element: '', gl_account: '620000', amount: '1.00' },
+    { company_code: 'C001', document_key: 'PO2', line_key: '20', basis: 'DOCUMENT', currency: 'EUR', account_line: '001', cost_center: 'CC10', wbs_element: '', gl_account: '610000', amount: '2.00' },
+  ];
+  const scope = { revision: 'scope-v1', name: 'IT', version: 2, cost_centers: ['CC10'], wbs_elements: [], gl_accounts: ['620000'] };
+  assert.deepEqual(applySavedScope(rows, { ...scope, combine: 'ALL' }).map(row => row.amount), ['1.00']);
+  assert.deepEqual(applySavedScope(rows, { ...scope, combine: 'ANY' }).map(row => row.amount), ['1.00', '2.00']);
+});
+test('percentage account splits must total exactly 100 before allocating a PO line', () => {
+  assert.throws(() => allocatePlanned([input.incomplete_percentage], input.options), /percent shares must total 100/i);
+});
 test('rounding remainder goes to the largest share after the first line', () => {
   const line = { ...input.lines[0], amount: '0.01', shares: [
-    { account_line: '001', share: '1', cost_center: 'CC10', wbs_element: '', gl_account: '600000' },
-    { account_line: '002', share: '2', cost_center: 'CC20', wbs_element: '', gl_account: '600000' },
-    { account_line: '003', share: '1', cost_center: 'CC30', wbs_element: '', gl_account: '600000' }
+    { account_line: '001', distribution: 'QUANTITY', share: '1', cost_center: 'CC10', wbs_element: '', gl_account: '600000' },
+    { account_line: '002', distribution: 'QUANTITY', share: '2', cost_center: 'CC20', wbs_element: '', gl_account: '600000' },
+    { account_line: '003', distribution: 'QUANTITY', share: '1', cost_center: 'CC30', wbs_element: '', gl_account: '600000' }
   ] };
   assert.deepEqual(allocatePlanned([line], input.options).map(row => row.amount), ['0.00','0.01','0.00']);
 });

@@ -17,6 +17,7 @@
 // Invoiced does this through stageInvoiced, publishInvoiced and rollbackInvoiced at the end of this file.
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 
 const VERSIONS = 'jod.mart.Versions';
 const ACTIVE = 'jod.mart.Active';
@@ -133,3 +134,23 @@ export function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]
 }
 export const publishInvoiced = (db: any, version: number): Promise<void> => publishMeasure(db, 'invoiced', version);
 export const rollbackInvoiced = (db: any): Promise<number> => rollbackMeasure(db, 'invoiced');
+
+// Committed uses the shared publication pointer and checks its CORE rows by document month and currency.
+export async function stageCommitted(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+  const { SELECT } = (cds as any).ql;
+  return stageMeasure(db, 'committed', load_id, expected, async () => {
+    const rows = await db.run(SELECT.from('jod.core.CommittedLines').where({ load_id }));
+    const totals = new Map<string, any>();
+    for (const row of rows) for (const [basis, amount, currency] of [
+      ['DOCUMENT', row.amount_document, row.currency_document], ['LOCAL', row.amount_local, row.currency_local],
+    ]) {
+      const period = String(row.document_date).slice(0, 7);
+      const key = [row.company_code, period, basis, currency].join('\0');
+      const found = totals.get(key) ?? { company_code: row.company_code, period, basis, currency, lines: 0, total: '0' };
+      found.lines += 1;
+      found.total = toFixedDecimal(addDecimal(parseDecimal(found.total), parseDecimal(String(amount))), 6);
+      totals.set(key, found);
+    }
+    return [...totals.values()];
+  });
+}

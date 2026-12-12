@@ -9,6 +9,7 @@ import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
 import { bindMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
 import { chosenCompanies, limit, namesAllowed, refuse } from './scope.ts';
+import { isUnsupportedRankingFunction } from './query-options.ts';
 import { checkVersion, liveVersion } from './summary.ts';
 
 // Whether a query, at any depth, carries a free-text search: it looks in every text column, names included.
@@ -20,6 +21,19 @@ const searches = (node: unknown): boolean => Array.isArray(node) ? node.some(sea
 const pages = (node: unknown): boolean => Array.isArray(node) ? node.some(pages)
   : !!node && typeof node === 'object'
     && (Number((node as any).limit?.offset?.val) > 0 || Object.values(node).some(pages));
+
+// CAP represents OData data aggregation transformations such as `topcount` as CQN functions. This
+// ranking shape is not supported by our SQL path; forwarding it lets a database error (including
+// SQL details) escape as a server failure. Reject it before any company/version lookup, audit
+// write, or data query.
+function refuseUnsupportedQueryShapes(req: any): void {
+  const containsUnsupportedFunction = (node: unknown): boolean => Array.isArray(node) ? node.some(containsUnsupportedFunction)
+    : !!node && typeof node === 'object'
+      && (isUnsupportedRankingFunction((node as any).func) || Object.values(node).some(containsUnsupportedFunction));
+  if (containsUnsupportedFunction(req.query?.SELECT)) {
+    refuse(400, 'This OData query shape is not supported', 'UnsupportedQueryShape');
+  }
+}
 
 // Every column a query mentions: selected, filtered, sorted, grouped, or tested inside a step of a path
 // (a read by key, `Lines(name='x')`, is a filter written on the step of the source).
@@ -119,6 +133,7 @@ export function scopeReads(service: any, measure: string, subject: string): void
   // '*' so an entity added later is scoped without anyone remembering to.
   service.before('READ', '*', async (req: any) => {
     // First, before anything is read: a refused query touches no data and leaves no audit row.
+    refuseUnsupportedQueryShapes(req);
     refuseTraversal(req);
     refuseMixedTotals(req);
     // As in the export: an entity with a name column nobody marked is set up wrongly, and nobody reads it.

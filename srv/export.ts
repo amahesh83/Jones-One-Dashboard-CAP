@@ -15,6 +15,7 @@
 // A decimal column is money, with @jod.currency naming its currency column, or a plain number marked
 // @jod.number (a quantity, a percentage).
 //   @jod.export.date       the column the date range filters on, of type Date (leave out if there is none)
+//   @jod.export.period     a YYYY-MM column the period range filters on (instead of @jod.export.date)
 // The entity's source must be shown to hold one measure only: a view marked `@jod.measure`, or a shared table
 // whose `measure` column the entity keeps (srv/measure-source.ts). The order must not use a `@jod.name` column.
 // and on a column: `@jod.currency: '<column>'` marks an amount in that currency column, and `@jod.name`
@@ -29,6 +30,7 @@ import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts'
 import { checkDates, liveVersion } from './summary.ts';
 
 export const MAX_EXPORT_ROWS = 5000;
+const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
 const TYPES = {
   csv: 'text/csv; charset=utf-8',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -86,13 +88,22 @@ function checkEntity(entity: any, entityName: string): string {
   }
   if (!/^[a-z0-9-]+$/.test(entity['@jod.export.file'])) throw bad('@jod.export.file is a lowercase word');
   const date = entity['@jod.export.date'];
+  const period = entity['@jod.export.period'];
   // A date range is compared as YYYY-MM-DD bounds, which only a date column answers correctly.
   if (date !== undefined && !(known(date) && elements[date].type === 'cds.Date')) {
     throw bad('@jod.export.date must be a column of type Date');
   }
+  if (period !== undefined && !(known(period) && elements[period].type === 'cds.String')) {
+    throw bad('@jod.export.period must be a string column');
+  }
+  if (period !== undefined && elements[period]['@jod.name']) {
+    throw bad('@jod.export.period cannot be a name column');
+  }
+  if (date !== undefined && period !== undefined) throw bad('choose either @jod.export.date or @jod.export.period');
   if (!known('company_code') || !known('version')) throw bad('it needs company_code and version columns');
   // What the OData contract leaves out must not come back through the file, by value or by the order of the rows.
-  const hidden = [...columns, ...order, ...(date === undefined ? [] : [date])].find((name) => elements[name]['@cds.api.ignore']);
+  const hidden = [...columns, ...order, ...(date === undefined ? [] : [date]), ...(period === undefined ? [] : [period])]
+    .find((name) => elements[name]['@cds.api.ignore']);
   if (hidden) throw bad(`${hidden} is marked @cds.api.ignore`);
   for (const name of columns) {
     const currency = elements[name]['@jod.currency'];
@@ -115,9 +126,22 @@ function checkEntity(entity: any, entityName: string): string {
     }
   }
   // A name column nobody marked would go to every viewer, or order the rows for them, so it has to say so.
-  const unmarked = unmarkedName(elements, [...columns, ...order]);
+  const unmarked = unmarkedName(elements, [...columns, ...order, ...(period === undefined ? [] : [period])]);
   if (unmarked) throw bad(`${unmarked} looks like a name but is not marked @jod.name`);
   return source;
+}
+
+function checkPeriods(period_from?: unknown, period_to?: unknown): void {
+  const hasFrom = period_from !== undefined && period_from !== null && period_from !== '';
+  const hasTo = period_to !== undefined && period_to !== null && period_to !== '';
+  if (hasFrom !== hasTo) refuse(400, 'Give both periods or neither');
+  if ((hasFrom && (typeof period_from !== 'string' || !PERIOD.test(period_from))) ||
+    (hasTo && (typeof period_to !== 'string' || !PERIOD.test(period_to)))) {
+    refuse(400, 'Periods must use YYYY-MM');
+  }
+  if (period_from && period_to && (period_from as string) > (period_to as string)) {
+    refuse(400, 'The periods are the wrong way round');
+  }
 }
 
 export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string }) {
@@ -136,8 +160,9 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   const companies = await chosenCompanies(db, user.id, choice);
   if (format !== 'csv' && format !== 'xlsx') refuse(400, 'format must be csv or xlsx');
   if (!expected_version) refuse(400, 'expected_version is required: the version shown on screen');
-  if (date_from && !setting('date')) refuse(400, 'This view has no date to filter on');
-  checkDates(date_from, date_to);
+  if (date_from && !setting('date') && !setting('period')) refuse(400, 'This view has no date to filter on');
+  if (setting('period')) checkPeriods(date_from, date_to);
+  else checkDates(date_from, date_to);
   const live = await liveVersion(db, companies, measure);
   if (live.version !== expected_version) {
     refuse(409, 'The data has changed since this view was loaded; refresh and export again', 'VersionChanged');
@@ -147,10 +172,15 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   const where: Record<string, unknown> = { version: live.version, company_code: { in: live.published } };
   // Version numbers are counted per measure: a table that holds several measures is read for this one only.
   if (needsMeasureFilter(entity, measure)) where.measure = measure;
-  if (date_from) where[setting('date')] = { between: date_from, and: date_to };
+  const rangeColumn = setting('period') ?? setting('date');
+  if (date_from) where[rangeColumn] = { between: date_from, and: date_to };
   // One more than the limit, so "too many" is known without reading them all.
   const found = await db.run(SELECT.from(source).where(where).orderBy(...setting('order')).limit(MAX_EXPORT_ROWS + 1));
   if (found.length > MAX_EXPORT_ROWS) refuse(422, 'Narrow the filter: more than 5,000 rows', 'TooManyRows');
+  const periodColumn = setting('period');
+  if (periodColumn && found.some((row: any) => typeof row[periodColumn] !== 'string' || !PERIOD.test(row[periodColumn]))) {
+    throw new Error(`${periodColumn} contains a value that is not YYYY-MM`);
+  }
 
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
   const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
@@ -199,7 +229,7 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
       ['data_version', String(live.version)],
       ['companies', live.published.join(' ')],
       ['companies_not_published', live.missing.join(' ') || 'none'],
-      [setting('date') ? `${setting('date')}s` : 'dates', date_from ? `${date_from} to ${date_to}` : 'all'],
+      [setting('period') ? 'periods' : setting('date') ? `${setting('date')}s` : 'dates', date_from ? `${date_from} to ${date_to}` : 'all'],
       ['company_names', named ? 'shown' : 'withheld'],
       ['exported_at', new Date().toISOString()],
       ['exported_by', user.id],

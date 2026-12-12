@@ -21,31 +21,41 @@ const headerKey = (row: any) => `${row.BUKRS}\0${row.GJAHR}\0${row.BELNR}`;
 const itemKey = (row: any) => `${row.BUKRS}\0${row.GJAHR}\0${row.BELNR}\0${row.BUZEI}`;
 const documentKey = (row: any) => `${row.BUKRS}\0${row.BELNR}`;
 
-function resolveHeader(byNumber: Map<string, any[]>, company: string, document: string, year: string): any {
+function reversalTarget(byNumber: Map<string, any[]>, company: string, document: string, year: string): any | undefined {
   const candidates = byNumber.get(`${company}\0${document}`) ?? [];
   const sameYear = candidates.filter((candidate) => String(candidate.GJAHR) === String(year));
-  const found = sameYear.length === 1 ? sameYear[0] : sameYear.length ? undefined : candidates.length === 1 ? candidates[0] : undefined;
-  if (!found) throw new Error('Paid document reference is missing or ambiguous in the load');
+  const found = sameYear.length === 1 ? sameYear[0] : sameYear.length > 1 ? undefined : candidates.length === 1 ? candidates[0] : undefined;
+  if (sameYear.length > 1 || (!sameYear.length && candidates.length > 1)) throw new Error('Paid reversal reference is ambiguous in the load');
   return found;
 }
 
-function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string, any> {
-  const pairs = new Map<string, any>();
+interface ReversalPair { header?: any; document: string }
+
+function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string, ReversalPair> {
+  const pairs = new Map<string, ReversalPair>();
+  const reversalOwners = new Map<string, string>();
   for (const header of headers) {
     if (!header.STBLG || !PAYMENT_TYPES.has(String(header.BLART ?? ''))) continue;
-    const target = resolveHeader(byNumber, String(header.BUKRS), String(header.STBLG), String(header.GJAHR));
-    if (!PAYMENT_TYPES.has(String(target.BLART ?? ''))) throw new Error('Paid reversal target is not a payment document');
-    if (target.STBLG && String(target.STBLG) !== String(header.BELNR)) throw new Error('Paid reversal links are contradictory');
+    const target = reversalTarget(byNumber, String(header.BUKRS), String(header.STBLG), String(header.GJAHR));
+    if (target && !PAYMENT_TYPES.has(String(target.BLART ?? ''))) throw new Error('Paid reversal target is not a payment document');
+    if (target?.STBLG && String(target.STBLG) !== String(header.BELNR)) throw new Error('Paid reversal links are contradictory');
     const ownDate = sapDay(header.BUDAT);
-    const targetDate = sapDay(target.BUDAT);
-    if (!ownDate || !targetDate) throw new Error('Paid reversal document date is missing');
-    const isReversing = targetDate < ownDate || (targetDate === ownDate && String(target.BELNR) < String(header.BELNR));
+    const targetDate = target ? sapDay(target.BUDAT) : undefined;
+    const reciprocal = target && String(target.STBLG ?? '') === String(header.BELNR);
+    const isReversing = ownDate && targetDate
+      ? targetDate < ownDate || (targetDate === ownDate && String(target.BELNR) < String(header.BELNR))
+      : Boolean(reciprocal && !ownDate && targetDate);
     const original = isReversing ? target : header;
     const reversal = isReversing ? header : target;
     const key = headerKey(original);
+    const pair: ReversalPair = { header: reversal, document: String(reversal?.BELNR ?? header.STBLG) };
+    const reversalKey = reversal ? headerKey(reversal) : `${header.BUKRS}\0${header.GJAHR}\0${header.STBLG}`;
+    const owner = reversalOwners.get(reversalKey);
+    if (owner && owner !== key) throw new Error('Paid reversal document is linked to multiple payments');
+    reversalOwners.set(reversalKey, key);
     const previous = pairs.get(key);
-    if (previous && headerKey(previous) !== headerKey(reversal)) throw new Error('Paid payment has multiple reversal targets');
-    pairs.set(key, reversal);
+    if (previous && previous.document !== pair.document) throw new Error('Paid payment has multiple reversal targets');
+    pairs.set(key, pair);
   }
   return pairs;
 }
@@ -74,7 +84,7 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     byNumber.set(documentKey(header), [...(byNumber.get(documentKey(header)) ?? []), header]);
   }
   const pairs = reversalPairs(headers, byNumber);
-  const reversalHeaders = new Set([...pairs.values()].map(headerKey));
+  const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
   const localCurrency = Object.fromEntries(companies.map((row: any) => [row.BUKRS, row.WAERS]));
   const decimals = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, Number(row.CURRDEC)]));
   const paymentKey = new Map(postingKeys.map((row: any) => [String(row.BSCHL), row.XZAHL === 'X']));
@@ -101,7 +111,7 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     if (!/^[A-Z]{3}$/.test(documentCurrency) || !/^[A-Z]{3}$/.test(local ?? '')) throw new Error('Paid currency is missing or invalid');
     rows.push({
       company_code: item.BUKRS, payment_key: item.BELNR, line_key: item.BUZEI, source_year: String(item.GJAHR), event_key: eventKey,
-      payment_date: eventDate, document_type: header.BLART, posting_key: String(item.BSCHL), debit_credit: item.SHKZG,
+      payment_date: eventDate, document_type: String(header?.BLART ?? ''), posting_key: String(item.BSCHL), debit_credit: item.SHKZG,
       entry_type, reversal: reversal ? 'Y' : 'N', gross_document: externalAmount(item.WRBTR, documentCurrency, decimals),
       currency_document: documentCurrency, gross_local: externalAmount(item.DMBTR, local, decimals), currency_local: local,
     });
@@ -109,11 +119,13 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
 
   // Reversed payments contribute their original source line twice: once on posting and once on the
   // linked reversal date. The reversal document's own amount and line key never replace the source.
-  for (const [originalKey, reversalHeader] of pairs) {
+  for (const [originalKey, pair] of pairs) {
     const original = headerByKey.get(originalKey)!;
     const posted = sapDay(original.BUDAT);
-    const reversed = sapDay(reversalHeader.BUDAT);
+    const reversed = pair.header ? sapDay(pair.header.BUDAT) : undefined;
     const originalItems = itemsByDocument.get(originalKey) ?? [];
+    const fallback = originalItems.map((item) => sapDay(item.AUGDT)).find(Boolean);
+    const undo = reversed ?? fallback;
     for (const item of originalItems) {
       const key = String(item.BSCHL);
       const special = String(item.UMSKZ ?? '');
@@ -123,9 +135,8 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
       if (!posted) throw new Error('Paid posting date is missing or invalid');
       const entry = downPayment ? 'DOWN_PAYMENT' : 'CASH_PAYMENT';
       addRow(item, original, entry, posted, false, String(original.BELNR));
-      const undo = reversed ?? sapDay(item.AUGDT);
       if (!undo) throw new Error('Paid reversal date is missing');
-      addRow(item, original, entry, undo, true, String(reversalHeader.BELNR));
+      addRow(item, original, entry, undo, true, pair.document);
     }
   }
 
@@ -156,17 +167,18 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
   // are excluded; cash payments retain only their own amount, while other signed rows stay separate.
   for (const [groupKey, items] of clearedBy) {
     const [company, year, clearing] = groupKey.split('\0');
-    const clearingHeader = resolveHeader(byNumber, company, clearing, year);
-    if (EXCLUDED_TYPES.has(String(clearingHeader.BLART ?? '')) || pairs.has(headerKey(clearingHeader)) ||
-        reversalHeaders.has(headerKey(clearingHeader))) continue;
-    const ownPayment = (itemsByDocument.get(headerKey(clearingHeader)) ?? [])
+    const clearingKey = `${company}\0${year}\0${clearing}`;
+    const clearingHeader = headerByKey.get(clearingKey);
+    const clearingType = String(clearingHeader?.BLART ?? '');
+    if (EXCLUDED_TYPES.has(clearingType) || pairs.has(clearingKey) || reversalHeaders.has(clearingKey)) continue;
+    const ownPayment = (clearingHeader ? itemsByDocument.get(headerKey(clearingHeader)) ?? [] : [])
       .filter((item) => paymentKey.get(String(item.BSCHL)) === true && !item.UMSKZ);
     const ownCurrencies = new Set(ownPayment.map((item) => String(item.WAERS)));
     const when = sapDay(items[0].AUGDT);
     if (!when) continue;
     for (const item of items) {
-      if (String(item.BELNR) === clearing && String(item.GJAHR) === String(clearingHeader.GJAHR)) continue;
-      if (item.UMSKZ || (PAYMENT_TYPES.has(String(clearingHeader.BLART ?? '')) && ownPayment.length &&
+      if (String(item.BELNR) === clearing && String(item.GJAHR) === String(year)) continue;
+      if (item.UMSKZ || (PAYMENT_TYPES.has(clearingType) && ownPayment.length &&
           (!ownCurrencies.has(String(item.WAERS)) || !CREDIT_MEMO_KEYS.has(String(item.BSCHL))))) continue;
       addRow(item, clearingHeader, 'CLEARING', when, false, clearing);
     }

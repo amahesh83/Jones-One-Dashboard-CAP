@@ -1,0 +1,14 @@
+{
+  "currency_decimals": { "BHD": 3, "JPY": 0, "EUR": 2, "USD": 2 },
+  "company_currencies": { "S001": "JPY", "S002": "BHD" },
+  "companies": ["S001", "S002"],
+  "controls": [
+    ["DOCUMENT", "S001", "BHD", 4, "80"],
+    ["DOCUMENT", "S001", "USD", 1, "12.34"],
+    ["DOCUMENT", "S001", "EUR", 1, "0.00"],
+    ["LOCAL", "S001", "JPY", 6, "923"],
+    ["DOCUMENT", "S002", "JPY", 1, "100"],
+    ["DOCUMENT", "S002", "USD", 1, "9.87"],
+    ["LOCAL", "S002", "BHD", 2, "1.484"]
+  ]
+}

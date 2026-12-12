@@ -107,9 +107,10 @@ function checkEntity(entity: any, entityName: string): string {
     if (/^cds\.(Decimal|DecimalFloat|Double)$/.test(elements[name].type) && currency === undefined) {
       throw bad(`${name} is a decimal without @jod.currency`);
     }
-    // A name column nobody marked would go to every viewer, so one has to say so.
-    if (/name/i.test(name) && !elements[name]['@jod.name']) throw bad(`${name} looks like a name but is not marked @jod.name`);
   }
+  // A name column nobody marked would go to every viewer, or order the rows for them, so it has to say so.
+  const unmarked = [...columns, ...order].find((name) => /name/i.test(name) && !elements[name]['@jod.name']);
+  if (unmarked) throw bad(`${unmarked} looks like a name but is not marked @jod.name`);
   return source;
 }
 

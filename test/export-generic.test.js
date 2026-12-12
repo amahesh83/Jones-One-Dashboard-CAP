@@ -85,6 +85,8 @@ const wrong = {
   CurrencyIsANumber: entity({ elements: { ...entity().elements, currency_document: element({ type: 'cds.Integer' }) } }),
   CurrencyIsAnAmount: entity({ elements: { ...entity().elements,
     currency_document: element({ '@jod.currency': 'document_key' }) } }),
+  SortsByUnmarkedName: entity({ '@jod.export.order': ['supplier_name'],
+    elements: { ...entity().elements, supplier_name: element() } }),
   UnmarkedName: entity({ '@jod.export.columns': ['document_key', 'supplier_name'],
     elements: { ...entity().elements, supplier_name: element() } }),
 };

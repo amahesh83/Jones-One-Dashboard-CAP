@@ -68,3 +68,12 @@ test('a viewer cannot test a guessed name by reading it as a key', async () => {
     delete key['@jod.name'];
   }
 });
+
+test('a viewer keeps the results of $compute when names are left out', async () => {
+  for (const user of ['viewer', 'admin']) {
+    const { status, body } = await read(user, '$compute=version add 1 as next_version&$top=2');
+    assert.equal(status, 200, user);
+    assert.ok(body.value.every((row) => row.next_version === 2 && row.document_key), user);
+    assert.equal(body.value.some((row) => 'reversal_document' in row), user === 'admin', user);
+  }
+});

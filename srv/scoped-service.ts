@@ -66,8 +66,12 @@ function withholdNames(req: any): void {
     refuse(403, 'Names are not available to your role');
   }
   if (!select.columns || select.columns.includes('*')) {
-    select.columns = Object.keys(elements).filter((name) => !names.includes(name) && !elements[name].isAssociation)
+    // Only the wildcard is spelled out; anything listed beside it ($compute results) stays, checked above.
+    const listed = new Set((select.columns ?? []).map((column: any) => column.as ?? column.ref?.[0]));
+    const visible = Object.keys(elements)
+      .filter((name) => !names.includes(name) && !elements[name].isAssociation && !listed.has(name))
       .map((name) => ({ ref: [name] }));
+    select.columns = (select.columns ?? ['*']).flatMap((column: unknown) => (column === '*' ? visible : [column]));
   }
 }
 

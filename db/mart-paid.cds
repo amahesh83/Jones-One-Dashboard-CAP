@@ -13,7 +13,9 @@ view PaidLines as select from core.PaidLines as paid
   key paid.currency,
   key paid.month,
   key paid.entry_class,
+  key paid.source_year,
   key paid.payment_key,
   key paid.line_key,
+  key paid.event_key,
       paid.amount
 };

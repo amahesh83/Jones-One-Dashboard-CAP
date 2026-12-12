@@ -3,37 +3,51 @@ import { calculatePaidDetails } from './measures/paid.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 
 const PAYMENT_TYPES = new Set(['ZP', 'KZ']);
-const INVOICE_KEYS = new Set(['31', '32']);
+const EXCLUDED_TYPES = new Set(['ZR']);
+const DOWN_PAYMENTS = new Set(['A']);
+const DOWN_PAYMENT_REQUESTS = new Set(['F']);
+const CREDIT_MEMO_KEYS = new Set(['21']);
 
-const sapDay = (value: unknown): string => {
+const sapDay = (value: unknown): string | undefined => {
   const text = String(value ?? '');
-  if (!/^\d{8}$/.test(text) || text === '00000000') throw new Error('Paid posting date is missing or invalid');
+  if (!/^\d{8}$/.test(text) || text === '00000000') return undefined;
   const day = `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
   const date = new Date(`${day}T00:00:00Z`);
-  if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== day) throw new Error('Paid posting date is invalid');
+  if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== day) throw new Error('Paid source date is invalid');
   return day;
 };
 
 const headerKey = (row: any) => `${row.BUKRS}\0${row.GJAHR}\0${row.BELNR}`;
-const docKey = (row: any) => `${row.BUKRS}\0${row.BELNR}`;
+const itemKey = (row: any) => `${row.BUKRS}\0${row.GJAHR}\0${row.BELNR}\0${row.BUZEI}`;
+const documentKey = (row: any) => `${row.BUKRS}\0${row.BELNR}`;
 
-function reversalHeaders(headers: any[]): Set<string> {
-  const byNumber = new Map<string, any[]>();
-  for (const row of headers) byNumber.set(docKey(row), [...(byNumber.get(docKey(row)) ?? []), row]);
-  const reversed = new Set<string>();
-  for (const row of headers) {
-    if (!row.STBLG || !PAYMENT_TYPES.has(String(row.BLART ?? ''))) continue;
-    const candidates = byNumber.get(`${row.BUKRS}\0${row.STBLG}`) ?? [];
-    const sameYear = candidates.filter((candidate) => candidate.GJAHR === row.GJAHR);
-    const target = sameYear.length === 1 ? sameYear[0] : candidates.length === 1 ? candidates[0] : undefined;
-    if (!target) throw new Error('Paid reversal reference has no document in the load');
-    const rowDate = sapDay(row.BUDAT);
+function resolveHeader(byNumber: Map<string, any[]>, company: string, document: string, year: string): any {
+  const candidates = byNumber.get(`${company}\0${document}`) ?? [];
+  const sameYear = candidates.filter((candidate) => String(candidate.GJAHR) === String(year));
+  const found = sameYear.length === 1 ? sameYear[0] : sameYear.length ? undefined : candidates.length === 1 ? candidates[0] : undefined;
+  if (!found) throw new Error('Paid document reference is missing or ambiguous in the load');
+  return found;
+}
+
+function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string, any> {
+  const pairs = new Map<string, any>();
+  for (const header of headers) {
+    if (!header.STBLG || !PAYMENT_TYPES.has(String(header.BLART ?? ''))) continue;
+    const target = resolveHeader(byNumber, String(header.BUKRS), String(header.STBLG), String(header.GJAHR));
+    if (!PAYMENT_TYPES.has(String(target.BLART ?? ''))) throw new Error('Paid reversal target is not a payment document');
+    if (target.STBLG && String(target.STBLG) !== String(header.BELNR)) throw new Error('Paid reversal links are contradictory');
+    const ownDate = sapDay(header.BUDAT);
     const targetDate = sapDay(target.BUDAT);
-    if (targetDate < rowDate || (targetDate === rowDate && String(target.BELNR) < String(row.BELNR))) {
-      reversed.add(headerKey(row));
-    }
+    if (!ownDate || !targetDate) throw new Error('Paid reversal document date is missing');
+    const isReversing = targetDate < ownDate || (targetDate === ownDate && String(target.BELNR) < String(header.BELNR));
+    const original = isReversing ? target : header;
+    const reversal = isReversing ? header : target;
+    const key = headerKey(original);
+    const previous = pairs.get(key);
+    if (previous && headerKey(previous) !== headerKey(reversal)) throw new Error('Paid payment has multiple reversal targets');
+    pairs.set(key, reversal);
   }
-  return reversed;
+  return pairs;
 }
 
 function externalAmount(value: unknown, currency: string, decimals: Record<string, number>): string {
@@ -53,65 +67,116 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     read('BSIK'), read('BSAK'), read('BKPF'), read('T001'), read('TCURX'), read('TBSL'),
   ]);
   const headerByKey = new Map<string, any>();
-  const headerKeys = new Set<string>();
+  const byNumber = new Map<string, any[]>();
   for (const header of headers) {
-    if (headerKeys.has(headerKey(header))) throw new Error('Duplicate Paid accounting document header');
-    headerKeys.add(headerKey(header));
+    if (headerByKey.has(headerKey(header))) throw new Error('Duplicate Paid accounting document header');
     headerByKey.set(headerKey(header), header);
+    byNumber.set(documentKey(header), [...(byNumber.get(documentKey(header)) ?? []), header]);
   }
-  const reversed = reversalHeaders(headers);
+  const pairs = reversalPairs(headers, byNumber);
+  const reversalHeaders = new Set([...pairs.values()].map(headerKey));
   const localCurrency = Object.fromEntries(companies.map((row: any) => [row.BUKRS, row.WAERS]));
   const decimals = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, Number(row.CURRDEC)]));
-  const paymentKey = new Map(postingKeys.map((row: any) => [row.BSCHL, row.XZAHL === 'X']));
+  const paymentKey = new Map(postingKeys.map((row: any) => [String(row.BSCHL), row.XZAHL === 'X']));
+  const source = [...open, ...cleared];
+  const itemsByDocument = new Map<string, any[]>();
+  const clearedBy = new Map<string, any[]>();
   const seen = new Set<string>();
-  const rows = [...open, ...cleared].map((item: any) => {
-    const unique = `${item.BUKRS}\0${item.GJAHR}\0${item.BELNR}\0${item.BUZEI}`;
-    if (seen.has(unique)) throw new Error('A Paid vendor item is both open and cleared');
-    seen.add(unique);
-    const header = headerByKey.get(headerKey(item));
-    if (!header) throw new Error('Paid vendor item has no accounting document header');
-    const documentType = String(header.BLART ?? '');
-    const specialGl = String(item.UMSKZ ?? '');
-    let entry_type: string;
-    if (PAYMENT_TYPES.has(documentType)) {
-      if (specialGl === 'A') entry_type = 'DOWN_PAYMENT';
-      else if (specialGl === 'F') entry_type = 'DOWN_PAYMENT_REQUEST';
-      else if (specialGl) throw new Error('Paid special G/L code is not mapped');
-      else if (paymentKey.get(item.BSCHL) === true) entry_type = 'CASH_PAYMENT';
-      else entry_type = INVOICE_KEYS.has(String(item.BSCHL)) ? 'INVOICE' : 'CLEARING';
-    } else if (String(item.BSCHL) === '21') entry_type = 'CREDIT_OFFSET';
-    else if (INVOICE_KEYS.has(String(item.BSCHL))) entry_type = 'INVOICE';
-    else entry_type = 'CLEARING';
+  for (const item of source) {
+    if (seen.has(itemKey(item))) throw new Error('A Paid vendor item is both open and cleared');
+    seen.add(itemKey(item));
+    if (!headerByKey.has(headerKey(item))) throw new Error('Paid vendor item has no accounting document header');
+    itemsByDocument.set(headerKey(item), [...(itemsByDocument.get(headerKey(item)) ?? []), item]);
+    const when = sapDay(item.AUGDT);
+    if (item.AUGBL && when) {
+      const year = when.slice(0, 4);
+      const key = `${item.BUKRS}\0${year}\0${item.AUGBL}`;
+      clearedBy.set(key, [...(clearedBy.get(key) ?? []), item]);
+    }
+  }
+  const rows: any[] = [];
+  const addRow = (item: any, header: any, entry_type: string, eventDate: string, reversal: boolean, eventKey: string) => {
     const documentCurrency = String(item.WAERS ?? '');
     const local = localCurrency[item.BUKRS];
     if (!/^[A-Z]{3}$/.test(documentCurrency) || !/^[A-Z]{3}$/.test(local ?? '')) throw new Error('Paid currency is missing or invalid');
-    return {
-      company_code: item.BUKRS,
-      payment_key: item.BELNR,
-      line_key: item.BUZEI,
-      payment_date: sapDay(header.BUDAT),
-      document_type: documentType,
-      posting_key: item.BSCHL,
-      debit_credit: item.SHKZG,
-      entry_type,
-      reversal: reversed.has(headerKey(item)) ? 'Y' : 'N',
-      gross_document: externalAmount(item.WRBTR, documentCurrency, decimals),
-      currency_document: documentCurrency,
-      gross_local: externalAmount(item.DMBTR, local, decimals),
-      currency_local: local,
-    };
-  });
+    rows.push({
+      company_code: item.BUKRS, payment_key: item.BELNR, line_key: item.BUZEI, source_year: String(item.GJAHR), event_key: eventKey,
+      payment_date: eventDate, document_type: header.BLART, posting_key: String(item.BSCHL), debit_credit: item.SHKZG,
+      entry_type, reversal: reversal ? 'Y' : 'N', gross_document: externalAmount(item.WRBTR, documentCurrency, decimals),
+      currency_document: documentCurrency, gross_local: externalAmount(item.DMBTR, local, decimals), currency_local: local,
+    });
+  };
+
+  // Reversed payments contribute their original source line twice: once on posting and once on the
+  // linked reversal date. The reversal document's own amount and line key never replace the source.
+  for (const [originalKey, reversalHeader] of pairs) {
+    const original = headerByKey.get(originalKey)!;
+    const posted = sapDay(original.BUDAT);
+    const reversed = sapDay(reversalHeader.BUDAT);
+    const originalItems = itemsByDocument.get(originalKey) ?? [];
+    for (const item of originalItems) {
+      const key = String(item.BSCHL);
+      const special = String(item.UMSKZ ?? '');
+      const cash = paymentKey.get(key) === true && !special;
+      const downPayment = DOWN_PAYMENTS.has(special) && item.SHKZG === 'S';
+      if (!cash && !downPayment) continue;
+      if (!posted) throw new Error('Paid posting date is missing or invalid');
+      const entry = downPayment ? 'DOWN_PAYMENT' : 'CASH_PAYMENT';
+      addRow(item, original, entry, posted, false, String(original.BELNR));
+      const undo = reversed ?? sapDay(item.AUGDT);
+      if (!undo) throw new Error('Paid reversal date is missing');
+      addRow(item, original, entry, undo, true, String(reversalHeader.BELNR));
+    }
+  }
+
+  // Non-reversed cash and down payments follow the pinned admission and event-date rules.
+  for (const header of headers) {
+    const key = headerKey(header);
+    if (!PAYMENT_TYPES.has(String(header.BLART ?? '')) || pairs.has(key) || reversalHeaders.has(key)) continue;
+    const posted = sapDay(header.BUDAT);
+    for (const item of itemsByDocument.get(key) ?? []) {
+      const posting = String(item.BSCHL);
+      const special = String(item.UMSKZ ?? '');
+      if (DOWN_PAYMENT_REQUESTS.has(special)) continue;
+      if (DOWN_PAYMENTS.has(special) && item.SHKZG === 'S') {
+        if (!posted) throw new Error('Paid posting date is missing or invalid');
+        addRow(item, header, 'DOWN_PAYMENT', posted, false, String(header.BELNR));
+        continue;
+      }
+      if (special || paymentKey.get(posting) !== true) continue;
+      // Open payments on account have neither clearing nor explicit invoice evidence (P8).
+      if (!item.AUGBL && !item.REBZG) continue;
+      const when = item.REBZG ? posted : sapDay(item.AUGDT) ?? posted;
+      if (!when) throw new Error('Paid posting date is missing or invalid');
+      addRow(item, header, 'CASH_PAYMENT', when, false, String(header.BELNR));
+    }
+  }
+
+  // Cleared items describe settlements. The clearing document's own line and special G/L lines
+  // are excluded; cash payments retain only their own amount, while other signed rows stay separate.
+  for (const [groupKey, items] of clearedBy) {
+    const [company, year, clearing] = groupKey.split('\0');
+    const clearingHeader = resolveHeader(byNumber, company, clearing, year);
+    if (EXCLUDED_TYPES.has(String(clearingHeader.BLART ?? '')) || pairs.has(headerKey(clearingHeader)) ||
+        reversalHeaders.has(headerKey(clearingHeader))) continue;
+    const ownPayment = (itemsByDocument.get(headerKey(clearingHeader)) ?? [])
+      .filter((item) => paymentKey.get(String(item.BSCHL)) === true && !item.UMSKZ);
+    const ownCurrencies = new Set(ownPayment.map((item) => String(item.WAERS)));
+    const when = sapDay(items[0].AUGDT);
+    if (!when) continue;
+    for (const item of items) {
+      if (String(item.BELNR) === clearing && String(item.GJAHR) === String(clearingHeader.GJAHR)) continue;
+      if (item.UMSKZ || (PAYMENT_TYPES.has(String(clearingHeader.BLART ?? '')) && ownPayment.length &&
+          (!ownCurrencies.has(String(item.WAERS)) || !CREDIT_MEMO_KEYS.has(String(item.BSCHL))))) continue;
+      addRow(item, clearingHeader, 'CLEARING', when, false, clearing);
+    }
+  }
+
   const { items } = calculatePaidDetails(rows, decimals);
   const entries = items.map((item) => ({
-    load_id,
-    company_code: item.company_code,
-    basis: item.basis,
-    currency: item.currency,
-    month: item.month,
-    entry_class: item.entry_class,
-    payment_key: item.payment_key,
-    line_key: item.line_key,
-    amount: item.amount,
+    load_id, company_code: item.company_code, basis: item.basis, currency: item.currency, month: item.month,
+    entry_class: item.entry_class, source_year: item.source_year, payment_key: item.payment_key, line_key: item.line_key,
+    event_key: item.event_key, amount: item.amount,
   }));
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.PaidLines').entries(entries));

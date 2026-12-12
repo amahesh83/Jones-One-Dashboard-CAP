@@ -25,6 +25,8 @@ export interface PaidDetail {
   entry_class: PaidClass;
   payment_key: string;
   line_key: string;
+  source_year: string;
+  event_key: string;
   amount: string;
 }
 
@@ -32,6 +34,8 @@ interface PaymentRow {
   company_code: string;
   payment_key: string;
   line_key: string;
+  source_year?: string;
+  event_key?: string;
   payment_date: string;
   document_type: string;
   posting_key: string;
@@ -94,7 +98,7 @@ function calculatePaidInternal(rows: PaymentRow[], currencyDecimals: Record<stri
       throw new Error('Paid row key is invalid');
     }
     const rowKey = `${row.payment_key}/${row.line_key}`;
-    const uniqueKey = `${row.company_code}/${rowKey}`;
+    const uniqueKey = `${row.company_code}/${row.source_year ?? ''}/${rowKey}/${row.event_key ?? row.payment_key}`;
     if (seen.has(uniqueKey)) throw new Error('Duplicate Paid row key');
     seen.add(uniqueKey);
     const day = validDate(row.payment_date);
@@ -121,7 +125,8 @@ function calculatePaidInternal(rows: PaymentRow[], currencyDecimals: Record<stri
       toFixedDecimal(amount, places);
       const signed = sign < 0 ? { ...amount, coefficient: -amount.coefficient } : amount;
       items.push({ basis, company_code: row.company_code, currency, month: day.slice(0, 7), entry_class: entryClass,
-        payment_key: row.payment_key, line_key: row.line_key, amount: toFixedDecimal(signed, places) });
+        payment_key: row.payment_key, line_key: row.line_key, source_year: row.source_year ?? '',
+        event_key: row.event_key ?? row.payment_key, amount: toFixedDecimal(signed, places) });
       const key = [basis, row.company_code, currency, day.slice(0, 7)].join('|');
       let current = groups.get(key);
       if (!current) {

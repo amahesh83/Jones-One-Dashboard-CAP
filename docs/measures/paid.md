@@ -4,7 +4,7 @@ Status: **synthetic implementation; SAP source mapping not certified; not reconc
 
 ## Definition
 
-Paid is the signed vendor payment posting amount for payment document types ZP and KZ, grouped by its event month, company, currency and basis. Reversals subtract on the reversal document's own date. Key-21 non-cash postings and other unclassified settlements are reported in separate classes; down payments are separate from Paid. Observed settlement-only and key-21-only months retain `Paid = 0`; a down-payment-only month retains its down-payment class but has no Paid total, matching the reference monthly query. A month with no observed rows stays absent. ZR is excluded.
+Paid follows the pinned reference's payment and clearing events, grouped by event month, company, currency and basis. A ZP/KZ cash posting counts only when it has a clearing document or explicit invoice reference; an open payment on account is excluded. Explicit partial payments use the payment posting date; ordinary cleared payments use the clearing date, falling back to the payment posting date. Reversals reuse the original payment line's amount, currency and source key, subtract on the linked reversal date, and preserve a separate event key. Key-21 non-cash postings and other cleared settlements are reported in separate classes; down payments are separate from Paid. Observed settlement-only and key-21-only months retain `Paid = 0`; a down-payment-only month retains its down-payment class but has no Paid total. ZR clearings are excluded.
 
 ## Tooltip
 
@@ -15,20 +15,21 @@ Paid is the signed vendor payment posting amount for payment document types ZP a
 | Field | Source | Use |
 |---|---|---|
 | Company, document and line keys | BSIK/BSAK: `BUKRS`, `BELNR`, `BUZEI` | Identity and contributing row keys |
-| Document type, date and reversal reference | BKPF: `BLART`, `BUDAT`, `STBLG` | ZP/KZ inclusion, event month and reversal event |
-| Posting key, debit/credit, special G/L | BSIK/BSAK: `BSCHL`, `SHKZG`, `UMSKZ` | Payment, key-21, unclassified and down-payment classes and signs |
+| Document type, date and reversal reference | BKPF: `BLART`, `BUDAT`, `STBLG` | ZP/KZ admission, event month, clearing type and reversal event |
+| Posting key, debit/credit, special G/L | BSIK/BSAK: `BSCHL`, `SHKZG`, `UMSKZ`; TBSL `XZAHL` | Cash eligibility, key-21, unclassified and down-payment classes and signs |
 | Amounts and currencies | BSIK/BSAK: `WRBTR`, `DMBTR`, `WAERS`; T001 `WAERS` | Gross document/local amounts and separate currency groups |
-| Clearing and invoice references | BSIK/BSAK: `AUGDT`, `AUGBL`, `REBZG` | Settled payment and attribution; no invoice amount substitution |
+| Clearing and invoice references | BSIK/BSAK: `AUGDT`, `AUGBL`, `REBZG` | Cash admission and event date; no invoice amount substitution |
 
 ## Rules
 
 | # | Rule | Reference file and lines |
 |---|---|---|
-| P1 | Only ZP/KZ payment document's own posting amount counts as Paid; ZR is excluded. | `backend/paid_rules.py` P1; `tests/test_paid_rules.py` payment and ZR cases |
-| P2/P4 | Use the payment amount, not cleared invoice totals; date each reversal on its own event date. | `backend/paid_rules.py` P4/P8; `tests/test_paid_rules.py` reversal case |
+| P1 | Only TBSL payment-key lines in ZP/KZ documents are cash; ZR clearing groups are excluded. | `backend/paid_rules.py` P1; `tests/test_paid_rules.py` payment and ZR cases |
+| P2/P4/P6 | Use the payment amount, not cleared invoice totals. Explicit partial payments use BUDAT; ordinary clearing uses AUGDT, falling back to payment BUDAT. | `backend/paid_rules.py` P1/P6; `tests/test_paid_rules.py` partial-payment case |
 | P3 | Gross cash is used; net-of-tax Paid is withheld until component separation is verified. | `backend/paid_rules.py` P3; `tests/fixtures/canonical-payment-golden.json` (legacy net fields withheld) |
-| P5 | Posting key 21 is its own confirmed non-cash class; other clearing amounts remain unclassified. | `backend/paid_rules.py` P1/P5; `tests/test_paid_rules.py` key-21 and unclassified cases |
+| P5 | Key 21 is its own confirmed non-cash class; other actual clearing-group amounts remain unclassified. Payment clearing counts only its own cash line and configured key 21; special G/L and the clearing document's own line are skipped. | `backend/paid_rules.py` P1/P5; `tests/test_paid_rules.py` key-21 and unclassified cases |
 | P7 | Down payments are shown separately; requests are excluded. | `backend/paid_rules.py` P7; `tests/test_paid_rules.py` down-payment case |
+| P8 | A reversed payment contributes its original source line on posting date and a negative event on the linked reversal date; an open payment on account is excluded. | `backend/paid_rules.py` P8; `tests/test_paid_rules.py` reversal and reset cases |
 | P10 | Keep document and local amounts and currencies apart; never convert or total across currencies. | `backend/paid_rules.py` P10; `datastore/paid_monthly.py` `PAID_MONTHS`; `tests/test_paid_monthly.py` |
 
 ## Sign and currency basis

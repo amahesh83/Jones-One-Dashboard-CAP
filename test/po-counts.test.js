@@ -28,6 +28,14 @@ test('vendor PO counts match reference distinct ORDERED documents by company, ve
   assert.deepEqual(calculateVendorPoCounts(vendorRows, vendorOptions), expected.vendor_po_counts);
 });
 
+test('vendor ORDERED counts exclude deleted items while F07 retains its Committed exception', () => {
+  const deleted = { ...vendorRows[0], document_key: '2025/DELETED', item_state: 'DELETED' };
+  assert.deepEqual(calculatePoCounts([deleted], { ...options, companies: ['S001'] }), [
+    { company_code: 'S001', po_headers: 1, po_lines: 1 },
+  ]);
+  assert.deepEqual(calculateVendorPoCounts([deleted], { ...vendorOptions, companies: ['S001'], vendors: ['V1'] }), []);
+});
+
 test('vendor count deduplicates PO lines but keeps the same document identity separate by company', () => {
   const sameDocument = vendorRows.filter((row) => row.document_key === '2025/D1' && row.vendor_code === 'V1' && row.currency === 'EUR');
   assert.deepEqual(calculateVendorPoCounts(sameDocument, vendorOptions), [

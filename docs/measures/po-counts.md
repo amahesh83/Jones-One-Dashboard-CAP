@@ -13,7 +13,8 @@ header and forty lines; joined row multiplicity never increases the header count
 The separate `vendor_po_counts` result counts distinct ORDERED PO documents per company, vendor and
 currency from normalized vendor PO-line facts. It never changes F07's company-only header/line groups.
 The vendor grouping preserves the reference's company/document identity and keeps currency groups
-separate; the Vendors 360 screen in step 5.12 consumes this result.
+separate; the Vendors 360 screen in step 5.12 consumes this result. Vendor ORDERED counts exclude
+deleted PO items under owner decision A24b, even though F07 retains Committed's deleted-line exception.
 
 Eligibility applies the selected company scope, inclusive PO document-date bounds `[start, end]`,
 the configured Committed categories, and configured Committed included states. A line whose state is
@@ -31,6 +32,7 @@ currency or monetary basis.
 | Source distinct PO documents from eligible Committed PO-line ledger v2 rows; do not count independent EKKO headers. | Reference `docs/metric-definitions.md:693-705`; `datastore/po_header_count.py` (`PO_LINES_SOURCE`, `PO_HEADER_FOLD`) |
 | Count distinct `document_key` for headers and `count(*)` for lines over the exact same scoped eligible lines. | Reference `datastore/po_header_count.py` (`PO_HEADER_FOLD`, `po_header_counts`); `tests/test_po_header_count.py` (`test_forty_lines_on_one_po_count_once`, `test_forty_lines_produce_one_header_in_real_sql`) |
 | For vendor counts, count distinct ORDERED documents in each company/vendor/currency group; multiple PO lines do not increase the document count. | Reference `datastore/vendor_pilot.py:141-146,168-180`; `tests/test_vendor_pilot.py:27-40` |
+| Exclude deleted PO items from vendor ORDERED counts; this differs from F07's Committed deleted-line exception. | Owner decision A24b; reference `datastore/vendor_pilot.py` input contract; CAP regression in `test/po-counts.test.js` |
 | Include company in document identity, so an otherwise identical document key in another company remains a separate count; preserve currency partitions. | Reference `datastore/vendor_pilot.py:137-160`; `tests/test_vendor_pilot.py:67-80` |
 | Apply company scope, inclusive PO document-date bounds, configured Committed categories, and included states; `DELETED` lines remain eligible independently of the state list. | Reference `docs/metric-definitions.md:700-708`; `datastore/po_header_count.py` (`PO_LINES_SOURCE`, `scoped_lines`); Committed inclusion is `datastore/committed.py` (`scoped_lines`) |
 | Validate settings and canonical classifications as Committed does: require `committed-v1` and `ACTIVE`, allow only selectable categories/states, and refuse unknown ledger classifications. | CAP `srv/measures/committed.ts` (`validateSettings`, canonical `categories` and `states`); reference `datastore/committed.py:140-153,252-275`; regression tests in `test/po-counts.test.js` |

@@ -158,8 +158,8 @@ export function calculateVendorPoCounts(rows: VendorPoLine[], options: VendorPoC
 
     if (!companies.has(row.company_code) || !vendors.has(row.vendor_code) ||
         !categories.has(row.document_category) || row.document_date < options.date_from ||
-        row.document_date > options.date_to ||
-        (row.item_state !== 'DELETED' && !states.has(row.item_state))) continue;
+        row.document_date > options.date_to || row.item_state === 'DELETED' ||
+        !states.has(row.item_state)) continue;
 
     const groupKey = JSON.stringify([row.company_code, row.vendor_code, row.currency]);
     const groupDocuments = documents.get(groupKey) ?? new Set<string>();

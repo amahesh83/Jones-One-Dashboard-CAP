@@ -25,7 +25,7 @@ const lockedAdmins = async (db: any): Promise<string[]> => {
   return rows.map((row: { user_id: string }) => row.user_id);
 };
 
-const companiesOf = async (db: any, user_id: string): Promise<string[]> => {
+export const companiesOf = async(db: any, user_id: string): Promise<string[]> => {
   const rows = await db.run((cds as any).ql.SELECT.from('jod.access.UserCompanies').where({ user_id }));
   return rows.map((row: { company_code: string }) => row.company_code).sort();
 };
@@ -51,9 +51,11 @@ export async function setUser(db: any, actor: string, data: { user_id?: unknown;
   if (before?.role === 'admin' && before.enabled && (role !== 'admin' || !enabled) && !admins.some((id) => id !== user_id)) {
     refuse(409, 'At least one enabled admin must remain');
   }
-  // Letting someone sign in again gives back their companies, so the admin must hold every one of them.
-  if (enabled && !before?.enabled && !(await holdsAll(db, actor, await companiesOf(db, user_id)))) {
-    refuse(403, 'This person has companies you do not have: remove them first');
+  // Turning someone on again, or raising their role, widens what they see in their companies (an admin also sees
+  // names), so the caller must hold every one of those companies.
+  const widens = enabled && (!before?.enabled || ROLES.indexOf(role) > ROLES.indexOf(before.role));
+  if (widens && !(await holdsAll(db, actor, await companiesOf(db, user_id)))) {
+    refuse(403, 'This person has companies you do not have: an admin who has them must do this');
   }
   if (before) await db.run(UPDATE('jod.access.AppUsers').set({ role, enabled }).where({ user_id }));
   else await db.run(INSERT.into('jod.access.AppUsers').entries({ user_id, role, enabled }));
@@ -72,15 +74,17 @@ export async function setCompanies(db: any, actor: string, user_id: unknown, com
   // Holding the admins also makes company changes take turns, so the "before" in the audit is the one replaced.
   const admins = await lockedAdmins(db);
   if (accessMode() === 'table' && !admins.includes(actor)) refuse(403, 'Only an enabled admin changes access');
-  if (!(await holdsAll(db, actor, after))) refuse(403, 'An admin can grant only companies they have themselves');
+  const own = new Set(await companiesOf(db, actor));
+  if (!after.every((code) => own.has(code))) refuse(403, 'An admin can grant only companies they have themselves');
   const [person] = await db.run(SELECT.from('jod.access.AppUsers').where({ user_id: id }));
   if (!person) refuse(404, 'No such user: add the person first');
+  // The admin sees and changes only companies they hold; the rest of the person's list stays as it is.
   const before = await companiesOf(db, id);
-  await db.run(DELETE.from('jod.access.UserCompanies').where({ user_id: id }));
-  if (after.length) await db.run(INSERT.into('jod.access.UserCompanies').entries(after.map((company_code) => ({ user_id: id, company_code }))));
-  // What was added and removed, in as many audit rows as it takes: no change is too large to record in full.
   const added = after.filter((code) => !before.includes(code));
-  const removed = before.filter((code) => !after.includes(code));
+  const removed = before.filter((code) => own.has(code) && !after.includes(code));
+  if (removed.length) await db.run(DELETE.from('jod.access.UserCompanies').where({ user_id: id, company_code: { in: removed } }));
+  if (added.length) await db.run(INSERT.into('jod.access.UserCompanies').entries(added.map((company_code) => ({ user_id: id, company_code }))));
+  // What was added and removed, in as many audit rows as it takes: no change is too large to record in full.
   for (let at = 0; at === 0 || at < Math.max(added.length, removed.length); at += PER_ROW) {
     await recordAccessChange(db, actor, id, { added: added.slice(at, at + PER_ROW), removed: removed.slice(at, at + PER_ROW) });
   }

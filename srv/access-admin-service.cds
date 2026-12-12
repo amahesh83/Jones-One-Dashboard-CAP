@@ -13,7 +13,7 @@ service AccessAdminService {
   // own role or turns themselves off, and one enabled admin always remains.
   action setUser(user_id : String(255), role : String(10), enabled : Boolean);
 
-  // Replaces the whole company list of an existing person; an empty list means no company. An admin may list only
-  // companies they have themselves.
+  // Sets an existing person's companies, as far as the admin's own go: an admin lists only companies they have
+  // themselves, and the person's other companies are neither shown to that admin nor changed.
   action setCompanies(user_id : String(255), companies : many String(4));
 }

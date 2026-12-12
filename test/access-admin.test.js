@@ -41,10 +41,11 @@ test('an admin adds a person, who can then use the app at once', async () => {
 });
 
 test('turning a person off, or removing a company, counts on the next request', async () => {
-  await setUser('root', { user_id: 'newbie', role: 'viewer', enabled: false });
+  assert.equal((await setUser('root', { user_id: 'newbie', role: 'viewer', enabled: false })).status, 204);
   assert.equal((await call('newbie', 'companies/myCompanies()')).status, 403);
-  await setUser('root', { user_id: 'newbie', role: 'viewer', enabled: true });
-  await post('root', 'setCompanies', { user_id: 'newbie', companies: [] });
+  assert.equal((await setUser('root', { user_id: 'newbie', role: 'viewer', enabled: true })).status, 204);
+  assert.equal((await call('newbie', 'companies/myCompanies()')).status, 200, 'back, with the company');
+  assert.equal((await post('root', 'setCompanies', { user_id: 'newbie', companies: [] })).status, 204);
   assert.equal((await call('newbie', 'companies/myCompanies()')).status, 403, 'no company, no access');
 });
 
@@ -162,6 +163,36 @@ test('a long company list is recorded in full over several rows, and one company
   assert.equal((await post('root', 'setCompanies', { user_id: 'boss', companies: many.slice(1) })).status, 204);
   const last = (await audit()).map((e) => JSON.parse(e.filter)).filter((f) => f.removed?.length);
   assert.deepEqual(last.at(-1), { added: [], removed: ['1000'], user: 'boss' });
+  const soFar = (await audit()).length;
+  assert.equal((await post('root', 'setCompanies', { user_id: 'boss', companies: [] })).status, 204);
+  const emptied = (await audit()).slice(soFar).flatMap((e) => JSON.parse(e.filter).removed);
+  assert.deepEqual(emptied.sort(), many.slice(1), 'every removed code is recorded once');
+});
+
+test('raising a role needs every company the person holds; lowering it does not', async () => {
+  await reset();
+  await setUser('root', { user_id: 'other', role: 'viewer', enabled: true });
+  await grant(db, 'other', 'S009');
+  assert.equal((await setUser('root', { user_id: 'other', role: 'admin', enabled: true })).status, 403);
+  assert.equal((await setUser('root', { user_id: 'other', role: 'analyst', enabled: true })).status, 403);
+  assert.equal((await rows()).find((r) => r.user_id === 'other').role, 'viewer');
+  await db.run(cds.ql.UPDATE('jod.access.AppUsers').set({ role: 'technical' }).where({ user_id: 'other' }));
+  assert.equal((await setUser('root', { user_id: 'other', role: 'viewer', enabled: true })).status, 204);
+});
+
+test('if the audit row cannot be written, the change does not happen', async () => {
+  await reset();
+  const before = JSON.stringify(await rows());
+  const count = (await audit()).length;
+  let broken = true;
+  db.before('CREATE', 'jod.audit.Events', () => { if (broken) throw new Error('audit is down'); });
+  try {
+    assert.equal((await setUser('root', { user_id: 'late', role: 'viewer', enabled: true })).status, 500);
+  } finally {
+    broken = false;
+  }
+  assert.equal(JSON.stringify(await rows()), before);
+  assert.equal((await audit()).length, count);
 });
 
 test('turning someone on again needs every company they hold', async () => {
@@ -172,8 +203,26 @@ test('turning someone on again needs every company they hold', async () => {
   assert.equal((await setUser('root', { user_id: 'gone', role: 'viewer', enabled: true })).status, 403);
   assert.equal((await rows()).find((r) => r.user_id === 'gone').enabled, false);
   assert.equal((await audit()).length, count);
+  const held = async () => (await db.run(cds.ql.SELECT.from('jod.access.UserCompanies').where({ user_id: 'gone' }))).map((r) => r.company_code).sort();
   assert.equal((await post('root', 'setCompanies', { user_id: 'gone', companies: ['S001'] })).status, 204);
+  assert.deepEqual(await held(), ['S001', 'S009'], 'a company the admin does not hold stays');
+  assert.equal((await setUser('root', { user_id: 'gone', role: 'viewer', enabled: true })).status, 403);
+  await grant(db, 'root', 'S009');
+  assert.equal((await post('root', 'setCompanies', { user_id: 'gone', companies: ['S001'] })).status, 204);
+  assert.deepEqual(await held(), ['S001']);
   assert.equal((await setUser('root', { user_id: 'gone', role: 'viewer', enabled: true })).status, 204);
+});
+
+test('an admin reads only rows of companies they hold, counts included', async () => {
+  await reset();
+  await setUser('root', { user_id: 'peer', role: 'viewer', enabled: true });
+  await grant(db, 'peer', 'S001', 'Z999');
+  const { body: seen } = await call('root', 'access-admin/Companies?$count=true');
+  assert.ok(seen.value.some((r) => r.user_id === 'peer'));
+  assert.ok(seen.value.every((r) => r.company_code !== 'Z999'));
+  assert.equal(seen['@odata.count'], seen.value.length);
+  assert.equal((await call('root', "access-admin/Companies(user_id='peer',company_code='Z999')")).status, 404);
+  assert.deepEqual((await call('boss', 'access-admin/Companies')).body.value, [], 'boss holds none');
 });
 
 test('the two lists can only be read: a direct write changes nothing', async () => {

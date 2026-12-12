@@ -18,7 +18,7 @@ service InvoicedService {
   }
 
   type Summary {
-    readiness     : String; // ready, no-data or wrong-period
+    readiness     : String; // ready, partial, no-data or wrong-period
     version       : Integer;
     covered_from  : Date;
     covered_to    : Date;

@@ -64,14 +64,14 @@ const COLUMNS = [
   ['net_document', 'Amount'], ['currency_document', 'Currency'], ['net_local', 'Local amount'], ['currency_local', 'Local'],
 ];
 
-function Rows({ view, onError }) {
+function Rows({ view, version, onError }) {
   const [rows, setRows] = useState([]);
   const [more, setMore] = useState(false);
 
   async function load(skip) {
     const filter = view.from ? `&$filter=posting_date ge ${view.from} and posting_date le ${view.to}` : '';
     try {
-      const { value } = await json(`${SERVICE}Lines?companies=${encodeURIComponent(view.companies)}`
+      const { value } = await json(`${SERVICE}Lines?companies=${encodeURIComponent(view.companies)}&expected_version=${version}`
         + `&$orderby=company_code,posting_date,document_key,line_key&$top=${PAGE}&$skip=${skip}${filter}`);
       setRows((now) => (skip ? [...now, ...value] : value));
       setMore(value.length === PAGE);
@@ -149,7 +149,7 @@ function Page({ view }) {
           {card.totals.length > 0 && (
             <>
               <Export view={view} version={card.version} onError={setError} />
-              <Rows key={run} view={view} onError={setError} />
+              <Rows key={run} view={view} version={card.version} onError={setError} />
             </>
           )}
         </>

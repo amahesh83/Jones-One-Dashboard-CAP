@@ -1,0 +1,22 @@
+// A publish while a view is open: the old view cannot export the new data, and Refresh brings it up to date.
+import { expect, test } from '@playwright/test';
+
+test('a newer version asks for a refresh, and Refresh shows it', async ({ page, request }) => {
+  await page.goto('/');
+  await page.getByLabel('All companies I can access').check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  const card = page.getByRole('region', { name: 'Invoiced' });
+  await card.getByText('How is this calculated?').click();
+  await expect(card.getByText(/Data version \d+,/)).toBeVisible();
+  const shown = Number((await card.getByText(/Data version \d+,/).textContent()).match(/Data version (\d+)/)[1]);
+
+  await request.post('http://localhost:4322/');
+
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('The data has changed since this view was loaded');
+  await alert.getByRole('button', { name: 'Refresh' }).click();
+  await page.getByRole('region', { name: 'Invoiced' }).getByText('How is this calculated?').click();
+  await expect(page.getByText(`Data version ${shown + 1},`)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});

@@ -4,6 +4,8 @@ import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { calculateInvoiced } from '../srv/invoiced.ts';
+import { addDecimal, compareDecimal, parseDecimal } from '../srv/measures/decimal.ts';
+import { calculateSupplierClasses, SUPPLIER_CLASSES } from '../srv/measures/supplier-classes.ts';
 
 const model = await cds.load('db');
 const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
@@ -16,7 +18,10 @@ const notes = async (load_id) => (await db.run(SELECT.from('jod.core.InvoiceNote
 
 async function invoiced(load_id, options, dates = {}) {
   const rows = await lines(load_id);
-  for (const row of rows) delete row.load_id;
+  for (const row of rows) {
+    delete row.load_id;
+    delete row.supplier_key;
+  }
   return calculateInvoiced(rows, { ...options, ...dates }).groups;
 }
 
@@ -52,6 +57,50 @@ test('non-PO invoices, including RBCO type B, match the reference figures', asyn
   const found = await notes(load_id);
   assert.ok(found.includes('S003 excluded 1 G/L lines on PO invoices are not non-PO'));
   assert.ok(found.includes('S004 flagged 1 Type A lines with a tax code but no tax amount; value may be gross'));
+});
+
+test('supplier classes built from CORE Invoiced rows reconcile by basis, company and currency', async () => {
+  for (const scenario of ['non-po']) {
+    const load_id = await built(scenario, async (id) => {
+      await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ LIFNR: '0000001234' }).where({ load_id: id, MANDT: '300', EBELN: '4500000001' }));
+      await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ LIFNR: '0000800001' }).where({ load_id: id, MANDT: '300', EBELN: '4500000002' }));
+      await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ LIFNR: 'IC000001' }).where({ load_id: id, MANDT: '300', EBELN: '4500000004' }));
+      await db.run(cds.ql.UPDATE('jod.raw.BSIK').set({ LIFNR: '0000100001' }).where({ load_id: id, MANDT: '300', BELNR: '1700000001' }));
+      await db.run(cds.ql.UPDATE('jod.raw.RBKP').set({ LIFNR: '0000500001' }).where({ load_id: id, MANDT: '300', BELNR: '5100000009' }));
+      await db.run(cds.ql.UPDATE('jod.raw.RBKP').set({ LIFNR: '' }).where({ load_id: id, MANDT: '300', BELNR: '5100000010' }));
+    });
+    const stored = await lines(load_id);
+    const inputs = stored.flatMap((row) => [
+      { basis: 'DOCUMENT', company_code: row.company_code, currency: row.currency_document,
+        supplier_key: row.supplier_key, amount: row.net_document, row_key: `${row.document_key}/${row.line_key}` },
+      { basis: 'LOCAL', company_code: row.company_code, currency: row.currency_local,
+        supplier_key: row.supplier_key, amount: row.net_local, row_key: `${row.document_key}/${row.line_key}` },
+    ]);
+    const classes = calculateSupplierClasses(inputs).groups;
+    const invoiceRows = stored.map((row) => {
+      const invoiceRow = { ...row };
+      delete invoiceRow.load_id;
+      delete invoiceRow.supplier_key;
+      return invoiceRow;
+    });
+    const invoiceGroups = calculateInvoiced(invoiceRows, eur).groups;
+    const invoicedTotals = new Map();
+    for (const group of invoiceGroups) {
+      const key = JSON.stringify([group.basis, group.company_code, group.currency]);
+      invoicedTotals.set(key, addDecimal(invoicedTotals.get(key) ?? parseDecimal('0'), parseDecimal(group.total)));
+    }
+    assert.equal(classes.length, invoicedTotals.size, scenario);
+    for (const group of classes) {
+      const key = JSON.stringify([group.basis, group.company_code, group.currency]);
+      assert.equal(compareDecimal(parseDecimal(group.invoiced), invoicedTotals.get(key)), 0, scenario);
+      assert.deepEqual(group.buckets.map(({ bucket }) => bucket), [...SUPPLIER_CLASSES], scenario);
+    }
+    const populated = new Set(classes.flatMap(({ buckets }) => buckets
+      .filter(({ amount }) => compareDecimal(parseDecimal(amount), parseDecimal('0')) !== 0)
+      .map(({ bucket }) => bucket)));
+    assert.deepEqual([...populated].sort(), [...SUPPLIER_CLASSES].sort(), `${scenario}: all six classes populated`);
+    assert.ok(stored.some(({ supplier_key }) => supplier_key === null), `${scenario}: absent supplier remains unclassified`);
+  }
 });
 
 test('mixed-vendor documents, other PO categories and foreign-currency RBCO lines are left out with a reason', async () => {

@@ -1,9 +1,10 @@
 {
   "metric_revision": "invoice-timing-v1",
-  "definition": "Days from goods-receipt posting date to invoice posting date; an invoice posted before its receipt is an exception and its negative lag is kept as posted.",
+  "definition": "Days from an unambiguous goods-receipt posting date to invoice posting date; negative lags are kept as exceptions, while ambiguous multi-receipt invoices are unscored and counted.",
   "status": "available",
   "measured": 3,
   "unknown": 2,
+  "ambiguous_invoices": 2,
   "median_days": "0",
   "exception_count": 1,
   "earliest_exception_days": -7,

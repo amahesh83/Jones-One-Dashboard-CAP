@@ -1,9 +1,10 @@
-export const MAX_INVOICE_PAIRS = 100_000;
+export const MAX_INVOICE_ROWS = 100_000;
 const DAY_MILLISECONDS = 86_400_000;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const EMPTY_SAP_DATE = '00000000';
 
 export const INVOICE_TIMING_DEFINITION =
-  'Days from goods-receipt posting date to invoice posting date; an invoice posted before its receipt is an exception and its negative lag is kept as posted.';
+  'Days from an unambiguous goods-receipt posting date to invoice posting date; negative lags are kept as exceptions, while ambiguous multi-receipt invoices are unscored and counted.';
 
 export interface TimingSettings {
   metric_revision: 'timing-v1';
@@ -16,6 +17,7 @@ export interface InvoiceTimingResult {
   status: 'available' | 'no_data';
   measured: number;
   unknown: number;
+  ambiguous_invoices: number;
   median_days: string | null;
   exception_count: number;
   earliest_exception_days: number | null;
@@ -26,7 +28,8 @@ function reject(message: string): never {
   throw new Error(`Timing input rejected: ${message}`);
 }
 
-function dateDay(value: unknown): number {
+function dateDay(value: unknown): number | null {
+  if (value === null || value === EMPTY_SAP_DATE) return null;
   if (typeof value !== 'string') return reject('posting date required');
   const match = ISO_DATE.exec(value);
   if (!match || match[1] === '0000') return reject('valid ISO posting date required');
@@ -58,13 +61,19 @@ export function parseTimingSettings(raw: string): TimingSettings {
   return { metric_revision: 'timing-v1', overdue_tolerance_days: record.overdue_tolerance_days };
 }
 
-export function isOverdue(deliveryDate: string, today: string, toleranceDays: number): boolean {
+export function isOverdue(deliveryDate: string, today: string, toleranceDays: number): boolean | null {
   if (!validTolerance(toleranceDays)) return reject('whole-day tolerance must be between 0 and 30');
-  return dateDay(today) - dateDay(deliveryDate) > toleranceDays;
+  const deliveryDay = dateDay(deliveryDate);
+  const todayDay = dateDay(today);
+  if (deliveryDay === null || todayDay === null) return null;
+  return todayDay - deliveryDay > toleranceDays;
 }
 
-export function invoiceLag(receivedDate: string, invoiceDate: string): { days: number; exception: boolean } {
-  const days = dateDay(invoiceDate) - dateDay(receivedDate);
+export function invoiceLag(receivedDate: string | null, invoiceDate: string | null): { days: number | null; exception: boolean } {
+  const receivedDay = dateDay(receivedDate);
+  const invoiceDay = dateDay(invoiceDate);
+  if (receivedDay === null || invoiceDay === null) return { days: null, exception: false };
+  const days = invoiceDay - receivedDay;
   return { days, exception: days < 0 };
 }
 
@@ -77,20 +86,24 @@ function medianDays(sorted: number[]): string | null {
   return `${sum < 0 ? '-' : ''}${Math.floor(Math.abs(sum) / 2)}.5`;
 }
 
-export function calculateInvoiceTiming(pairs: Iterable<unknown>): InvoiceTimingResult {
+export function calculateInvoiceTiming(pairs: Iterable<unknown>, ambiguousInvoices: unknown): InvoiceTimingResult {
   if (!pairs || typeof (pairs as Iterable<unknown>)[Symbol.iterator] !== 'function') {
     return reject('invoice timing pairs required');
+  }
+  if (typeof ambiguousInvoices !== 'number' || !Number.isInteger(ambiguousInvoices) ||
+    ambiguousInvoices < 0 || ambiguousInvoices > MAX_INVOICE_ROWS) {
+    return reject('ambiguous invoice count must be a whole number within the row limit');
   }
   const lags: number[] = [];
   let unknown = 0;
   let seen = 0;
   for (const pair of pairs) {
     seen += 1;
-    if (seen > MAX_INVOICE_PAIRS) return reject('invoice timing pair limit exceeded');
+    if (seen + ambiguousInvoices > MAX_INVOICE_ROWS) return reject('invoice timing row limit exceeded');
     if (!Array.isArray(pair) || pair.length !== 2) return reject('invoice timing pair must have two dates');
     const [received, invoiced] = pair as [unknown, unknown];
-    const receivedDay = received === null ? null : dateDay(received);
-    const invoicedDay = invoiced === null ? null : dateDay(invoiced);
+    const receivedDay = dateDay(received);
+    const invoicedDay = dateDay(invoiced);
     if (receivedDay === null || invoicedDay === null) {
       unknown += 1;
       continue;
@@ -105,6 +118,7 @@ export function calculateInvoiceTiming(pairs: Iterable<unknown>): InvoiceTimingR
     status: lags.length > 0 ? 'available' : 'no_data',
     measured: lags.length,
     unknown,
+    ambiguous_invoices: ambiguousInvoices,
     median_days: medianDays(lags),
     exception_count: exceptions.length,
     earliest_exception_days: exceptions.length ? exceptions[0] : null,

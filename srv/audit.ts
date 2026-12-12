@@ -34,5 +34,5 @@ export function recordAccessChange(db: any, actor: string, target: string, chang
   // A cut-off record would be worse than none: a change too large to record is refused, and nothing changes.
   const filter = canonical({ user: target, ...change });
   if (filter.length > 2000) throw Object.assign(new Error('Too much to record in one change: grant fewer companies'), { status: 400 });
-  return add(db, { user_id: actor, action: 'access', subject: target.slice(0, 40), filter });
+  return add(db, { user_id: actor, action: 'access', subject: target.slice(0, 255), filter });
 }

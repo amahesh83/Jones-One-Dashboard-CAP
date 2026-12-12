@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { calculateCommitmentAgeing, commitmentAgeBucket } from '../srv/measures/commitmentAgeing.ts';
+
+const folder = new URL('../parity/commitment-ageing/', import.meta.url);
+const scenario = JSON.parse(readFileSync(new URL('input/scenario.json', folder), 'utf8'));
+const expected = JSON.parse(readFileSync(new URL('expected.json', folder), 'utf8'));
+const config = JSON.parse(readFileSync(new URL('../config/commitment-ageing.json', import.meta.url), 'utf8'));
+
+function options(overrides = {}) {
+  return {
+    currency_decimals: scenario.currency_decimals,
+    company_currencies: scenario.company_currencies,
+    controls: scenario.controls.map(([basis, company_code, currency, count, total]) =>
+      ({ basis, company_code, currency, count, total })),
+    progress_controls: scenario.progress_controls.map(([basis, company_code, currency, received, invoiced]) =>
+      ({ basis, company_code, currency, received, invoiced })),
+    settings: { ...scenario.settings, categories: [...scenario.settings.categories],
+      included_states: [...scenario.settings.included_states] },
+    companies: [...scenario.companies], business_date: expected.business_date,
+    time_zone: expected.time_zone, ageing: { ...config }, ...overrides,
+  };
+}
+
+test('commitment ageing matches reference groups and full included/outside counts', () => {
+  const result = calculateCommitmentAgeing(scenario.rows, options());
+  assert.deepEqual(result.groups, expected.groups);
+  assert.deepEqual([result.business_date, result.time_zone, result.buckets,
+    result.included_lines, result.lines_outside_window], [expected.business_date, expected.time_zone,
+    expected.buckets, 7, 0]);
+  assert.equal(result.lines.length, 7);
+  assert.equal(result.lines_truncated, false);
+});
+
+test('all four bucket boundaries use whole calendar days', () => {
+  const names = expected.buckets;
+  for (const [age, bucket] of [[0, '0-30'], [30, '0-30'], [31, '31-60'], [60, '31-60'],
+    [61, '61-90'], [90, '61-90'], [91, '91+']]) {
+    assert.equal(commitmentAgeBucket(age, config, names), bucket);
+  }
+});
+
+test('730-day look-back counts old and future open rows; does not silently drop them', () => {
+  const old = calculateCommitmentAgeing(scenario.rows, options({ business_date: '2028-02-15' }));
+  assert.deepEqual([old.included_lines, old.lines_outside_window, old.groups.length, old.lines.length], [0, 7, 0, 0]);
+  const future = calculateCommitmentAgeing(scenario.rows, options({ business_date: '2026-01-09' }));
+  assert.equal(future.lines_outside_window, 7);
+});
+
+test('5,000 line-list cap never trims ageing aggregates or included counts', () => {
+  const rows = [...scenario.rows];
+  const first = scenario.rows.find(({ document_key }) => document_key === '5000000001');
+  for (let i = 0; i < 5_001; i += 1) rows.push({ ...first, document_key: String(6000000000 + i) });
+  const controls = options().controls.map((control) => control.basis === 'DOCUMENT' &&
+    control.company_code === 'S001' && control.currency === 'BHD'
+    ? { ...control, count: control.count + 5_001, total: '502375.250' }
+    : control.basis === 'LOCAL' && control.company_code === 'S001' && control.currency === 'JPY'
+      ? { ...control, count: control.count + 5_001, total: '50179000' } : control);
+  const progress_controls = options().progress_controls.map((control) => control.company_code === 'S001' &&
+    control.currency === (control.basis === 'DOCUMENT' ? 'BHD' : 'JPY')
+    ? { ...control, received: control.basis === 'DOCUMENT' ? '401480.000' : '40150000',
+      invoiced: control.basis === 'DOCUMENT' ? '150204.000' : '15020900' } : control);
+  const capped = calculateCommitmentAgeing(rows, options({ ageing: { ...config, row_cap: 5000 }, controls, progress_controls }));
+  assert.equal(capped.included_lines, 5_008);
+  assert.equal(capped.lines.length, 5_000);
+  assert.equal(capped.lines_truncated, true);
+  assert.equal(capped.groups.find(({ basis, bucket }) => basis === 'DOCUMENT' && bucket === '31-60').lines, 5_003);
+  assert.equal(capped.groups.find(({ basis, bucket }) => basis === 'DOCUMENT' && bucket === '31-60').open_commitment,
+    '350795.250');
+});
+
+test('configuration requires the workspace business date, valid time zone, and fixed ageing policy', () => {
+  assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ time_zone: 'Not/AZone' })), /time zone/);
+  assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ business_date: '2026-02-30' })), /business date/);
+  assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ business_date: undefined })), /business date/);
+  assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ ageing: { ...config, row_cap: 1 } })), /settings/);
+});

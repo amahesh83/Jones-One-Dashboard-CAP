@@ -1,0 +1,18 @@
+{
+  "business_date": "2026-02-15",
+  "time_zone": "Europe/London",
+  "buckets": ["0-30", "31-60", "61-90", "91+"],
+  "included_lines": 7,
+  "lines_outside_window": 0,
+  "groups": [
+    {"basis":"DOCUMENT","company_code":"S001","currency":"BHD","category":"PO","bucket":"0-30","open_commitment":"-10.000","lines":2},
+    {"basis":"DOCUMENT","company_code":"S001","currency":"BHD","category":"PO","bucket":"31-60","open_commitment":"100.125","lines":2},
+    {"basis":"DOCUMENT","company_code":"S001","currency":"BHD","category":"SCHEDULING_AGREEMENT","bucket":"0-30","open_commitment":"48.000","lines":1},
+    {"basis":"DOCUMENT","company_code":"S001","currency":"EUR","category":"PO","bucket":"0-30","open_commitment":"35.00","lines":1},
+    {"basis":"DOCUMENT","company_code":"S002","currency":"BHD","category":"PO","bucket":"0-30","open_commitment":"25.000","lines":1},
+    {"basis":"LOCAL","company_code":"S001","currency":"JPY","category":"PO","bucket":"0-30","open_commitment":"2500","lines":3},
+    {"basis":"LOCAL","company_code":"S001","currency":"JPY","category":"PO","bucket":"31-60","open_commitment":"10000","lines":2},
+    {"basis":"LOCAL","company_code":"S001","currency":"JPY","category":"SCHEDULING_AGREEMENT","bucket":"0-30","open_commitment":"4800","lines":1},
+    {"basis":"LOCAL","company_code":"S002","currency":"JPY","category":"PO","bucket":"0-30","open_commitment":"2500","lines":1}
+  ]
+}

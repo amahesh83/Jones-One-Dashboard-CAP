@@ -4,7 +4,7 @@ import test from 'node:test';
 import { calculateCommitmentAgeing, commitmentAgeBucket } from '../srv/measures/commitmentAgeing.ts';
 
 const folder = new URL('../parity/commitment-ageing/', import.meta.url);
-const scenario = JSON.parse(readFileSync(new URL('input/scenario.json', folder), 'utf8'));
+const scenario = JSON.parse(readFileSync(new URL('../parity/open-commitment/input/scenario.json', import.meta.url), 'utf8'));
 const expected = JSON.parse(readFileSync(new URL('expected.json', folder), 'utf8'));
 const config = JSON.parse(readFileSync(new URL('../config/commitment-ageing.json', import.meta.url), 'utf8'));
 

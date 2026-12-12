@@ -1,6 +1,6 @@
 using { jod.audit } from '../db/audit';
 
-// Admins only, and read only; and only an admin who has every company in use (decision 26).
+// Admins only, and read only; and only an admin who has every company the trail can name (decision 26).
 @path    : 'audit'
 @requires: 'DASH_Admin'
 @impl    : './audit-service.ts'

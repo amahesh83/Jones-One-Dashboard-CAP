@@ -21,6 +21,21 @@ const pages = (node: unknown): boolean => Array.isArray(node) ? node.some(pages)
   : !!node && typeof node === 'object'
     && (Number((node as any).limit?.offset?.val) > 0 || Object.values(node).some(pages));
 
+// CAP represents OData data aggregation transformations such as `topcount` as CQN functions. This
+// ranking shape is not supported by our SQL path; forwarding it lets a database error (including
+// SQL details) escape as a server failure. Reject it before any company/version lookup, audit
+// write, or data query.
+const UNSUPPORTED_QUERY_FUNCTIONS = new Set(['topcount', 'bottomcount', 'toppercent', 'bottompercent']);
+
+function refuseUnsupportedQueryShapes(req: any): void {
+  const containsUnsupportedFunction = (node: unknown): boolean => Array.isArray(node) ? node.some(containsUnsupportedFunction)
+    : !!node && typeof node === 'object'
+      && (UNSUPPORTED_QUERY_FUNCTIONS.has(String((node as any).func ?? '').toLowerCase()) || Object.values(node).some(containsUnsupportedFunction));
+  if (containsUnsupportedFunction(req.query?.SELECT)) {
+    refuse(400, 'This OData query shape is not supported', 'UnsupportedQueryShape');
+  }
+}
+
 // Every column a query mentions: selected, filtered, sorted, grouped, or tested inside a step of a path
 // (a read by key, `Lines(name='x')`, is a filter written on the step of the source).
 function mentioned(node: unknown, found = new Set<string>()): Set<string> {
@@ -119,6 +134,7 @@ export function scopeReads(service: any, measure: string, subject: string): void
   // '*' so an entity added later is scoped without anyone remembering to.
   service.before('READ', '*', async (req: any) => {
     // First, before anything is read: a refused query touches no data and leaves no audit row.
+    refuseUnsupportedQueryShapes(req);
     refuseTraversal(req);
     refuseMixedTotals(req);
     // As in the export: an entity with a name column nobody marked is set up wrongly, and nobody reads it.

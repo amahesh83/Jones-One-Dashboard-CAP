@@ -112,7 +112,8 @@ reviews and merges its own PRs by the rules in this file.
   `package-lock.json` or `docs/decisions.md`.
 - Claim a step by opening a draft PR with your first commit. Skip any step that has an open PR.
 - A PR that touches shared platform files (publish, scope, summary, export, audit, roles, the
-  database model or the loader) also needs an `APPROVE` at the same head from a reviewer of another unit.
+  database model or the loader) also needs an `APPROVE` at the same head from a reviewer of another unit,
+  except a PR the Claude unit built: the Claude reviewer's `APPROVE` is enough (owner, 2026-12-12).
   Each of the two reviewers' latest verdict must be `APPROVE` at the PR's current head, or carried
   to it by plain catch-ups as described under Merging (a later
   `APPROVE` never cancels an earlier `CHANGES REQUIRED` from the other); the assigned reviewer of the

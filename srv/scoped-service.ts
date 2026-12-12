@@ -1,13 +1,90 @@
 // The read rules every measure's service shares, so a new measure does not copy them: the caller must
-// name the companies (scope.ts), reads are on the live version only (or refused if the view is on an older\n// one), and each read leaves an audit row.
+// name the companies (scope.ts), reads are on the measure's live version only (or refused if the view is on an
+// older one), names are withheld from roles that may not see them, and each read leaves an audit row.
+//
+// A measure's rows are told apart by measure: its MART view is specific to it (joined to Versions on the
+// measure name, as db/mart.cds does for Invoiced), or the entity has a `measure` column, which is filtered
+// here and in the export, because version numbers are counted per measure.
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
-import { chosenCompanies, limit } from './scope.ts';
+import { bindMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
+import { chosenCompanies, limit, namesAllowed, refuse } from './scope.ts';
 import { checkVersion, liveVersion } from './summary.ts';
 
+// Whether a query, at any depth, carries a free-text search: it looks in every text column, names included.
+const searches = (node: unknown): boolean => Array.isArray(node) ? node.some(searches)
+  : !!node && typeof node === 'object' && ('search' in node || Object.values(node).some(searches));
+
+// Every column a query mentions: selected, filtered, sorted, grouped, or tested inside a step of a path
+// (a read by key, `Lines(name='x')`, is a filter written on the step of the source).
+function mentioned(node: unknown, found = new Set<string>()): Set<string> {
+  if (Array.isArray(node)) node.forEach((item) => mentioned(item, found));
+  else if (node && typeof node === 'object') {
+    const { ref } = node as { ref?: unknown };
+    if (Array.isArray(ref) && typeof ref[0] === 'string') found.add(ref[0]);
+    // A step that is an object ({ id, where }) carries its own predicates; a name step is already counted.
+    for (const [key, value] of Object.entries(node)) {
+      mentioned(key === 'ref' && Array.isArray(value) ? value.filter((step) => typeof step === 'object') : value, found);
+    }
+  }
+  return found;
+}
+
+// A read that follows an association (an expand, an inline, a path or exists in a filter, sort or column) reaches rows of another
+// entity that the company, version, measure and name rules above were not applied to, so it is refused. A
+// measure that needs one reads the other entity through its own scoped service instead.
+function refuseTraversal(req: any): void {
+  const elements = req.target?.elements ?? {};
+  const links = new Set(Object.keys(elements).filter((name) => elements[name].isAssociation || elements[name].type === 'cds.Association' || elements[name].type === 'cds.Composition'));
+  const follows = (node: unknown): boolean => {
+    if (Array.isArray(node)) return node.some(follows);
+    if (!node || typeof node !== 'object') return false;
+    const { ref, expand, inline, from } = node as { ref?: unknown[]; expand?: unknown; inline?: unknown; from?: { ref?: unknown[] } };
+    if (expand || inline) return true;
+    // Navigation in the source (`Heads(1)/link` is from `[Heads, link]`): the rules would filter the rows
+    // arrived at, not the row navigated from, so its company and version would go unchecked.
+    if ((from?.ref?.length ?? 0) > 1) return true;
+    // Any path that starts at an association, however short (`exists link`) and whether its first step is a
+    // name or a step with a filter of its own (`link[x = 1]`, an object): it tests or returns the other entity.
+    if (Array.isArray(ref) && ref.length && links.has(typeof ref[0] === 'string' ? ref[0] : (ref[0] as { id?: string })?.id ?? '')) return true;
+    return Object.values(node).some(follows);
+  };
+  if (follows(req.query.SELECT)) refuse(400, 'Reads that follow an association are not available on this service');
+}
+
+// Names are for the roles that may see them (scope.ts), the same rule as in the export: a column marked
+// `@jod.name` is left out of a read that asks for everything, and a read that names one is refused,
+// whether it selects, filters or sorts by it (a filter would show the value by what it matches). A free-text
+// search is refused for the same reason: it matches names too. The whole query is scanned, at any depth, so
+// a nested `$apply` is no way round it.
+function withholdNames(req: any): void {
+  const elements = req.target?.elements ?? {};
+  const names = Object.keys(elements).filter((name) => elements[name]['@jod.name']);
+  if (!names.length || namesAllowed(req.user)) return;
+  const select = req.query.SELECT;
+  if (searches(select) || names.some((name) => mentioned(select).has(name))) {
+    refuse(403, 'Names are not available to your role');
+  }
+  if (!select.columns || select.columns.includes('*')) {
+    // Only the wildcard is spelled out; anything listed beside it ($compute results) stays, checked above.
+    const listed = new Set((select.columns ?? []).map((column: any) => column.as ?? column.ref?.[0]));
+    const visible = Object.keys(elements)
+      .filter((name) => !names.includes(name) && !elements[name].isAssociation && !listed.has(name))
+      .map((name) => ({ ref: [name] }));
+    select.columns = (select.columns ?? ['*']).flatMap((column: unknown) => (column === '*' ? visible : [column]));
+  }
+}
+
 export function scopeReads(service: any, measure: string, subject: string): void {
+  if (service.name) bindMeasure(service.name, measure);
   // '*' so an entity added later is scoped without anyone remembering to.
   service.before('READ', '*', async (req: any) => {
+    // First, before anything is read: a refused query touches no data and leaves no audit row.
+    refuseTraversal(req);
+    // As in the export: an entity with a name column nobody marked is set up wrongly, and nobody reads it.
+    const elements = req.target?.elements ?? {};
+    const unmarked = unmarkedName(elements, Object.keys(elements));
+    if (unmarked) throw new Error(`${unmarked} looks like a name but is not marked @jod.name`);
     const db = (cds as any).db;
     // req.req is this request's own HTTP request, also for one inside a $batch.
     const companies = await chosenCompanies(db, req.user.id, req.req?.query.companies);
@@ -18,6 +95,8 @@ export function scopeReads(service: any, measure: string, subject: string): void
     // Only the companies the live version holds: an authorised company it has no data for is not read.
     limit(req.query, 'company_code', live.published);
     limit(req.query, 'version', [live.version]);
+    if (needsMeasureFilter(req.target, measure)) limit(req.query, 'measure', [measure]);
+    withholdNames(req);
     await recordQuery(db, req.user.id, subject, decodeURIComponent(req.req.url));
   });
 }

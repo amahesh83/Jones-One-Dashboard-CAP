@@ -8,9 +8,12 @@
 //   @jod.export.view       what the file says it holds
 //   @jod.export.definition one sentence on how the numbers are defined
 //   @jod.export.file       start of the file name
-//   @jod.export.columns    the columns, in order (never `version`; a column with "name" in it is marked @jod.name)
+//   @jod.export.columns    the columns, in order (never `version`; a column with "name" in it is marked @jod.name;
+//                          never `company_name`, which the export adds beside company_code for those who may see it)
 //   @jod.export.order      the columns the rows are sorted by
-//   @jod.export.date       the column the date range filters on (leave out if there is none)
+//   @jod.export.date       the column the date range filters on, of type Date (leave out if there is none)
+// The entity's source must be shown to hold one measure only: a view marked `@jod.measure`, or a shared table
+// whose `measure` column the entity keeps (srv/measure-source.ts). The order must not use a `@jod.name` column.
 // and on a column: `@jod.currency: '<column>'` marks an amount in that currency column, and `@jod.name`
 // marks a name, which is left out of the file unless the user's role may see names (scope.ts).
 import { Readable } from 'node:stream';
@@ -18,6 +21,7 @@ import cds from '@sap/cds';
 import { recordExport } from './audit.ts';
 import { toCsv, toXlsx, type Kind, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
+import { boundMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
 import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts';
 import { checkDates, liveVersion } from './summary.ts';
 
@@ -53,6 +57,12 @@ function checkEntity(entity: any, entityName: string): string {
       && Object.keys(column).every((key) => key === 'ref' || key === 'as'));
     if (!plain) throw bad('it renames or calculates a column');
   }
+  // Rows are only this measure's if their source says so (srv/measure-source.ts); refused before anything is read.
+  try {
+    needsMeasureFilter(entity, boundMeasure(entityName) ?? entity['@jod.export.measure']);
+  } catch (error) {
+    throw bad((error as Error).message);
+  }
   const elements = entity.elements ?? {};
   const known = (name: unknown) => typeof name === 'string' && elements[name] !== undefined;
   const list = (key: string) => {
@@ -61,8 +71,13 @@ function checkEntity(entity: any, entityName: string): string {
     return value as string[];
   };
   const columns = list('columns');
-  list('order');
+  const order = list('order');
+  // A sort key cannot be withheld: the order of the rows would show the order of the names.
+  const sortedByName = order.find((name) => elements[name]['@jod.name']);
+  if (sortedByName) throw bad(`it sorts by ${sortedByName}, which is marked @jod.name`);
   if (columns.includes('version')) throw bad('the version column is never exported');
+  // The export adds the name beside company_code itself; a second column of that name would clash with it.
+  if (columns.includes('company_name')) throw bad('leave company_name out of @jod.export.columns: it is added beside company_code');
   for (const key of ['view', 'definition', 'file']) {
     if (typeof entity[`@jod.export.${key}`] !== 'string' || !entity[`@jod.export.${key}`]) throw bad(`@jod.export.${key} is missing`);
   }
@@ -73,10 +88,18 @@ function checkEntity(entity: any, entityName: string): string {
     throw bad('@jod.export.date must be a column of type Date');
   }
   if (!known('company_code') || !known('version')) throw bad('it needs company_code and version columns');
+  // What the OData contract leaves out must not come back through the file, by value or by the order of the rows.
+  const hidden = [...columns, ...order, ...(date === undefined ? [] : [date])].find((name) => elements[name]['@cds.api.ignore']);
+  if (hidden) throw bad(`${hidden} is marked @cds.api.ignore`);
   for (const name of columns) {
     const currency = elements[name]['@jod.currency'];
     if (currency !== undefined && !(known(currency) && columns.includes(currency))) {
       throw bad(`${name} is an amount whose currency column is not exported`);
+    }
+    // The currency is a text column of its own: a number, an amount or the amount itself would pass for one.
+    if (currency !== undefined && !(currency !== name && elements[currency].type === 'cds.String'
+      && elements[currency]['@jod.currency'] === undefined)) {
+      throw bad(`${name} has a currency column that is not a currency code`);
     }
     // An amount is only shown with its currency, so the currency is never a name that gets withheld.
     if (currency !== undefined && elements[currency]['@jod.name']) throw bad(`${name} has a currency column marked @jod.name`);
@@ -84,9 +107,10 @@ function checkEntity(entity: any, entityName: string): string {
     if (/^cds\.(Decimal|DecimalFloat|Double)$/.test(elements[name].type) && currency === undefined) {
       throw bad(`${name} is a decimal without @jod.currency`);
     }
-    // A name column nobody marked would go to every viewer, so one has to say so.
-    if (/name/i.test(name) && !elements[name]['@jod.name']) throw bad(`${name} looks like a name but is not marked @jod.name`);
   }
+  // A name column nobody marked would go to every viewer, or order the rows for them, so it has to say so.
+  const unmarked = unmarkedName(elements, [...columns, ...order]);
+  if (unmarked) throw bad(`${unmarked} looks like a name but is not marked @jod.name`);
   return source;
 }
 
@@ -110,6 +134,8 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
 
   const { SELECT } = (cds as any).ql;
   const where: Record<string, unknown> = { version: live.version, company_code: { in: live.published } };
+  // Version numbers are counted per measure: a table that holds several measures is read for this one only.
+  if (needsMeasureFilter(entity, measure)) where.measure = measure;
   if (date_from) where[setting('date')] = { between: date_from, and: date_to };
   // One more than the limit, so "too many" is known without reading them all.
   const found = await db.run(SELECT.from(source).where(where).orderBy(...setting('order')).limit(MAX_EXPORT_ROWS + 1));
@@ -145,8 +171,9 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
         const currencyColumn = entity.elements[name]['@jod.currency'];
         if (!currencyColumn || row[name] == null) {
           cells[name] = shown(row[name]);
-        } else if (!row[currencyColumn]) {
-          throw new Error(`${name} has a value but no currency on a row of ${entityName}`);
+        } else if (!/^[A-Z]{3,5}$/.test(String(row[currencyColumn] ?? ''))) {
+          // Before anything is written: a value that is no currency code would be rounded and shown as money.
+          throw new Error(`${name} has a value but no currency code on a row of ${entityName}`);
         } else {
           cells[name] = formatAmount(String(row[name]), row[currencyColumn], decimals);
         }

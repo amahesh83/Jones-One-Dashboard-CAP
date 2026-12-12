@@ -3,8 +3,11 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test, { after } from 'node:test';
+import { inflateRawSync } from 'node:zlib';
 import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
 import { exportRows } from '../srv/export.ts';
+import { stageMeasure } from '../srv/publish.ts';
 import { grant, publishSynthetic, startServer } from './server.js';
 
 const { db, stop } = await startServer({});
@@ -41,7 +44,7 @@ cds.model.definitions['TestService.Totals'] = {
   kind: 'entity',
   query: { SELECT: { from: { ref: ['jod.mart.ControlTotals'] } } },
   elements: {
-    version: element({ type: 'cds.Integer' }), company_code: element(), period: element(), basis: element(), currency: element(),
+    measure: element(), version: element({ type: 'cds.Integer' }), company_code: element(), period: element(), basis: element(), currency: element(),
     lines: element({ type: 'cds.Integer' }), total: element({ type: 'cds.Decimal', '@jod.currency': 'currency' }),
   },
   '@jod.export.measure': 'invoiced', '@jod.export.view': 'Totals', '@jod.export.definition': 'A test.',
@@ -72,6 +75,18 @@ const wrong = {
   Restricted: entity({ '@restrict': [{ grant: 'READ', to: 'DASH_Admin' }] }),
   RequiresRole: entity({ '@requires': 'DASH_Admin' }),
   ColumnRestricted: entity({ elements: { ...entity().elements, document_key: element({ '@restrict': [{ grant: 'READ', to: 'x' }] }) } }),
+  SharedWithoutMeasure: entity({ query: { SELECT: { from: { ref: ['jod.mart.ControlTotals'] } } } }),
+  ForAnotherMeasure: entity({ '@jod.export.measure': 'paid' }),
+  SortsByName: entity({ '@jod.export.order': ['reversal_document', 'document_key'] }),
+  ListsCompanyName: entity({ '@jod.export.columns': ['document_key', 'company_code', 'company_name'],
+    elements: { ...entity().elements, company_name: element({ '@jod.name': true }) } }),
+  CurrencyIsTheAmount: entity({ elements: { ...entity().elements,
+    net_document: element({ type: 'cds.Decimal', '@jod.currency': 'net_document' }) } }),
+  CurrencyIsANumber: entity({ elements: { ...entity().elements, currency_document: element({ type: 'cds.Integer' }) } }),
+  CurrencyIsAnAmount: entity({ elements: { ...entity().elements,
+    currency_document: element({ '@jod.currency': 'document_key' }) } }),
+  SortsByUnmarkedName: entity({ '@jod.export.order': ['supplier_name'],
+    elements: { ...entity().elements, supplier_name: element() } }),
   UnmarkedName: entity({ '@jod.export.columns': ['document_key', 'supplier_name'],
     elements: { ...entity().elements, supplier_name: element() } }),
 };
@@ -129,9 +144,14 @@ test('scope, version and the export audit do not depend on the entity', async ()
 test('an entity that would export something other than its screen shows, or is set up wrongly, is refused first', async () => {
   const before = (await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length;
   for (const name of Object.keys(wrong)) {
-    await assert.rejects(run(admin, `TestService.${name}`), /cannot be exported|not set up for export/, name);
+    // Refused before the database is touched at all: not for the companies, the version, the rows or the audit.
+    const calls = [];
+    const watched = Object.assign(Object.create(db), { run: (...args) => { calls.push(args[0]); return db.run(...args); } });
+    await assert.rejects(exportRows(watched, admin, { companies: 'all', format: 'csv', expected_version: 1 }, `TestService.${name}`),
+      /cannot be exported|not set up for export/, name);
+    assert.equal(calls.length, 0, `${name}: ${calls.length} database calls`);
   }
-  assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before, 'nothing was read or recorded');
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before, 'nothing was recorded');
 });
 
 test('an entity that is not set up for export is refused', async () => {
@@ -166,6 +186,18 @@ const changing = (change) => Object.assign(Object.create(db), {
     return rows;
   },
 });
+// The files of a workbook (a zip of deflated entries), as text.
+function unzip(file) {
+  const files = {};
+  for (let at = 0; file.readUInt32LE(at) === 0x04034b50;) {
+    const size = file.readUInt32LE(at + 18);
+    const name = file.readUInt16LE(at + 26);
+    const start = at + 30 + name;
+    files[file.toString('utf8', at + 30, start)] = inflateRawSync(file.subarray(start, start + size)).toString('utf8');
+    at = start + size;
+  }
+  return files;
+}
 const bytes = async (out) => {
   const chunks = [];
   for await (const chunk of out.value) chunks.push(Buffer.from(chunk));
@@ -177,8 +209,15 @@ test('an amount that is not known is a blank cell, not the text "null"', async (
   const csv = await bytes(await exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'));
   assert.ok(!csv.includes('null'));
   assert.match(csv, /FI-2026-1700000001,S001,,BHD\r\n/);
-  const xlsx = await bytes(await exportRows(altered, viewer, { companies: 'all', format: 'xlsx', expected_version: 1 }, 'TestService.Rows'));
-  assert.ok(xlsx.length > 0);
+  // In the workbook too: the first data row's net_document (third column) is an empty cell, not 0 and not text.
+  const out = await exportRows(altered, viewer, { companies: 'all', format: 'xlsx', expected_version: 1 }, 'TestService.Rows');
+  const sheet = unzip(Buffer.from(await bytes(out), 'latin1'))['xl/worksheets/sheet1.xml'];
+  const [, document, company, amount, currency] = sheet.match(/<row>(?:(?!<\/row>).)*<\/row>/g)[1].match(/<c\/>|<c(?: [^>]*)?>.*?<\/c>/g)
+    .reduce((cells, cell) => [...cells, cell], [null]);
+  assert.match(document, /FI-2026-1700000001/);
+  assert.match(company, /S001/);
+  assert.equal(amount, '<c/>', 'a blank cell');
+  assert.match(currency, /BHD/);
 });
 
 test('an amount with a value but no currency stops the export and records nothing', async () => {
@@ -187,6 +226,14 @@ test('an amount with a value but no currency stops the export and records nothin
   await assert.rejects(exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'),
     /no currency/);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before);
+});
+
+test('a value that is not a currency code stops the export before a file is written', async () => {
+  for (const value of ['80.000', '80', 'bhd', 'B']) {
+    const altered = changing((rows) => { rows[0].currency_document = value; });
+    await assert.rejects(exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'),
+      /no currency code/, value);
+  }
 });
 
 test('the date range is applied to the column the annotation names, whichever column that is', async () => {
@@ -217,4 +264,14 @@ test('the date range is applied to the column the annotation names, whichever co
 
 test('the 409 keeps its wording', async () => {
   await assert.rejects(run(viewer, 'TestService.Rows', { expected_version: 2 }), /refresh and export again/);
+});
+
+test('a table that holds several measures exports only the measure asked for', async () => {
+  // Another measure with the same company and the same version number, its rows different and never published.
+  const other = { company_code: 'S001', period: '2026-01', basis: 'DOCUMENT', currency: 'BHD', lines: 7, total: '999.000' };
+  const staged = await stageMeasure(db, 'paid', await loadSynthetic(db, 'invoiced'), [other], async () => [other]);
+  assert.equal(staged.version, 1, 'the same version number as Invoiced\'s live version');
+  const { text } = await run(viewer, 'TestService.Totals');
+  assert.ok(!text.includes('999'), 'no row of the other measure');
+  assert.ok(text.includes('# row_count,4'));
 });

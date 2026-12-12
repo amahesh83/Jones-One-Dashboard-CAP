@@ -7,6 +7,7 @@ export interface IncompleteOriginSettings {
 
 export interface IncompleteOriginOptions extends InvoiceOptions {
   settings: IncompleteOriginSettings;
+  companies: string[];
 }
 
 export interface IncompleteOriginGroup {
@@ -33,11 +34,37 @@ function validateSettings(settings: IncompleteOriginSettings | undefined): void 
   }
 }
 
+function validateCompanyScope(rows: InvoiceRow[], options: IncompleteOriginOptions | undefined): void {
+  const companyPattern = /^[A-Za-z0-9]{1,10}$/;
+  if (!options || !Array.isArray(rows) || !Array.isArray(options.companies) || options.companies.length === 0 ||
+      new Set(options.companies).size !== options.companies.length) {
+    fail('explicit assigned company scope required');
+  }
+  const currencies = options.company_currencies;
+  if (!currencies || typeof currencies !== 'object' || Array.isArray(currencies)) {
+    fail('assigned company currencies required');
+  }
+  for (const company of options.companies) {
+    if (typeof company !== 'string' || !companyPattern.test(company)) fail('invalid assigned company code');
+    if (!Object.hasOwn(currencies, company) || typeof currencies[company] !== 'string' ||
+        !/^[A-Z]{3}$/.test(currencies[company])) fail('assigned company currency required');
+  }
+  const assigned = new Set(options.companies);
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || typeof row.company_code !== 'string' ||
+        !companyPattern.test(row.company_code)) fail('invalid invoice company code');
+    if (!assigned.has(row.company_code) || !Object.hasOwn(currencies, row.company_code)) {
+      fail('invoice company outside assigned scope');
+    }
+  }
+}
+
 /** List only observed company/currency groups that lack an origin required by Finance settings.
  * A missing origin and combined total remain null; they are never represented as zero.
  */
 export function calculateIncompleteOrigin(rows: InvoiceRow[], options: IncompleteOriginOptions): IncompleteOriginGroup[] {
   validateSettings(options?.settings);
+  validateCompanyScope(rows, options);
   const invoiced = calculateInvoiced(rows, options);
   const groups = new Map<string, Map<Origin, { total: string; row_keys: string[] }>>();
   for (const group of invoiced.groups) {

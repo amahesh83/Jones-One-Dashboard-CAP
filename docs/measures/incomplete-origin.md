@@ -10,14 +10,15 @@ For each observed DOCUMENT/LOCAL basis, company and currency group, report it on
 
 | Input | Source | Use |
 |---|---|---|
-| `basis`, `company_code`, `currency`, `origin`, `total`, `row_keys` | Canonical grouped output from `srv/measures/invoiced.ts` | Group identity, present origin amount and contributing rows; no SAP fields are read by this calculation |
+| `basis`, `company_code`, `currency`, `origin`, `total`, `row_keys` | Canonical grouped output from `srv/invoiced.ts` | Group identity, present origin amount and contributing rows; no SAP fields are read by this calculation |
+| `companies`, `company_currencies` | Explicit caller assignment scope | Only syntactically valid company codes in the scope with a declared local currency are accepted |
 | `expected_origins` | Required Finance setting, `incomplete-origin-v1` | Names the origins whose absence is reported; no default is inferred |
 
 ## Rules
 
 | # | Rule | Reference file and lines |
 |---|---|---|
-| R1 | Accept only DOCUMENT or LOCAL basis, an assigned valid company key, a valid three-letter uppercase currency and PO/NON_PO origin; reject malformed or excessive provider output. | Reference `backend/overview.py:49-86` |
+| R1 | Require an explicit assigned company scope; accept only syntactically valid assigned company codes, DOCUMENT or LOCAL basis, a valid three-letter uppercase currency and PO/NON_PO origin; reject malformed or excessive provider output. | Reference `backend/overview.py:49-86`; assigned scope behavior is enforced by this calculation before returning any values or keys |
 | R2 | Keep groups separate by basis, company and currency; keep PO and NON_PO amounts within their group. | Reference `backend/overview.py:64-87, 91-104`; `tests/test_overview_api.py:64-68` |
 | R3 | If any origin required by the explicit Finance setting is absent, preserve present amounts and row keys, represent missing amounts and the combined total as null, and report missing origins. | Reference contract `backend/overview.py:91-104`; `docs/metric-definitions.md:214-220`; `tests/test_overview_api.py:69-73`. The required-origin list itself is a Finance setting, not a reference default. |
 | R4 | Do not treat an observed zero as an absent origin, and do not sum across currencies, companies or bases. | Reference `backend/overview.py:91-104`; `docs/metric-definitions.md:214-220`; `tests/test_overview_api.py:66-73` |
@@ -28,7 +29,7 @@ Amounts are inherited as exact decimal strings from the canonical Invoiced calcu
 
 ## Parity cases
 
-`parity/incomplete-origin/` uses the reference canonical ledger and expected group contract. Its expected values are compared directly with the pinned reference behavior documented in `tests/test_overview_api.py::test_golden_currency_basis_origin_groups_exact_text_and_missing_origin` at commit `0446c8235969bc92adc828580976dcfe87aaba07`. The fixture includes a present zero, an absent PO origin, distinct currencies and contributing keys.
+`parity/incomplete-origin/` uses the reference canonical ledger and expected group contract. Its expected values are compared directly with the pinned reference behavior documented in `tests/test_overview_api.py::test_golden_currency_basis_origin_groups_exact_text_and_missing_origin` at commit `0446c8235969bc92adc828580976dcfe87aaba07`. The fixture includes a present zero and opposite missing-origin cases across two currencies for one company and across two companies for one currency. It checks exact amounts, nulls and contributing keys so merging either company or currency groups changes parity.
 
 ## Reconciliation test
 

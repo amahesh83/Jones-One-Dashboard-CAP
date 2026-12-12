@@ -1,6 +1,26 @@
 [
   {
     "basis": "DOCUMENT",
+    "company_code": "S001",
+    "currency": "EUR",
+    "po_total": null,
+    "non_po_total": "0.00",
+    "total": null,
+    "missing_origins": ["PO"],
+    "contributing_rows": [{"origin": "NON_PO", "row_keys": ["00000000000000000007/001"]}]
+  },
+  {
+    "basis": "DOCUMENT",
+    "company_code": "S001",
+    "currency": "USD",
+    "po_total": "12.34",
+    "non_po_total": null,
+    "total": null,
+    "missing_origins": ["NON_PO"],
+    "contributing_rows": [{"origin": "PO", "row_keys": ["00000000000000000006/001"]}]
+  },
+  {
+    "basis": "DOCUMENT",
     "company_code": "S002",
     "currency": "JPY",
     "po_total": null,
@@ -10,13 +30,23 @@
     "contributing_rows": [{"origin": "NON_PO", "row_keys": ["00000000000000000005/001"]}]
   },
   {
+    "basis": "DOCUMENT",
+    "company_code": "S002",
+    "currency": "USD",
+    "po_total": null,
+    "non_po_total": "9.87",
+    "total": null,
+    "missing_origins": ["PO"],
+    "contributing_rows": [{"origin": "NON_PO", "row_keys": ["00000000000000000006/001"]}]
+  },
+  {
     "basis": "LOCAL",
     "company_code": "S002",
     "currency": "BHD",
     "po_total": null,
-    "non_po_total": "0.250",
+    "non_po_total": "1.484",
     "total": null,
     "missing_origins": ["PO"],
-    "contributing_rows": [{"origin": "NON_PO", "row_keys": ["00000000000000000005/001"]}]
+    "contributing_rows": [{"origin": "NON_PO", "row_keys": ["00000000000000000005/001", "00000000000000000006/001"]}]
   }
 ]

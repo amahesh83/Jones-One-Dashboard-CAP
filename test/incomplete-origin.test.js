@@ -17,6 +17,46 @@ test('incomplete origin parity reports missing origins and contributing keys wit
   assert.deepEqual(calculateIncompleteOrigin(rows, options), json('expected.json'));
 });
 
+test('opposite origin gaps stay separate by currency and company', () => {
+  const groups = calculateIncompleteOrigin(rows, options);
+  const byKey = new Map(groups.map((group) => [`${group.basis}/${group.company_code}/${group.currency}`, group]));
+  assert.deepEqual(byKey.get('DOCUMENT/S001/EUR'), {
+    basis: 'DOCUMENT', company_code: 'S001', currency: 'EUR', po_total: null, non_po_total: '0.00', total: null,
+    missing_origins: ['PO'], contributing_rows: [{ origin: 'NON_PO', row_keys: ['00000000000000000007/001'] }],
+  });
+  assert.deepEqual(byKey.get('DOCUMENT/S001/USD'), {
+    basis: 'DOCUMENT', company_code: 'S001', currency: 'USD', po_total: '12.34', non_po_total: null, total: null,
+    missing_origins: ['NON_PO'], contributing_rows: [{ origin: 'PO', row_keys: ['00000000000000000006/001'] }],
+  });
+  assert.deepEqual(byKey.get('DOCUMENT/S002/USD'), {
+    basis: 'DOCUMENT', company_code: 'S002', currency: 'USD', po_total: null, non_po_total: '9.87', total: null,
+    missing_origins: ['PO'], contributing_rows: [{ origin: 'NON_PO', row_keys: ['00000000000000000006/001'] }],
+  });
+});
+
+test('company scope must be explicit, valid, and assigned before values or keys are returned', () => {
+  const withoutScope = { ...options };
+  delete withoutScope.companies;
+  assert.throws(() => calculateIncompleteOrigin(rows, withoutScope), /explicit assigned company scope/i);
+
+  const badCode = { ...rows[0], company_code: 'BAD CODE', document_key: '00000000000000000008' };
+  assert.throws(() => calculateIncompleteOrigin([...rows, badCode], {
+    ...options,
+    companies: [...options.companies, 'BAD CODE'],
+    company_currencies: { ...options.company_currencies, 'BAD CODE': 'BHD' },
+  }), /invalid assigned company code/i);
+
+  const unassigned = { ...rows[0], company_code: 'S003', document_key: '00000000000000000009' };
+  assert.throws(() => calculateIncompleteOrigin([...rows, unassigned], {
+    ...options,
+    company_currencies: { ...options.company_currencies, S003: 'BHD' },
+  }), /outside assigned scope/i);
+  assert.throws(() => calculateIncompleteOrigin([...rows, unassigned], {
+    ...options,
+    companies: [...options.companies, 'S003'],
+  }), /assigned company currency/i);
+});
+
 test('Finance expected-origin settings are mandatory and have no implicit default', () => {
   const withoutSettings = { ...options };
   delete withoutSettings.settings;
@@ -27,12 +67,15 @@ test('Finance expected-origin settings are mandatory and have no implicit defaul
 
 test('a fully present expected-origin group is not reported', () => {
   const onlyNonPoExpected = { ...settings, expected_origins: ['NON_PO'] };
-  assert.deepEqual(calculateIncompleteOrigin(rows, { ...options, settings: onlyNonPoExpected }), []);
+  assert.deepEqual(calculateIncompleteOrigin(rows, { ...options, settings: onlyNonPoExpected }), [{
+    basis: 'DOCUMENT', company_code: 'S001', currency: 'USD', po_total: '12.34', non_po_total: null, total: null,
+    missing_origins: ['NON_PO'], contributing_rows: [{ origin: 'PO', row_keys: ['00000000000000000006/001'] }],
+  }]);
 });
 
-test('unknown origin and currency totals stay separate and exact', () => {
+test('currency groups stay separate; missing origins never become zero', () => {
   const incomplete = calculateIncompleteOrigin(rows, options);
   assert.ok(incomplete.every((group) => group.total === null));
   assert.ok(incomplete.every((group) => group.contributing_rows.length > 0));
-  assert.ok(incomplete.every((group) => group.currency === 'JPY' || group.currency === 'BHD'));
+  assert.ok(incomplete.every((group) => ['BHD', 'JPY', 'EUR', 'USD'].includes(group.currency)));
 });

@@ -58,7 +58,7 @@ test('this is not committed minus invoiced, and currencies stay separate', () =>
   assert.deepEqual(result.map(({ basis, currency, total }) => [basis, currency, total]), [
     ['DOCUMENT', 'BHD', '90.125'], ['LOCAL', 'JPY', '9000'],
   ]);
-  assert.notEqual(result[0].total, '422.125'); // The old committed-minus-invoiced shortcut misses the B2 decision table.
+  assert.notEqual(result[0].total, '342.125'); // Reference Committed minus signed invoices would give 342.125.
   assert.equal(result.length, 2);
 });
 
@@ -74,6 +74,7 @@ test('scope, inclusive document-date bounds, and selected states apply after led
   const expanded = calculateOpenCommitment(scenario.rows, includeBlocked);
   assert.equal(expanded[0].total, '1090.125');
   assert.ok(expanded[0].row_keys.some(([document]) => document === '5000000010'));
+  assert.deepEqual(totalsFor(scenario.rows, { companies: ['S002'] }), []);
 });
 
 test('full v2 controls and line shape are validated before scope', () => {
@@ -82,6 +83,7 @@ test('full v2 controls and line shape are validated before scope', () => {
     /progress controls differ/);
   assert.throws(() => totalsFor([scenario.rows[0], scenario.rows[0]]), /duplicate/);
   assert.throws(() => totalsFor(scenario.rows, { companies: [] }), /company scope/);
+  assert.throws(() => totalsFor(scenario.rows, { companies: [null] }), /company scope/);
   assert.throws(() => totalsFor(scenario.rows, { date_from: '2026-01-11' }), /date bounds/);
   const incomplete = scenario.rows.map((row, index) => index === 0 ? { ...row, invoice_expected: 'X' } : row);
   assert.throws(() => totalsFor(incomplete), /progress flag/);

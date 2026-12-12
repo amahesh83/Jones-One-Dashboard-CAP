@@ -184,7 +184,9 @@ export function calculateOpenCommitment(rows: OpenCommitmentRow[], options: Open
   validateSettings(options.settings);
   if (!Array.isArray(options.companies) || options.companies.length === 0 ||
     new Set(options.companies).size !== options.companies.length ||
-    options.companies.some((company) => !keyPattern.test(company))) fail('explicit company scope required');
+    options.companies.some((company) => typeof company !== 'string' || !keyPattern.test(company))) {
+    fail('explicit company scope required');
+  }
   if ((options.date_from === undefined) !== (options.date_to === undefined)) fail('ordered document-date bounds required');
   if (options.date_from !== undefined && options.date_to !== undefined) {
     validateDate(options.date_from);

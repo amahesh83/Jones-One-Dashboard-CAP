@@ -1,0 +1,19 @@
+{
+  "allocated": [
+    { "company_code": "C001", "document_key": "PO1", "line_key": "10", "basis": "DOCUMENT", "currency": "EUR", "account_line": "001", "cost_center": "CC10", "wbs_element": "", "gl_account": "600000", "amount": "0.04" },
+    { "company_code": "C001", "document_key": "PO1", "line_key": "10", "basis": "DOCUMENT", "currency": "EUR", "account_line": "002", "cost_center": "CC20", "wbs_element": "", "gl_account": "600000", "amount": "0.02" },
+    { "company_code": "C001", "document_key": "PO1", "line_key": "10", "basis": "DOCUMENT", "currency": "EUR", "account_line": "003", "cost_center": "CC30", "wbs_element": "", "gl_account": "600000", "amount": "0.02" },
+    { "company_code": "C001", "document_key": "PO1", "line_key": "10", "basis": "DOCUMENT", "currency": "EUR", "account_line": "004", "cost_center": "CC40", "wbs_element": "", "gl_account": "600000", "amount": "0.02" },
+    { "company_code": "C001", "document_key": "PO2", "line_key": "20", "basis": "LOCAL", "currency": "JPY", "account_line": "001", "cost_center": "CC10", "wbs_element": "", "gl_account": "610000", "amount": "2" },
+    { "company_code": "C001", "document_key": "PO2", "line_key": "20", "basis": "LOCAL", "currency": "JPY", "account_line": "002", "cost_center": "", "wbs_element": "WB1", "gl_account": "610000", "amount": "8" },
+    { "company_code": "C001", "document_key": "PO3", "line_key": "30", "basis": "DOCUMENT", "currency": "BHD", "account_line": "", "cost_center": "", "wbs_element": "", "gl_account": "", "amount": "2.000" }
+  ],
+  "scoped": [
+    { "company_code": "C001", "document_key": "PO1", "line_key": "10", "basis": "DOCUMENT", "currency": "EUR", "account_line": "004", "cost_center": "CC40", "wbs_element": "", "gl_account": "600000", "amount": "0.02" }
+  ],
+  "sign_rounding": {
+    "negative_amounts": ["0.01", "-0.01", "-0.01", "-0.01", "-0.01"],
+    "negative_first_scope_amounts": ["0.01"],
+    "positive_amounts": ["-0.01", "0.01", "0.01", "0.01", "0.01"]
+  }
+}

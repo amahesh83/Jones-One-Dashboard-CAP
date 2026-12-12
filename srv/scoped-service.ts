@@ -26,6 +26,23 @@ function mentioned(node: unknown, found = new Set<string>()): Set<string> {
   return found;
 }
 
+// A read that follows an association (an expand, an inline, a path in a filter or sort) reaches rows of another
+// entity that the company, version, measure and name rules above were not applied to, so it is refused. A
+// measure that needs one reads the other entity through its own scoped service instead.
+function refuseTraversal(req: any): void {
+  const elements = req.target?.elements ?? {};
+  const links = new Set(Object.keys(elements).filter((name) => elements[name].isAssociation || elements[name].type === 'cds.Association' || elements[name].type === 'cds.Composition'));
+  const follows = (node: unknown): boolean => {
+    if (Array.isArray(node)) return node.some(follows);
+    if (!node || typeof node !== 'object') return false;
+    const { ref, expand, inline } = node as { ref?: unknown[]; expand?: unknown; inline?: unknown };
+    if (expand || inline) return true;
+    if (Array.isArray(ref) && ref.length > 1 && typeof ref[0] === 'string' && links.has(ref[0])) return true;
+    return Object.values(node).some(follows);
+  };
+  if (follows(req.query.SELECT)) refuse(400, 'Reads that follow an association are not available on this service');
+}
+
 // Names are for the roles that may see them (scope.ts), the same rule as in the export: a column marked
 // `@jod.name` is left out of a read that asks for everything, and a read that names one is refused,
 // whether it selects, filters or sorts by it (a filter would show the value by what it matches). A free-text
@@ -48,6 +65,8 @@ function withholdNames(req: any): void {
 export function scopeReads(service: any, measure: string, subject: string): void {
   // '*' so an entity added later is scoped without anyone remembering to.
   service.before('READ', '*', async (req: any) => {
+    // First, before anything is read: a refused query touches no data and leaves no audit row.
+    refuseTraversal(req);
     const db = (cds as any).db;
     // req.req is this request's own HTTP request, also for one inside a $batch.
     const companies = await chosenCompanies(db, req.user.id, req.req?.query.companies);

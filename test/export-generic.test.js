@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test, { after } from 'node:test';
+import { inflateRawSync } from 'node:zlib';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { exportRows } from '../srv/export.ts';
@@ -134,9 +135,14 @@ test('scope, version and the export audit do not depend on the entity', async ()
 test('an entity that would export something other than its screen shows, or is set up wrongly, is refused first', async () => {
   const before = (await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length;
   for (const name of Object.keys(wrong)) {
-    await assert.rejects(run(admin, `TestService.${name}`), /cannot be exported|not set up for export/, name);
+    // Refused before the database is touched at all: not for the companies, the version, the rows or the audit.
+    const calls = [];
+    const watched = Object.assign(Object.create(db), { run: (...args) => { calls.push(args[0]); return db.run(...args); } });
+    await assert.rejects(exportRows(watched, admin, { companies: 'all', format: 'csv', expected_version: 1 }, `TestService.${name}`),
+      /cannot be exported|not set up for export/, name);
+    assert.equal(calls.length, 0, `${name}: ${calls.length} database calls`);
   }
-  assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before, 'nothing was read or recorded');
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before, 'nothing was recorded');
 });
 
 test('an entity that is not set up for export is refused', async () => {
@@ -171,6 +177,18 @@ const changing = (change) => Object.assign(Object.create(db), {
     return rows;
   },
 });
+// The files of a workbook (a zip of deflated entries), as text.
+function unzip(file) {
+  const files = {};
+  for (let at = 0; file.readUInt32LE(at) === 0x04034b50;) {
+    const size = file.readUInt32LE(at + 18);
+    const name = file.readUInt16LE(at + 26);
+    const start = at + 30 + name;
+    files[file.toString('utf8', at + 30, start)] = inflateRawSync(file.subarray(start, start + size)).toString('utf8');
+    at = start + size;
+  }
+  return files;
+}
 const bytes = async (out) => {
   const chunks = [];
   for await (const chunk of out.value) chunks.push(Buffer.from(chunk));
@@ -182,8 +200,15 @@ test('an amount that is not known is a blank cell, not the text "null"', async (
   const csv = await bytes(await exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'));
   assert.ok(!csv.includes('null'));
   assert.match(csv, /FI-2026-1700000001,S001,,BHD\r\n/);
-  const xlsx = await bytes(await exportRows(altered, viewer, { companies: 'all', format: 'xlsx', expected_version: 1 }, 'TestService.Rows'));
-  assert.ok(xlsx.length > 0);
+  // In the workbook too: the first data row's net_document (third column) is an empty cell, not 0 and not text.
+  const out = await exportRows(altered, viewer, { companies: 'all', format: 'xlsx', expected_version: 1 }, 'TestService.Rows');
+  const sheet = unzip(Buffer.from(await bytes(out), 'latin1'))['xl/worksheets/sheet1.xml'];
+  const [, document, company, amount, currency] = sheet.match(/<row>(?:(?!<\/row>).)*<\/row>/g)[1].match(/<c\/>|<c(?: [^>]*)?>.*?<\/c>/g)
+    .reduce((cells, cell) => [...cells, cell], [null]);
+  assert.match(document, /FI-2026-1700000001/);
+  assert.match(company, /S001/);
+  assert.equal(amount, '<c/>', 'a blank cell');
+  assert.match(currency, /BHD/);
 });
 
 test('an amount with a value but no currency stops the export and records nothing', async () => {

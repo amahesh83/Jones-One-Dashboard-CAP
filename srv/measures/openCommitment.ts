@@ -14,6 +14,8 @@ export interface OpenCommitmentRow {
   currency_document: string;
   net_local: string;
   currency_local: string;
+  consumed_document: string;
+  consumed_local: string;
   delivery_completed: string;
   final_invoice: string;
   invoice_expected: string;
@@ -71,6 +73,12 @@ const selectableCategories = ['PO', 'SCHEDULING_AGREEMENT'];
 const selectableStates = ['ACTIVE', 'BLOCKED', 'UNRELEASED'];
 const keyPattern = /^[A-Za-z0-9]{1,10}$/;
 const bases = ['DOCUMENT', 'LOCAL'] as const;
+const v2RowFields = [
+  'company_code', 'document_key', 'line_key', 'document_date', 'document_category', 'item_state',
+  'return_item', 'net_document', 'currency_document', 'net_local', 'currency_local', 'consumed_document',
+  'consumed_local', 'delivery_completed', 'final_invoice', 'invoice_expected', 'received_document',
+  'received_local', 'invoiced_document', 'invoiced_local',
+] as const;
 
 function fail(message: string): never {
   throw new Error(`Open commitment input rejected: ${message}`);
@@ -83,6 +91,13 @@ function compareText(left: string, right: string): number {
 function validTextKey(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value === value.trim() &&
     !/[\p{C}\p{Z}]/u.test(value.replaceAll(' ', ''));
+}
+
+function hasV2RowShape(value: unknown): value is OpenCommitmentRow {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return Object.keys(row).length === v2RowFields.length && v2RowFields.every((field) =>
+    Object.hasOwn(row, field) && typeof row[field] === 'string');
 }
 
 function validateDate(value: string): void {
@@ -196,7 +211,7 @@ export function calculateOpenCommitment(rows: OpenCommitmentRow[], options: Open
 
   const identities = new Set<string>();
   for (const row of rows) {
-    if (!row || typeof row !== 'object' || !keyPattern.test(row.company_code) ||
+    if (!hasV2RowShape(row) || typeof row.company_code !== 'string' || !keyPattern.test(row.company_code) ||
       !validTextKey(row.document_key) || !validTextKey(row.line_key)) fail('invalid line keys');
     const identity = JSON.stringify([row.company_code, row.document_key, row.line_key]);
     if (identities.has(identity)) fail('duplicate canonical PO line');
@@ -209,8 +224,17 @@ export function calculateOpenCommitment(rows: OpenCommitmentRow[], options: Open
     }
     if (!/^[A-Z]{3}$/.test(row.currency_document) || !/^[A-Z]{3}$/.test(row.currency_local) ||
       options.company_currencies[row.company_code] !== row.currency_local) fail('declared currencies required');
-    money(row.net_document, row.currency_document, options);
-    money(row.net_local, row.currency_local, options);
+    const netDocument = money(row.net_document, row.currency_document, options);
+    const netLocal = money(row.net_local, row.currency_local, options);
+    if (row.item_state === 'DELETED') {
+      const consumedDocument = money(row.consumed_document, row.currency_document, options);
+      const consumedLocal = money(row.consumed_local, row.currency_local, options);
+      if (compareDecimal(consumedDocument, netDocument) > 0 || compareDecimal(consumedLocal, netLocal) > 0) {
+        fail('consumed values cannot exceed net values');
+      }
+    } else if (row.consumed_document !== '' || row.consumed_local !== '') {
+      fail('consumed values required only for deleted items');
+    }
     money(row.received_document, row.currency_document, options);
     money(row.received_local, row.currency_local, options);
     money(row.invoiced_document, row.currency_document, options);

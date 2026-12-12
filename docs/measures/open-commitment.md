@@ -15,8 +15,11 @@ Calculate the remaining obligation independently for each selected PO line and e
 | O3 | Delivery completed uses received minus invoiced; otherwise net value minus invoiced | `docs/metric-definitions.md:87-90`; `datastore/committed.py:361-363` |
 | O4 | Floor each document/local basis at zero per line before grouping, so an over-invoiced line cannot reduce another line | `docs/metric-definitions.md:89-91`; `datastore/committed.py:363-364`; `tests/test_open_commitment.py:107-116` |
 | O5 | Apply return sign after the per-line floor; returns are negative, but over-invoiced returns remain zero | `datastore/committed.py:278-294, 363-364`; `tests/test_open_commitment.py:119-126` |
-| O6 | Reuse committed settings for PO categories and line states, explicit company scope, inclusive PO document-date bounds, and complete v2 ledger/control validation before filters | `datastore/committed.py:296-331, 349-364`; `tests/test_open_commitment.py:83-103, 127-160` |
+| O6 | Require the canonical v2 row shape, committed settings, explicit company scope, inclusive PO document-date bounds, and matching net/progress controls before applying filters; source identity and row limits are checked at the ledger-ingestion boundary | `datastore/committed.py:100-188, 296-331, 349-364`; `tests/test_open_commitment.py:83-103, 127-160` |
 | O7 | Preserve separate basis, company, currency, and category groups; no total across currencies | `docs/metric-definitions.md:84-95`; `datastore/committed.py:278-294` |
+| O8 | Both consumed-value fields are required in v2 rows; non-deleted lines must leave them blank, while deleted lines require exact-scale nonnegative amounts no greater than net | `datastore/committed.py:168-184`; `tests/test_open_commitment.py:83-103, 140-160` |
+
+The calculation validates the complete canonical v2 row shape, field values, consumed-value rules, and source controls before it applies filters. The upstream ledger-ingestion boundary remains responsible for source identity and the configured row limit; no SAP loader is part of this synthetic calculation.
 
 ## Parity
 

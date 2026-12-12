@@ -2,7 +2,8 @@
   "settings": {
     "metric_revision": "committed-v1",
     "categories": [
-      "PO"
+      "PO",
+      "SCHEDULING_AGREEMENT"
     ],
     "included_states": [
       "ACTIVE"
@@ -10,13 +11,16 @@
   },
   "currency_decimals": {
     "BHD": 3,
-    "JPY": 0
+    "JPY": 0,
+    "EUR": 2
   },
   "company_currencies": {
-    "S001": "JPY"
+    "S001": "JPY",
+    "S002": "JPY"
   },
   "companies": [
-    "S001"
+    "S001",
+    "S002"
   ],
   "controls": [
     [
@@ -30,8 +34,29 @@
       "LOCAL",
       "S001",
       "JPY",
-      11,
-      "165000"
+      12,
+      "169000"
+    ],
+    [
+      "DOCUMENT",
+      "S001",
+      "EUR",
+      1,
+      "40.00"
+    ],
+    [
+      "DOCUMENT",
+      "S002",
+      "BHD",
+      1,
+      "30.000"
+    ],
+    [
+      "LOCAL",
+      "S002",
+      "JPY",
+      1,
+      "3000"
     ]
   ],
   "progress_controls": [
@@ -46,8 +71,29 @@
       "LOCAL",
       "S001",
       "JPY",
-      "140000",
-      "17400"
+      "142000",
+      "17900"
+    ],
+    [
+      "DOCUMENT",
+      "S001",
+      "EUR",
+      "20.00",
+      "5.00"
+    ],
+    [
+      "DOCUMENT",
+      "S002",
+      "BHD",
+      "18.000",
+      "5.000"
+    ],
+    [
+      "LOCAL",
+      "S002",
+      "JPY",
+      "1800",
+      "500"
     ]
   ],
   "rows": [
@@ -290,6 +336,50 @@
       "received_local": "5000",
       "invoiced_document": "2.000",
       "invoiced_local": "200",
+      "consumed_document": "",
+      "consumed_local": ""
+    },
+    {
+      "company_code": "S001",
+      "document_key": "5000000012",
+      "line_key": "00010",
+      "document_date": "2026-01-21",
+      "document_category": "PO",
+      "item_state": "ACTIVE",
+      "return_item": "N",
+      "net_document": "40.00",
+      "currency_document": "EUR",
+      "net_local": "4000",
+      "currency_local": "JPY",
+      "delivery_completed": "N",
+      "final_invoice": "N",
+      "invoice_expected": "Y",
+      "received_document": "20.00",
+      "received_local": "2000",
+      "invoiced_document": "5.00",
+      "invoiced_local": "500",
+      "consumed_document": "",
+      "consumed_local": ""
+    },
+    {
+      "company_code": "S002",
+      "document_key": "5000000013",
+      "line_key": "00010",
+      "document_date": "2026-01-22",
+      "document_category": "PO",
+      "item_state": "ACTIVE",
+      "return_item": "N",
+      "net_document": "30.000",
+      "currency_document": "BHD",
+      "net_local": "3000",
+      "currency_local": "JPY",
+      "delivery_completed": "N",
+      "final_invoice": "N",
+      "invoice_expected": "Y",
+      "received_document": "18.000",
+      "received_local": "1800",
+      "invoiced_document": "5.000",
+      "invoiced_local": "500",
       "consumed_document": "",
       "consumed_local": ""
     }

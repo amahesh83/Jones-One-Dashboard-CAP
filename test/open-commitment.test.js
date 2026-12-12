@@ -31,6 +31,12 @@ test('Open commitment matches the reference golden totals and contributing line 
   assert.deepEqual(totalsFor(scenario.rows), expected.groups);
 });
 
+test('grouping separates currencies, companies, and selected categories and excludes out-of-scope companies', () => {
+  const selected = totalsFor(scenario.rows, { companies: ['S001'] });
+  assert.deepEqual(selected, expected.groups.filter(({ company_code }) => company_code === 'S001'));
+  assert.equal(selected.length, 5);
+});
+
 test('decision table closes deleted, final-invoice and no-invoice lines', () => {
   const result = totalsFor(scenario.rows, { date_from: '2026-01-12', date_to: '2026-01-14' });
   assert.deepEqual(result.map(({ basis, total, row_keys }) => [basis, total, row_keys]), [
@@ -54,7 +60,10 @@ test('over-invoicing floors per line before grouping and returns are negated aft
 });
 
 test('this is not committed minus invoiced, and currencies stay separate', () => {
-  const result = totalsFor(scenario.rows);
+  const result = totalsFor(scenario.rows, {
+    companies: ['S001'], date_from: '2026-01-10', date_to: '2026-01-20',
+    settings: { ...scenario.settings, categories: ['PO'] },
+  });
   assert.deepEqual(result.map(({ basis, currency, total }) => [basis, currency, total]), [
     ['DOCUMENT', 'BHD', '90.125'], ['LOCAL', 'JPY', '9000'],
   ]);
@@ -74,7 +83,7 @@ test('scope, inclusive document-date bounds, and selected states apply after led
   const expanded = calculateOpenCommitment(scenario.rows, includeBlocked);
   assert.equal(expanded[0].total, '1090.125');
   assert.ok(expanded[0].row_keys.some(([document]) => document === '5000000010'));
-  assert.deepEqual(totalsFor(scenario.rows, { companies: ['S002'] }), []);
+  assert.deepEqual(totalsFor(scenario.rows, { companies: ['S003'] }), []);
 });
 
 test('full v2 controls and line shape are validated before scope', () => {
@@ -85,8 +94,32 @@ test('full v2 controls and line shape are validated before scope', () => {
   assert.throws(() => totalsFor(scenario.rows, { companies: [] }), /company scope/);
   assert.throws(() => totalsFor(scenario.rows, { companies: [null] }), /company scope/);
   assert.throws(() => totalsFor(scenario.rows, { date_from: '2026-01-11' }), /date bounds/);
+  const missingConsumed = scenario.rows.map((row) => {
+    const incomplete = { ...row };
+    delete incomplete.consumed_document;
+    delete incomplete.consumed_local;
+    return incomplete;
+  });
+  assert.throws(() => totalsFor(missingConsumed), /line keys/);
+  const activeConsumed = scenario.rows.map((row, index) => index === 0 ? { ...row, consumed_document: '0.000' } : row);
+  assert.throws(() => totalsFor(activeConsumed), /consumed values/);
+  const overConsumed = scenario.rows.map((row) => row.document_key === '5000000005'
+    ? { ...row, consumed_document: '50.001' } : row);
+  assert.throws(() => totalsFor(overConsumed), /consumed values cannot exceed/);
   const incomplete = scenario.rows.map((row, index) => index === 0 ? { ...row, invoice_expected: 'X' } : row);
   assert.throws(() => totalsFor(incomplete), /progress flag/);
   const badNet = scenario.rows.map((row, index) => index === 0 ? { ...row, net_document: '100.1255' } : row);
   assert.throws(() => totalsFor(badNet), /precision/);
+});
+
+test('row company keys must be strings even when string-keyed controls reconcile', () => {
+  const rows = scenario.rows.filter(({ company_code }) => company_code === 'S001')
+    .map((row, index) => ({ ...row, company_code: index === 0 ? 1000 : '1000' }));
+  const controls = scenario.controls.filter(([, company_code]) => company_code === 'S001')
+    .map(([basis, , currency, count, total]) => ({ basis, company_code: '1000', currency, count, total }));
+  const progress_controls = scenario.progress_controls.filter(([, company_code]) => company_code === 'S001')
+    .map(([basis, , currency, received, invoiced]) => ({ basis, company_code: '1000', currency, received, invoiced }));
+  assert.throws(() => totalsFor(rows, {
+    companies: ['1000'], company_currencies: { '1000': 'JPY' }, controls, progress_controls,
+  }), /line keys/);
 });

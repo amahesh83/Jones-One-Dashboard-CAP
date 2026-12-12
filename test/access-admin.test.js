@@ -267,9 +267,6 @@ test('every change is audited with who, whom, before and after, and nothing else
   assert.deepEqual(JSON.parse(added.filter), { after: { enabled: true, role: 'viewer' }, before: null, user: 'newbie' });
   const companies = events.find((e) => e.filter.includes('"added"'));
   assert.deepEqual(JSON.parse(companies.filter), { added: ['S002'], removed: [], user: 'newbie' });
-  const named = events.flatMap((e) => { const f = JSON.parse(e.filter); return [...(f.added ?? []), ...(f.removed ?? [])]; });
-  const missing = [...new Set(named)].filter((code) => !['S001', 'S002'].includes(code));
-  if (missing.length) await grant(db, 'root', ...missing); // the trail opens only to someone with every company in it
   assert.equal((await call('root', 'audit/Events?$filter=action eq \'access\'')).body.value.length, events.length);
 });
 
@@ -298,41 +295,12 @@ test('the admin role goes only to a named admin', async () => {
   assert.ok(!(await rows()).some((r) => r.user_id === 'stranger' || r.user_id === 'late'));
 });
 
-test('the audit trail opens only to an admin who has every company in use', async () => {
+test('every admin reads the whole audit trail, companies they do not hold included (decision 26)', async () => {
   await reset();
-  await db.run(cds.ql.DELETE.from('jod.audit.Events')); // what earlier tests recorded
-  await db.run(cds.ql.DELETE.from('jod.access.UserCompanies'));
-  await grant(db, 'root', 'S001', 'S009');
-  await grant(db, 'boss', 'S001');
-  assert.equal((await call('root', 'audit/Events')).status, 200);
-  for (const path of ['audit/Events', 'audit/Events/$count', "audit/Events?$filter=contains(filter,'S009')"]) {
-    assert.equal((await call('boss', path)).status, 403, path);
-  }
-  const batch = await call('boss', 'audit/$batch', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ requests: [{ id: '1', method: 'GET', url: 'Events' }] }),
-  });
-  assert.equal(batch.body.responses[0].status, 403);
-});
-test('a company only in loaded data, or only in an old access change, still closes the audit trail', async () => {
-  await reset();
-  await db.run(cds.ql.DELETE.from('jod.audit.Events'));
-  await grant(db, 'boss', 'S001', 'S002');
-  const open = async (user) => (await call(user, 'audit/Events')).status;
-  assert.equal(await open('boss'), 200);
-
-  await db.run(cds.ql.INSERT.into('jod.mart.ControlTotals').entries({ measure: 'invoiced', version: 99,
-    company_code: 'S777', period: '2026-01', basis: 'LOCAL', currency: 'JPY', lines: 1, total: '1' }));
-  assert.equal(await open('boss'), 403, 'in loaded data');
-  await grant(db, 'boss', 'S777');
-  assert.equal(await open('boss'), 200);
-
-  await grant(db, 'root', 'S888');
+  await grant(db, 'root', 'S009');
   await addUser(db, 'viewer', 'viewer');
-  assert.equal((await post('root', 'setCompanies', { user_id: 'viewer', companies: ['S888'] })).status, 204);
-  assert.equal((await post('root', 'setCompanies', { user_id: 'viewer', companies: [] })).status, 204);
-  await db.run(cds.ql.DELETE.from('jod.access.UserCompanies').where({ company_code: 'S888' }));
-  assert.equal(await open('boss'), 403, 'retired, but still named in the trail');
-  await grant(db, 'boss', 'S888');
-  assert.equal(await open('boss'), 200);
+  assert.equal((await post('root', 'setCompanies', { user_id: 'viewer', companies: ['S009'] })).status, 204);
+  const { status, body } = await call('boss', "audit/Events?$filter=action eq 'access'"); // boss holds no company
+  assert.equal(status, 200);
+  assert.ok(body.value.some((e) => e.filter.includes('S009')));
 });

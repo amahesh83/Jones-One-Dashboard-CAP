@@ -10,7 +10,6 @@ const { db, call, stop } = await startServer({
 after(stop);
 await publishSynthetic(db);
 await grant(db, 'alice', 'S001');
-await grant(db, 'admin', 'S001', 'S002'); // the audit trail needs every company in use
 
 const events = async () => (await call('admin', 'audit/Events?$orderby=at')).body.value;
 

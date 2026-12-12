@@ -1,0 +1,11 @@
+{
+  "age_basis": "posting_date",
+  "as_of": "2026-06-30",
+  "bucket_labels": ["0-30", "31-60", "61-90", "91+"],
+  "groups": [
+    { "basis": "DOCUMENT", "company_code": "S001", "currency": "EUR", "bucket": "0-30", "total": "10.25", "line_count": 1, "row_keys": ["1900000001/001"] },
+    { "basis": "DOCUMENT", "company_code": "S001", "currency": "EUR", "bucket": "31-60", "total": "20.00", "line_count": 1, "row_keys": ["1900000002/001"] },
+    { "basis": "DOCUMENT", "company_code": "S002", "currency": "JPY", "bucket": "91+", "total": "100", "line_count": 1, "row_keys": ["1900000004/001"] },
+    { "basis": "LOCAL", "company_code": "S001", "currency": "EUR", "bucket": "91+", "total": "40.00", "line_count": 1, "row_keys": ["1900000005/001"] }
+  ]
+}

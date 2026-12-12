@@ -21,6 +21,9 @@ after(() => { delete element['@jod.name']; });
 
 const read = (user, query) => call(user, `invoiced/Lines?companies=all&${query}`);
 
+// One line carries a name nobody could guess from the other columns.
+await db.run(cds.ql.UPDATE.entity('jod.core.InvoiceLines').set({ reversal_document: 'SECRETNAME' }).where({ document_key: 'FI-2026-1700000001' }));
+
 test('a viewer reading everything gets no name column; an administrator does', async () => {
   const viewer = await read('viewer', '$top=5');
   assert.equal(viewer.status, 200);
@@ -28,6 +31,15 @@ test('a viewer reading everything gets no name column; an administrator does', a
   assert.ok(viewer.body.value.every((row) => !('reversal_document' in row) && 'document_key' in row));
   const admin = await read('admin', '$top=5');
   assert.ok(admin.body.value.every((row) => 'reversal_document' in row));
+});
+
+test('a viewer cannot find a name by searching for it; an administrator can', async () => {
+  for (const query of ['$search=SECRETNAME', '$search=NOPEXYZ', '$apply=search(SECRETNAME)', '$apply=filter(document_key ne null)/search(SECRETNAME)']) {
+    assert.equal((await read('viewer', query)).status, 403, query);
+  }
+  const found = await read('admin', '$search=SECRETNAME');
+  assert.equal(found.status, 200);
+  assert.deepEqual(found.body.value.map((row) => row.document_key), ['FI-2026-1700000001']);
 });
 
 test('a viewer who selects, filters, sorts or groups by a name is refused; an administrator is not', async () => {

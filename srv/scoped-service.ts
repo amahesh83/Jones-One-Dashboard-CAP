@@ -10,6 +10,10 @@ import { recordQuery } from './audit.ts';
 import { chosenCompanies, limit, namesAllowed, refuse } from './scope.ts';
 import { liveVersion } from './summary.ts';
 
+// Whether a query, at any depth, carries a free-text search: it looks in every text column, names included.
+const searches = (node: unknown): boolean => Array.isArray(node) ? node.some(searches)
+  : !!node && typeof node === 'object' && ('search' in node || Object.values(node).some(searches));
+
 // Every column a query mentions: selected, filtered, sorted, grouped.
 function mentioned(node: unknown, found = new Set<string>()): Set<string> {
   if (Array.isArray(node)) node.forEach((item) => mentioned(item, found));
@@ -23,13 +27,15 @@ function mentioned(node: unknown, found = new Set<string>()): Set<string> {
 
 // Names are for the roles that may see them (scope.ts), the same rule as in the export: a column marked
 // `@jod.name` is left out of a read that asks for everything, and a read that names one is refused,
-// whether it selects, filters or sorts by it (a filter would show the value by what it matches).
+// whether it selects, filters or sorts by it (a filter would show the value by what it matches). A free-text
+// search is refused for the same reason: it matches names too. The whole query is scanned, at any depth, so
+// a nested `$apply` is no way round it.
 function withholdNames(req: any): void {
   const elements = req.target?.elements ?? {};
   const names = Object.keys(elements).filter((name) => elements[name]['@jod.name']);
   if (!names.length || namesAllowed(req.user)) return;
   const select = req.query.SELECT;
-  if (names.some((name) => mentioned([select.columns, select.where, select.orderBy, select.groupBy, select.having]).has(name))) {
+  if (searches(select) || names.some((name) => mentioned(select).has(name))) {
     refuse(403, 'Names are not available to your role');
   }
   if (!select.columns || select.columns.includes('*')) {

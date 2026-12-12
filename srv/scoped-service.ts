@@ -58,6 +58,39 @@ function refuseTraversal(req: any): void {
   if (follows(req.query.SELECT)) refuse(400, 'Reads that follow an association are not available on this service');
 }
 
+// An amount is in the currency its `@jod.currency` column says, so adding, averaging or comparing amounts
+// means nothing unless the rows are grouped by that column (80 BHD and 100 JPY are not 180). Counting is
+// fine. An aggregate over the result of another query (a chained `$apply`) cannot be traced back to its
+// currency, so it is refused too when amounts are involved.
+const TOTALS = new Set(['sum', 'min', 'max', 'avg', 'average']);
+
+function refuseMixedTotals(req: any): void {
+  const elements = req.target?.elements ?? {};
+  const amounts = Object.keys(elements).filter((name) => elements[name]['@jod.currency']);
+  const whole = mentioned(req.query.SELECT);
+  if (!amounts.some((name) => whole.has(name))) return;
+
+  // The query and every query nested in it.
+  const queries = (node: any): any[] => Array.isArray(node) ? node.flatMap(queries)
+    : node && typeof node === 'object' ? [...(node.SELECT ? [node.SELECT] : []), ...Object.values(node).flatMap(queries)] : [];
+  // The total functions a query applies itself, not those of the queries nested in it.
+  const totals = (node: any): any[] => Array.isArray(node) ? node.flatMap(totals)
+    : node && typeof node === 'object' && !node.SELECT
+      ? [...(TOTALS.has(String(node.func).toLowerCase()) ? [node] : []), ...Object.values(node).flatMap(totals)] : [];
+
+  for (const select of [req.query.SELECT, ...queries(req.query.SELECT)]) {
+    const grouped = new Set((select.groupBy ?? []).map((column: any) => column.ref?.[0]));
+    for (const total of totals([select.columns, select.having, select.orderBy])) {
+      if (!select.from?.ref) refuse(400, 'A total of totals is not available where amounts are involved');
+      for (const name of mentioned(total.args)) {
+        const currency = elements[name]?.['@jod.currency'];
+        if (!elements[name]) refuse(400, `${name} cannot be totalled here: group the amounts by their currency in one step`);
+        if (currency && !grouped.has(currency)) refuse(400, `Group by ${currency} to total ${name}: amounts in different currencies are not added`);
+      }
+    }
+  }
+}
+
 // Names are for the roles that may see them (scope.ts), the same rule as in the export: a column marked
 // `@jod.name` is left out of a read that asks for everything, and a read that names one is refused,
 // whether it selects, filters or sorts by it (a filter would show the value by what it matches). A free-text
@@ -87,6 +120,7 @@ export function scopeReads(service: any, measure: string, subject: string): void
   service.before('READ', '*', async (req: any) => {
     // First, before anything is read: a refused query touches no data and leaves no audit row.
     refuseTraversal(req);
+    refuseMixedTotals(req);
     // As in the export: an entity with a name column nobody marked is set up wrongly, and nobody reads it.
     const elements = req.target?.elements ?? {};
     const unmarked = unmarkedName(elements, Object.keys(elements));

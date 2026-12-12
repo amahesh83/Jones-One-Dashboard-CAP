@@ -67,13 +67,17 @@ async function readLinked(select) {
   await handler(req);
 }
 
-test('a read that expands, inlines or filters through an association is refused', async () => {
+test('a read that expands, inlines, selects or tests an association is refused', async () => {
   const follows = {
     expand: (query) => query.columns('id', { ref: ['link'], expand: ['*'] }),
     expandKeys: (query) => query.columns({ ref: ['link'], expand: [{ ref: ['id'] }] }),
     inline: (query) => query.columns({ ref: ['link'], inline: [{ ref: ['id'] }] }),
     filters: (query) => query.where({ 'link.id': 1 }),
     sorts: (query) => query.orderBy('link.id'),
+    // What OData any() and all() become: a path of one step, or a step with a filter of its own.
+    exists: (query) => query.where('exists', { ref: ['link'] }),
+    existsFiltered: (query) => query.where('exists', { ref: [{ id: 'link', where: [{ ref: ['id'] }, '=', { val: 1 }] }] }),
+    selectsIt: (query) => query.columns('id', { ref: ['link'] }),
   };
   for (const [name, select] of Object.entries(follows)) {
     await assert.rejects(readLinked(select), (error) => error.status === 400 && /association/.test(error.message), name);

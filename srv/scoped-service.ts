@@ -26,7 +26,7 @@ function mentioned(node: unknown, found = new Set<string>()): Set<string> {
   return found;
 }
 
-// A read that follows an association (an expand, an inline, a path in a filter or sort) reaches rows of another
+// A read that follows an association (an expand, an inline, a path or exists in a filter, sort or column) reaches rows of another
 // entity that the company, version, measure and name rules above were not applied to, so it is refused. A
 // measure that needs one reads the other entity through its own scoped service instead.
 function refuseTraversal(req: any): void {
@@ -37,7 +37,9 @@ function refuseTraversal(req: any): void {
     if (!node || typeof node !== 'object') return false;
     const { ref, expand, inline } = node as { ref?: unknown[]; expand?: unknown; inline?: unknown };
     if (expand || inline) return true;
-    if (Array.isArray(ref) && ref.length > 1 && typeof ref[0] === 'string' && links.has(ref[0])) return true;
+    // Any path that starts at an association, however short (`exists link`) and whether its first step is a
+    // name or a step with a filter of its own (`link[x = 1]`, an object): it tests or returns the other entity.
+    if (Array.isArray(ref) && ref.length && links.has(typeof ref[0] === 'string' ? ref[0] : (ref[0] as { id?: string })?.id ?? '')) return true;
     return Object.values(node).some(follows);
   };
   if (follows(req.query.SELECT)) refuse(400, 'Reads that follow an association are not available on this service');

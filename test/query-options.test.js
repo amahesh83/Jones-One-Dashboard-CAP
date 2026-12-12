@@ -3,14 +3,15 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
-import { grant, publishSynthetic, startServer } from './server.js';
+import { addUser, grant, publishSynthetic, startServer } from './server.js';
 
-const { db, call, stop } = await startServer({ alice: { roles: ['DASH_Viewer'] } });
+const { db, call, stop } = await startServer({ alice: { roles: ['DASH_Viewer'] } }, { access: 'table' });
 after(stop);
 await publishSynthetic(db);
+await addUser(db, 'alice', 'viewer');
 await grant(db, 'alice', 'S001');
 
-test('database-unsupported $apply ranking is refused before SQL or an audit row', async () => {
+test('all unsupported $apply ranking functions are refused before SQL or an audit row', async () => {
   const originalRun = db.run;
   let sqlCalls = 0;
   db.run = async function (...args) {
@@ -18,16 +19,17 @@ test('database-unsupported $apply ranking is refused before SQL or an audit row'
     return originalRun.apply(this, args);
   };
 
-  let response;
   try {
-    response = await call('alice', 'invoiced/Lines?companies=all&$apply=topcount(1,net_document)');
+    for (const ranking of ['topcount', 'bottomcount', 'toppercent', 'bottompercent']) {
+      const response = await call('alice', `invoiced/Lines?companies=all&$apply=${ranking}(1,net_document)`);
+      assert.equal(response.status, 400, `${ranking}: ${JSON.stringify(response.body)}`);
+      assert.equal(response.body.error.code, 'UnsupportedQueryShape', ranking);
+    }
   } finally {
     db.run = originalRun;
   }
 
-  assert.equal(response.status, 400, JSON.stringify(response.body));
-  assert.equal(response.body.error.code, 'UnsupportedQueryShape');
-  assert.equal(sqlCalls, 0, 'the unsupported request must not execute any SQL');
+  assert.equal(sqlCalls, 0, 'unsupported requests must not execute any SQL');
   const events = await db.run(cds.ql.SELECT.from('jod.audit.Events').where({ action: 'query' }));
   assert.equal(events.length, 0, 'the refused request must not leave an audit row');
 });

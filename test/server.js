@@ -4,6 +4,7 @@ import cds from '@sap/cds';
 import express from 'express';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { accessMode, installAccess } from '../srv/access.ts';
+import { installQueryOptionGuard } from '../srv/query-options.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
 
@@ -46,6 +47,7 @@ export async function startServer(users, { port = 0, files = false, access = 'to
     throw new Error('These tests need token mode, which production never allows: unset NODE_ENV=production and CDS_ENV.');
   }
   installAccess();
+  installQueryOptionGuard();
   cds.log('odata', { level: 'silent' });
   const model = await cds.load(['db', 'srv']);
   cds.model = cds.compile.for.nodejs(model);

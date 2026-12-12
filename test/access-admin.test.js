@@ -90,12 +90,70 @@ test('the last enabled admin cannot be demoted or turned off, by the rule itself
   // sign-in that skips the table (or two requests at once) could reach it.
   await reset();
   await db.run(cds.ql.UPDATE('jod.access.AppUsers').set({ enabled: false }).where({ user_id: 'boss' }));
+  cds.env.jod.access = 'token'; // in table mode a caller without an admin row is refused before this rule
+  after(() => { cds.env.jod.access = 'table'; });
   await assert.rejects(setUserRule(db, 'someone-else', { user_id: 'root', role: 'viewer', enabled: true }), { status: 409 });
   await assert.rejects(setUserRule(db, 'someone-else', { user_id: 'root', role: 'admin', enabled: false }), { status: 409 });
   await setUserRule(db, 'someone-else', { user_id: 'root', role: 'admin', enabled: true }); // unchanged is fine
   await setUserRule(db, 'someone-else', { user_id: 'boss', role: 'admin', enabled: true }); // a second admin
   await setUserRule(db, 'someone-else', { user_id: 'root', role: 'viewer', enabled: true }); // now one may go
   assert.equal((await rows()).find((r) => r.user_id === 'root').role, 'viewer');
+  cds.env.jod.access = 'table';
+});
+
+// SQLite takes one change at a time, so HANA's row lock is stood in for: a locking read waits until the change
+// that holds the lock has ended. Without the lock both calls pass their checks and no admin is left.
+test('two admins demoting each other at once leave one admin', async () => {
+  await reset();
+  let free = Promise.resolve();
+  const change = async (actor, target) => {
+    let release;
+    const locking = {
+      run: async (query) => {
+        if (query.SELECT?.forUpdate && !release) {
+          const earlier = free;
+          free = new Promise((done) => { release = done; });
+          await earlier;
+        }
+        return db.run(query);
+      },
+    };
+    try {
+      await setUserRule(locking, actor, { user_id: target, role: 'viewer', enabled: true });
+    } finally {
+      release?.();
+    }
+  };
+  const [one, two] = await Promise.allSettled([change('root', 'boss'), change('boss', 'root')]);
+  assert.deepEqual([one.status, two.status].sort(), ['fulfilled', 'rejected']);
+  assert.equal((one.reason ?? two.reason).status, 403, 'the second caller is no longer an admin');
+  assert.equal((await rows()).filter((r) => r.role === 'admin' && r.enabled).length, 1);
+});
+
+test('the two lists can only be read: a direct write changes nothing', async () => {
+  await reset();
+  const before = JSON.stringify(await rows());
+  const json = { 'content-type': 'application/json' };
+  for (const [method, path, body] of [
+    ['POST', 'access-admin/Users', { user_id: 'x', role: 'admin' }],
+    ['PATCH', "access-admin/Users('root')", { role: 'viewer' }],
+    ['DELETE', "access-admin/Users('boss')"],
+    ['POST', 'access-admin/Companies', { user_id: 'root', company_code: 'S009' }],
+    ['DELETE', "access-admin/Companies(user_id='root',company_code='S001')"],
+  ]) {
+    const reply = await call('root', path, { method, headers: json, body: body && JSON.stringify(body) });
+    assert.equal(reply.status, 405, `${method} ${path}`);
+  }
+  assert.equal(JSON.stringify(await rows()), before);
+});
+
+test('left out, enabled stays as it was; a name with spaces and a lower-case company code are refused', async () => {
+  await reset();
+  await setUser('root', { user_id: 'away', role: 'viewer', enabled: false });
+  assert.equal((await setUser('root', { user_id: 'away', role: 'analyst' })).status, 204);
+  assert.deepEqual((await rows()).find((r) => r.user_id === 'away'), { user_id: 'away', role: 'analyst', enabled: false });
+  assert.equal((await setUser('root', { user_id: ' boss', role: 'viewer' })).status, 400);
+  assert.equal((await post('root', 'setCompanies', { user_id: 'away', companies: ['s003'] })).status, 400);
 });
 test('every change is audited with who, whom, before and after, and nothing else', async () => {
   await reset();

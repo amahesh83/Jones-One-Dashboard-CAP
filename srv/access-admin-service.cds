@@ -9,8 +9,8 @@ service AccessAdminService {
   @readonly entity Users     as projection on access.AppUsers;
   @readonly entity Companies as projection on access.UserCompanies;
 
-  // Adds a person or changes their role and whether they may sign in. Nobody changes their own entry, and one
-  // enabled admin always remains.
+  // Adds a person or changes their role and whether they may sign in (left out: unchanged). Nobody changes their
+  // own role or turns themselves off, and one enabled admin always remains.
   action setUser(user_id : String(255), role : String(10), enabled : Boolean);
 
   // Replaces the whole company list of an existing person; an empty list means no company.

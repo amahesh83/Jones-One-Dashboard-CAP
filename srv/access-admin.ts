@@ -2,20 +2,27 @@
 // caller's transaction. The very first admin is not created here: it comes from the deployment's seed data.
 import cds from '@sap/cds';
 import { recordAccessChange } from './audit.ts';
-import { ROLES } from './access.ts';
+import { accessMode, ROLES } from './access.ts';
 import { refuse } from './scope.ts';
 
-const COMPANY = /^[A-Za-z0-9]{1,4}$/;
+const COMPANY = /^[A-Z0-9]{1,4}$/; // SAP company codes are upper case; a lower-case one would never match
 
 const text = (value: unknown, what: string): string => {
-  if (typeof value !== 'string' || !value.trim() || value.length > 255) refuse(400, `${what} is required`);
+  if (typeof value !== 'string' || !value || value !== value.trim() || value.length > 255) {
+    refuse(400, `${what} is required, without surrounding spaces`);
+  }
   return value;
 };
 
-const adminsExcept = async (db: any, user_id: string): Promise<number> => {
+// Holds the enabled admins' rows until the request ends, then reads them again: a second change waits for the
+// first, and its new read sees what the first one saved. So two admins cannot demote each other side by side.
+const lockedAdmins = async (db: any): Promise<string[]> => {
   const { SELECT } = (cds as any).ql;
-  const rows = await db.run(SELECT.from('jod.access.AppUsers').where({ role: 'admin', enabled: true }));
-  return rows.filter((row: { user_id: string }) => row.user_id !== user_id).length;
+  const admins = () => SELECT.from('jod.access.AppUsers').columns('user_id')
+    .where({ role: 'admin', enabled: true }).orderBy('user_id');
+  await db.run(admins().forUpdate());
+  const rows = await db.run(admins());
+  return rows.map((row: { user_id: string }) => row.user_id);
 };
 
 export async function setUser(db: any, actor: string, data: { user_id?: unknown; role?: unknown; enabled?: unknown }): Promise<void> {
@@ -24,10 +31,13 @@ export async function setUser(db: any, actor: string, data: { user_id?: unknown;
   if (typeof data.role !== 'string' || !ROLES.includes(data.role)) refuse(400, `role must be one of ${ROLES.join(', ')}`);
   if (data.enabled !== undefined && data.enabled !== null && typeof data.enabled !== 'boolean') refuse(400, 'enabled must be true or false');
   const role = data.role as string;
-  const enabled = data.enabled === false ? false : true;
   if (user_id === actor) refuse(403, 'Nobody changes their own entry');
+  const admins = await lockedAdmins(db);
+  // The caller's role was read before this change started: look again now that the admins are held.
+  if (accessMode() === 'table' && !admins.includes(actor)) refuse(403, 'Only an enabled admin changes access');
   const [before] = await db.run(SELECT.from('jod.access.AppUsers').where({ user_id }));
-  if (before?.role === 'admin' && before.enabled && (role !== 'admin' || !enabled) && (await adminsExcept(db, user_id)) === 0) {
+  const enabled: boolean = (data.enabled as boolean | null | undefined) ?? (before ? !!before.enabled : true); // omitted: unchanged
+  if (before?.role === 'admin' && before.enabled && (role !== 'admin' || !enabled) && !admins.some((id) => id !== user_id)) {
     refuse(409, 'At least one enabled admin must remain');
   }
   if (before) await db.run(UPDATE('jod.access.AppUsers').set({ role, enabled }).where({ user_id }));

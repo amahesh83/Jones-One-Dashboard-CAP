@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
-import { recordExport } from '../srv/audit.ts';
+import { recordAccessChange, recordExport } from '../srv/audit.ts';
 import { grant, publishSynthetic, startServer } from './server.js';
 
 const { db, call, stop } = await startServer({
@@ -31,6 +31,16 @@ test('only an admin can read the audit trail', async () => {
   assert.equal((await call('alice', 'audit/Events')).status, 403);
   assert.equal((await call(null, 'audit/Events')).status, 401);
   assert.equal((await call('admin', 'audit/Events')).status, 200);
+});
+
+test('access changes preserve a full-length user ID in the audit subject', async () => {
+  const target = 'U'.repeat(255);
+  await recordAccessChange(db, 'admin', target, { roles: ['DASH_Viewer'] });
+
+  const row = (await events()).find((entry) => entry.action === 'access');
+  assert.equal(row.user_id, 'admin');
+  assert.equal(row.subject, target);
+  assert.equal(row.subject.length, 255);
 });
 
 test('not even an admin can change or remove an entry', async () => {

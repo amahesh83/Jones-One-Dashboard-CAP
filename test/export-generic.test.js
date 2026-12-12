@@ -53,6 +53,10 @@ cds.model.definitions['TestService.Totals'] = {
   '@jod.export.order': ['currency', 'company_code', 'period', 'basis'],
   '@jod.export.columns': ['company_code', 'period', 'basis', 'currency', 'lines', 'total'],
 };
+cds.model.definitions['TestService.PeriodTotals'] = {
+  ...cds.model.definitions['TestService.Totals'],
+  '@jod.export.period': 'period', '@jod.export.file': 'period-totals',
+};
 
 // Shapes that would make the file differ from the screen, or that are set up wrongly.
 const select = (extra) => ({ SELECT: { from: { ref: ['jod.mart.InvoiceLines'] }, ...extra } });
@@ -71,6 +75,10 @@ const wrong = {
   DecimalWithoutCurrency: entity({ elements: { ...entity().elements, net_local: element({ type: 'cds.Decimal' }) },
     '@jod.export.columns': ['document_key', 'net_local'] }),
   NotADate: entity({ '@jod.export.date': 'company_code' }),
+  NotAPeriod: { ...cds.model.definitions['TestService.Totals'],
+    elements: { ...cds.model.definitions['TestService.Totals'].elements, period: element({ type: 'cds.Integer' }) },
+    '@jod.export.period': 'period' },
+  BothDateAndPeriod: entity({ elements: { ...entity().elements, period: element() }, '@jod.export.period': 'period' }),
   CurrencyIsAName: entity({ elements: { ...entity().elements, currency_document: element({ '@jod.name': true }) } }),
   Restricted: entity({ '@restrict': [{ grant: 'READ', to: 'DASH_Admin' }] }),
   RequiresRole: entity({ '@requires': 'DASH_Admin' }),
@@ -176,6 +184,39 @@ test("rows come out in the entity's own order, with an unannotated integer and n
   // The same through the Excel writer, where an integer is not a string.
   const sheet = await run(viewer, 'TestService.Totals', { format: 'xlsx' });
   assert.equal(sheet.out.$mediaContentDispositionFilename, 'jod_totals_v1.xlsx');
+});
+
+test('YYYY-MM period columns filter inclusive months and label the selected range', async () => {
+  const body = (result) => result.text.replace(/^\uFEFF/, '').split('\r\n').filter((line) => line && !line.startsWith('# '));
+  const january = await run(viewer, 'TestService.PeriodTotals', { date_from: '2026-01', date_to: '2026-01' });
+  assert.deepEqual(body(january), [
+    'company_code,period,basis,currency,lines,total',
+    'S001,2026-01,DOCUMENT,BHD,4,80.000',
+    'S002,2026-01,LOCAL,BHD,1,0.250',
+    'S001,2026-01,LOCAL,JPY,4,800',
+    'S002,2026-01,DOCUMENT,JPY,1,100',
+  ]);
+  assert.ok(january.notes.includes('# periods,2026-01 to 2026-01'));
+
+  const none = await run(viewer, 'TestService.PeriodTotals', { date_from: '2026-02', date_to: '2026-02' });
+  assert.deepEqual(body(none), ['company_code,period,basis,currency,lines,total']);
+  await assert.rejects(run(viewer, 'TestService.PeriodTotals', { date_from: '2026-13', date_to: '2026-13' }), /Periods must use YYYY-MM/);
+  await assert.rejects(run(viewer, 'TestService.PeriodTotals', { date_from: '2026-02', date_to: '2026-01' }), /periods are the wrong way round/);
+
+  const before = await db.run(cds.ql.SELECT.from('jod.audit.Events').where({ action: 'export', subject: 'TestService.PeriodTotals' }));
+  const malformed = Object.assign(Object.create(db), {
+    run: async (...args) => {
+      const rows = await db.run(...args);
+      if (args[0]?.SELECT?.from?.ref?.[0] === 'jod.mart.ControlTotals') {
+        return rows.map((row) => ({ ...row, period: '2026-13' }));
+      }
+      return rows;
+    },
+  });
+  await assert.rejects(exportRows(malformed, viewer, { companies: 'all', format: 'csv', expected_version: 1 },
+    'TestService.PeriodTotals', { name: 'TestService' }), /not YYYY-MM/);
+  const after = await db.run(cds.ql.SELECT.from('jod.audit.Events').where({ action: 'export', subject: 'TestService.PeriodTotals' }));
+  assert.equal(after.length, before.length, 'a malformed source period is not exported or audited');
 });
 
 // The same query, but with what the database returned changed, to reach rows the fixture does not have.

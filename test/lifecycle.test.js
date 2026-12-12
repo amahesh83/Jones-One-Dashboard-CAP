@@ -26,8 +26,16 @@ function poOptions(overrides = {}) {
 }
 const invoiceOptions = { currency_decimals: { USD: 2, EUR: 2, JPY: 0 }, company_currencies: { S001: 'JPY' } };
 const precision = { USD: 2, EUR: 2, JPY: 0 };
+const paymentOptions = {
+  source_id: 'lifecycle-synthetic-v1', currency_decimals: precision, company_currencies: { S001: 'JPY' },
+  controls: [
+    { basis: 'DOCUMENT', company_code: 'S001', currency: 'USD', count: 7, gross: '540.00', net: '540.00' },
+    { basis: 'DOCUMENT', company_code: 'S001', currency: 'EUR', count: 1, gross: '100.00', net: '100.00' },
+    { basis: 'LOCAL', company_code: 'S001', currency: 'JPY', count: 8, gross: '640', net: '640' },
+  ],
+};
 const calculate = (poRows = scenario.rows, settings = scenario.settings) => calculateLifecycle(
-  poRows, poOptions({ settings }), invoiceRows, invoiceOptions, paymentRows, precision,
+  poRows, poOptions({ settings }), invoiceRows, invoiceOptions, paymentRows, paymentOptions,
 );
 
 function lineStatus(result, document) {
@@ -46,6 +54,14 @@ test('4.8 follows independent PO-line precedence and preserves return sign', () 
   assert.equal(returned?.document_net, '70.000'); // other delivered rows plus the -30.000 return
   assert.equal(result.po_line_statuses.every((group) => group.currency === 'BHD' || group.currency === 'EUR'), true);
   assert.deepEqual([...new Set(result.po_line_statuses.map(({ dimension }) => dimension))].sort(), ['DELIVERY', 'INVOICE']);
+});
+
+test('4.8 PO lifecycle accepts canonical currency precision through nine places', () => {
+  const options = poOptions({ currency_decimals: { ...scenario.currency_decimals, EUR: 9 } });
+  const result = calculateLifecycle(scenario.rows, options, invoiceRows, invoiceOptions, paymentRows, paymentOptions);
+  const euro = result.po_line_statuses.filter(({ currency }) => currency === 'EUR');
+  assert.ok(euro.length > 0);
+  assert.ok(euro.every(({ document_net }) => /^-?\d+\.\d{9}$/.test(document_net)));
 });
 
 test('4.8 uses Committed category/state scope and rejects incomplete progress instead of reporting not-done', () => {
@@ -85,12 +101,65 @@ test('4.8 payment statuses keep reversals, non-cash settlements, mixed origins a
 });
 
 test('4.8 mixed invoice origin shares one status while preserving each origin amount', () => {
+  const i8Payments = paymentRows.filter(({ invoice_key }) => invoice_key === 'I8');
   const result = calculatePaymentStatuses(
     invoiceRows.filter(({ document_key }) => document_key === 'I8'), invoiceOptions,
-    paymentRows.filter(({ invoice_key }) => invoice_key === 'I8'), precision, ['S001'],
+    i8Payments,
+    { source_id: 'lifecycle-i8-synthetic-v1', currency_decimals: precision, company_currencies: { S001: 'JPY' }, controls: [
+      { basis: 'DOCUMENT', company_code: 'S001', currency: 'USD', count: 1, gross: '50.00', net: '50.00' },
+      { basis: 'LOCAL', company_code: 'S001', currency: 'JPY', count: 1, gross: '50', net: '50' },
+    ] }, ['S001'],
   );
   assert.deepEqual(result.groups, [
     { company_code: 'S001', origin: 'NON_PO', status: 'PARTIALLY_SETTLED', currency: 'USD', invoice_count: 1, document_net: '30.00' },
     { company_code: 'S001', origin: 'PO', status: 'PARTIALLY_SETTLED', currency: 'USD', invoice_count: 1, document_net: '100.00' },
   ]);
+});
+
+test('4.8 applies reversal signs to non-cash offsets regardless of debit/credit', () => {
+  const reversals = [
+    { ...paymentRows.find(({ payment_key }) => payment_key === '7005'),
+      payment_key: '7009', payment_date: '2026-02-01', reversal: 'Y' },
+    { ...paymentRows.find(({ payment_key }) => payment_key === '7008'),
+      payment_key: '7010', payment_date: '2026-02-02', reversal: 'Y' },
+  ];
+  const controls = paymentOptions.controls.map((control) => ({ ...control }));
+  controls.find(({ basis, currency }) => basis === 'DOCUMENT' && currency === 'USD').count += 2;
+  controls.find(({ basis, currency }) => basis === 'DOCUMENT' && currency === 'USD').gross = '690.00';
+  controls.find(({ basis, currency }) => basis === 'DOCUMENT' && currency === 'USD').net = '690.00';
+  controls.find(({ basis, currency }) => basis === 'LOCAL' && currency === 'JPY').count += 2;
+  controls.find(({ basis, currency }) => basis === 'LOCAL' && currency === 'JPY').gross = '790';
+  controls.find(({ basis, currency }) => basis === 'LOCAL' && currency === 'JPY').net = '790';
+  const result = calculatePaymentStatuses(invoiceRows, invoiceOptions, [...paymentRows, ...reversals],
+    { ...paymentOptions, controls }, ['S001']);
+  assert.ok(result.groups.some(({ origin, status, invoice_count, document_net }) =>
+    origin === 'PO' && status === 'UNPAID' && invoice_count === 2 && document_net === '200.00'));
+  assert.ok(result.groups.some(({ origin, status, invoice_count, document_net }) =>
+    origin === 'NON_PO' && status === 'UNPAID' && invoice_count === 2 && document_net === '130.00'));
+});
+
+test('4.8 refuses incomplete payment input when its source controls are unchanged', () => {
+  const missingSettlement = paymentRows.filter(({ payment_key }) => payment_key !== '7001');
+  assert.throws(() => calculatePaymentStatuses(invoiceRows, invoiceOptions, missingSettlement, paymentOptions, ['S001']),
+    /controls differ/);
+});
+
+test('4.8 checks complete payment controls before applying company scope', () => {
+  const outsideCompany = { ...paymentRows[0], company_code: 'S002', payment_key: '7011', invoice_key: 'OUTSIDE' };
+  assert.throws(() => calculatePaymentStatuses(invoiceRows, invoiceOptions, [...paymentRows, outsideCompany],
+    { ...paymentOptions, company_currencies: { S001: 'JPY', S002: 'JPY' } }, ['S001']), /controls differ/);
+});
+
+test('4.8 applies invoice-date bounds to documents and payment-date bounds to down payments only', () => {
+  const januaryFirst = calculatePaymentStatuses(invoiceRows, { ...invoiceOptions, date_from: '2026-01-01', date_to: '2026-01-01' },
+    paymentRows, paymentOptions, ['S001']);
+  assert.deepEqual(januaryFirst.groups, [
+    { company_code: 'S001', origin: 'PO', status: 'PAID', currency: 'USD', invoice_count: 1, document_net: '100.00' },
+  ]);
+  assert.deepEqual(januaryFirst.down_payments, []);
+
+  const februaryFirst = calculatePaymentStatuses(invoiceRows, { ...invoiceOptions, date_from: '2026-02-01', date_to: '2026-02-01' },
+    paymentRows, paymentOptions, ['S001']);
+  assert.deepEqual(februaryFirst.groups, []);
+  assert.deepEqual(februaryFirst.down_payments, []);
 });

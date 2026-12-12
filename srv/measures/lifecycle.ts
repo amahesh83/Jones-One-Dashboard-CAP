@@ -59,6 +59,23 @@ export interface PaymentStatusGroup {
   document_net: string;
 }
 
+export interface PaymentStatusControl {
+  basis: 'DOCUMENT' | 'LOCAL';
+  company_code: string;
+  currency: string;
+  count: number;
+  gross: string;
+  net: string;
+}
+
+export interface PaymentStatusOptions {
+  currency_decimals: Record<string, number>;
+  company_currencies: Record<string, string>;
+  controls: PaymentStatusControl[];
+  source_id: string;
+  max_rows?: number;
+}
+
 export interface LifecycleResult {
   po_line_statuses: PoLineStatusGroup[];
   payment_statuses: PaymentStatusGroup[];
@@ -71,7 +88,7 @@ function compareText(left: string, right: string): number {
 
 function fixedAmount(value: Decimal, currency: string, precision: Record<string, number>): string {
   const places = precision[currency];
-  if (!Number.isInteger(places) || places < 0 || places > 6) throw new Error(`Unsupported currency precision: ${currency}`);
+  if (!Number.isInteger(places) || places < 0 || places > 9) throw new Error(`Unsupported currency precision: ${currency}`);
   return toFixedDecimal(value, places);
 }
 
@@ -150,10 +167,72 @@ export function calculatePoLineStatuses(rows: OpenCommitmentRow[], options: Open
 }
 
 function paymentSign(row: PaymentStatusRow): 1n | -1n {
-  if (row.entry_type === 'CASH_PAYMENT') return row.reversal === 'Y' ? -1n : 1n;
-  if (row.entry_type === 'DOWN_PAYMENT') return row.reversal === 'Y' ? -1n : 1n;
-  if (row.posting_key === '21') return row.debit_credit === 'S' ? 1n : -1n;
-  return row.debit_credit === 'H' ? 1n : -1n;
+  return row.reversal === 'Y' ? -1n : 1n;
+}
+
+function paymentControlKey(basis: string, company: string, currency: string): string {
+  return JSON.stringify([basis, company, currency]);
+}
+
+function validatePaymentCompleteness(rows: PaymentStatusRow[], options: PaymentStatusOptions): void {
+  const maximum = options.max_rows ?? 100_000;
+  if (typeof options.source_id !== 'string' || !options.source_id.trim() || options.source_id.length > 128 ||
+    !Number.isInteger(maximum) || maximum < 1 || maximum > 100_000 || !Array.isArray(rows) ||
+    rows.length === 0 || rows.length > maximum) throw new Error('Complete bounded payment ledger required');
+  if (!Array.isArray(options.controls) || options.controls.length === 0) throw new Error('Payment ledger controls required');
+
+  const expected = new Map<string, PaymentStatusControl>();
+  for (const control of options.controls) {
+    if (!control || !['DOCUMENT', 'LOCAL'].includes(control.basis) ||
+      !/^[A-Za-z0-9]{1,10}$/.test(control.company_code) || !/^[A-Z]{3}$/.test(control.currency) ||
+      !Number.isInteger(control.count) || control.count < 1 ||
+      typeof control.gross !== 'string' || typeof control.net !== 'string') throw new Error('Invalid payment ledger control');
+    const key = paymentControlKey(control.basis, control.company_code, control.currency);
+    if (expected.has(key)) throw new Error('Duplicate payment ledger control');
+    const places = options.currency_decimals[control.currency];
+    if (!Number.isInteger(places) || places < 0 || places > 6) throw new Error(`Unsupported currency precision: ${control.currency}`);
+    const gross = parseDecimal(control.gross);
+    const net = parseDecimal(control.net);
+    if (gross.coefficient < 0n || net.coefficient < 0n) throw new Error('Payment controls must be unsigned');
+    toFixedDecimal(gross, places);
+    toFixedDecimal(net, places);
+    expected.set(key, control);
+  }
+
+  const actual = new Map<string, { basis: 'DOCUMENT' | 'LOCAL'; company_code: string; currency: string;
+    count: number; gross: Decimal; net: Decimal }>();
+  for (const row of rows) {
+    if (options.company_currencies[row.company_code] !== row.currency_local) {
+      throw new Error('Payment local currency does not match company currency');
+    }
+    for (const [basis, currency, grossText, netText] of [
+      ['DOCUMENT', row.currency_document, row.gross_document, row.net_document],
+      ['LOCAL', row.currency_local, row.gross_local, row.net_local],
+    ] as const) {
+      const places = options.currency_decimals[currency];
+      if (!/^[A-Z]{3}$/.test(currency) || !Number.isInteger(places) || places < 0 || places > 6) {
+        throw new Error(`Unsupported currency precision: ${currency}`);
+      }
+      const gross = parseDecimal(grossText);
+      const net = parseDecimal(netText);
+      if (gross.coefficient < 0n || net.coefficient < 0n) throw new Error('Payment amounts must be unsigned');
+      toFixedDecimal(gross, places);
+      toFixedDecimal(net, places);
+      const key = paymentControlKey(basis, row.company_code, currency);
+      const group = actual.get(key) ?? { basis, company_code: row.company_code, currency, count: 0,
+        gross: parseDecimal('0'), net: parseDecimal('0') };
+      group.count += 1;
+      group.gross = addDecimal(group.gross, gross);
+      group.net = addDecimal(group.net, net);
+      actual.set(key, group);
+    }
+  }
+  if (actual.size !== expected.size) throw new Error('Payment count, gross or net controls differ');
+  for (const [key, control] of expected) {
+    const group = actual.get(key);
+    if (!group || group.count !== control.count || compareDecimal(group.gross, parseDecimal(control.gross)) !== 0 ||
+      compareDecimal(group.net, parseDecimal(control.net)) !== 0) throw new Error('Payment count, gross or net controls differ');
+  }
 }
 
 interface InvoiceDocument {
@@ -165,14 +244,15 @@ interface InvoiceDocument {
 
 export function calculatePaymentStatuses(
   invoiceRows: InvoiceRow[], invoiceOptions: InvoiceOptions,
-  paymentRows: PaymentStatusRow[], precision: Record<string, number>, companies: string[],
+  paymentRows: PaymentStatusRow[], paymentOptions: PaymentStatusOptions, companies: string[],
 ): { groups: PaymentStatusGroup[]; down_payments: Array<{ company_code: string; count: number }> } {
   if (!Array.isArray(companies) || !companies.length || new Set(companies).size !== companies.length ||
     companies.some((company) => !/^[A-Za-z0-9]{1,10}$/.test(company))) throw new Error('Explicit company scope required');
   // The existing measure validators guard invoice reversals and payment row fields. B8 additionally
   // requires the verified-to-be-available invoice reference and net amount for each payment row.
   calculateInvoiced(invoiceRows, invoiceOptions);
-  calculatePaid(paymentRows, precision);
+  validatePaymentCompleteness(paymentRows, paymentOptions);
+  calculatePaid(paymentRows, paymentOptions.currency_decimals);
   const selected = new Set(companies);
   const invoiceLines = new Map<string, InvoiceRow>();
   for (const row of invoiceRows) invoiceLines.set(JSON.stringify([row.company_code, row.document_key, row.line_key]), row);
@@ -196,6 +276,10 @@ export function calculatePaymentStatuses(
     documents.set(key, found);
   }
 
+  const inRange = (day: string): boolean => (invoiceOptions.date_from === undefined || day >= invoiceOptions.date_from) &&
+    (invoiceOptions.date_to === undefined || day <= invoiceOptions.date_to);
+  for (const [key, document] of documents) if (!inRange(document.first_date)) documents.delete(key);
+
   const settled = new Map<string, Map<string, Decimal>>();
   const mismatched = new Set<string>();
   const downPayments = new Map<string, number>();
@@ -205,7 +289,7 @@ export function calculatePaymentStatuses(
       !['Y', 'N'].includes(row.reversal) || !/^[A-Z]{3}$/.test(row.currency_document)) {
       throw new Error('Invalid lifecycle payment row');
     }
-    const places = precision[row.currency_document];
+    const places = paymentOptions.currency_decimals[row.currency_document];
     if (!Number.isInteger(places) || places < 0 || places > 6) throw new Error(`Unsupported currency precision: ${row.currency_document}`);
     const net = parseDecimal(row.net_document);
     toFixedDecimal(net, places);
@@ -213,6 +297,7 @@ export function calculatePaymentStatuses(
     if ((row.entry_type === 'DOWN_PAYMENT') !== (row.invoice_key === '')) throw new Error('Invoice reference required except for down payments');
     if (!selected.has(row.company_code)) continue;
     if (row.entry_type === 'DOWN_PAYMENT') {
+      if (!inRange(row.payment_date)) continue;
       downPayments.set(row.company_code, (downPayments.get(row.company_code) ?? 0) + (row.reversal === 'Y' ? -1 : 1));
       continue;
     }
@@ -253,7 +338,7 @@ export function calculatePaymentStatuses(
   const result = [...groups.values()].sort((a, b) => compareText(a.company_code, b.company_code) ||
     compareText(a.origin, b.origin) || compareText(a.status, b.status) || compareText(a.currency, b.currency)).map((group) => ({
       company_code: group.company_code, origin: group.origin, status: group.status, currency: group.currency,
-      invoice_count: group.count, document_net: fixedAmount(group.net, group.currency, precision),
+      invoice_count: group.count, document_net: fixedAmount(group.net, group.currency, paymentOptions.currency_decimals),
     }));
   return { groups: result, down_payments: [...downPayments].sort(([a], [b]) => compareText(a, b)).map(([company_code, count]) => ({ company_code, count })) };
 }
@@ -261,9 +346,9 @@ export function calculatePaymentStatuses(
 export function calculateLifecycle(
   poRows: OpenCommitmentRow[], poOptions: OpenCommitmentOptions,
   invoiceRows: InvoiceRow[], invoiceOptions: InvoiceOptions,
-  paymentRows: PaymentStatusRow[], paymentPrecision: Record<string, number>,
+  paymentRows: PaymentStatusRow[], paymentOptions: PaymentStatusOptions,
 ): LifecycleResult {
-  const payments = calculatePaymentStatuses(invoiceRows, invoiceOptions, paymentRows, paymentPrecision, poOptions.companies);
+  const payments = calculatePaymentStatuses(invoiceRows, invoiceOptions, paymentRows, paymentOptions, poOptions.companies);
   return {
     po_line_statuses: calculatePoLineStatuses(poRows, poOptions),
     payment_statuses: payments.groups,

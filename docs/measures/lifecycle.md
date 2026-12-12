@@ -34,6 +34,8 @@ A deleted line always retains history as CANCELLED. PO category and state filter
 
 Payment status uses invoice events only, plus reversals of those invoice events. Credit memos and their reversals do not receive a payment status. A document's status is decided from its full net and settlement; a mixed PO/non-PO invoice shares that status, with its amount reported under each origin. Reversal payments subtract on their own event. A linked down payment is not an invoice settlement and stays in the separate down-payment count.
 
+The payment ledger must be bounded and reconcile counts plus gross and net controls by basis, company, and currency before any company or date filter. The reversal flag negates every payment entry type, including clearing and credit offsets. Inclusive date bounds select invoice documents by their earliest original invoice-line posting date and down payments by their payment date; settlements and reversals for an in-range invoice count regardless of their dates.
+
 ## Unknown and source limits
 
 `UNKNOWN` is an explicit delivery/invoice status accepted by the vocabulary. The current canonical ledgers require complete progress flags, values, currencies, and source controls, so no producer emits `UNKNOWN` yet. A whole ledger whose completeness cannot be established is rejected/unavailable; a dimension must not be relabelled `NOT_DELIVERED`, `NOT_INVOICED`, or `UNPAID` when its facts are unknown. Payment has no `UNKNOWN` status in the reference vocabulary; incomplete payment publication is unavailable. Services and limits remain `NOT_DELIVERED` if their canonical line has no received value because the current PO-line model has no GR-expected flag; this known source-model limit is not guessed around here.

@@ -1,7 +1,9 @@
 // App access (step 2.4): who may use the app and as what comes from the access table, read on every request.
 // The mocked users below deliberately CLAIM roles; in table mode those claims must count for nothing.
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
+import { clearTimeout, setTimeout } from 'node:timers';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { accessMode, applyTable, roleOf, rolesFor, withTableRoles } from '../srv/access.ts';

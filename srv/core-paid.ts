@@ -29,7 +29,7 @@ function reversalTarget(byNumber: Map<string, any[]>, company: string, document:
   return found;
 }
 
-interface ReversalPair { header?: any; document: string }
+interface ReversalPair { header?: any; document: string; identity: string }
 
 function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string, ReversalPair> {
   const pairs = new Map<string, ReversalPair>();
@@ -48,13 +48,13 @@ function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string
     const original = isReversing ? target : header;
     const reversal = isReversing ? header : target;
     const key = headerKey(original);
-    const pair: ReversalPair = { header: reversal, document: String(reversal?.BELNR ?? header.STBLG) };
     const reversalKey = reversal ? headerKey(reversal) : `${header.BUKRS}\0${header.GJAHR}\0${header.STBLG}`;
+    const pair: ReversalPair = { header: reversal, document: String(reversal?.BELNR ?? header.STBLG), identity: reversalKey };
     const owner = reversalOwners.get(reversalKey);
     if (owner && owner !== key) throw new Error('Paid reversal document is linked to multiple payments');
     reversalOwners.set(reversalKey, key);
     const previous = pairs.get(key);
-    if (previous && previous.document !== pair.document) throw new Error('Paid payment has multiple reversal targets');
+    if (previous && previous.identity !== pair.identity) throw new Error('Paid payment has multiple reversal targets');
     pairs.set(key, pair);
   }
   return pairs;
@@ -123,15 +123,14 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     const original = headerByKey.get(originalKey)!;
     const posted = sapDay(original.BUDAT);
     const reversed = pair.header ? sapDay(pair.header.BUDAT) : undefined;
-    const originalItems = itemsByDocument.get(originalKey) ?? [];
+    const originalItems = (itemsByDocument.get(originalKey) ?? []).filter((item) => {
+      const special = String(item.UMSKZ ?? '');
+      return (paymentKey.get(String(item.BSCHL)) === true && !special) || (DOWN_PAYMENTS.has(special) && item.SHKZG === 'S');
+    });
     const fallback = originalItems.map((item) => sapDay(item.AUGDT)).find(Boolean);
     const undo = reversed ?? fallback;
     for (const item of originalItems) {
-      const key = String(item.BSCHL);
-      const special = String(item.UMSKZ ?? '');
-      const cash = paymentKey.get(key) === true && !special;
-      const downPayment = DOWN_PAYMENTS.has(special) && item.SHKZG === 'S';
-      if (!cash && !downPayment) continue;
+      const downPayment = DOWN_PAYMENTS.has(String(item.UMSKZ ?? ''));
       if (!posted) throw new Error('Paid posting date is missing or invalid');
       const entry = downPayment ? 'DOWN_PAYMENT' : 'CASH_PAYMENT';
       addRow(item, original, entry, posted, false, String(original.BELNR));

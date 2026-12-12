@@ -139,26 +139,38 @@ test('Paid uses the original line clearing date when the linked reversal header 
   await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000000' }).where({ load_id, BELNR: '1500000007' }));
   await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ STBLG: '1500000099' }).where({ load_id, BELNR: '1500000008' }));
   await app.db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ AUGDT: '20260320' }).where({ load_id, BELNR: '1500000008' }));
+  await app.db.run(cds.ql.DELETE.from('jod.raw.BSAK').where({ load_id, BELNR: '1500000001' }));
+  const sourceLine = (BUZEI, BSCHL, SHKZG, AUGDT, WRBTR, DMBTR) => ({
+    load_id, source: 'synthetic', MANDT: '300', BUKRS: 'S001', LIFNR: '0000900001', UMSKZ: '', AUGDT,
+    AUGBL: '1500000007', GJAHR: '2026', BELNR: '1500000001', BUZEI, BSCHL, SHKZG, WAERS: 'BHD', WRBTR,
+    WMWST: '0', DMBTR, MWSTS: '0', EBELN: '', EBELP: '', MWSKZ: '', REBZG: '', WSKTO: '0',
+  });
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BSAK').entries([
+    sourceLine('000', '31', 'H', '20260201', '9000.00', '90.00'),
+    sourceLine('001', '25', 'S', '20260310', '1100.00', '11.00'),
+    sourceLine('002', '25', 'S', '20260410', '500.00', '5.00'),
+  ]));
   await buildPaid(app.db, load_id);
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({
     load_id, company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', entry_class: 'VENDOR_PAYMENT',
   }));
   assert.deepEqual(rows.map((row) => [row.month, row.payment_key, row.event_key, row.amount]).sort(), [
     ['2026-01', '1500000001', '1500000001', '110.000000'],
-    ['2026-02', '1500000001', '1500000007', '-110.000000'],
+    ['2026-01', '1500000001', '1500000001', '50.000000'],
     ['2026-02', '1500000008', '1500000008', '110.000000'],
+    ['2026-03', '1500000001', '1500000007', '-110.000000'],
+    ['2026-03', '1500000001', '1500000007', '-50.000000'],
     ['2026-03', '1500000008', '1500000099', '-110.000000'],
-  ], 'the fallback event keeps the original contributing key and the reversal document identity');
+  ], 'one shared fallback comes from eligible lines, excluding the earlier invoice line');
 });
 
-test('Paid refuses two originals linked to the same one-sided reversal document', async (t) => {
+test('Paid refuses same-number reversal targets with different fiscal years', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   const load_id = await loadSynthetic(app.db, 'paid');
-  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ STBLG: '' }).where({ load_id, BELNR: '1500000007' }));
   await app.db.run(cds.ql.INSERT.into('jod.raw.BKPF').entries({
-    load_id, source: 'synthetic', MANDT: '300', BUKRS: 'S001', BELNR: '1500000015', GJAHR: '2026',
-    BLART: 'ZP', BUDAT: '20260116', WAERS: 'BHD', AWTYP: 'BKPF', AWKEY: '', STBLG: '1500000007',
+    load_id, source: 'synthetic', MANDT: '300', BUKRS: 'S001', BELNR: '1500000007', GJAHR: '2027',
+    BLART: 'ZP', BUDAT: '20260320', WAERS: 'BHD', AWTYP: 'BKPF', AWKEY: '', STBLG: '1500000001',
   }));
-  await assert.rejects(buildPaid(app.db, load_id), /linked to multiple payments/);
+  await assert.rejects(buildPaid(app.db, load_id), /multiple reversal targets/);
 });

@@ -15,7 +15,7 @@ export default class InvoicedService extends (cds as any).ApplicationService {
       await recordQuery(db, req.user.id, 'summary', JSON.stringify(req.data));
       return answer;
     });
-    (this as any).on('exportLines', (req: any) => exportRows((cds as any).db, req.user, req.data, 'InvoicedService.Lines'));
+    (this as any).on('exportLines', (req: any) => exportRows((cds as any).db, req.user, req.data, 'InvoicedService.Lines', this as any));
     return super.init();
   }
 }

@@ -95,7 +95,7 @@ for (const [name, definition] of Object.entries(wrong)) cds.model.definitions[`T
 const run = async (user, name, data = {}) => {
   const out = await exportRows(db, user, {
     companies: 'all', format: 'csv', expected_version: 1, ...data,
-  }, name);
+  }, name, { name: 'TestService' });
   let text = '';
   for await (const chunk of out.value) text += chunk;
   const lines = text.replace(/^\uFEFF/, '').split('\r\n').filter(Boolean);
@@ -103,7 +103,7 @@ const run = async (user, name, data = {}) => {
 };
 
 test('the columns, order, file name and labels come from the entity', async () => {
-  const { out, notes, header } = await run(viewer, 'TestService.Rows');
+  const { out, notes, header } = await run(viewer, 'TestService.Rows', { name: 'TestService' });
   assert.equal(header, 'document_key,company_code,net_document,currency_document');
   assert.equal(out.$mediaContentDispositionFilename, 'jod_test_v1.csv');
   assert.ok(notes.includes('# view,Test rows') && notes.includes('# definition,A test.'));
@@ -111,14 +111,14 @@ test('the columns, order, file name and labels come from the entity', async () =
 });
 
 test('a column marked as a name is left out, and company names too, unless the role may see names', async () => {
-  const shown = await run(admin, 'TestService.Rows');
+  const shown = await run(admin, 'TestService.Rows', { name: 'TestService' });
   assert.equal(shown.header, 'document_key,company_code,company_name,net_document,currency_document,reversal_document');
   assert.ok(shown.notes.includes('# company_names,shown'));
-  assert.ok((await run(viewer, 'TestService.Rows')).notes.includes('# company_names,withheld'));
+  assert.ok((await run(viewer, 'TestService.Rows', { name: 'TestService' })).notes.includes('# company_names,withheld'));
 });
 
 test('amounts take their currency places from the column they are marked with', async () => {
-  const { text } = await run(viewer, 'TestService.Rows');
+  const { text } = await run(viewer, 'TestService.Rows', { name: 'TestService' });
   assert.match(text, /,-?\d+\.\d{3},BHD\r\n/);
   assert.match(text, /,-?\d+,JPY\r\n/);
 });
@@ -137,7 +137,7 @@ test("the date range filters on the entity's date column, and an entity without 
 test('scope, version and the export audit do not depend on the entity', async () => {
   await assert.rejects(run(viewer, 'TestService.Rows', { companies: 'S003' }), /No access to a chosen company/);
   await assert.rejects(run(viewer, 'TestService.Rows', { expected_version: 2 }), /changed since this view was loaded/);
-  const rows = await db.run(cds.ql.SELECT.from('jod.audit.Events').where({ action: 'export', subject: 'Rows' }));
+  const rows = await db.run(cds.ql.SELECT.from('jod.audit.Events').where({ action: 'export', subject: 'TestService.Rows' }));
   assert.ok(rows.length >= 4 && rows.every((r) => r.row_count > 0 && r.version === 1));
 });
 
@@ -147,7 +147,7 @@ test('an entity that would export something other than its screen shows, or is s
     // Refused before the database is touched at all: not for the companies, the version, the rows or the audit.
     const calls = [];
     const watched = Object.assign(Object.create(db), { run: (...args) => { calls.push(args[0]); return db.run(...args); } });
-    await assert.rejects(exportRows(watched, admin, { companies: 'all', format: 'csv', expected_version: 1 }, `TestService.${name}`),
+    await assert.rejects(exportRows(watched, admin, { companies: 'all', format: 'csv', expected_version: 1 }, `TestService.${name}`, { name: 'TestService' }),
       /cannot be exported|not set up for export/, name);
     assert.equal(calls.length, 0, `${name}: ${calls.length} database calls`);
   }
@@ -206,11 +206,11 @@ const bytes = async (out) => {
 
 test('an amount that is not known is a blank cell, not the text "null"', async () => {
   const altered = changing((rows) => { rows[0].net_document = null; });
-  const csv = await bytes(await exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'));
+  const csv = await bytes(await exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows', { name: 'TestService' }));
   assert.ok(!csv.includes('null'));
   assert.match(csv, /FI-2026-1700000001,S001,,BHD\r\n/);
   // In the workbook too: the first data row's net_document (third column) is an empty cell, not 0 and not text.
-  const out = await exportRows(altered, viewer, { companies: 'all', format: 'xlsx', expected_version: 1 }, 'TestService.Rows');
+  const out = await exportRows(altered, viewer, { companies: 'all', format: 'xlsx', expected_version: 1 }, 'TestService.Rows', { name: 'TestService' });
   const sheet = unzip(Buffer.from(await bytes(out), 'latin1'))['xl/worksheets/sheet1.xml'];
   const [, document, company, amount, currency] = sheet.match(/<row>(?:(?!<\/row>).)*<\/row>/g)[1].match(/<c\/>|<c(?: [^>]*)?>.*?<\/c>/g)
     .reduce((cells, cell) => [...cells, cell], [null]);
@@ -223,7 +223,7 @@ test('an amount that is not known is a blank cell, not the text "null"', async (
 test('an amount with a value but no currency stops the export and records nothing', async () => {
   const before = (await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length;
   const altered = changing((rows) => { rows[0].currency_document = null; });
-  await assert.rejects(exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'),
+  await assert.rejects(exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows', { name: 'TestService' }),
     /no currency/);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.audit.Events'))).length, before);
 });
@@ -231,9 +231,40 @@ test('an amount with a value but no currency stops the export and records nothin
 test('a value that is not a currency code stops the export before a file is written', async () => {
   for (const value of ['80.000', '80', 'bhd', 'B']) {
     const altered = changing((rows) => { rows[0].currency_document = value; });
-    await assert.rejects(exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows'),
+    await assert.rejects(exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows', { name: 'TestService' }),
       /no currency code/, value);
   }
+});
+
+test("a service cannot export another service's entity, and nothing is read", async () => {
+  const calls = [];
+  const watched = Object.assign(Object.create(db), { run: (...args) => { calls.push(args[0]); return db.run(...args); } });
+  await assert.rejects(exportRows(watched, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Rows', { name: 'OtherService' }),
+    /not an entity of OtherService/);
+  assert.equal(calls.length, 0);
+});
+
+test('a decimal marked as a plain number is exported as a number, exact, with a blank when unknown', async () => {
+  cds.model.definitions['TestService.Quantities'] = entity({
+    elements: { ...entity().elements, net_local: element({ type: 'cds.Decimal', '@jod.number': true }) },
+    '@jod.export.columns': ['document_key', 'net_local'],
+  });
+  const source = await db.run(cds.ql.SELECT.from('jod.mart.InvoiceLines').orderBy('document_key', 'company_code'));
+  const altered = changing((rows) => { rows[1].net_local = null; });
+  const out = await exportRows(altered, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Quantities', { name: 'TestService' });
+  const lines = (await bytes(out)).split('\r\n').filter((line) => line && !line.includes('# '));
+  assert.equal(lines[1], `${source[0].document_key},${source[0].net_local}`, 'the stored value, not rounded to a currency');
+  assert.equal(lines[2], `${source[1].document_key},`);
+  // Marked as both is a setting nobody can honour.
+  cds.model.definitions['TestService.Quantities'].elements.net_local['@jod.currency'] = 'currency_document';
+  await assert.rejects(exportRows(db, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Quantities', { name: 'TestService' }),
+    /both @jod.number and @jod.currency/);
+});
+
+test('the audit record names the entity with its service', async () => {
+  await run(viewer, 'TestService.Totals');
+  const rows = await db.run(cds.ql.SELECT.from('jod.audit.Events').where({ action: 'export', subject: 'TestService.Totals' }));
+  assert.ok(rows.length >= 1);
 });
 
 test('the date range is applied to the column the annotation names, whichever column that is', async () => {
@@ -250,13 +281,13 @@ test('the date range is applied to the column the annotation names, whichever co
     },
   });
   await exportRows(watching, viewer, { companies: 'all', format: 'csv', expected_version: 1, date_from: '1700-01-01', date_to: '1999-12-31' },
-    'TestService.OtherDate');
+    'TestService.OtherDate', { name: 'TestService' });
   assert.equal(queries.length, 1);
   assert.match(queries[0], /document_key/);
   assert.doesNotMatch(queries[0], /posting_date/);
   // And it really is the filter: document keys FI-... fall outside a range of dates after them.
   const none = await exportRows(watching, viewer, { companies: 'all', format: 'csv', expected_version: 1, date_from: '2030-01-01', date_to: '2030-12-31' },
-    'TestService.OtherDate');
+    'TestService.OtherDate', { name: 'TestService' });
   let text = '';
   for await (const chunk of none.value) text += chunk;
   assert.match(text, /# row_count,0/);

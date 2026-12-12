@@ -29,6 +29,8 @@ test('commitment ageing matches reference groups and full included/outside count
   assert.deepEqual([result.business_date, result.time_zone, result.buckets,
     result.included_lines, result.lines_outside_window], [expected.business_date, expected.time_zone,
     expected.buckets, 7, 0]);
+  assert.deepEqual(result.lines.filter(({ document_key }) =>
+    ['5000000008', '5000000012'].includes(document_key)), expected.line_samples);
   assert.equal(result.lines.length, 7);
   assert.equal(result.lines_truncated, false);
 });
@@ -46,6 +48,19 @@ test('730-day look-back counts old and future open rows; does not silently drop 
   assert.deepEqual([old.included_lines, old.lines_outside_window, old.groups.length, old.lines.length], [0, 7, 0, 0]);
   const future = calculateCommitmentAgeing(scenario.rows, options({ business_date: '2026-01-09' }));
   assert.equal(future.lines_outside_window, 7);
+});
+
+test('the 730-day edge is included, while day 731 is counted outside the window', () => {
+  const dateAtAge = (age) => new Date(Date.parse(`${expected.business_date}T00:00:00.000Z`) -
+    age * 86_400_000).toISOString().slice(0, 10);
+  const rows = scenario.rows.map((row) => row.document_key === '5000000001'
+    ? { ...row, document_date: dateAtAge(730) }
+    : row.document_key === '5000000002' ? { ...row, document_date: dateAtAge(731) } : row);
+  const result = calculateCommitmentAgeing(rows, options());
+  assert.equal(result.lines_outside_window, 1);
+  assert.equal(result.included_lines, 6);
+  assert.ok(result.lines.some(({ document_key }) => document_key === '5000000001'));
+  assert.ok(!result.lines.some(({ document_key }) => document_key === '5000000002'));
 });
 
 test('5,000 line-list cap never trims ageing aggregates or included counts', () => {
@@ -75,4 +90,6 @@ test('configuration requires the workspace business date, valid time zone, and f
   assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ business_date: '2026-02-30' })), /business date/);
   assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ business_date: undefined })), /business date/);
   assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ ageing: { ...config, row_cap: 1 } })), /settings/);
+  assert.throws(() => calculateCommitmentAgeing(scenario.rows,
+    options({ date_from: '2026-02-01', date_to: '2026-02-15' })), /date ranges are not supported/);
 });

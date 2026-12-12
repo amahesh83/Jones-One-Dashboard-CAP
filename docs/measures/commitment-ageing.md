@@ -34,7 +34,7 @@ Open commitment follows 4.4's per-line floor and then return sign. Document and 
 
 ## Parity
 
-`parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; tests cover every bucket edge, old/future out-of-window counts, and a 5,000-line cap that leaves aggregates complete. No SAP data or reconciliation is included.
+`parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; line samples assert negative return values and preserve document/local currency identity. Tests cover every bucket edge, old/future out-of-window counts, and a 5,000-line cap that leaves aggregates complete. No SAP data or reconciliation is included.
 
 ## Reconciliation test
 

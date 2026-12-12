@@ -10,7 +10,7 @@ export interface CommitmentAgeingSettings {
   row_cap: number;
 }
 
-export interface CommitmentAgeingOptions extends OpenCommitmentOptions {
+export interface CommitmentAgeingOptions extends Omit<OpenCommitmentOptions, 'date_from' | 'date_to'> {
   business_date: string;
   time_zone: string;
   ageing: CommitmentAgeingSettings;
@@ -30,6 +30,8 @@ export interface CommitmentAgeingLine {
   company_code: string;
   document_key: string;
   line_key: string;
+  currency_document: string;
+  currency_local: string;
   category: 'PO' | 'SCHEDULING_AGREEMENT';
   document_date: string;
   age_days: number;
@@ -101,6 +103,9 @@ function compareText(a: string, b: string): number {
 }
 
 export function calculateCommitmentAgeing(rows: OpenCommitmentRow[], options: CommitmentAgeingOptions): CommitmentAgeingResult {
+  if ('date_from' in options || 'date_to' in options) {
+    fail('date ranges are not supported; use the configured business date and look-back');
+  }
   const buckets = validateAgeing(options);
   // Reuse the complete 4.4 validation and decision table before any age or scope filtering.
   calculateOpenCommitment(rows, options);
@@ -142,9 +147,12 @@ export function calculateCommitmentAgeing(rows: OpenCommitmentRow[], options: Co
     }
     included += 1;
     lineRows.push({ company_code: row.company_code, document_key: row.document_key, line_key: row.line_key,
+      currency_document: row.currency_document, currency_local: row.currency_local,
       category, document_date: row.document_date, age_days: age, bucket,
-      open_document: toFixedDecimal(document, options.currency_decimals[row.currency_document]),
-      open_local: toFixedDecimal(local, options.currency_decimals[row.currency_local]) });
+      open_document: toFixedDecimal({ coefficient: document.coefficient * sign, scale: document.scale },
+        options.currency_decimals[row.currency_document]),
+      open_local: toFixedDecimal({ coefficient: local.coefficient * sign, scale: local.scale },
+        options.currency_decimals[row.currency_local]) });
   }
   lineRows.sort((a, b) => compareText(a.company_code, b.company_code) ||
     compareText(a.document_key, b.document_key) || compareText(a.line_key, b.line_key));

@@ -1,6 +1,6 @@
 // The read rules every measure's service shares, so a new measure does not copy them: the caller must
-// name the companies (scope.ts), reads are on the measure's live version only, names are withheld from roles
-// that may not see them, and each read leaves an audit row.
+// name the companies (scope.ts), reads are on the measure's live version only (or refused if the view is on an
+// older one), names are withheld from roles that may not see them, and each read leaves an audit row.
 //
 // A measure's rows are told apart by measure: its MART view is specific to it (joined to Versions on the
 // measure name, as db/mart.cds does for Invoiced), or the entity has a `measure` column, which is filtered
@@ -9,11 +9,17 @@ import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
 import { bindMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
 import { chosenCompanies, limit, namesAllowed, refuse } from './scope.ts';
-import { liveVersion } from './summary.ts';
+import { checkVersion, liveVersion } from './summary.ts';
 
 // Whether a query, at any depth, carries a free-text search: it looks in every text column, names included.
 const searches = (node: unknown): boolean => Array.isArray(node) ? node.some(searches)
   : !!node && typeof node === 'object' && ('search' in node || Object.values(node).some(searches));
+
+// Whether a query, at any depth, asks for a later page (`$skip`, `$skiptoken`, `$apply=skip`): it continues
+// rows already on screen, so it has to say which version they came from.
+const pages = (node: unknown): boolean => Array.isArray(node) ? node.some(pages)
+  : !!node && typeof node === 'object'
+    && (Number((node as any).limit?.offset?.val) > 0 || Object.values(node).some(pages));
 
 // Every column a query mentions: selected, filtered, sorted, grouped, or tested inside a step of a path
 // (a read by key, `Lines(name='x')`, is a filter written on the step of the source).
@@ -89,6 +95,14 @@ export function scopeReads(service: any, measure: string, subject: string): void
     // req.req is this request's own HTTP request, also for one inside a $batch.
     const companies = await chosenCompanies(db, req.user.id, req.req?.query.companies);
     const live = await liveVersion(db, companies, measure);
+    // A view that pages stays on the version it started with: `expected_version` is the one on screen, and a
+    // newer live version is 409 so the user is asked to refresh. A first page may leave it out and reads the
+    // live version; a later page may not, or a publish in between would mix two versions unnoticed.
+    const expected = req.req?.query.expected_version;
+    if (expected === undefined && pages(req.query.SELECT)) {
+      refuse(400, 'expected_version is required for a later page: the version the first page came from');
+    }
+    checkVersion(live, expected);
     // Only the companies the live version holds: an authorised company it has no data for is not read.
     limit(req.query, 'company_code', live.published);
     limit(req.query, 'version', [live.version]);

@@ -2,5 +2,11 @@
   "groups": [
     {"company_code":"S001","po_headers":2,"po_lines":4},
     {"company_code":"S002","po_headers":2,"po_lines":3}
+  ],
+  "vendor_po_counts": [
+    {"company_code":"S001","vendor_code":"V1","currency":"EUR","po_count":2},
+    {"company_code":"S001","vendor_code":"V1","currency":"JPY","po_count":1},
+    {"company_code":"S001","vendor_code":"V2","currency":"EUR","po_count":1},
+    {"company_code":"S002","vendor_code":"V1","currency":"EUR","po_count":2}
   ]
 }

@@ -19,6 +19,23 @@ export interface PoCountGroup {
   po_lines: number;
 }
 
+/** Ordered PO-line facts with the normalized vendor and document currency attached. */
+export interface VendorPoLine extends PoLine {
+  vendor_code: string;
+  currency: string;
+}
+
+export interface VendorPoCountOptions extends PoCountOptions {
+  vendors: string[];
+}
+
+export interface VendorPoCountGroup {
+  company_code: string;
+  vendor_code: string;
+  currency: string;
+  po_count: number;
+}
+
 export interface PoCountOptions {
   companies: string[];
   date_from: string;
@@ -106,4 +123,53 @@ export function calculatePoCounts(rows: PoLine[], options: PoCountOptions): PoCo
     po_headers: documents.get(company_code)!.size,
     po_lines: lines.get(company_code)!,
   }));
+}
+
+/** Count distinct ORDERED documents within company/vendor/currency, matching VendorPilot PO_COUNT. */
+export function calculateVendorPoCounts(rows: VendorPoLine[], options: VendorPoCountOptions): VendorPoCountGroup[] {
+  // Reuse F07 validation and eligibility rules; the company-only F07 result remains independent.
+  calculatePoCounts(rows, options);
+  if (!Array.isArray(options.vendors) || options.vendors.length === 0 ||
+      new Set(options.vendors).size !== options.vendors.length ||
+      options.vendors.some((vendor) => typeof vendor !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(vendor))) {
+    throw new Error('Explicit vendor scope required');
+  }
+
+  const signatures = new Map<string, string>();
+  const documents = new Map<string, Set<string>>();
+  const companies = new Set(options.companies);
+  const vendors = new Set(options.vendors);
+  const categories = new Set(options.settings.categories);
+  const states = new Set(options.settings.included_states);
+
+  for (const row of rows) {
+    if (typeof row.vendor_code !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(row.vendor_code)) {
+      throw new Error('Invalid ordered PO vendor');
+    }
+    if (typeof row.currency !== 'string' || !/^[A-Z]{3}$/.test(row.currency)) {
+      throw new Error('Invalid ordered PO currency');
+    }
+    const documentIdentity = JSON.stringify([row.company_code, row.document_key]);
+    const signature = JSON.stringify([row.vendor_code, row.currency, row.document_date]);
+    if (signatures.has(documentIdentity) && signatures.get(documentIdentity) !== signature) {
+      throw new Error('Inconsistent ordered PO document');
+    }
+    signatures.set(documentIdentity, signature);
+
+    if (!companies.has(row.company_code) || !vendors.has(row.vendor_code) ||
+        !categories.has(row.document_category) || row.document_date < options.date_from ||
+        row.document_date > options.date_to ||
+        (row.item_state !== 'DELETED' && !states.has(row.item_state))) continue;
+
+    const groupKey = JSON.stringify([row.company_code, row.vendor_code, row.currency]);
+    const groupDocuments = documents.get(groupKey) ?? new Set<string>();
+    groupDocuments.add(row.document_key);
+    documents.set(groupKey, groupDocuments);
+  }
+
+  return [...documents.entries()].map(([key, documentKeys]) => {
+    const [company_code, vendor_code, currency] = JSON.parse(key) as [string, string, string];
+    return { company_code, vendor_code, currency, po_count: documentKeys.size };
+  }).sort((a, b) => JSON.stringify([a.company_code, a.vendor_code, a.currency])
+    .localeCompare(JSON.stringify([b.company_code, b.vendor_code, b.currency])));
 }

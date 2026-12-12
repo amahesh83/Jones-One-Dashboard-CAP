@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { calculatePoCounts } from '../srv/measures/po-counts.ts';
+import { calculatePoCounts, calculateVendorPoCounts } from '../srv/measures/po-counts.ts';
 import { parseCsv } from '../srv/measures/csv.ts';
 
 const folder = new URL('../parity/po-counts/', import.meta.url);
@@ -9,15 +9,42 @@ const csv = parseCsv(readFileSync(new URL('input/lines.csv', folder), 'utf8'));
 const fields = csv[0];
 const rows = csv.slice(1).map((line) => Object.fromEntries(fields.map((field, index) => [field, line[index]])));
 const expected = JSON.parse(readFileSync(new URL('expected.json', folder), 'utf8'));
+const vendorCsv = parseCsv(readFileSync(new URL('input/vendor-lines.csv', folder), 'utf8'));
+const vendorFields = vendorCsv[0];
+const vendorRows = vendorCsv.slice(1).map((line) => Object.fromEntries(vendorFields.map((field, index) => [field, line[index]])));
 const options = {
   companies: ['S001', 'S002'],
   date_from: '2025-01-01',
   date_to: '2025-01-31',
   settings: { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] },
 };
+const vendorOptions = { ...options, vendors: ['V1', 'V2'] };
 
 test('PO counts match reference parity by company', () => {
   assert.deepEqual(calculatePoCounts(rows, options), expected.groups);
+});
+
+test('vendor PO counts match reference distinct ORDERED documents by company, vendor, and currency', () => {
+  assert.deepEqual(calculateVendorPoCounts(vendorRows, vendorOptions), expected.vendor_po_counts);
+});
+
+test('vendor count deduplicates PO lines but keeps the same document identity separate by company', () => {
+  const sameDocument = vendorRows.filter((row) => row.document_key === '2025/D1' && row.vendor_code === 'V1' && row.currency === 'EUR');
+  assert.deepEqual(calculateVendorPoCounts(sameDocument, vendorOptions), [
+    { company_code: 'S001', vendor_code: 'V1', currency: 'EUR', po_count: 1 },
+    { company_code: 'S002', vendor_code: 'V1', currency: 'EUR', po_count: 1 },
+  ]);
+});
+
+test('forty lines for one vendor PO still count as one document', () => {
+  const fortyLines = Array.from({ length: 40 }, (_, index) => ({
+    company_code: 'S001', vendor_code: 'V1', currency: 'EUR', document_key: '2025/D40',
+    line_key: String(index + 1).padStart(5, '0'), document_date: '2025-01-15',
+    document_category: 'PO', item_state: 'ACTIVE',
+  }));
+  assert.deepEqual(calculateVendorPoCounts(fortyLines, { ...vendorOptions, companies: ['S001'] }), [
+    { company_code: 'S001', vendor_code: 'V1', currency: 'EUR', po_count: 1 },
+  ]);
 });
 
 test('forty joined line rows for one PO still count as one header', () => {
@@ -72,4 +99,11 @@ test('missing or nonstring company keys are refused before pattern matching', ()
       ? { ...row, company_code } : row), options), /company/i);
     assert.throws(() => calculatePoCounts(rows, { ...options, companies: [company_code] }), /scope/i);
   }
+});
+
+test('vendor document identity must not drift across lines', () => {
+  assert.throws(() => calculateVendorPoCounts(vendorRows.map((row, index) => index === 1
+    ? { ...row, vendor_code: 'V2' } : row), vendorOptions), /inconsistent ordered PO document/i);
+  assert.throws(() => calculateVendorPoCounts(vendorRows.map((row, index) => index === 0
+    ? { ...row, currency: 'eur' } : row), vendorOptions), /ordered PO currency/i);
 });

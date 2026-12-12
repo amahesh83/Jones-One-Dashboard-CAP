@@ -96,3 +96,135 @@ use for payment clearing fields, the EKBE receipt-to-EKET schedule-line relation
 rate configuration and measure-specific rate dates, DPC amount reconciliation and TDPC22
 currency/release relationships, and `LOEKZ` meanings (owner-confirmed only; TST `:261`). PR #693
 corrected the `FAGLFLEXA` client field to `RCLNT`.
+
+### 4.3 Received
+
+- **Recorded reference evidence (TST client 300):** `EKKO-BEDAT` exists as DATS; `EKPO` key is
+  `MANDT, EBELN, EBELP`; `EKPO-NETWR` is CURR referencing `EKKO-WAERS`; `EKPO-LOEKZ` and
+  `EKPO-RETPO` exist; `EKBE` key is `MANDT, EBELN, ZEKKN, VGABE, GJAHR, BELNR, BUZEI` plus
+  `EBELP` as recorded in the dictionary, and fields `SHKZG`, `VGABE`, `BUDAT`, `WRBTR`, `WAERS`
+  are recorded. `EKBE-VGABE=1` is labelled Goods Receipt and `SHKZG=S/H` Debit/Credit in the
+  TST record. `EKBE-DMBTR` references `T001-WAERS`; this is metadata evidence, not validation of
+  Received valuation. See [TST first-run record at 0446c82](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L13-L45),
+  [TST code values](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L99-L110),
+  and [A24j PO-line fields/domain notes](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L250-L263).
+- **Conflicting A39 evidence:** the owner decision record says `EKBE-BPMNG`, `EKBE-MENGE`,
+  `EKPO-NETPR` and `EKPO-PEINH` were verified in a metadata-only TST check ([A39 decision](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/decisions/register.md#L101-L102)).
+  However, the TST dictionary's A39 section calls those fields “Expected, still unverified,” says
+  the mapping was pending target verification, and explicitly says `PEINH`/`BPMNG` semantics
+  still await owner-run field verification and business reconciliation ([A39 evidence record](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L277-L291)).
+  This conflict is unresolved: do not treat the A39 valuation inputs or their semantics as verified
+  from these records. The PO-price formula is an approved measure rule, not by itself field metadata
+  proof ([A39 rule](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L537-L572)).
+- **QAS:** the PO pilot documents only its listed selection and explicitly says it is not a complete
+  independent QAS DD03L capture. No QAS evidence was found there for Received valuation inputs
+  `BPMNG`, `NETPR`, `PEINH`, nor a Received reconciliation. See [QAS pilot scope and gaps](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-qas-po-pilot.md#L49-L57).
+- **Not established:** the valuation equation, local own-rate mapping, indirect-rate direction,
+  rounding and reconciliation are measure rules/design, not SAP dictionary proof. `TCURR` live
+  mapping/rate configuration and the required rate-date fields were searched in the reference
+  dictionary notes and not verified. The synthetic dictionary is not SAP evidence.
+
+### 4.4 Open commitment
+
+- **Recorded reference evidence (TST client 300):** PO header/item/history keys and PO item fields
+  `EKPO-ELIKZ`, `EREKZ`, `REPOS`, `RETPO`, `LOEKZ`, `NETWR`, plus history `EKBE-SHKZG`,
+  `VGABE`, `BUDAT` are recorded. `BPMNG` and `MENGE` are listed in the A39 mapping, but their
+  TST evidence conflicts as described in 4.3; they are not claimed as verified here. `ELIKZ`,
+  `EREKZ`, `REPOS`, `RETPO` are CHAR
+  fields in the XFELD domain with X=yes; `LOEKZ` has no fixed values in ELOEK. L=deleted and
+  S=blocked are **owner-confirmed**, not DDIC code meanings. `EKBE-VGABE=1/2` and `SHKZG=S/H`
+  have TST text evidence. See [TST PO-line field/domain notes](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L250-L261),
+  [TST history fields and domains](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L34-L45),
+  and [B2 rule and caveats](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L84-L115).
+- **QAS:** pilot records `EKPO-RETPO` metadata/domain only; no independent complete QAS evidence for
+  the B2 field set or code meanings was found. No open-commitment-to-SAP reconciliation is recorded.
+- **Not established:** SAP metadata does not establish the B2 decision table (deleted/final/no
+  invoice expected/delivery complete), per-line floor, return treatment or formula. Those are
+  rule/owner inputs. No `EKBE`↔`EKET` schedule-line reference was found; see [live QAS relationship
+  check recorded in the new project](#later-measures) above, which found no `EKBE-ETENR` field and
+  established no such join.
+
+### 4.5 Commitment ageing
+
+- **Recorded fields:** ageing inherits the TST PO inputs documented for 4.4, including `EKKO-BEDAT`
+  (PO document date) and `EKPO` delivery/final-invoice flags. The source record gives `EKKO-BEDAT`
+  as DATS and the TST PO fields/owner-only `LOEKZ` semantics at [TST dictionary lines 257–261](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L257-L261).
+- **Source state:** TST 300 dictionary evidence only for the stated fields; no QAS complete-field
+  verification or SAP ageing reconciliation located. The 0–30/31–60/61–90/91+ buckets, 730-day
+  window, out-of-window count, list cap, workspace business date and timezone are application
+  controls/rules, not SAP facts ([ageing definition](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L116-L150),
+  [D4 decision](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/decisions/register.md#L248-L250)).
+- **Not found:** a SAP “age” field or a SAP source proving the app's business date/time zone or
+  ageing thresholds. These were searched in the dictionary and decision notes; ageing is computed
+  from PO date and the configured as-of date.
+
+### 4.7 PO header and line counts
+
+- **Recorded reference evidence (TST client 300):** `EKKO` key `MANDT, EBELN`, `EKKO-BEDAT`
+  DATS, and `EKPO` key `MANDT, EBELN, EBELP` are in the first-run metadata record. `EKKO-BSTYP`
+  exists on TST and QAS; the recorded TST value table documents `F` as Purchase Order. This
+  measure's population is Committed's eligible canonical PO lines: count distinct `document_key`
+  for headers and count those same lines for `po_lines`; it is not an independent count of all
+  `EKKO` headers. The reference implementation confirms this in [`po_header_count.py`](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/datastore/po_header_count.py#L45-L62)
+  and its [source/inclusion description](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/datastore/po_header_count.py#L1-L14),
+  in line with [F07 definition](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L693-L710).
+  TST/QAS metadata proof is not counts reconciliation. See [TST keys and dates](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L13-L33),
+  [TST BSTYP evidence](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L250-L252),
+  and [QAS PO pilot fields/type](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-qas-po-pilot.md#L8-L15).
+
+### 4.8 Lifecycle statuses
+
+- **Recorded reference evidence (TST client 300):** field presence for `EKPO-LOEKZ`, `ELIKZ`,
+  `EREKZ`, `REPOS`, `RETPO`; `EKBE-VGABE`, `SHKZG`, receipt/invoice history fields; and invoice
+  header/item metadata (`RBKP`, `RSEG`) is recorded in the TST dictionary. `LOEKZ` L/S meanings
+  are owner-confirmed only; `ELIKZ`/`EREKZ`/`REPOS` domains say X=yes, which does not by itself
+  establish lifecycle precedence. [PO-line codes and caveat](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L250-L261),
+  [history codes](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L99-L110),
+  [B8 lifecycle design](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L222-L329).
+- **Payment dimension:** clearing fields `BSIK/BSAK-AUGDT` and `AUGBL` are in the old TST DD03L
+  record; field presence does not prove clearing status as “paid.” The new project's current
+  register separately notes these fields and missing QAS/use verification. See [old TST record](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L128-L141).
+- **Not established:** exact lifecycle precedence/status meanings and reconciliation are proposed
+  rule tables, not SAP code meanings; B8 says exact precedence remains owner input. No complete QAS
+  field verification for this combined mapping was found.
+
+### 4.9 Timing
+
+- **Recorded fields:** TST dictionaries record `EKKO-BEDAT` (PO date), `EKBE-BUDAT` (history posting
+  date) and PO/item history metadata. The old docs' timing definition also depends on schedule
+  dates, but no timing-specific SAP field verification is documented. `EKET` TST SELECT/count
+  evidence is recorded only as a count filtered by `EKET-BEDAT`; the field's type/meaning and
+  schedule-link mapping are not established by that count. See [TST field record](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L27-L45),
+  [TST schedule-table count note](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/operations/tst-2025-source-counts-2026-11-27.md#L26-L41),
+  and [B9 timing rules](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L330-L412).
+- **Not established:** schedule-line due date/delivery-date semantics, a verified join of `EKBE`
+  receipts to `EKET`, invoice-lag rule and reconciliation. The reference record explicitly says
+  an EKBE-to-EKET schedule-line reference is not established. Three-day tolerance, negative-lag
+  exceptions and `00000000` handling are app rules/configuration, not verified SAP values.
+
+### 4.12 Planned allocation and saved scopes
+
+- **Recorded reference evidence (TST client 300):** `EKKN` was SELECT-accessible and an aggregate
+  count filtered by `EKKN-AEDAT` was recorded; DD03L records `AEDAT` with rollname `ERDAT` (created
+  on). This proves a bounded availability/count and that field metadata was recorded, not the
+  allocation fields or split semantics. See [TST aggregate/metadata note](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/operations/tst-2025-source-counts-2026-11-27.md#L26-L41).
+  PO `EKKO`/`EKPO` keys and values have the TST existence evidence listed for 4.7.
+- **Not found / not established:** no verified `EKKN` allocation field list (for example shares,
+  percentages, account assignment number, cost object references) or allocation-to-PO join is
+  documented in the TST/QAS DD03L captures located; the targeted evidence search covered
+  `data-dictionary-tst-first-run.md`, `data-dictionary-qas-po-pilot.md`, the source-count note,
+  and measure/decision docs. Allocation-once, largest-share remainder, half-even rounding and
+  applying saved scopes after allocation are synthetic/design/owner rules, not SAP meanings or
+  reconciled behavior ([B5 rule](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L413-L480),
+  [B12 scope rule](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L517-L536),
+  [B5/B12 decisions](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/decisions/register.md#L214-L221)).
+
+**Search record for this evidence slice:** checked this file first; then the reference commit's
+`docs/metric-definitions.md`, `docs/data-dictionary-tst-first-run.md`,
+`docs/data-dictionary-qas-po-pilot.md`, `docs/operations/tst-2025-source-counts-2026-11-27.md`,
+`docs/decisions/register.md`, and `docs/open-questions.md`. Searched the applicable measure
+sections and field/code terms (`BPMNG`, `NETPR`, `PEINH`, `EKBE`, `EKET`, `EKKN`, `ELIKZ`,
+`EREKZ`, `REPOS`, `LOEKZ`, `AUGDT`, `AUGBL`, timing/schedule, allocation/account assignment,
+`TCURR`). The old repository's `docs/data-dictionary.md` is synthetic only and is not treated as
+SAP proof. No live SAP access was made for this update; only reference records and this project's
+previously recorded evidence were used. No SAP amount reconciliation for these measures was found.

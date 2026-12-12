@@ -52,7 +52,14 @@ The approving reviewer merges when **all** of these hold at the moment of mergin
 
 1. The latest verdict is `APPROVE` at the PR's current full head SHA (after `APPROVE WITH
    MINORS`, the minors are fixed and re-approved at the new head).
-2. The required `verify` check is green on that head.
+   A verdict also carries over a plain catch-up: a new head that only merges `main` into the
+   branch, where every file the merge changed ends up identical to `main`'s version and
+   none of the PR's own changes moved. Verdicts at the earlier head then count at the new head
+   (up to 8 such merges in a row). Any other change, even one line, needs a new verdict.
+   The launcher checks this (`Get-CarriedShas`); a reviewer checking by hand compares
+   `git diff <old head> <new head> --name-only` with `git diff origin/main <new head> --name-only`
+   and sees no file in both lists.
+2. The required `verify` check is green on that head (it reruns on every catch-up).
 3. The PR touches nothing under "Owner only", and no owner question on it is open.
 
 Merge with a merge commit pinned to the head: `gh pr merge <n> --merge --match-head-commit <sha>`.

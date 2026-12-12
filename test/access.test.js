@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
-import { roleOf, rolesFor } from '../srv/access.ts';
+import { accessMode, roleOf, rolesFor, withTableRoles } from '../srv/access.ts';
 import { addUser, grant, startServer } from './server.js';
 
 const claimsAdmin = { roles: ['DASH_Viewer', 'DASH_Admin'] };
@@ -27,7 +27,7 @@ await grant(db, 'nobody', 'S001');
 const mine = async (user) => call(user, 'companies/myCompanies()');
 const codes = (response) => response.body.value.map((company) => company.code);
 
-test('two people see different companies, from the table', async () => {
+test('two people with a role each see their own different companies', async () => {
   assert.deepEqual(codes(await mine('alice')), ['S001']);
   assert.deepEqual(codes(await mine('bob')), ['S001', 'S002']);
   assert.deepEqual(codes(await mine('erin')), ['S002']);
@@ -42,7 +42,7 @@ test('a disabled person has no access, though their companies are still listed',
   assert.equal((await mine('carol')).status, 403);
 });
 
-test('a person with a role but no company gets no company', async () => {
+test('a person with a role but no company is refused', async () => {
   assert.equal((await mine('dave')).status, 403);
 });
 
@@ -76,4 +76,40 @@ test('table roles map to the server roles, and an unknown or missing role maps t
   assert.equal(await roleOf(db, 'nobody'), null);
   assert.equal(await roleOf(db, 'carol'), null);
   assert.equal(await roleOf(db, 'bob'), 'admin');
+});
+
+test('production always uses the table: by profile, by flag, by NODE_ENV, whatever else is set', () => {
+  assert.equal(accessMode({ profiles: ['production'], jod: { access: 'token' } }), 'table');
+  assert.equal(accessMode({ production: true, jod: { access: 'token' } }), 'table');
+  assert.equal(accessMode({ profiles: ['production'] }), 'table');
+  const before = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try { assert.equal(accessMode({ profiles: ['development'], jod: { access: 'token' } }), 'table'); }
+  finally { if (before === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = before; }
+});
+
+test('outside production only the exact word token (or nothing set) gives the token mode; a typo fails closed', () => {
+  assert.equal(accessMode({ profiles: ['development'] }), 'token');
+  assert.equal(accessMode({ profiles: ['development'], jod: { access: 'token' } }), 'token');
+  assert.equal(accessMode({ profiles: ['development'], jod: { access: 'table' } }), 'table');
+  assert.equal(accessMode({ profiles: ['development'], jod: { access: 'Token' } }), 'table');
+  assert.equal(accessMode({ profiles: ['development'], jod: { access: 'Table' } }), 'table');
+  assert.equal(accessMode({ profiles: ['development'], jod: { access: '' } }), 'table');
+});
+
+test('the table roles replace the claimed roles but keep the id, attributes and sign-in details', () => {
+  const claimed = new cds.User({ id: 'x', attr: { a: 1 }, authInfo: { token: 't' }, roles: ['DASH_Admin'] });
+  const next = withTableRoles(claimed, 'viewer');
+  assert.equal(next.id, 'x');
+  assert.deepEqual(next.attr, { a: 1 });
+  assert.deepEqual(next.authInfo, { token: 't' });
+  assert.ok(next.is('DASH_Viewer') && !next.is('DASH_Admin'));
+  assert.ok(!withTableRoles(claimed, null).is('DASH_Viewer'));
+});
+
+test('a person whose id is literally anonymous still goes through the table', async () => {
+  assert.equal(accessMode({ profiles: ['production'] }), 'table');
+  const user = new cds.User({ id: 'anonymous', roles: ['DASH_Admin'] });
+  assert.ok(!user._is_anonymous, 'a signed-in account called anonymous is not the anonymous user');
+  assert.ok(!withTableRoles(user, null).is('DASH_Admin'));
 });

@@ -149,7 +149,7 @@ test('started through cds-serve, a claimed admin without a row or with a disable
       headers: { authorization: `Basic ${Buffer.from(`${user}:`).toString('base64')}` },
       signal: globalThis.AbortSignal.timeout(15000), // a stuck app fails the test instead of hanging CI
     })).status;
-    assert.equal(await status('rowed'), 200, n admin in the table; the app said: );
+    assert.equal(await status('rowed'), 200, `an admin in the table; the app said: ${output()}`);
     assert.equal(await status('ghost'), 403, 'claims admin, no row');
     assert.equal(await status('off'), 403, 'claims admin, row disabled');
     assert.equal(await status('anonymous'), 403, 'an account called anonymous, no row');

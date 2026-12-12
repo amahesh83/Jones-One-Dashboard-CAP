@@ -11,18 +11,30 @@ const model = await cds.load('db');
 const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
 db.model = cds.compile.for.nodejs(model);
 cds.db = db;
+cds.model = db.model;
+
+// Sources an entity can read: a view made for the `paid` measure, one made for another measure, a table that
+// holds several measures (it has a `measure` column), and a table that says nothing.
+const COLUMNS = { company_code: {}, version: {} };
+Object.assign(cds.model.definitions, {
+  'test.PaidView': { kind: 'entity', '@jod.measure': 'paid', elements: COLUMNS },
+  'test.OtherView': { kind: 'entity', '@jod.measure': 'invoiced', elements: COLUMNS },
+  'test.Shared': { kind: 'entity', elements: { ...COLUMNS, measure: {} } },
+  'test.Silent': { kind: 'entity', elements: COLUMNS },
+});
 
 const group = { company_code: 'S001', period: '2026-01', basis: 'DOCUMENT', currency: 'BHD', lines: 2, total: '10.000' };
 await db.run(cds.ql.INSERT.into('jod.access.UserCompanies').entries(
   ['S001', 'S002'].map((company_code) => ({ user_id: 'bob', company_code }))));
 
 // What the rule registers, called as the framework would with a read of the version's rows.
-async function read(measure, choice, { roles = ['DASH_Viewer'], elements, select } = {}) {
+async function read(measure, choice, { roles = ['DASH_Viewer'], source = 'test.PaidView', elements = COLUMNS, select } = {}) {
   let handler;
   scopeReads({ before: (_event, _entity, fn) => { handler = fn; } }, measure, 'Rows');
   const user = { id: 'bob', is: (role) => roles.includes(role) };
   const query = select ? select(cds.ql.SELECT.from('jod.mart.InvoiceLines')) : cds.ql.SELECT.from('jod.mart.InvoiceLines');
-  const req = { user, query, target: elements && { elements }, req: { query: { companies: choice }, url: '/rows' } };
+  const target = { name: 'test.Rows', query: { SELECT: { from: { ref: [source] } } }, elements };
+  const req = { user, query, target, req: { query: { companies: choice }, url: '/rows' } };
   await handler(req);
   return req;
 }
@@ -45,12 +57,21 @@ test('a measure with nothing published is refused, not read as empty', async () 
 
 test('a table that holds several measures is read for this measure only', async () => {
   // Version numbers are counted per measure, so another measure's version 1 must not be read as this one's.
-  const where = JSON.stringify((await read('paid', 'all', { elements: { measure: {}, company_code: {}, version: {} } })).query.SELECT.where);
+  const shared = { source: 'test.Shared', elements: { ...COLUMNS, measure: {} } };
+  const where = JSON.stringify((await read('paid', 'all', shared)).query.SELECT.where);
   assert.match(where, /"measure"/);
   assert.match(where, /"val":"paid"/);
-  assert.doesNotMatch(JSON.stringify((await read('paid', 'all')).query.SELECT.where), /"measure"/, 'a view specific to the measure needs none');
+  assert.doesNotMatch(JSON.stringify((await read('paid', 'all')).query.SELECT.where), /"measure"/, 'a view made for the measure needs none');
 });
 
+test('a source that cannot be shown to hold only this measure is refused', async () => {
+  // A projection that drops the discriminator of a shared table could return another measure's rows.
+  await assert.rejects(read('paid', 'all', { source: 'test.Shared' }), /must keep the measure column/);
+  // A source nobody marked, and one marked for another measure.
+  await assert.rejects(read('paid', 'all', { source: 'test.Silent' }), /not marked @jod.measure: 'paid'/);
+  await assert.rejects(read('paid', 'all', { source: 'test.OtherView' }), /not marked @jod.measure: 'paid'/);
+  await assert.rejects(read('paid', 'all', { source: 'test.Missing' }), /not in the model/);
+});
 // A read of an entity with a name column: a viewer does not get the names, an admin does.
 const elements = { company_code: {}, version: {}, document_key: {}, supplier_name: { '@jod.name': true } };
 const columnsOf = (req) => req.query.SELECT.columns?.map((column) => column.ref[0]);

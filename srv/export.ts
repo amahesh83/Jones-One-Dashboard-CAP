@@ -18,6 +18,7 @@ import cds from '@sap/cds';
 import { recordExport } from './audit.ts';
 import { toCsv, toXlsx, type Kind, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
+import { needsMeasureFilter } from './measure-source.ts';
 import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts';
 import { checkDates, liveVersion } from './summary.ts';
 
@@ -53,6 +54,12 @@ function checkEntity(entity: any, entityName: string): string {
       && Object.keys(column).every((key) => key === 'ref' || key === 'as'));
     if (!plain) throw bad('it renames or calculates a column');
   }
+  // Rows are only this measure's if their source says so (srv/measure-source.ts); refused before anything is read.
+  try {
+    needsMeasureFilter(entity, entity['@jod.export.measure']);
+  } catch (error) {
+    throw bad((error as Error).message);
+  }
   const elements = entity.elements ?? {};
   const known = (name: unknown) => typeof name === 'string' && elements[name] !== undefined;
   const list = (key: string) => {
@@ -61,7 +68,10 @@ function checkEntity(entity: any, entityName: string): string {
     return value as string[];
   };
   const columns = list('columns');
-  list('order');
+  const order = list('order');
+  // A sort key cannot be withheld: the order of the rows would show the order of the names.
+  const sortedByName = order.find((name) => elements[name]['@jod.name']);
+  if (sortedByName) throw bad(`it sorts by ${sortedByName}, which is marked @jod.name`);
   if (columns.includes('version')) throw bad('the version column is never exported');
   for (const key of ['view', 'definition', 'file']) {
     if (typeof entity[`@jod.export.${key}`] !== 'string' || !entity[`@jod.export.${key}`]) throw bad(`@jod.export.${key} is missing`);
@@ -111,7 +121,7 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   const { SELECT } = (cds as any).ql;
   const where: Record<string, unknown> = { version: live.version, company_code: { in: live.published } };
   // Version numbers are counted per measure: a table that holds several measures is read for this one only.
-  if (entity.elements.measure) where.measure = measure;
+  if (needsMeasureFilter(entity, measure)) where.measure = measure;
   if (date_from) where[setting('date')] = { between: date_from, and: date_to };
   // One more than the limit, so "too many" is known without reading them all.
   const found = await db.run(SELECT.from(source).where(where).orderBy(...setting('order')).limit(MAX_EXPORT_ROWS + 1));

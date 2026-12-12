@@ -7,6 +7,7 @@
 // here and in the export, because version numbers are counted per measure.
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
+import { needsMeasureFilter } from './measure-source.ts';
 import { chosenCompanies, limit, namesAllowed, refuse } from './scope.ts';
 import { liveVersion } from './summary.ts';
 
@@ -54,7 +55,7 @@ export function scopeReads(service: any, measure: string, subject: string): void
     // Only the companies the live version holds: an authorised company it has no data for is not read.
     limit(req.query, 'company_code', live.published);
     limit(req.query, 'version', [live.version]);
-    if (req.target?.elements?.measure) limit(req.query, 'measure', [measure]);
+    if (needsMeasureFilter(req.target, measure)) limit(req.query, 'measure', [measure]);
     withholdNames(req);
     await recordQuery(db, req.user.id, subject, decodeURIComponent(req.req.url));
   });

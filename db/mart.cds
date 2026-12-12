@@ -35,6 +35,7 @@ entity Active {
       changed_at : Timestamp not null;
 }
 
+@jod.measure: 'invoiced'
 view InvoiceLines as
   select from core.InvoiceLines as line
   inner join Versions as batch

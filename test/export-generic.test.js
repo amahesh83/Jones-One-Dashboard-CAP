@@ -74,6 +74,9 @@ const wrong = {
   Restricted: entity({ '@restrict': [{ grant: 'READ', to: 'DASH_Admin' }] }),
   RequiresRole: entity({ '@requires': 'DASH_Admin' }),
   ColumnRestricted: entity({ elements: { ...entity().elements, document_key: element({ '@restrict': [{ grant: 'READ', to: 'x' }] }) } }),
+  SharedWithoutMeasure: entity({ query: { SELECT: { from: { ref: ['jod.mart.ControlTotals'] } } } }),
+  ForAnotherMeasure: entity({ '@jod.export.measure': 'paid' }),
+  SortsByName: entity({ '@jod.export.order': ['reversal_document', 'document_key'] }),
   UnmarkedName: entity({ '@jod.export.columns': ['document_key', 'supplier_name'],
     elements: { ...entity().elements, supplier_name: element() } }),
 };

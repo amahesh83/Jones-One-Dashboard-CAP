@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer';
 import cds from '@sap/cds';
 import express from 'express';
 import { loadSynthetic } from '../load/synthetic.ts';
+import { installAccess } from '../srv/access.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
 
@@ -32,8 +33,16 @@ export async function grant(db, user_id, ...companies) {
 }
 
 // `files` also serves the built screen from app/dashboard/, as the browser test needs.
-export async function startServer(users, { port = 0, files = false } = {}) {
+// A person with a table role (step 2.4), for servers started with `access: 'table'`.
+export async function addUser(db, user_id, role, enabled = true) {
+  await db.run(cds.ql.INSERT.into('jod.access.AppUsers').entries({ user_id, role, enabled }));
+}
+
+// `access: 'table'` takes roles from the app access table; the default keeps the roles the mocked user claims.
+export async function startServer(users, { port = 0, files = false, access = 'token' } = {}) {
   cds.env.requires.auth = { kind: 'mocked', users };
+  cds.env.jod = { ...cds.env.jod, access };
+  installAccess();
   cds.log('odata', { level: 'silent' });
   const model = await cds.load(['db', 'srv']);
   cds.model = cds.compile.for.nodejs(model);

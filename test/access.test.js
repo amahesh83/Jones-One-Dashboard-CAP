@@ -131,7 +131,7 @@ test('started through cds-serve, a claimed admin without a row or with a disable
   const child = spawn(process.execPath, ['test/boot-child.js'], { stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     let out = '';
-    const output = () => out.slice(-1500);
+    const output = () => out.split('\n').filter((l) => /DIAG/.test(l)).join('\n') + '\n' + out.slice(-600);
     const url = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`the app did not start: ${out}`)), 60000);
       const fail = (error) => { clearTimeout(timer); reject(error); };

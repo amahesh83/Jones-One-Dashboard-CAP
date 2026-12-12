@@ -51,7 +51,10 @@ export function withTableRoles(user: any, role: string | null): any {
 export async function applyTable(context: any, db: any): Promise<void> {
   const user = context?.user;
   if (accessMode() !== 'table' || !user || user._is_anonymous || user._is_privileged) return;
-  context.user = withTableRoles(user, await roleOf(db, user.id));
+  const role = await roleOf(db, user.id);
+  const rows = await db.run((cds as any).ql.SELECT.from('jod.access.AppUsers'));
+  console.error('DIAG applyTable id=' + user.id + ' role=' + role + ' claimed=' + JSON.stringify(user.roles) + ' rows=' + JSON.stringify(rows) + ' dbKind=' + db?.kind);
+  context.user = withTableRoles(user, role);
 }
 
 // Express middleware that runs right after sign-in.

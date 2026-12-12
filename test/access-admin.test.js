@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
-import { setUser as setUserRule } from '../srv/access-admin.ts';
+import { setCompanies as setCompaniesRule, setUser as setUserRule } from '../srv/access-admin.ts';
 import { addUser, grant, startServer } from './server.js';
 
 const claim = { roles: ['DASH_Viewer', 'DASH_Admin'] }; // claims that must count for nothing
@@ -128,6 +128,35 @@ test('two admins demoting each other at once leave one admin', async () => {
   assert.deepEqual([one.status, two.status].sort(), ['fulfilled', 'rejected']);
   assert.equal((one.reason ?? two.reason).status, 403, 'the second caller is no longer an admin');
   assert.equal((await rows()).filter((r) => r.role === 'admin' && r.enabled).length, 1);
+});
+
+test('an admin grants only companies they have themselves, to others and to themselves', async () => {
+  await reset();
+  await setUser('root', { user_id: 'away', role: 'viewer', enabled: true });
+  const companies = () => db.run(cds.ql.SELECT.from('jod.access.UserCompanies').orderBy('user_id', 'company_code'));
+  const before = JSON.stringify(await companies());
+  const count = (await audit()).length;
+  assert.equal((await post('root', 'setCompanies', { user_id: 'away', companies: ['S001', 'S009'] })).status, 403);
+  assert.equal((await post('root', 'setCompanies', { user_id: 'root', companies: ['S001', 'S009'] })).status, 403);
+  assert.equal((await post('boss', 'setCompanies', { user_id: 'away', companies: ['S001'] })).status, 403, 'boss has none');
+  assert.equal(JSON.stringify(await companies()), before);
+  assert.equal((await audit()).length, count);
+  assert.equal((await post('root', 'setCompanies', { user_id: 'away', companies: ['S001'] })).status, 204);
+});
+
+test('a caller who is no longer an admin changes no company list, even mid-request', async () => {
+  await reset();
+  await db.run(cds.ql.UPDATE('jod.access.AppUsers').set({ role: 'viewer' }).where({ user_id: 'root' }));
+  await assert.rejects(setCompaniesRule(db, 'root', 'boss', ['S001']), { status: 403 });
+});
+
+test('a change too large to record in full is refused', async () => {
+  await reset();
+  const many = Array.from({ length: 300 }, (_, i) => String(1000 + i));
+  await grant(db, 'root', ...many);
+  assert.equal((await post('root', 'setCompanies', { user_id: 'boss', companies: many })).status, 400);
+  const rows_ = await db.run(cds.ql.SELECT.from('jod.access.UserCompanies').where({ user_id: 'boss' }));
+  assert.equal(rows_.length, 0, 'nothing granted');
 });
 
 test('the two lists can only be read: a direct write changes nothing', async () => {

@@ -18,8 +18,7 @@ const text = (value: unknown, what: string): string => {
 // first, and its new read sees what the first one saved. So two admins cannot demote each other side by side.
 const lockedAdmins = async (db: any): Promise<string[]> => {
   const { SELECT } = (cds as any).ql;
-  const admins = () => SELECT.from('jod.access.AppUsers').columns('user_id')
-    .where({ role: 'admin', enabled: true }).orderBy('user_id');
+  const admins = () => SELECT.from('jod.access.AppUsers').columns('user_id').where({ role: 'admin', enabled: true });
   await db.run(admins().forUpdate());
   const rows = await db.run(admins());
   return rows.map((row: { user_id: string }) => row.user_id);
@@ -54,6 +53,13 @@ export async function setCompanies(db: any, actor: string, user_id: unknown, com
     refuse(400, 'companies must be a list of company codes of up to 4 letters or digits');
   }
   const after = [...new Set(companies as string[])].sort();
+  // Holding the admins also makes company changes take turns, so the "before" in the audit is the one replaced.
+  const admins = await lockedAdmins(db);
+  if (accessMode() === 'table' && !admins.includes(actor)) refuse(403, 'Only an enabled admin changes access');
+  // As in the old app: an admin grants only companies they hold themselves, to others and to themselves.
+  const held = await db.run(SELECT.from('jod.access.UserCompanies').where({ user_id: actor }));
+  const own = new Set(held.map((row: { company_code: string }) => row.company_code));
+  if (!after.every((code) => own.has(code))) refuse(403, 'An admin can grant only companies they have themselves');
   const [person] = await db.run(SELECT.from('jod.access.AppUsers').where({ user_id: id }));
   if (!person) refuse(404, 'No such user: add the person first');
   const rows = await db.run(SELECT.from('jod.access.UserCompanies').where({ user_id: id }));

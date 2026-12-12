@@ -17,6 +17,17 @@ export interface PaidClassTotal {
   row_keys: string[];
 }
 
+export interface PaidDetail {
+  basis: 'DOCUMENT' | 'LOCAL';
+  company_code: string;
+  currency: string;
+  month: string;
+  entry_class: PaidClass;
+  payment_key: string;
+  line_key: string;
+  amount: string;
+}
+
 interface PaymentRow {
   company_code: string;
   payment_key: string;
@@ -60,6 +71,7 @@ function validDate(value: string): string {
 
 function classify(row: PaymentRow): PaidClass | undefined {
   if (row.document_type === 'ZR') return undefined;
+  if (row.entry_type === 'DOWN_PAYMENT_REQUEST') return undefined;
   if (row.posting_key === '21') return 'NON_CASH_21';
   if (row.entry_type === 'DOWN_PAYMENT') {
     return row.document_type === 'ZP' || row.document_type === 'KZ' ? 'DOWN_PAYMENT' : undefined;
@@ -71,9 +83,10 @@ function classify(row: PaymentRow): PaidClass | undefined {
   return undefined;
 }
 
-export function calculatePaid(rows: PaymentRow[], currencyDecimals: Record<string, number>): { groups: PaidGroup[] } {
+function calculatePaidInternal(rows: PaymentRow[], currencyDecimals: Record<string, number>): { groups: PaidGroup[]; items: PaidDetail[] } {
   const groups = new Map<string, GroupAccumulator>();
   const seen = new Set<string>();
+  const items: PaidDetail[] = [];
 
   for (const row of rows) {
     if (fields.some((field) => typeof row[field] !== 'string')) throw new Error('Paid row is missing a required text field');
@@ -107,6 +120,8 @@ export function calculatePaid(rows: PaymentRow[], currencyDecimals: Record<strin
       if (amount.coefficient < 0n) throw new Error('Paid source amounts must be unsigned magnitudes');
       toFixedDecimal(amount, places);
       const signed = sign < 0 ? { ...amount, coefficient: -amount.coefficient } : amount;
+      items.push({ basis, company_code: row.company_code, currency, month: day.slice(0, 7), entry_class: entryClass,
+        payment_key: row.payment_key, line_key: row.line_key, amount: toFixedDecimal(signed, places) });
       const key = [basis, row.company_code, currency, day.slice(0, 7)].join('|');
       let current = groups.get(key);
       if (!current) {
@@ -146,5 +161,16 @@ export function calculatePaid(rows: PaymentRow[], currencyDecimals: Record<strin
       row_keys: value.row_keys,
     })),
   }));
-  return { groups: result };
+  return { groups: result, items };
+}
+
+// The groups preserve the original parity contract; wiring can also publish the same validated signed rows.
+export function calculatePaid(rows: PaymentRow[], currencyDecimals: Record<string, number>): { groups: PaidGroup[] } {
+  return { groups: calculatePaidInternal(rows, currencyDecimals).groups };
+}
+
+export function calculatePaidDetails(rows: PaymentRow[], currencyDecimals: Record<string, number>): {
+  groups: PaidGroup[]; items: PaidDetail[];
+} {
+  return calculatePaidInternal(rows, currencyDecimals);
 }

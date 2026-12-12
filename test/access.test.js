@@ -132,15 +132,21 @@ test('started through cds-serve, a claimed admin without a row or with a disable
     const url = await new Promise((resolve, reject) => {
       let out = '';
       const timer = setTimeout(() => reject(new Error(`the app did not start: ${out}`)), 60000);
-      child.stdout.on('data', (chunk) => {
+      const fail = (error) => { clearTimeout(timer); reject(error); };
+      const read = (chunk) => {
         out += chunk;
-        const match = /READY (\S+)/.exec(out);
+        const match = /^READY (\S+)/m.exec(out);
         if (match) { clearTimeout(timer); resolve(match[1]); }
-      });
-      child.on('exit', (code) => reject(new Error(`the app stopped (${code}): ${out}`)));
+      };
+      child.stdout.on('data', read);
+      child.stderr.on('data', (chunk) => { out += chunk; }); // kept for the error message
+      child.on('error', fail);
+      child.on('exit', (code) => fail(new Error(`the app stopped (${code}): ${out}`)));
     });
-    const status = async (user) => (await globalThis.fetch(`${url}/odata/v4/audit/Events`,
-      { headers: { authorization: `Basic ${Buffer.from(`${user}:`).toString('base64')}` } })).status;
+    const status = async (user) => (await globalThis.fetch(`${url}/odata/v4/audit/Events`, {
+      headers: { authorization: `Basic ${Buffer.from(`${user}:`).toString('base64')}` },
+      signal: globalThis.AbortSignal.timeout(15000), // a stuck app fails the test instead of hanging CI
+    })).status;
     assert.equal(await status('rowed'), 200, 'an admin in the table');
     assert.equal(await status('ghost'), 403, 'claims admin, no row');
     assert.equal(await status('off'), 403, 'claims admin, row disabled');

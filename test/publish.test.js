@@ -3,7 +3,8 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
-import { activeVersion, publishInvoiced, rollbackInvoiced, stageInvoiced } from '../srv/publish.ts';
+import { buildCommitted } from '../srv/core-committed.ts';
+import { activeVersion, publishInvoiced, publishMeasure, rollbackInvoiced, stageCommitted, stageInvoiced } from '../srv/publish.ts';
 
 const model = await cds.load('db');
 const { SELECT } = cds.ql;
@@ -138,4 +139,45 @@ test('rollback points back to the previous version and deletes nothing', async (
   await assert.rejects(rollbackInvoiced(db), /No previous version/);
   await publishInvoiced(db, 2);
   assert.equal(await activeVersion(db), 2);
+});
+
+const committedRawControls = [
+  { basis: 'DOCUMENT', company_code: 'S003', currency: 'EUR', count: 2, total: '20.00' },
+  { basis: 'LOCAL', company_code: 'S003', currency: 'EUR', count: 2, total: '20.00' },
+  { basis: 'DOCUMENT', company_code: 'S004', currency: 'EUR', count: 1, total: '27.50' },
+  { basis: 'LOCAL', company_code: 'S004', currency: 'EUR', count: 1, total: '27.50' },
+];
+const committedTotals = [
+  total('S003', 'DOCUMENT', 'EUR', 2, '10.00'),
+  total('S003', 'LOCAL', 'EUR', 2, '10.00'),
+  total('S004', 'DOCUMENT', 'EUR', 1, '27.50'),
+  total('S004', 'LOCAL', 'EUR', 1, '27.50'),
+];
+const committedZeroTotals = committedTotals.map((control) => ({ ...control, lines: 0, total: '0' }));
+
+test('a reconciled zero-eligible Committed load can replace live rows, while missing totals still fail', async () => {
+  const db = await database();
+  const firstLoad = await loadSynthetic(db, 'committed');
+  await buildCommitted(db, firstLoad, committedRawControls);
+  const first = await stageCommitted(db, firstLoad, committedTotals);
+  assert.equal(first.status, 'checked');
+  await publishMeasure(db, 'committed', first.version);
+  assert.equal(await activeVersion(db, 'committed'), first.version);
+
+  const replacementLoad = await loadSynthetic(db, 'committed');
+  await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ MEMORY: 'X' }).where({ load_id: replacementLoad, MANDT: '300' }));
+  await buildCommitted(db, replacementLoad, committedRawControls);
+  const replacement = await stageCommitted(db, replacementLoad, committedZeroTotals);
+  assert.deepEqual(replacement, { version: 2, status: 'checked', problem: '' });
+  await publishMeasure(db, 'committed', replacement.version);
+  assert.equal(await activeVersion(db, 'committed'), replacement.version);
+  assert.equal(await count(db, 'CommittedLines', { version: replacement.version }), 0);
+
+  const missingLoad = await loadSynthetic(db, 'committed');
+  await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ MEMORY: 'X' }).where({ load_id: missingLoad, MANDT: '300' }));
+  await buildCommitted(db, missingLoad, committedRawControls);
+  const missing = await stageCommitted(db, missingLoad, []);
+  assert.equal(missing.status, 'failed');
+  await assert.rejects(publishMeasure(db, 'committed', missing.version), /Only a checked version/);
+  assert.equal(await activeVersion(db, 'committed'), replacement.version);
 });

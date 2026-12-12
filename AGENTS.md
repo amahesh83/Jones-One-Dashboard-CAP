@@ -111,13 +111,9 @@ reviews and merges its own PRs by the rules in this file.
   unit's files is asked for in a PR comment. Only one open PR at a time may touch `package.json`,
   `package-lock.json` or `docs/decisions.md`.
 - Claim a step by opening a draft PR with your first commit. Skip any step that has an open PR.
-- A PR that touches shared platform files (publish, scope, summary, export, audit, roles, the
-  database model or the loader) also needs an `APPROVE` at the same head from a reviewer of another unit,
-  except a PR the Claude unit built: the Claude reviewer's `APPROVE` is enough (owner, 2026-12-12).
-  Each of the two reviewers' latest verdict must be `APPROVE` at the PR's current head, or carried
-  to it by plain catch-ups as described under Merging (a later
-  `APPROVE` never cancels an earlier `CHANGES REQUIRED` from the other); the assigned reviewer of the
-  builder's own unit merges once every condition in the Merging section above holds.
+- **No cross-checks** (owner, 2026-12-12). A PR is reviewed by its own unit's reviewer, and that
+  `APPROVE` is enough, whatever files it touches. No unit reviews another unit's PR unless the owner
+  asks for it on that PR; then both reviewers must approve before the merge.
 - Keep going from `docs/build-plan.md`. While a PR waits for a review, start the next step in your lane.
   When your lane has nothing left, say so once in a PR comment and take free work only as listed in your prompt.
 - The project manager is one session on a timer. It reads GitHub and the plan, finds stalled work

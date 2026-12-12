@@ -14,7 +14,7 @@ const ledger = values.map((value) => {
 const expected = JSON.parse(readFileSync(new URL('../parity/payables-ageing/expected.json', import.meta.url), 'utf8'));
 const options = { settings: { age_basis: 'posting_date' }, as_of: '2026-06-30', currencyDecimals: { EUR: 2, JPY: 0 } };
 
-test('4.18 parity: open vendor items are grouped by explicit invoice age, basis, company and currency', () => {
+test('4.18 synthetic contract case (not reference parity): groups invoice age by basis, company and currency', () => {
   assert.deepEqual(calculatePayablesAgeing(ledger, options), expected);
   const keys = expected.groups.flatMap((group) => group.row_keys);
   assert.equal(new Set(keys).size, keys.length, 'each open item contributes exactly once');
@@ -32,6 +32,26 @@ test('posting date follows ADR-0023 even when other dates differ; amount remains
   assert.equal(result.age_basis, 'posting_date');
   assert.equal(result.groups[0]?.bucket, '61-90');
   assert.equal(result.groups[0]?.total, '999999999999999999.99');
+});
+
+test('synthetic bucket boundaries are inclusive and same-group amounts retain their signs and keys', () => {
+  const asOf = Date.parse('2026-06-30T00:00:00Z');
+  const ages = [0, 30, 31, 60, 61, 90, 91];
+  const rows = ages.map((days, index) => ({
+    ...ledger[0],
+    document_key: String(2000000000 + index),
+    dates: { posting_date: new Date(asOf - days * 86400000).toISOString().slice(0, 10) },
+    open_amount: index === 1 ? '-1.00' : '1.00',
+  }));
+  const { groups } = calculatePayablesAgeing(rows, options);
+  assert.deepEqual(groups.map(({ bucket, total, line_count }) => [bucket, total, line_count]), [
+    ['0-30', '0.00', 2], ['31-60', '2.00', 2], ['61-90', '2.00', 2], ['91+', '1.00', 1],
+  ]);
+  assert.deepEqual(groups[0]?.row_keys, ['2000000000/001', '2000000001/001']);
+});
+
+test('empty input has no groups rather than an invented zero group', () => {
+  assert.deepEqual(calculatePayablesAgeing([], options).groups, []);
 });
 
 test('unknown required age date fails instead of dropping the open item or showing zero', () => {

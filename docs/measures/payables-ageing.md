@@ -5,12 +5,11 @@ and reconciliation are not certified.** This does not yet implement full as-of r
 
 ## Definition
 
-ADR-0023 (`docs/adr/0023-report-date-semantics.md`, AP / AR ageing row in its report-date table)
-defines ageing as an as-of position: open items at the as-of date, aged from invoice posting date,
-net of cash and credits through that date, in 0–30, 31–60, 61–90 and 91+ day buckets. The old
-reference has no executable Payables ageing calculation or golden fixture. This implementation
-only groups synthetic rows already supplied as open as-of positions; it does not reconstruct the
-position from cash, credits or clearing events.
+The pinned reference's ADR-0023 is **proposed, not final** (`docs/adr/0023-report-date-semantics.md:1-3`). Its AP/AR ageing row describes a position at the as-of date, aged from invoice posting date, net of cash and credits through that date, in 0–30, 31–60, 61–90 and 91+ day buckets (`docs/adr/0023-report-date-semantics.md:100`). The same ADR leaves the reconstruction window and whether AR is in the first finance pack open (`:154-155`).
+
+Owner decision Q5 option A permits invoice posting date only when labelled `Invoice age` or `Open since posting date`; it forbids presenting that date as due, overdue or a payment deadline (`docs/decisions/register.md:401-418`). The 4.18 build-plan row also depends on Finance batch 0.9 (`docs/build-plan.md:122,203`); per the Stage 2 task, `age_basis` is a required runtime setting with no default. The only supported value here is `posting_date`; if Finance chooses another basis, this code and its tests must change before use.
+
+There is no executable Payables ageing calculation or golden fixture in the old reference. `datastore/ageing.py:1,68-107` and `tests/test_ageing.py:1,26-45` calculate and test open **PO commitment** ageing from PO document date, not AP/AR invoice ageing. The old real-data design says Payables ageing is unavailable and the existing `overview/ageing` is commitment ageing (`docs/design/dev-real-data.md:52`). Therefore this PR makes no reference numeric parity claim. It only groups synthetic rows that are already supplied as open as-of positions, with amounts already net of cash and credits through that date. It does not construct those positions from payment, credit or clearing events; `item_state` and `open_amount` must describe the as-of position, not current status relabelled as history.
 
 Age is whole days from `posting_date` to the supplied as-of date, following ADR-0023. Finance's
 step 0.9 age-basis setting remains required at runtime and has no default; `posting_date` is the
@@ -19,32 +18,35 @@ the code and tests before using it. Without the 0.9 setting, calculation refuses
 explanation. Due-date ageing is not implemented. Cleared items do not contribute. An absent
 group is absent, not zero.
 
-Buckets are 0–30, 31–60, 61–90 and 91+ days, following ADR-0023. Amounts preserve their input
-sign and exact currency precision; currencies and amount bases are never combined. This is
-separate from PO commitment ageing (4.5).
+Amounts preserve their input sign and exact currency precision; currencies and amount bases are
+never combined. This is separate from PO commitment ageing (4.5).
 
 ## Reference and evidence
 
-At reference commit `0446c82`, `datastore/ageing.py` and `tests/test_ageing.py` implement open PO
-commitment ageing, not supplier invoice ageing. Reference ADR-0023 records the AP/AR position
-semantics and posting-date basis, but no runnable Payables calculation or golden fixture exists.
-`docs/design/dev-real-data.md` says Payables ageing is unavailable while AP due/blocked dates are
-not extracted and must not be relabelled from commitment ageing. This PR does not claim reference
-numeric parity or full as-of reconstruction. The implementation is
+At reference commit `0446c82`, ADR-0023 records proposed AP/AR position semantics, posting-date
+ageing and bucket labels, with the reconstruction window and AR scope left open. A search of old
+reference docs, calculation modules and tests found no runnable Payables ageing calculation or
+golden fixture. The only ageing implementation/tests are for PO commitment (`datastore/ageing.py`,
+`tests/test_ageing.py`). The old real-data design says AP due/blocked dates are not extracted and
+commitment ageing must not be relabelled (`docs/design/dev-real-data.md:52`). This PR does not
+claim reference numeric parity or full as-of reconstruction. The implementation is
 `srv/measures/payablesAgeing.ts`. No SAP evidence was used. `docs/field-evidence.md` remains
 unchanged.
 
-## Parity and checks
+## Synthetic case and checks
 
-`parity/payables-ageing/input/open-items.csv` and `expected.json` are synthetic tests for open
-as-of rows, posting-date age, bucket boundaries, currencies, amount bases and contributing keys.
-The suite also checks that missing basis or source date, unsupported basis, invalid amounts,
-future dates and duplicates fail closed. See `parity/payables-ageing/README.md` for the reference
-limitation.
+`parity/payables-ageing/input/open-items.csv` and `expected.json` are synthetic contract cases for
+open as-of rows, posting-date age, bucket boundaries, currencies, amount bases and contributing
+keys. Their expected values were authored for this synthetic input, not taken from or generated by
+the reference. The suite also checks that missing basis or source date, unsupported basis, invalid
+amounts, future dates and duplicates fail closed. See `parity/payables-ageing/README.md` for the
+reference limitation.
 
 ## Open
 
-- Finance must record the 0.9 invoice-age basis. There is intentionally no runtime default.
-- Reconstruct the as-of position from cash, credits and clearing events before claiming full
+- **Owner / Finance question:** record Finance batch 0.9's invoice-age basis and confirm the AP/AR
+  reconstruction window and whether AR is in the first pack. Until then, `age_basis` stays required
+  with no default; the measure must refuse if it is absent.
+- Reconstruct the open as-of position from cash, credits and clearing events before claiming full
   ADR-0023 behavior or reference parity.
 - Confirm the real source mapping and reconciliation report after bounded SAP evidence is available.

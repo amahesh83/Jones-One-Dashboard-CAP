@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
 import { exportRows } from '../srv/export.ts';
+import { stageMeasure } from '../srv/publish.ts';
 import { grant, publishSynthetic, startServer } from './server.js';
 
 const { db, stop } = await startServer({});
@@ -41,7 +43,7 @@ cds.model.definitions['TestService.Totals'] = {
   kind: 'entity',
   query: { SELECT: { from: { ref: ['jod.mart.ControlTotals'] } } },
   elements: {
-    version: element({ type: 'cds.Integer' }), company_code: element(), period: element(), basis: element(), currency: element(),
+    measure: element(), version: element({ type: 'cds.Integer' }), company_code: element(), period: element(), basis: element(), currency: element(),
     lines: element({ type: 'cds.Integer' }), total: element({ type: 'cds.Decimal', '@jod.currency': 'currency' }),
   },
   '@jod.export.measure': 'invoiced', '@jod.export.view': 'Totals', '@jod.export.definition': 'A test.',
@@ -217,4 +219,14 @@ test('the date range is applied to the column the annotation names, whichever co
 
 test('the 409 keeps its wording', async () => {
   await assert.rejects(run(viewer, 'TestService.Rows', { expected_version: 2 }), /refresh and export again/);
+});
+
+test('a table that holds several measures exports only the measure asked for', async () => {
+  // Another measure with the same company and the same version number, its rows different and never published.
+  const other = { company_code: 'S001', period: '2026-01', basis: 'DOCUMENT', currency: 'BHD', lines: 7, total: '999.000' };
+  const staged = await stageMeasure(db, 'paid', await loadSynthetic(db, 'invoiced'), [other], async () => [other]);
+  assert.equal(staged.version, 1, 'the same version number as Invoiced\'s live version');
+  const { text } = await run(viewer, 'TestService.Totals');
+  assert.ok(!text.includes('999'), 'no row of the other measure');
+  assert.ok(text.includes('# row_count,4'));
 });

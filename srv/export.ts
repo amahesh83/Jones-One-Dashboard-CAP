@@ -110,6 +110,8 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
 
   const { SELECT } = (cds as any).ql;
   const where: Record<string, unknown> = { version: live.version, company_code: { in: live.published } };
+  // Version numbers are counted per measure: a table that holds several measures is read for this one only.
+  if (entity.elements.measure) where.measure = measure;
   if (date_from) where[setting('date')] = { between: date_from, and: date_to };
   // One more than the limit, so "too many" is known without reading them all.
   const found = await db.run(SELECT.from(source).where(where).orderBy(...setting('order')).limit(MAX_EXPORT_ROWS + 1));

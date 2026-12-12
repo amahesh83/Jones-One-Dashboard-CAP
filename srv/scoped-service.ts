@@ -1,9 +1,42 @@
 // The read rules every measure's service shares, so a new measure does not copy them: the caller must
-// name the companies (scope.ts), reads are on the live version only, and each read leaves an audit row.
+// name the companies (scope.ts), reads are on the measure's live version only, names are withheld from roles
+// that may not see them, and each read leaves an audit row.
+//
+// A measure's rows are told apart by measure: its MART view is specific to it (joined to Versions on the
+// measure name, as db/mart.cds does for Invoiced), or the entity has a `measure` column, which is filtered
+// here and in the export, because version numbers are counted per measure.
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
-import { chosenCompanies, limit } from './scope.ts';
+import { chosenCompanies, limit, namesAllowed, refuse } from './scope.ts';
 import { liveVersion } from './summary.ts';
+
+// Every column a query mentions: selected, filtered, sorted, grouped.
+function mentioned(node: unknown, found = new Set<string>()): Set<string> {
+  if (Array.isArray(node)) node.forEach((item) => mentioned(item, found));
+  else if (node && typeof node === 'object') {
+    const { ref } = node as { ref?: unknown };
+    if (Array.isArray(ref) && typeof ref[0] === 'string') found.add(ref[0]);
+    for (const [key, value] of Object.entries(node)) if (key !== 'ref') mentioned(value, found);
+  }
+  return found;
+}
+
+// Names are for the roles that may see them (scope.ts), the same rule as in the export: a column marked
+// `@jod.name` is left out of a read that asks for everything, and a read that names one is refused,
+// whether it selects, filters or sorts by it (a filter would show the value by what it matches).
+function withholdNames(req: any): void {
+  const elements = req.target?.elements ?? {};
+  const names = Object.keys(elements).filter((name) => elements[name]['@jod.name']);
+  if (!names.length || namesAllowed(req.user)) return;
+  const select = req.query.SELECT;
+  if (names.some((name) => mentioned([select.columns, select.where, select.orderBy, select.groupBy, select.having]).has(name))) {
+    refuse(403, 'Names are not available to your role');
+  }
+  if (!select.columns || select.columns.includes('*')) {
+    select.columns = Object.keys(elements).filter((name) => !names.includes(name) && !elements[name].isAssociation)
+      .map((name) => ({ ref: [name] }));
+  }
+}
 
 export function scopeReads(service: any, measure: string, subject: string): void {
   // '*' so an entity added later is scoped without anyone remembering to.
@@ -15,6 +48,8 @@ export function scopeReads(service: any, measure: string, subject: string): void
     // Only the companies the live version holds: an authorised company it has no data for is not read.
     limit(req.query, 'company_code', live.published);
     limit(req.query, 'version', [live.version]);
+    if (req.target?.elements?.measure) limit(req.query, 'measure', [measure]);
+    withholdNames(req);
     await recordQuery(db, req.user.id, subject, decodeURIComponent(req.req.url));
   });
 }

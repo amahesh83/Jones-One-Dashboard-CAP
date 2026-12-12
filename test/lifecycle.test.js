@@ -164,6 +164,9 @@ test('4.8 refuses an incomplete invoice ledger when its signed controls are unch
   const missingInvoiceLine = invoiceRows.filter(({ document_key, line_key }) => !(document_key === 'I8' && line_key === '002'));
   assert.throws(() => calculatePaymentStatuses(missingInvoiceLine, invoiceOptions, paymentRows, paymentOptions, ['S001']),
     /Invoice count or signed amount controls differ/);
+  const uncontrolledInvoices = { ...invoiceOptions, controls: undefined };
+  assert.throws(() => calculatePaymentStatuses(invoiceRows, uncontrolledInvoices, paymentRows, paymentOptions, ['S001']),
+    /Complete invoice ledger controls required/);
 });
 
 test('4.8 checks complete payment controls before applying company scope', () => {
@@ -181,6 +184,7 @@ test('4.8 applies invoice-date bounds to documents and payment-date bounds to do
     { company_code: 'S001', origin: 'NON_PO', status: 'PARTIALLY_SETTLED', currency: 'USD', invoice_count: 1, document_net: '30.00' },
     { company_code: 'S001', origin: 'PO', status: 'PARTIALLY_SETTLED', currency: 'USD', invoice_count: 1, document_net: '100.00' },
   ]);
+  assert.deepEqual(earliestLine.down_payments, [], 'the January 16 down payment is outside this window');
 
   const reversal = { ...invoiceRows[0], document_key: 'I1-R', posting_date: '2026-02-01',
     event_kind: 'REVERSAL', net_document: '-100.00', net_local: '-100', reversal_document: 'I1', reversal_line: '001' };

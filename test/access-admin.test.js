@@ -1,0 +1,121 @@
+// Users and access admin rules (step 7.1): admins only, one enabled admin always, nobody changes their own entry,
+// every change audited, and a change counts on the very next request. Roles come from the access table.
+import assert from 'node:assert/strict';
+import test, { after } from 'node:test';
+import cds from '@sap/cds';
+import { setUser as setUserRule } from '../srv/access-admin.ts';
+import { addUser, grant, startServer } from './server.js';
+
+const claim = { roles: ['DASH_Viewer', 'DASH_Admin'] }; // claims that must count for nothing
+const { db, call, stop } = await startServer(
+  { root: claim, boss: claim, viewer: claim, newbie: claim }, { access: 'table' });
+after(stop);
+await addUser(db, 'root', 'admin');
+await addUser(db, 'viewer', 'viewer');
+await grant(db, 'viewer', 'S001');
+await grant(db, 'root', 'S001', 'S002');
+
+const post = (user, action, body) => call(user, `access-admin/${action}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+});
+const setUser = (user, body) => post(user, 'setUser', body);
+const rows = () => db.run(cds.ql.SELECT.from('jod.access.AppUsers').orderBy('user_id'));
+const audit = () => db.run(cds.ql.SELECT.from('jod.audit.Events').where({ action: 'access' }).orderBy('at'));
+
+test('only an admin may use it; a viewer, a person with no row and no sign-in may not', async () => {
+  const body = { user_id: 'x', role: 'viewer', enabled: true };
+  assert.equal((await setUser('viewer', body)).status, 403);
+  assert.equal((await setUser('newbie', body)).status, 403);
+  assert.equal((await setUser(null, body)).status, 401);
+  assert.equal((await call('viewer', 'access-admin/Users')).status, 403);
+  assert.deepEqual((await rows()).map((r) => r.user_id), ['root', 'viewer']);
+});
+
+test('an admin adds a person, who can then use the app at once', async () => {
+  assert.equal((await call('newbie', 'companies/myCompanies()')).status, 403);
+  assert.equal((await setUser('root', { user_id: 'newbie', role: 'viewer', enabled: true })).status, 204);
+  assert.equal((await post('root', 'setCompanies', { user_id: 'newbie', companies: ['S002', 'S002'] })).status, 204);
+  const mine = await call('newbie', 'companies/myCompanies()');
+  assert.deepEqual(mine.body.value.map((c) => c.code), ['S002']);
+  assert.equal((await call('newbie', 'audit/Events')).status, 403, 'a viewer is not an admin');
+});
+
+test('turning a person off, or removing a company, counts on the next request', async () => {
+  await setUser('root', { user_id: 'newbie', role: 'viewer', enabled: false });
+  assert.equal((await call('newbie', 'companies/myCompanies()')).status, 403);
+  await setUser('root', { user_id: 'newbie', role: 'viewer', enabled: true });
+  await post('root', 'setCompanies', { user_id: 'newbie', companies: [] });
+  assert.equal((await call('newbie', 'companies/myCompanies()')).status, 403, 'no company, no access');
+});
+
+test('bad input is refused and changes nothing', async () => {
+  const before = JSON.stringify(await rows());
+  for (const body of [
+    { user_id: '', role: 'viewer' }, { user_id: '  ', role: 'viewer' }, { role: 'viewer' },
+    { user_id: 'x', role: 'root' }, { user_id: 'x', role: 'Admin' }, { user_id: 'x' },
+    { user_id: 'x', role: 'viewer', enabled: 'yes' }, { user_id: 'x'.repeat(256), role: 'viewer' },
+  ]) assert.equal((await setUser('root', body)).status, 400, JSON.stringify(body).slice(0, 60));
+  for (const companies of [['TOOLONG'], ['S 1'], ["S1'"], ['']]) {
+    assert.equal((await post('root', 'setCompanies', { user_id: 'newbie', companies })).status, 400, companies.join());
+  }
+  assert.equal((await post('root', 'setCompanies', { user_id: 'nobody-here', companies: ['S001'] })).status, 404);
+  assert.equal(JSON.stringify(await rows()), before);
+});
+
+test('nobody changes their own entry', async () => {
+  for (const body of [{ role: 'viewer', enabled: true }, { role: 'admin', enabled: false }, { role: 'admin', enabled: true }]) {
+    assert.equal((await setUser('root', { user_id: 'root', ...body })).status, 403);
+  }
+  assert.deepEqual((await rows()).find((r) => r.user_id === 'root'), { user_id: 'root', role: 'admin', enabled: true });
+});
+
+const reset = async () => {
+  await db.run(cds.ql.DELETE.from('jod.access.AppUsers'));
+  await addUser(db, 'root', 'admin');
+  await addUser(db, 'boss', 'admin');
+};
+
+test('with two enabled admins one may be demoted or turned off by the other, not by themselves', async () => {
+  await reset();
+  assert.equal((await setUser('boss', { user_id: 'boss', role: 'viewer', enabled: true })).status, 403);
+  assert.equal((await setUser('boss', { user_id: 'root', role: 'viewer', enabled: true })).status, 204);
+  assert.equal((await setUser('root', { user_id: 'boss', role: 'viewer', enabled: true })).status, 403, 'root is a viewer now');
+  await reset();
+  assert.equal((await setUser('boss', { user_id: 'root', role: 'admin', enabled: false })).status, 204);
+  assert.equal((await call('root', 'audit/Events')).status, 403, 'a turned-off admin is out at once');
+});
+
+test('the last enabled admin cannot be demoted or turned off, by the rule itself', async () => {
+  // Through the service an admin cannot reach their own entry, so the rule is tested directly, as a later
+  // sign-in that skips the table (or two requests at once) could reach it.
+  await reset();
+  await db.run(cds.ql.UPDATE('jod.access.AppUsers').set({ enabled: false }).where({ user_id: 'boss' }));
+  await assert.rejects(setUserRule(db, 'someone-else', { user_id: 'root', role: 'viewer', enabled: true }), { status: 409 });
+  await assert.rejects(setUserRule(db, 'someone-else', { user_id: 'root', role: 'admin', enabled: false }), { status: 409 });
+  await setUserRule(db, 'someone-else', { user_id: 'root', role: 'admin', enabled: true }); // unchanged is fine
+  await setUserRule(db, 'someone-else', { user_id: 'boss', role: 'admin', enabled: true }); // a second admin
+  await setUserRule(db, 'someone-else', { user_id: 'root', role: 'viewer', enabled: true }); // now one may go
+  assert.equal((await rows()).find((r) => r.user_id === 'root').role, 'viewer');
+});
+test('every change is audited with who, whom, before and after, and nothing else', async () => {
+  await reset();
+  const events = await audit();
+  assert.ok(events.length >= 6);
+  for (const event of events) {
+    assert.ok(event.at && event.user_id && event.subject);
+    assert.deepEqual([event.row_count, event.filter_hash, event.version], [null, null, null]);
+  }
+  const added = events.find((e) => e.subject === 'newbie' && JSON.parse(e.filter).after?.role === 'viewer');
+  assert.equal(added.user_id, 'root');
+  assert.deepEqual(JSON.parse(added.filter), { after: { enabled: true, role: 'viewer' }, before: null, user: 'newbie' });
+  const companies = events.find((e) => e.filter.includes('"companies"'));
+  assert.deepEqual(JSON.parse(companies.filter).companies, { after: ['S002'], before: [] });
+  assert.equal((await call('root', 'audit/Events?$filter=action eq \'access\'')).body.value.length, events.length);
+});
+
+test('a refused change leaves no audit row', async () => {
+  const count = (await audit()).length;
+  await setUser('root', { user_id: 'root', role: 'viewer', enabled: true });
+  await setUser('root', { user_id: 'x', role: 'root', enabled: true });
+  assert.equal((await audit()).length, count);
+});

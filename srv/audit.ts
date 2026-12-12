@@ -28,3 +28,8 @@ export function recordExport(
   const filter_hash = createHash('sha256').update(canonical(filter)).digest('hex');
   return add(db, { user_id, action: 'export', subject, filter_hash, row_count, version });
 }
+
+// A change to who may use the app (step 7.1): who changed whom, and the before and after values. No result data.
+export function recordAccessChange(db: any, actor: string, target: string, change: Record<string, unknown>): Promise<void> {
+  return add(db, { user_id: actor, action: 'access', subject: target.slice(0, 40), filter: canonical({ user: target, ...change }).slice(0, 2000) });
+}

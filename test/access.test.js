@@ -1,6 +1,7 @@
 // App access (step 2.4): who may use the app and as what comes from the access table, read on every request.
 // The mocked users below deliberately CLAIM roles; in table mode those claims must count for nothing.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { accessMode, applyTable, roleOf, rolesFor, withTableRoles } from '../srv/access.ts';
@@ -119,4 +120,31 @@ test('a signed-in account called anonymous goes through the table; the real anon
   const system = { user: cds.User.privileged };
   await applyTable(system, db);
   assert.equal(system.user, cds.User.privileged);
+});
+
+// The one test that starts the app the way production does (`cds-serve`, which runs srv/server.ts). The other tests
+// install the middleware themselves, so only this one notices if the bootstrap hook were removed.
+test('started through cds-serve, a claimed admin without a row or with a disabled row is refused', async () => {
+  const child = spawn(process.execPath, ['test/boot-child.js'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    const url = await new Promise((resolve, reject) => {
+      let out = '';
+      const timer = setTimeout(() => reject(new Error(`the app did not start: ${out}`)), 60000);
+      child.stdout.on('data', (chunk) => {
+        out += chunk;
+        const match = /READY (\S+)/.exec(out);
+        if (match) { clearTimeout(timer); resolve(match[1]); }
+      });
+      child.on('exit', (code) => reject(new Error(`the app stopped (${code}): ${out}`)));
+    });
+    const status = async (user) => (await globalThis.fetch(`${url}/odata/v4/audit/Events`,
+      { headers: { authorization: `Basic ${Buffer.from(`${user}:`).toString('base64')}` } })).status;
+    assert.equal(await status('rowed'), 200, 'an admin in the table');
+    assert.equal(await status('ghost'), 403, 'claims admin, no row');
+    assert.equal(await status('off'), 403, 'claims admin, row disabled');
+    assert.equal(await status('anonymous'), 403, 'an account called anonymous, no row');
+  } finally {
+    child.removeAllListeners('exit');
+    child.kill();
+  }
 });

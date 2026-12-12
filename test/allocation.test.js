@@ -33,6 +33,8 @@ test('saved scopes are strict, versioned, and ALL or ANY across listed dimension
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, cost_centers: [] , gl_accounts: [] })), /criterion/);
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, cost_centers: ['CC 10'] })), /scope/);
   assert.throws(() => parseSavedScope(JSON.stringify({ ...base, combine: ['ALL'] })), /scope/);
+  assert.throws(() => applySavedScope(allocated, { ...base, combine: ['ALL'] }), /scope/);
+  assert.throws(() => applySavedScope(allocated, { ...base, cost_centers: [], gl_accounts: [] }), /criterion/);
 });
 test('rounding remainder goes to the largest share after the first line', () => {
   const line = { ...input.lines[0], amount: '0.01', shares: [
@@ -41,4 +43,16 @@ test('rounding remainder goes to the largest share after the first line', () => 
     { account_line: '003', share: '1', cost_center: 'CC30', wbs_element: '', gl_account: '600000' }
   ] };
   assert.deepEqual(allocatePlanned([line], input.options).map(row => row.amount), ['0.00','0.01','0.00']);
+});
+test('a rounded return cannot become positive spend in a saved scope pending the Finance sign rule', () => {
+  const returnLine = { ...input.lines[0], company_code: 'S001', document_key: 'RET1', line_key: '00010',
+    basis: 'DOCUMENT', currency: 'EUR', amount: '-0.03', shares: Array.from({ length: 5 }, (_, index) => ({
+      account_line: String(index + 1).padStart(3, '0'), share: '1', cost_center: `CC0${index + 1}`,
+      wbs_element: '', gl_account: '620000',
+    })) };
+  const firstAccount = parseSavedScope(JSON.stringify({ revision: 'scope-v1', name: 'First account', version: 1,
+    combine: 'ALL', cost_centers: ['CC01'], wbs_elements: [], gl_accounts: [] }));
+  assert.throws(() => applySavedScope(allocatePlanned([returnLine], {
+    currency_decimals: { EUR: 2 }, rounding: 'HALF_EVEN',
+  }), firstAccount), /finance rule required/i);
 });

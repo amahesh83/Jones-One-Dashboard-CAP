@@ -47,6 +47,11 @@ export function allocatePlanned(lines: PlannedLine[], options: AllocationOptions
     const parts = shares.map(s => roundedRatio(amount, s, total, places));
     const largest = shares.reduce((best, cur, i) => compareDecimal(cur, shares[best]!) > 0 ? i : best, 0);
     parts[largest] = addDecimal(parts[largest]!, subtractDecimal(amount, parts.reduce(addDecimal, zero())));
+    const amountSign = compareDecimal(amount, zero());
+    if (parts.some(part => (amountSign < 0 && compareDecimal(part, zero()) > 0) ||
+        (amountSign > 0 && compareDecimal(part, zero()) < 0))) {
+      fail('rounded allocation would reverse a share sign; Finance rule required');
+    }
     ordered.forEach((share, i) => result.push({ company_code: line.company_code, document_key: line.document_key,
       line_key: line.line_key, basis: line.basis, currency: line.currency, account_line: share.account_line,
       cost_center: share.cost_center, wbs_element: share.wbs_element, gl_account: share.gl_account,
@@ -57,16 +62,20 @@ export function allocatePlanned(lines: PlannedLine[], options: AllocationOptions
 
 export interface SavedScope { revision: 'scope-v1'; name: string; version: number; combine: 'ALL'|'ANY'; cost_centers: string[]; wbs_elements: string[]; gl_accounts: string[]; }
 const scopeKeys = ['cost_centers','wbs_elements','gl_accounts'] as const;
-export function parseSavedScope(raw: string): SavedScope {
-  let s: unknown; try { s = JSON.parse(raw); } catch { return fail('invalid saved scope JSON'); }
+function validateSavedScope(s: unknown): asserts s is SavedScope {
   if (!s || typeof s !== 'object') return fail('invalid saved scope');
   const v = s as Record<string, unknown>;
   if (Object.keys(v).sort().join('|') !== ['combine','cost_centers','gl_accounts','name','revision','version','wbs_elements'].sort().join('|') || v.revision !== 'scope-v1' || typeof v.name !== 'string' || !/^[A-Za-z0-9 ._-]{1,60}$/.test(v.name) || !Number.isInteger(v.version) || (v.version as number) < 1 || (v.combine !== 'ALL' && v.combine !== 'ANY')) fail('invalid saved scope');
   for (const key of scopeKeys) if (!Array.isArray(v[key]) || (v[key] as unknown[]).length > 1000 || new Set(v[key] as unknown[]).size !== (v[key] as unknown[]).length || (v[key] as unknown[]).some(x => typeof x !== 'string' || !/^[A-Za-z0-9._/-]{1,24}$/.test(x))) fail('invalid saved scope criteria');
   if (!scopeKeys.some(key => (v[key] as string[]).length)) fail('scope criterion required');
-  return v as unknown as SavedScope;
+}
+export function parseSavedScope(raw: string): SavedScope {
+  let s: unknown; try { s = JSON.parse(raw); } catch { return fail('invalid saved scope JSON'); }
+  validateSavedScope(s);
+  return s;
 }
 export function applySavedScope(allocated: AllocatedShare[], scope: SavedScope): AllocatedShare[] {
+  validateSavedScope(scope);
   const lists = [scope.cost_centers, scope.wbs_elements, scope.gl_accounts];
   return allocated.filter(row => {
     if (!row.account_line) return false;

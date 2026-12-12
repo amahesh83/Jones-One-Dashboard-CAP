@@ -1,0 +1,45 @@
+# Lifecycle statuses (B8)
+
+Status: synthetic calculation only; source mappings have not been certified or reconciled to SAP.
+
+## Grain and independence
+
+Delivery and invoice are calculated per canonical PO line. Payment is calculated per invoice document, grouped by origin; it cannot be attributed to a PO line because the canonical invoice ledger has no PO document/line reference. The three dimensions are independent and are never collapsed into one sequence. Amounts stay in document currency and are never added across companies or currencies. Down payments remain separate from invoice payment status.
+
+## Decision tables
+
+First matching row wins. Values are from the canonical PO-line v2 ledger. Delivery compares received document amount with the line's net document amount; invoice compares invoiced document amount with that same net amount.
+
+| Dimension | Precedence | Status |
+|---|---|---|
+| Delivery | Item state is DELETED | CANCELLED |
+| Delivery | Delivery completed flag is Y | COMPLETED |
+| Delivery | Received amount is zero | NOT_DELIVERED |
+| Delivery | Received amount is below net | PARTIALLY_DELIVERED |
+| Delivery | Otherwise, including over-delivery | DELIVERED |
+| Invoice | Item state is DELETED | CANCELLED |
+| Invoice | No invoice is expected | NOT_EXPECTED |
+| Invoice | Final invoice flag is Y | FINAL |
+| Invoice | Invoiced amount is zero | NOT_INVOICED |
+| Invoice | Invoiced amount is below net | PARTIALLY_INVOICED |
+| Invoice | Otherwise, including over-invoicing | INVOICED |
+| Payment | Any linked settlement uses a different document currency | CURRENCY_MISMATCH |
+| Payment | Invoice is fully reversed to zero | REVERSED |
+| Payment | Net cash plus other settlement is zero or less | UNPAID |
+| Payment | Net settlement is below invoice net | PARTIALLY_SETTLED |
+| Payment | Net settlement covers invoice and has cash | PAID |
+| Payment | Net settlement covers invoice without cash | SETTLED_WITHOUT_CASH |
+
+A deleted line always retains history as CANCELLED. PO category and state filters come from Committed settings; deleted lines are included even when their state is not selected. Return lines have negative amounts in delivery and invoice status groups.
+
+Payment status uses invoice events only, plus reversals of those invoice events. Credit memos and their reversals do not receive a payment status. A document's status is decided from its full net and settlement; a mixed PO/non-PO invoice shares that status, with its amount reported under each origin. Reversal payments subtract on their own event. A linked down payment is not an invoice settlement and stays in the separate down-payment count.
+
+## Unknown and source limits
+
+`UNKNOWN` is an explicit delivery/invoice status accepted by the vocabulary. The current canonical ledgers require complete progress flags, values, currencies, and source controls, so no producer emits `UNKNOWN` yet. A whole ledger whose completeness cannot be established is rejected/unavailable; a dimension must not be relabelled `NOT_DELIVERED`, `NOT_INVOICED`, or `UNPAID` when its facts are unknown. Payment has no `UNKNOWN` status in the reference vocabulary; incomplete payment publication is unavailable. Services and limits remain `NOT_DELIVERED` if their canonical line has no received value because the current PO-line model has no GR-expected flag; this known source-model limit is not guessed around here.
+
+## Parity
+
+`parity/lifecycle/` checks independent delivery and invoice statuses, their precedence, return sign and currency grouping, payment outcomes, reversals, non-cash settlement, down payments, PO/non-PO sharing, and explicit UNKNOWN vocabulary behavior against the reference at commit `0446c8235969bc92adc828580976dcfe87aaba07` (`datastore/lifecycle.py`, `tests/test_lifecycle.py`, `docs/metric-definitions.md` B8).
+
+No SAP field mapping is asserted here. SAP reconciliation and any data-model change to emit UNKNOWN remain future gates.

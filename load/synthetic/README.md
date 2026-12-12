@@ -16,6 +16,7 @@ the file `SAPPCE_TDPC01.csv`.
 | `purchasing` | 3: PO, allocation, schedule, ageing, timing | The 12 lines of `canonical-po-line-ledger-v2.csv` and its progress controls; one foreign-currency PO without a rate excluded; `4500000011`, dated on a rate's first day and not in the canonical ledger, is 0.100 BHD; allocation and schedule lines of the canonical account and schedule ledgers |
 | `payments` | 4: Paid, lifecycle | Gross cash and down-payment totals of `canonical-payment-golden.json`; reversal on its own date; `ZR` excluded. Net Paid is **not** reproduced: payment `1500000008` is unattributed, so `S001` net is 158.900 BHD where the golden file has 150.000 |
 | `down-payments` | 4: down-payment chains (`test_dpc_rules`) | Chain 10: certified 1000, payable 950, retention 50, paid 950. Chain 11: reversal pair cancels, parked document ignored, still to pay 950 |
+| `committed` | Committed RAW/CORE wiring | SAP-shaped EKKO/EKPO rows, same-currency EUR only; the load adapter refuses foreign-currency and deleted-line rows until the WKURS/TCURF and EKBE mapping is finished |
 | `refused` | Rows that must stop a run | Unknown `LOEKZ` on PO `4900000001`; posting date `00000000` on invoice `5900000001`. Stands alone: load it by itself |
 
 Parity case 2's publish behaviour (versions, access, failed load) needs no extra rows: it uses

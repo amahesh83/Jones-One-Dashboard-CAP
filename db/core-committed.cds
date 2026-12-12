@@ -12,3 +12,13 @@ entity CommittedLines {
   amount_local : Decimal(28, 6) not null;
   currency_local : String(3) not null;
 }
+
+// Validated source coverage lets publication distinguish no eligible lines from no controls.
+entity CommittedCoverage {
+  key load_id : String(36);
+  key company_code : String(4);
+  key period : String(7);
+  key basis : String(8);
+  key currency : String(3);
+  eligible_lines : Integer not null;
+}

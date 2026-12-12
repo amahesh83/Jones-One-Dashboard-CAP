@@ -140,6 +140,7 @@ export async function stageCommitted(db: any, load_id: string, expected: Control
   const { SELECT } = (cds as any).ql;
   return stageMeasure(db, 'committed', load_id, expected, async () => {
     const rows = await db.run(SELECT.from('jod.core.CommittedLines').where({ load_id }));
+    const coverage = await db.run(SELECT.from('jod.core.CommittedCoverage').where({ load_id }));
     const totals = new Map<string, any>();
     for (const row of rows) for (const [basis, amount, currency] of [
       ['DOCUMENT', row.amount_document, row.currency_document], ['LOCAL', row.amount_local, row.currency_local],
@@ -150,6 +151,11 @@ export async function stageCommitted(db: any, load_id: string, expected: Control
       found.lines += 1;
       found.total = toFixedDecimal(addDecimal(parseDecimal(found.total), parseDecimal(String(amount))), 6);
       totals.set(key, found);
+    }
+    for (const group of coverage) if (group.eligible_lines === 0) {
+      const key = [group.company_code, group.period, group.basis, group.currency].join('\0');
+      if (!totals.has(key)) totals.set(key, { company_code: group.company_code, period: group.period,
+        basis: group.basis, currency: group.currency, lines: 0, total: '0' });
     }
     return [...totals.values()];
   });

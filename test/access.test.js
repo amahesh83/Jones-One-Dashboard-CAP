@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
-import { accessMode, roleOf, rolesFor, withTableRoles } from '../srv/access.ts';
+import { accessMode, applyTable, roleOf, rolesFor, withTableRoles } from '../srv/access.ts';
 import { addUser, grant, startServer } from './server.js';
 
 const claimsAdmin = { roles: ['DASH_Viewer', 'DASH_Admin'] };
@@ -107,9 +107,16 @@ test('the table roles replace the claimed roles but keep the id, attributes and 
   assert.ok(!withTableRoles(claimed, null).is('DASH_Viewer'));
 });
 
-test('a person whose id is literally anonymous still goes through the table', async () => {
-  assert.equal(accessMode({ profiles: ['production'] }), 'table');
-  const user = new cds.User({ id: 'anonymous', roles: ['DASH_Admin'] });
-  assert.ok(!user._is_anonymous, 'a signed-in account called anonymous is not the anonymous user');
-  assert.ok(!withTableRoles(user, null).is('DASH_Admin'));
+test('a signed-in account called anonymous goes through the table; the real anonymous user is left alone', async () => {
+  const account = new cds.User({ id: 'anonymous', roles: ['DASH_Admin'] });
+  assert.ok(!account._is_anonymous, 'a signed-in account called anonymous is not the anonymous user');
+  const context = { user: account };
+  await applyTable(context, db); // no AppUsers row for it
+  assert.ok(!context.user.is('DASH_Admin') && !context.user.is('DASH_Viewer'));
+  const real = { user: cds.User.anonymous };
+  await applyTable(real, db);
+  assert.equal(real.user, cds.User.anonymous);
+  const system = { user: cds.User.privileged };
+  await applyTable(system, db);
+  assert.equal(system.user, cds.User.privileged);
 });

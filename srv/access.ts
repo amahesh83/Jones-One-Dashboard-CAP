@@ -44,16 +44,17 @@ export function withTableRoles(user: any, role: string | null): any {
   return new (cds as any).User({ ...user, roles: rolesFor(role) });
 }
 
-// Express middleware that runs right after sign-in: in table mode it replaces the user's roles with the table's.
-// Not signed in (anonymous) stays refused by the routes; system users (privileged) are left as they are.
-function tableRoles(_req: any, _res: any, next: (error?: unknown) => void): void {
-  const context = (cds as any).context;
+// Replaces the roles on a request's user with the table's. Not signed in (anonymous) stays refused by the routes;
+// system users (privileged) are left as they are.
+export async function applyTable(context: any, db: any): Promise<void> {
   const user = context?.user;
-  if (accessMode() !== 'table' || !user || user._is_anonymous || user._is_privileged) return next();
-  roleOf((cds as any).db, user.id).then((role) => {
-    context.user = withTableRoles(user, role);
-    next();
-  }, next);
+  if (accessMode() !== 'table' || !user || user._is_anonymous || user._is_privileged) return;
+  context.user = withTableRoles(user, await roleOf(db, user.id));
+}
+
+// Express middleware that runs right after sign-in.
+function tableRoles(_req: any, _res: any, next: (error?: unknown) => void): void {
+  applyTable((cds as any).context, (cds as any).db).then(() => next(), next);
 }
 
 let installed = false;

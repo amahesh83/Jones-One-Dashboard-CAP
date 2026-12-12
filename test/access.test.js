@@ -76,6 +76,7 @@ test('table roles map to the server roles, and an unknown or missing role maps t
   assert.ok(!rolesFor('analyst').includes('DASH_Admin'));
   assert.deepEqual(rolesFor(null), []);
   assert.deepEqual(rolesFor('root'), []);
+  for (const inherited of ['toString', 'constructor', '__proto__', 'hasOwnProperty', '']) assert.deepEqual(rolesFor(inherited), [], inherited);
   assert.equal(await roleOf(db, 'nobody'), null);
   assert.equal(await roleOf(db, 'carol'), null);
   assert.equal(await roleOf(db, 'bob'), 'admin');

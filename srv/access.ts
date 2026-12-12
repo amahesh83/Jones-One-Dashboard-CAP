@@ -37,7 +37,9 @@ export async function roleOf(db: any, user_id: string): Promise<string | null> {
   return row?.enabled ? row.role : null;
 }
 
-export const rolesFor = (role: string | null): string[] => (role ? ROLE_MAP[role] ?? [] : []);
+// Only the four own entries count: a stored value like 	oString must not reach an inherited property.
+export const rolesFor = (role: string | null): string[] =>
+  (role && Object.hasOwn(ROLE_MAP, role) ? ROLE_MAP[role] : []);
 
 // The same user (id, attributes, sign-in details) with the table's roles instead of the claimed ones.
 export function withTableRoles(user: any, role: string | null): any {

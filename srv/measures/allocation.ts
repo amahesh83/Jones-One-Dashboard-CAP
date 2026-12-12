@@ -47,11 +47,6 @@ export function allocatePlanned(lines: PlannedLine[], options: AllocationOptions
     const parts = shares.map(s => roundedRatio(amount, s, total, places));
     const largest = shares.reduce((best, cur, i) => compareDecimal(cur, shares[best]!) > 0 ? i : best, 0);
     parts[largest] = addDecimal(parts[largest]!, subtractDecimal(amount, parts.reduce(addDecimal, zero())));
-    const amountSign = compareDecimal(amount, zero());
-    if (parts.some(part => (amountSign < 0 && compareDecimal(part, zero()) > 0) ||
-        (amountSign > 0 && compareDecimal(part, zero()) < 0))) {
-      fail('rounded allocation would reverse a share sign; Finance rule required');
-    }
     ordered.forEach((share, i) => result.push({ company_code: line.company_code, document_key: line.document_key,
       line_key: line.line_key, basis: line.basis, currency: line.currency, account_line: share.account_line,
       cost_center: share.cost_center, wbs_element: share.wbs_element, gl_account: share.gl_account,

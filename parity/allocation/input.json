@@ -13,5 +13,22 @@
     ] },
     { "company_code": "C001", "document_key": "PO3", "line_key": "30", "basis": "DOCUMENT", "currency": "BHD", "amount": "2.000", "shares": [] }
   ],
-  "scope": { "revision": "scope-v1", "name": "Synthetic IT", "version": 1, "combine": "ANY", "cost_centers": ["CC40"], "wbs_elements": [], "gl_accounts": [] }
+  "scope": { "revision": "scope-v1", "name": "Synthetic IT", "version": 1, "combine": "ANY", "cost_centers": ["CC40"], "wbs_elements": [], "gl_accounts": [] },
+  "sign_rounding": {
+    "negative": { "company_code": "C001", "document_key": "RET1", "line_key": "10", "basis": "DOCUMENT", "currency": "EUR", "amount": "-0.03", "shares": [
+      { "account_line": "001", "share": "1", "cost_center": "CC01", "wbs_element": "", "gl_account": "620000" },
+      { "account_line": "002", "share": "1", "cost_center": "CC02", "wbs_element": "", "gl_account": "620000" },
+      { "account_line": "003", "share": "1", "cost_center": "CC03", "wbs_element": "", "gl_account": "620000" },
+      { "account_line": "004", "share": "1", "cost_center": "CC04", "wbs_element": "", "gl_account": "620000" },
+      { "account_line": "005", "share": "1", "cost_center": "CC05", "wbs_element": "", "gl_account": "620000" }
+    ] },
+    "positive": { "company_code": "C001", "document_key": "PO4", "line_key": "40", "basis": "DOCUMENT", "currency": "EUR", "amount": "0.03", "shares": [
+      { "account_line": "001", "share": "1", "cost_center": "CC01", "wbs_element": "", "gl_account": "620000" },
+      { "account_line": "002", "share": "1", "cost_center": "CC02", "wbs_element": "", "gl_account": "620000" },
+      { "account_line": "003", "share": "1", "cost_center": "CC03", "wbs_element": "", "gl_account": "620000" },
+      { "account_line": "004", "share": "1", "cost_center": "CC04", "wbs_element": "", "gl_account": "620000" },
+      { "account_line": "005", "share": "1", "cost_center": "CC05", "wbs_element": "", "gl_account": "620000" }
+    ] },
+    "first_account_scope": { "revision": "scope-v1", "name": "First account", "version": 1, "combine": "ALL", "cost_centers": ["CC01"], "wbs_elements": [], "gl_accounts": [] }
+  }
 }

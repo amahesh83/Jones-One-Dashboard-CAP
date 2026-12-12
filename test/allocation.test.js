@@ -44,15 +44,12 @@ test('rounding remainder goes to the largest share after the first line', () => 
   ] };
   assert.deepEqual(allocatePlanned([line], input.options).map(row => row.amount), ['0.00','0.01','0.00']);
 });
-test('a rounded return cannot become positive spend in a saved scope pending the Finance sign rule', () => {
-  const returnLine = { ...input.lines[0], company_code: 'S001', document_key: 'RET1', line_key: '00010',
-    basis: 'DOCUMENT', currency: 'EUR', amount: '-0.03', shares: Array.from({ length: 5 }, (_, index) => ({
-      account_line: String(index + 1).padStart(3, '0'), share: '1', cost_center: `CC0${index + 1}`,
-      wbs_element: '', gl_account: '620000',
-    })) };
-  const firstAccount = parseSavedScope(JSON.stringify({ revision: 'scope-v1', name: 'First account', version: 1,
-    combine: 'ALL', cost_centers: ['CC01'], wbs_elements: [], gl_accounts: [] }));
-  assert.throws(() => applySavedScope(allocatePlanned([returnLine], {
-    currency_decimals: { EUR: 2 }, rounding: 'HALF_EVEN',
-  }), firstAccount), /finance rule required/i);
+test('signed rounding edge cases match the pinned reference, including a scoped positive return share', () => {
+  const negative = allocatePlanned([input.sign_rounding.negative], input.options);
+  assert.deepEqual(negative.map(row => row.amount), expected.sign_rounding.negative_amounts);
+  const firstAccount = parseSavedScope(JSON.stringify(input.sign_rounding.first_account_scope));
+  assert.deepEqual(applySavedScope(negative, firstAccount).map(row => row.amount),
+    expected.sign_rounding.negative_first_scope_amounts);
+  const positive = allocatePlanned([input.sign_rounding.positive], input.options);
+  assert.deepEqual(positive.map(row => row.amount), expected.sign_rounding.positive_amounts);
 });

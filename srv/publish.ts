@@ -11,6 +11,9 @@
 //      else, chosenCompanies (scope.ts) and liveVersion (summary.ts) give the companies and the version,
 //      limit() puts them on a query, and a read that pages also calls checkVersion (summary.ts).
 //   5. Export: annotate the service entity and call exportRows (export.ts); its header says how.
+//   Mark the measure's MART view `@jod.measure: '<measure>'` (as db/mart.cds does for InvoiceLines), or give
+//   the entity the `measure` column of a shared table: version numbers are counted per measure, so reads and
+//   exports refuse a source that cannot be shown to hold only this measure's rows (srv/measure-source.ts).
 // Invoiced does this through stageInvoiced, publishInvoiced and rollbackInvoiced at the end of this file.
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';

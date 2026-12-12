@@ -10,7 +10,9 @@
 //   @jod.export.file       start of the file name
 //   @jod.export.columns    the columns, in order (never `version`; a column with "name" in it is marked @jod.name)
 //   @jod.export.order      the columns the rows are sorted by
-//   @jod.export.date       the column the date range filters on (leave out if there is none)
+//   @jod.export.date       the column the date range filters on, of type Date (leave out if there is none)
+// The entity's source must be shown to hold one measure only: a view marked `@jod.measure`, or a shared table
+// whose `measure` column the entity keeps (srv/measure-source.ts). The order must not use a `@jod.name` column.
 // and on a column: `@jod.currency: '<column>'` marks an amount in that currency column, and `@jod.name`
 // marks a name, which is left out of the file unless the user's role may see names (scope.ts).
 import { Readable } from 'node:stream';

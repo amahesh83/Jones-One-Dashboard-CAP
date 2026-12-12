@@ -8,7 +8,8 @@
 //   @jod.export.view       what the file says it holds
 //   @jod.export.definition one sentence on how the numbers are defined
 //   @jod.export.file       start of the file name
-//   @jod.export.columns    the columns, in order (never `version`; a column with "name" in it is marked @jod.name)
+//   @jod.export.columns    the columns, in order (never `version`; a column with "name" in it is marked @jod.name;
+//                          never `company_name`, which the export adds beside company_code for those who may see it)
 //   @jod.export.order      the columns the rows are sorted by
 //   @jod.export.date       the column the date range filters on, of type Date (leave out if there is none)
 // The entity's source must be shown to hold one measure only: a view marked `@jod.measure`, or a shared table
@@ -75,6 +76,8 @@ function checkEntity(entity: any, entityName: string): string {
   const sortedByName = order.find((name) => elements[name]['@jod.name']);
   if (sortedByName) throw bad(`it sorts by ${sortedByName}, which is marked @jod.name`);
   if (columns.includes('version')) throw bad('the version column is never exported');
+  // The export adds the name beside company_code itself; a second column of that name would clash with it.
+  if (columns.includes('company_name')) throw bad('leave company_name out of @jod.export.columns: it is added beside company_code');
   for (const key of ['view', 'definition', 'file']) {
     if (typeof entity[`@jod.export.${key}`] !== 'string' || !entity[`@jod.export.${key}`]) throw bad(`@jod.export.${key} is missing`);
   }

@@ -78,6 +78,8 @@ const wrong = {
   SharedWithoutMeasure: entity({ query: { SELECT: { from: { ref: ['jod.mart.ControlTotals'] } } } }),
   ForAnotherMeasure: entity({ '@jod.export.measure': 'paid' }),
   SortsByName: entity({ '@jod.export.order': ['reversal_document', 'document_key'] }),
+  ListsCompanyName: entity({ '@jod.export.columns': ['document_key', 'company_code', 'company_name'],
+    elements: { ...entity().elements, company_name: element({ '@jod.name': true }) } }),
   UnmarkedName: entity({ '@jod.export.columns': ['document_key', 'supplier_name'],
     elements: { ...entity().elements, supplier_name: element() } }),
 };

@@ -35,8 +35,11 @@ function refuseTraversal(req: any): void {
   const follows = (node: unknown): boolean => {
     if (Array.isArray(node)) return node.some(follows);
     if (!node || typeof node !== 'object') return false;
-    const { ref, expand, inline } = node as { ref?: unknown[]; expand?: unknown; inline?: unknown };
+    const { ref, expand, inline, from } = node as { ref?: unknown[]; expand?: unknown; inline?: unknown; from?: { ref?: unknown[] } };
     if (expand || inline) return true;
+    // Navigation in the source (`Heads(1)/link` is from `[Heads, link]`): the rules would filter the rows
+    // arrived at, not the row navigated from, so its company and version would go unchecked.
+    if ((from?.ref?.length ?? 0) > 1) return true;
     // Any path that starts at an association, however short (`exists link`) and whether its first step is a
     // name or a step with a filter of its own (`link[x = 1]`, an object): it tests or returns the other entity.
     if (Array.isArray(ref) && ref.length && links.has(typeof ref[0] === 'string' ? ref[0] : (ref[0] as { id?: string })?.id ?? '')) return true;

@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import cds from '@sap/cds';
 import express from 'express';
 import { loadSynthetic } from '../load/synthetic.ts';
-import { installAccess } from '../srv/access.ts';
+import { accessMode, installAccess } from '../srv/access.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
 
@@ -42,6 +42,9 @@ export async function addUser(db, user_id, role, enabled = true) {
 export async function startServer(users, { port = 0, files = false, access = 'token' } = {}) {
   cds.env.requires.auth = { kind: 'mocked', users };
   cds.env.jod = { ...cds.env.jod, access };
+  if (access === 'token' && accessMode() !== 'token') {
+    throw new Error('These tests need token mode, which production never allows: unset NODE_ENV=production and CDS_ENV.');
+  }
   installAccess();
   cds.log('odata', { level: 'silent' });
   const model = await cds.load(['db', 'srv']);

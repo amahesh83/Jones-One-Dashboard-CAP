@@ -1,0 +1,4 @@
+{
+  "metric_revision": "incomplete-origin-v1",
+  "expected_origins": ["PO", "NON_PO"]
+}

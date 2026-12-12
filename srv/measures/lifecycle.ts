@@ -270,7 +270,3 @@ export function calculateLifecycle(
     down_payments: payments.down_payments,
   };
 }
-
-
-
-

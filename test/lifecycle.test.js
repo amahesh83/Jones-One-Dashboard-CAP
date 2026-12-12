@@ -94,6 +94,3 @@ test('4.8 mixed invoice origin shares one status while preserving each origin am
     { company_code: 'S001', origin: 'PO', status: 'PARTIALLY_SETTLED', currency: 'USD', invoice_count: 1, document_net: '100.00' },
   ]);
 });
-
-
-

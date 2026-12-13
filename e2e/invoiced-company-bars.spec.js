@@ -103,4 +103,26 @@ test('company bars scale signed exact amounts without combining currencies or so
   expect(await negative.evaluate((element) => Number.parseFloat(element.style.width))).toBeGreaterThan(0);
   expect(await positive.evaluate((element) => Number.parseFloat(element.style.width))).toBe(50);
   await expect(chart.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' })).toBeVisible();
+
+  const exactRow = chart.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' });
+  const tableViewport = chart.getByRole('region', { name: 'Exact company totals table' });
+  const scrollHint = chart.getByText('On narrow screens, scroll the exact totals table horizontally to read every amount.');
+  await expect(tableViewport).toBeVisible();
+  await expect(scrollHint).toBeHidden();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(scrollHint).toBeVisible();
+    const dimensions = await chart.evaluate((panel) => ({
+      panelWidth: panel.clientWidth,
+      panelScrollWidth: panel.scrollWidth,
+      tableViewportWidth: panel.querySelector('.company-bars-table-wrap').clientWidth,
+      tableViewportScrollWidth: panel.querySelector('.company-bars-table-wrap').scrollWidth,
+      tableWidth: panel.querySelector('table').clientWidth,
+    }));
+    expect(dimensions.panelScrollWidth, `company panel at ${width}px`).toBeLessThanOrEqual(dimensions.panelWidth);
+    expect(dimensions.tableViewportWidth, `table viewport at ${width}px`).toBeLessThanOrEqual(dimensions.panelWidth);
+    expect(dimensions.tableViewportScrollWidth, `table scroll area at ${width}px`).toBeGreaterThan(dimensions.tableViewportWidth);
+    expect(dimensions.tableWidth).toBeGreaterThan(dimensions.tableViewportWidth);
+    await expect(exactRow).toContainText('-9007199254740993.125');
+  }
 });

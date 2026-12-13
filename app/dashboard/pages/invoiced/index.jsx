@@ -166,22 +166,25 @@ function CompanyBars({ totals }) {
           );
         })}
       </div>
-      <table className="company-bars-table">
-        <caption className="visually-hidden">Exact Invoiced amounts and line counts by company, basis, currency and source</caption>
-        <thead><tr><th>Company</th><th>Basis</th><th>Currency</th><th>Source</th><th>Total</th><th>Lines</th></tr></thead>
-        <tbody>
-          {totals.map((item) => (
-            <tr key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin}`}>
-              <td>{item.company_code}</td>
-              <td>{item.basis === 'LOCAL' ? 'Local' : 'Document'}</td>
-              <td>{item.currency}</td>
-              <td>{item.origin === 'PO' ? 'PO' : 'No PO'}</td>
-              <td className="amount">{item.total}</td>
-              <td className="amount">{item.lines}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <p className="company-bars-table-hint">On narrow screens, scroll the exact totals table horizontally to read every amount.</p>
+      <div className="company-bars-table-wrap" role="region" aria-label="Exact company totals table" tabIndex="0">
+        <table className="company-bars-table">
+          <caption className="visually-hidden">Exact Invoiced amounts and line counts by company, basis, currency and source</caption>
+          <thead><tr><th>Company</th><th>Basis</th><th>Currency</th><th>Source</th><th>Total</th><th>Lines</th></tr></thead>
+          <tbody>
+            {totals.map((item) => (
+              <tr key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin}`}>
+                <td>{item.company_code}</td>
+                <td>{item.basis === 'LOCAL' ? 'Local' : 'Document'}</td>
+                <td>{item.currency}</td>
+                <td>{item.origin === 'PO' ? 'PO' : 'No PO'}</td>
+                <td className="amount">{item.total}</td>
+                <td className="amount">{item.lines}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

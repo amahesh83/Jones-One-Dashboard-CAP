@@ -229,8 +229,11 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
 .company-bar-fill { position: absolute; top: 2px; left: 50%; height: 7px; border-radius: 0 999px 999px 0; background: var(--accent); }
 .company-bar-row[data-origin='NON_PO'] .company-bar-fill { background: var(--teal); }
 .company-bar-fill.negative { right: 50%; left: auto; border-radius: 999px 0 0 999px; background: var(--amber); }
-.company-bars-table { width: 100%; margin-top: 11px; border-collapse: collapse; font-size: 10px; }
-.company-bars-table th, .company-bars-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.company-bars-table-hint { display: none; margin: 9px 0 0; color: var(--text-muted-strong); font-size: 9px; }
+.company-bars-table-wrap { max-width: 100%; margin-top: 11px; overflow-x: auto; overscroll-behavior-inline: contain; }
+.company-bars-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+.company-bars-table { width: 100%; margin: 0; border-collapse: collapse; table-layout: fixed; font-size: 10px; }
+.company-bars-table th, .company-bars-table td { overflow-wrap: anywhere; padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
 .company-bars-table thead th { color: var(--text-muted-strong); font-size: 9px; font-weight: 600; }
 .company-bars-table td:nth-last-child(-n+2), .company-bars-table th:nth-last-child(-n+2) { text-align: right; }
 .company-bars-table .amount { font-variant-numeric: tabular-nums; }
@@ -278,7 +281,7 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
   .report-cards { grid-template-columns: 1fr; }
   .report-page { margin-top: 18px; }.report-page-heading { align-items: flex-start; }.report-page-heading .muted { font-size: 9px; }.page-footer { justify-content: flex-start; font-size: 8px; }
   .supplier-class-panel { padding: 13px 10px; }.supplier-class-heading { align-items: flex-start; }.supplier-class-heading h2 { font-size: 15px; }.supplier-class-tag { flex: 0 0 auto; font-size: 8px; }.supplier-class-bar-row { grid-template-columns: minmax(84px, 1fr) minmax(58px, .8fr) minmax(65px, .8fr); gap: 6px; font-size: 8px; }.supplier-class-table { font-size: 9px; }.supplier-class-table th, .supplier-class-table td { padding-inline: 5px; }.supplier-class-note { font-size: 9px; }
-  .company-bars { padding: 10px 8px; }.company-bar-row { grid-template-columns: minmax(82px, .8fr) minmax(70px, 1fr); gap: 6px; font-size: 9px; }.company-bars-table { font-size: 8px; }.company-bars-table th, .company-bars-table td { padding-inline: 4px; }
+  .company-bars { padding: 10px 8px; }.company-bar-row { grid-template-columns: minmax(82px, .8fr) minmax(70px, 1fr); gap: 6px; font-size: 9px; }.company-bars-table-hint { display: block; }.company-bars-table-wrap { margin-inline: -2px; }.company-bars-table { width: max-content; min-width: 540px; table-layout: auto; font-size: 9px; }.company-bars-table th, .company-bars-table td { overflow-wrap: normal; white-space: nowrap; padding-inline: 7px; }
   .menu-top .sidebar { position: sticky; gap: 5px; padding: 6px; }.menu-top .brand { display: none; }.menu-top .primary-nav { justify-content: space-around; }.menu-top .nav-link { width: 32px; min-width: 32px; min-height: 32px; padding: 0; }.menu-top .nav-icon { font-size: 16px; }.menu-top .workspace { margin-left: 0; }
   .menu-top .sidebar.menu-open { width: auto; }.menu-top .mobile-menu-button { display: none; }
   .menu-top .topbar { top: 0; }

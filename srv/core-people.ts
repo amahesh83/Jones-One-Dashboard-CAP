@@ -18,21 +18,27 @@ export type PeopleGroup = Omit<CreatorGroup, 'company' | 'kind' | 'currency' | '
 };
 export type PeopleCoverage = {
   company_code: string; date_from: string; date_to: string; state: 'available' | 'not_available';
-  documents: number; unclassified_documents: number; reason: string; ruleset: string;
+  documents: number; unclassified_documents: number | null; reason: string; ruleset: string;
 };
 export type PeoplePublication = { groups: PeopleGroup[]; coverage: PeopleCoverage[] };
 
 const within = (row: CreatorRow, input: PeopleInput) => input.companies.has(row.company_code) &&
   row.created_on >= input.start && row.created_on <= input.end;
-const ids = (input: PeopleInput) => [
+const identityKeys = (input: PeopleInput) => [
   ...input.identities.technicalUsers,
   ...input.identities.requesterAliases.keys(), ...input.identities.requesterAliases.values(),
   ...input.creatorList.technical, ...input.creatorList.business,
-].filter((value) => !/^\d+$/.test(value));
+];
 
-function assertNoCreatorKeys(output: PeoplePublication, input: PeopleInput): void {
-  const serialized = JSON.stringify(output);
-  if (ids(input).some((id) => serialized.includes(id))) throw new Error('People aggregates cannot contain creator identifiers');
+function assertNoDimensionCollisions(output: PeoplePublication, input: PeopleInput, inScope: CreatorRow[]): void {
+  const dimensions = new Set([
+    ...output.groups.flatMap((row) => [row.company_code, row.document_kind, row.currency_code, row.classification, row.basis]),
+    ...output.coverage.flatMap((row) => [row.company_code, row.state, row.ruleset]),
+  ]);
+  const identifiers = new Set([...inScope.map((row) => row.creator_id), ...identityKeys(input)]);
+  if ([...identifiers].some((id) => dimensions.has(id))) {
+    throw new Error('People aggregates cannot expose a creator identifier as a dimension');
+  }
 }
 
 /** Synthetic only: creator IDs are inputs to the in-memory split and never CORE columns. */
@@ -63,14 +69,14 @@ export async function buildPeople(db: any, load_id: string, input: PeopleInput):
     if (documents !== companyRows.length) throw new Error('People aggregate counts do not reconcile');
     return {
       company_code, date_from: input.start, date_to: input.end, state: split.state,
-      documents, unclassified_documents: companyGroups
+      documents, unclassified_documents: split.state === 'available' ? companyGroups
         .filter((group) => group.classification === 'UNCLASSIFIED')
-        .reduce((sum, group) => sum + group.documents, 0),
+        .reduce((sum, group) => sum + group.documents, 0) : null,
       reason: split.state === 'not_available' ? split.reason : '', ruleset: split.ruleset,
     };
   });
   const publication = { groups, coverage };
-  assertNoCreatorKeys(publication, input);
+  assertNoDimensionCollisions(publication, input, inScope);
 
   await db.tx(async (tx: any) => {
     const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));

@@ -31,12 +31,14 @@ function coherent(publication: PeoplePublication): boolean {
     totals.set(group.company_code, total);
   }
   return publication.coverage.every((row) => {
-    if (!Number.isInteger(row.documents) || row.documents < 0 || !Number.isInteger(row.unclassified_documents) ||
-      row.unclassified_documents < 0 || row.unclassified_documents > row.documents) return false;
+    if (!Number.isInteger(row.documents) || row.documents < 0) return false;
     const total = totals.get(row.company_code) ?? { documents: 0, unclassified: 0 };
-    return row.state === 'available'
-      ? total.documents === row.documents && total.unclassified === row.unclassified_documents
-      : row.state === 'not_available' && total.documents === 0 && row.unclassified_documents === 0;
+    if (row.state === 'not_available') {
+      return total.documents === 0 && row.unclassified_documents === null;
+    }
+    return row.state === 'available' && Number.isInteger(row.unclassified_documents) && row.unclassified_documents! >= 0 &&
+      row.unclassified_documents! <= row.documents && total.documents === row.documents &&
+      total.unclassified === row.unclassified_documents;
   });
 }
 

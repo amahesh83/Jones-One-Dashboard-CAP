@@ -21,7 +21,7 @@ entity PeopleCoverage {
       date_to                  : Date not null;
       state                    : String(12) not null;
       documents                : Integer not null;
-      unclassified_documents   : Integer not null;
+      unclassified_documents   : Integer;
       reason                   : String(120) not null;
       ruleset                  : String(40) not null;
 }

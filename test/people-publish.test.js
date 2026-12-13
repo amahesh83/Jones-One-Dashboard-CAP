@@ -115,7 +115,7 @@ test('unavailable classification retains only coverage counts, and exact amount 
   const expected = {
     groups: [],
     coverage: controls.coverage.map((row) => ({ ...row, state: 'not_available',
-      documents: row.company_code === 'C1' ? 6 : 0, unclassified_documents: 0,
+      documents: row.company_code === 'C1' ? 6 : 0, unclassified_documents: null,
       reason: 'creator classification not available: no technical-creator list supplied' })),
   };
   assert.deepEqual(await buildPeople(db, load_id, unavailableInput), expected);
@@ -124,6 +124,13 @@ test('unavailable classification retains only coverage counts, and exact amount 
   await publishPeople(db, staged.version);
   assert.equal((await db.run(SELECT.from('jod.mart.PeopleGroups'))).length, 0);
   assert.deepEqual((await db.run(SELECT.from('jod.mart.PeopleCoverage'))).map((row) => row.state), ['not_available', 'not_available']);
+
+  const collisionLoad = await syntheticLoad(db);
+  const collisionInput = {
+    ...unavailableInput, rows: [{ ...rows[0], company_code: '12', creator_id: '12' }], companies: new Set(['12']),
+  };
+  await assert.rejects(buildPeople(db, collisionLoad, collisionInput), /cannot expose a creator identifier/);
+  assert.equal((await db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id: collisionLoad }))).length, 0);
 
   const preciseLoad = await syntheticLoad(db);
   const preciseInput = { ...input, rows: [rows[0]], companies: new Set(['C1']) };

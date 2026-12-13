@@ -189,11 +189,13 @@ function Page({ view }) {
     <div className="commitment-ageing-intro">
       <p className="eyebrow">PURCHASE ORDERS</p>
       <p className="commitment-ageing-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
-      <p>Open commitment is grouped by age since PO document date, as of each returned workspace business date and time zone. Returns remain negative; document and local basis and currencies stay separate.</p>
-      <p>Age buckets are inclusive: 0–30, 31–60, 61–90, and 91+ days. The 730-day look-back reports outside-window lines separately; that count can include future-dated lines as well as older lines.</p>
-      <p>The optional 5,000-row limit applies only to line detail. It does not cap the coverage counts or age-bucket groups shown here.</p>
+      <p>Age is whole calendar days since the PO document date, as of the returned workspace business date and time zone. Returns remain negative; document and local bases and currencies stay separate.</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this age snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
+      <details className="commitment-ageing-details">
+        <summary>Age buckets and look-back</summary>
+        <p>Buckets are inclusive: 0–30, 31–60, 61–90, and 91+ days. The 730-day look-back reports outside-window lines separately; that count can include future-dated lines as well as older lines.</p>
+      </details>
     </div>
     {error && <p role="alert" className="commitment-ageing-error">
       {versionChanged ? 'The snapshot version changed while this report was loading, paging, or exporting. Previous values and export actions are withheld. '

@@ -5,6 +5,9 @@ export default `
 .commitment-ageing-intro p:not(.eyebrow) { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .commitment-ageing-intro .commitment-ageing-synthetic { color: var(--status-text); font-weight: 700; }
 .commitment-ageing-intro strong { color: var(--text); }
+.commitment-ageing-details { margin: 7px 0; color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
+.commitment-ageing-details summary { width: fit-content; color: var(--text); cursor: pointer; font-weight: 600; }
+.commitment-ageing-details p { margin: 6px 0 0; }
 .commitment-ageing-version { margin: 0 0 14px; color: var(--text-muted-strong); font-size: 11px; }
 .commitment-ageing-section { margin: 20px 0 26px; }
 .commitment-ageing-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 9px; }

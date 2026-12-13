@@ -87,8 +87,12 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
     'S001 LOCAL GBP NB 61-90 0.000000 1', 'S002 DOCUMENT JPY NB 91+ 7.125000 3',
   ]) await expect(panel.getByRole('row', { name })).toBeVisible();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
-  await expect(panel.getByText(/future-dated lines as well as older lines/)).toBeVisible();
-  await expect(panel.getByText(/5,000-row limit applies only to line detail/)).toBeVisible();
+  const detail = panel.locator('.commitment-ageing-details');
+  await expect(detail.getByText('Age buckets and look-back')).toBeVisible();
+  await detail.locator('summary').click();
+  await expect(detail.getByText(/future-dated lines as well as older lines/)).toBeVisible();
+  await detail.locator('summary').click();
+  await expect(panel.getByText(/5,000-row limit applies only to line detail/)).toHaveCount(0);
   const reads = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
   expect(reads[0].query.get('companies')).toBe('S001,S002'); expect(reads[0].query.get('expected_version')).toBeNull();
   expect(reads[1].query.get('companies')).toBe('S001,S002'); expect(reads[1].query.get('expected_version')).toBe('12');

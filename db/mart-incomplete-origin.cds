@@ -44,3 +44,11 @@ view IncompleteOriginCoverage as select from core.IncompleteOriginCoverage as co
       coverage.source_rows,
       coverage.source_total_text
 };
+
+@jod.measure: 'incomplete-origin'
+view IncompleteOriginScope as select from core.IncompleteOriginScope as scope
+  inner join Versions as batch on batch.load_id = scope.load_id and batch.measure = 'incomplete-origin' and batch.status = 'checked'
+{
+  key batch.version,
+  key scope.company_code
+};

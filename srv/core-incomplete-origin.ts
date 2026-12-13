@@ -19,7 +19,7 @@ export type IncompleteOriginCoverage = {
   metric_revision: string; expected_origins: string; source_rows: number; source_total_text: string;
 };
 export type IncompleteOriginPublication = {
-  groups: IncompleteOriginGroup[]; details: IncompleteOriginDetail[]; coverage: IncompleteOriginCoverage[];
+  companies: string[]; groups: IncompleteOriginGroup[]; details: IncompleteOriginDetail[]; coverage: IncompleteOriginCoverage[];
 };
 
 const controlKey = (basis: string, company: string, currency: string) => JSON.stringify([basis, company, currency]);
@@ -31,6 +31,9 @@ export async function buildIncompleteOrigin(
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (load?.source !== 'synthetic') throw new Error('Incomplete origin accepts synthetic loads only');
+  if (options.date_from !== undefined || options.date_to !== undefined) {
+    throw new Error('Incomplete origin publication requires a full snapshot without date bounds');
+  }
   if (!Array.isArray(rows) || rows.length > MAX_INCOMPLETE_ORIGIN_ROWS || !Array.isArray(options?.companies) ||
     !options.companies.length || options.companies.length > 5_000 || options.companies.some((company) => !/^[A-Z0-9]{1,4}$/.test(company)) ||
     !Array.isArray(options?.controls) || !options.controls.length || options.controls.length > MAX_INCOMPLETE_ORIGIN_CONTROLS) {
@@ -75,20 +78,24 @@ export async function buildIncompleteOrigin(
       company_code: group.company_code, basis: group.basis, currency: group.currency,
       origin: contribution.origin, row_key,
     }))));
-  if (details.length > MAX_INCOMPLETE_ORIGIN_DETAILS) throw new Error('Incomplete origin details exceed the row limit');
+  if (details.length > MAX_INCOMPLETE_ORIGIN_DETAILS || details.some((row) => row.row_key.length > 128)) {
+    throw new Error('Incomplete origin details exceed the row or key limit');
+  }
   const coverage: IncompleteOriginCoverage[] = options.controls.map(([basis, company_code, currency, source_rows, source_total_text]) => ({
     company_code, basis, currency, metric_revision: options.settings.metric_revision,
     expected_origins, source_rows, source_total_text,
   }));
-  const publication = { groups, details, coverage };
+  const companies = [...options.companies].sort();
+  const publication = { companies, groups, details, coverage };
 
   await db.tx(async (tx: any) => {
     const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));
-    const [existing] = await tx.run(SELECT.from('jod.core.IncompleteOriginCoverage').where({ load_id }));
+    const [existing] = await tx.run(SELECT.from('jod.core.IncompleteOriginScope').where({ load_id }));
     if (currentLoad?.source !== 'synthetic') throw new Error('Incomplete origin accepts synthetic loads only');
     if (existing) throw new Error('Incomplete origin load has already been built');
     if (groups.length) await tx.run(INSERT.into('jod.core.IncompleteOriginGroups').entries(groups.map((row) => ({ ...row, load_id }))));
     if (details.length) await tx.run(INSERT.into('jod.core.IncompleteOriginDetails').entries(details.map((row) => ({ ...row, load_id }))));
+    await tx.run(INSERT.into('jod.core.IncompleteOriginScope').entries(companies.map((company_code) => ({ load_id, company_code }))));
     await tx.run(INSERT.into('jod.core.IncompleteOriginCoverage').entries(coverage.map((row) => ({ ...row, load_id }))));
   });
   return publication;

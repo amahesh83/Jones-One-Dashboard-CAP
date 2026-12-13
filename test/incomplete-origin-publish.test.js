@@ -29,7 +29,7 @@ function fixturePublication() {
     company_code, basis, currency, metric_revision: settings.metric_revision,
     expected_origins: settings.expected_origins.join(','), source_rows, source_total_text,
   }));
-  return { groups, details, coverage };
+  return { companies: [...controls.companies].sort(), groups, details, coverage };
 }
 
 async function memoryDb(t) {
@@ -82,6 +82,16 @@ test('synthetic incomplete-origin rejects missing Finance settings and mismatche
   assert.equal((await db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'incomplete-origin' }))).length, 0);
 });
 
+test('incomplete-origin publication rejects date-bounded snapshots and keys wider than CORE storage', async (t) => {
+  const db = await memoryDb(t);
+  const boundedLoad = await syntheticLoad(db);
+  await assert.rejects(buildIncompleteOrigin(db, boundedLoad, rows, { ...options, date_from: '2026-01-01', date_to: '2026-01-31' }), /full snapshot/);
+  const longKeyLoad = await syntheticLoad(db);
+  const tooWide = rows.map((row, index) => index === 5 ? { ...row, document_key: 'K'.repeat(128) } : row);
+  await assert.rejects(buildIncompleteOrigin(db, longKeyLoad, tooWide, options), /key limit/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.IncompleteOriginScope'))).length, 0);
+});
+
 test('incomplete-origin staging rejects altered contributing keys and cannot publish them', async (t) => {
   const db = await memoryDb(t);
   const load_id = await syntheticLoad(db);
@@ -104,15 +114,27 @@ test('a reconciled complete replacement publishes no missing-origin group and su
 
   const replacementLoad = await syntheticLoad(db);
   const replacementRows = [
-    { company_code: 'S001', document_key: 'DOC-1', line_key: '001', posting_date: '2026-02-01', origin: 'PO', event_kind: 'INVOICE', net_document: '5.00', currency_document: 'USD', net_local: '10', currency_local: 'JPY', reversal_document: '', reversal_line: '' },
-    { company_code: 'S001', document_key: 'DOC-2', line_key: '001', posting_date: '2026-02-02', origin: 'NON_PO', event_kind: 'INVOICE', net_document: '10.00', currency_document: 'USD', net_local: '20', currency_local: 'JPY', reversal_document: '', reversal_line: '' },
-  ];
+    ['S001', 'BHD', 'JPY', '1.000', '1000'], ['S001', 'USD', 'JPY', '2.00', '2000'],
+    ['S001', 'EUR', 'JPY', '3.00', '3000'], ['S002', 'JPY', 'BHD', '4', '4.000'],
+    ['S002', 'USD', 'BHD', '5.00', '5.000'],
+  ].flatMap(([company_code, currency_document, currency_local, net_document, net_local], index) => ['PO', 'NON_PO'].map((origin, offset) => ({
+    company_code, document_key: `DOC-${index}-${offset}`, line_key: '001', posting_date: '2026-02-01', origin,
+    event_kind: 'INVOICE', net_document, currency_document, net_local, currency_local,
+    reversal_document: '', reversal_line: '',
+  })));
   const replacementOptions = {
-    companies: ['S001'], company_currencies: { S001: 'JPY' }, currency_decimals: { USD: 2, JPY: 0 },
-    controls: [['DOCUMENT', 'S001', 'USD', 2, '15.00'], ['LOCAL', 'S001', 'JPY', 2, '30']],
+    companies: ['S001', 'S002'], company_currencies: { S001: 'JPY', S002: 'BHD' },
+    currency_decimals: { USD: 2, EUR: 2, BHD: 3, JPY: 0 },
+    controls: [
+      ['DOCUMENT', 'S001', 'BHD', 2, '2.000'], ['DOCUMENT', 'S001', 'USD', 2, '4.00'],
+      ['DOCUMENT', 'S001', 'EUR', 2, '6.00'], ['DOCUMENT', 'S002', 'JPY', 2, '8'],
+      ['DOCUMENT', 'S002', 'USD', 2, '10.00'], ['LOCAL', 'S001', 'JPY', 6, '12000'],
+      ['LOCAL', 'S002', 'BHD', 4, '18.000'],
+    ],
     settings: { metric_revision: 'incomplete-origin-v1', expected_origins: ['PO', 'NON_PO'] },
   };
   const replacement = await buildIncompleteOrigin(db, replacementLoad, replacementRows, replacementOptions);
+  assert.deepEqual(replacement.companies, ['S001', 'S002']);
   assert.deepEqual(replacement.groups, []);
   assert.deepEqual(replacement.details, []);
   const second = await stageIncompleteOrigin(db, replacementLoad, replacement);
@@ -123,5 +145,25 @@ test('a reconciled complete replacement publishes no missing-origin group and su
     return active?.version;
   })(), second.version);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.mart.IncompleteOriginGroups').where({ version: second.version }))).length, 0);
-  assert.equal((await db.run(cds.ql.SELECT.from('jod.mart.IncompleteOriginCoverage').where({ version: second.version }))).length, 2);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.mart.IncompleteOriginCoverage').where({ version: second.version }))).length, 7);
+});
+
+test('an incomplete-origin successor cannot silently drop a company from the active scope', async (t) => {
+  const db = await memoryDb(t);
+  const firstLoad = await syntheticLoad(db);
+  const fixture = fixturePublication();
+  await buildIncompleteOrigin(db, firstLoad, rows, options);
+  const first = await stageIncompleteOrigin(db, firstLoad, fixture);
+  await publishIncompleteOrigin(db, first.version);
+
+  const narrowedLoad = await syntheticLoad(db);
+  const narrowedOptions = {
+    ...options, companies: ['S001'], company_currencies: { S001: 'JPY' },
+    controls: options.controls.filter(([, company]) => company === 'S001'),
+  };
+  const narrowedRows = rows.filter((row) => row.company_code === 'S001');
+  const narrowed = await buildIncompleteOrigin(db, narrowedLoad, narrowedRows, narrowedOptions);
+  await assert.rejects(stageIncompleteOrigin(db, narrowedLoad, narrowed), /same explicit company scope/);
+  const [active] = await db.run(cds.ql.SELECT.from('jod.mart.Active').where({ measure: 'incomplete-origin' }));
+  assert.equal(active.version, first.version);
 });

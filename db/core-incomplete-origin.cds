@@ -33,3 +33,8 @@ entity IncompleteOriginCoverage {
       source_rows      : Integer not null;
       source_total_text : String(128) not null;
 }
+
+entity IncompleteOriginScope {
+  key load_id      : String(36);
+  key company_code : String(4);
+}

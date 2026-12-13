@@ -54,7 +54,8 @@ async function syntheticLoad(db) {
 test('synthetic payables buckets stage and publish exact aggregates without item keys', async () => {
   const db = await database();
   const load_id = await syntheticLoad(db);
-  const publication = await buildPayablesAgeing(db, load_id, rows, controls, options);
+  const injectedControls = controls.map((control) => ({ ...control, document_key: '1900000001', load_id: 'not-the-checked-load' }));
+  const publication = await buildPayablesAgeing(db, load_id, rows, injectedControls, options);
   assert.deepEqual(publication, expected);
   const core = [
     ...(await db.run(SELECT.from('jod.core.PayablesAgeGroups').where({ load_id }))),
@@ -65,6 +66,7 @@ test('synthetic payables buckets stage and publish exact aggregates without item
     assert.equal(stored.includes(itemKey), false, `stored Payables output leaked ${itemKey}`);
   }
   assert.equal(Object.keys(core[0]).includes('row_keys'), false);
+  assert.ok(core.every((row) => row.load_id === load_id));
   const staged = await stagePayablesAgeing(db, load_id, expected);
   assert.equal(staged.status, 'checked');
   const markers = await db.run(SELECT.from('jod.mart.ControlTotals').where({ measure: 'payables-ageing', version: staged.version }));
@@ -89,6 +91,7 @@ test('source controls and explicit 0.9 basis are required before CORE writes', a
   await assert.rejects(buildPayablesAgeing(db, load_id, rows, controls.slice(1), options), /do not cover/);
   await assert.rejects(buildPayablesAgeing(db, load_id, rows, controls, { ...options, settings: {} }), /must explicitly set/);
   await assert.rejects(buildPayablesAgeing(db, load_id, rows, controls.map((row) => ({ ...row, as_of: '2026-06-29' })), options), /Invalid Payables ageing source control/);
+  await assert.rejects(buildPayablesAgeing(db, load_id, [], Array(5_001).fill(controls[0]), options), /source controls/);
   assert.equal((await db.run(SELECT.from('jod.core.PayablesAgeGroups').where({ load_id }))).length, 0);
 });
 

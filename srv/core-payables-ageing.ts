@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { calculatePayablesAgeing, type PayablesAgeRow, type PayablesAgeingSettings } from './measures/payablesAgeing.ts';
 
 export const MAX_PAYABLES_AGE_ROWS = 100_000;
+export const MAX_PAYABLES_AGE_CONTROLS = 5_000;
 const BASES = new Set(['DOCUMENT', 'LOCAL']);
 const marker = (company_code: string, basis: string, currency: string) => JSON.stringify([company_code, basis, currency]);
 
@@ -26,7 +27,8 @@ export async function buildPayablesAgeing(
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (load?.source !== 'synthetic') throw new Error('Payables ageing accepts synthetic loads only');
-  if (!Array.isArray(rows) || rows.length > MAX_PAYABLES_AGE_ROWS || !Array.isArray(controls) || !controls.length) {
+  if (!Array.isArray(rows) || rows.length > MAX_PAYABLES_AGE_ROWS || !Array.isArray(controls) ||
+    !controls.length || controls.length > MAX_PAYABLES_AGE_CONTROLS) {
     throw new Error('Payables ageing requires bounded rows and explicit source controls');
   }
   if (options?.settings?.age_basis !== 'posting_date') {
@@ -89,7 +91,9 @@ export async function buildPayablesAgeing(
     const eligible_rows = eligible.get(key) ?? 0;
     if (eligible_rows > control.open_rows) throw new Error('Payables ageing eligible count exceeds open source rows');
     return {
-      ...control, age_basis: calculated.age_basis, as_of: calculated.as_of,
+      company_code: control.company_code, basis: control.basis, currency: control.currency,
+      source_rows: control.source_rows, open_rows: control.open_rows, cleared_rows: control.cleared_rows,
+      age_basis: calculated.age_basis, as_of: calculated.as_of,
       eligible_rows, zero_open_rows: control.open_rows - eligible_rows,
     };
   });
@@ -99,8 +103,8 @@ export async function buildPayablesAgeing(
     const [existing] = await tx.run(SELECT.from('jod.core.PayablesAgeCoverage').where({ load_id }));
     if (currentLoad?.source !== 'synthetic') throw new Error('Payables ageing accepts synthetic loads only');
     if (existing) throw new Error('Payables ageing load has already been built');
-    if (groups.length) await tx.run(INSERT.into('jod.core.PayablesAgeGroups').entries(groups.map((row) => ({ load_id, ...row }))));
-    await tx.run(INSERT.into('jod.core.PayablesAgeCoverage').entries(coverage.map((row) => ({ load_id, ...row }))));
+    if (groups.length) await tx.run(INSERT.into('jod.core.PayablesAgeGroups').entries(groups.map((row) => ({ ...row, load_id }))));
+    await tx.run(INSERT.into('jod.core.PayablesAgeCoverage').entries(coverage.map((row) => ({ ...row, load_id }))));
   });
   return publication;
 }

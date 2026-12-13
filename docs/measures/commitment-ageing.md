@@ -1,6 +1,6 @@
 # Commitment ageing
 
-Status: **synthetic implementation; source mapping is partially owner-confirmed; not reconciled to SAP.**
+Status: **synthetic calculation and publication; source mapping is partially owner-confirmed; not reconciled to SAP.**
 
 ## Definition
 
@@ -34,7 +34,7 @@ Open commitment follows 4.4's per-line floor and then return sign. Document and 
 
 ## Parity
 
-`parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; line samples assert negative return values and preserve document/local currency identity. Tests cover every bucket edge, old/future out-of-window counts, and a 5,000-line cap that leaves aggregates complete. No SAP data or reconciliation is included.
+`parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; line samples assert negative return values and preserve document/local currency identity. Tests cover every bucket edge, old/future out-of-window counts, and a 5,000-line cap that leaves aggregates complete. Synthetic publication preserves per-company coverage and the capped sorted line prefix; the line list is read or exported one company at a time. No SAP data or reconciliation is included.
 
 ## Reconciliation test
 

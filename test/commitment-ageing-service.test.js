@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import cds from '@sap/cds';
+import { buildCommitmentAgeing } from '../srv/core-commitment-ageing.ts';
+import { publishCommitmentAgeing, stageCommitmentAgeing } from '../srv/commitment-ageing-publish.ts';
+import { parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
+import { grant, startServer } from './server.js';
+
+const scenario = JSON.parse(readFileSync(new URL('../parity/open-commitment/input/scenario.json', import.meta.url), 'utf8'));
+const expected = JSON.parse(readFileSync(new URL('../parity/commitment-ageing/expected.json', import.meta.url), 'utf8'));
+const config = JSON.parse(readFileSync(new URL('../config/commitment-ageing.json', import.meta.url), 'utf8'));
+
+function options(overrides = {}) {
+  return {
+    currency_decimals: scenario.currency_decimals, company_currencies: scenario.company_currencies,
+    controls: scenario.controls.map(([basis, company_code, currency, count, total]) => ({ basis, company_code, currency, count, total })),
+    progress_controls: scenario.progress_controls.map(([basis, company_code, currency, received, invoiced]) =>
+      ({ basis, company_code, currency, received, invoiced })),
+    settings: { ...scenario.settings, categories: [...scenario.settings.categories], included_states: [...scenario.settings.included_states] },
+    companies: [...scenario.companies], business_date: expected.business_date,
+    time_zone: expected.time_zone, ageing: { ...config }, ...overrides,
+  };
+}
+
+async function seedLoad(db, { companies = scenario.company_currencies, omitCompany, precisionOverrides = {} } = {}) {
+  const load_id = randomUUID();
+  await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({ load_id, source: 'synthetic', client: '300', loaded_at: new Date().toISOString() }));
+  await db.run(cds.ql.INSERT.into('jod.raw.T001').entries(Object.entries(companies).filter(([BUKRS]) => BUKRS !== omitCompany)
+    .map(([BUKRS, WAERS]) => ({ load_id, source: 'synthetic', MANDT: '300', BUKRS, WAERS, BUTXT: `Synthetic ${BUKRS}` }))));
+  await db.run(cds.ql.INSERT.into('jod.raw.TCURX').entries(Object.entries(scenario.currency_decimals)
+    .map(([CURRKEY, CURRDEC]) => ({ load_id, source: 'synthetic', CURRKEY, CURRDEC: precisionOverrides[CURRKEY] ?? CURRDEC }))));
+  return load_id;
+}
+
+test('commitment ageing publishes complete groups and company coverage, reads and exports capped lines', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'S001', 'S002');
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  assert.deepEqual(result.groups, expected.groups);
+  const staged = await stageCommitmentAgeing(app.db, load_id, result);
+  assert.equal(staged.status, 'checked');
+  await publishCommitmentAgeing(app.db, staged.version);
+
+  const coverage = await app.call('viewer', 'commitment-ageing/Coverage?companies=S001');
+  assert.equal(coverage.status, 200);
+  assert.deepEqual(coverage.body.value.map(({ company_code, business_date, time_zone, included_lines, lines_outside_window, lines_truncated }) =>
+    [company_code, business_date, time_zone, included_lines, lines_outside_window, lines_truncated]),
+  [['S001', expected.business_date, expected.time_zone, 6, 0, false]]);
+  const groups = await app.call('viewer', 'commitment-ageing/Groups?companies=S001');
+  assert.equal(groups.status, 200);
+  assert.deepEqual(groups.body.value.map(({ basis, company_code, currency, category, bucket, open_commitment, lines }) =>
+    [basis, company_code, currency, category, bucket, open_commitment, lines]), expected.groups.filter(({ company_code }) => company_code === 'S001')
+    .map(({ basis, company_code, currency, category, bucket, open_commitment, lines }) =>
+      [basis, company_code, currency, category, bucket, toFixedDecimal(parseDecimal(open_commitment), 6), lines]));
+  const lines = await app.call('viewer', 'commitment-ageing/Lines?companies=S001');
+  assert.equal(lines.status, 200);
+  assert.equal(lines.body.value.length, 6);
+  assert.ok(lines.body.value.some(({ document_key, open_document }) => document_key === '5000000008' && open_document === '-20.000000'));
+
+  const groupExport = await app.call('viewer', "commitment-ageing/exportGroups(companies='S001',format='csv',expected_version=1)?$format=json");
+  assert.equal(groupExport.status, 200, JSON.stringify(groupExport.body));
+  assert.match(groupExport.bytes.toString('utf8'), /S001,DOCUMENT,BHD,PO,0-30,-10\.000,2/);
+  const lineExport = await app.call('viewer', "commitment-ageing/exportLines(companies='S001',format='csv',expected_version=1)?$format=json");
+  assert.equal(lineExport.status, 200, JSON.stringify(lineExport.body));
+  assert.match(lineExport.bytes.toString('utf8'), /S001,5000000008,00010,PO,2026-01-17,29,0-30,-20\.000,BHD,-2000,JPY/);
+});
+
+test('commitment ageing preserves one 5,000-row prefix per company after multi-company calculation', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'S001', 'S002');
+  const load_id = await seedLoad(app.db);
+  const first = scenario.rows.find(({ document_key }) => document_key === '5000000001');
+  const rows = [...scenario.rows];
+  for (let i = 0; i < 5_001; i += 1) rows.push({ ...first, document_key: String(6000000000 + i) });
+  const base = options();
+  const controls = base.controls.map((control) => control.basis === 'DOCUMENT' && control.company_code === 'S001' && control.currency === 'BHD'
+    ? { ...control, count: control.count + 5_001, total: '502375.250' }
+    : control.basis === 'LOCAL' && control.company_code === 'S001' && control.currency === 'JPY'
+      ? { ...control, count: control.count + 5_001, total: '50179000' } : control);
+  const progress_controls = base.progress_controls.map((control) => control.company_code === 'S001' &&
+    control.currency === (control.basis === 'DOCUMENT' ? 'BHD' : 'JPY')
+    ? { ...control, received: control.basis === 'DOCUMENT' ? '401480.000' : '40150000',
+      invoiced: control.basis === 'DOCUMENT' ? '150204.000' : '15020900' } : control);
+  const result = await buildCommitmentAgeing(app.db, load_id, rows, { ...base, controls, progress_controls });
+  const s001 = result.coverage.find(({ company_code }) => company_code === 'S001');
+  const s002 = result.coverage.find(({ company_code }) => company_code === 'S002');
+  assert.equal(s001.included_lines, 5_007);
+  assert.equal(s001.lines_truncated, true);
+  assert.equal(s002.included_lines, 1);
+  assert.equal(s002.lines_truncated, false);
+  assert.equal(result.lines.filter(({ company_code }) => company_code === 'S001').length, 5_000);
+  assert.equal(result.lines.filter(({ company_code }) => company_code === 'S002').length, 1);
+  const staged = await stageCommitmentAgeing(app.db, load_id, result);
+  assert.equal(staged.status, 'checked');
+  await publishCommitmentAgeing(app.db, staged.version);
+  const s002Lines = await app.call('viewer', 'commitment-ageing/Lines?companies=S002&$top=5000');
+  assert.equal(s002Lines.status, 200);
+  assert.equal(s002Lines.body.value.length, 1);
+  assert.equal(s002Lines.body.value[0].company_code, 'S002');
+  const s001Lines = await app.call('viewer', 'commitment-ageing/Lines?companies=S001&$top=5000');
+  assert.equal(s001Lines.status, 200);
+  assert.equal(s001Lines.body.value.length, 1_000);
+  const s001Export = await app.call('viewer', "commitment-ageing/exportLines(companies='S001',format='csv',expected_version=1)?$format=json");
+  assert.equal(s001Export.status, 200, JSON.stringify(s001Export.body));
+  assert.match(s001Export.bytes.toString('utf8'), /# row_count,5000/);
+});
+
+test('commitment ageing publishes controlled outside-window counts with no bucket or line rows', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'S001');
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options({ business_date: '2028-02-15' }));
+  const s001 = result.coverage.find(({ company_code }) => company_code === 'S001');
+  assert.deepEqual([s001.included_lines, s001.lines_outside_window, s001.lines_truncated, result.groups.length, result.lines.length],
+    [0, 6, false, 0, 0]);
+  const staged = await stageCommitmentAgeing(app.db, load_id, result);
+  assert.equal(staged.status, 'checked');
+  await publishCommitmentAgeing(app.db, staged.version);
+  const read = await app.call('viewer', 'commitment-ageing/Coverage?companies=S001');
+  assert.equal(read.status, 200);
+  assert.equal(read.body.value[0].lines_outside_window, 6);
+  assert.deepEqual((await app.call('viewer', 'commitment-ageing/Groups?companies=S001')).body.value, []);
+  assert.deepEqual((await app.call('viewer', 'commitment-ageing/Lines?companies=S001')).body.value, []);
+});
+
+test('commitment ageing refuses a non-synthetic load before writing coverage or groups', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  await app.db.run(cds.ql.UPDATE('jod.raw.Loads').set({ source: 'sap' }).where({ load_id }));
+  await assert.rejects(buildCommitmentAgeing(app.db, load_id, scenario.rows, options()), /synthetic canonical ledger only/);
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.CommitmentAgeingCoverage').where({ load_id })), []);
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.CommitmentAgeingGroups').where({ load_id })), []);
+});
+
+test('commitment ageing checks same-load company currency, precision and full-period scope', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const missingCompany = await seedLoad(app.db, { omitCompany: 'S002' });
+  await assert.rejects(buildCommitmentAgeing(app.db, missingCompany, scenario.rows, options()), /company currency/);
+  const wrongPrecision = await seedLoad(app.db, { precisionOverrides: { BHD: 2 } });
+  await assert.rejects(buildCommitmentAgeing(app.db, wrongPrecision, scenario.rows, options()), /currency precision/);
+  const bounded = await seedLoad(app.db);
+  await assert.rejects(buildCommitmentAgeing(app.db, bounded, scenario.rows,
+    options({ date_from: '2026-01-01', date_to: '2026-01-31' })), /full-period canonical ledger/);
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.CommitmentAgeingCoverage')), []);
+});

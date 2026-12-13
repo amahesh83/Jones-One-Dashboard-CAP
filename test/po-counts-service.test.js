@@ -22,6 +22,16 @@ const options = {
   settings: { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] },
 };
 const vendorOptions = { ...options, vendors: ['V1', 'V2'] };
+const controls = {
+  f07: [
+    { company_code: 'S001', date_from: options.date_from, date_to: options.date_to, complete: true, row_count: 6 },
+    { company_code: 'S002', date_from: options.date_from, date_to: options.date_to, complete: true, row_count: 3 },
+  ],
+  vendors: [
+    { company_code: 'S001', date_from: options.date_from, date_to: options.date_to, complete: true, row_count: 5 },
+    { company_code: 'S002', date_from: options.date_from, date_to: options.date_to, complete: true, row_count: 3 },
+  ],
+};
 
 async function seedLoad(db, companies = ['S001', 'S002']) {
   const load_id = randomUUID();
@@ -43,9 +53,11 @@ test('PO counts publish current F07 and vendor results for scoped OData reads an
   await grant(app.db, 'viewer', 'S001');
   await grant(app.db, 'admin', 'S001');
   const load_id = await seedLoad(app.db);
-  const result = await buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions);
+  const result = await buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions, controls);
   assert.deepEqual(result.groups, expected.groups);
   assert.deepEqual(result.vendor_po_counts, expected.vendor_po_counts);
+  assert.deepEqual(result.coverage.map(({ company_code, f07_source_rows, vendor_source_rows }) =>
+    [company_code, f07_source_rows, vendor_source_rows]), [['S001', 6, 5], ['S002', 3, 3]]);
   const staged = await stagePoCounts(app.db, load_id, result);
   assert.equal(staged.status, 'checked');
   await publishPoCounts(app.db, staged.version);
@@ -79,7 +91,11 @@ test('PO counts preserve the selected company/date coverage while leaving empty 
   const load_id = await seedLoad(app.db, ['S009', 'S001', 'S002']);
   const emptyScope = { ...options, companies: ['S009'] };
   const emptyVendorScope = { ...vendorOptions, companies: ['S009'] };
-  const result = await buildPoCounts(app.db, load_id, rows, vendorRows, emptyScope, emptyVendorScope);
+  const emptyControls = {
+    f07: [{ company_code: 'S009', date_from: options.date_from, date_to: options.date_to, complete: true, row_count: 0 }],
+    vendors: [{ company_code: 'S009', date_from: options.date_from, date_to: options.date_to, complete: true, row_count: 0 }],
+  };
+  const result = await buildPoCounts(app.db, load_id, rows, vendorRows, emptyScope, emptyVendorScope, emptyControls);
   assert.deepEqual(result.groups, []);
   assert.deepEqual(result.vendor_po_counts, []);
   const staged = await stagePoCounts(app.db, load_id, result);
@@ -97,7 +113,26 @@ test('PO counts refuse non-synthetic source loads before writing count rows', as
   await app.db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({
     load_id, source: 'sap', client: '300', loaded_at: new Date().toISOString(),
   }));
-  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions), /synthetic canonical ledgers only/);
+  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions, controls), /synthetic canonical ledgers only/);
   const stored = await app.db.run(cds.ql.SELECT.from('jod.core.PoCountGroups').where({ load_id }));
+  assert.deepEqual(stored, []);
+});
+
+test('PO counts require independent source controls and refuse an incomplete vendor selection', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  await assert.rejects(buildPoCounts(app.db, load_id, rows.filter(({ company_code }) => company_code !== 'S001'),
+    vendorRows, options, vendorOptions, controls), /F07 source row count does not match canonical input/);
+  await assert.rejects(buildPoCounts(app.db, load_id, rows,
+    vendorRows.filter(({ company_code }) => company_code !== 'S001'), options, vendorOptions, controls),
+  /Vendor source row count does not match canonical input/);
+  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows, options,
+    { ...vendorOptions, vendors: ['V1'] }, controls), /omits eligible source vendors/);
+  const missingCompanyControl = { ...controls, f07: controls.f07.filter(({ company_code }) => company_code !== 'S001') };
+  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions, missingCompanyControl), /Missing F07 source control/);
+  const missingVendorControl = { ...controls, vendors: controls.vendors.filter(({ company_code }) => company_code !== 'S001') };
+  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions, missingVendorControl), /Missing Vendor source control/);
+  const stored = await app.db.run(cds.ql.SELECT.from('jod.core.PoCountCoverage').where({ load_id }));
   assert.deepEqual(stored, []);
 });

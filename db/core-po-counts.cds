@@ -5,6 +5,8 @@ entity PoCountCoverage {
   key company_code : String(4);
   date_from : Date not null;
   date_to : Date not null;
+  f07_source_rows : Integer not null;
+  vendor_source_rows : Integer not null;
 }
 
 entity PoCountGroups {

@@ -39,8 +39,9 @@ currency or monetary basis.
 | Return one group per company and omit companies without eligible lines. | Reference `datastore/po_header_count.py` (`po_header_counts`); `tests/test_po_header_count.py` (`test_counts_are_per_company_and_two_companies_are_two_groups`, `test_no_matching_lines_is_no_groups_never_a_zero`) |
 
 The reference code is authoritative where prose and code differ. The calculations and synthetic
-CORE/MART publication, scoped OData reads, and exports are implemented; SAP mapping and reconciliation
-remain separate work.
+CORE/MART publication, scoped OData reads, and exports are implemented. Publication requires complete
+independent row-count controls for both inputs and includes every eligible vendor group; SAP mapping
+and reconciliation remain separate work.
 
 ## Scope note
 

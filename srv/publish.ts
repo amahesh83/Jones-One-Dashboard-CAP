@@ -23,6 +23,7 @@ const VERSIONS = 'jod.mart.Versions';
 const ACTIVE = 'jod.mart.Active';
 
 export interface Staged { version: number; status: 'checked' | 'failed'; problem: string }
+export type PublishGuard = (tx: any, batch: Record<string, any>, active: Record<string, any> | null) => Promise<void>;
 
 const group = (c: ControlTotal) => `${c.company_code} ${c.period} ${c.basis} ${c.currency}`;
 
@@ -88,12 +89,13 @@ async function move(tx: any, measure: string, from: number, to: number, previous
   if (changed !== 1) throw new Error('The live version changed meanwhile');
 }
 
-export async function publishMeasure(db: any, measure: string, version: number): Promise<void> {
+export async function publishMeasure(db: any, measure: string, version: number, guard?: PublishGuard): Promise<void> {
   const { SELECT, INSERT } = (cds as any).ql;
   await db.tx(async (tx: any) => {
     const [batch] = await tx.run(SELECT.from(VERSIONS).where({ measure, version }));
     if (batch?.status !== 'checked') throw new Error('Only a checked version can go live');
     const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
+    await guard?.(tx, batch, active ?? null);
     if (!active) {
       await tx.run(INSERT.into(ACTIVE).entries({ measure, version, previous: null, changed_at: new Date().toISOString() }));
       return;

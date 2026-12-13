@@ -76,6 +76,11 @@ test('synthetic incomplete-origin rejects missing Finance settings and mismatche
   const load_id = await syntheticLoad(db);
   const withoutSettings = { ...options, settings: undefined };
   await assert.rejects(buildIncompleteOrigin(db, load_id, rows, withoutSettings), /explicit Finance expected_origins/);
+  const missingCompany = {
+    ...options, companies: ['S001', 'S002'],
+    controls: options.controls.filter(([, company]) => company === 'S001'),
+  };
+  await assert.rejects(buildIncompleteOrigin(db, load_id, rows.filter((row) => row.company_code === 'S001'), missingCompany), /cover every declared company/);
   const altered = { ...options, controls: options.controls.map((row, index) => index === 1 ? [...row.slice(0, 4), '99.99'] : row) };
   await assert.rejects(buildIncompleteOrigin(db, load_id, rows, altered), /rejected the supplied synthetic invoice rows or controls/);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.core.IncompleteOriginCoverage').where({ load_id }))).length, 0);
@@ -166,4 +171,27 @@ test('an incomplete-origin successor cannot silently drop a company from the act
   await assert.rejects(stageIncompleteOrigin(db, narrowedLoad, narrowed), /same explicit company scope/);
   const [active] = await db.run(cds.ql.SELECT.from('jod.mart.Active').where({ measure: 'incomplete-origin' }));
   assert.equal(active.version, first.version);
+});
+
+test('a narrower incomplete-origin snapshot staged early cannot later replace the active scope', async (t) => {
+  const db = await memoryDb(t);
+  const wideLoad = await syntheticLoad(db);
+  const fixture = fixturePublication();
+  await buildIncompleteOrigin(db, wideLoad, rows, options);
+  const wide = await stageIncompleteOrigin(db, wideLoad, fixture);
+
+  const narrowLoad = await syntheticLoad(db);
+  const narrowOptions = {
+    ...options, companies: ['S001'], company_currencies: { S001: 'JPY' },
+    controls: options.controls.filter(([, company]) => company === 'S001'),
+  };
+  const narrowRows = rows.filter((row) => row.company_code === 'S001');
+  const narrow = await buildIncompleteOrigin(db, narrowLoad, narrowRows, narrowOptions);
+  const narrowStage = await stageIncompleteOrigin(db, narrowLoad, narrow);
+  assert.equal(narrowStage.status, 'checked');
+
+  await publishIncompleteOrigin(db, wide.version);
+  await assert.rejects(publishIncompleteOrigin(db, narrowStage.version), /same explicit company scope/);
+  const [active] = await db.run(cds.ql.SELECT.from('jod.mart.Active').where({ measure: 'incomplete-origin' }));
+  assert.equal(active.version, wide.version);
 });

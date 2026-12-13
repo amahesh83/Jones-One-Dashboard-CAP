@@ -56,6 +56,10 @@ export async function buildIncompleteOrigin(
     controlKeys.add(key);
     controlledRows.set(control[0], controlledRows.get(control[0])! + control[3]);
   }
+  const controlledCompanies = new Set(options.controls.map((control) => control[1]));
+  if (options.companies.some((company) => !controlledCompanies.has(company))) {
+    throw new Error('Incomplete origin source controls must cover every declared company');
+  }
   if ([...controlledRows.values()].some((count) => count !== rows.length || count > MAX_INCOMPLETE_ORIGIN_ROWS)) {
     throw new Error('Incomplete origin source controls do not cover the bounded input');
   }

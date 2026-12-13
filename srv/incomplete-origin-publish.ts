@@ -49,5 +49,21 @@ export function stageIncompleteOrigin(db: any, load_id: string, expected: Incomp
   });
 }
 
-export const publishIncompleteOrigin = (db: any, version: number): Promise<void> => publishMeasure(db, MEASURE, version);
+export const publishIncompleteOrigin = (db: any, version: number): Promise<void> => publishMeasure(db, MEASURE, version, async (tx, batch, active) => {
+  if (!active) return;
+  const { SELECT } = (cds as any).ql;
+  const [current] = await tx.run(SELECT.from('jod.mart.Versions').where({ measure: MEASURE, version: active.version }));
+  const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id: current.load_id }));
+  const [candidateLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id: batch.load_id }));
+  if (currentLoad?.source !== 'synthetic' || candidateLoad?.source !== 'synthetic') {
+    throw new Error('Incomplete origin accepts synthetic loads only');
+  }
+  const [currentScope, candidateScope] = await Promise.all([
+    tx.run(SELECT.from('jod.core.IncompleteOriginScope').where({ load_id: current.load_id })),
+    tx.run(SELECT.from('jod.core.IncompleteOriginScope').where({ load_id: batch.load_id })),
+  ]);
+  if (!sameCompanies(currentScope.map((row: any) => row.company_code), candidateScope.map((row: any) => row.company_code))) {
+    throw new Error('Incomplete origin replacement must cover the same explicit company scope');
+  }
+});
 export const rollbackIncompleteOrigin = (db: any): Promise<number> => rollbackMeasure(db, MEASURE);

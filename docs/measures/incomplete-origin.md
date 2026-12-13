@@ -33,7 +33,7 @@ Amounts are inherited as exact decimal strings from the canonical Invoiced calcu
 
 ## Reconciliation test
 
-No SAP reconciliation is claimed. The synthetic publisher records the explicit company scope, preserves present origin amounts as exact decimal text and source row keys, checks source counts and signed amounts, and makes only a checked full snapshot publishable. Successors retain the same company scope; date-bounded snapshots are refused. Finance must set the required origins before it runs. A missing setting is an error, not an inferred business rule.
+No SAP reconciliation is claimed. The synthetic publisher records the explicit company scope, preserves present origin amounts as exact decimal text and source row keys, checks source counts and signed amounts, and makes only a checked full snapshot publishable. Every declared company needs source controls; zero-population company coverage is unsupported. Successors retain the same company scope at publish time; date-bounded snapshots are refused. Finance must set the required origins before it runs. A missing setting is an error, not an inferred business rule.
 
 ## Open points
 

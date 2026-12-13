@@ -217,6 +217,23 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
 .supplier-class-total strong { color: var(--text); font-variant-numeric: tabular-nums; }
 .supplier-class-error { color: var(--error-text); font-size: 10px; }
 .supplier-class-error button { min-height: 30px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 9px; }
+.company-bars { margin: 13px 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-soft); }
+.company-bars h3 { margin: 0 0 5px; font-size: 13px; }
+.company-bars > p { margin: 0 0 12px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
+.company-bars-visual { display: grid; gap: 9px; }
+.company-bars-group { padding-top: 8px; border-top: 1px solid var(--line); }
+.company-bars-group h4 { margin: 0 0 7px; color: var(--text-muted-strong); font-size: 10px; }
+.company-bar-row { display: grid; grid-template-columns: minmax(110px, .8fr) minmax(120px, 2fr); align-items: center; gap: 10px; margin: 5px 0; color: var(--text); font-size: 10px; }
+.company-bar-track { position: relative; height: 11px; overflow: hidden; border-radius: 999px; background: var(--line); }
+.company-bar-track::after { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--line-strong); content: ''; }
+.company-bar-fill { position: absolute; top: 2px; left: 50%; height: 7px; border-radius: 0 999px 999px 0; background: var(--accent); }
+.company-bar-row[data-origin='NON_PO'] .company-bar-fill { background: var(--teal); }
+.company-bar-fill.negative { right: 50%; left: auto; border-radius: 999px 0 0 999px; background: var(--amber); }
+.company-bars-table { width: 100%; margin-top: 11px; border-collapse: collapse; font-size: 10px; }
+.company-bars-table th, .company-bars-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.company-bars-table thead th { color: var(--text-muted-strong); font-size: 9px; font-weight: 600; }
+.company-bars-table td:nth-last-child(-n+2), .company-bars-table th:nth-last-child(-n+2) { text-align: right; }
+.company-bars-table .amount { font-variant-numeric: tabular-nums; }
 .compact-header .topbar { min-height: 48px; }
 .menu-top .sidebar { position: sticky; inset: auto; width: auto; min-height: 0; flex-direction: row; align-items: center; gap: 18px; padding: 9px 24px; border-right: 0; border-bottom: 1px solid var(--line); }
 .menu-top .brand { flex: 0 0 auto; margin: 0; }.menu-top .brand-mark { width: 32px; height: 32px; }
@@ -261,6 +278,7 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
   .report-cards { grid-template-columns: 1fr; }
   .report-page { margin-top: 18px; }.report-page-heading { align-items: flex-start; }.report-page-heading .muted { font-size: 9px; }.page-footer { justify-content: flex-start; font-size: 8px; }
   .supplier-class-panel { padding: 13px 10px; }.supplier-class-heading { align-items: flex-start; }.supplier-class-heading h2 { font-size: 15px; }.supplier-class-tag { flex: 0 0 auto; font-size: 8px; }.supplier-class-bar-row { grid-template-columns: minmax(84px, 1fr) minmax(58px, .8fr) minmax(65px, .8fr); gap: 6px; font-size: 8px; }.supplier-class-table { font-size: 9px; }.supplier-class-table th, .supplier-class-table td { padding-inline: 5px; }.supplier-class-note { font-size: 9px; }
+  .company-bars { padding: 10px 8px; }.company-bar-row { grid-template-columns: minmax(82px, .8fr) minmax(70px, 1fr); gap: 6px; font-size: 9px; }.company-bars-table { font-size: 8px; }.company-bars-table th, .company-bars-table td { padding-inline: 4px; }
   .menu-top .sidebar { position: sticky; gap: 5px; padding: 6px; }.menu-top .brand { display: none; }.menu-top .primary-nav { justify-content: space-around; }.menu-top .nav-link { width: 32px; min-width: 32px; min-height: 32px; padding: 0; }.menu-top .nav-icon { font-size: 16px; }.menu-top .workspace { margin-left: 0; }
   .menu-top .sidebar.menu-open { width: auto; }.menu-top .mobile-menu-button { display: none; }
   .menu-top .topbar { top: 0; }

@@ -48,7 +48,7 @@ async function mockCommitted(page, options = {}) {
     if (path.includes('/exportLines(')) {
       if (options.holdFirstExport && !heldExport) {
         heldExport = true; pendingExport.start(); await pendingExport.wait;
-        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The older snapshot changed' } } });
+        return route.fulfill({ status: options.heldExportStatus ?? 409, json: { error: { code: options.heldExportStatus === 503 ? 'Unavailable' : 'VersionChanged', message: 'The older snapshot changed' } } });
       }
       if (failExportOnce && !exportFailed) {
         exportFailed = true;
@@ -187,6 +187,21 @@ test('a delayed export conflict from an old company scope cannot clear the new s
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+});
+
+test('a late export 503 cannot overwrite a version conflict or remove refresh', async ({ page }) => {
+  const mock = await mockCommitted(page, { holdFirstExport: true, heldExportStatus: 503, failExportOnce: true });
+  await openCommitted(page, { companies: ['S001'] }); const panel = page.getByRole('region', { name: 'Committed report' });
+  await panel.getByRole('button', { name: 'Export CSV' }).click(); await mock.pendingExport.started;
+  await panel.getByRole('button', { name: 'Export Excel' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Previous rows and actions are withheld');
+  await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  const lateResponse = page.waitForResponse((response) => response.url().includes('/exportLines('));
+  mock.pendingExport.release(); expect((await lateResponse).status()).toBe(503);
+  await expect(panel.getByRole('alert')).toContainText('Previous rows and actions are withheld');
+  await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(0);
 });
 
 test('changing company scope aborts a pending Committed page request', async ({ page }) => {

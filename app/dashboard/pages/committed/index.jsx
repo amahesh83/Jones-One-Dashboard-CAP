@@ -129,6 +129,7 @@ function Page({ view }) {
 
   function handleError(failure, generation = generationRef.current) {
     if (generation !== generationRef.current) return;
+    if (isVersionConflict(failure)) generationRef.current += 1;
     setError(failure);
     if (isVersionConflict(failure)) {
       controllerRef.current?.abort();

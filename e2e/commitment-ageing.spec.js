@@ -1,0 +1,219 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const VERSION = 12;
+const LONG_AMOUNT = '12345678901234567890.123456';
+const coverageRow = (company_code, more = {}) => ({ version: VERSION, company_code, business_date: '2026-12-10', time_zone: 'Europe/London', metric_revision: 'open-ageing-v1', max_lookback_days: 730, categories: 'NB, ZB', included_states: 'OPEN', included_lines: 124, lines_outside_window: 5, lines_truncated: true, company_name: 'Synthetic company name must stay hidden', ...more });
+const groupRow = (i = 0, more = {}) => {
+  const samples = [
+    ['S001', 'DOCUMENT', 'EUR', 'PO', '0-30', LONG_AMOUNT, 2],
+    ['S001', 'DOCUMENT', 'EUR', 'PO', '31-60', '-12.340000', 1],
+    ['S001', 'LOCAL', 'GBP', 'NB', '61-90', '0.000000', 1],
+    ['S002', 'DOCUMENT', 'JPY', 'NB', '91+', '7.125000', 3],
+  ];
+  const [company_code, basis, currency, category, bucket, open_commitment, lines] = samples[i] ?? [i % 2 ? 'S002' : 'S001', i % 3 ? 'DOCUMENT' : 'LOCAL', i % 2 ? 'EUR' : 'GBP', `SYNTHETIC_${i}`, `${i % 4}`, `${i}.000000`, 1];
+  return { version: VERSION, company_code, basis, currency, category, bucket, open_commitment, lines, ...more };
+};
+const rows = (count, make) => Array.from({ length: count }, (_, i) => make(i));
+const gate = () => {
+  let release, started;
+  return { wait: new Promise((resolve) => { release = resolve; }), started: new Promise((resolve) => { started = resolve; }), release: () => release(), start: () => started() };
+};
+
+async function mockAgeing(page, options = {}) {
+  const coverage = options.coverage ?? [coverageRow('S001'), coverageRow('S002')];
+  const groups = options.groups ?? [groupRow(0), groupRow(1), groupRow(2), groupRow(3)];
+  const requests = [];
+  const initial = gate(); const later = gate(); const pendingExport = gate();
+  let currentVersion = VERSION; let heldExport = false;
+  let failedPage = false; let failedExport = false;
+  await page.route(/\/odata\/v4\/commitment-ageing\//, async (route) => {
+    const url = new URL(route.request().url());
+    const path = decodeURIComponent(url.pathname); const query = url.searchParams;
+    const coverageRead = path.endsWith('/Coverage'); const groupsRead = path.endsWith('/Groups');
+    const list = coverageRead || groupsRead; const skip = Number(query.get('$skip') ?? 0);
+    requests.push({ path, query });
+    if (list) {
+      const entity = coverageRead ? 'Coverage' : 'Groups';
+      if (options.holdInitial && coverageRead && skip === 0 && requests.filter((r) => r.path.endsWith('/Coverage')).length === 1) { initial.start(); await initial.wait; }
+      if (options.failInitial === entity && !skip) return route.fulfill({ status: 500, json: { error: { message: 'Synthetic service failure' } } });
+      if (options.holdNextPage && groupsRead && skip && query.get('companies') === 'S001') {
+        later.start(); await later.wait;
+        try { return await route.fulfill({ json: { value: groups.slice(skip, skip + Number(query.get('$top') ?? 200)) } }); }
+        catch { return; }
+      }
+      if (!failedPage && options.failPage === entity && skip && query.get('expected_version') === String(VERSION)) {
+        failedPage = true;
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The published snapshot changed' } } });
+      }
+      const selected = query.get('companies'); const source = coverageRead ? coverage : groups;
+      const scoped = selected === 'all' ? source : source.filter((row) => selected.split(',').includes(row.company_code));
+      const versioned = scoped.map((row) => ({ ...row, version: currentVersion }));
+      return route.fulfill({ json: { value: versioned.slice(skip, skip + Number(query.get('$top') ?? 200)) } });
+    }
+    if (path.includes('/export')) {
+      if (!heldExport && options.holdExport && path.includes(`/export${options.holdExport}(`)) {
+        heldExport = true; pendingExport.start(); await pendingExport.wait;
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The old snapshot changed' } } });
+      }
+      if (!failedExport && options.failExport && path.includes(`/export${options.failExport}(`)) {
+        failedExport = true;
+        if (options.bumpVersionOnExportConflict) currentVersion += 1;
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The published snapshot changed' } } });
+      }
+      const xlsx = path.includes("format='xlsx'");
+      return route.fulfill({ status: 200, contentType: xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv', body: 'synthetic Commitment Ageing export' });
+    }
+    return route.continue();
+  });
+  return { requests, initial, later, pendingExport };
+}
+
+async function openAgeing(page, companies = ['S001', 'S002'], dates = true) {
+  await page.goto('/'); await expect(page.getByText('Unaudited management information')).toBeVisible();
+  if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
+  else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
+  if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-03-31'); }
+  await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('button', { name: 'Commitment Ageing', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Commitment Ageing report' })).toBeVisible();
+}
+
+const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocument.defaultView.axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) })));
+
+test('exact coverage and signed groups, scope, accessibility, responsive tables and version-pinned exports', async ({ page }) => {
+  const mock = await mockAgeing(page, { holdInitial: true });
+  await openAgeing(page); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  await mock.initial.started; await expect(panel.getByRole('status')).toContainText('Loading Commitment Ageing snapshot'); mock.initial.release();
+  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
+  await expect(panel.getByText('The global dashboard date range (2026-01-01 to 2026-03-31) does not filter this age snapshot.')).toBeVisible();
+  await expect(panel.getByText('Data version 12')).toBeVisible();
+  for (const name of [
+    'S001 2026-12-10 Europe/London open-ageing-v1 730 NB, ZB OPEN 124 5 Yes',
+    `S001 DOCUMENT EUR PO 0-30 ${LONG_AMOUNT} 2`, 'S001 DOCUMENT EUR PO 31-60 -12.340000 1',
+    'S001 LOCAL GBP NB 61-90 0.000000 1', 'S002 DOCUMENT JPY NB 91+ 7.125000 3',
+  ]) await expect(panel.getByRole('row', { name })).toBeVisible();
+  await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
+  const detail = panel.locator('.commitment-ageing-details');
+  await expect(detail.getByText('Age buckets and look-back')).toBeVisible();
+  await detail.locator('summary').click();
+  await expect(detail.getByText(/future-dated lines as well as older lines/)).toBeVisible();
+  await detail.locator('summary').click();
+  await expect(panel.getByText(/5,000-row limit applies only to line detail/)).toHaveCount(0);
+  const reads = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
+  expect(reads[0].query.get('companies')).toBe('S001,S002'); expect(reads[0].query.get('expected_version')).toBeNull();
+  expect(reads[1].query.get('companies')).toBe('S001,S002'); expect(reads[1].query.get('expected_version')).toBe('12');
+  for (const read of reads.slice(0, 2)) { expect(read.query.get('$select')).not.toContain('company_name'); expect(read.query.has('$filter')).toBe(false); }
+
+  await page.addScriptTag({ content: axe.source }); expect(await violations(panel)).toEqual([]);
+  await page.screenshot({ path: 'test-results/commitment-ageing-desktop.png' });
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 }); expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      for (const name of ['Commitment Ageing coverage table', 'Commitment Ageing groups table']) {
+        const table = panel.getByRole('region', { name });
+        expect(await table.evaluate((el) => el.scrollWidth)).toBeGreaterThan(await table.evaluate((el) => el.clientWidth));
+        await table.evaluate((el) => { el.scrollLeft = 0; }); await table.focus(); await table.press('ArrowRight');
+        expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+        await table.evaluate((el) => { el.scrollLeft = 0; });
+      }
+      await page.evaluate(() => globalThis.scrollTo(0, 0));
+      await page.screenshot({ path: `test-results/commitment-ageing-${width}-${theme}.png` });
+    }
+    expect(await violations(panel)).toEqual([]);
+  }
+
+  const exports = [
+    ['coverage', 'CSV', 'csv'], ['coverage', 'Excel', 'xlsx'], ['groups', 'CSV', 'csv'], ['groups', 'Excel', 'xlsx'],
+  ];
+  for (const [entity, label, format] of exports) {
+    const dl = page.waitForEvent('download');
+    await panel.getByRole('group', { name: `Export Commitment Ageing ${entity}` }).getByRole('button', { name: label }).click();
+    expect((await dl).suggestedFilename()).toBe(`jod_commitment-ageing-${entity}_v12.${format}`);
+  }
+  const downloads = mock.requests.filter(({ path }) => path.includes('/export'));
+  expect(downloads).toHaveLength(4);
+  for (const { path } of downloads) { expect(path).toContain("companies='S001,S002'"); expect(path).toContain('expected_version=12'); expect(path).toMatch(/format='(?:csv|xlsx)'/); expect(path).not.toMatch(/date_from|date_to/); }
+});
+
+test('both collections page on demand using the same displayed version', async ({ page }) => {
+  const mock = await mockAgeing(page, { coverage: rows(201, (i) => coverageRow(`A${String(i).padStart(3, '0')}`)), groups: rows(201, groupRow) });
+  await openAgeing(page, [], false); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  for (const [button, row] of [['More coverage', /A200/], ['More groups', /S001.*SYNTHETIC_200/]]) {
+    await panel.getByRole('button', { name: button }).click(); await expect(panel.getByRole('row', { name: row })).toBeVisible();
+  }
+  const pages = mock.requests.filter(({ path, query }) => (path.endsWith('/Coverage') || path.endsWith('/Groups')) && Number(query.get('$skip')) > 0);
+  expect(pages).toHaveLength(2);
+  for (const { query } of pages) { expect(query.get('expected_version')).toBe('12'); expect(query.get('$skip')).toBe('200'); }
+  await expect(panel.getByText(/global dashboard date range \(none selected\) does not filter/)).toBeVisible();
+});
+
+test('empty scope has unknown version; an observed zero is shown as a row', async ({ page }) => {
+  const mock = await mockAgeing(page, { coverage: [coverageRow('S002')], groups: [groupRow(2, { company_code: 'S002' })] });
+  await openAgeing(page, ['S001'], false); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  await expect(panel.getByText(/No row version was returned for this empty scope/)).toBeVisible();
+  await expect(panel.getByText(/No coverage rows were returned/)).toBeVisible(); await expect(panel.getByText(/No age-bucket groups were returned/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: /CSV|Excel/ })).toHaveCount(0); await expect(panel.getByText('$0')).toHaveCount(0);
+  await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
+  await expect(panel.getByText('Data version 12')).toBeVisible(); await expect(panel.getByRole('row', { name: 'S002 LOCAL GBP NB 61-90 0.000000 1' })).toBeVisible();
+  expect(mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'))).toHaveLength(4);
+});
+
+test('409 on paging or export withholds the old snapshot and actions', async ({ page }) => {
+  await mockAgeing(page, { coverage: rows(201, (i) => coverageRow(`A${String(i).padStart(3, '0')}`)), groups: rows(201, groupRow), failPage: 'Groups' });
+  await openAgeing(page, [], false); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  await expect(panel.getByText('Data version 12')).toBeVisible(); await panel.getByRole('button', { name: 'More groups' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Commitment Ageing/ })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 12')).toBeVisible();
+  await page.unroute(/\/odata\/v4\/commitment-ageing\//); await mockAgeing(page, { failExport: 'Groups' });
+  await panel.getByRole('group', { name: 'Export Commitment Ageing groups' }).getByRole('button', { name: 'CSV' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Commitment Ageing/ })).toHaveCount(0);
+});
+
+test('a delayed old export conflict cannot clear a refreshed snapshot', async ({ page }) => {
+  const mock = await mockAgeing(page, { holdExport: 'Coverage', failExport: 'Groups', bumpVersionOnExportConflict: true });
+  await openAgeing(page); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  const coverageExport = panel.getByRole('group', { name: 'Export Commitment Ageing coverage' }).getByRole('button', { name: 'CSV' });
+  await coverageExport.click(); await mock.pendingExport.started;
+  await panel.getByRole('group', { name: 'Export Commitment Ageing groups' }).getByRole('button', { name: 'CSV' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 13')).toBeVisible();
+  const lateResponse = page.waitForResponse((response) => response.url().includes('/exportCoverage('));
+  mock.pendingExport.release(); expect((await lateResponse).status()).toBe(409);
+  await page.evaluate(() => new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
+  await expect(panel.getByRole('alert')).toHaveCount(0); await expect(panel.getByText('Data version 13')).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(2);
+  await expect(panel.getByRole('group', { name: 'Export Commitment Ageing coverage' }).getByRole('button', { name: 'CSV' })).toBeVisible();
+  expect(mock.requests.find(({ path }) => path.includes('/exportCoverage(')).path).toContain('expected_version=12');
+});
+
+test('changing company scope cancels a pending later page', async ({ page }) => {
+  await page.addInitScript(() => {
+    globalThis.abortedAgeingPages = []; const fetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (input, options) => {
+      if (typeof input === 'string' && input.startsWith('odata/v4/commitment-ageing/Groups?')) {
+        const url = new URL(input, globalThis.location.href); const skip = url.searchParams.get('$skip');
+        if (skip !== '0') options?.signal?.addEventListener('abort', () => globalThis.abortedAgeingPages.push(skip), { once: true });
+      }
+      return fetch(input, options);
+    };
+  });
+  const groups = [...rows(201, (i) => groupRow(i, { company_code: 'S001' })), groupRow(3)];
+  const mock = await mockAgeing(page, { groups, holdNextPage: true }); await openAgeing(page, ['S001'], false);
+  const panel = page.getByRole('region', { name: 'Commitment Ageing report' }); await panel.getByRole('button', { name: 'More groups' }).click(); await mock.later.started;
+  await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
+  await expect.poll(() => page.evaluate(() => globalThis.abortedAgeingPages)).toEqual(['200']);
+  await expect(panel.getByText('Applied company scope: S002')).toBeVisible(); await expect(panel.getByRole('row', { name: /S002 DOCUMENT JPY NB 91\+/ })).toBeVisible();
+  expect(mock.requests.filter(({ path }) => path.endsWith('/Coverage')).at(-1).query.get('companies')).toBe('S002'); mock.later.release();
+});
+
+test('initial service errors do not enable exports', async ({ page }) => {
+  await mockAgeing(page, { failInitial: 'Coverage' }); await openAgeing(page, ['S001'], false);
+  const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  await expect(panel.getByRole('alert')).toContainText('Synthetic service failure'); await expect(panel.getByRole('button', { name: /CSV|Excel/ })).toHaveCount(0);
+});

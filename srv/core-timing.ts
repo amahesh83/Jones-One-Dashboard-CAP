@@ -21,6 +21,7 @@ export type TimingPublication = {
 
 const date = (value: unknown, field: string): string | null => {
   if (value === null) return null;
+  if (value === '00000000') return value;
   const timestamp = typeof value === 'string' ? Date.parse(`${value}T00:00:00.000Z`) : Number.NaN;
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isSafeInteger(timestamp) ||
     new Date(timestamp).toISOString().slice(0, 10) !== value) {
@@ -45,6 +46,9 @@ export async function buildTiming(db: any, load_id: string, pairs: TimingPairInp
     sourceTotal += control.source_invoice_count;
     if (sourceTotal > MAX_INVOICE_ROWS) throw new Error('Timing source population exceeds the row limit');
     controlByCompany.set(control.company_code, control);
+  }
+  if (pairs.length > MAX_INVOICE_ROWS || pairs.length > sourceTotal) {
+    throw new Error('Timing pair rows exceed the declared source population or row limit');
   }
   const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, source: load.source, MANDT: load.client }));
   const available = new Set<string>(companies.map((row: any) => String(row.BUKRS)));

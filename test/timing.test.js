@@ -161,6 +161,35 @@ test('Timing refuses mismatched source coverage and duplicate pair keys before w
   assert.equal((await db.run(cds.ql.SELECT.from('jod.core.TimingCoverage').where({ load_id }))).length, 0);
 });
 
+test('Timing publication preserves 00000000 as an unknown source date', async (t) => {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const expected = await buildTiming(db, load_id,
+    [{ company_code: 'S001', pair_key: 'I1', received_date: '00000000', invoice_date: '2026-01-15' }],
+    await companyControls(db, load_id, { S001: { source_invoice_count: 1, ambiguous_invoices: 0 } }));
+  const row = expected.groups.find(({ company_code }) => company_code === 'S001');
+  assert.deepEqual([row.status, row.measured, row.unknown, row.median_days], ['no_data', 0, 1, null]);
+  const staged = await stageTiming(db, load_id, expected);
+  assert.equal(staged.status, 'checked');
+});
+
+test('Timing rejects pair counts above the declared population before storing rows', async (t) => {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const pairs = Array.from({ length: MAX_INVOICE_ROWS + 1 }, (_, index) => ({ company_code: 'S001',
+    pair_key: `I${index}`, received_date: '2026-01-01', invoice_date: '2026-01-01' }));
+  await assert.rejects(buildTiming(db, load_id, pairs, await companyControls(db, load_id, {
+    S001: { source_invoice_count: MAX_INVOICE_ROWS, ambiguous_invoices: 0 },
+  })), /row limit/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.TimingCoverage').where({ load_id }))).length, 0);
+});
+
 test('Timing staging detects a changed CORE summary before creating a checked version', async (t) => {
   const model = await cds.load(['db', 'srv']);
   const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });

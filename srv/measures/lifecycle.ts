@@ -180,13 +180,15 @@ function validatePaymentCompleteness(rows: PaymentStatusRow[], options: PaymentS
   const maximum = options.max_rows ?? 100_000;
   if (typeof options.source_id !== 'string' || !options.source_id.trim() || options.source_id.length > 128 ||
     !Number.isInteger(maximum) || maximum < 1 || maximum > 100_000 || !Array.isArray(rows) ||
-    rows.length === 0 || rows.length > maximum) throw new Error('Complete bounded payment ledger required');
-  if (!Array.isArray(options.controls) || options.controls.length === 0) throw new Error('Payment ledger controls required');
+    rows.length > maximum) throw new Error('Complete bounded payment ledger required');
   if (!Array.isArray(options.complete_companies) || !options.complete_companies.length ||
     new Set(options.complete_companies).size !== options.complete_companies.length ||
     options.complete_companies.some((company) => !/^[A-Za-z0-9]{1,10}$/.test(company))) {
     throw new Error('Explicit complete payment-company coverage required');
   }
+  if (!Array.isArray(options.controls) || (rows.length > 0 && options.controls.length === 0) ||
+    (rows.length === 0 && options.controls.length > 0)) throw new Error('Payment ledger controls do not match its row coverage');
+  if (rows.length === 0) return;
 
   const expected = new Map<string, PaymentStatusControl>();
   for (const control of options.controls) {

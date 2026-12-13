@@ -193,6 +193,16 @@ test('4.8 requires explicit payment coverage for every invoice company before re
     [status, invoice_count, document_net]), [['UNPAID', 1, '100.00']]);
 });
 
+test('4.8 allows a zero-row payment extract only for explicitly covered invoice companies', () => {
+  const empty = calculatePaymentStatuses(invoiceRows, invoiceOptions, [],
+    { ...paymentOptions, controls: [] }, ['S001']);
+  assert.deepEqual(empty.groups.map(({ origin, status, invoice_count }) => [origin, status, invoice_count]), [
+    ['NON_PO', 'UNPAID', 2], ['PO', 'REVERSED', 1], ['PO', 'UNPAID', 5],
+  ]);
+  assert.throws(() => calculatePaymentStatuses(invoiceRows, invoiceOptions, [],
+    { ...paymentOptions, complete_companies: [], controls: [] }, ['S001']), /coverage/);
+});
+
 test('4.8 applies invoice-date bounds to documents and payment-date bounds to down payments only', () => {
   const multiDateInvoice = invoiceRows.map((row) => row.document_key === 'I8'
     ? { ...row, posting_date: row.line_key === '001' ? '2026-01-15' : '2026-01-08' } : row);

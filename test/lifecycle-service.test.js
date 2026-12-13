@@ -79,11 +79,15 @@ test('lifecycle builds and publishes checked synthetic status groups for scoped 
 
   const exported = await app.call('viewer', "lifecycle/exportStatuses(companies='S001',format='csv',expected_version=1)?$format=json");
   assert.equal(exported.status, 200, JSON.stringify(exported.body));
-  assert.match(exported.bytes.toString('utf8'), /S001,PAYMENT,PO,PAYMENT,SETTLED_WITHOUT_CASH,USD,1,100\.00/);
+  const statusRows = exported.bytes.toString('utf8').replace(/^\uFEFF/, '').split('\r\n')
+    .filter((line) => line && !line.startsWith('# '));
+  assert.ok(statusRows.includes('S001,PAYMENT,PO,PAYMENT,SETTLED_WITHOUT_CASH,USD,1,100.00'));
   assert.doesNotMatch(exported.bytes.toString('utf8'), /S002/);
   const downPaymentExport = await app.call('viewer', "lifecycle/exportDownPayments(companies='S001',format='csv',expected_version=1)?$format=json");
   assert.equal(downPaymentExport.status, 200, JSON.stringify(downPaymentExport.body));
-  assert.match(downPaymentExport.bytes.toString('utf8'), /S001,1/);
+  const downPaymentRows = downPaymentExport.bytes.toString('utf8').replace(/^\uFEFF/, '').split('\r\n')
+    .filter((line) => line && !line.startsWith('# '));
+  assert.ok(downPaymentRows.includes('S001,1'));
 });
 
 test('lifecycle refuses non-synthetic, unaligned currency precision and date-bounded snapshots before writes', async (t) => {

@@ -5,6 +5,7 @@ import { loadSynthetic } from '../load/synthetic.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildFiscalPeriods, fiscalAssignmentKey } from '../srv/core-fiscal.ts';
 import { publishFiscalPeriods, stageFiscalPeriods } from '../srv/fiscal-publish.ts';
+import { fiscalPeriodWhere } from '../srv/fiscal-service.ts';
 import { grant, startServer } from './server.js';
 
 const calendar = (companyCode, fiscalYearVariant, periods) => ({ companyCode, fiscalYearVariant, periods });
@@ -19,6 +20,16 @@ const expected = [
   { company_code: 'S002', period: '2026-01', basis: 'LOCAL', currency: 'BHD', lines: 1, total: '0.250' },
 ];
 
+test('fiscal comparison query groups companies by distinct period instead of nesting one predicate per company', () => {
+  const companies = Array.from({ length: 1100 }, (_, index) => String(index).padStart(4, '0'));
+  const keys = companies.map((company_code) => ({ company_code, period: { fiscalYear: '2026', period: 1 } }));
+  keys.push({ company_code: 'S001', period: { fiscalYear: '2025', period: 13 } });
+  const where = fiscalPeriodWhere(keys);
+  assert.equal(where.filter((token) => token === 'or').length, 1);
+  assert.equal(where.filter((token) => token?.xpr).length, 2);
+  assert.equal(where[0].xpr.at(-1).list.length, 1100);
+});
+
 test('Invoiced fiscal periods build, reconcile, publish, compare and export under company scope', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
@@ -30,10 +41,11 @@ test('Invoiced fiscal periods build, reconcile, publish, compare and export unde
   assert.ok(moved);
   const calendars = [
     calendar('S001', 'SYN_APR', [
-      ordinary('2026', 1, '2026-01-01', '2026-01-31'), ordinary('2026', 2, '2026-02-01', '2026-02-28'), special('2025', 13),
+      ordinary('2024', 1, '2024-01-01', '2024-01-31'), special('2025', 13),
+      ordinary('2026', 1, '2026-01-01', '2026-01-31'), ordinary('2026', 2, '2026-02-01', '2026-02-28'),
     ]),
     calendar('S002', 'SYN_CAL', [
-      ordinary('2026', 1, '2026-01-01', '2026-01-31'), ordinary('2026', 2, '2026-02-01', '2026-02-28'),
+      ordinary('2026', 1, '2025-12-15', '2026-01-31'), ordinary('2026', 2, '2026-02-01', '2026-02-28'),
     ]),
   ];
   const explicit = fiscalAssignmentKey('S001', moved.document_key, moved.line_key);
@@ -53,6 +65,8 @@ test('Invoiced fiscal periods build, reconcile, publish, compare and export unde
   ]);
   const emptyCurrent = await app.call('viewer', "fiscal-periods/compare(companies='S001',fiscal_year='2026',fiscal_period=2,basis='DOCUMENT',expected_version=1)?$format=json");
   assert.equal(emptyCurrent.status, 424);
+  const unknownYear = await app.call('viewer', "fiscal-periods/compare(companies='S001',fiscal_year='2030',fiscal_period=1,basis='DOCUMENT',expected_version=1)?$format=json");
+  assert.equal(unknownYear.status, 400);
   assert.equal((await app.call('viewer', 'fiscal-periods/Periods?companies=S002')).status, 403);
   const file = await app.call('viewer', "fiscal-periods/exportPeriods(companies='S001',format='csv',expected_version=1)?$format=json");
   assert.equal(file.status, 200);

@@ -6,6 +6,22 @@ import { scopeReads } from './scoped-service.ts';
 import { compareFiscalPeriodAmounts, fiscalPeriodComparisons, type CompanyFiscalCalendar, type FiscalPeriodKey } from './measures/fiscal-periods.ts';
 import { checkVersion, liveVersion } from './summary.ts';
 
+export function fiscalPeriodWhere(keys: Array<{ company_code: string; period: FiscalPeriodKey }>): any[] {
+  const byPeriod = new Map<string, { period: FiscalPeriodKey; companies: Set<string> }>();
+  for (const { company_code, period } of keys) {
+    const key = `${period.fiscalYear}/${period.period}`;
+    const group = byPeriod.get(key) ?? { period, companies: new Set<string>() };
+    group.companies.add(company_code);
+    byPeriod.set(key, group);
+  }
+  return [...byPeriod.values()].map(({ period, companies }, index) => {
+    const pair = [{ ref: ['fiscal_year'] }, '=', { val: period.fiscalYear }, 'and',
+      { ref: ['fiscal_period'] }, '=', { val: period.period }, 'and',
+      { ref: ['company_code'] }, 'in', { list: [...companies].map((company) => ({ val: company })) }];
+    return index ? ['or', { xpr: pair }] : [{ xpr: pair }];
+  }).flat();
+}
+
 async function compare(db: any, user: any, data: any) {
   const { SELECT } = (cds as any).ql;
   if (!/^\d{4}$/.test(String(data.fiscal_year)) || Number(data.fiscal_year) < 1 || !Number.isInteger(data.fiscal_period) || data.fiscal_period < 1 || data.fiscal_period > 16) {
@@ -35,7 +51,7 @@ async function compare(db: any, user: any, data: any) {
   const needed = new Map<string, { company_code: string; period: FiscalPeriodKey }>();
   for (const company of live.published) {
     const calendar = byCompany.get(company);
-    if (!calendar) throw new Error(`Published fiscal calendar is missing for ${company}`);
+    if (!calendar) refuse(400, `Selected fiscal period is not configured for ${company}`);
     if (!calendar.periods.some((period) => period.fiscalYear === selected.fiscalYear && period.period === selected.period)) {
       refuse(400, `Selected fiscal period is not configured for ${company}`);
     }
@@ -46,16 +62,9 @@ async function compare(db: any, user: any, data: any) {
     }
   }
   const keys = [...needed.values()];
-  if (keys.length > 10000) refuse(422, 'Narrow the company selection: too many comparison periods', 'TooManyRows');
-  const periodWhere = keys.map(({ company_code, period }, index) => {
-    const pair = [{ ref: ['fiscal_year'] }, '=', { val: period.fiscalYear }, 'and',
-      { ref: ['fiscal_period'] }, '=', { val: period.period }, 'and',
-      { ref: ['company_code'] }, '=', { val: company_code }];
-    return index ? ['or', { xpr: pair }] : [{ xpr: pair }];
-  }).flat();
+  const periodWhere = fiscalPeriodWhere(keys);
   const rows = await db.run(SELECT.from('jod.core.FiscalPeriodTotals').where([
     { ref: ['load_id'] }, '=', { val: live.load_id }, 'and',
-    { ref: ['company_code'] }, 'in', { list: live.published.map((company) => ({ val: company })) }, 'and',
     { ref: ['basis'] }, '=', { val: data.basis }, 'and', { xpr: periodWhere },
   ]).limit(100001));
   if (rows.length > 100000) refuse(422, 'Narrow the company selection: too many fiscal-period totals', 'TooManyRows');

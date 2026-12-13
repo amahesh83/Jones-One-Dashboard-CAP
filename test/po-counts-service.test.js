@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import cds from '@sap/cds';
+import { parseCsv } from '../srv/measures/csv.ts';
+import { buildPoCounts } from '../srv/core-po-counts.ts';
+import { publishPoCounts, stagePoCounts } from '../srv/po-counts-publish.ts';
+import { grant, startServer } from './server.js';
+
+const root = new URL('../parity/po-counts/', import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const csv = (path) => {
+  const [header, ...values] = parseCsv(read(path));
+  return values.map((line) => Object.fromEntries(header.map((field, index) => [field, line[index]])));
+};
+const rows = csv('input/lines.csv');
+const vendorRows = csv('input/vendor-lines.csv');
+const expected = JSON.parse(read('expected.json'));
+const options = {
+  companies: ['S001', 'S002'], date_from: '2025-01-01', date_to: '2025-01-31',
+  settings: { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] },
+};
+const vendorOptions = { ...options, vendors: ['V1', 'V2'] };
+const control = (company_code, row_count) => ({ company_code, date_from: options.date_from, date_to: options.date_to, complete: true, row_count });
+const controls = {
+  f07: [control('S001', 6), control('S002', 3)],
+  vendors: [control('S001', 5), control('S002', 3)],
+};
+
+async function seedLoad(db, companies = ['S001', 'S002']) {
+  const load_id = randomUUID();
+  await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({
+    load_id, source: 'synthetic', client: '300', loaded_at: new Date().toISOString(),
+  }));
+  const companyRows = companies.map((BUKRS) => ({
+    load_id, source: 'synthetic', MANDT: '300', BUKRS, WAERS: 'JPY', BUTXT: `Synthetic ${BUKRS}`,
+  }));
+  await db.run(cds.ql.INSERT.into('jod.raw.T001').entries(companyRows));
+  return load_id;
+}
+
+test('PO counts publish current F07 and vendor results for scoped OData reads and CSV exports', async (t) => {
+  const app = await startServer({
+    viewer: { roles: ['DASH_Viewer'] }, admin: { roles: ['DASH_Viewer', 'DASH_Admin'] },
+  });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'S001');
+  await grant(app.db, 'admin', 'S001');
+  const load_id = await seedLoad(app.db);
+  const result = await buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions, controls);
+  assert.deepEqual(result.groups, expected.groups);
+  assert.deepEqual(result.vendor_po_counts, expected.vendor_po_counts);
+  assert.deepEqual(result.coverage.map(({ company_code, f07_source_rows, vendor_source_rows }) =>
+    [company_code, f07_source_rows, vendor_source_rows]), [['S001', 6, 5], ['S002', 3, 3]]);
+  const staged = await stagePoCounts(app.db, load_id, result);
+  assert.equal(staged.status, 'checked');
+  await publishPoCounts(app.db, staged.version);
+
+  const companyRead = await app.call('viewer', 'po-counts/Companies?companies=S001');
+  assert.equal(companyRead.status, 200);
+  assert.deepEqual(companyRead.body.value.map(({ company_code, date_from, date_to, po_headers, po_lines }) =>
+    [company_code, date_from, date_to, po_headers, po_lines]), [['S001', '2025-01-01', '2025-01-31', 2, 4]]);
+  const vendorRead = await app.call('admin', 'po-counts/Vendors?companies=S001');
+  assert.equal(vendorRead.status, 200);
+  assert.deepEqual(vendorRead.body.value.map(({ company_code, vendor_code, currency, po_count }) =>
+    [company_code, vendor_code, currency, po_count]), expected.vendor_po_counts.filter(({ company_code }) => company_code === 'S001')
+    .map(({ company_code, vendor_code, currency, po_count }) => [company_code, vendor_code, currency, po_count]));
+
+  const companyExport = await app.call('viewer', "po-counts/exportCompanies(companies='S001',format='csv',expected_version=1)?$format=json");
+  assert.equal(companyExport.status, 200, JSON.stringify(companyExport.body));
+  const companyLines = companyExport.bytes.toString('utf8').replace(/^\uFEFF/, '').split('\r\n')
+    .filter((line) => line && !line.startsWith('# '));
+  assert.ok(companyLines.includes('S001,2025-01-01,2025-01-31,2,4'));
+  const vendorExport = await app.call('admin', "po-counts/exportVendors(companies='S001',format='csv',expected_version=1)?$format=json");
+  assert.equal(vendorExport.status, 200, JSON.stringify(vendorExport.body));
+  const vendorLines = vendorExport.bytes.toString('utf8').replace(/^\uFEFF/, '').split('\r\n')
+    .filter((line) => line && !line.startsWith('# '));
+  assert.ok(vendorLines.includes('S001,Synthetic S001,2025-01-01,2025-01-31,V1,EUR,2'));
+});
+
+test('PO counts preserve the selected company/date coverage while leaving empty groups absent', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'S009');
+  const load_id = await seedLoad(app.db, ['S009', 'S001', 'S002']);
+  const emptyScope = { ...options, companies: ['S009'] };
+  const emptyVendorScope = { ...vendorOptions, companies: ['S009'] };
+  const emptyControls = {
+    f07: [control('S009', 0)], vendors: [control('S009', 0)],
+  };
+  const result = await buildPoCounts(app.db, load_id, rows, vendorRows, emptyScope, emptyVendorScope, emptyControls);
+  assert.deepEqual(result.groups, []);
+  assert.deepEqual(result.vendor_po_counts, []);
+  const staged = await stagePoCounts(app.db, load_id, result);
+  assert.equal(staged.status, 'checked');
+  await publishPoCounts(app.db, staged.version);
+  const read = await app.call('viewer', 'po-counts/Companies?companies=S009');
+  assert.equal(read.status, 200);
+  assert.deepEqual(read.body.value, []);
+});
+
+test('PO counts refuse non-synthetic source loads before writing count rows', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = randomUUID();
+  await app.db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({
+    load_id, source: 'sap', client: '300', loaded_at: new Date().toISOString(),
+  }));
+  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions, controls), /synthetic canonical ledgers only/);
+  const stored = await app.db.run(cds.ql.SELECT.from('jod.core.PoCountGroups').where({ load_id }));
+  assert.deepEqual(stored, []);
+});
+
+test('PO counts require independent source controls and refuse an incomplete vendor selection', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  await assert.rejects(buildPoCounts(app.db, load_id, rows.filter(({ company_code }) => company_code !== 'S001'), vendorRows,
+    options, vendorOptions, controls), /F07 source row count does not match canonical input/);
+  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows.filter(({ company_code }) => company_code !== 'S001'),
+    options, vendorOptions, controls), /Vendor source row count does not match canonical input/);
+  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows, options,
+    { ...vendorOptions, vendors: ['V1'] }, controls), /omits eligible source vendors/);
+  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions,
+    { ...controls, f07: controls.f07.filter(({ company_code }) => company_code !== 'S001') }), /Missing F07 source control/);
+  await assert.rejects(buildPoCounts(app.db, load_id, rows, vendorRows, options, vendorOptions,
+    { ...controls, vendors: controls.vendors.filter(({ company_code }) => company_code !== 'S001') }), /Missing Vendor source control/);
+  const stored = await app.db.run(cds.ql.SELECT.from('jod.core.PoCountCoverage').where({ load_id }));
+  assert.deepEqual(stored, []);
+});

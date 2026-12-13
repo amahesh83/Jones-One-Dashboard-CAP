@@ -38,8 +38,10 @@ currency or monetary basis.
 | Validate settings and canonical classifications as Committed does: require `committed-v1` and `ACTIVE`, allow only selectable categories/states, and refuse unknown ledger classifications. | CAP `srv/measures/committed.ts` (`validateSettings`, canonical `categories` and `states`); reference `datastore/committed.py:140-153,252-275`; regression tests in `test/po-counts.test.js` |
 | Return one group per company and omit companies without eligible lines. | Reference `datastore/po_header_count.py` (`po_header_counts`); `tests/test_po_header_count.py` (`test_counts_are_per_company_and_two_companies_are_two_groups`, `test_no_matching_lines_is_no_groups_never_a_zero`) |
 
-The reference code is authoritative where prose and code differ. These calculations implement only
-the pure counts; serving, publication pinning, SAP mapping and reconciliation are separate work.
+The reference code is authoritative where prose and code differ. The calculations and synthetic
+CORE/MART publication, scoped OData reads, and exports are implemented. Publication requires complete
+independent row-count controls for both inputs and includes every eligible vendor group; SAP mapping
+and reconciliation remain separate work.
 
 ## Scope note
 

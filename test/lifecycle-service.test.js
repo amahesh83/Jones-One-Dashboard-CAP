@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import cds from '@sap/cds';
+import { parseCsv } from '../srv/measures/csv.ts';
+import { buildLifecycle } from '../srv/core-lifecycle.ts';
+import { publishLifecycle, stageLifecycle } from '../srv/lifecycle-publish.ts';
+import { grant, startServer } from './server.js';
+
+const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+const csv = (path) => {
+  const [header, ...values] = parseCsv(readFileSync(new URL(path, import.meta.url), 'utf8'));
+  return values.map((value) => Object.fromEntries(header.map((field, index) => [field, value[index]])));
+};
+const scenario = json('../parity/open-commitment/input/scenario.json');
+const invoiceRows = csv('../parity/lifecycle/input/invoices.csv');
+const paymentRows = csv('../parity/lifecycle/input/payments.csv');
+const invoiceOptions = {
+  currency_decimals: { USD: 2, EUR: 2, JPY: 0 }, company_currencies: { S001: 'JPY' },
+  controls: [['DOCUMENT', 'S001', 'USD', 11, '630.00'], ['LOCAL', 'S001', 'JPY', 11, '630']],
+};
+const paymentOptions = {
+  source_id: 'lifecycle-synthetic-v1', currency_decimals: { USD: 2, EUR: 2, JPY: 0 }, company_currencies: { S001: 'JPY' },
+  controls: [
+    { basis: 'DOCUMENT', company_code: 'S001', currency: 'USD', count: 7, gross: '540.00', net: '540.00' },
+    { basis: 'DOCUMENT', company_code: 'S001', currency: 'EUR', count: 1, gross: '100.00', net: '100.00' },
+    { basis: 'LOCAL', company_code: 'S001', currency: 'JPY', count: 8, gross: '640', net: '640' },
+  ],
+};
+const poOptions = {
+  currency_decimals: scenario.currency_decimals, company_currencies: scenario.company_currencies,
+  controls: scenario.controls.map(([basis, company_code, currency, count, total]) => ({ basis, company_code, currency, count, total })),
+  progress_controls: scenario.progress_controls.map(([basis, company_code, currency, received, invoiced]) =>
+    ({ basis, company_code, currency, received, invoiced })),
+  settings: scenario.settings, companies: scenario.companies,
+};
+
+async function seedLoad(db, { source = 'synthetic', precisionOverrides = {} } = {}) {
+  const load_id = randomUUID();
+  await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({ load_id, source, client: '300', loaded_at: new Date().toISOString() }));
+  if (source === 'synthetic') {
+    await db.run(cds.ql.INSERT.into('jod.raw.T001').entries(Object.entries(scenario.company_currencies).map(([BUKRS, WAERS]) =>
+      ({ load_id, source, MANDT: '300', BUKRS, WAERS, BUTXT: `Synthetic ${BUKRS}` }))));
+    const precision = { ...scenario.currency_decimals, USD: 2, EUR: 2, JPY: 0, ...precisionOverrides };
+    await db.run(cds.ql.INSERT.into('jod.raw.TCURX').entries(Object.entries(precision)
+      .map(([CURRKEY, CURRDEC]) => ({ load_id, source, CURRKEY, CURRDEC }))));
+  }
+  return load_id;
+}
+
+async function build(db, load_id) {
+  return buildLifecycle(db, load_id, scenario.rows, poOptions, invoiceRows, invoiceOptions, paymentRows, paymentOptions);
+}
+
+test('lifecycle builds and publishes checked synthetic status groups for scoped reads and exports', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'S001');
+  const load_id = await seedLoad(app.db);
+  const expected = await build(app.db, load_id);
+  const staged = await stageLifecycle(app.db, load_id, expected);
+  assert.equal(staged.status, 'checked');
+  await publishLifecycle(app.db, staged.version);
+
+  const statuses = await app.call('viewer', 'lifecycle/Statuses?companies=S001');
+  assert.equal(statuses.status, 200);
+  const rows = statuses.body.value;
+  assert.ok(rows.some((row) => row.group_kind === 'PO_LINE' && row.dimension === 'DELIVERY' &&
+    row.status === 'PARTIALLY_DELIVERED' && row.company_code === 'S001'));
+  assert.ok(rows.some((row) => row.group_kind === 'PAYMENT' && row.status === 'SETTLED_WITHOUT_CASH' &&
+    row.category === 'PO' && row.currency === 'USD'));
+  assert.equal((await app.call('viewer', 'lifecycle/Statuses?companies=S002')).status, 403);
+
+  const downPayments = await app.call('viewer', 'lifecycle/DownPayments?companies=S001');
+  assert.equal(downPayments.status, 200);
+  assert.deepEqual(downPayments.body.value.map(({ company_code, count }) => [company_code, count]), [['S001', 1]]);
+
+  const exported = await app.call('viewer', "lifecycle/exportStatuses(companies='S001',format='csv',expected_version=1)?$format=json");
+  assert.equal(exported.status, 200, JSON.stringify(exported.body));
+  assert.match(exported.bytes.toString('utf8'), /PO_LINE,PO,DELIVERY,PARTIALLY_DELIVERED/);
+  assert.doesNotMatch(exported.bytes.toString('utf8'), /S002/);
+});
+
+test('lifecycle refuses non-synthetic, unaligned currency precision and date-bounded snapshots before writes', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const external = await seedLoad(app.db, { source: 'sap' });
+  await assert.rejects(build(app.db, external), /synthetic canonical ledgers only/);
+  const precision = await seedLoad(app.db, { precisionOverrides: { BHD: 2 } });
+  await assert.rejects(build(app.db, precision), /precision does not match this load/);
+  const bounded = await seedLoad(app.db);
+  await assert.rejects(buildLifecycle(app.db, bounded, scenario.rows, { ...poOptions, date_from: '2026-01-01' },
+    invoiceRows, invoiceOptions, paymentRows, paymentOptions), /full-period canonical ledgers/);
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.core.LifecycleStatusGroups'));
+  assert.equal(rows.length, 0);
+});
+
+test('lifecycle staging rejects status groups that differ from the calculated result', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const expected = await build(app.db, load_id);
+  const altered = { ...expected, payment_statuses: expected.payment_statuses.map((row, index) => index === 0
+    ? { ...row, status: 'UNPAID' } : row) };
+  await assert.rejects(stageLifecycle(app.db, load_id, altered), /groups do not match/);
+  const alteredDownPayments = { ...expected, down_payments: expected.down_payments.map((row) => ({ ...row, count: row.count + 1 })) };
+  await assert.rejects(stageLifecycle(app.db, load_id, alteredDownPayments), /down-payment counts do not match/);
+  const versions = await app.db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'lifecycle' }));
+  assert.equal(versions.length, 0);
+});

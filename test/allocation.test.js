@@ -89,10 +89,10 @@ test('synthetic canonical allocation stores exact shares and publishes company/b
   const controls = {
     companies: [{ company_code: 'C001', source_line_count: 4, account_row_count: 6 }],
     source_totals: [
-      { company_code: 'C001', period: 'ALL', basis: 'DOCUMENT', currency: 'EUR', lines: 1, total: '0.10' },
-      { company_code: 'C001', period: 'ALL', basis: 'LOCAL', currency: 'JPY', lines: 1, total: '10' },
-      { company_code: 'C001', period: 'ALL', basis: 'DOCUMENT', currency: 'BHD', lines: 1, total: '2.000' },
-      { company_code: 'C001', period: 'ALL', basis: 'DOCUMENT', currency: 'XYZ', lines: 1, total: '0.123456789' },
+      { total: '0.10', currency: 'EUR', lines: 1, basis: 'DOCUMENT', period: 'ALL', company_code: 'C001' },
+      { total: '10', currency: 'JPY', lines: 1, basis: 'LOCAL', period: 'ALL', company_code: 'C001' },
+      { total: '2.000', currency: 'BHD', lines: 1, basis: 'DOCUMENT', period: 'ALL', company_code: 'C001' },
+      { total: '0.123456789', currency: 'XYZ', lines: 1, basis: 'DOCUMENT', period: 'ALL', company_code: 'C001' },
     ],
   };
   const options = { ...input.options, currency_decimals: { ...input.options.currency_decimals, XYZ: 9 } };
@@ -139,5 +139,7 @@ test('allocation refuses orphan account rows and source-control count mismatches
   await assert.rejects(buildAllocation(db, load_id, sourceLines, accounts.slice(1), input.options, controls), /account row controls/);
   await assert.rejects(buildAllocation(db, load_id, sourceLines, [...accounts, { ...accounts[0], document_key: 'ORPHAN' }],
     input.options, controls), /no selected PO line/);
+  await assert.rejects(buildAllocation(db, load_id, sourceLines, accounts, input.options, { ...controls,
+    source_totals: controls.source_totals.map((row, index) => index ? row : { ...row, total: '0.11' }) }), /source totals do not reconcile/);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id }))).length, 0);
 });

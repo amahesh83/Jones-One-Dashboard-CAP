@@ -94,8 +94,11 @@ function sourceTotals(lines: AllocationSourceLine[], options: AllocationOptions)
 }
 
 function sameTotals(actual: ControlTotal[], expected: ControlTotal[]): boolean {
-  const canonical = (rows: ControlTotal[]) => rows.map((row) => ({ ...row, lines: Number(row.lines), total: toFixedDecimal(parseDecimal(row.total), 9) }))
-    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const canonical = (rows: ControlTotal[]) => rows.map((row) => ({ company_code: row.company_code,
+    period: row.period, basis: row.basis, currency: row.currency, lines: Number(row.lines),
+    total: toFixedDecimal(parseDecimal(row.total), 9) }))
+    .sort((a, b) => JSON.stringify([a.company_code, a.period, a.basis, a.currency])
+      .localeCompare(JSON.stringify([b.company_code, b.period, b.basis, b.currency])));
   return JSON.stringify(canonical(actual)) === JSON.stringify(canonical(expected));
 }
 

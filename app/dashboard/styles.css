@@ -181,6 +181,35 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
 .palette-hint { display: flex; align-items: center; gap: 5px; padding: 10px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 9px; }
 .palette-hint kbd:nth-of-type(2) { margin-right: auto; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.supplier-class-panel { margin: 15px 0; padding: 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: var(--shadow); }
+.supplier-class-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.supplier-class-heading .eyebrow { margin-bottom: 5px; color: var(--accent); }
+.supplier-class-heading h2 { margin: 0; font-size: 17px; }
+.supplier-class-tag { padding: 5px 8px; border: 1px solid color-mix(in srgb, var(--amber) 35%, var(--line)); border-radius: 999px; color: var(--amber); font-size: 9px; font-weight: 700; }
+.supplier-class-note { margin: 9px 0 15px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.supplier-class-group { padding: 13px 0; border-top: 1px solid var(--line); }
+.supplier-class-group h3 { margin: 0 0 12px; font: 700 11px 'DM Sans', sans-serif; }
+.supplier-class-group h3 span { color: var(--muted); }
+.supplier-class-chart { display: grid; gap: 7px; margin-bottom: 12px; }
+.supplier-class-bar-row { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(100px, 2fr) minmax(80px, .7fr); align-items: center; gap: 10px; color: var(--text); font-size: 9px; }
+.supplier-class-track { position: relative; height: 10px; overflow: hidden; border-radius: 999px; background: var(--surface-soft); }
+.supplier-class-track::after { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--line-strong); content: ''; }
+.supplier-class-fill { position: absolute; top: 2px; left: 50%; height: 6px; border-radius: 0 999px 999px 0; background: var(--accent); }
+.supplier-class-fill.negative { right: 50%; left: auto; border-radius: 999px 0 0 999px; background: var(--amber); }
+.supplier-class-bar-row[data-bucket='SUBCONTRACTOR'] .supplier-class-fill { background: var(--teal); }
+.supplier-class-bar-row[data-bucket='INTERNAL_EMPLOYEE'] .supplier-class-fill { background: #4688c7; }
+.supplier-class-bar-row[data-bucket='INTERCOMPANY'] .supplier-class-fill { background: #8b67c9; }
+.supplier-class-bar-row[data-bucket='PROVISIONAL_OTHER'] .supplier-class-fill { background: #ce7290; }
+.supplier-class-bar-row[data-bucket='UNCLASSIFIED'] .supplier-class-fill { background: var(--muted); }
+.supplier-class-chart-value { overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
+.supplier-class-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.supplier-class-table th, .supplier-class-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.supplier-class-table thead th { color: var(--muted); font-size: 9px; font-weight: 600; }
+.supplier-class-table td:last-child, .supplier-class-table th:last-child { text-align: right; }
+.supplier-class-total { margin: 10px 0 0; color: var(--muted); font-size: 9px; text-align: right; }
+.supplier-class-total strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.supplier-class-error { color: #b64040; font-size: 10px; }
+.supplier-class-error button { min-height: 30px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 9px; }
 .compact-header .topbar { min-height: 48px; }
 .menu-top .sidebar { position: sticky; inset: auto; width: auto; min-height: 0; flex-direction: row; align-items: center; gap: 18px; padding: 9px 24px; border-right: 0; border-bottom: 1px solid var(--line); }
 .menu-top .brand { flex: 0 0 auto; margin: 0; }.menu-top .brand-mark { width: 32px; height: 32px; }
@@ -224,6 +253,7 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
   .welcome-panel { padding: 17px 13px 12px; }.welcome-heading { min-height: 128px; }.welcome-heading h1 { max-width: 320px; font-size: 24px; }.lead { max-width: 330px; font-size: 10px; }.welcome-art { width: 65px; height: 96px; flex-basis: 65px; transform: scale(.55); transform-origin: center right; }.welcome-footer { gap: 10px; }.welcome-footer > span { font-size: 9px; }.welcome-footer .button { min-height: 32px; padding: 0 8px; font-size: 9px; }
   .report-cards { grid-template-columns: 1fr; }
   .report-page { margin-top: 18px; }.report-page-heading { align-items: flex-start; }.report-page-heading .muted { font-size: 9px; }.page-footer { justify-content: flex-start; font-size: 8px; }
+  .supplier-class-panel { padding: 13px 10px; }.supplier-class-heading { align-items: flex-start; }.supplier-class-heading h2 { font-size: 15px; }.supplier-class-tag { flex: 0 0 auto; font-size: 8px; }.supplier-class-bar-row { grid-template-columns: minmax(84px, 1fr) minmax(58px, .8fr) minmax(65px, .8fr); gap: 6px; font-size: 8px; }.supplier-class-table { font-size: 9px; }.supplier-class-table th, .supplier-class-table td { padding-inline: 5px; }.supplier-class-note { font-size: 9px; }
   .menu-top .sidebar { position: sticky; gap: 5px; padding: 6px; }.menu-top .brand { display: none; }.menu-top .primary-nav { justify-content: space-around; }.menu-top .nav-link { width: 32px; min-width: 32px; min-height: 32px; padding: 0; }.menu-top .nav-icon { font-size: 16px; }.menu-top .workspace { margin-left: 0; }
   .menu-top .sidebar.menu-open { width: auto; }.menu-top .mobile-menu-button { display: none; }
   .menu-top .topbar { top: 0; }

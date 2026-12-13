@@ -25,6 +25,103 @@ function Explanation({ card }) {
   );
 }
 
+const SUPPLIER_CLASSES = [
+  ['CREDITOR', 'Creditor'],
+  ['SUBCONTRACTOR', 'Subcontractor'],
+  ['INTERNAL_EMPLOYEE', 'Internal employee'],
+  ['INTERCOMPANY', 'Intercompany'],
+  ['PROVISIONAL_OTHER', 'Provisional other'],
+  ['UNCLASSIFIED', 'Unclassified'],
+];
+
+function SupplierClassGroup({ group }) {
+  const max = Math.max(0, ...group.buckets.map(({ amount }) => {
+    const value = Number(amount);
+    return Number.isFinite(value) ? Math.abs(value) : 0;
+  }));
+
+  return (
+    <article className="supplier-class-group">
+      <h3>{group.company_code} <span aria-hidden="true">·</span> {group.basis === 'LOCAL' ? 'Local' : 'Document'} · {group.currency}</h3>
+      <div className="supplier-class-chart" role="img"
+        aria-label={`Supplier class amounts for ${group.company_code}, ${group.basis === 'LOCAL' ? 'local' : 'document'} basis, ${group.currency}`}>
+        {SUPPLIER_CLASSES.map(([key, label]) => {
+          const bucket = group.buckets.find((entry) => entry.bucket === key);
+          const amount = bucket?.amount ?? '0';
+          const value = Number(amount);
+          const width = max && Number.isFinite(value) ? Math.min(50, Math.abs(value) / max * 50) : 0;
+          return (
+            <div className="supplier-class-bar-row" key={key} data-bucket={key}>
+              <span>{label}</span>
+              <span className="supplier-class-track" aria-hidden="true">
+                <span className={`supplier-class-fill${value < 0 ? ' negative' : ''}`}
+                  style={{ width: `${width}%` }} />
+              </span>
+              <span className="supplier-class-chart-value">{amount}</span>
+            </div>
+          );
+        })}
+      </div>
+      <table className="supplier-class-table">
+        <caption className="visually-hidden">
+          {group.company_code}, {group.basis === 'LOCAL' ? 'local' : 'document'} basis, {group.currency} supplier class amounts
+        </caption>
+        <thead><tr><th>Supplier class</th><th>Amount ({group.currency})</th></tr></thead>
+        <tbody>
+          {SUPPLIER_CLASSES.map(([key, label]) => {
+            const bucket = group.buckets.find((entry) => entry.bucket === key);
+            return <tr key={key}><th scope="row">{label}</th><td className="amount">{bucket?.amount ?? '0'}</td></tr>;
+          })}
+        </tbody>
+      </table>
+      <p className="supplier-class-total">Invoiced in this group: <strong>{group.invoiced}</strong> {group.currency}</p>
+    </article>
+  );
+}
+
+function SupplierClasses({ view, version, onRefresh }) {
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      setResult(null);
+      setError(null);
+      try {
+        const data = await json(`${SERVICE}supplierSpend(companies=${text(view.companies)}${dated(view)},expected_version=${version})`);
+        if (active) setResult(data);
+      } catch (failure) {
+        if (active) setError(failure);
+      }
+    };
+    load();
+    return () => { active = false; };
+  }, [view, version]);
+
+  return (
+    <section className="supplier-class-panel" aria-label="Supplier classes">
+      <div className="supplier-class-heading">
+        <div><p className="eyebrow">INVOICED BREAKDOWN</p><h2>Supplier classes</h2></div>
+        <span className="supplier-class-tag">Synthetic calculation</span>
+      </div>
+      <p className="supplier-class-note" role="note">
+        Supplier-key mapping is not certified or reconciled to SAP. Amounts stay separate by company, basis and currency.
+      </p>
+      {error && <p role="alert" className="supplier-class-error">
+        {error.code === 'VersionChanged' ? 'The data version changed before this breakdown loaded. ' : `Supplier classes could not be loaded: ${error.message}. `}
+        {error.code === 'VersionChanged' && <button type="button" onClick={onRefresh}>Refresh report</button>}
+      </p>}
+      {!result && !error && <p role="status" className="muted">Loading supplier classes…</p>}
+      {result && result.groups.length === 0 && <p role="status" className="muted">No supplier class amounts in this scope.</p>}
+      {result?.groups.map((group) => (
+        <SupplierClassGroup key={`${group.company_code}|${group.basis}|${group.currency}`} group={group} />
+      ))}
+      {result?.not_published?.length > 0 && <p role="note" className="muted">Not published for: {result.not_published.join(', ')}.</p>}
+    </section>
+  );
+}
+
 function Card({ card, view }) {
   return (
     <section aria-label="Invoiced">
@@ -146,6 +243,7 @@ function Page({ view }) {
       {card && (
         <>
           <Card card={card} view={view} />
+          <SupplierClasses view={view} version={card.version} onRefresh={load} />
           {card.totals.length > 0 && (
             <>
               <Export view={view} version={card.version} onError={setError} />

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { json, request, save, text } from '../../api.js';
+import { useEffect, useRef, useState } from 'react';
+import { request, save, text } from '../../api.js';
 
 const SERVICE = 'odata/v4/received/';
 const PAGE_SIZE = 200;
@@ -20,20 +20,20 @@ function eventUrl(view, skip, version) {
     + `&$select=${COLUMNS.join(',')}&$orderby=${ORDER.join(',')}&$top=${PAGE_SIZE}&$skip=${skip}${dates}`;
 }
 
-async function readEvents(view) {
-  const events = [];
-  let skip = 0;
-  let version = null;
-  while (true) {
-    const { value = [] } = await json(eventUrl(view, skip, version));
-    if (value.length && version === null) version = value[0].version;
-    if (value.some((event) => event.version !== version)) {
-      throw Object.assign(new Error('The service returned receipt events from different versions.'), { code: 'VersionChanged' });
-    }
-    events.push(...value);
-    if (value.length < PAGE_SIZE) return { events, version };
-    skip += value.length;
+async function readEvents(view, skip, version, signal) {
+  const response = await fetch(eventUrl(view, skip, version), { signal });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+      status: response.status, code: body.error?.code,
+    });
   }
+  const { value = [] } = await response.json();
+  const rowVersion = version ?? value[0]?.version ?? null;
+  if (value.some((event) => event.version !== rowVersion)) {
+    throw Object.assign(new Error('The service returned receipt events from different versions.'), { code: 'VersionChanged' });
+  }
+  return { events: value, version: rowVersion, more: value.length === PAGE_SIZE };
 }
 
 function scopeDescription(view) {
@@ -103,23 +103,58 @@ function Exports({ view, version, onError }) {
 function Page({ view }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [reload, setReload] = useState(0);
+  const controllerRef = useRef(null);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setData(null);
     setError(null);
-    readEvents(view).then((result) => {
-      if (active) setData(result);
+    setLoadingMore(false);
+    readEvents(view, 0, null, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
-      if (active) setError(failure);
+      if (!controller.signal.aborted) setError(failure);
     });
-    return () => { active = false; };
+    return () => {
+      controller.abort();
+      if (controllerRef.current === controller) controllerRef.current = null;
+    };
   }, [view, reload]);
+
+  async function loadMore() {
+    const controller = controllerRef.current;
+    if (!data?.more || loadingMore || !controller || controller.signal.aborted) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const next = await readEvents(view, data.events.length, data.version, controller.signal);
+      if (!controller.signal.aborted) {
+        setData((current) => current && current.version === next.version
+          ? { ...current, events: [...current.events, ...next.events], more: next.more }
+          : current);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        setError(failure);
+        if (failure.code === 'VersionChanged') {
+          setData(null);
+          controller.abort();
+        }
+      }
+    } finally {
+      if (!controller.signal.aborted) setLoadingMore(false);
+    }
+  }
 
   function handleError(failure) {
     setError(failure);
-    if (failure.code === 'VersionChanged') setData(null);
+    if (failure.code === 'VersionChanged') {
+      controllerRef.current?.abort();
+      setData(null);
+    }
   }
 
   const versionChanged = error?.code === 'VersionChanged';
@@ -139,6 +174,10 @@ function Page({ view }) {
       {data && <>
         <p className="received-version">{data.version === null ? 'No event version was returned for this scope.' : `Data version ${data.version}`}</p>
         <EventsTable events={data.events} />
+        {data.more && <button className="received-more" type="button" onClick={loadMore} disabled={loadingMore}>
+          {loadingMore ? 'Loading events…' : 'More events'}
+        </button>}
+        {loadingMore && <p role="status" className="received-status">Loading more received events…</p>}
         {data.version !== null && <Exports view={view} version={data.version} onError={handleError} />}
       </>}
     </section>

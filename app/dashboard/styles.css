@@ -280,8 +280,8 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
 .received-status, .received-error { color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
 .received-error { color: var(--error-text); }
 .received-exports { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
-.received-exports button, .received-error button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 10px; font-weight: 600; }
-.received-exports button:hover, .received-error button:hover { border-color: var(--accent); }
+.received-exports button, .received-error button, .received-more { min-height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 10px; font-weight: 600; }
+.received-exports button:hover, .received-error button:hover, .received-more:hover { border-color: var(--accent); }
 .compact-header .topbar { min-height: 48px; }
 .menu-top .sidebar { position: sticky; inset: auto; width: auto; min-height: 0; flex-direction: row; align-items: center; gap: 18px; padding: 9px 24px; border-right: 0; border-bottom: 1px solid var(--line); }
 .menu-top .brand { flex: 0 0 auto; margin: 0; }.menu-top .brand-mark { width: 32px; height: 32px; }

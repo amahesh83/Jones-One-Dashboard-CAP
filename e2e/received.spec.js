@@ -68,12 +68,14 @@ async function mockReceived(page, { rows = createEvents(1), failNextPageOnce = f
   return requests;
 }
 
-async function openReceived(page) {
+async function openReceived(page, { dates = true } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
-  await page.getByLabel('Posted from').fill('2025-01-01');
-  await page.getByLabel('Posted to').fill('2025-01-31');
+  if (dates) {
+    await page.getByLabel('Posted from').fill('2025-01-01');
+    await page.getByLabel('Posted to').fill('2025-01-31');
+  }
   await page.getByRole('button', { name: 'Show' }).click();
   await page.getByRole('button', { name: 'Received', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Received report' })).toBeVisible();
@@ -86,7 +88,8 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
   await expect(panel.getByText('Applied scope: S001 · posting date 2025-01-01 to 2025-01-31')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000000 00010 2025 5100000000 000001 00 125.000000 EUR 137.500000 USD' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000200 00010 2025 5100000200 000001 00 -0.010000 EUR -0.011000 USD' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000200 00010 2025 5100000200 000001 00 -0.010000 EUR -0.011000 USD' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'More events' })).toBeVisible();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
   await expect(panel.getByText(/total/i)).toHaveCount(0);
 
@@ -95,13 +98,17 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
   await page.screenshot({ path: 'test-results/received-report-desktop.png' });
 
   const listRequests = requests.filter(({ path }) => path.endsWith('/Events'));
-  expect(listRequests).toHaveLength(2);
+  expect(listRequests).toHaveLength(1);
   expect(listRequests[0].search.get('companies')).toBe('S001');
   expect(listRequests[0].search.get('$filter')).toBe('posting_date ge 2025-01-01 and posting_date le 2025-01-31');
   expect(listRequests[0].search.get('$select')).not.toContain('company_name');
   expect(listRequests[0].search.has('expected_version')).toBe(false);
-  expect(listRequests[1].search.get('$skip')).toBe('200');
-  expect(listRequests[1].search.get('expected_version')).toBe('7');
+  await panel.getByRole('button', { name: 'More events' }).click();
+  await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000200 00010 2025 5100000200 000001 00 -0.010000 EUR -0.011000 USD' })).toBeVisible();
+  const laterPages = requests.filter(({ path }) => path.endsWith('/Events'));
+  expect(laterPages).toHaveLength(2);
+  expect(laterPages[1].search.get('$skip')).toBe('200');
+  expect(laterPages[1].search.get('expected_version')).toBe('7');
 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -149,12 +156,33 @@ test('an empty Events response stays unknown and has no versioned export', async
   await expect(panel.getByText('$0')).toHaveCount(0);
 });
 
+test('Received works without a date range and keeps the export dates paired', async ({ page }) => {
+  const requests = await mockReceived(page, { rows: createEvents(1) });
+  await openReceived(page, { dates: false });
+  const panel = page.getByRole('region', { name: 'Received report' });
+  await expect(panel.getByText('Applied scope: S001 · posting date all posting dates')).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000000 00010 2025 5100000000 000001 00 125.000000 EUR 137.500000 USD' })).toBeVisible();
+  const read = requests.find(({ path }) => path.endsWith('/Events'));
+  expect(read.search.has('$filter')).toBe(false);
+  const download = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Export CSV' }).click();
+  expect((await download).suggestedFilename()).toBe('jod_received_v7.csv');
+  const exported = requests.find(({ path }) => path.includes('/exportEvents('));
+  expect(exported.path).toContain("companies='S001'");
+  expect(exported.path).not.toContain('date_from=');
+  expect(exported.path).not.toContain('date_to=');
+  expect(exported.path).toContain('expected_version=7');
+});
+
 test('a version change during pagination or export withholds the prior Received rows', async ({ page }) => {
   await mockReceived(page, { rows: createEvents(201), failNextPageOnce: true });
   await openReceived(page);
   const panel = page.getByRole('region', { name: 'Received report' });
+  await expect(panel.getByText('Data version 7')).toBeVisible();
+  await panel.getByRole('button', { name: 'More events' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Refresh report' }).click();
   await expect(panel.getByText('Data version 7')).toBeVisible();
 

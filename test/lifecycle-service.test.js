@@ -21,7 +21,8 @@ const invoiceOptions = {
   controls: [['DOCUMENT', 'S001', 'USD', 11, '630.00'], ['LOCAL', 'S001', 'JPY', 11, '630']],
 };
 const paymentOptions = {
-  source_id: 'lifecycle-synthetic-v1', currency_decimals: { USD: 2, EUR: 2, JPY: 0 }, company_currencies: { S001: 'JPY' },
+  source_id: 'lifecycle-synthetic-v1', complete_companies: ['S001'],
+  currency_decimals: { USD: 2, EUR: 2, JPY: 0 }, company_currencies: { S001: 'JPY' },
   controls: [
     { basis: 'DOCUMENT', company_code: 'S001', currency: 'USD', count: 7, gross: '540.00', net: '540.00' },
     { basis: 'DOCUMENT', company_code: 'S001', currency: 'EUR', count: 1, gross: '100.00', net: '100.00' },
@@ -78,8 +79,11 @@ test('lifecycle builds and publishes checked synthetic status groups for scoped 
 
   const exported = await app.call('viewer', "lifecycle/exportStatuses(companies='S001',format='csv',expected_version=1)?$format=json");
   assert.equal(exported.status, 200, JSON.stringify(exported.body));
-  assert.match(exported.bytes.toString('utf8'), /PO_LINE,PO,DELIVERY,PARTIALLY_DELIVERED/);
+  assert.match(exported.bytes.toString('utf8'), /S001,PAYMENT,PO,PAYMENT,SETTLED_WITHOUT_CASH,USD,1,100\.00/);
   assert.doesNotMatch(exported.bytes.toString('utf8'), /S002/);
+  const downPaymentExport = await app.call('viewer', "lifecycle/exportDownPayments(companies='S001',format='csv',expected_version=1)?$format=json");
+  assert.equal(downPaymentExport.status, 200, JSON.stringify(downPaymentExport.body));
+  assert.match(downPaymentExport.bytes.toString('utf8'), /S001,1/);
 });
 
 test('lifecycle refuses non-synthetic, unaligned currency precision and date-bounded snapshots before writes', async (t) => {
@@ -94,6 +98,24 @@ test('lifecycle refuses non-synthetic, unaligned currency precision and date-bou
     invoiceRows, invoiceOptions, paymentRows, paymentOptions), /full-period canonical ledgers/);
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.LifecycleStatusGroups'));
   assert.equal(rows.length, 0);
+});
+
+test('lifecycle refuses invoices from a company without independently declared payment coverage', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const s002Invoice = { ...invoiceRows[0], company_code: 'S002', document_key: 'S002-I1',
+    currency_local: 'JPY', net_local: '100' };
+  const rows = [...invoiceRows, s002Invoice];
+  const controls = [
+    ...invoiceOptions.controls,
+    ['DOCUMENT', 'S002', 'USD', 1, '100.00'], ['LOCAL', 'S002', 'JPY', 1, '100'],
+  ];
+  const options = { ...invoiceOptions, company_currencies: { S001: 'JPY', S002: 'JPY' },
+    currency_decimals: { ...invoiceOptions.currency_decimals, ...scenario.currency_decimals }, controls };
+  await assert.rejects(buildLifecycle(app.db, load_id, scenario.rows, poOptions, rows, options, paymentRows, paymentOptions), /coverage/);
+  const groups = await app.db.run(cds.ql.SELECT.from('jod.core.LifecycleStatusGroups').where({ load_id }));
+  assert.equal(groups.length, 0);
 });
 
 test('lifecycle staging rejects status groups that differ from the calculated result', async (t) => {

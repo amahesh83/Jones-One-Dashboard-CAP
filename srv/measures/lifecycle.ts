@@ -72,6 +72,8 @@ export interface PaymentStatusOptions {
   currency_decimals: Record<string, number>;
   company_currencies: Record<string, string>;
   controls: PaymentStatusControl[];
+  // Companies whose payment ledger was independently confirmed complete, including zero-row ledgers.
+  complete_companies: string[];
   source_id: string;
   max_rows?: number;
 }
@@ -180,6 +182,11 @@ function validatePaymentCompleteness(rows: PaymentStatusRow[], options: PaymentS
     !Number.isInteger(maximum) || maximum < 1 || maximum > 100_000 || !Array.isArray(rows) ||
     rows.length === 0 || rows.length > maximum) throw new Error('Complete bounded payment ledger required');
   if (!Array.isArray(options.controls) || options.controls.length === 0) throw new Error('Payment ledger controls required');
+  if (!Array.isArray(options.complete_companies) || !options.complete_companies.length ||
+    new Set(options.complete_companies).size !== options.complete_companies.length ||
+    options.complete_companies.some((company) => !/^[A-Za-z0-9]{1,10}$/.test(company))) {
+    throw new Error('Explicit complete payment-company coverage required');
+  }
 
   const expected = new Map<string, PaymentStatusControl>();
   for (const control of options.controls) {
@@ -254,6 +261,11 @@ export function calculatePaymentStatuses(
   }
   calculateInvoiced(invoiceRows, invoiceOptions);
   validatePaymentCompleteness(paymentRows, paymentOptions);
+  const completePaymentCompanies = new Set(paymentOptions.complete_companies);
+  if (invoiceRows.some((row) => !completePaymentCompanies.has(row.company_code)) ||
+    paymentRows.some((row) => !completePaymentCompanies.has(row.company_code))) {
+    throw new Error('Payment source coverage is missing for an invoice company');
+  }
   calculatePaid(paymentRows, paymentOptions.currency_decimals);
   const selected = new Set(companies);
   const invoiceLines = new Map<string, InvoiceRow>();

@@ -24,7 +24,8 @@ async function mockAgeing(page, options = {}) {
   const coverage = options.coverage ?? [coverageRow('S001'), coverageRow('S002')];
   const groups = options.groups ?? [groupRow(0), groupRow(1), groupRow(2), groupRow(3)];
   const requests = [];
-  const initial = gate(); const later = gate();
+  const initial = gate(); const later = gate(); const pendingExport = gate();
+  let currentVersion = VERSION; let heldExport = false;
   let failedPage = false; let failedExport = false;
   await page.route(/\/odata\/v4\/commitment-ageing\//, async (route) => {
     const url = new URL(route.request().url());
@@ -47,11 +48,17 @@ async function mockAgeing(page, options = {}) {
       }
       const selected = query.get('companies'); const source = coverageRead ? coverage : groups;
       const scoped = selected === 'all' ? source : source.filter((row) => selected.split(',').includes(row.company_code));
-      return route.fulfill({ json: { value: scoped.slice(skip, skip + Number(query.get('$top') ?? 200)) } });
+      const versioned = scoped.map((row) => ({ ...row, version: currentVersion }));
+      return route.fulfill({ json: { value: versioned.slice(skip, skip + Number(query.get('$top') ?? 200)) } });
     }
     if (path.includes('/export')) {
+      if (!heldExport && options.holdExport && path.includes(`/export${options.holdExport}(`)) {
+        heldExport = true; pendingExport.start(); await pendingExport.wait;
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The old snapshot changed' } } });
+      }
       if (!failedExport && options.failExport && path.includes(`/export${options.failExport}(`)) {
         failedExport = true;
+        if (options.bumpVersionOnExportConflict) currentVersion += 1;
         return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The published snapshot changed' } } });
       }
       const xlsx = path.includes("format='xlsx'");
@@ -59,7 +66,7 @@ async function mockAgeing(page, options = {}) {
     }
     return route.continue();
   });
-  return { requests, initial, later };
+  return { requests, initial, later, pendingExport };
 }
 
 async function openAgeing(page, companies = ['S001', 'S002'], dates = true) {
@@ -165,6 +172,23 @@ test('409 on paging or export withholds the old snapshot and actions', async ({ 
   await panel.getByRole('group', { name: 'Export Commitment Ageing groups' }).getByRole('button', { name: 'CSV' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Commitment Ageing/ })).toHaveCount(0);
+});
+
+test('a delayed old export conflict cannot clear a refreshed snapshot', async ({ page }) => {
+  const mock = await mockAgeing(page, { holdExport: 'Coverage', failExport: 'Groups', bumpVersionOnExportConflict: true });
+  await openAgeing(page); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  const coverageExport = panel.getByRole('group', { name: 'Export Commitment Ageing coverage' }).getByRole('button', { name: 'CSV' });
+  await coverageExport.click(); await mock.pendingExport.started;
+  await panel.getByRole('group', { name: 'Export Commitment Ageing groups' }).getByRole('button', { name: 'CSV' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 13')).toBeVisible();
+  const lateResponse = page.waitForResponse((response) => response.url().includes('/exportCoverage('));
+  mock.pendingExport.release(); expect((await lateResponse).status()).toBe(409);
+  await page.evaluate(() => new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
+  await expect(panel.getByRole('alert')).toHaveCount(0); await expect(panel.getByText('Data version 13')).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(2);
+  await expect(panel.getByRole('group', { name: 'Export Commitment Ageing coverage' }).getByRole('button', { name: 'CSV' })).toBeVisible();
+  expect(mock.requests.find(({ path }) => path.includes('/exportCoverage(')).path).toContain('expected_version=12');
 });
 
 test('changing company scope cancels a pending later page', async ({ page }) => {

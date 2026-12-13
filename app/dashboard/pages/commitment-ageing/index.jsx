@@ -104,13 +104,14 @@ function GroupsTable({ rows }) {
   </>;
 }
 
-function Exports({ companies, version, onError }) {
+function Exports({ companies, version, generation, onError }) {
   async function download(entity, format) {
+    const startedGeneration = generation;
     const functionName = entity === 'Coverage' ? 'exportCoverage' : 'exportGroups';
     try {
       const response = await request(`${SERVICE}${functionName}(companies=${text(companies)},format='${format}',expected_version=${version})`);
       await save(response, `jod_commitment-ageing-${entity.toLowerCase()}_v${version}.${format}`);
-    } catch (failure) { onError(failure); }
+    } catch (failure) { onError(failure, startedGeneration); }
   }
   return <div className="commitment-ageing-exports">
     <div role="group" aria-label="Export Commitment Ageing coverage"><span>Coverage</span>
@@ -128,6 +129,7 @@ function Page({ view }) {
   const [loading, setLoading] = useState(null);
   const [reload, setReload] = useState(0);
   const controllerRef = useRef(null);
+  const generationRef = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -149,7 +151,8 @@ function Page({ view }) {
     };
   }, [view, reload]);
 
-  function handleFailure(failure) {
+  function handleFailure(failure, generation = generationRef.current) {
+    if (generation !== generationRef.current) return;
     setError(failure);
     if (isVersionConflict(failure)) {
       controllerRef.current?.abort();
@@ -200,7 +203,7 @@ function Page({ view }) {
     {error && <p role="alert" className="commitment-ageing-error">
       {versionChanged ? 'The snapshot version changed while this report was loading, paging, or exporting. Previous values and export actions are withheld. '
         : `Commitment Ageing could not be loaded or exported: ${error.message}. `}
-      {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
+      {versionChanged && <button type="button" onClick={() => { generationRef.current += 1; setReload((value) => value + 1); }}>Refresh report</button>}
     </p>}
     {!data && !error && <p role="status" className="commitment-ageing-status">Loading Commitment Ageing snapshot…</p>}
     {data && <>
@@ -220,7 +223,7 @@ function Page({ view }) {
         <GroupsTable rows={data.groups} />
       </section>
       {loading && <p role="status" className="commitment-ageing-status">Loading more {loading.toLowerCase()} rows…</p>}
-      {data.version !== null && <Exports companies={view.companies} version={data.version} onError={handleFailure} />}
+      {data.version !== null && <Exports companies={view.companies} version={data.version} generation={generationRef.current} onError={handleFailure} />}
     </>}
   </section>;
 }

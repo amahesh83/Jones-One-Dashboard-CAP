@@ -87,5 +87,3 @@ test('Received refuses a present but unusable TCURX precision instead of treatin
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
   assert.equal(rows.length, 0);
 });
-
-

@@ -21,6 +21,17 @@ export async function buildCommitmentAgeing(
   if ('date_from' in options || 'date_to' in options) {
     throw new Error('Commitment ageing publication requires a full-period canonical ledger');
   }
+  calculateCommitmentAgeing(rows, options);
+  for (const company of options.companies) {
+    if (!rows.some((row) => row.company_code === company) ||
+        !options.controls.some((control) => control.company_code === company) ||
+        !options.progress_controls.some((control) => control.company_code === company)) {
+      throw new Error('Commitment ageing company requires canonical rows and 4.4 source controls');
+    }
+  }
+  if (rows.some((row) => row.document_key.length > 10 || row.line_key.length > 5)) {
+    throw new Error('Commitment ageing keys exceed CORE storage width');
+  }
   const [companies, currencies] = await Promise.all([
     db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client })),
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),

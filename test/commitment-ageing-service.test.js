@@ -151,3 +151,24 @@ test('commitment ageing checks same-load company currency, precision and full-pe
     options({ date_from: '2026-01-01', date_to: '2026-01-31' })), /full-period canonical ledger/);
   assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.CommitmentAgeingCoverage')), []);
 });
+
+test('commitment ageing refuses a selected company without canonical rows and source controls', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db, { companies: { ...scenario.company_currencies, S003: 'JPY' } });
+  const selected = options({ companies: [...scenario.companies, 'S003'],
+    company_currencies: { ...scenario.company_currencies, S003: 'JPY' } });
+  await assert.rejects(buildCommitmentAgeing(app.db, load_id, scenario.rows, selected), /canonical rows and 4\.4 source controls/);
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.CommitmentAgeingCoverage').where({ load_id })), []);
+});
+
+test('commitment ageing refuses canonical keys wider than its CORE columns before writing', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const longDocument = scenario.rows.map((row, index) => index === 0 ? { ...row, document_key: 'LONG-DOCUMENT-01' } : row);
+  const longLine = scenario.rows.map((row, index) => index === 0 ? { ...row, line_key: '000001' } : row);
+  await assert.rejects(buildCommitmentAgeing(app.db, load_id, longDocument, options()), /keys exceed CORE storage width/);
+  await assert.rejects(buildCommitmentAgeing(app.db, load_id, longLine, options()), /keys exceed CORE storage width/);
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.CommitmentAgeingCoverage').where({ load_id })), []);
+});

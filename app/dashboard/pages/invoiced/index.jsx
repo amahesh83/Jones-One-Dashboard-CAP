@@ -122,6 +122,73 @@ function SupplierClasses({ view, version, onRefresh }) {
   );
 }
 
+function exactMagnitude(amount, scale) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(amount));
+  if (!match) return 0n;
+  const fraction = (match[3] ?? '').padEnd(scale, '0');
+  const magnitude = BigInt(`${match[2]}${fraction}`);
+  return match[1] === '-' ? -magnitude : magnitude;
+}
+
+function CompanyBars({ totals }) {
+  const groups = Map.groupBy(totals, (item) => `${item.basis}|${item.currency}`);
+
+  return (
+    <section className="company-bars" aria-label="Invoiced by company">
+      <h3>Invoiced by company</h3>
+      <p>Each bar is one invoice source. Company, basis, currency and source remain separate.</p>
+      <div className="company-bars-visual" role="img" aria-label="Company totals with PO and No PO sources shown separately, grouped by basis and currency">
+        {[...groups].map(([key, items]) => {
+          const [basis, currency] = key.split('|');
+          const scale = Math.max(0, ...items.map((item) => String(item.total).split('.')[1]?.length ?? 0));
+          const magnitudes = items.map((item) => exactMagnitude(item.total, scale));
+          const max = magnitudes.reduce((largest, value) => {
+            const magnitude = value < 0n ? -value : value;
+            return magnitude > largest ? magnitude : largest;
+          }, 0n);
+          return (
+            <div className="company-bars-group" key={key}>
+              <h4>{basis === 'LOCAL' ? 'Local' : 'Document'} · {currency}</h4>
+              {items.map((item, index) => {
+                const value = magnitudes[index];
+                const width = max > 0n ? Number((value < 0n ? -value : value) * 5000n / max) / 100 : 0;
+                return (
+                  <div className="company-bar-row" data-origin={item.origin} key={`${item.company_code}|${item.origin}`}>
+                    <span>{item.company_code} · {item.origin === 'PO' ? 'PO' : 'No PO'}</span>
+                    <span className="company-bar-track" aria-hidden="true">
+                      <span className={`company-bar-fill${value < 0n ? ' negative' : ''}`}
+                        style={{ width: `${width}%` }} />
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+      <p className="company-bars-table-hint">On narrow screens, scroll the exact totals table horizontally to read every amount.</p>
+      <div className="company-bars-table-wrap" role="region" aria-label="Exact company totals table" tabIndex="0">
+        <table className="company-bars-table">
+          <caption className="visually-hidden">Exact Invoiced amounts and line counts by company, basis, currency and source</caption>
+          <thead><tr><th>Company</th><th>Basis</th><th>Currency</th><th>Source</th><th>Total</th><th>Lines</th></tr></thead>
+          <tbody>
+            {totals.map((item) => (
+              <tr key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin}`}>
+                <td>{item.company_code}</td>
+                <td>{item.basis === 'LOCAL' ? 'Local' : 'Document'}</td>
+                <td>{item.currency}</td>
+                <td>{item.origin === 'PO' ? 'PO' : 'No PO'}</td>
+                <td className="amount">{item.total}</td>
+                <td className="amount">{item.lines}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 function Card({ card, view }) {
   return (
     <section aria-label="Invoiced">
@@ -135,21 +202,7 @@ function Card({ card, view }) {
       )}
       {MESSAGES[card.readiness] && <p role="status">{MESSAGES[card.readiness](card)}</p>}
       {card.totals.length > 0 && (
-        <table>
-          <thead><tr><th>Company</th><th>Basis</th><th>Currency</th><th>Source</th><th>Total</th><th>Lines</th></tr></thead>
-          <tbody>
-            {card.totals.map((t) => (
-              <tr key={`${t.company_code} ${t.basis} ${t.currency} ${t.origin}`}>
-                <td>{t.company_code}</td>
-                <td>{t.basis === 'LOCAL' ? 'Local' : 'Document'}</td>
-                <td>{t.currency}</td>
-                <td>{t.origin === 'PO' ? 'PO' : 'No PO'}</td>
-                <td className="amount">{t.total}</td>
-                <td className="amount">{t.lines}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <CompanyBars totals={card.totals} />
       )}
       <Explanation card={card} />
     </section>

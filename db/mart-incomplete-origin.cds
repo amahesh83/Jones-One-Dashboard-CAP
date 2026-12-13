@@ -1,0 +1,46 @@
+using { jod.core } from './core-incomplete-origin';
+using { jod.mart.Versions } from './mart';
+
+namespace jod.mart;
+
+@jod.measure: 'incomplete-origin'
+view IncompleteOriginGroups as select from core.IncompleteOriginGroups as result
+  inner join Versions as batch on batch.load_id = result.load_id and batch.measure = 'incomplete-origin' and batch.status = 'checked'
+{
+  key batch.version,
+  key result.company_code,
+  key result.basis,
+  key result.currency,
+      result.metric_revision,
+      result.expected_origins,
+      result.po_total,
+      result.non_po_total,
+      result.total_text,
+      result.missing_origins
+};
+
+@jod.measure: 'incomplete-origin'
+view IncompleteOriginDetails as select from core.IncompleteOriginDetails as detail
+  inner join Versions as batch on batch.load_id = detail.load_id and batch.measure = 'incomplete-origin' and batch.status = 'checked'
+{
+  key batch.version,
+  key detail.company_code,
+  key detail.basis,
+  key detail.currency,
+  key detail.origin,
+  key detail.row_key
+};
+
+@jod.measure: 'incomplete-origin'
+view IncompleteOriginCoverage as select from core.IncompleteOriginCoverage as coverage
+  inner join Versions as batch on batch.load_id = coverage.load_id and batch.measure = 'incomplete-origin' and batch.status = 'checked'
+{
+  key batch.version,
+  key coverage.company_code,
+  key coverage.basis,
+  key coverage.currency,
+      coverage.metric_revision,
+      coverage.expected_origins,
+      coverage.source_rows,
+      coverage.source_total_text
+};

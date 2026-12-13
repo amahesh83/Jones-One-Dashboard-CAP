@@ -1,6 +1,6 @@
 # Incomplete invoice origin
 
-Status: **synthetic calculation only; consumes canonical invoice groups; not reconciled to SAP.**
+Status: **synthetic calculation and CORE/MART publication; not reconciled to SAP or exposed through a service.**
 
 ## Definition
 
@@ -33,9 +33,9 @@ Amounts are inherited as exact decimal strings from the canonical Invoiced calcu
 
 ## Reconciliation test
 
-No SAP reconciliation is claimed. The pure calculation preserves present origin amounts and source row keys; Finance must set the required origins before it runs. A missing setting is an error, not an inferred business rule.
+No SAP reconciliation is claimed. The synthetic publisher preserves present origin amounts as exact decimal text and source row keys, checks source counts and signed amounts, and makes only a checked version publishable. Finance must set the required origins before it runs. A missing setting is an error, not an inferred business rule.
 
 ## Open points
 
 - Finance must record step 0.9's required-origin rule. Until then, no runtime default is supplied.
-- SAP mapping, publication and UI integration are out of scope.
+- SAP mapping, service/export and UI integration are out of scope.

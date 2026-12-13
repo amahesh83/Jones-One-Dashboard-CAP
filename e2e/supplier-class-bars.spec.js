@@ -1,4 +1,41 @@
 import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+async function auditSupplierPanel(page) {
+  await page.addScriptTag({ content: axe.source });
+  return page.locator('.supplier-class-panel').evaluate(async (panel) => {
+    const { violations } = await panel.ownerDocument.defaultView.axe.run(panel);
+    return violations.map(({ id, impact, help, nodes }) => ({
+      id,
+      impact,
+      help,
+      targets: nodes.map((node) => node.target),
+    }));
+  });
+}
+
+for (const theme of ['light', 'dark']) {
+  for (const state of ['loaded', 'error']) {
+    test(`supplier class panel passes axe in ${theme} theme (${state})`, async ({ page }) => {
+      if (state === 'error') {
+        await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'Service temporarily unavailable', code: 'Unavailable' } }),
+        }));
+      }
+      await page.goto('/');
+      if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+      await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+      await page.getByRole('button', { name: 'Show' }).click();
+      const panel = page.getByRole('region', { name: 'Supplier classes' });
+      if (state === 'loaded') await expect(panel.locator('.supplier-class-total').first()).toBeVisible();
+      else await expect(panel.getByRole('alert')).toBeVisible();
+
+      expect(await auditSupplierPanel(page)).toEqual([]);
+    });
+  }
+}
 
 test('supplier class chart uses the applied company scope and reloads on reapply', async ({ page }) => {
   const requests = [];

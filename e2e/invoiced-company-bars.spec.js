@@ -104,5 +104,3 @@ test('company bars scale signed exact amounts without combining currencies or so
   expect(await positive.evaluate((element) => Number.parseFloat(element.style.width))).toBe(50);
   await expect(chart.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' })).toBeVisible();
 });
-
-

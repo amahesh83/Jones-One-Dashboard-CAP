@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
+import { buildAllocation } from '../srv/core-allocation.ts';
+import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
 import { allocatePlanned, applySavedScope, parseSavedScope } from '../srv/measures/allocation.ts';
 
 const root = new URL('../parity/allocation/', import.meta.url);
@@ -67,4 +71,73 @@ test('signed rounding edge cases match the pinned reference, including a scoped 
     expected.sign_rounding.negative_first_scope_amounts);
   const positive = allocatePlanned([input.sign_rounding.positive], input.options);
   assert.deepEqual(positive.map(row => row.amount), expected.sign_rounding.positive_amounts);
+});
+
+test('synthetic canonical allocation stores exact shares and publishes company/basis/currency coverage', async (t) => {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const sourceLines = input.lines.map((line) => ({ company_code: line.company_code, document_key: line.document_key,
+    line_key: line.line_key, basis: line.basis, currency: line.currency, amount: line.amount, category: 'PO' }));
+  sourceLines.push({ company_code: 'C001', document_key: 'PRECISION', line_key: '01', basis: 'DOCUMENT',
+    currency: 'XYZ', amount: '0.123456789', category: 'PO' });
+  const accountRows = input.lines.flatMap((line) => line.shares.map((share) => ({
+    company_code: line.company_code, document_key: line.document_key, line_key: line.line_key, ...share,
+  })));
+  const controls = {
+    companies: [{ company_code: 'C001', source_line_count: 4, account_row_count: 6 }],
+    source_totals: [
+      { company_code: 'C001', period: 'ALL', basis: 'DOCUMENT', currency: 'EUR', lines: 1, total: '0.10' },
+      { company_code: 'C001', period: 'ALL', basis: 'LOCAL', currency: 'JPY', lines: 1, total: '10' },
+      { company_code: 'C001', period: 'ALL', basis: 'DOCUMENT', currency: 'BHD', lines: 1, total: '2.000' },
+      { company_code: 'C001', period: 'ALL', basis: 'DOCUMENT', currency: 'XYZ', lines: 1, total: '0.123456789' },
+    ],
+  };
+  const options = { ...input.options, currency_decimals: { ...input.options.currency_decimals, XYZ: 9 } };
+  const precisionRow = { company_code: 'C001', document_key: 'PRECISION', line_key: '01', basis: 'DOCUMENT',
+    currency: 'XYZ', account_line: '', cost_center: '', wbs_element: '', gl_account: '', amount: '0.123456789', category: 'PO' };
+  const built = await buildAllocation(db, load_id, sourceLines, accountRows, options, controls);
+  assert.deepEqual(built.lines, [...expected.allocated.map((row) => ({ ...row, category: 'PO' })), precisionRow]);
+  assert.deepEqual(built.coverage.map(({ company_code, source_line_count, account_row_count }) =>
+    [company_code, source_line_count, account_row_count]), [['C001', 4, 6]]);
+  assert.deepEqual(built.groups.map(({ company_code, basis, currency, source_line_count, allocated_share_count, unassigned_line_count }) =>
+    [company_code, basis, currency, source_line_count, allocated_share_count, unassigned_line_count]), [
+    ['C001', 'DOCUMENT', 'BHD', 1, 1, 1], ['C001', 'DOCUMENT', 'EUR', 1, 4, 0],
+    ['C001', 'DOCUMENT', 'XYZ', 1, 1, 1], ['C001', 'LOCAL', 'JPY', 1, 2, 0],
+  ]);
+  const staged = await stageAllocation(db, load_id, built);
+  assert.equal(staged.status, 'checked');
+  await publishAllocation(db, staged.version);
+  const lines = await db.run(cds.ql.SELECT.from('jod.mart.AllocationLines').where({ version: staged.version }));
+  const groups = await db.run(cds.ql.SELECT.from('jod.mart.AllocationGroups').where({ version: staged.version }));
+  assert.equal(lines.length, expected.allocated.length + 1);
+  assert.equal(groups.length, 4);
+  assert.equal(groups.find(({ currency }) => currency === 'BHD').unassigned_line_count, 1);
+  assert.equal(String(groups.find(({ currency }) => currency === 'XYZ').allocated_total), '0.123456789');
+});
+
+test('allocation refuses orphan account rows and source-control count mismatches before writing', async (t) => {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const sourceLines = input.lines.map((line) => ({ company_code: line.company_code, document_key: line.document_key,
+    line_key: line.line_key, basis: line.basis, currency: line.currency, amount: line.amount, category: 'PO' }));
+  const accounts = input.lines.flatMap((line) => line.shares.map((share) => ({
+    company_code: line.company_code, document_key: line.document_key, line_key: line.line_key, ...share,
+  })));
+  const controls = {
+    companies: [{ company_code: 'C001', source_line_count: 3, account_row_count: 6 }], source_totals: [
+      { company_code: 'C001', period: 'ALL', basis: 'DOCUMENT', currency: 'EUR', lines: 1, total: '0.10' },
+      { company_code: 'C001', period: 'ALL', basis: 'LOCAL', currency: 'JPY', lines: 1, total: '10' },
+      { company_code: 'C001', period: 'ALL', basis: 'DOCUMENT', currency: 'BHD', lines: 1, total: '2.000' },
+    ],
+  };
+  await assert.rejects(buildAllocation(db, load_id, sourceLines, accounts.slice(1), input.options, controls), /account row controls/);
+  await assert.rejects(buildAllocation(db, load_id, sourceLines, [...accounts, { ...accounts[0], document_key: 'ORPHAN' }],
+    input.options, controls), /no selected PO line/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id }))).length, 0);
 });

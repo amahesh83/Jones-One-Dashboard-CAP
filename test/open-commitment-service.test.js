@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
@@ -23,16 +24,17 @@ function expectedControls() {
   return [...grouped.values()];
 }
 
-async function seedLoad(db, source = 'synthetic') {
-  const load_id = 'open-commitment-load-000000000000';
+async function seedLoad(db, { source = 'synthetic', omitCompany, precisionOverrides = {} } = {}) {
+  const load_id = randomUUID();
   await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({
     load_id, source, client: '300', loaded_at: new Date().toISOString(),
   }));
   if (source === 'synthetic') {
     await db.run(cds.ql.INSERT.into('jod.raw.T001').entries(Object.entries(scenario.company_currencies)
+      .filter(([BUKRS]) => BUKRS !== omitCompany)
       .map(([BUKRS, WAERS]) => ({ load_id, source, MANDT: '300', BUKRS, WAERS, BUTXT: `Synthetic ${BUKRS}` }))));
     await db.run(cds.ql.INSERT.into('jod.raw.TCURX').entries(Object.entries(scenario.currency_decimals)
-      .map(([CURRKEY, CURRDEC]) => ({ load_id, source, CURRKEY, CURRDEC }))));
+      .map(([CURRKEY, CURRDEC]) => ({ load_id, source, CURRKEY, CURRDEC: precisionOverrides[CURRKEY] ?? CURRDEC }))));
   }
   return load_id;
 }
@@ -75,8 +77,29 @@ test('Open Commitment builds from canonical synthetic v2 rows, publishes groups,
 test('Open Commitment refuses a non-synthetic load without writing groups', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
-  const load_id = await seedLoad(app.db, 'sap');
+  const load_id = await seedLoad(app.db, { source: 'sap' });
   await assert.rejects(buildOpenCommitment(app.db, load_id, scenario.rows, {}), /synthetic canonical ledger only/);
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.OpenCommitmentGroups').where({ load_id }));
+  assert.equal(rows.length, 0);
+});
+
+test('Open Commitment refuses canonical rows when load masters disagree or the input is date-bounded', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const options = {
+    currency_decimals: scenario.currency_decimals, company_currencies: scenario.company_currencies,
+    controls: scenario.controls.map(([basis, company_code, currency, count, total]) => ({ basis, company_code, currency, count, total })),
+    progress_controls: scenario.progress_controls.map(([basis, company_code, currency, received, invoiced]) =>
+      ({ basis, company_code, currency, received, invoiced })),
+    settings: scenario.settings, companies: scenario.companies,
+  };
+  const missingCompanyLoad = await seedLoad(app.db, { omitCompany: 'S002' });
+  await assert.rejects(buildOpenCommitment(app.db, missingCompanyLoad, scenario.rows, options), /company currency does not match/);
+  const precisionLoad = await seedLoad(app.db, { precisionOverrides: { BHD: 2 } });
+  await assert.rejects(buildOpenCommitment(app.db, precisionLoad, scenario.rows, options), /precision does not match/);
+  const boundedLoad = await seedLoad(app.db);
+  await assert.rejects(buildOpenCommitment(app.db, boundedLoad, scenario.rows,
+    { ...options, date_from: '2026-01-10', date_to: '2026-01-20' }), /full-period canonical ledger/);
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.core.OpenCommitmentGroups'));
   assert.equal(rows.length, 0);
 });

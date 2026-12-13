@@ -105,8 +105,21 @@ function Exports({ companies, version, onError }) {
   }
   return (
     <div className="po-counts-exports" aria-label="Export PO counts">
-      <div><strong>Company counts</strong><button type="button" onClick={() => download('Companies', 'csv')}>Export CSV</button><button type="button" onClick={() => download('Companies', 'xlsx')}>Export Excel</button></div>
-      <div><strong>Vendor counts</strong><button type="button" onClick={() => download('Vendors', 'csv')}>Export CSV</button><button type="button" onClick={() => download('Vendors', 'xlsx')}>Export Excel</button></div>
+      {['Companies', 'Vendors'].map((dataset) => {
+        const datasetLabel = dataset === 'Companies' ? 'company counts' : 'vendor counts';
+        const legend = dataset === 'Companies' ? 'Company counts' : 'Vendor counts';
+        return (
+          <fieldset key={dataset}>
+            <legend>{legend}</legend>
+            {['csv', 'xlsx'].map((format) => (
+              <button type="button" key={format} aria-label={`Export ${format === 'csv' ? 'CSV' : 'Excel'} for ${datasetLabel}`}
+                onClick={() => download(dataset, format)}>
+                Export {format === 'csv' ? 'CSV' : 'Excel'}
+              </button>
+            ))}
+          </fieldset>
+        );
+      })}
       <p>Exports include the service publication coverage shown above. The dashboard date range is not applied.</p>
     </div>
   );

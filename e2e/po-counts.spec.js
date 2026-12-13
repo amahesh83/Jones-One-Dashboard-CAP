@@ -41,12 +41,14 @@ async function mockPoCounts(page, { failPinnedVendorOnce = false } = {}) {
     }
     if (path.includes('/exportCompanies(')) {
       const csv = '\uFEFFcompany_code,date_from,date_to,po_headers,po_lines\r\nS001,2025-01-01,2025-01-31,23,145\r\n';
-      await route.fulfill({ status: 200, contentType: 'text/csv', body: csv });
+      const xlsx = path.includes("format='xlsx'");
+      await route.fulfill({ status: 200, contentType: xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv', body: xlsx ? 'synthetic workbook fixture' : csv });
       return;
     }
     if (path.includes('/exportVendors(')) {
       const csv = '\uFEFFcompany_code,date_from,date_to,vendor_code,currency,po_count\r\nS001,2025-01-01,2025-01-31,V100,EUR,4\r\n';
-      await route.fulfill({ status: 200, contentType: 'text/csv', body: csv });
+      const xlsx = path.includes("format='xlsx'");
+      await route.fulfill({ status: 200, contentType: xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv', body: xlsx ? 'synthetic workbook fixture' : csv });
       return;
     }
     await route.continue();
@@ -105,12 +107,16 @@ test('PO counts keep headers, lines, vendor currencies and service coverage dist
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
   expect(await violations(panel)).toEqual([]);
 
-  const downloadCompany = page.waitForEvent('download');
-  await panel.getByRole('button', { name: 'Export CSV' }).nth(0).click();
-  expect((await downloadCompany).suggestedFilename()).toBe('jod_po-counts-companies_v7.csv');
-  const downloadVendor = page.waitForEvent('download');
-  await panel.getByRole('button', { name: 'Export CSV' }).nth(1).click();
-  expect((await downloadVendor).suggestedFilename()).toBe('jod_po-counts-vendors_v7.csv');
+  for (const [accessibleName, filename] of [
+    ['Export CSV for company counts', 'jod_po-counts-companies_v7.csv'],
+    ['Export CSV for vendor counts', 'jod_po-counts-vendors_v7.csv'],
+    ['Export Excel for company counts', 'jod_po-counts-companies_v7.xlsx'],
+    ['Export Excel for vendor counts', 'jod_po-counts-vendors_v7.xlsx'],
+  ]) {
+    const download = page.waitForEvent('download');
+    await panel.getByRole('button', { name: accessibleName, exact: true }).click();
+    expect((await download).suggestedFilename()).toBe(filename);
+  }
 
   const collectionRequests = requests.filter(({ path }) => path.endsWith('/Companies') || path.endsWith('/Vendors'));
   expect(collectionRequests.length).toBeGreaterThanOrEqual(2);
@@ -122,10 +128,11 @@ test('PO counts keep headers, lines, vendor currencies and service coverage dist
   const vendorRead = collectionRequests.find(({ path }) => path.endsWith('/Vendors'));
   expect(vendorRead.search.get('expected_version')).toBe('7');
   const exportRequests = requests.filter(({ path }) => path.includes('/export'));
-  expect(exportRequests).toHaveLength(2);
+  expect(exportRequests).toHaveLength(4);
   for (const { path, search } of exportRequests) {
     expect(path).toContain("companies='S001'");
     expect(path).toContain('expected_version=7');
+    expect(path).toMatch(/format='(?:csv|xlsx)'/);
     expect(search.has('date_from')).toBe(false);
     expect(search.has('date_to')).toBe(false);
   }

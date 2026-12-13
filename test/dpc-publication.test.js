@@ -81,6 +81,21 @@ test('DPC RAW amounts are shifted by TCURX before exact calculation', async (t) 
   assert.equal(result.groups[0].certified_period, '200000');
 });
 
+test('DPC keeps parked NULL amounts excluded and still refuses selected NULL amounts', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: null }).where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DCPNR: '0000000005',
+  }));
+  const result = await buildDpc(db, load_id, { windows, source_counts, fi_controls: [] });
+  assert.equal(result.groups[0].certified_period, '2000.00');
+
+  const selectedLoad = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: null }).where({
+    load_id: selectedLoad, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRS: '0001',
+  }));
+  await assert.rejects(buildDpc(db, selectedLoad, { windows, source_counts, fi_controls: [] }), /missing AMT_DOCCUR_NET/);
+});
 test('DPC refuses a malformed TCURX row instead of coercing it to zero decimals', async (t) => {
   const db = await database(t);
   const load_id = await loadSynthetic(db, 'down-payments');

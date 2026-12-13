@@ -66,6 +66,7 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
     if (!Number.isInteger(precision) || precision < 0 || precision > 6) throw new Error('DPC currency precision is invalid');
   }
   const canonicalSegments = segments.map((row) => {
+    if (row.AMT_DOCCUR_NET == null || row.AMT_DOCCUR_NET === '') return row;
     const precision = places.get(row.CURRENCY) ?? 2;
     const amount = shiftDecimal(parseDecimal(String(row.AMT_DOCCUR_NET)), 2 - precision);
     return { ...row, AMT_DOCCUR_NET: toFixedDecimal(amount, precision) };

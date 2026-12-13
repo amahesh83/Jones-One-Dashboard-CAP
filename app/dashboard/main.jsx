@@ -1,5 +1,5 @@
 // The shared shell discovers registered pages and keeps the user's selected scope on each page.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 
@@ -60,6 +60,7 @@ function App({ pages }) {
   const [view, setView] = useState(null);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState('home');
+  const [scopeRun, setScopeRun] = useState(0);
   const [theme, setTheme] = useState(() => localStorage.getItem('jod-theme') || 'light');
   const [menuPosition, setMenuPosition] = useState(() => localStorage.getItem('jod-menu') || 'left');
   const [compactHeader, setCompactHeader] = useState(() => localStorage.getItem('jod-header') === 'compact');
@@ -67,6 +68,9 @@ function App({ pages }) {
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const paletteRef = useRef(null);
+  const paletteOpenerRef = useRef(null);
+  const searchButtonRef = useRef(null);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const selectedPage = registered.find((page) => page.id === selected);
@@ -92,7 +96,19 @@ function App({ pages }) {
     const onKeyDown = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        paletteOpenerRef.current = searchButtonRef.current;
         setPaletteOpen(true);
+      }
+      if (paletteOpen && event.key === 'Tab') {
+        const controls = [...(paletteRef.current?.querySelectorAll('input:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])') || [])];
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (first && last && (!paletteRef.current.contains(document.activeElement)
+          || (event.shiftKey && document.activeElement === first)
+          || (!event.shiftKey && document.activeElement === last))) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
       }
       if (paletteOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         const options = [...document.querySelectorAll('.palette-results button')];
@@ -105,7 +121,13 @@ function App({ pages }) {
           options[next].focus();
         }
       }
-      if (event.key === 'Escape') { setPaletteOpen(false); setMenuOpen(false); }
+      if (event.key === 'Escape') {
+        if (paletteOpen) {
+          setPaletteOpen(false);
+          requestAnimationFrame(() => paletteOpenerRef.current?.focus());
+        }
+        setMenuOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -131,7 +153,7 @@ function App({ pages }) {
         <nav className="primary-nav" aria-label="Primary">
           {NAV.map((item) => (
             <button key={item.id} className={`nav-link${selected === item.id ? ' active' : ''}`}
-              type="button" onClick={() => navigate(item.id)} aria-current={selected === item.id ? 'page' : undefined}>
+              type="button" aria-label={item.label} onClick={() => navigate(item.id)} aria-current={selected === item.id ? 'page' : undefined}>
               <span className="nav-icon" aria-hidden="true">{item.icon}</span><span className="nav-label">{item.label}</span>
             </button>
           ))}
@@ -166,7 +188,7 @@ function App({ pages }) {
               aria-controls="scope-panel" onClick={() => setScopeOpen(!scopeOpen)}>
               <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
             </button>
-            <button className="button search-button" type="button" onClick={() => setPaletteOpen(true)}>
+            <button ref={searchButtonRef} className="button search-button" type="button" onClick={(event) => { paletteOpenerRef.current = event.currentTarget; setPaletteOpen(true); }}>
               <span aria-hidden="true">⌕</span> Search <kbd>Ctrl K</kbd>
             </button>
             <button className="icon-button" type="button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
@@ -188,7 +210,7 @@ function App({ pages }) {
               <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
               <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => setScopeOpen(false)}>×</button></div>
             {error && <p role="alert" className="inline-error">{error.message}</p>}
-            {companies ? <CompanyPicker companies={companies} view={view} onApply={(next) => { setView(next); setScopeOpen(false); if (!selectedPage && registered[0]) navigate(registered[0].id); }} />
+            {companies ? <CompanyPicker companies={companies} view={view} onApply={(next) => { setView(next); setScopeRun((run) => run + 1); setScopeOpen(false); if (!selectedPage && registered[0]) navigate(registered[0].id); }} />
               : !error && <p role="status" className="muted">Loading company codes…</p>}
           </section>}
 
@@ -225,7 +247,7 @@ function App({ pages }) {
 
           {selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{Object.keys(pageGroups).find((group) => pageGroups[group].some((page) => page.id === selectedPage.id)) || 'REPORT'}</p>
             <h1>{selectedPage.title}</h1><p className="muted">{view ? scopeLabel : 'Set a company scope to load this report.'}</p></div></div>
-            {view && PageComponent ? <PageComponent view={view} /> : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
+            {view && PageComponent ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={view} /> : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
               <button type="button" className="button button-primary" onClick={() => setScopeOpen(true)}>Choose scope</button></div>}
           </div>}
 
@@ -237,11 +259,11 @@ function App({ pages }) {
         </main>
       </div>
 
-      {paletteOpen && <div className="palette-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPaletteOpen(false); }}>
-        <section className="command-palette panel" role="dialog" aria-modal="true" aria-labelledby="palette-title">
+      {paletteOpen && <div className="palette-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setPaletteOpen(false); requestAnimationFrame(() => paletteOpenerRef.current?.focus()); } }}>
+        <section ref={paletteRef} className="command-palette panel" role="dialog" aria-modal="true" aria-labelledby="palette-title">
           <h2 id="palette-title" className="visually-hidden">Search pages and actions</h2>
           <div className="palette-input"><span aria-hidden="true">⌕</span><input autoFocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search pages and actions…" aria-label="Search pages and actions" />
-            <button className="icon-button" type="button" onClick={() => setPaletteOpen(false)} aria-label="Close search">×</button></div>
+            <button className="icon-button" type="button" onClick={() => { setPaletteOpen(false); requestAnimationFrame(() => paletteOpenerRef.current?.focus()); }} aria-label="Close search">×</button></div>
           <div className="palette-results">{[
             ...NAV.map((item) => ({ label: item.label, detail: 'Page', action: () => navigate(item.id) })),
             ...registered.map((page) => ({ label: page.title, detail: 'Report', action: () => navigate(page.id) })),

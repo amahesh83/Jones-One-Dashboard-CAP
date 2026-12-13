@@ -1,0 +1,80 @@
+import cds from '@sap/cds';
+import { sameAmount, type ControlTotal } from './invoiced.ts';
+import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
+import type { DpcPublication } from './core-dpc.ts';
+
+const equalRows = (actual: any[], expected: any[], decimalFields: string[]): boolean => {
+  const sort = (a: any, b: any) => JSON.stringify(a).localeCompare(JSON.stringify(b));
+  if (actual.length !== expected.length) return false;
+  const left = actual.map(({ load_id: _load, ...row }) => row).sort(sort);
+  const right = expected.map(({ load_id: _load, ...row }) => row).sort(sort);
+  return left.every((row, index) => {
+    const other = right[index];
+    const fields = Object.keys(other);
+    if (fields.length !== Object.keys(row).length) return false;
+    return fields.every((field) => decimalFields.includes(field)
+      ? row[field] == null || other[field] == null ? row[field] == null && other[field] == null
+        : sameAmount(String(row[field]), String(other[field]))
+      : String(row[field] ?? '') === String(other[field] ?? ''));
+  });
+};
+
+function totals(source: DpcPublication['source_counts'], period: string): ControlTotal[] {
+  return source.map((row) => ({ company_code: row.company_code, period, basis: 'COVERAGE',
+    currency: 'XXX', lines: row.chain_rows + row.document_rows + row.segment_rows, total: '0' })) as unknown as ControlTotal[];
+}
+
+function expectedGroups(load_id: string, groups: DpcPublication['groups']) {
+  return groups.map((row) => ({ load_id, company_code: row.company, currency: row.currency,
+    certified_period: row.certified_period, certified_running_total: row.certified_running_total,
+    awaiting_release: row.awaiting_release, released: row.released, payable: row.payable, retention_held: row.retention_held,
+    paid: row.paid, still_to_pay: row.still_to_pay, reconciliation_verdict: row.reconciliation.verdict,
+    awaiting_ledger: row.reconciliation.awaiting_release.ledger, awaiting_control: row.reconciliation.awaiting_release.control,
+    awaiting_difference: row.reconciliation.awaiting_release.difference, awaiting_verdict: row.reconciliation.awaiting_release.verdict,
+    retention_ledger: row.reconciliation.retention_held.ledger, retention_control: row.reconciliation.retention_held.control,
+    retention_difference: row.reconciliation.retention_held.difference, retention_verdict: row.reconciliation.retention_held.verdict,
+    contributing_row_keys: JSON.stringify(row.contributing_row_keys) }));
+}
+function expectedChains(load_id: string, chains: DpcPublication['chains']) {
+  return chains.map((row) => ({ load_id, company_code: row.company, currency: row.currency, chain_id: row.chain,
+    purchase_order: row.purchase_order, purchase_order_item: row.purchase_order_item, vendor_code: row.vendor,
+    flags: JSON.stringify(row.flags), certified_period: row.certified_period, certified_running_total: row.certified_running_total,
+    awaiting_release: row.awaiting_release, released: row.released, payable: row.payable, retention_held: row.retention_held,
+    paid: row.paid, still_to_pay: row.still_to_pay, contributing_row_keys: JSON.stringify(row.contributing_row_keys) }));
+}
+
+export function stageDpc(db: any, load_id: string, expected: DpcPublication): Promise<Staged> {
+  const { SELECT } = (cds as any).ql;
+  return stageMeasure(db, 'down-payment-chains', load_id,
+    totals(expected.source_counts, expected.windows.period.from.slice(0, 7)), async () => {
+      const [coverage, groups, chains] = await Promise.all([
+        db.run(SELECT.from('jod.core.DpcCoverage').where({ load_id })),
+        db.run(SELECT.from('jod.core.DpcGroups').where({ load_id })),
+        db.run(SELECT.from('jod.core.DpcChains').where({ load_id })),
+      ]);
+      const expectedCoverage = expected.source_counts.map((row) => ({ company_code: row.company_code,
+        period_from: expected.windows.period.from, period_through: expected.windows.period.through,
+        running_from: expected.windows.running_total.from, running_through: expected.windows.running_total.through,
+        chain_rows: row.chain_rows, document_rows: row.document_rows, segment_rows: row.segment_rows }));
+      const actualCoverage = coverage.map((row: any) => ({ company_code: row.company_code,
+        period_from: String(row.period_from).slice(0, 10), period_through: String(row.period_through).slice(0, 10),
+        running_from: String(row.running_from).slice(0, 10), running_through: String(row.running_through).slice(0, 10),
+        chain_rows: Number(row.chain_rows), document_rows: Number(row.document_rows), segment_rows: Number(row.segment_rows) }));
+      if (!equalRows(actualCoverage, expectedCoverage, [])) throw new Error('DPC source coverage or windows do not match');
+      if (!equalRows(groups, expectedGroups(load_id, expected.groups), ['certified_period', 'certified_running_total',
+        'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay', 'awaiting_ledger',
+        'awaiting_control', 'awaiting_difference', 'retention_ledger', 'retention_control', 'retention_difference'])) {
+        throw new Error('DPC groups or reconciliation diagnostics do not match the calculated result');
+      }
+      if (!equalRows(chains, expectedChains(load_id, expected.chains), ['certified_period', 'certified_running_total',
+        'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay'])) {
+        throw new Error('DPC chain rows do not match the calculated result');
+      }
+      return totals(coverage.map((row: any) => ({ company_code: row.company_code, chain_rows: Number(row.chain_rows),
+        document_rows: Number(row.document_rows), segment_rows: Number(row.segment_rows) })),
+      String(coverage[0]?.period_from ?? expected.windows.period.from).slice(0, 7));
+    });
+}
+
+export const publishDpc = (db: any, version: number): Promise<void> => publishMeasure(db, 'down-payment-chains', version);
+export const rollbackDpc = (db: any): Promise<number> => rollbackMeasure(db, 'down-payment-chains');

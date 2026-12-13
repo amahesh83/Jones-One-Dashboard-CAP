@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
+import { buildDpc } from '../srv/core-dpc.ts';
+import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
+
+const model = await cds.load(['db', 'srv']);
+async function database(t) {
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  return db;
+}
+const source_counts = [{ company_code: 'S003', chain_rows: 2, document_rows: 8, segment_rows: 16 }];
+const windows = {
+  period: { from: '2025-01-01', through: '2025-01-31' },
+  running_total: { from: '2025-01-01', through: '2025-01-31' },
+};
+
+const fi_controls = [
+  { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '1.00' },
+  { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'S', AMT_DOCCUR_NET: '0.25' },
+  { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '5.50' },
+];
+test('synthetic DPC build stages and publishes separate groups and chains', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls });
+  const expected = { ...calculated, windows, source_counts };
+  const staged = await stageDpc(db, load_id, expected);
+  assert.deepEqual(staged, { version: 1, status: 'checked', problem: '' });
+  await publishDpc(db, staged.version);
+
+  const coverage = await db.run(cds.ql.SELECT.from('jod.mart.DpcCoverage'));
+  const groups = await db.run(cds.ql.SELECT.from('jod.mart.DpcGroups'));
+  const chains = await db.run(cds.ql.SELECT.from('jod.mart.DpcChains').orderBy('chain_id'));
+  assert.equal(coverage.length, 1);
+  assert.equal(String(coverage[0].period_from).slice(0, 10), '2025-01-01');
+  assert.equal(Number(coverage[0].segment_rows), 16);
+  assert.equal(groups.length, 1);
+  assert.equal(String(groups[0].certified_period), '2000.000000');
+  assert.equal(String(groups[0].certified_running_total), '2000.000000');
+  assert.equal(groups[0].reconciliation_verdict, 'mismatch');
+  assert.equal(String(groups[0].awaiting_control), '0.750000');
+  assert.equal(groups[0].awaiting_verdict, 'mismatch');
+  assert.equal(chains.length, 2);
+  assert.equal(chains[0].chain_id, '10');
+  assert.equal(String(chains[0].certified_period), '1000.000000');
+  assert.equal(String(chains[0].paid), '950.000000');
+  assert.equal(JSON.parse(chains[0].contributing_row_keys).length > 0, true);
+});
+
+test('verified source coverage can publish an empty selected period without inventing zero groups', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  const emptyWindow = {
+    period: { from: '2026-01-01', through: '2026-01-31' },
+    running_total: { from: '2025-01-01', through: '2026-01-31' },
+  };
+  const calculated = await buildDpc(db, load_id, { windows: emptyWindow, source_counts, fi_controls: [] });
+  assert.deepEqual(calculated.groups, []);
+  assert.deepEqual(calculated.chains, []);
+  const staged = await stageDpc(db, load_id, { ...calculated, windows: emptyWindow, source_counts });
+  assert.equal(staged.status, 'checked');
+  await publishDpc(db, staged.version);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.mart.DpcGroups'))).length, 0);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }))).length, 1);
+  const coverage = await db.run(cds.ql.SELECT.from('jod.mart.DpcCoverage'));
+  assert.equal(String(coverage[0].period_from).slice(0, 10), '2026-01-01');
+});
+
+test('DPC RAW amounts are shifted by TCURX before exact calculation', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC01').set({ WAERS: 'JPY' }).where({ load_id, MANDT: '300', BUKRS: 'S003' }));
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ CURRENCY: 'JPY' }).where({ load_id, MANDT: '300', BUKRS: 'S003' }));
+  await db.run(cds.ql.UPDATE('jod.raw.TCURX').set({ CURRDEC: 0 }).where({ load_id, CURRKEY: 'JPY' }));
+  const result = await buildDpc(db, load_id, { windows, source_counts, fi_controls: [] });
+  assert.equal(result.groups[0].currency, 'JPY');
+  assert.equal(result.groups[0].certified_period, '200000');
+});
+
+test('DPC keeps parked NULL amounts excluded and still refuses selected NULL amounts', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: null }).where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DCPNR: '0000000005',
+  }));
+  const result = await buildDpc(db, load_id, { windows, source_counts, fi_controls: [] });
+  assert.equal(result.groups[0].certified_period, '2000.00');
+
+  const selectedLoad = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: null }).where({
+    load_id: selectedLoad, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRS: '0001',
+  }));
+  await assert.rejects(buildDpc(db, selectedLoad, { windows, source_counts, fi_controls: [] }), /missing AMT_DOCCUR_NET/);
+});
+test('DPC refuses a malformed TCURX row instead of coercing it to zero decimals', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.INSERT.into('jod.raw.TCURX').entries({ load_id, source: 'synthetic', CURRKEY: 'EUR', CURRDEC: null }));
+  await assert.rejects(buildDpc(db, load_id, { windows, source_counts, fi_controls: [] }), /currency precision/);
+});
+
+test('DPC refuses FI diagnostics that exceed the export currency precision', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  const controls = [{ BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K',
+    SHKZG: 'H', AMT_DOCCUR_NET: '1.001' }];
+  await assert.rejects(buildDpc(db, load_id, { windows, source_counts, fi_controls: controls }), /precision/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }))).length, 0);
+});
+test('DPC refuses input counts that do not cover each source table exactly', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await assert.rejects(buildDpc(db, load_id, {
+    windows, source_counts: [{ ...source_counts[0], segment_rows: 15 }], fi_controls: [],
+  }), /source coverage/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }))).length, 0);
+});
+
+test('DPC staging rejects altered persisted measures', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls });
+  await db.run(cds.ql.UPDATE('jod.core.DpcGroups').set({ certified_period: '2601.00' }).where({ load_id, company_code: 'S003', currency: 'EUR' }));
+  await assert.rejects(stageDpc(db, load_id, { ...calculated, windows, source_counts }), /groups or reconciliation/);
+});

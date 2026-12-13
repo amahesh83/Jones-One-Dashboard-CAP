@@ -102,4 +102,3 @@ test('Received refuses a blank source document key before CORE or publication', 
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
   assert.equal(rows.length, 0);
 });
-

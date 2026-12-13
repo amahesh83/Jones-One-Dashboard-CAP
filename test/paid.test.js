@@ -28,6 +28,23 @@ test('P8: reversal is negative in its own month, not the original payment month'
   ]);
 });
 
+test('P8/P10: later-month reversals keep BHD and JPY precision across companies', () => {
+  const groups = calculatePaid(ledger, precision).groups;
+  const paid = (basis, company, currency, month) => groups
+    .find((group) => group.basis === basis && group.company_code === company && group.currency === currency && group.month === month)
+    ?.classes.find((item) => item.entry_class === 'VENDOR_PAYMENT');
+
+  assert.deepEqual([
+    paid('DOCUMENT', 'S001', 'BHD', '2026-01')?.total,
+    paid('DOCUMENT', 'S001', 'BHD', '2026-02')?.total,
+    paid('DOCUMENT', 'S002', 'JPY', '2026-01')?.total,
+    paid('DOCUMENT', 'S002', 'JPY', '2026-02')?.total,
+    paid('LOCAL', 'S002', 'BHD', '2026-01')?.total,
+    paid('LOCAL', 'S002', 'BHD', '2026-02')?.total,
+  ], ['132.000', '31.900', '1100', '-1100', '0.110', '-0.110']);
+  assert.deepEqual(paid('DOCUMENT', 'S002', 'JPY', '2026-02')?.row_keys, ['0000000002/001']);
+});
+
 test('P5/P7: key-21, unclassified and down-payment amounts stay out of vendor payments', () => {
   const groups = calculatePaid(ledger, precision).groups;
   const january = groups.find((group) => group.basis === 'DOCUMENT' && group.company_code === 'S001' && group.currency === 'BHD' && group.month === '2026-01');

@@ -37,6 +37,10 @@
       ]
     },
     {
+      "basis": "DOCUMENT", "company_code": "S002", "currency": "JPY", "month": "2026-02", "paid_total": "-1100",
+      "classes": [{ "entry_class": "VENDOR_PAYMENT", "total": "-1100", "row_keys": ["0000000002/001"] }]
+    },
+    {
       "basis": "LOCAL", "company_code": "S001", "currency": "JPY", "month": "2026-01", "paid_total": "1320",
       "classes": [
         { "entry_class": "DOWN_PAYMENT", "total": "440", "row_keys": ["1500000006/001"] },
@@ -71,6 +75,10 @@
         { "entry_class": "UNCLASSIFIED", "total": "0.050", "row_keys": ["0000000001/002"] },
         { "entry_class": "VENDOR_PAYMENT", "total": "0.110", "row_keys": ["0000000001/001"] }
       ]
+    },
+    {
+      "basis": "LOCAL", "company_code": "S002", "currency": "BHD", "month": "2026-02", "paid_total": "-0.110",
+      "classes": [{ "entry_class": "VENDOR_PAYMENT", "total": "-0.110", "row_keys": ["0000000002/001"] }]
     }
   ]
 }

@@ -78,7 +78,8 @@ test('Coverage and results use one scoped version and export without dashboard d
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11')).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026-12-12T15:45:00.000Z 8 5 3' })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001 invoice-timing-v1 .* available 3 2 3 0\.0 2 -5 -1/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S002 invoice-timing-v1 .* no_data 0 3 1 null 0 null null/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002 invoice-timing-v1 .* no_data 0 3 1 Not available 0 Not available Not available/ })).toBeVisible();
+  await expect(panel.getByText('null', { exact: true })).toHaveCount(0);
   await expect(panel.getByText('Synthetic name must stay hidden')).toHaveCount(0);
   const lists = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
   expect(lists).toHaveLength(2); expect(lists[0].path.endsWith('/Coverage')).toBe(true);

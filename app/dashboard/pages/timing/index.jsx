@@ -56,7 +56,7 @@ function isVersionConflict(failure) {
 }
 
 function valueText(value) {
-  return value === null ? 'null' : value === undefined ? 'Not returned' : String(value);
+  return value === null ? 'Not available' : value === undefined ? 'Not returned' : String(value);
 }
 
 function scrollTableWithKeyboard(event) {

@@ -74,7 +74,7 @@ function CoverageTable({ rows }) {
     <div className="invoice-timing-table-wrap" role="region" aria-label="Invoice Timing coverage table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
       <table className="invoice-timing-table">
         <caption className="visually-hidden">Invoice Timing publication coverage by company</caption>
-        <thead><tr><th scope="col">Company</th><th scope="col">Publication timestamp</th><th scope="col">Source invoices</th>
+        <thead><tr><th scope="col">Company</th><th scope="col">Data loaded at</th><th scope="col">Source invoices</th>
           <th scope="col">Date-pair rows</th><th scope="col">Ambiguous multi-receipt invoices</th></tr></thead>
         <tbody>{rows.map((row) => <tr key={row.company_code}>
           <th scope="row">{row.company_code}</th><td>{valueText(row.loaded_at)}</td>
@@ -202,7 +202,7 @@ function Page({ view }) {
       <p className="eyebrow">INVOICE TIMING</p>
       <p className="invoice-timing-synthetic">Synthetic publication · not reconciled or certified to SAP</p>
       <p>Invoice-to-receipt matching is not established. Ambiguous multi-receipt invoices remain unscored and are counted separately.</p>
-      <p>The dashboard date range ({dates}) is not applied to this report. Publication timestamps appear in Coverage.</p>
+      <p>The dashboard date range ({dates}) is not applied to this report. The data load timestamp appears in Coverage.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
     </div>
     {error && <p role="alert" className="invoice-timing-error">

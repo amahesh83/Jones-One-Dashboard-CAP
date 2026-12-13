@@ -76,6 +76,7 @@ test('Coverage and results use one scoped version and export without dashboard d
   await expect(panel.getByText('Synthetic publication · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/dashboard date range \(2026-01-01 to 2026-01-31\) is not applied/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11')).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: 'Data loaded at' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026-12-12T15:45:00.000Z 8 5 3' })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001 invoice-timing-v1 .* available 3 2 3 0\.0 2 -5 -1/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S002 invoice-timing-v1 .* no_data 0 3 1 Not available 0 Not available Not available/ })).toBeVisible();

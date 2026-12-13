@@ -1,6 +1,6 @@
 import cds from '@sap/cds';
 import { calculateDownPaymentChains, type DpcWindow } from './measures/downPaymentChains.ts';
-import { compareDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 
 type Counts = { company_code: string; chain_rows: number; document_rows: number; segment_rows: number };
 type Inputs = { windows: DpcWindow; source_counts: Counts[]; fi_controls?: Record<string, string | undefined>[] };
@@ -53,19 +53,38 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
       throw new Error(`DPC source coverage does not match for ${expected.company_code}`);
     }
   }
-  const places = new Map<string, number>(placesRaw.map((row: any) => [String(row.CURRKEY), Number(row.CURRDEC)] as [string, number]));
+  const places = new Map<string, number>();
+  for (const row of placesRaw) {
+    const valid = typeof row.CURRDEC === 'number' || typeof row.CURRDEC === 'string' && /^\d+$/.test(row.CURRDEC);
+    const precision = valid ? Number(row.CURRDEC) : Number.NaN;
+    if (!Number.isInteger(precision) || precision < 0 || precision > 6) throw new Error('DPC currency precision is invalid');
+    places.set(String(row.CURRKEY), precision);
+  }
   for (const row of segments) {
     if (!/^[A-Z]{3,5}$/.test(row.CURRENCY)) throw new Error('DPC currency is missing or invalid');
     const precision = places.get(row.CURRENCY) ?? 2;
     if (!Number.isInteger(precision) || precision < 0 || precision > 6) throw new Error('DPC currency precision is invalid');
   }
-  const result = calculateDownPaymentChains(chains, documents, segments, inputs.windows, inputs.fi_controls ?? []);
-  for (const row of [...result.groups, ...result.chains]) for (const field of AMOUNTS) {
-    const value = parseDecimal(row[field]);
-    const precision = places.get(row.currency) ?? 2;
-    if (compareDecimal(value, parseDecimal(toFixedDecimal(value, precision))) !== 0) {
+  const canonicalSegments = segments.map((row) => {
+    const precision = places.get(row.CURRENCY) ?? 2;
+    const amount = shiftDecimal(parseDecimal(String(row.AMT_DOCCUR_NET)), 2 - precision);
+    return { ...row, AMT_DOCCUR_NET: toFixedDecimal(amount, precision) };
+  });
+  const result = calculateDownPaymentChains(chains, documents, canonicalSegments, inputs.windows, inputs.fi_controls ?? []);
+  const diagnostics = ['awaiting_ledger', 'awaiting_control', 'awaiting_difference',
+    'retention_ledger', 'retention_control', 'retention_difference'] as const;
+  const validateAmount = (currency: string, value: string | null, field: string): void => {
+    if (value === null) return;
+    const precision = places.get(currency) ?? 2;
+    if (compareDecimal(parseDecimal(value), parseDecimal(toFixedDecimal(parseDecimal(value), precision))) !== 0) {
       throw new Error(`DPC ${field} exceeds currency precision`);
     }
+  };
+  for (const row of result.groups) for (const field of diagnostics) validateAmount(row.currency, row.reconciliation[
+    field.startsWith('awaiting') ? 'awaiting_release' : 'retention_held'][field.endsWith('ledger') ? 'ledger'
+      : field.endsWith('control') ? 'control' : 'difference'], field);
+  for (const row of [...result.groups, ...result.chains]) for (const field of AMOUNTS) {
+    validateAmount(row.currency, row[field], field);
   }
   const coverage = inputs.source_counts.map((row) => ({ load_id, ...row,
     period_from: inputs.windows.period.from, period_through: inputs.windows.period.through,

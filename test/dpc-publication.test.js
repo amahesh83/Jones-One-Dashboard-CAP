@@ -70,6 +70,32 @@ test('verified source coverage can publish an empty selected period without inve
   assert.equal(String(coverage[0].period_from).slice(0, 10), '2026-01-01');
 });
 
+test('DPC RAW amounts are shifted by TCURX before exact calculation', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC01').set({ WAERS: 'JPY' }).where({ load_id, MANDT: '300', BUKRS: 'S003' }));
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ CURRENCY: 'JPY' }).where({ load_id, MANDT: '300', BUKRS: 'S003' }));
+  await db.run(cds.ql.UPDATE('jod.raw.TCURX').set({ CURRDEC: 0 }).where({ load_id, CURRKEY: 'JPY' }));
+  const result = await buildDpc(db, load_id, { windows, source_counts, fi_controls: [] });
+  assert.equal(result.groups[0].currency, 'JPY');
+  assert.equal(result.groups[0].certified_period, '200000');
+});
+
+test('DPC refuses a malformed TCURX row instead of coercing it to zero decimals', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.INSERT.into('jod.raw.TCURX').entries({ load_id, source: 'synthetic', CURRKEY: 'EUR', CURRDEC: null }));
+  await assert.rejects(buildDpc(db, load_id, { windows, source_counts, fi_controls: [] }), /currency precision/);
+});
+
+test('DPC refuses FI diagnostics that exceed the export currency precision', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  const controls = [{ BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K',
+    SHKZG: 'H', AMT_DOCCUR_NET: '1.001' }];
+  await assert.rejects(buildDpc(db, load_id, { windows, source_counts, fi_controls: controls }), /precision/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }))).length, 0);
+});
 test('DPC refuses input counts that do not cover each source table exactly', async (t) => {
   const db = await database(t);
   const load_id = await loadSynthetic(db, 'down-payments');

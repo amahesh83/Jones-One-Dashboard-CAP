@@ -27,6 +27,7 @@
     "@playwright/test": "1.65.0",
     "@sap/cds-dk": "10.2.1",
     "@types/node": "24.10.1",
+    "axe-core": "4.14.1",
     "esbuild": "0.28.2",
     "eslint": "9.39.5",
     "react": "19.3.1",

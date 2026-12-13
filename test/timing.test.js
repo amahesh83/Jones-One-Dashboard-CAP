@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
+import { buildTiming } from '../srv/core-timing.ts';
+import { publishTiming, stageTiming } from '../srv/timing-publish.ts';
 import { calculateInvoiceTiming, invoiceLag, isOverdue, MAX_INVOICE_ROWS, parseTimingSettings } from '../srv/measures/timing.ts';
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const input = json('../parity/timing/input/pairs.json');
 const expected = json('../parity/timing/expected.json');
 const settingsText = readFileSync(new URL('../config/timing-settings.json', import.meta.url), 'utf8');
+
+async function companyControls(db, load_id, counts = {}) {
+  const companies = await db.run(cds.ql.SELECT.from('jod.raw.T001').where({ load_id, source: 'synthetic', MANDT: '300' }));
+  return companies.map(({ BUKRS }) => ({ company_code: BUKRS,
+    source_invoice_count: counts[BUKRS]?.source_invoice_count ?? 0, ambiguous_invoices: counts[BUKRS]?.ambiguous_invoices ?? 0 }));
+}
 
 test('B9 invoice lag matches the reference example, including unknown dates and a negative exception', () => {
   assert.deepEqual(calculateInvoiceTiming(input.pairs, input.ambiguous_invoices), expected);
@@ -100,4 +110,67 @@ test('timing settings and overdue dates refuse invalid values rather than guessi
   ]) assert.throws(() => parseTimingSettings(raw), /settings/i);
   assert.throws(() => isOverdue('2026-02-30', '2026-03-01', 3), /date/i);
   for (const tolerance of [-1, 31, 1.5, true]) assert.throws(() => isOverdue('2026-01-01', '2026-01-10', tolerance), /tolerance/i);
+});
+
+test('synthetic Timing publication preserves parity, company coverage and unscored ambiguity', async (t) => {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const pairs = input.pairs.map(([received_date, invoice_date], index) => ({ company_code: 'S001', pair_key: `I${index + 1}`, received_date, invoice_date }));
+  const controls = await companyControls(db, load_id, {
+    S001: { source_invoice_count: 7, ambiguous_invoices: input.ambiguous_invoices },
+    S002: { source_invoice_count: 2, ambiguous_invoices: 2 },
+  });
+  const built = await buildTiming(db, load_id, pairs, controls);
+  assert.deepEqual(built.groups[0], { load_id, company_code: 'S001', ...expected });
+  assert.deepEqual([built.coverage[0].source_invoice_count, built.coverage[0].pair_rows, built.coverage[0].ambiguous_invoices], [7, 5, 2]);
+  assert.deepEqual([built.groups[1].status, built.groups[1].measured, built.groups[1].unknown,
+    built.groups[1].ambiguous_invoices, built.groups[1].median_days], ['no_data', 0, 0, 2, null]);
+
+  const staged = await stageTiming(db, load_id, built);
+  assert.equal(staged.status, 'checked');
+  await publishTiming(db, staged.version);
+  const coverage = await db.run(cds.ql.SELECT.from('jod.mart.TimingCoverage').orderBy('company_code'));
+  const groups = await db.run(cds.ql.SELECT.from('jod.mart.TimingGroups').orderBy('company_code'));
+  assert.deepEqual(coverage.filter((row) => ['S001', 'S002'].includes(row.company_code))
+    .map((row) => [row.company_code, Number(row.source_invoice_count), Number(row.ambiguous_invoices)]), [['S001', 7, 2], ['S002', 2, 2]]);
+  assert.deepEqual(groups.filter((row) => ['S001', 'S002'].includes(row.company_code))
+    .map((row) => [row.company_code, row.status, Number(row.measured), Number(row.ambiguous_invoices), row.median_days === null ? null : String(row.median_days)]), [
+      ['S001', 'available', 3, 2, '0.0'], ['S002', 'no_data', 0, 2, null],
+    ]);
+});
+
+test('Timing refuses mismatched source coverage and duplicate pair keys before writing CORE rows', async (t) => {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const pairs = [{ company_code: 'S001', pair_key: 'same', received_date: '2026-01-10', invoice_date: '2026-01-15' }];
+  await assert.rejects(buildTiming(db, load_id, pairs, await companyControls(db, load_id, {
+    S001: { source_invoice_count: 3, ambiguous_invoices: 1 },
+  })), /coverage does not reconcile/);
+  await assert.rejects(buildTiming(db, load_id, [], [
+    { company_code: 'S001', source_invoice_count: 0, ambiguous_invoices: 0 },
+  ]), /every company in the load/);
+  await assert.rejects(buildTiming(db, load_id, [...pairs, ...pairs], await companyControls(db, load_id, {
+    S001: { source_invoice_count: 3, ambiguous_invoices: 1 },
+  })), /pair key is duplicated/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.TimingCoverage').where({ load_id }))).length, 0);
+});
+
+test('Timing staging detects a changed CORE summary before creating a checked version', async (t) => {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const built = await buildTiming(db, load_id,
+    [{ company_code: 'S001', pair_key: 'I1', received_date: '2026-01-10', invoice_date: '2026-01-15' }],
+    await companyControls(db, load_id, { S001: { source_invoice_count: 2, ambiguous_invoices: 1 } }));
+  await db.run(cds.ql.UPDATE('jod.core.TimingGroups').set({ measured: 0 }).where({ load_id, company_code: 'S001' }));
+  await assert.rejects(stageTiming(db, load_id, built), /CORE groups differ/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'invoice-timing' }))).length, 0);
 });

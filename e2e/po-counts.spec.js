@@ -1,0 +1,143 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+async function violations(panel) {
+  return panel.evaluate(async (element) => {
+    const result = await element.ownerDocument.defaultView.axe.run(element);
+    return result.violations.map(({ id, impact, help, nodes }) => ({
+      id, impact, help, targets: nodes.map((node) => node.target),
+    }));
+  });
+}
+
+const companyRows = [
+  { version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31', po_headers: 23, po_lines: 145 },
+];
+const vendorRows = [
+  { version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31', vendor_code: 'V100', currency: 'EUR', po_count: 4 },
+  { version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31', vendor_code: 'V100', currency: 'USD', po_count: 2 },
+  { version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31', vendor_code: 'V200', currency: 'EUR', po_count: 7 },
+];
+
+async function mockPoCounts(page, { failPinnedVendorOnce = false } = {}) {
+  const requests = [];
+  let failed = false;
+  await page.route(/\/odata\/v4\/po-counts\//, async (route) => {
+    const url = new URL(route.request().url());
+    const path = decodeURIComponent(url.pathname);
+    requests.push({ path, search: url.searchParams });
+    if (path.endsWith('/Companies')) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: companyRows }) });
+      return;
+    }
+    if (path.endsWith('/Vendors')) {
+      if (failPinnedVendorOnce && !failed && url.searchParams.get('expected_version') === '7') {
+        failed = true;
+        await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published version changed' } }) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: vendorRows }) });
+      return;
+    }
+    if (path.includes('/exportCompanies(')) {
+      const csv = '\uFEFFcompany_code,date_from,date_to,po_headers,po_lines\r\nS001,2025-01-01,2025-01-31,23,145\r\n';
+      await route.fulfill({ status: 200, contentType: 'text/csv', body: csv });
+      return;
+    }
+    if (path.includes('/exportVendors(')) {
+      const csv = '\uFEFFcompany_code,date_from,date_to,vendor_code,currency,po_count\r\nS001,2025-01-01,2025-01-31,V100,EUR,4\r\n';
+      await route.fulfill({ status: 200, contentType: 'text/csv', body: csv });
+      return;
+    }
+    await route.continue();
+  });
+  return requests;
+}
+
+async function openPoCounts(page) {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByLabel('Posted from').fill('2026-01-01');
+  await page.getByLabel('Posted to').fill('2026-01-31');
+  await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('button', { name: 'PO counts' }).click();
+  await expect(page.getByRole('region', { name: 'Purchase order counts' })).toBeVisible();
+}
+
+test('PO counts keep headers, lines, vendor currencies and service coverage distinct; exports pin the shown version', async ({ page }) => {
+  const requests = await mockPoCounts(page);
+  await openPoCounts(page);
+  const panel = page.getByRole('region', { name: 'Purchase order counts' });
+  await expect(panel.getByText('The selected dashboard date range is not applied to these service counts.')).toBeVisible();
+  await expect(panel.getByText('Data version 7')).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 2025-01-01 – 2025-01-31 23 145' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 V100 EUR 2025-01-01 – 2025-01-31 4' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 V100 USD 2025-01-01 – 2025-01-31 2' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 V200 EUR 2025-01-01 – 2025-01-31 7' })).toBeVisible();
+  await expect(panel.getByText('Synthetic S001')).toHaveCount(0);
+
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const dimensions = await panel.evaluate((element) => ({
+      width: element.clientWidth,
+      scrollWidth: element.scrollWidth,
+      table: element.querySelector('.po-counts-table-wrap'),
+    }));
+    expect(dimensions.scrollWidth, `PO counts page at ${width}px`).toBeLessThanOrEqual(dimensions.width);
+    for (const table of await panel.locator('.po-counts-table-wrap').all()) {
+      const scrollWidth = await table.evaluate((element) => element.scrollWidth);
+      const clientWidth = await table.evaluate((element) => element.clientWidth);
+      expect(scrollWidth).toBeGreaterThan(clientWidth);
+      await expect(panel.getByText('On narrow screens, focus and scroll this table horizontally to reach every column.')).toHaveCount(2);
+      await table.evaluate((element) => { element.scrollLeft = 0; });
+      await table.focus();
+      await table.press('ArrowRight');
+      expect(await table.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      for (let step = 0; step < 10; step += 1) await table.press('ArrowRight');
+      expect(await table.evaluate((element) => element.scrollLeft + element.clientWidth)).toBeGreaterThanOrEqual(scrollWidth);
+    }
+    await expect(panel.getByRole('row', { name: 'S001 V100 USD 2025-01-01 – 2025-01-31 2' })).toBeVisible();
+  }
+
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  expect(await violations(panel)).toEqual([]);
+
+  const downloadCompany = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Export CSV' }).nth(0).click();
+  expect((await downloadCompany).suggestedFilename()).toBe('jod_po-counts-companies_v7.csv');
+  const downloadVendor = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Export CSV' }).nth(1).click();
+  expect((await downloadVendor).suggestedFilename()).toBe('jod_po-counts-vendors_v7.csv');
+
+  const collectionRequests = requests.filter(({ path }) => path.endsWith('/Companies') || path.endsWith('/Vendors'));
+  expect(collectionRequests.length).toBeGreaterThanOrEqual(2);
+  for (const { search } of collectionRequests) {
+    expect(search.get('companies')).toBe('S001');
+    expect(search.has('date_from')).toBe(false);
+    expect(search.has('date_to')).toBe(false);
+  }
+  const vendorRead = collectionRequests.find(({ path }) => path.endsWith('/Vendors'));
+  expect(vendorRead.search.get('expected_version')).toBe('7');
+  const exportRequests = requests.filter(({ path }) => path.includes('/export'));
+  expect(exportRequests).toHaveLength(2);
+  for (const { path, search } of exportRequests) {
+    expect(path).toContain("companies='S001'");
+    expect(path).toContain('expected_version=7');
+    expect(search.has('date_from')).toBe(false);
+    expect(search.has('date_to')).toBe(false);
+  }
+});
+
+test('PO counts withhold the first view if its version changes before the vendor read', async ({ page }) => {
+  await mockPoCounts(page, { failPinnedVendorOnce: true });
+  await openPoCounts(page);
+  const panel = page.getByRole('region', { name: 'Purchase order counts' });
+  await expect(panel.getByRole('alert')).toContainText('previous values are withheld');
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Refresh counts' }).click();
+  await expect(panel.getByText('Data version 7')).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 2025-01-01 – 2025-01-31 23 145' })).toBeVisible();
+});

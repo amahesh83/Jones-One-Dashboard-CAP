@@ -33,7 +33,8 @@ const invoiceOptions = {
 };
 const precision = { USD: 2, EUR: 2, JPY: 0 };
 const paymentOptions = {
-  source_id: 'lifecycle-synthetic-v1', currency_decimals: precision, company_currencies: { S001: 'JPY' },
+  source_id: 'lifecycle-synthetic-v1', complete_companies: ['S001'], currency_decimals: precision,
+  company_currencies: { S001: 'JPY' },
   controls: [
     { basis: 'DOCUMENT', company_code: 'S001', currency: 'USD', count: 7, gross: '540.00', net: '540.00' },
     { basis: 'DOCUMENT', company_code: 'S001', currency: 'EUR', count: 1, gross: '100.00', net: '100.00' },
@@ -112,7 +113,8 @@ test('4.8 mixed invoice origin shares one status while preserving each origin am
     invoiceRows.filter(({ document_key }) => document_key === 'I8'),
     { ...invoiceOptions, controls: [['DOCUMENT', 'S001', 'USD', 2, '130.00'], ['LOCAL', 'S001', 'JPY', 2, '130']] },
     i8Payments,
-    { source_id: 'lifecycle-i8-synthetic-v1', currency_decimals: precision, company_currencies: { S001: 'JPY' }, controls: [
+    { source_id: 'lifecycle-i8-synthetic-v1', complete_companies: ['S001'], currency_decimals: precision,
+      company_currencies: { S001: 'JPY' }, controls: [
       { basis: 'DOCUMENT', company_code: 'S001', currency: 'USD', count: 1, gross: '50.00', net: '50.00' },
       { basis: 'LOCAL', company_code: 'S001', currency: 'JPY', count: 1, gross: '50', net: '50' },
     ] }, ['S001'],
@@ -172,7 +174,33 @@ test('4.8 refuses an incomplete invoice ledger when its signed controls are unch
 test('4.8 checks complete payment controls before applying company scope', () => {
   const outsideCompany = { ...paymentRows[0], company_code: 'S002', payment_key: '7011', invoice_key: 'OUTSIDE' };
   assert.throws(() => calculatePaymentStatuses(invoiceRows, invoiceOptions, [...paymentRows, outsideCompany],
-    { ...paymentOptions, company_currencies: { S001: 'JPY', S002: 'JPY' } }, ['S001']), /controls differ/);
+    { ...paymentOptions, company_currencies: { S001: 'JPY', S002: 'JPY' } }, ['S001']), /coverage|controls differ/);
+});
+
+test('4.8 requires explicit payment coverage for every invoice company before reporting UNPAID', () => {
+  const s002Invoice = { ...invoiceRows[0], company_code: 'S002', document_key: 'S002-I1',
+    currency_local: 'JPY', net_local: '100' };
+  const rows = [...invoiceRows, s002Invoice];
+  const controls = [
+    ...invoiceOptions.controls,
+    ['DOCUMENT', 'S002', 'USD', 1, '100.00'], ['LOCAL', 'S002', 'JPY', 1, '100'],
+  ];
+  const options = { ...invoiceOptions, company_currencies: { S001: 'JPY', S002: 'JPY' }, controls };
+  assert.throws(() => calculatePaymentStatuses(rows, options, paymentRows, paymentOptions, ['S001', 'S002']), /coverage/);
+  const covered = calculatePaymentStatuses(rows, options, paymentRows,
+    { ...paymentOptions, complete_companies: ['S001', 'S002'] }, ['S001', 'S002']);
+  assert.deepEqual(covered.groups.filter(({ company_code }) => company_code === 'S002').map(({ status, invoice_count, document_net }) =>
+    [status, invoice_count, document_net]), [['UNPAID', 1, '100.00']]);
+});
+
+test('4.8 allows a zero-row payment extract only for explicitly covered invoice companies', () => {
+  const empty = calculatePaymentStatuses(invoiceRows, invoiceOptions, [],
+    { ...paymentOptions, controls: [] }, ['S001']);
+  assert.deepEqual(empty.groups.map(({ origin, status, invoice_count }) => [origin, status, invoice_count]), [
+    ['NON_PO', 'UNPAID', 2], ['PO', 'REVERSED', 1], ['PO', 'UNPAID', 5],
+  ]);
+  assert.throws(() => calculatePaymentStatuses(invoiceRows, invoiceOptions, [],
+    { ...paymentOptions, complete_companies: [], controls: [] }, ['S001']), /coverage/);
 });
 
 test('4.8 applies invoice-date bounds to documents and payment-date bounds to down payments only', () => {

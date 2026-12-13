@@ -171,7 +171,7 @@ export function calculatePoLineStatuses(rows: OpenCommitmentRow[], options: Open
 export function validatePaymentInvoiceReference(entryType: unknown, invoiceKey: unknown): void {
   if (entryType === 'DOWN_PAYMENT' && invoiceKey === '') return;
   if (entryType === 'DOWN_PAYMENT' || typeof invoiceKey !== 'string' || invoiceKey.length === 0 ||
-    invoiceKey !== invoiceKey.trim() || !/^[\x20-\x7e]+$/.test(invoiceKey)) {
+    invoiceKey !== invoiceKey.trim() || !/^[\p{L}\p{M}\p{N}\p{P}\p{S} ]+$/u.test(invoiceKey)) {
     throw new Error('Invalid payment invoice reference');
   }
 }

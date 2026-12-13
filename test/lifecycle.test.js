@@ -18,6 +18,7 @@ test('lifecycle payment invoice references preserve canonical keys and the down-
   const ordinaryPayment = paymentRows.find(({ entry_type }) => entry_type !== 'DOWN_PAYMENT');
   assert.ok(ordinaryPayment);
   assert.doesNotThrow(() => validatePaymentInvoiceReference(ordinaryPayment.entry_type, ordinaryPayment.invoice_key));
+  assert.doesNotThrow(() => validatePaymentInvoiceReference('CLEARING', 'INV-É7'));
   assert.doesNotThrow(() => validatePaymentInvoiceReference('DOWN_PAYMENT', ''));
   for (const invoiceKey of [' INV-EXAMPLE ', '', 'INV-EXAMPLE\t']) {
     assert.throws(() => validatePaymentInvoiceReference('CASH_PAYMENT', invoiceKey), /Invalid payment invoice reference/);

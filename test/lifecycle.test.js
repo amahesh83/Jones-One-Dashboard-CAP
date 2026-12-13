@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parseCsv } from '../srv/measures/csv.ts';
-import { calculateLifecycle, calculatePaymentStatuses, PAYMENT, PO_LINE_VOCABULARY, UNKNOWN } from '../srv/measures/lifecycle.ts';
+import { calculateLifecycle, calculatePaymentStatuses, PAYMENT, PO_LINE_VOCABULARY, UNKNOWN,
+  validatePaymentInvoiceReference } from '../srv/measures/lifecycle.ts';
 
 const json = (url) => JSON.parse(readFileSync(new URL(url, import.meta.url), 'utf8'));
 const csv = (url) => {
@@ -12,6 +13,17 @@ const csv = (url) => {
 const scenario = json('../parity/open-commitment/input/scenario.json');
 const invoiceRows = csv('../parity/lifecycle/input/invoices.csv');
 const paymentRows = csv('../parity/lifecycle/input/payments.csv');
+
+test('lifecycle payment invoice references preserve canonical keys and the down-payment exception', () => {
+  const ordinaryPayment = paymentRows.find(({ entry_type }) => entry_type !== 'DOWN_PAYMENT');
+  assert.ok(ordinaryPayment);
+  assert.doesNotThrow(() => validatePaymentInvoiceReference(ordinaryPayment.entry_type, ordinaryPayment.invoice_key));
+  assert.doesNotThrow(() => validatePaymentInvoiceReference('DOWN_PAYMENT', ''));
+  for (const invoiceKey of [' INV-EXAMPLE ', '', 'INV-EXAMPLE\t']) {
+    assert.throws(() => validatePaymentInvoiceReference('CASH_PAYMENT', invoiceKey), /Invalid payment invoice reference/);
+  }
+  assert.throws(() => validatePaymentInvoiceReference('DOWN_PAYMENT', 'INV-EXAMPLE'), /Invalid payment invoice reference/);
+});
 
 function poOptions(overrides = {}) {
   return {

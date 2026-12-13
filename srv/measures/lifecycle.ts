@@ -168,6 +168,14 @@ export function calculatePoLineStatuses(rows: OpenCommitmentRow[], options: Open
     }));
 }
 
+export function validatePaymentInvoiceReference(entryType: unknown, invoiceKey: unknown): void {
+  if (entryType === 'DOWN_PAYMENT' && invoiceKey === '') return;
+  if (entryType === 'DOWN_PAYMENT' || typeof invoiceKey !== 'string' || invoiceKey.length === 0 ||
+    invoiceKey !== invoiceKey.trim() || !/^[\x20-\x7e]+$/.test(invoiceKey)) {
+    throw new Error('Invalid payment invoice reference');
+  }
+}
+
 function paymentSign(row: PaymentStatusRow): 1n | -1n {
   return row.reversal === 'Y' ? -1n : 1n;
 }
@@ -310,14 +318,13 @@ export function calculatePaymentStatuses(
     const net = parseDecimal(row.net_document);
     toFixedDecimal(net, places);
     if (net.coefficient < 0n) throw new Error('Payment net amount must be unsigned');
-    if ((row.entry_type === 'DOWN_PAYMENT') !== (row.invoice_key === '')) throw new Error('Invoice reference required except for down payments');
+    validatePaymentInvoiceReference(row.entry_type, row.invoice_key);
     if (!selected.has(row.company_code)) continue;
     if (row.entry_type === 'DOWN_PAYMENT') {
       if (!inRange(row.payment_date)) continue;
       downPayments.set(row.company_code, (downPayments.get(row.company_code) ?? 0) + (row.reversal === 'Y' ? -1 : 1));
       continue;
     }
-    if (!row.invoice_key) throw new Error('Invoice reference required except for down payments');
     const documentKey = JSON.stringify([row.company_code, row.invoice_key]);
     const document = documents.get(documentKey);
     if (document && row.currency_document !== document.currency) mismatched.add(documentKey);

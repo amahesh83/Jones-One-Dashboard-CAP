@@ -6,7 +6,7 @@ import { publishMeasure } from '../srv/publish.ts';
 import { stageReceived } from '../srv/received-publish.ts';
 import { grant, startServer } from './server.js';
 
-async function seed(db, { factors = true, badPrecision = false } = {}) {
+async function seed(db, { factors = true, badPrecision = false, blankReceipt = false } = {}) {
   const load_id = 'received-synthetic-load';
   const insert = (table, entries) => db.run(cds.ql.INSERT.into(table).entries(entries));
   await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({
@@ -31,7 +31,7 @@ async function seed(db, { factors = true, badPrecision = false } = {}) {
     BPMNG, MENGE: BPMNG,
   });
   await insert('jod.raw.EKBE', [
-    event('5000000001', '0001', '20260120', '2.000'),
+    event(blankReceipt ? '' : '5000000001', '0001', '20260120', '2.000'),
     event('5000000002', '0001', '20260125', '0.500', 'H'),
     event('5000000003', '0001', '20260126', '0.000'),
     event('5000000004', '0001', '20260127', '9.000', 'S', '1', '4500000001', 'EUR'),
@@ -67,7 +67,14 @@ test('Received synthetic wiring values events, checks controls, scopes reads and
   assert.deepEqual(rows.map((row) => [row.amount_document, row.amount_local]), [['2.000000', '4.000000'], ['-0.500000', '-1.000000'], ['0.000000', '0.000000']]);
   assert.equal((await app.call('viewer', 'received/Events?companies=S001')).status, 200);
   assert.equal((await app.call('viewer', 'received/Events?companies=S002')).status, 403);
-  assert.equal((await app.call('viewer', "received/exportEvents(companies='S001',format='csv',expected_version=1)?$format=json")).status, 200);
+  const exported = await app.call('viewer', "received/exportEvents(companies='S001',date_from=2026-01-25,date_to=2026-01-26,format='csv',expected_version=1)?$format=json");
+  assert.equal(exported.status, 200);
+  const csv = exported.bytes.toString('utf8');
+  assert.match(csv, /5000000002/);
+  assert.match(csv, /5000000003/);
+  assert.doesNotMatch(csv, /5000000001/); // the event before the requested posting-date range
+  assert.match(csv, /-0\.500/); // three-decimal BHD is formatted without RAW's six-place storage padding
+  assert.match(csv, /-1(?:,|\r?\n)/); // zero-decimal JPY is formatted without fractional places
 });
 
 test('Received refuses missing foreign factors without writing a partial CORE load', async (t) => {
@@ -84,6 +91,15 @@ test('Received refuses a present but unusable TCURX precision instead of treatin
   t.after(app.stop);
   const load_id = await seed(app.db, { badPrecision: true });
   await assert.rejects(buildReceived(app.db, load_id), /currency precision is unsupported/);
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
+  assert.equal(rows.length, 0);
+});
+
+test('Received refuses a blank source document key before CORE or publication', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seed(app.db, { blankReceipt: true });
+  await assert.rejects(buildReceived(app.db, load_id), /receipt document key is missing or malformed/);
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
   assert.equal(rows.length, 0);
 });

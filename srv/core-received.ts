@@ -29,6 +29,13 @@ function currencyPlaces(currency: string, places: Record<string, unknown>): numb
   return value;
 }
 
+function requireIdentity(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim() || value !== value.trim()) {
+    throw new Error(`Received ${label} is missing or malformed`);
+  }
+  return value;
+}
+
 export interface ReceivedControl {
   company_code: string; period: string; basis: string; currency: string; lines: number; total: string;
 }
@@ -59,10 +66,16 @@ export async function buildReceived(db: any, load_id: string, categories: string
   const rows: Record<string, unknown>[] = [];
   for (const event of events) {
     if (event.VGABE !== '1') continue;
-    const order = orders.get(event.EBELN) as any;
+    const orderKey = requireIdentity(event.EBELN, 'PO key');
+    const lineKey = requireIdentity(event.EBELP, 'PO line key');
+    const yearKey = requireIdentity(event.GJAHR, 'fiscal year key');
+    const receiptKey = requireIdentity(event.BELNR, 'receipt document key');
+    const receiptLine = requireIdentity(event.BUZEI, 'receipt line key');
+    const accountAssignment = requireIdentity(event.ZEKKN, 'account-assignment key');
+    const order = orders.get(orderKey) as any;
     if (!order) throw new Error('Received event has no PO header');
     if (!categories.includes(order.BSTYP)) continue;
-    const item = poItems.get(`${event.EBELN}\0${event.EBELP}`) as any;
+    const item = poItems.get(`${orderKey}\0${lineKey}`) as any;
     if (!item) throw new Error('Received event has no PO item');
     const localCurrency = companyCurrency.get(order.BUKRS) as string | undefined;
     if (!localCurrency || !/^[A-Z]{3}$/.test(localCurrency) || !/^[A-Z]{3}$/.test(order.WAERS)) {
@@ -93,9 +106,9 @@ export async function buildReceived(db: any, load_id: string, categories: string
       input.to_factor = String(found.TFACT);
     }
     const valued = calculateReceivedEvent(input);
-    rows.push({ load_id, company_code: order.BUKRS, document_key: event.EBELN, line_key: event.EBELP,
-      year_key: event.GJAHR, receipt_key: event.BELNR, receipt_line: event.BUZEI,
-      account_assignment: event.ZEKKN, posting_date: date(String(event.BUDAT), 'receipt posting date'),
+    rows.push({ load_id, company_code: order.BUKRS, document_key: orderKey, line_key: lineKey,
+      year_key: yearKey, receipt_key: receiptKey, receipt_line: receiptLine,
+      account_assignment: accountAssignment, posting_date: date(String(event.BUDAT), 'receipt posting date'),
       ...valued });
   }
   await db.tx(async (tx: any) => {

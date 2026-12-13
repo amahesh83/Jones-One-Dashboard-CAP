@@ -15,8 +15,11 @@ async function auditSupplierPanel(page) {
 }
 
 for (const theme of ['light', 'dark']) {
-  for (const state of ['loaded', 'error']) {
+  for (const state of ['loaded', 'error', 'loading', 'empty', 'not-published']) {
     test(`supplier class panel passes axe in ${theme} theme (${state})`, async ({ page }) => {
+      let releaseSupplierResponse;
+      let requestIntercepted = false;
+      const emptyResult = { version: 1, groups: [], not_published: [] };
       if (state === 'error') {
         await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({
           status: 503,
@@ -24,15 +27,41 @@ for (const theme of ['light', 'dark']) {
           body: JSON.stringify({ error: { message: 'Service temporarily unavailable', code: 'Unavailable' } }),
         }));
       }
+      if (state === 'loading') {
+        const responseGate = new Promise((resolve) => { releaseSupplierResponse = resolve; });
+        await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, async (route) => {
+          requestIntercepted = true;
+          await responseGate;
+          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(emptyResult) });
+        });
+      }
+      if (state === 'empty' || state === 'not-published') {
+        const body = state === 'empty' ? emptyResult : { ...emptyResult, not_published: ['S002'] };
+        await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({
+          status: 200, contentType: 'application/json', body: JSON.stringify(body),
+        }));
+      }
       await page.goto('/');
       if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
       await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+      if (state === 'not-published') await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
       await page.getByRole('button', { name: 'Show' }).click();
       const panel = page.getByRole('region', { name: 'Supplier classes' });
       if (state === 'loaded') await expect(panel.locator('.supplier-class-total').first()).toBeVisible();
-      else await expect(panel.getByRole('alert')).toBeVisible();
+      if (state === 'error') await expect(panel.getByRole('alert')).toBeVisible();
+      if (state === 'loading') {
+        await expect(panel.getByText('Loading supplier classes…')).toBeVisible();
+        await expect.poll(() => requestIntercepted).toBe(true);
+      }
+      if (state === 'empty') await expect(panel.getByText('No supplier class amounts in this scope.')).toBeVisible();
+      if (state === 'not-published') await expect(panel.getByText('Not published for: S002.')).toBeVisible();
 
-      expect(await auditSupplierPanel(page)).toEqual([]);
+      try {
+        expect(await auditSupplierPanel(page)).toEqual([]);
+      } finally {
+        releaseSupplierResponse?.();
+      }
+      if (state === 'loading') await expect(panel.getByText('No supplier class amounts in this scope.')).toBeVisible();
     });
   }
 }

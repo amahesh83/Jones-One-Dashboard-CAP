@@ -112,12 +112,12 @@ function SupplierClasses({ view, version, onRefresh }) {
         {error.code === 'VersionChanged' ? 'The data version changed before this breakdown loaded. ' : `Supplier classes could not be loaded: ${error.message}. `}
         {error.code === 'VersionChanged' && <button type="button" onClick={onRefresh}>Refresh report</button>}
       </p>}
-      {!result && !error && <p role="status" className="muted">Loading supplier classes…</p>}
-      {result && result.groups.length === 0 && <p role="status" className="muted">No supplier class amounts in this scope.</p>}
+      {!result && !error && <p role="status" className="supplier-class-status">Loading supplier classes…</p>}
+      {result && result.groups.length === 0 && <p role="status" className="supplier-class-status">No supplier class amounts in this scope.</p>}
       {result?.groups.map((group) => (
         <SupplierClassGroup key={`${group.company_code}|${group.basis}|${group.currency}`} group={group} />
       ))}
-      {result?.not_published?.length > 0 && <p role="note" className="muted">Not published for: {result.not_published.join(', ')}.</p>}
+      {result?.not_published?.length > 0 && <p role="note" className="supplier-class-status">Not published for: {result.not_published.join(', ')}.</p>}
     </section>
   );
 }

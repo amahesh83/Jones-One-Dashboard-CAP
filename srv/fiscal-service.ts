@@ -3,12 +3,12 @@ import { exportRows } from './export.ts';
 import { recordQuery } from './audit.ts';
 import { chosenCompanies, refuse } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
-import { compareFiscalPeriodAmounts, type CompanyFiscalCalendar } from './measures/fiscal-periods.ts';
+import { compareFiscalPeriodAmounts, fiscalPeriodComparisons, type CompanyFiscalCalendar, type FiscalPeriodKey } from './measures/fiscal-periods.ts';
 import { checkVersion, liveVersion } from './summary.ts';
 
 async function compare(db: any, user: any, data: any) {
   const { SELECT } = (cds as any).ql;
-  if (!/^\d{4}$/.test(String(data.fiscal_year)) || !Number.isInteger(data.fiscal_period) || data.fiscal_period < 1 || data.fiscal_period > 16) {
+  if (!/^\d{4}$/.test(String(data.fiscal_year)) || Number(data.fiscal_year) < 1 || !Number.isInteger(data.fiscal_period) || data.fiscal_period < 1 || data.fiscal_period > 16) {
     refuse(400, 'Choose a four-digit fiscal year and period 1 through 16');
   }
   if (!['DOCUMENT', 'LOCAL'].includes(data.basis)) refuse(400, 'basis must be DOCUMENT or LOCAL');
@@ -16,10 +16,11 @@ async function compare(db: any, user: any, data: any) {
   const companies = await chosenCompanies(db, user.id, data.companies);
   const live = await liveVersion(db, companies, 'fiscal-periods');
   checkVersion(live, data.expected_version);
-  const [calendars, rows] = await Promise.all([
-    db.run(SELECT.from('jod.core.FiscalPeriodCalendar').where({ load_id: live.load_id, company_code: { in: live.published } })),
-    db.run(SELECT.from('jod.core.FiscalPeriodTotals').where({ load_id: live.load_id, company_code: { in: live.published }, basis: data.basis })),
-  ]);
+  const previousYear = String(Number(data.fiscal_year) - 1).padStart(4, '0');
+  const calendars = await db.run(SELECT.from('jod.core.FiscalPeriodCalendar')
+    .where({ load_id: live.load_id, company_code: { in: live.published }, fiscal_year: { in: [data.fiscal_year, previousYear] } })
+    .limit(5001));
+  if (calendars.length > 5000) refuse(422, 'Narrow the company selection: too many fiscal calendar definitions', 'TooManyRows');
   const byCompany = new Map<string, CompanyFiscalCalendar>();
   for (const row of calendars) {
     const calendar = byCompany.get(row.company_code) ?? {
@@ -31,13 +32,33 @@ async function compare(db: any, user: any, data: any) {
     byCompany.set(row.company_code, calendar);
   }
   const selected = { fiscalYear: data.fiscal_year, period: data.fiscal_period };
+  const needed = new Map<string, { company_code: string; period: FiscalPeriodKey }>();
   for (const company of live.published) {
     const calendar = byCompany.get(company);
     if (!calendar) throw new Error(`Published fiscal calendar is missing for ${company}`);
     if (!calendar.periods.some((period) => period.fiscalYear === selected.fiscalYear && period.period === selected.period)) {
       refuse(400, `Selected fiscal period is not configured for ${company}`);
     }
+    needed.set(`${company}/${selected.fiscalYear}/${selected.period}`, { company_code: company, period: selected });
+    const comparison = fiscalPeriodComparisons(calendar, selected);
+    for (const period of [comparison.previousPeriod, comparison.samePeriodPreviousYear]) {
+      if (period) needed.set(`${company}/${period.fiscalYear}/${period.period}`, { company_code: company, period });
+    }
   }
+  const keys = [...needed.values()];
+  if (keys.length > 10000) refuse(422, 'Narrow the company selection: too many comparison periods', 'TooManyRows');
+  const periodWhere = keys.map(({ company_code, period }, index) => {
+    const pair = [{ ref: ['fiscal_year'] }, '=', { val: period.fiscalYear }, 'and',
+      { ref: ['fiscal_period'] }, '=', { val: period.period }, 'and',
+      { ref: ['company_code'] }, '=', { val: company_code }];
+    return index ? ['or', { xpr: pair }] : [{ xpr: pair }];
+  }).flat();
+  const rows = await db.run(SELECT.from('jod.core.FiscalPeriodTotals').where([
+    { ref: ['load_id'] }, '=', { val: live.load_id }, 'and',
+    { ref: ['company_code'] }, 'in', { list: live.published.map((company) => ({ val: company })) }, 'and',
+    { ref: ['basis'] }, '=', { val: data.basis }, 'and', { xpr: periodWhere },
+  ]).limit(100001));
+  if (rows.length > 100000) refuse(422, 'Narrow the company selection: too many fiscal-period totals', 'TooManyRows');
   const series = new Map<string, any>();
   for (const row of rows) {
     const key = [row.company_code, row.origin, row.currency].join('\0');

@@ -29,10 +29,10 @@ test('Invoiced fiscal periods build, reconcile, publish, compare and export unde
   const moved = candidates.find((row) => row.net_document === '50.000000');
   assert.ok(moved);
   const calendars = [
-    calendar('S001', 'SYNTHETIC_APRIL', [
+    calendar('S001', 'SYN_APR', [
       ordinary('2026', 1, '2026-01-01', '2026-01-31'), ordinary('2026', 2, '2026-02-01', '2026-02-28'), special('2025', 13),
     ]),
-    calendar('S002', 'SYNTHETIC_CALENDAR', [
+    calendar('S002', 'SYN_CAL', [
       ordinary('2026', 1, '2026-01-01', '2026-01-31'), ordinary('2026', 2, '2026-02-01', '2026-02-28'),
     ]),
   ];
@@ -69,6 +69,17 @@ test('fiscal build refuses missing calendar coverage and does not write partial 
   ])]), /cover exactly the companies/);
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.FiscalPeriodTotals').where({ load_id }));
   assert.equal(rows.length, 0);
+});
+
+test('fiscal build rejects a variant identifier longer than its stored field', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'invoiced');
+  await buildInvoiced(app.db, load_id);
+  const invalid = ['S001', 'S002'].map((companyCode) => calendar(companyCode, 'V'.repeat(13), [
+    ordinary('2026', 1, '2026-01-01', '2026-01-31'),
+  ]));
+  await assert.rejects(buildFiscalPeriods(app.db, load_id, invalid), /variant identifier must contain 1 through 12/);
 });
 
 test('fiscal publication records a failed independent control check', async (t) => {

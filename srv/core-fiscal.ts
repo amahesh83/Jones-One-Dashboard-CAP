@@ -14,6 +14,9 @@ export async function buildFiscalPeriods(
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   if (!Array.isArray(calendars) || !calendars.length) throw new Error('Company fiscal calendars are required');
+  if (calendars.some((calendar) => typeof calendar.fiscalYearVariant !== 'string' || !calendar.fiscalYearVariant.trim() || calendar.fiscalYearVariant.length > 12)) {
+    throw new Error('Fiscal-year variant identifier must contain 1 through 12 characters');
+  }
   const byCompany = new Map<string, CompanyFiscalCalendar>(calendars.map((calendar) => [calendar.companyCode, calendar]));
   if (byCompany.size !== calendars.length) throw new Error('Only one fiscal calendar may be supplied per company');
   const rows = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));

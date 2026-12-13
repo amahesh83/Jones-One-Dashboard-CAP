@@ -1,0 +1,57 @@
+namespace jod.core;
+
+entity DpcCoverage {
+  key load_id : String(36);
+  key company_code : String(4);
+  period_from : Date not null;
+  period_through : Date not null;
+  running_from : Date not null;
+  running_through : Date not null;
+  chain_rows : Integer not null;
+  document_rows : Integer not null;
+  segment_rows : Integer not null;
+}
+
+entity DpcGroups {
+  key load_id : String(36);
+  key company_code : String(4);
+  key currency : String(5);
+  certified_period : Decimal(28, 6) not null;
+  certified_running_total : Decimal(28, 6) not null;
+  awaiting_release : Decimal(28, 6) not null;
+  released : Decimal(28, 6) not null;
+  payable : Decimal(28, 6) not null;
+  retention_held : Decimal(28, 6) not null;
+  paid : Decimal(28, 6) not null;
+  still_to_pay : Decimal(28, 6) not null;
+  reconciliation_verdict : String(16) not null;
+  awaiting_ledger : Decimal(28, 6) not null;
+  awaiting_control : Decimal(28, 6);
+  awaiting_difference : Decimal(28, 6);
+  awaiting_verdict : String(16) not null;
+  retention_ledger : Decimal(28, 6) not null;
+  retention_control : Decimal(28, 6);
+  retention_difference : Decimal(28, 6);
+  retention_verdict : String(16) not null;
+  contributing_row_keys : String(5000) not null;
+}
+
+entity DpcChains {
+  key load_id : String(36);
+  key company_code : String(4);
+  key currency : String(5);
+  key chain_id : String(10);
+  purchase_order : String(10) not null;
+  purchase_order_item : String(5) not null;
+  vendor_code : String(10) not null;
+  flags : String(4000) not null;
+  certified_period : Decimal(28, 6) not null;
+  certified_running_total : Decimal(28, 6) not null;
+  awaiting_release : Decimal(28, 6) not null;
+  released : Decimal(28, 6) not null;
+  payable : Decimal(28, 6) not null;
+  retention_held : Decimal(28, 6) not null;
+  paid : Decimal(28, 6) not null;
+  still_to_pay : Decimal(28, 6) not null;
+  contributing_row_keys : String(5000) not null;
+}

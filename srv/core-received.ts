@@ -67,14 +67,10 @@ export async function buildReceived(db: any, load_id: string, categories: string
   for (const event of events) {
     if (event.VGABE !== '1') continue;
     const orderKey = requireIdentity(event.EBELN, 'PO key');
-    const lineKey = requireIdentity(event.EBELP, 'PO line key');
-    const yearKey = requireIdentity(event.GJAHR, 'fiscal year key');
-    const receiptKey = requireIdentity(event.BELNR, 'receipt document key');
-    const receiptLine = requireIdentity(event.BUZEI, 'receipt line key');
-    const accountAssignment = requireIdentity(event.ZEKKN, 'account-assignment key');
     const order = orders.get(orderKey) as any;
     if (!order) throw new Error('Received event has no PO header');
     if (!categories.includes(order.BSTYP)) continue;
+    const lineKey = requireIdentity(event.EBELP, 'PO line key');
     const item = poItems.get(`${orderKey}\0${lineKey}`) as any;
     if (!item) throw new Error('Received event has no PO item');
     const localCurrency = companyCurrency.get(order.BUKRS) as string | undefined;
@@ -84,6 +80,10 @@ export async function buildReceived(db: any, load_id: string, categories: string
     if (!event.HSWAE || !/^[A-Z]{3}$/.test(event.HSWAE)) throw new Error('Received local event currency is missing');
     // The reference collector excludes explicit company-currency mismatches before valuation.
     if (event.HSWAE !== localCurrency) continue;
+    const yearKey = requireIdentity(event.GJAHR, 'fiscal year key');
+    const receiptKey = requireIdentity(event.BELNR, 'receipt document key');
+    const receiptLine = requireIdentity(event.BUZEI, 'receipt line key');
+    const accountAssignment = requireIdentity(event.ZEKKN, 'account-assignment key');
     if (!['S', 'H'].includes(event.SHKZG)) throw new Error('Received debit/credit indicator is invalid');
     const documentPlaces = currencyPlaces(order.WAERS, places);
     const localPlaces = currencyPlaces(localCurrency, places);

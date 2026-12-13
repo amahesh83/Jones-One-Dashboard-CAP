@@ -34,9 +34,10 @@ async function seed(db, { factors = true, badPrecision = false, blankReceipt = f
     event(blankReceipt ? '' : '5000000001', '0001', '20260120', '2.000'),
     event('5000000002', '0001', '20260125', '0.500', 'H'),
     event('5000000003', '0001', '20260126', '0.000'),
-    event('5000000004', '0001', '20260127', '9.000', 'S', '1', '4500000001', 'EUR'),
+    event('', '0004', '20260127', '9.000', 'S', '1', '4500000001', 'EUR'),
     event('5000000005', '0001', '20260128', '1.000', 'S', '2'),
     event('5000000006', '0001', '20260129', '1.000', 'S', '1', '4500000002'),
+    event('', '0002', '20260130', '1.000', 'S', '1', '4500000002'),
   ]);
   if (factors) await insert('jod.raw.TCURF', [
     { load_id, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 },
@@ -70,11 +71,9 @@ test('Received synthetic wiring values events, checks controls, scopes reads and
   const exported = await app.call('viewer', "received/exportEvents(companies='S001',date_from=2026-01-25,date_to=2026-01-26,format='csv',expected_version=1)?$format=json");
   assert.equal(exported.status, 200);
   const csv = exported.bytes.toString('utf8');
-  assert.match(csv, /5000000002/);
-  assert.match(csv, /5000000003/);
+  assert.match(csv, /(?:^|\r?\n)S001,2026-01-25,4500000001,00010,2026,5000000002,0001,00,-0\.500,BHD,-1,JPY(?:\r?\n|$)/);
+  assert.match(csv, /(?:^|\r?\n)S001,2026-01-26,4500000001,00010,2026,5000000003,0001,00,0\.000,BHD,0,JPY(?:\r?\n|$)/);
   assert.doesNotMatch(csv, /5000000001/); // the event before the requested posting-date range
-  assert.match(csv, /-0\.500/); // three-decimal BHD is formatted without RAW's six-place storage padding
-  assert.match(csv, /-1(?:,|\r?\n)/); // zero-decimal JPY is formatted without fractional places
 });
 
 test('Received refuses missing foreign factors without writing a partial CORE load', async (t) => {
@@ -103,3 +102,4 @@ test('Received refuses a blank source document key before CORE or publication', 
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
   assert.equal(rows.length, 0);
 });
+

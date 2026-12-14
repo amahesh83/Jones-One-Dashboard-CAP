@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { parseDecimal, addDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { buildInvoiced } from './core-invoiced.ts';
 import { resolveFiscalPeriod, type CompanyFiscalCalendar, type FiscalPeriodKey } from './measures/fiscal-periods.ts';
 
 const identity = (row: any) => JSON.stringify([row.company_code, row.document_key, row.line_key]);
@@ -57,4 +58,49 @@ export async function buildFiscalPeriods(
     await tx.run(INSERT.into('jod.core.FiscalPeriodCalendar').entries(periods));
     await tx.run(INSERT.into('jod.core.FiscalPeriodTotals').entries([...totals.values()]));
   });
+}
+
+/** Fiscal year variants whose periods are the calendar months (1 to 12) plus special periods 13 to 16. K4 is SAP's standard one (recalled, to be confirmed on the first run). */
+export const CALENDAR_VARIANTS = ['K4'];
+
+const pad = (n: number): string => String(n).padStart(2, '0');
+const lastDay = (year: number, month: number): number => new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+/** The twelve calendar months of `year` as periods 1 to 12, and the four special periods (no dates of their own). */
+export function calendarMonthPeriods(year: string): CompanyFiscalCalendar['periods'] {
+  const y = Number(year);
+  return [
+    ...Array.from({ length: 12 }, (_, i) => ({ fiscalYear: year, period: i + 1, startDate: `${year}-${pad(i + 1)}-01`,
+      endDate: `${year}-${pad(i + 1)}-${pad(lastDay(y, i + 1))}`, special: false })),
+    ...[13, 14, 15, 16].map((period) => ({ fiscalYear: year, period, startDate: null, endDate: null, special: true })),
+  ];
+}
+
+/**
+ * Fiscal periods from a load: each company's fiscal year variant (T001 PERIV) must be a calendar-month variant, otherwise the build is
+ * refused naming the company and the variant (the other variants need their period table, which is not loaded). Lines go to the period of
+ * their posting date; special periods stay empty because the posting period of a document is not loaded either.
+ */
+export async function buildFiscalPeriodsFromLoad(db: any, load_id: string, variants: string[] = CALENDAR_VARIANTS): Promise<void> {
+  const { SELECT } = (cds as any).ql;
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  if (!load) throw new Error('Unknown load');
+  const lines = await db.run(SELECT.from('jod.core.InvoiceLines').columns('company_code', 'posting_date').where({ load_id }));
+  if (!lines.length) await buildInvoiced(db, load_id);
+  const rows = lines.length ? lines : await db.run(SELECT.from('jod.core.InvoiceLines').columns('company_code', 'posting_date').where({ load_id }));
+  if (!rows.length) throw new Error('No Invoiced CORE lines are available for fiscal periods');
+  const masters = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
+  const variantOf = new Map<string, string>(masters.map((row: any) => [row.BUKRS, String(row.PERIV ?? '').trim()]));
+  const years = new Map<string, Set<string>>();
+  for (const row of rows) years.set(row.company_code, (years.get(row.company_code) ?? new Set()).add(asDate(row.posting_date).slice(0, 4)));
+  const refused: string[] = [];
+  const calendars: CompanyFiscalCalendar[] = [];
+  for (const company of [...years.keys()].sort()) {
+    const variant = variantOf.get(company) ?? '';
+    if (!variants.includes(variant)) { refused.push(`${company} (${variant ? `variant ${variant}` : 'no fiscal year variant'})`); continue; }
+    calendars.push({ companyCode: company, fiscalYearVariant: variant,
+      periods: [...years.get(company)!].sort().flatMap((year) => calendarMonthPeriods(year)) });
+  }
+  if (refused.length) throw new Error(`Fiscal periods: not a calendar-month variant (${variants.join(', ')}) for ${refused.join(', ')}; that variant needs its period table`);
+  await buildFiscalPeriods(db, load_id, calendars);
 }

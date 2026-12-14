@@ -9,6 +9,35 @@ export async function request(url) {
 }
 export const json = async (url) => (await request(url)).json();
 
+// Fetch a same-origin CSRF token before calling a protected OData action.
+export async function actionWithCsrf(serviceUrl, actionUrl, payload) {
+  const tokenResponse = await fetch(serviceUrl, {
+    method: 'GET',
+    credentials: 'same-origin',
+    headers: { 'X-CSRF-Token': 'Fetch' },
+  });
+  if (!tokenResponse.ok) {
+    const body = await tokenResponse.json().catch(() => ({}));
+    throw Object.assign(new Error(body.error?.message ?? `CSRF token request failed (${tokenResponse.status})`), {
+      status: tokenResponse.status, code: body.error?.code,
+    });
+  }
+  const token = tokenResponse.headers.get('x-csrf-token');
+  if (!token) throw new Error('The service did not return a CSRF token. No setting change was sent.');
+
+  const response = await fetch(actionUrl, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+    body: JSON.stringify(payload),
+  });
+  if (response.ok) return response;
+  const body = await response.json().catch(() => ({}));
+  throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+    status: response.status, code: body.error?.code,
+  });
+}
+
 // An OData string literal, safe inside a URL.
 export const text = (value) => `'${encodeURIComponent(value.replaceAll("'", "''"))}'`;
 

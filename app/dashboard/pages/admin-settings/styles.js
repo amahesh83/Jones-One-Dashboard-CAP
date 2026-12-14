@@ -26,6 +26,14 @@ export default `
 .admin-setting-values dd { margin: 3px 0 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .admin-setting-values code { font-size: 12px; }
 .admin-settings-error { color: var(--error-text); }
+.admin-setting-editor { display: grid; gap: 8px; margin-top: 14px; }
+.admin-setting-editor label { color: var(--text-muted-strong); font-size: 12px; font-weight: 650; }
+.admin-setting-editor textarea { width: 100%; min-height: 38px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface-soft); color: var(--text); font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.admin-setting-editor textarea:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+.admin-setting-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin-setting-actions button[aria-disabled='true'] { cursor: not-allowed; opacity: .58; }
+.admin-setting-action-status, .admin-settings-action-notice { margin: 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
+.admin-setting-action-error { margin: 0; color: var(--error-text); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .admin-settings-toolbar { align-items: flex-start; flex-direction: column; }
   .admin-setting-heading { flex-direction: column; }

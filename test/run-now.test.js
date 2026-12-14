@@ -82,7 +82,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);
@@ -400,6 +400,20 @@ function committedFigures(lines) {
   };
 }
 
+// The source's account-row counts for Allocation, counted here from the scenario's EKKN file (client 300 only) over the PO lines
+// that Committed selects (active or deleted): account rows per company, and how many of those lines have any.
+function allocationFigures(lines) {
+  const accounts = parseCsv(readFileSync(new URL('../load/synthetic/purchasing/EKKN.csv', import.meta.url), 'utf8')).rows.filter((r) => r.MANDT === '300');
+  const selected = lines.filter((l) => l.document_category === 'PO' && ['ACTIVE', 'DELETED'].includes(l.item_state));
+  const out = new Map();
+  for (const l of selected) {
+    const own = accounts.filter((a) => a.EBELN === l.document_key && a.EBELP === l.line_key);
+    const g = out.get(l.company_code) ?? { company_code: l.company_code, rows: 0, assigned: 0 };
+    g.rows += own.length; g.assigned += own.length ? 1 : 0; out.set(l.company_code, g);
+  }
+  return [...out.values()].map((g) => [g.company_code, g.rows, g.assigned]);
+}
+
 function openFigures(lines) {
   const groups = new Map(); const get = (key, make) => { if (!groups.has(key)) groups.set(key, make()); return groups.get(key); };
   for (const l of lines) for (const [basis, currency, net, received, invoiced] of [
@@ -444,7 +458,7 @@ async function purchasingSetup() {
   const refLoad = await loadSynthetic(ref, 'purchasing');
   await ref.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id: refLoad, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
   const ledgerLines = (await poLedger(ref, refLoad, '2026')).lines;
-  const figures = { ...openFigures(ledgerLines), ...committedFigures(ledgerLines) };
+  const figures = { ...openFigures(ledgerLines), ...committedFigures(ledgerLines), allocation_accounts: allocationFigures(ledgerLines) };
   assert.ok(figures.open.length > 0);
   const set = async (db, f) => {
     await addRelation(db, 'OPEN_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.open_build);
@@ -452,10 +466,12 @@ async function purchasingSetup() {
     await addRelation(db, 'OPEN_T', ['BUKRS', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.open);
     await addRelation(db, 'PO_N', ['BUKRS', 'H', 'L'], f.po_counts);
     await addRelation(db, 'COM_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.committed_build);
+    await addRelation(db, 'ALLOC_A', ['BUKRS', 'ROWS_', 'ASSIGNED'], f.allocation_accounts);
     await addRelation(db, 'COM_M', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.committed);
     return configuredControls({
       committed_build: { relation: 'COM_B', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
       committed: { relation: 'COM_M', columns },
+      allocation_accounts: { relation: 'ALLOC_A', columns: { company_code: 'BUKRS', account_rows: 'ROWS_', assigned_lines: 'ASSIGNED' } },
       open_build: { relation: 'OPEN_B', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
       open_progress: { relation: 'OPEN_P', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', received: 'REC', invoiced: 'INV' } },
       open: { relation: 'OPEN_T', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', lines: 'LINES', total: 'AMOUNT' } },
@@ -510,6 +526,42 @@ test('Committed and the control views count a deleted line the same way: in the 
   const refused = await run(bad, await set(bad, net));
   assert.deepEqual(refused.measures.map((m) => m.status), ['not-published']);
   assert.equal(await activeVersion(bad, 'committed'), null);
+});
+
+test('Allocation splits the Committed amounts over the account lines and is checked against the source\'s Committed totals and account rows', async () => {
+  const { withFactor, figures, set } = await purchasingSetup();
+  const run = (db, controls) => runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['allocation'], controls });
+  assert.ok(figures.allocation_accounts.some((r) => r[1] >= 3), 'the scenario has a split over three accounts');
+
+  const db = await withFactor();
+  const result = await run(db, await set(db, figures));
+  assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  assert.equal(await activeVersion(db, 'allocation'), 1);
+  const rows = await db.run(SELECT.from('jod.core.AllocationLines').where({ load_id: result.load_id }));
+  const of = (po, line, basis) => rows.filter((r) => r.document_key === po && r.line_key === line && r.basis === basis)
+    .sort((a, b) => a.account_line.localeCompare(b.account_line)).map((r) => [r.account_line, Number(r.amount)]);
+  // Three equal quantities: 100.125 BHD splits exactly; 1000 JPY leaves 1 over, which goes to the first of the equal shares.
+  assert.deepEqual(of('4500000001', '00010', 'DOCUMENT'), [['01', 33.375], ['02', 33.375], ['03', 33.375]]);
+  assert.deepEqual(of('4500000001', '00010', 'LOCAL'), [['01', 334], ['02', 333], ['03', 333]]);
+  // A return line is negative; one account line takes all of it.
+  assert.deepEqual(of('4500000001', '00020', 'DOCUMENT'), [['01', -10]]);
+  // 60 / 40 percent, and a 70 / 30 value split (net 100).
+  assert.deepEqual(of('4500000008', '00010', 'DOCUMENT'), [['01', 15], ['02', 10]]);
+  assert.deepEqual(of('4500000006', '00010', 'DOCUMENT'), [['01', 70], ['02', 30]]);
+  // A deleted line is split at what was consumed (20.000), not its net (50.000); a line with no account line stays whole and unassigned.
+  assert.deepEqual(rows.filter((r) => r.document_key === '4500000002' && r.basis === 'DOCUMENT').map((r) => [r.account_line, Number(r.amount)]), [['', 20]]);
+
+  // One account row more in the source, or one line more with accounts, keeps the version off; so does a Committed total that differs.
+  const refuse = async (changed, pattern) => {
+    const bad = await withFactor();
+    const refused = await run(bad, await set(bad, changed));
+    assert.equal(refused.measures[0].status, 'build-failed');
+    assert.match(refused.measures[0].problem, pattern);
+    assert.equal(await activeVersion(bad, 'allocation'), null);
+  };
+  await refuse({ ...figures, allocation_accounts: figures.allocation_accounts.map((r, i) => (i ? r : [r[0], r[1] + 1, r[2]])) }, /account row controls do not reconcile/);
+  await refuse({ ...figures, allocation_accounts: figures.allocation_accounts.map((r, i) => (i ? r : [r[0], r[1], r[2] + 1])) }, /differ from the source/);
+  await refuse({ ...figures, committed: figures.committed.map((r, i) => (i ? r : [...r.slice(0, 5), r[5] + 1])) }, /source totals do not reconcile/);
 });
 
 test('the ageing settings in the run are the ones in config/commitment-ageing.json', () => {

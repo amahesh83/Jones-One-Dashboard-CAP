@@ -8,7 +8,7 @@ export interface ControlContext { db: any; load_id: string; year: string; client
 
 /** The sets of controls the run can ask for. Each is a relation of one shape (REQUIRED below). */
 export type ControlName = 'invoiced' | 'committed' | 'committed_build' | 'paid' | 'paid_classes' | 'received' | 'dpc_counts' | 'dpc_fi'
-  | 'open' | 'open_build' | 'open_progress' | 'po_counts';
+  | 'open' | 'open_build' | 'open_progress' | 'po_counts' | 'allocation_accounts';
 
 export interface ControlSource {
   read(name: ControlName, c: ControlContext): Promise<Record<string, any>[]>;
@@ -31,6 +31,8 @@ const REQUIRED: Record<ControlName, string[]> = {
   open_progress: ['company_code', 'basis', 'currency', 'received', 'invoiced'],
   // PO counts: the source's PO headers and PO lines per company for the selected population.
   po_counts: ['company_code', 'po_headers', 'po_lines'],
+  // Allocation: per company, the EKKN account rows of the selected PO lines and how many of those lines have any (the rest are unassigned).
+  allocation_accounts: ['company_code', 'account_rows', 'assigned_lines'],
   // Down-payment chains: source row counts per company, and the FI totals the chain amounts are reconciled to.
   dpc_counts: ['company_code', 'chain_rows', 'document_rows', 'segment_rows'],
   dpc_fi: ['BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET'],
@@ -44,10 +46,10 @@ export interface RelationMap {
 }
 
 const COLUMN = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const SUMMED = new Set(['lines', 'count', 'total', 'chain_rows', 'document_rows', 'segment_rows', 'AMT_DOCCUR_NET', 'received', 'invoiced', 'po_headers', 'po_lines']);
+const SUMMED = new Set(['lines', 'count', 'total', 'chain_rows', 'document_rows', 'segment_rows', 'AMT_DOCCUR_NET', 'received', 'invoiced', 'po_headers', 'po_lines', 'account_rows', 'assigned_lines']);
 const AMOUNT = new Set(['total', 'AMT_DOCCUR_NET', 'received', 'invoiced']); // sums kept as text; the others are counts
 const LOGICAL = new Set([...PERIOD_SHAPE, 'entry_class', 'count', 'chain_rows', 'document_rows', 'segment_rows',
-  'BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET', 'received', 'invoiced', 'po_headers', 'po_lines']);
+  'BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET', 'received', 'invoiced', 'po_headers', 'po_lines', 'account_rows', 'assigned_lines']);
 
 /** Reads and groups a relation (rows of one group are added), limited to the load's year when it has a period. Never reads RAW. */
 export async function controlRows(c: ControlContext, map: RelationMap, needs: string[]): Promise<Record<string, any>[]> {

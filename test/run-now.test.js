@@ -82,7 +82,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);
@@ -391,8 +391,16 @@ function openFigures(lines) {
       g.lines += 1; g.open += l.return_item === 'Y' ? -open : open;
     }
   }
+  const counted = new Map();
+  for (const l of lines) {
+    if (l.document_category === 'PO' && ['ACTIVE', 'DELETED'].includes(l.item_state)) {
+      const c = counted.get(l.company_code) ?? { headers: new Set(), lines: 0 };
+      c.headers.add(l.document_key); c.lines += 1; counted.set(l.company_code, c);
+    }
+  }
   const all = [...groups.values()];
   return {
+    po_counts: [...counted].map(([company, c]) => [company, c.headers.size, c.lines]),
     open_build: all.map((g) => [g.company_code, g.basis, g.currency, g.count, show(g.net, g.currency)]),
     open_progress: all.map((g) => [g.company_code, g.basis, g.currency, show(g.received, g.currency), show(g.invoiced, g.currency)]),
     open: all.filter((g) => g.lines > 0).map((g) => [g.company_code, g.basis, g.currency, g.lines, show(g.open, g.currency)]),
@@ -416,10 +424,12 @@ async function purchasingSetup() {
     await addRelation(db, 'OPEN_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.open_build);
     await addRelation(db, 'OPEN_P', ['BUKRS', 'BASIS', 'CCY', 'REC', 'INV'], f.open_progress);
     await addRelation(db, 'OPEN_T', ['BUKRS', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.open);
+    await addRelation(db, 'PO_N', ['BUKRS', 'H', 'L'], f.po_counts);
     return configuredControls({
       open_build: { relation: 'OPEN_B', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
       open_progress: { relation: 'OPEN_P', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', received: 'REC', invoiced: 'INV' } },
       open: { relation: 'OPEN_T', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', lines: 'LINES', total: 'AMOUNT' } },
+      po_counts: { relation: 'PO_N', columns: { company_code: 'BUKRS', po_headers: 'H', po_lines: 'L' } },
     });
   };
   return { withFactor, figures, set };
@@ -470,4 +480,33 @@ test('Commitment Ageing sorts the same open commitment into buckets and must add
   assert.equal(refused.measures[0].status, 'build-failed');
   assert.match(refused.measures[0].problem, /differs from the source's open commitment for: S001\/DOCUMENT\/BHD/);
   assert.equal(await activeVersion(bad, 'commitment-ageing'), null);
+});
+
+test('PO counts are built from the ledger and checked against the source\'s lines and headers per company', async () => {
+  const { withFactor, figures, set } = await purchasingSetup();
+  const run = (db, controls) => runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['po-counts'], controls });
+  // By hand: S001 has POs 1 (two lines), 2 (deleted), 8 and 9 = 4 headers, 5 lines; S002 has POs 6, 7 (deleted) and 11 = 3 and 3.
+  assert.deepEqual(figures.po_counts.sort(), [['S001', 4, 5], ['S002', 3, 3]]);
+
+  const db = await withFactor();
+  const result = await run(db, await set(db, figures));
+  assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  assert.equal(await activeVersion(db, 'po-counts'), 1);
+  const groups = await db.run(SELECT.from('jod.mart.PoCountGroups').where({ version: 1 }));
+  assert.deepEqual(groups.map((g) => [g.company_code, Number(g.po_headers), Number(g.po_lines)]).sort(), [['S001', 4, 5], ['S002', 3, 3]]);
+
+  // One header more at the source: the build is refused and nothing goes live.
+  const bad = await withFactor();
+  const off = { ...figures, po_counts: figures.po_counts.map((r, i) => (i ? r : [r[0], r[1] + 1, r[2]])) };
+  const refused = await run(bad, await set(bad, off));
+  assert.equal(refused.measures[0].status, 'build-failed');
+  assert.match(refused.measures[0].problem, /PO counts differ from the source for: S001/);
+  assert.equal(await activeVersion(bad, 'po-counts'), null);
+
+  // Source rows per company come from the net totals: one line more there is refused as a row count difference.
+  const bad2 = await withFactor();
+  const off2 = { ...figures, open_build: figures.open_build.map((r) => (r[0] === 'S001' && r[1] === 'DOCUMENT' && r[2] === 'BHD' ? [r[0], r[1], r[2], r[3] + 1, r[4]] : r)) };
+  const stopped = await run(bad2, await set(bad2, off2));
+  assert.equal(stopped.measures[0].status, 'build-failed');
+  assert.match(stopped.measures[0].problem, /F07 source row count does not match canonical input/);
 });

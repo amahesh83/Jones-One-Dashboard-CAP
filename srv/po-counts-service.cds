@@ -33,9 +33,10 @@ annotate PoCountsService.Vendors with @(
   jod.export.definition: 'Distinct ORDERED PO document counts by company, vendor and currency; currencies remain separate.',
   jod.export.file      : 'po-counts-vendors',
   jod.export.order     : ['company_code', 'vendor_code', 'currency'],
-  jod.export.columns   : ['company_code', 'date_from', 'date_to', 'vendor_code', 'currency', 'po_count']
+  jod.export.columns   : ['company_code', 'date_from', 'date_to', 'vendor_code', 'vendor_name', 'currency', 'po_count']
 ) {
   version @jod.number: true;
   company_name @jod.name: true;
+  vendor_name @jod.name: true;
   po_count @jod.number: true;
 };

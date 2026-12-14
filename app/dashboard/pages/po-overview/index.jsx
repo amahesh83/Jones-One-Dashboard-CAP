@@ -97,7 +97,9 @@ function Table({ label, rows, columns, rowKey }) {
 
 function ExportButtons({ name, keyName, companies, version, generationRef, onFailure }) {
   const source = keyName === 'ageing' ? AGEING : LISTS[keyName];
-  const choices = keyName === 'ageing' ? ['Coverage', 'Groups'].map((entity) => ({ entity, label: entity })) : [{ entity: source.entity, label: name }];
+  const choices = keyName === 'ageing'
+    ? ['Coverage', 'Groups'].map((entity) => ({ entity, label: entity, datasetLabel: `Commitment Ageing ${entity}` }))
+    : [{ entity: source.entity, label: name, datasetLabel: name }];
   async function download(entity, format) {
     const started = generationRef.current[keyName];
     try {
@@ -114,9 +116,9 @@ function ExportButtons({ name, keyName, companies, version, generationRef, onFai
     } catch (error) { onFailure(keyName, error, started, 'export'); }
   }
   return <div className="po-overview-exports">
-    {choices.map(({ entity, label }) => <div className="po-overview-export-kind" role="group" aria-label={`Export ${label}`} key={entity}>
+    {choices.map(({ entity, label, datasetLabel }) => <div className="po-overview-export-kind" role="group" aria-label={`Export ${datasetLabel}`} key={entity}>
       <span>{label}</span>{['csv', 'xlsx'].map((format) => <button type="button" key={format}
-        aria-label={`Export ${label} ${format === 'csv' ? 'CSV' : 'Excel'}`} onClick={() => download(entity, format)}>{format === 'csv' ? 'CSV' : 'Excel'}</button>)}
+        aria-label={`Export ${datasetLabel} ${format === 'csv' ? 'CSV' : 'Excel'}`} onClick={() => download(entity, format)}>{format === 'csv' ? 'CSV' : 'Excel'}</button>)}
     </div>)}
   </div>;
 }

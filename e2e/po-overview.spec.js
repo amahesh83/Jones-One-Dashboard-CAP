@@ -193,8 +193,8 @@ test('all supported CSV and Excel exports use their selected scope and displayed
   const exports = [
     ['Export PO count coverage', 7],
     ['Export Open Commitment groups', 11],
-    ['Export Coverage', 12],
-    ['Export Groups', 12],
+    ['Export Commitment Ageing Coverage', 12],
+    ['Export Commitment Ageing Groups', 12],
     ['Export Lifecycle status groups', 17],
   ];
   for (const [datasetName, version] of exports) {

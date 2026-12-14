@@ -1,8 +1,39 @@
-# DP Agent readiness: host check, TST pilot, QAS repeat
+# DP Agent readiness: QAS connected, remaining checks and clean-up
 
 For the owner to run alone. Every SAP connection is owner-only (`AGENTS.md`). Agents do not run any of it.
-Status: **not started**. The first BTP step is done; the test database is the shared `vob-hana-dev`
-instance (decision 21). Screen and menu names follow SAP's guides and may differ on your version.
+Status (2026-12-14): **QAS is connected.** The owner built the agent, registered the ABAP adapter and
+created a remote source to QAS client 300 on the shared `vob-hana-dev` instance (decision 21). One
+virtual table (`T024`, purchasing groups) returned rows. The full build record is the critical
+document [`docs/critical/ECC_QAS_to_HANA_Cloud_Connection_Guide.md`](../critical/ECC_QAS_to_HANA_Cloud_Connection_Guide.md).
+Screen and menu names follow SAP's guides and may differ on your version.
+
+**The plan changed.** This runbook first assumed a TST pilot and then a QAS repeat. The owner connected
+**QAS first and not TST** (the owner's choice; decision 18 puts the first load on QAS). Steps 3 and 4 below are
+now the QAS checks; TST is optional and comes last (step 5).
+
+| Step | State on 2026-12-14 | Evidence |
+|---|---|---|
+| 0 Written answers | Not recorded here. The guide shows Basis gave the QAS client, a technical user and the network path | Guide sections 2.2, 5.1, 13 |
+| 1 Host | **Deviates:** the agent runs on a laptop, not a managed server | Guide section 14 |
+| 2 Allowed connection | **Deviates:** set to all IP addresses on the shared instance | Guide sections 13, 14 |
+| 3 Agent and adapter | **Done:** agent connected, `ABAPAdapter` registered | Guide sections 8, 9 |
+| 4 QAS bounded checks | **Started:** remote source `ECC_QAS` created, `T024` virtual table returns client 300 rows. `T001` count, push-down check and B1 metadata list not done | Guide sections 10, 11 |
+| 5 TST | Not done. Same blank-row fault expected until Streaming Read is switched off on that remote source | Guide section 14 |
+
+### Deviations to close, in this order
+
+These worked to prove the pipe. They break rules in this runbook or in `docs/sap-access.md`. All are
+owner or Basis actions (owner-only in `AGENTS.md`); agents record them and do not touch them.
+
+| # | Deviation | Rule it breaks | Why it matters | Who | Close by |
+|---|---|---|---|---|---|
+| D1 | Allowed connections on `vob-hana-dev` set to **all IP addresses** | Step 2 "Stop if ... needs allow all addresses" | The shared instance also runs Jones Vendor Onboarding. The database now accepts connection attempts from any address. Credentials are still needed, but this is wider than step 2 allows | Owner | Replace with the company's outgoing IP address, keeping every old entry. Check Vendor Onboarding still opens |
+| D2 | Agent runs on a laptop with a changing address | Step 1 "A managed server that stays on, not a laptop" | The agent stops when the address changes, with an error that does not say why. No nightly run (3.3) can rely on it | Owner, Basis | Move to a managed server before step 3.2 |
+| D3 | ECC technical user is broadly authorised in QAS | Rules: "Read only", "A read-only SAP user" | A test shortcut. Not acceptable once real rows are read | Basis | Narrow with an ST01 trace (guide section 5.2); record the exact authorisations |
+| D4 | Passwords were shared during the build (`DBADMIN`, the two agent users) | `AGENTS.md`: no credentials outside SAP's own screens | The guide says they were shared during setup (section 14) | Owner | Rotate all three |
+| D5 | The remote source and virtual table were created with `DBADMIN`; the virtual table sits in the `DBADMIN` schema | Step 3 "Do not use the app's own database user" | Mixes test objects with the instance admin and the shared instance | Owner | Create a dedicated user and schema (`JOD_PILOT`), re-create there, drop the old table |
+| D6 | The company's web filter certificate was imported into this one agent | None (works) | Every new agent hits the same wall | IT security | Ask for `*.hanacloud.ondemand.com` on the bypass list |
+| D7 | Names differ from this runbook (`ECC_QAS`, not `JOD_QAS_ECC`) | Naming only | Final names are settled in build plan 2.1 | Owner | Rename when 2.1 is decided |
 
 **Earliest date.** The build plan assumes SAP is frozen until 2027-01-15 and puts the install and the
 read users from 2027-01-18 (steps 0.6, 0.11). Steps 0 and 1 can be done before then.
@@ -115,55 +146,73 @@ SELECT * FROM SYS.ADAPTERS;
 **Done when** the agent shows as connected and `ABAPAdapter` is listed. **Stop if** it needs a change
 to the database instance itself (size, restart, feature switch): check the effect on Vendor Onboarding first.
 
-## Step 4: TST pilot, the smallest read-only proof
+**Done on 2026-12-14 on QAS.** When you repeat this on a managed server (D2), follow the owner's guide,
+not the short list above. It covers four things that stopped the build and gave misleading errors:
 
-1. Database Explorer, `vob-hana-dev`, **Catalog**, right-click **Remote Sources**, **Add Remote Source**.
-2. Name `JOD_TST_ECC` (proposed). Adapter `ABAPAdapter`. Source location: your agent.
-3. Application server, client `300`, instance number from Basis. Enter the TST read-only user yourself.
-   **Do not retry a wrong password**: SAP locks users after a few attempts.
-4. Create an empty schema `JOD_PILOT` (proposed) for this test only.
-5. Open the remote source, find table `T001`, **Create Virtual Table** in `JOD_PILOT` as `V_T001`.
-   Do not add a replica or a subscription.
-6. Run:
+| Trap | What you see | Guide section |
+|---|---|---|
+| Windows service will not start under a domain account | Return code 1068, though both dependencies run | 6.5 |
+| Company web filter breaks the secure connection | `certificate_unknown`, `PKIX path building failed`; looks like a database fault | 7.4 |
+| Missing `OPERATOR` on user group `DEFAULT` for the agent admin user | The tool refuses to create the messaging user | 4.4 |
+| Streaming Read switched on | Browsing returns one blank row and no error | 10.3 |
+
+## Step 4: QAS bounded checks, the smallest read-only proof
+
+The remote source to QAS client 300 exists (named `ECC_QAS`). These checks finish the proof. They read
+only: no replica, no subscription, no flowgraph, no load job.
+
+1. Do D5 first if you can: a dedicated HANA user with `CREATE REMOTE SOURCE`, and an empty schema
+   `JOD_PILOT` (proposed) for this test only. Re-create the remote source with that user, and enter the
+   QAS user's password yourself. **Do not retry a wrong password**: SAP locks users after a few attempts.
+2. Open the remote source, find table `T001`, **Create Virtual Table** in `JOD_PILOT` as `V_T001`.
+   Check the name it proposes: it uses the description, not the table name (guide section 11.2).
+3. Run:
 
 ```sql
 SELECT COUNT(*) FROM JOD_PILOT.V_T001 WHERE MANDT = '300';
 SELECT TOP 200 BUKRS, WAERS FROM JOD_PILOT.V_T001 WHERE MANDT = '300' ORDER BY BUKRS;
 ```
 
-7. Run **Explain Plan** on the second query. The client filter must be in the statement sent to SAP.
-8. For each table in permission batch B1 (build plan 0.11), open its metadata in the remote source and
-   record present or missing. Probe a table only with a filter on client plus company or key (and year
-   where it has one) and `TOP 200`. Do not run `COUNT(*)` on large tables such as `BSEG`.
+4. Run **Explain Plan** on the second query. The client filter must be in the statement sent to SAP.
+5. The count must match the 25 company codes seen on QAS 300 (`docs/sap-access.md`, section 5). A
+   different number is not an error by itself: record it and find out why before going on.
+6. For each table in permission batch B1 (build plan 0.11), open its metadata in the remote source and
+   record present or missing. A field on TST is not proof it exists on QAS. Probe a table only with a
+   filter on client plus company or key (and year where it has one) and `TOP 200`. Do not run
+   `COUNT(*)` on large tables such as `BSEG`.
+7. **Business data stays closed until step 0.10 is recorded** (who sees real data, screenshots,
+   retention). `T001` and `T024` are settings tables; the B1 list is metadata only until then.
 
 | Done when | Stop if |
 |---|---|
 | Count and rows return, the filter reaches SAP, B1 tables are listed, nothing was copied | Authorisation error, missing table, a filter that stays in HANA, a slow or unbounded read, or Basis sees load on SAP |
 
-9. Drop the virtual tables and `JOD_PILOT`. Keep or drop the remote source, and write down which.
+8. Drop the virtual tables, including the earlier `T024` one in the `DBADMIN` schema, and `JOD_PILOT`
+   when finished. Keep or drop the remote source, and write down which.
 
-## Step 5: QAS repeat, separately
+## Step 5: TST, optional and separate
 
-Do not start until the TST pilot passed **and** the real-data handling rules are recorded (step 0.10).
+QAS is the pilot source (decision 18). Do TST only if a check needs it, for example a field that is
+not on QAS.
 
-1. Repeat step 4 with a new remote source `JOD_QAS_ECC`, the QAS read-only user and new virtual tables.
-   Reuse nothing from TST.
-2. Check the `T001` count against the 25 company codes seen on QAS 300 (`docs/sap-access.md`, section
-   5). A different number is not an error by itself: record it and find out why before going on.
-3. Repeat the B1 metadata list. A field on TST is not proof it exists on QAS.
+1. Create a new remote source for TST, with the TST read-only user and new virtual tables. Reuse
+   nothing from QAS.
+2. Switch **Streaming Read** off on it before browsing. The QAS build showed that with it on, browsing
+   returns a blank row and no error (guide section 10.3).
+3. Repeat step 4 points 2 to 6.
 
-**Done when** the same checks pass on QAS and the clean-up is done. **Stop if** as in step 4.
+**Done when** the same checks pass on TST and the clean-up is done. **Stop if** as in step 4.
 
 ## Record the result
 
 | Step | Date | Pass or fail | Note (no business data) |
 |---|---|---|---|
 | 0 Written answers | | | |
-| 1 Host | | | |
-| 2 Allowed connection | | | |
-| 3 Agent and adapter | | | |
-| 4 TST pilot | | | |
-| 5 QAS repeat | | | |
+| 1 Host | 2026-12-14 | Deviation D2 | Agent on a laptop; move to a managed server |
+| 2 Allowed connection | 2026-12-14 | Deviation D1 | All IP addresses; replace with the company's outgoing address |
+| 3 Agent and adapter | 2026-12-14 | Pass | Agent connected, `ABAPAdapter` registered (guide sections 8, 9) |
+| 4 QAS bounded checks | 2026-12-14 | Started | `T024` rows returned for client 300; `T001` count, push-down and B1 metadata still to do |
+| 5 TST (optional) | | | |
 
 Table and field results go into `docs/field-evidence.md` through a pull request.
 
@@ -177,6 +226,8 @@ Table and field results go into `docs/field-evidence.md` through a pull request.
 
 ## Sources
 
+- Owner's build record, redacted: [`docs/critical/ECC_QAS_to_HANA_Cloud_Connection_Guide.md`](../critical/ECC_QAS_to_HANA_Cloud_Connection_Guide.md)
+  (critical project document; index in [`docs/critical/README.md`](../critical/README.md))
 - SAP tutorial: [Connect SAP ECC to SAP HANA Cloud](https://developers.sap.com/tutorials/hana-cloud-connection-guide-5.html)
   (install, connect, register, remote source)
 - SAP: [Configuration Guide for SAP HANA Cloud, SDI](https://help.sap.com/doc/a563947845924d028c14b58db6e63399/2.0_SPS08/en-US/e100d077cabd45e79c5759dd118e873d.pdf)

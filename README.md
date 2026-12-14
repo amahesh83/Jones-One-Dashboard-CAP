@@ -88,6 +88,7 @@ load/            synthetic loader now; SDI objects and load jobs later
 parity/          reference commit, synthetic inputs, exact expected results, runner
 test/            unit, service and HANA-gate tests
 docs/            measures/, field-evidence.md, decisions.md, sap-access.md
+docs/critical/    critical project documents (QAS to HANA Cloud connection guide); do not delete
 scripts/         owner double-click scripts
 mta.yaml  xs-security.json  package.json  package-lock.json
 AGENTS.md  CLAUDE.md

@@ -18,6 +18,10 @@ sections 9, 11, 13). The owner connected **QAS**, not TST. No agent ran any of i
 | Remote source `ECC_QAS` created and saved (login, client and network path accepted) | QAS 300 | connection works | Guide sections 10.2, 13 |
 | `T024` visible under ABAP tables by name, one virtual table created, `SELECT` returned rows with `MANDT = 300` | QAS 300 | `exists` for `T024` and `T024-MANDT`; rows read live, nothing copied | Guide sections 11.2, 11.3, 13 |
 
+**Counts read on QAS 300 (2026-12-14, `DB02` SQL Editor, `SELECT` only):** `T001` = 25 company codes,
+FY2025 row counts for 14 transaction tables, no `BSEG` line without a `BKPF` header. See
+[`docs/qas-fy2025-source-counts-2026-12-14.md`](qas-fy2025-source-counts-2026-12-14.md).
+
 **Not proven by this:** any field other than `MANDT` of `T024`; any table in permission batch B1;
 that a `MANDT`/company filter reaches SAP (no Explain Plan yet); the `T001` count against the 25
 company codes. Those are step 4 of `docs/runbooks/dp-agent-readiness.md`. Streaming Read is off on

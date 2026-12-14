@@ -1,0 +1,166 @@
+// PO-line ledger from RAW: one row per PO line dated in the load's year, with its net value, what was received and
+// invoiced, and the reason when a line cannot be valued. The rules are the ones in docs/test-evidence/measure-inventory.md
+// ("Shared rules") and sql/10, 20, 30 (the FY2025 oracle). Every builder that works from PO lines reads this.
+import cds from '@sap/cds';
+import { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
+import { calculateReceivedEvent } from './measures/received.ts';
+import { knownSource } from './load-source.ts';
+
+const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
+const flag = (value: unknown): 'Y' | 'N' => (value === 'X' ? 'Y' : 'N');
+const iso = (value: string): string => `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+const ZERO: Decimal = { coefficient: 0n, scale: 0 };
+
+/** TCURF stores the validity date inverted (99999999 minus the date). */
+export function factorDate(value: string): string {
+  if (!/^\d{8}$/.test(value)) throw new Error('TCURF date is invalid');
+  const inverted = String(99_999_999 - Number(value)).padStart(8, '0');
+  const result = iso(inverted);
+  if (Number.isNaN(Date.parse(`${result}T00:00:00Z`)) || new Date(`${result}T00:00:00Z`).toISOString().slice(0, 10) !== result) {
+    throw new Error('TCURF date is invalid');
+  }
+  return result;
+}
+
+export interface LedgerLine {
+  company_code: string; document_key: string; line_key: string; document_date: string; document_category: string;
+  item_state: string; return_item: 'Y' | 'N'; vendor: string; loekz: string;
+  net_document: string; currency_document: string; net_local: string; currency_local: string;
+  /** Only for deleted lines: what was received or invoiced before deletion, never more than the net. Blank otherwise. */
+  consumed_document: string; consumed_local: string;
+  delivery_completed: 'Y' | 'N'; final_invoice: 'Y' | 'N'; invoice_expected: 'Y' | 'N';
+  received_document: string; received_local: string; invoiced_document: string; invoiced_local: string;
+}
+export interface LedgerExclusion { company_code: string; document_key: string; line_key: string; reason: string }
+export interface Ledger { lines: LedgerLine[]; excluded: LedgerExclusion[] }
+
+/**
+ * Builds the ledger for the PO cohort of `year` (PO date in the year; every PO of the load when no year is given). Lines that cannot be valued are listed with a
+ * reason and never silently dropped: unknown category, negative net, no PO rate for a foreign-currency line, or
+ * history in another currency.
+ */
+export async function poLedger(db: any, load_id: string, year?: string): Promise<Ledger> {
+  const { SELECT } = (cds as any).ql;
+  if (year !== undefined && !/^\d{4}$/.test(year)) throw new Error('PO ledger needs a four-digit year');
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  if (!load) throw new Error('Unknown load');
+  if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
+  const read = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client }));
+  const [headers, items, events, companies, factors, currencies] = await Promise.all([
+    read('EKKO'), read('EKPO'), read('EKBE'), read('T001'), read('TCURF'),
+    db.run(SELECT.from('jod.raw.TCURX').where({ load_id, source: load.source })),
+  ]);
+  const places: Record<string, number> = {};
+  for (const row of currencies) {
+    if (!/^\d+$/.test(String(row.CURRDEC)) || Number(row.CURRDEC) > 6) throw new Error('PO ledger currency precision is unsupported');
+    places[String(row.CURRKEY)] = Number(row.CURRDEC);
+  }
+  const decimals = (currency: string): number => places[currency] ?? 2;
+  // SAP stores amounts with two decimals; the external amount is the stored one shifted by the currency's places.
+  const external = (stored: unknown, currency: string): Decimal => shiftDecimal(parseDecimal(String(stored)), 2 - decimals(currency));
+  const companyCurrency = new Map<string, string>(companies.map((row: any) => [row.BUKRS, row.WAERS]));
+  const byPair = new Map<string, any[]>();
+  for (const factor of factors) {
+    const key = `${factor.KURST}\0${factor.FCURR}\0${factor.TCURR}`;
+    byPair.set(key, [...(byPair.get(key) ?? []), factor]);
+  }
+  const orders = new Map<string, any>(headers.map((row: any) => [row.EBELN, row]));
+  const history = new Map<string, any[]>();
+  for (const event of events) {
+    if (event.VGABE !== '1' && event.VGABE !== '2') continue;
+    const key = `${event.EBELN}\0${event.EBELP}`;
+    history.set(key, [...(history.get(key) ?? []), event]);
+  }
+
+  const lines: LedgerLine[] = [];
+  const excluded: LedgerExclusion[] = [];
+  for (const item of items) {
+    const order = orders.get(item.EBELN);
+    if (!order) throw new Error('PO ledger item has no header');
+    if (year !== undefined && !String(order.BEDAT ?? '').startsWith(year)) continue;
+    const identity = { company_code: order.BUKRS, document_key: item.EBELN, line_key: item.EBELP };
+    const local = companyCurrency.get(order.BUKRS);
+    if (!local || !/^[A-Z]{3}$/.test(local) || !/^[A-Z]{3}$/.test(order.WAERS)) throw new Error('PO ledger company or PO currency is missing');
+    const category = CATEGORIES[order.BSTYP] ?? 'UNKNOWN';
+    const deletion = item.LOEKZ ?? '';
+    if (!['', 'L', 'S'].includes(deletion)) throw new Error('Unknown LOEKZ deletion indicator');
+    const state = deletion === 'L' ? 'DELETED' : order.MEMORY === 'X' ? 'HELD' : deletion === 'S' ? 'BLOCKED' : order.FRGRL === 'X' ? 'UNRELEASED' : 'ACTIVE';
+    const returned = item.RETPO === 'X';
+    const documentPlaces = decimals(order.WAERS);
+    const localPlaces = decimals(local);
+    const poDate = iso(String(order.BEDAT));
+
+    // The PO's own rate: the newest rate-type-M factor valid on the PO date. Not found: the line is listed, never guessed.
+    let rate: { exchange_rate: string; from_factor: string; to_factor: string } | null = null;
+    if (order.WAERS !== local) {
+      const matching = (byPair.get(`M\0${order.WAERS}\0${local}`) ?? [])
+        .map((factor: any) => ({ factor, valid: factorDate(String(factor.GDATU)) }))
+        .filter(({ valid }) => valid <= poDate).sort((a, b) => b.valid.localeCompare(a.valid));
+      if (matching.length > 1 && matching[0].valid === matching[1].valid) throw new Error('PO ledger has ambiguous TCURF factors');
+      const rateValue = Number(order.WKURS);
+      if (matching.length && order.WKURS != null && rateValue !== 0) {
+        rate = { exchange_rate: String(order.WKURS), from_factor: String(matching[0].factor.FFACT), to_factor: String(matching[0].factor.TFACT) };
+      }
+    }
+    // One amount (or quantity at a price), valued in both currencies the same way a receipt is.
+    const value = (quantity: string, price: string, unit: string, sign: 'S' | 'H') => calculateReceivedEvent({
+      quantity, net_price: price, price_unit: unit, currency_document: order.WAERS, currency_local: local,
+      currency_decimals: { [order.WAERS]: documentPlaces, [local]: localPlaces }, shkzg: sign, ...(rate ?? {}),
+    });
+
+    const net = external(item.NETWR, order.WAERS);
+    let reason = '';
+    let netDocument = ZERO; let netLocal = ZERO;
+    if (category === 'UNKNOWN') reason = 'unknown category';
+    else if (net.coefficient < 0n) reason = 'negative net';
+    else if (order.WAERS !== local && !rate) reason = 'no PO rate';
+    else {
+      const valued = value(toFixedDecimal(net, Math.max(net.scale, documentPlaces)), '1', '1', 'S');
+      netDocument = parseDecimal(valued.amount_document); netLocal = parseDecimal(valued.amount_local);
+    }
+
+    let receivedDocument = ZERO; let receivedLocal = ZERO; let invoicedDocument = ZERO; let invoicedLocal = ZERO;
+    if (!reason) {
+      const price = shiftDecimal(parseDecimal(String(item.NETPR)), 2 - documentPlaces);
+      for (const event of history.get(`${item.EBELN}\0${item.EBELP}`) ?? []) {
+        if (!['S', 'H'].includes(event.SHKZG)) throw new Error('PO ledger debit/credit indicator is invalid');
+        const sign = event.SHKZG === 'H' ? -1n : 1n;
+        // History in another currency than the line's: the whole line is listed (oracle rule), not partly valued.
+        if (event.HSWAE !== local || (event.VGABE === '2' && event.WAERS !== order.WAERS)) { reason = 'history currency'; break; }
+        if (event.VGABE === '1') {
+          const valued = value(String(event.BPMNG), toFixedDecimal(price, Math.max(price.scale, documentPlaces)), String(item.PEINH), event.SHKZG);
+          receivedDocument = addDecimal(receivedDocument, parseDecimal(valued.amount_document));
+          receivedLocal = addDecimal(receivedLocal, parseDecimal(valued.amount_local));
+        } else {
+          const document = external(event.WRBTR, event.WAERS); const localAmount = external(event.DMBTR, event.HSWAE);
+          invoicedDocument = addDecimal(invoicedDocument, { coefficient: document.coefficient * sign, scale: document.scale });
+          invoicedLocal = addDecimal(invoicedLocal, { coefficient: localAmount.coefficient * sign, scale: localAmount.scale });
+        }
+      }
+    }
+    if (reason) { excluded.push({ ...identity, reason }); continue; }
+
+    // Return items turn the history sign; every history total is floored at zero.
+    const turn = returned ? -1n : 1n;
+    const floored = (value: Decimal): Decimal => {
+      const turned = { coefficient: value.coefficient * turn, scale: value.scale };
+      return turned.coefficient < 0n ? ZERO : turned;
+    };
+    const [received, receivedLoc, invoiced, invoicedLoc] = [floored(receivedDocument), floored(receivedLocal), floored(invoicedDocument), floored(invoicedLocal)];
+    const larger = (a: Decimal, b: Decimal) => (compareDecimal(a, b) >= 0 ? a : b);
+    const smaller = (a: Decimal, b: Decimal) => (compareDecimal(a, b) <= 0 ? a : b);
+    const fix = (value: Decimal, places: number) => toFixedDecimal(value, places);
+    const consumedDocument = smaller(larger(received, invoiced), netDocument);
+    const consumedLocal = smaller(larger(receivedLoc, invoicedLoc), netLocal);
+    lines.push({
+      ...identity, document_date: poDate, document_category: category, item_state: state, return_item: returned ? 'Y' : 'N',
+      vendor: order.LIFNR ?? '', loekz: deletion,
+      net_document: fix(netDocument, documentPlaces), currency_document: order.WAERS, net_local: fix(netLocal, localPlaces), currency_local: local,
+      consumed_document: state === 'DELETED' ? fix(consumedDocument, documentPlaces) : '', consumed_local: state === 'DELETED' ? fix(consumedLocal, localPlaces) : '',
+      delivery_completed: flag(item.ELIKZ), final_invoice: flag(item.EREKZ), invoice_expected: flag(item.REPOS),
+      received_document: fix(received, documentPlaces), received_local: fix(receivedLoc, localPlaces),
+      invoiced_document: fix(invoiced, documentPlaces), invoiced_local: fix(invoicedLoc, localPlaces),
+    });
+  }
+  return { lines, excluded };
+}

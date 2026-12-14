@@ -1,0 +1,121 @@
+// PO-line ledger from RAW: valuation, history roll-up, deleted-line consumption and exclusions, with figures worked by hand
+// from load/synthetic/purchasing (see the comments) and the rules in docs/test-evidence/measure-inventory.md.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
+import { poLedger } from '../srv/po-ledger.ts';
+
+const model = await cds.load(['db', 'srv']);
+const { INSERT, UPDATE } = cds.ql;
+
+async function database(t, { withFactor = true } = {}) {
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'purchasing');
+  // Company S001 is in JPY and buys in BHD; the scenario only has the reverse factor, so add BHD to JPY (valid from 2026-01-01).
+  if (withFactor) await db.run(INSERT.into('jod.raw.TCURF').entries({ load_id, source: 'synthetic', MANDT: '300', KURST: 'M',
+    FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+  return { db, load_id };
+}
+const line = (ledger, document, item = '00010') => ledger.lines.find((l) => l.document_key === document && l.line_key === item);
+
+test('a foreign-currency PO is valued at its own rate, with receipts and invoices rolled up per line', async (t) => {
+  const { db, load_id } = await database(t);
+  const ledger = await poLedger(db, load_id, '2026');
+  // 4500000001/10: BHD (3 decimals), company JPY, rate 9.992. Net 1001.25 stored = 100.125 BHD = 1000.449 -> 1000 JPY.
+  // Receipts 50 + 20 - 10 pieces at 1.000 = 60.000 BHD; local per event 500 + 200 - 100 = 600. Invoice 400.00 stored = 40.000 BHD / 400 JPY.
+  assert.deepEqual(line(ledger, '4500000001'), {
+    company_code: 'S001', document_key: '4500000001', line_key: '00010', document_date: '2026-01-10', document_category: 'PO',
+    item_state: 'ACTIVE', return_item: 'N', vendor: '0000900001', loekz: '',
+    net_document: '100.125', currency_document: 'BHD', net_local: '1000', currency_local: 'JPY',
+    consumed_document: '', consumed_local: '', delivery_completed: 'N', final_invoice: 'N', invoice_expected: 'Y',
+    received_document: '60.000', received_local: '600', invoiced_document: '40.000', invoiced_local: '400',
+  });
+  // 4500000006/10: JPY PO in a BHD company, indirect rate -4: 100 JPY * 1 / (4 * 100) = 0.250 BHD. Invoice 1.20 stored JPY = 120.
+  const indirect = line(ledger, '4500000006');
+  assert.deepEqual([indirect.net_document, indirect.net_local, indirect.received_local, indirect.invoiced_document, indirect.invoiced_local],
+    ['100', '0.250', '0.250', '120', '0.300']);
+});
+
+test('a deleted line keeps what was consumed before deletion, never more than its net; returns turn the history sign', async (t) => {
+  const { db, load_id } = await database(t);
+  const ledger = await poLedger(db, load_id, '2026');
+  // 4500000002/10 is deleted: net 50.000 / 500; received 20.000 / 200, invoiced 20.000 / 200 -> consumed 20.000 / 200.
+  const deleted = line(ledger, '4500000002');
+  assert.deepEqual([deleted.item_state, deleted.net_document, deleted.consumed_document, deleted.consumed_local], ['DELETED', '50.000', '20.000', '200']);
+  // 4500000001/20 is a return item with no history: nothing received or invoiced.
+  const returned = line(ledger, '4500000001', '00020');
+  assert.deepEqual([returned.return_item, returned.net_document, returned.received_document, returned.invoiced_document], ['Y', '10.000', '0.000', '0.000']);
+  // A line that is not deleted carries no consumed value.
+  assert.equal(line(ledger, '4500000001').consumed_document, '');
+});
+
+test('states, categories and flags come from the PO, and the cohort is the year of the PO date', async (t) => {
+  const { db, load_id } = await database(t);
+  const ledger = await poLedger(db, load_id, '2026');
+  const state = (document) => [line(ledger, document)?.document_category, line(ledger, document)?.item_state];
+  assert.deepEqual(state('4500000003'), ['PO', 'HELD']);
+  assert.deepEqual(state('4500000004'), ['PO', 'BLOCKED']);
+  assert.deepEqual(state('4500000005'), ['PO', 'UNRELEASED']);
+  assert.deepEqual(state('5500000001'), ['CONTRACT', 'ACTIVE']);
+  assert.deepEqual(state('5600000001'), ['SCHEDULING_AGREEMENT', 'ACTIVE']);
+  assert.equal(line(ledger, '5600000001').delivery_completed, 'Y');
+  assert.equal(line(ledger, '4500000008').final_invoice, 'Y');
+  assert.equal(line(ledger, '4500000009').invoice_expected, 'N');
+  assert.deepEqual((await poLedger(db, load_id, '2025')).lines, []);
+  // The other client's PO (MANDT 100) is never read.
+  assert.equal(ledger.lines.filter((l) => l.document_key === '4500000001').length, 2);
+});
+
+test('lines that cannot be valued are listed with a reason, not dropped or guessed', async (t) => {
+  const { db, load_id } = await database(t, { withFactor: false });
+  const without = await poLedger(db, load_id, '2026');
+  const reasons = (ledger, document) => ledger.excluded.filter((e) => e.document_key === document).map((e) => e.reason);
+  assert.deepEqual(reasons(without, '4500000001'), ['no PO rate', 'no PO rate']); // BHD to JPY has no factor in this load
+  assert.deepEqual(reasons(without, '4500000010'), ['no PO rate']); // EUR with PO rate 0
+  assert.ok(line(without, '4500000006'), 'a line with its factor is still valued');
+
+  // History booked in another currency than the company's: the whole line is listed.
+  await db.run(INSERT.into('jod.raw.TCURF').entries({ load_id, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+  await db.run(UPDATE('jod.raw.EKBE').set({ HSWAE: 'EUR' }).where({ load_id, EBELN: '4500000009' }));
+  const mixed = await poLedger(db, load_id, '2026');
+  assert.deepEqual(reasons(mixed, '4500000009'), ['history currency']);
+  assert.equal(line(mixed, '4500000009'), undefined);
+});
+
+test('a load with an unknown source label is refused', async (t) => {
+  const { db, load_id } = await database(t);
+  await db.run(UPDATE('jod.raw.Loads').set({ source: 'Bad Label!' }).where({ load_id }));
+  await assert.rejects(poLedger(db, load_id, '2026'), /no recognised source label/);
+  await assert.rejects(poLedger(db, load_id, '26'), /four-digit year/);
+});
+
+test('Committed builds a load with foreign-currency POs and deleted lines, valuing them from the ledger', async (t) => {
+  const { db, load_id } = await database(t);
+  const { buildCommitted } = await import('../srv/core-committed.ts');
+  const ledger = await poLedger(db, load_id, '2026');
+  // The build's own control: count and unsigned net of every ledger line per basis, company and currency
+  // (the run takes these from the source; here they are added up from the ledger's lines to exercise the wiring).
+  const totals = new Map();
+  const add = (basis, company, currency, amount, places) => {
+    const key = JSON.stringify([basis, company, currency]);
+    const found = totals.get(key) ?? { basis, company_code: company, currency, count: 0, units: 0n, places };
+    found.count += 1; found.units += BigInt(amount.replace('.', ''));
+    totals.set(key, found);
+  };
+  const places = { BHD: 3, JPY: 0, EUR: 2 };
+  for (const l of ledger.lines) {
+    add('DOCUMENT', l.company_code, l.currency_document, l.net_document, places[l.currency_document]);
+    add('LOCAL', l.company_code, l.currency_local, l.net_local, places[l.currency_local]);
+  }
+  const text = (u, p) => (p === 0 ? String(u) : `${u / 10n ** BigInt(p)}.${String(u % 10n ** BigInt(p)).padStart(p, '0')}`);
+  const controls = [...totals.values()].map((c) => ({ basis: c.basis, company_code: c.company_code, currency: c.currency, count: c.count, total: text(c.units, c.places) }));
+  await buildCommitted(db, load_id, controls, { year: '2026' });
+  const lines = await db.run(cds.ql.SELECT.from('jod.core.CommittedLines').where({ load_id }));
+  const one = (document) => lines.find((l) => l.document_key === document);
+  // The foreign-currency PO counts its full net in both currencies; the deleted PO only what was consumed (20.000 BHD / 200 JPY).
+  assert.deepEqual([one('4500000001').amount_document, one('4500000001').amount_local], ['100.125000', '1000.000000']);
+  assert.deepEqual([one('4500000002').amount_document, one('4500000002').amount_local], ['20.000000', '200.000000']);
+});

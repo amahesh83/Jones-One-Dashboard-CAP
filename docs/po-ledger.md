@@ -1,0 +1,22 @@
+# PO ledger
+
+`srv/po-ledger.ts` turns RAW into one row per PO line dated in the load's year, with its net value, what was received and
+invoiced, and a reason when a line cannot be valued. Every measure that works from PO lines reads it, so a line is valued
+the same way everywhere. The rules are the FY2025 oracle's (`docs/test-evidence/measure-inventory.md`, "Shared rules", and
+`docs/test-evidence/sql/10`, `20`, `30`); the oracle SQL was cross-checked to SAP.
+
+| Rule | How the ledger does it |
+|---|---|
+| Cohort | POs whose date (`EKKO.BEDAT`) is in the year. Older POs the loader brings in for receipts and invoices stay in RAW but not in the ledger |
+| Amounts | SAP stores two decimals; external amount = stored x 10^(2 - `TCURX` places) |
+| Foreign currency | PO's own rate `WKURS` with the newest rate-type-M `TCURF` factor valid on the PO date; direct rate multiplies, negative (indirect) rate divides; rounded half-up at local places. Same code as a receipt (`calculateReceivedEvent`) |
+| Received | Each goods receipt (EKBE `VGABE` 1): quantity x PO price / price unit, per event, signed by `SHKZG` |
+| Invoiced | EKBE `VGABE` 2: `WRBTR` (document) and `DMBTR` (local), signed |
+| Returns | History sign turned, then floored at zero |
+| Deleted lines | Consumed = larger of received and invoiced, never more than the net. Other lines carry no consumed value |
+| Listed, not dropped | Unknown category, negative net, no PO rate for a foreign line, or history in another currency than the company's: the line goes to `excluded` with its reason |
+
+Used by Committed now. Open Commitment, Commitment Ageing, PO Counts, Allocation and Lifecycle read the same rows in later PRs.
+
+Not proven: the first jod-dev run (the ledger reads whole RAW tables into memory, like Received; if memory is a problem it needs the
+same chunking as the loader). The excluded lines are not stored yet.

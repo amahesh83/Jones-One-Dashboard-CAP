@@ -3,10 +3,6 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-test('the project skeleton is ready for implementation', () => {
-  assert.equal(2 + 2, 4);
-});
-
 test('MTA paths match the modules emitted by the CAP production build', () => {
   const mta = readFileSync(new URL('../mta.yaml', import.meta.url), 'utf8');
   const config = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -31,7 +27,8 @@ test('deployment and CLI names use the JOD identity', () => {
   assert.equal(security.description, 'Jones One Dashboard');
   assert.equal(packageConfig.name, 'jod-cap');
   assert.equal(routerPackage.name, 'jod-approuter');
-  assert.ok(router.routes.filter((route) => route.source !== '^/logout\\.html$').every((route) => route.destination === 'jod-srv'));
+  assert.equal(router.routes.find((route) => route.source === '^/odata/(.*)$')?.destination, 'jod-srv');
+  assert.equal(router.routes.find((route) => route.source === '^/(.*)$')?.localDir, 'resources');
 });
 
 test('production CAP auth middleware initializes with the pinned XSUAA runtime', () => {
@@ -61,18 +58,22 @@ test('production CAP auth middleware initializes with the pinned XSUAA runtime',
   }
 });
 
-test('the root path does not redirect to itself and sign-in may only return to this app', () => {
+test('the app router serves its static welcome page without a redirect loop', () => {
   const router = JSON.parse(readFileSync(new URL('../approuter/xs-app.json', import.meta.url), 'utf8'));
   const mta = readFileSync(new URL('../mta.yaml', import.meta.url), 'utf8');
 
-  assert.notEqual(router.welcomeFile, '/');
+  assert.equal(router.welcomeFile, '/index.html');
+  assert.doesNotMatch(router.welcomeFile, /^\/$/);
   assert.match(mta, /redirect-uris:\s*- ~\{jod-approuter-api\/app-url\}\/\*\*\s*$/m);
+  assert.ok(router.routes.findIndex((route) => route.source === '^/odata/(.*)$')
+    < router.routes.findIndex((route) => route.source === '^/(.*)$'));
 });
 
-test('logout uses a public static page while app and OData routes require XSUAA', () => {
+test('logout is public while OData and ordinary static routes keep XSUAA protection', () => {
   const router = JSON.parse(readFileSync(new URL('../approuter/xs-app.json', import.meta.url), 'utf8'));
   const logoutRoute = router.routes.find((route) => route.source === '^/logout\\.html$');
-  const appRoutes = router.routes.filter((route) => route !== logoutRoute);
+  const odataRoute = router.routes.find((route) => route.source === '^/odata/(.*)$');
+  const staticRoute = router.routes.find((route) => route.source === '^/(.*)$');
 
   assert.equal(router.logout.logoutPage, '/logout.html');
   assert.deepEqual(logoutRoute && { localDir: logoutRoute.localDir, authenticationType: logoutRoute.authenticationType }, {
@@ -80,6 +81,14 @@ test('logout uses a public static page while app and OData routes require XSUAA'
     authenticationType: 'none',
   });
   assert.equal(readFileSync(new URL('../approuter/resources/logout.html', import.meta.url), 'utf8').includes('You are signed out'), true);
-  assert.ok(appRoutes.length >= 2);
-  assert.ok(appRoutes.every((route) => route.authenticationType === 'xsuaa'));
+  assert.deepEqual(odataRoute && {
+    destination: odataRoute.destination,
+    authenticationType: odataRoute.authenticationType,
+    csrfProtection: odataRoute.csrfProtection,
+  }, { destination: 'jod-srv', authenticationType: 'xsuaa', csrfProtection: true });
+  assert.deepEqual(staticRoute && { localDir: staticRoute.localDir, authenticationType: staticRoute.authenticationType }, {
+    localDir: 'resources',
+    authenticationType: 'xsuaa',
+  });
+  assert.ok(router.routes.filter((route) => route !== logoutRoute).every((route) => route.authenticationType === 'xsuaa'));
 });

@@ -1,7 +1,7 @@
 // The Invoiced page: the card with its explanation, the rows, and the export.
 // One view stays on one data version; if a newer one is live the user is asked to refresh.
 import { useEffect, useRef, useState } from 'react';
-import { dated, json, request, save, text } from '../../api.js';
+import { dated, json, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
@@ -267,13 +267,36 @@ function Rows({ view, version, onError }) {
 }
 
 function Export({ view, version, onError }) {
+  const controllers = useRef(new Set());
+
+  useEffect(() => () => {
+    controllers.current.forEach((controller) => controller.abort());
+    controllers.current.clear();
+  }, []);
+
   async function download(format) {
+    const controller = new AbortController();
+    controllers.current.add(controller);
     try {
-      const response = await request(`${SERVICE}exportLines(companies=${text(view.companies)},format='${format}',`
-        + `expected_version=${version}${dated(view)})`);
-      await save(response, `jod_invoiced_v${version}.${format}`);
+      const response = await fetch(`${SERVICE}exportLines(companies=${text(view.companies)},format='${format}',`
+        + `expected_version=${version}${dated(view)})`, { signal: controller.signal });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+          status: response.status, code: body.error?.code,
+        });
+      }
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `jod_invoiced_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(link.href);
     } catch (error) {
-      onError(error);
+      if (!controller.signal.aborted) onError(error);
+    } finally {
+      controllers.current.delete(controller);
     }
   }
   return (

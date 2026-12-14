@@ -201,3 +201,75 @@ test('a held summary for the old company is aborted and cannot replace the newly
   await expect(page.getByRole('region', { name: 'Supplier classes' }).getByRole('heading', { name: /S001/ })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('S002');
 });
+
+test('an export from the old date scope is aborted and cannot download after the new scope is applied', async ({ page }) => {
+  let releaseOld;
+  let startOld;
+  let oldFinished;
+  const oldGate = new Promise((resolve) => { releaseOld = resolve; });
+  const oldStarted = new Promise((resolve) => { startOld = resolve; });
+  const oldHandlerFinished = new Promise((resolve) => { oldFinished = resolve; });
+  let oldRequestFailed = false;
+  const summaryUrls = [];
+  let oldExportUrl;
+
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, async (route) => {
+    const url = route.request().url();
+    summaryUrls.push(url);
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(summary('S001', 43)) });
+    expect(url).toContain("companies='S001'");
+  });
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [row('S001', 'CURRENT-ROW')] }) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(supplierSpend('S001', 43)) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/exportLines\(/, async (route) => {
+    const url = route.request().url();
+    if (url.includes('date_from=2026-01-01')) {
+      oldExportUrl = url;
+      startOld();
+      await oldGate;
+      try {
+        await route.fulfill({ status: 200, contentType: 'text/csv', body: 'stale,2026-01-01,2026-01-31' });
+      } catch { /* The obsolete export is expected to be aborted when its report unmounts. */ }
+      oldFinished();
+    } else {
+      await route.fulfill({ status: 200, contentType: 'text/csv', body: 'current,2026-02-01,2026-02-28' });
+    }
+  });
+  page.on('requestfailed', (request) => {
+    if (request.url().includes('/odata/v4/invoiced/exportLines(') && request.url().includes('date_from=2026-01-01')) oldRequestFailed = true;
+  });
+
+  await openInvoiced(page, 'S001', { from: '2026-01-01', to: '2026-01-31' });
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await oldStarted;
+  expect(oldExportUrl).toContain('expected_version=43');
+  expect(oldExportUrl).toContain('date_to=2026-01-31');
+
+  await page.locator('.scope-summary').click();
+  await page.getByLabel('Posted from').fill('2026-02-01');
+  await page.getByLabel('Posted to').fill('2026-02-28');
+  await page.getByRole('button', { name: 'Show' }).click();
+  const panel = page.getByRole('region', { name: 'Invoiced', exact: true });
+  const scope = page.getByRole('region', { name: 'Applied scope' });
+  await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
+  await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S001/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'CURRENT-ROW' })).toBeVisible();
+  await expect.poll(() => summaryUrls.length).toBe(2);
+  expect(summaryUrls[1]).toContain('date_from=2026-02-01');
+  expect(summaryUrls[1]).toContain('date_to=2026-02-28');
+
+  let downloaded = false;
+  const downloadResult = page.waitForEvent('download', { timeout: 1200 }).then(() => { downloaded = true; }).catch(() => {});
+  releaseOld();
+  await oldHandlerFinished;
+  await downloadResult;
+  expect(oldRequestFailed).toBe(true);
+  expect(downloaded).toBe(false);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
+  await expect(panel.getByText('stale,2026-01-01,2026-01-31')).toHaveCount(0);
+});

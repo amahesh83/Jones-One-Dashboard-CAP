@@ -15,13 +15,14 @@ test('lists registered report routes and marks unimplemented coverage as planned
   });
 
   const directory = await openBusinessAreas(page);
-  await expect(directory.getByRole('heading', { level: 1, name: 'Business areas' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Business areas' })).toBeVisible();
   await expect(directory.locator('.business-area-card')).toHaveCount(6);
 
   for (const name of ['Finance', 'Projects', 'Suppliers', 'Operations']) {
     const card = directory.getByRole('article', { name });
     await expect(card.getByText('Planned', { exact: true })).toBeVisible();
-    await expect(card.getByText('No data in this prototype.', { exact: false })).toBeVisible();
+    await expect(card.locator('.business-area-empty')).toHaveText('No report is registered for this area yet.');
+    await expect(card.locator('.business-area-no-data')).toHaveText('Planned items have no data in this prototype.');
     await expect(card.getByRole('button')).toHaveCount(0);
   }
 

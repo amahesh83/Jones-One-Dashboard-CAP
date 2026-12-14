@@ -79,7 +79,7 @@ function AreaCard({ area, availableReports }) {
           ))}
         </nav>
       ) : (
-        <p className="business-area-empty">No data in this prototype. No report is registered for this area yet.</p>
+        <p className="business-area-empty">No report is registered for this area yet.</p>
       )}
 
       <section className="business-area-planned" aria-label={`Planned coverage for ${area.title}`}>

@@ -1,0 +1,30 @@
+export default `
+.po-overview { min-width: 0; }
+.po-overview-intro { margin-bottom: 16px; }
+.po-overview-intro p { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
+.po-overview-intro .po-overview-synthetic { color: var(--text); font-weight: 600; }
+.po-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.po-overview-card, .po-overview-unavailable { min-width: 0; padding: 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.po-overview-card-head h2, .po-overview-unavailable h2 { margin: 0; color: var(--text); font-size: 18px; }
+.po-overview-card-head p, .po-overview-status, .po-overview-hint, .po-overview-version { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
+.po-overview-preview { margin: 8px 0 2px; padding: 9px 10px; border-left: 3px solid var(--accent); background: var(--surface-soft); color: var(--text); font-size: 12px; line-height: 1.5; }
+.po-overview-details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.po-overview-details summary { width: fit-content; color: var(--accent); cursor: pointer; font-size: 12px; font-weight: 650; }
+.po-overview-details summary:focus-visible, .po-overview-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; border-radius: 4px; }
+.po-overview-details h3 { color: var(--text); font-size: 14px; }
+.po-overview-table-wrap { max-width: 100%; min-width: 0; margin: 10px 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+.po-overview-table { width: max-content; min-width: 100%; border-collapse: collapse; color: var(--text); font-size: 12px; }
+.po-overview-table th, .po-overview-table td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.po-overview-table th { color: var(--text-muted-strong); font-size: 12px; }
+.po-overview-number { text-align: right !important; font-variant-numeric: tabular-nums; }
+.po-overview-more, .po-overview-exports button, .po-overview-error button { min-height: 36px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 600; }
+.po-overview-more:hover, .po-overview-exports button:hover, .po-overview-error button:hover { border-color: var(--accent); }
+.po-overview-exports { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.po-overview-export-kind { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--text-muted-strong); font-size: 12px; }
+.po-overview-error { color: var(--error-text); font-size: 12px; line-height: 1.5; }
+.po-overview-unavailable { margin-top: 14px; }
+.po-overview-unavailable p, .po-overview-unavailable li { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
+.po-overview-unavailable ul { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 0; padding-left: 18px; }
+@media (max-width: 760px) { .po-overview-grid { grid-template-columns: 1fr; } }
+@media (max-width: 380px) { .po-overview-card, .po-overview-unavailable { padding: 11px 9px; } }
+`;

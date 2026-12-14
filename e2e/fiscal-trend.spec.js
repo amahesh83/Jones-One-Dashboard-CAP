@@ -71,7 +71,7 @@ test('Fiscal Trend charts exact published rows at separate company, basis, curre
   await expect(panel.getByRole('heading', { name: 'S001 Document · BHD · No PO' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'S001 Document · BHD · PO' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'S001 Local · JPY · PO' })).toBeVisible();
-  await expect(panel.getByText('No row returned · unknown')).toHaveCount(5);
+  await expect(panel.getByText('No row returned · unknown')).toHaveCount(7);
   const documentNoPo = panel.getByRole('group', {
     name: 'Returned fiscal period amounts for S001, Document basis, BHD, No PO',
   });

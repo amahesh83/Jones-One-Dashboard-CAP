@@ -3,8 +3,6 @@
 //
 // Each default is the value the measure uses today, so a deployment that never changes a setting behaves as before.
 // A check accepts exactly what the measure accepts: a stored value the measure would refuse must never get in.
-import { readFileSync } from 'node:fs';
-
 export interface SettingDef {
   name: string;
   group: string;
@@ -14,8 +12,6 @@ export interface SettingDef {
   // Returns the value in its one canonical form, or throws a message that says what is wrong.
   check(value: unknown): unknown;
 }
-
-const timing = JSON.parse(readFileSync(new URL('../config/timing-settings.json', import.meta.url), 'utf8'));
 
 const bad = (message: string): never => { throw new Error(message); };
 
@@ -37,7 +33,7 @@ export const REGISTRY: SettingDef[] = [
   {
     name: 'timing.overdue_tolerance_days', group: 'Delivery timing', label: 'Days a delivery may be late before it counts as overdue',
     help: 'A delivery is overdue only when it is later than this many whole days. Equal is not overdue. 0 to 30.',
-    default: timing.overdue_tolerance_days,
+    default: 3, // `config/timing-settings.json`; a test keeps the two equal (that file is not part of the deployed service)
     check: (value) => (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 30
       ? value : bad('The tolerance must be a whole number of days from 0 to 30')),
   },

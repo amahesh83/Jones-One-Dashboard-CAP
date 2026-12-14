@@ -49,6 +49,7 @@ test('the list shows every registered setting at its default, with plain-English
 test('the defaults are what the measures use today', async () => {
   const timing = parseTimingSettings(readFileSync(new URL('../config/timing-settings.json', import.meta.url), 'utf8'));
   assert.equal(await settingValue(db, 'timing.overdue_tolerance_days'), timing.overdue_tolerance_days);
+  assert.equal(timing.overdue_tolerance_days, 3);
   assert.deepEqual(await settingValue(db, 'committed.categories'), ['PO']);
   assert.deepEqual(await settingValue(db, 'committed.included_states'), ['ACTIVE']);
 });

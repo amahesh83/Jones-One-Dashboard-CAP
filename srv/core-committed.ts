@@ -23,7 +23,11 @@ export function committedState(item: SapItem, order: SapOrder): CommittedRow['it
     order.FRGRL === 'X' ? 'UNRELEASED' : 'ACTIVE';
 }
 
-export async function buildCommitted(db: any, load_id: string, controls: CommittedControl[]): Promise<void> {
+/**
+ * `year` limits the build to the PO cohort of that year (PO date in the year). A real load also holds older POs that
+ * the year's invoice and receipt events point to; they belong to the receipts and invoices, not to Committed.
+ */
+export async function buildCommitted(db: any, load_id: string, controls: CommittedControl[], options: { year?: string } = {}): Promise<void> {
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
@@ -39,7 +43,11 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
     if (!Number.isInteger(value) || value < 0 || value > 6) throw new Error('Unsupported Committed currency precision');
     return value;
   };
-  const rows: CommittedRow[] = items.map((item: any) => {
+  const inCohort = (order: any): boolean => !options.year || String(order.BEDAT ?? '').startsWith(options.year);
+  const rows: CommittedRow[] = items.filter((item: any) => {
+    const order = orders.get(item.EBELN) as any;
+    return !order || inCohort(order);
+  }).map((item: any) => {
     const order = orders.get(item.EBELN) as any;
     if (!order) throw new Error('Committed PO item has no header');
     const currency = order.WAERS;

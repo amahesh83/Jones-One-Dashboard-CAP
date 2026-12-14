@@ -7,7 +7,7 @@ import { plainRelation } from './loader.ts';
 export interface ControlContext { db: any; load_id: string; year: string; client: string }
 
 /** The sets of controls the run can ask for. Each is a relation of one shape (REQUIRED below). */
-export type ControlName = 'invoiced' | 'committed' | 'committed_build' | 'paid' | 'paid_classes';
+export type ControlName = 'invoiced' | 'committed' | 'committed_build' | 'paid' | 'paid_classes' | 'received';
 
 export interface ControlSource {
   read(name: ControlName, c: ControlContext): Promise<Record<string, any>[]>;
@@ -20,6 +20,7 @@ const PERIOD_SHAPE = ['company_code', 'period', 'basis', 'currency', 'lines', 't
 const REQUIRED: Record<ControlName, string[]> = {
   invoiced: PERIOD_SHAPE,
   committed: PERIOD_SHAPE,
+  received: PERIOD_SHAPE,
   paid: PERIOD_SHAPE,
   paid_classes: [...PERIOD_SHAPE, 'entry_class'],
   committed_build: ['company_code', 'basis', 'currency', 'count', 'total'],
@@ -43,16 +44,20 @@ export async function controlRows(c: ControlContext, map: RelationMap, needs: st
   for (const name of logical) if (!LOGICAL.has(name) || !COLUMN.test(map.columns[name])) throw new Error(`Control column ${name} is not a plain name`);
   const missing = needs.filter((n) => !logical.includes(n));
   if (missing.length) throw new Error(`Control columns missing: ${missing.join(', ')}`);
-  const keys = logical.filter((n) => !SUMMED.has(n));
+  // A set that does not ask for a period (Committed's build totals) may still name one: it limits the rows to the load's
+  // year and the months are added together.
+  const filterOnly = needs.includes('period') ? [] : ['period'].filter((n) => logical.includes(n));
+  const shown = logical.filter((n) => !filterOnly.includes(n));
+  const keys = shown.filter((n) => !SUMMED.has(n));
   const select = [...keys.map((n) => `${map.columns[n]} AS ${n}`),
-    ...logical.filter((n) => SUMMED.has(n)).map((n) => `CAST(SUM(${map.columns[n]}) AS NVARCHAR(40)) AS ${n}`)];
+    ...shown.filter((n) => SUMMED.has(n)).map((n) => `CAST(SUM(${map.columns[n]}) AS NVARCHAR(40)) AS ${n}`)];
   const year = /^\d{4}$/.test(c.year) ? c.year : 'x';
   const where = map.columns.period ? ` WHERE ${map.columns.period} LIKE '${year}%'` : '';
   const rows: Record<string, unknown>[] = await c.db.run(
     `SELECT ${select.join(', ')} FROM ${relation}${where} GROUP BY ${keys.map((n) => map.columns[n]).join(', ')} ORDER BY ${keys.map((_, i) => i + 1).join(', ')}`);
   return rows.map((r) => {
     const row: Record<string, any> = {};
-    for (const n of logical) row[n] = SUMMED.has(n) && n !== 'total' ? Number(r[n]) : String(r[n]);
+    for (const n of shown) row[n] = SUMMED.has(n) && n !== 'total' ? Number(r[n]) : String(r[n]);
     if (row.period !== undefined) {
       row.period = row.period.replace(/^(\d{4})(\d{2})$/, '$1-$2');
       if (!/^\d{4}-\d{2}$/.test(row.period)) throw new Error('Control period is not a month');

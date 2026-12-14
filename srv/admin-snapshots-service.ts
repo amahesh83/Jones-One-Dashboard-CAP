@@ -1,0 +1,15 @@
+import cds from '@sap/cds';
+import { rollback, snapshotOverview, snapshotVersions } from './admin-snapshots.ts';
+
+export default class SnapshotsService extends (cds as any).ApplicationService {
+  init(): Promise<void> {
+    (this as any).on('overview', () => snapshotOverview((cds as any).db));
+    (this as any).on('versions', (req: any) => snapshotVersions((cds as any).db, req.data.measure));
+    // Not named `rollback`: CAP uses that event name itself, and a refusal would then be answered by this handler.
+    // Runs inside the request's transaction, so the pointer move and its audit row stand or fall together.
+    (this as any).on('rollbackMeasure', async (req: any) => {
+      await rollback((cds as any).db, req.user.id, req.data.measure);
+    });
+    return super.init();
+  }
+}

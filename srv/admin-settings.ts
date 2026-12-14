@@ -12,12 +12,13 @@ async function stored(db: any, name: string): Promise<any | undefined> {
   return row;
 }
 
-// The value a measure should use now: the admin's, or the default when none was set.
+// The value a measure should use now: the admin's, or the default when none was set. A stored value is checked
+// again on the way out, so a check made stricter later can never let an older value reach a measure: it fails instead.
 export async function settingValue(db: any, name: string): Promise<unknown> {
   const def = settingDef(name);
   if (!def) throw new Error(`Unknown setting ${name}`);
   const row = await stored(db, name);
-  return row ? JSON.parse(row.value) : def.default;
+  return row ? def.check(JSON.parse(row.value)) : def.default;
 }
 
 export interface SettingView {

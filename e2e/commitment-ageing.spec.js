@@ -10,6 +10,9 @@ const groupRow = (i = 0, more = {}) => {
     ['S001', 'DOCUMENT', 'EUR', 'PO', '31-60', '-12.340000', 1],
     ['S001', 'LOCAL', 'GBP', 'NB', '61-90', '0.000000', 1],
     ['S002', 'DOCUMENT', 'JPY', 'NB', '91+', '7.125000', 3],
+    ['S001', 'DOCUMENT', 'EUR', 'NB', '0-30', '5.000000', 1],
+    ['S001', 'DOCUMENT', 'GBP', 'PO', '0-30', '6.000000', 1],
+    ['S002', 'DOCUMENT', 'EUR', 'PO', '0-30', '7.000000', 1],
   ];
   const [company_code, basis, currency, category, bucket, open_commitment, lines] = samples[i] ?? [i % 2 ? 'S002' : 'S001', i % 3 ? 'DOCUMENT' : 'LOCAL', i % 2 ? 'EUR' : 'GBP', `SYNTHETIC_${i}`, `${i % 4}`, `${i}.000000`, 1];
   return { version: VERSION, company_code, basis, currency, category, bucket, open_commitment, lines, ...more };
@@ -82,7 +85,8 @@ async function openAgeing(page, companies = ['S001', 'S002'], dates = true) {
 const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocument.defaultView.axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) })));
 
 test('exact coverage and signed groups, scope, accessibility, responsive tables and version-pinned exports', async ({ page }) => {
-  const mock = await mockAgeing(page, { holdInitial: true });
+  const chartGroups = [groupRow(4), groupRow(0), groupRow(1), groupRow(5), groupRow(2), groupRow(6), groupRow(3)];
+  const mock = await mockAgeing(page, { holdInitial: true, groups: chartGroups });
   await openAgeing(page); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
   await mock.initial.started; await expect(panel.getByRole('status')).toContainText('Loading Commitment Ageing snapshot'); mock.initial.release();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
@@ -91,8 +95,25 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   for (const name of [
     'S001 2026-12-10 Europe/London open-ageing-v1 730 NB, ZB OPEN 124 5 Yes',
     `S001 DOCUMENT EUR PO 0-30 ${LONG_AMOUNT} 2`, 'S001 DOCUMENT EUR PO 31-60 -12.340000 1',
-    'S001 LOCAL GBP NB 61-90 0.000000 1', 'S002 DOCUMENT JPY NB 91+ 7.125000 3',
+    'S001 DOCUMENT EUR NB 0-30 5.000000 1', 'S001 DOCUMENT GBP PO 0-30 6.000000 1',
+    'S001 LOCAL GBP NB 61-90 0.000000 1', 'S002 DOCUMENT EUR PO 0-30 7.000000 1', 'S002 DOCUMENT JPY NB 91+ 7.125000 3',
   ]) await expect(panel.getByRole('row', { name })).toBeVisible();
+  const chart = panel.getByRole('region', { name: 'Age bucket chart preview' });
+  await expect(chart.getByText(/Showing up to six complete company, basis, currency and category series from the currently loaded Groups rows/)).toBeVisible();
+  await expect(chart.getByRole('figure')).toHaveCount(6);
+  const documentSeries = chart.getByRole('figure', { name: 'S001 · DOCUMENT · EUR · PO' });
+  await expect(documentSeries.getByText(LONG_AMOUNT + ' EUR')).toBeVisible();
+  await expect(documentSeries.getByText('-12.340000 EUR')).toBeVisible();
+  const positiveBar = documentSeries.locator('.commitment-ageing-chart-positive .commitment-ageing-chart-bar').first();
+  const negativeBar = documentSeries.locator('.commitment-ageing-chart-negative .commitment-ageing-chart-bar').first();
+  await expect(positiveBar).toHaveCSS('min-width', '1px');
+  await expect(negativeBar).toHaveCSS('min-width', '1px');
+  const zeroSeries = chart.getByRole('figure', { name: 'S001 · LOCAL · GBP · NB' });
+  await expect(zeroSeries.getByText('0.000000 GBP')).toBeVisible();
+  await expect(zeroSeries.locator('.commitment-ageing-chart-bar')).toHaveCount(0);
+  await expect(chart.getByRole('figure', { name: 'S001 · DOCUMENT · EUR · NB' })).toBeVisible();
+  await expect(chart.getByRole('figure', { name: 'S001 · DOCUMENT · GBP · PO' })).toBeVisible();
+  await expect(chart.getByRole('figure', { name: 'S002 · DOCUMENT · EUR · PO' })).toBeVisible();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
   const detail = panel.locator('.commitment-ageing-details');
   await expect(detail.getByText('Age buckets and look-back')).toBeVisible();
@@ -103,6 +124,7 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   const reads = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
   expect(reads[0].query.get('companies')).toBe('S001,S002'); expect(reads[0].query.get('expected_version')).toBeNull();
   expect(reads[1].query.get('companies')).toBe('S001,S002'); expect(reads[1].query.get('expected_version')).toBe('12');
+  expect(reads[1].query.get('$orderby')).toBe('company_code,basis,currency,category,bucket');
   for (const read of reads.slice(0, 2)) { expect(read.query.get('$select')).not.toContain('company_name'); expect(read.query.has('$filter')).toBe(false); }
 
   await page.addScriptTag({ content: axe.source }); expect(await violations(panel)).toEqual([]);
@@ -118,12 +140,42 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
         expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
         await table.evaluate((el) => { el.scrollLeft = 0; });
       }
+      await panel.getByRole('region', { name: 'Age bucket chart preview' }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: 'test-results/commitment-ageing-chart-' + width + '-' + theme + '.png' });
       await page.evaluate(() => globalThis.scrollTo(0, 0));
       await page.screenshot({ path: `test-results/commitment-ageing-${width}-${theme}.png` });
     }
     expect(await violations(panel)).toEqual([]);
   }
 
+  for (const width of [681, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await chart.scrollIntoViewIfNeeded();
+    await expect(documentSeries.getByText(LONG_AMOUNT + ' EUR')).toBeVisible();
+    const layout = await chart.evaluate((element) => {
+      const cards = [...element.querySelectorAll('.commitment-ageing-chart-series')];
+      const boxes = cards.map((card) => {
+        const rect = card.getBoundingClientRect();
+        const amount = card.querySelector('.commitment-ageing-chart-amount');
+        return {
+          left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+          amountOverflow: amount.scrollWidth > amount.clientWidth,
+        };
+      });
+      const overlap = boxes.some((a, index) => boxes.slice(index + 1).some((b) => (
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+      )));
+      return { overlap, amountOverflow: boxes.some((box) => box.amountOverflow) };
+    });
+    expect(layout.overlap, 'chart cards must not overlap').toBe(false);
+    expect(layout.amountOverflow, 'exact amount labels must fit their own cards').toBe(false);
+    const pageWidth = await page.evaluate(() => ({
+      viewport: globalThis.innerWidth, document: globalThis.document.documentElement.scrollWidth,
+    }));
+    expect(pageWidth.document, 'page must not overflow horizontally').toBeLessThanOrEqual(pageWidth.viewport);
+    expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.screenshot({ path: 'test-results/commitment-ageing-chart-' + width + '.png' });
+  }
   const exports = [
     ['coverage', 'CSV', 'csv'], ['coverage', 'Excel', 'xlsx'], ['groups', 'CSV', 'csv'], ['groups', 'Excel', 'xlsx'],
   ];
@@ -140,24 +192,33 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
 test('both collections page on demand using the same displayed version', async ({ page }) => {
   const mock = await mockAgeing(page, { coverage: rows(201, (i) => coverageRow(`A${String(i).padStart(3, '0')}`)), groups: rows(201, groupRow) });
   await openAgeing(page, [], false); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  const chart = panel.getByRole('region', { name: 'Age bucket chart preview' });
+  await expect(chart.getByText(/final loaded series is omitted while more Groups may exist/)).toBeVisible();
+  await expect(chart.getByRole('figure')).toHaveCount(6);
+  await expect(panel.getByRole('row', { name: /S002 DOCUMENT EUR SYNTHETIC_199 3 199[.]000000 1/ })).toBeVisible();
+  await expect(chart.getByRole('figure', { name: /SYNTHETIC_199/ })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'More groups' })).toBeEnabled();
   for (const [button, row] of [['More coverage', /A200/], ['More groups', /S001.*SYNTHETIC_200/]]) {
     await panel.getByRole('button', { name: button }).click(); await expect(panel.getByRole('row', { name: row })).toBeVisible();
   }
   const pages = mock.requests.filter(({ path, query }) => (path.endsWith('/Coverage') || path.endsWith('/Groups')) && Number(query.get('$skip')) > 0);
   expect(pages).toHaveLength(2);
   for (const { query } of pages) { expect(query.get('expected_version')).toBe('12'); expect(query.get('$skip')).toBe('200'); }
+  await expect(chart.getByText(/final loaded series is omitted/)).toHaveCount(0);
   await expect(panel.getByText(/global dashboard date range \(none selected\) does not filter/)).toBeVisible();
 });
 
 test('empty scope has unknown version; an observed zero is shown as a row', async ({ page }) => {
   const mock = await mockAgeing(page, { coverage: [coverageRow('S002')], groups: [groupRow(2, { company_code: 'S002' })] });
   await openAgeing(page, ['S001'], false); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  await expect(panel.getByRole('region', { name: 'Age bucket chart preview' })).toHaveCount(0);
   await expect(panel.getByText(/No row version was returned for this empty scope/)).toBeVisible();
   await expect(panel.getByText(/No coverage rows were returned/)).toBeVisible(); await expect(panel.getByText(/No age-bucket groups were returned/)).toBeVisible();
   await expect(panel.getByRole('button', { name: /CSV|Excel/ })).toHaveCount(0); await expect(panel.getByText('$0')).toHaveCount(0);
   await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect(panel.getByText('Data version 12')).toBeVisible(); await expect(panel.getByRole('row', { name: 'S002 LOCAL GBP NB 61-90 0.000000 1' })).toBeVisible();
+  await expect(panel.getByRole('figure', { name: 'S002 · LOCAL · GBP · NB' }).getByText('0.000000 GBP')).toBeVisible();
   expect(mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'))).toHaveLength(4);
 });
 

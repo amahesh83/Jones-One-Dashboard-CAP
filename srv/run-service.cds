@@ -7,7 +7,7 @@
 service RunService {
   type MeasureResult {
     measure : String(20);
-    status  : String(13);   // published | not-published | build-failed
+    status  : String(20);   // published | not-published | publish-refused | build-failed
     version : Integer;
     problem : String(500);
   }

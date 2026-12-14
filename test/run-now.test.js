@@ -6,7 +6,8 @@ import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { configuredControls, controlsFromRelation } from '../load/controls.ts';
 import { executeRun, runNow, startRun } from '../load/run-now.ts';
-import { parseCsv } from '../load/synthetic.ts';
+import { loadSynthetic, parseCsv } from '../load/synthetic.ts';
+import { buildReceived, receivedTotals } from '../srv/core-received.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { startServer } from './server.js';
 
@@ -80,7 +81,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['paid', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['paid', 'build-failed']]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);
@@ -139,6 +140,12 @@ test('two starts at the same moment: one wins, the other gets 409, not a 500', a
   assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
   const lost = results.find((r) => r.status === 'rejected').reason;
   assert.deepEqual([lost.status, lost.code], [409, 'RunInProgress']);
+});
+
+test('a database error while taking the lock is reported as such, not as a run in progress', async () => {
+  const db = await fresh();
+  db.before('CREATE', 'jod.load.RunLock', () => { throw new Error('disk full'); });
+  await assert.rejects(startRun(db, 'a', '2026'), /disk full/);
 });
 
 test('control totals come only from the named relation and are checked for shape', async () => {
@@ -239,4 +246,63 @@ test('only an admin starts a run; it runs in the background and runs() shows the
   const audit = await appDb.run(SELECT.from('jod.audit.Events').where({ action: 'config', subject: `run:${run_id}` }));
   assert.equal(audit.length, 1);
   assert.equal((await appDb.run(SELECT.from('jod.raw.Loads'))).every((l) => l.source === 'qas-extract'), true);
+});
+
+test('Received is built from the loaded receipts and checked against the source totals before it is published', async () => {
+  // Expected totals for the purchasing scenario, taken from a synthetic build of the same files (a wiring test, not a valuation test).
+  const ref = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  ref.model = cds.compile.for.nodejs(model);
+  const refLoad = await loadSynthetic(ref, 'purchasing');
+  const factor = { MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }; // valid for every PO date here
+  await ref.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id: refLoad, source: 'synthetic', ...factor }));
+  await buildReceived(ref, refLoad);
+  const totals = receivedTotals(await ref.run(SELECT.from('jod.core.ReceivedEvents')));
+  assert.ok(totals.length > 0);
+  const toRow = (t) => [t.company_code, t.period.replace('-', ''), t.basis, t.currency, t.lines, Number(t.total)];
+
+  const withFactor = async () => {
+    const d = await fresh(null, 'purchasing');
+    await d.run("INSERT INTO SRC_TCURF (MANDT, KURST, FCURR, TCURR, GDATU, FFACT, TFACT) VALUES ('300','M','BHD','JPY','79739898',1,1)");
+    return d;
+  };
+  const db = await withFactor();
+  await addRelation(db, 'EXP_REC', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], totals.map(toRow));
+  const controls = configuredControls({ received: { relation: 'EXP_REC', columns } });
+  const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['received'], controls });
+  assert.deepEqual([result.status, result.measures.map((m) => [m.measure, m.status, m.problem])], ['published', [['received', 'published', '']]]);
+  assert.equal(await activeVersion(db, 'received'), 1);
+
+  const wrong = await withFactor();
+  await addRelation(wrong, 'EXP_REC', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], totals.map((t, i) => toRow(i ? t : { ...t, lines: t.lines + 1 })));
+  const refused = await runNow(wrong, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['received'], controls });
+  assert.deepEqual(refused.measures.map((m) => m.status), ['not-published']);
+  assert.equal(await activeVersion(wrong, 'received'), null);
+});
+
+test('older POs that the year\'s events point to are loaded but do not enter Committed', async () => {
+  const db = await fresh(null, 'committed');
+  // A 2025 PO with a 2026 event, as the loader fetches them: its header and items arrive through the EKBE older-PO rule.
+  await db.run("INSERT INTO SRC_EKKO (MANDT, EBELN, BUKRS, LIFNR, BSTYP, BSART, WAERS, BEDAT, WKURS) VALUES ('300','4500000099','S003','0000900003','F','NB','EUR','20251230','1.00000')");
+  await db.run("INSERT INTO SRC_EKPO (MANDT, EBELN, EBELP, NETWR, NETPR, PEINH, MENGE) VALUES ('300','4500000099','00010','777.00','1.00',1,1)");
+  await db.run("INSERT INTO SRC_EKBE (MANDT, EBELN, EBELP, ZEKKN, VGABE, GJAHR, BELNR, BUZEI, BUDAT, SHKZG, WAERS, WRBTR, DMBTR, HSWAE) VALUES ('300','4500000099','00010','00','1','2026','5000000999','0001','20260105','S','EUR','1.00','1.00','EUR')");
+  await addRelation(db, 'EXP_COM', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], [
+    ['S003', '202601', 'DOCUMENT', 'EUR', 2, 10], ['S003', '202601', 'LOCAL', 'EUR', 2, 10],
+    ['S004', '202601', 'DOCUMENT', 'EUR', 1, 27.5], ['S004', '202601', 'LOCAL', 'EUR', 1, 27.5],
+  ]);
+  // The build totals come from a relation that holds several years; the year's rows only are read, and the months are added.
+  await addRelation(db, 'EXP_COM_B', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'N', 'AMOUNT'], [
+    ['S003', '202601', 'DOCUMENT', 'EUR', 1, 5], ['S003', '202601', 'LOCAL', 'EUR', 1, 5], ['S003', '202602', 'DOCUMENT', 'EUR', 1, 15], ['S003', '202602', 'LOCAL', 'EUR', 1, 15],
+    ['S004', '202601', 'DOCUMENT', 'EUR', 1, 27.5], ['S004', '202601', 'LOCAL', 'EUR', 1, 27.5], ['S003', '202512', 'LOCAL', 'EUR', 4, 4000],
+  ]);
+  const controls = configuredControls({
+    committed: { relation: 'EXP_COM', columns },
+    committed_build: { relation: 'EXP_COM_B', columns: { company_code: 'BUKRS', period: 'PERIOD', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
+  });
+  const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['committed'], controls });
+  assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  const loaded = await db.run(SELECT.from('jod.raw.EKKO').where({ load_id: result.load_id, EBELN: '4500000099' }));
+  assert.equal(loaded.length, 1, 'the older PO is in RAW');
+  const lines = await db.run(SELECT.from('jod.mart.CommittedLines').where({ version: 1 }));
+  assert.equal(lines.length, 3);
+  assert.ok(!JSON.stringify(lines).includes('4500000099'));
 });

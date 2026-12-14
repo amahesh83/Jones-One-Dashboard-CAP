@@ -7,7 +7,7 @@ All numbers below are **synthetic placeholders**. Real expected values are in th
 1. Select the oracle rows with the same company, month, currency, basis and selection as the screen or API call.
 2. Compare the measure output with the oracle `AMOUNT` (or counts). Document and local bases are compared separately.
 3. Tolerance: **exact** (difference 0.00). All values are deterministic: integer arithmetic on stored amounts and half-up or half-even rounding at the currency decimals. A non-zero difference is a defect, not noise.
-4. Where a measure is event-date-based and EKBE is still PO-date-loaded, the oracle value is a **lower bound**: test `app >= oracle` for those rows until the reload, then switch to equality.
+4. The EKBE reload is done (14 Dec 2026): test Invoiced, Received and supplier classes for equality against the rebuilt tables (`EXP_INVOICED`, `EXP_RECEIVED_EV`, `EXP_SUPPLIER_CLASS`). Timing for older POs whose goods receipt was posted before 2025 is still partial (kind UNKNOWN).
 
 ## Test families (apply to every relevant measure)
 

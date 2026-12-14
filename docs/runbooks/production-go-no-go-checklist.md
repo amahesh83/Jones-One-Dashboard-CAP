@@ -44,7 +44,7 @@ Key: **Must** = no-go if not satisfied. **Should** = go with a written, dated ow
 |---|---|---|---|---|
 | C1 | Trust to the company identity provider; test sign-in works (0.4) | Must | Works on test | |
 | C2 | Conditional Access refuses an outside device (R15, S13) | Must | Open | |
-| C3 | First admin method chosen and done (gap GP1) | Must | **Not built on `main`**; part 3, section 4 | |
+| C3 | First admins made at start-up from `jod.admins` and `jod.super_admins` (gap GP1, issue 116) | Must | Built in PR #118 (not yet on `main` when written); part 3, section 4 | |
 | C4 | A person with no row, and a disabled person, are refused (S8, S9) | Must | Designed in `srv/access.ts`; not yet run on a production-like deploy | |
 | C5 | Company scope holds on every read and export (S11) | Must | Built; run again on real data | |
 | C6 | Names hidden from non-admins (S12, decision 14) | Must | Built; run again on real data | |

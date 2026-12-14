@@ -68,8 +68,9 @@ Each HANA Cloud instance has its own DP Agent and Cloud Connector location (conf
 4. **Money is decimal everywhere:** `Decimal(p,s)` in CDS, exact arithmetic with explicit
    rounding, decimal strings over OData, the browser only formats.
 5. **Company-code scope is checked on every read**, including drill-through, paging, `$count`,
-   `$apply` and export. Names are hidden server side. One exception: the named admins read the whole audit
-   trail (decision 26).
+   `$apply` and export. Names are hidden server side. Two exceptions: the named admins read the whole audit
+   trail (decision 26), and the super admins listed in `jod.super_admins` hold every company in the live data
+   (decision 29).
 6. **Unknown is never shown as zero.**
 7. **No total across currencies.** Document and local currency first; reporting currency stays
    off until rate types, direction and factors are verified.

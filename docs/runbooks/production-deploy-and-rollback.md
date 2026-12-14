@@ -56,31 +56,38 @@ cf deploy mta_archives/jod_1.0.0.mtar -e deploy/prd.mtaext --version-rule ALL
 Expected: about 2 minutes on test. The database deployer `jod-db-deployer` runs its task and **stops**; that
 is correct (a task app).
 
-## 4. First admin (gap GP1): the app has no user until one row exists
+## 4. First admin (gap GP1, fixed by issue 116 and decision 29)
 
-In production the app lets nobody in without a row in the access table, and only an enabled admin can add
-rows. Nothing on `main` at `fc59c08` creates the first row. The cockpit role collections do not do it
-(part 2, section 5). **Do not go live until one of these is settled.**
+The app lets nobody in without a row in the access table, and only an enabled admin can add rows. Since
+decision 29 the app makes the first admins itself, so there is **no manual insert**. This applies only to a
+build that contains this change (PR #118): check that it is in the deployed archive before relying on it.
 
-| Option | What | Good | Bad |
-|---|---|---|---|
-| A. One-off insert by the owner | In HANA Database Explorer, open the `jod-db` container and insert one row for **each** named admin, role `admin`, enabled | No code change, no real id in git | Manual, not audited by the app, written down by hand |
-| B. Seed data in the deploy | A code change that deploys the first admin rows (Codex Backend's `db/`) | Repeatable | Real ids would land in git unless they come from the extension file. A code change needs its own review |
-| C. A bootstrap action driven by `jod.admins` | A code change that lets a listed named admin create themselves once | No manual SQL | Changes the authorisation rule (owner-only: it widens who can act) |
+One-time set-up, in the git-ignored extension file for the environment (`deploy/test.mtaext` or `deploy/prd.mtaext`):
 
-Suggested: **A for the first go-live** and ask Codex Backend whether B or C is wanted for later. Option A, as
-SQL for the owner to run in the container's Database Explorer. The table name is expected to be
-`JOD_ACCESS_APPUSERS`; check the name in the explorer first, and the `ROLE` value must be the lower-case word.
+| Setting (inside `CDS_CONFIG`) | Put here | Why |
+|---|---|---|
+| `jod.admins` | The two named admins' sign-in ids, exactly as the token's `user_name` (letter case is ignored) | At start-up, while no enabled admin exists, the app creates these people as enabled admins and writes one audit row each, by `system:bootstrap` |
+| `jod.super_admins` | The same two ids | While they are enabled admins they see every company code in the live data, including codes added later, with no company rows to keep up |
 
-```sql
--- one row per named admin; <ADMIN_USER_ID_n> is the exact id from jod.admins. Placeholders only.
-INSERT INTO "JOD_ACCESS_APPUSERS" ("USER_ID", "ROLE", "ENABLED") VALUES ('<ADMIN_USER_ID_1>', 'admin', TRUE);
-INSERT INTO "JOD_ACCESS_APPUSERS" ("USER_ID", "ROLE", "ENABLED") VALUES ('<ADMIN_USER_ID_2>', 'admin', TRUE);
-SELECT "USER_ID", "ROLE", "ENABLED" FROM "JOD_ACCESS_APPUSERS";   -- expect exactly two rows
-```
+Steps:
 
-Write down who ran it and when; the app's audit trail does not hold this insert. Every person added after
-that is added by an admin in the app, which does audit it.
+1. Fill both lists in the extension file (copy from `deploy/*.mtaext.example`). The real ids stay in that file only,
+   never in git, an issue or a pull request.
+2. Deploy. On start-up the log shows `Bootstrap: made 2 named admin(s) from jod.admins`.
+3. Sign in as one of them. Open `/odata/v4/access-admin/Users`: both rows show, role `admin`, enabled.
+4. From then on, people are added in the app by an admin, which audits it.
+
+What to expect:
+
+| Situation | Result |
+|---|---|
+| Restart, or a redeploy, with an enabled admin present | Nothing changes. A person an admin removed or turned off is **not** added back |
+| An id on the list does not match the token's `user_name` | The person gets 403 and nothing is logged for them. Read the exact value from the token or the BTP cockpit and correct the list |
+| `jod.admins` is empty and there is no enabled admin | Log warning `jod.admins is empty`; nobody can sign in |
+| An id is in `jod.super_admins` but not in `jod.admins` | Log warning; that person can never be an admin. Add them to both lists |
+| Every admin was lost (for example rows deleted by hand) | The next start puts the named admins back and audits it, with what was there before |
+| An id is taken off `jod.super_admins` and the app is redeployed | The person stays an admin but holds only the companies given to them, from the next request |
+| No data is published yet | A super admin has no companies to see: company screens answer 403 "No company access" until the first load is published. Admin screens work |
 
 ## 5. Smoke tests on the empty app
 

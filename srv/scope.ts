@@ -1,15 +1,16 @@
 // Company scope. A user sees only the companies listed for them, on every read. There is no default:
 // each read names its companies, and "all the ones I can access" has to be asked for (A58).
 import cds from '@sap/cds';
+import { heldCompanies } from './access.ts';
 
 export function refuse(status: number, message: string, code = String(status)): never {
   throw Object.assign(new Error(message), { status, statusCode: status, code });
 }
 
-// Read from the table on every request, so removing access takes effect at once.
+// Read from the table on every request, so removing access takes effect at once. A super admin (decision 29) also
+// holds every company in the live data; everyone else holds only their own rows.
 export async function chosenCompanies(db: any, user_id: string, choice: unknown): Promise<string[]> {
-  const rows = await db.run((cds as any).ql.SELECT.from('jod.access.UserCompanies').where({ user_id }));
-  const allowed: string[] = rows.map((r: { company_code: string }) => r.company_code).sort();
+  const allowed = await heldCompanies(db, user_id);
   if (!allowed.length) refuse(403, 'No company access');
   if (typeof choice !== 'string' || !choice) refuse(400, 'Choose companies: companies=<codes> or companies=all');
   if (choice === 'all') return allowed;

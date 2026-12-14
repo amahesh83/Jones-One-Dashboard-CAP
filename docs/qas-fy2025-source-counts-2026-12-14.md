@@ -98,13 +98,125 @@ are mostly client 300, QAS holds roughly 8 to 10 years of documents, not 15, so 
 above would be an upper limit for what QAS can supply. Section 3 counts all clients and years; no
 other year was read. Taking those totals as the whole history, the 14 transaction tables are about
 **52 million rows and about 3.0 GB** on the source. This is a ceiling set by what QAS holds today. Loading
-time is **not** measured yet; section 5 is filled after the load.
+time is measured in section 5, with the full-history estimate in section 5.1.
 
-## 5. Load benchmark (to fill in after the load)
+## 5. Load benchmark (measured 14 Dec 2026, UTC)
 
-| Table | Start | End | Seconds | Rows | MB | Rows per second | Errors or retries |
-|---|---|---|---:|---:|---:|---:|---|
-| (filled during the FY2025 load) | | | | | | | |
+Path: SAP ECC QAS client 300 (read only) to DP Agent (ABAP adapter, Streaming Read off) to virtual tables
+to real column tables in the pilot schema `JOD_PILOT` on the shared HANA Cloud instance. Every table
+below was loaded with a filter for client 300 and FY2025 (see section 7 for the filters). "Rows" is the
+count after loading; for every table that has a SAP count in section 2 the two numbers are identical.
 
-The extrapolation to a full 2012 to 2026 load is rows (section 3) divided by the measured rows per
-second per table. It will be written here with the measured numbers.
+| Table | Start (UTC) | Seconds | Rows | MB in HANA | Rows per second | Chunks | Errors or retries |
+|---|---|---:|---:|---:|---:|---|---|
+| T001 | 13:26:09 | 0.7 | 25 | 1.2 | 36 | 1 | none |
+| TBSL | 13:26:08 | 0.5 | 65 | 0.2 | 133 | 1 | none |
+| TCURX | 13:26:09 | 0.4 | 62 | 0.1 | 149 | 1 | none |
+| TCURF | ~14:40 | 0.4 | 1,871 | 0.2 | 4,214 | 1 | none |
+| RBKP | 13:26:42 | 22.1 | 116,134 | 7.2 | 5,264 | 1 | none |
+| BSIK | 13:27:40 | 3.9 | 12,609 | 1.7 | 3,273 | 1 | none |
+| EKKO | 13:27:44 | 10.9 | 65,942 | 2.1 | 6,039 | 1 | none |
+| BSAK | 13:27:55 | 57.3 | 275,829 | 14.1 | 4,815 | 1 | none |
+| EBAN | 13:28:52 | 46.3 | 238,063 | 11.3 | 5,142 | 1 | none |
+| BKPF | 13:29:39 | 49.1 | 369,700 | 13.2 | 7,532 | 1 | none |
+| RSEG | 13:30:28 | 41.5 | 369,625 | 6.6 | 8,902 | 1 | none |
+| RBCO | 13:31:09 | 31.1 | 369,625 | 5.7 | 11,878 | 1 | none |
+| EKPO | 14:00:13 | 169.6 | 306,896 | 23.8 | 1,809 | 69 | 1 failed try (see below) |
+| EKKN | 14:03:03 | 77.3 | 306,902 | 7.4 | 3,971 | 69 | none |
+| EKET | 14:04:20 | 78.3 | 306,896 | 8.9 | 3,920 | 69 | none |
+| EKBE | 14:05:38 | 124.9 | 689,138 | 30.7 | 5,515 | 69 | none |
+| BSEG | 14:14:20 | 843.1 | 1,285,489 | 42.1 | 1,525 | by company code and document block | none |
+| FAGLFLEXA | 14:28:23 | 349.3 | 1,284,073 | 42.4 | 3,676 | by company code and document block | none |
+| SAPPCE_TDPC20 | ~14:40 | 16.3 | 64,015 | 1.8 | 3,939 | 25 (company codes) | none |
+| LFA1 | ~14:40 | 5.2 | 7,087 | 1.8 | 1,368 | 1 | none |
+| SAPPCE_TDPC21 | ~14:46 | 225.3 | 181,797 | 36.1 | 807 | 283 | none |
+| SAPPCE_TDPC01 | ~14:50 | 157.2 | 5,755 | 0.6 | 37 | 283 | none |
+| **Total** | | **2,311 s (38.5 min)** | **6,257,598** | **259** | **2,708 average** | | |
+
+Notes on the table:
+
+- **One failed try.** The first EKPO load asked for all 307k rows in one request and the DP Agent stopped
+  with "No more memory available to add rows to an internal table". Nothing was committed. The load was
+  repeated in 69 small requests and worked. The PO item tables (EKPO, EKKN, EKET, EKBE) were then loaded
+  twice by mistake; the second run is shown. First run for comparison: EKPO 182.5 s, EKKN 72.8 s, EKET 80.9 s,
+  EKBE 125.5 s. The two runs are within 8% of each other, so the timings are repeatable.
+- **TDPC21 and TDPC01 fetch too much.** The chunks are blocks of 100 chain numbers; the loader fetched
+  1,007,666 TDPC21 rows and 23,012 TDPC01 rows and then deleted what was not in the FY2025 chains. At the
+  fetched volume the speed is about 4,470 rows per second, but only 18% of TDPC21 rows were needed.
+  A production loader should select the exact chain keys instead (section 7).
+- **TDPC21 and TDPC01 headers** have no independent SAP count yet (PR 105 open point). The loaded rows are
+  every row of the FY2025 chains in TDPC20 (64,015 rows, 5,755 chains).
+- MB in HANA is the column-store memory size after loading, from the HANA system view.
+- Only the load itself is timed; the time to write the SQL, the wrong start and the duplicate run are not.
+
+### 5.1 Estimate for a full 2012 to 2026 load
+
+Rows are the whole-database counts from section 3 (all years, all clients, so a ceiling) divided by the
+rate measured above for the same table. This assumes the speed stays the same on bigger volumes.
+
+| Table | Rows (section 3) | Measured rows per second | Estimated time |
+|---|---:|---:|---|
+| BSEG | 10,540,957 | 1,525 | 1 h 55 min |
+| FAGLFLEXA | 10,522,760 | 3,676 | 48 min |
+| TDPC21 (as loaded now) | 1,456,641 | 807 | 30 min |
+| EKPO | 2,902,314 | 1,809 | 27 min |
+| TDPC01 (as loaded now) | 40,195 | 37 | 18 min |
+| EKET | 2,902,508 | 3,920 | 12 min |
+| EKKN | 2,900,108 | 3,971 | 12 min |
+| EKBE | 6,491,876 | 5,515 | 20 min |
+| BSAK | 2,268,052 | 4,815 | 8 min |
+| BKPF | 3,085,369 | 7,532 | 7 min |
+| EBAN | 2,050,355 | 5,142 | 7 min |
+| RSEG | 3,317,412 | 8,902 | 6 min |
+| RBCO | 3,317,477 | 11,878 | 5 min |
+| RBKP | 1,053,624 | 5,264 | 3 min |
+| Others (EKKO, TDPC20, BSIK, LFA1) | 1,247,217 | 1,400 to 6,000 | 5 min |
+| **Total** | **about 54.1 million** | | **about 5.4 hours** |
+
+Read this as 5 to 8 hours, not as a promise: it ignores more chunks and bigger company-code blocks, and
+it was measured with one stream, at one time of day, with the agent on a laptop (deviation D2). With exact
+chain keys for the two DPC tables the total drops by about 40 minutes. Streaming Read stays off by owner
+decision (14 Dec); it was not tested. A nightly full reload is not realistic at this speed; a nightly
+delta is (section 4 and the delta layers in the build plan).
+
+## 6. Coverage against the raw tables the app needs (`db/raw.cds`)
+
+All 20 raw tables are loaded for FY2025. Two more were loaded for analysis. Nine were left out on purpose.
+
+| Table | In raw.cds | Loaded rows | Note |
+|---|---|---:|---|
+| T001, TCURX, TCURF, TBSL | yes | 25, 62, 1,871, 65 | small reference tables, whole table for client 300 |
+| LFA1 | yes | 7,087 | only vendors that appear in the FY2025 data |
+| RBKP, RSEG, RBCO | yes | 116,134, 369,625, 369,625 | GJAHR 2025 |
+| BKPF, BSEG | yes | 369,700, 1,285,489 | GJAHR 2025 |
+| BSIK, BSAK | yes | 12,609, 275,829 | GJAHR 2025; open items from older years are not loaded (decision 19) |
+| EKKO, EKPO, EKKN, EKET | yes | 65,942, 306,896, 306,902, 306,896 | purchase orders with document date in 2025, with all items |
+| EKBE | yes | 689,138 | all history lines of those POs (the GJAHR filter would give 711,702, open point in section 1) |
+| SAPPCE_TDPC01 / 20 / 21 | yes | 5,755 / 64,015 / 181,797 | chains with a posting date in 2025 |
+| EBAN | no | 238,063 | purchase requisitions, created in 2025 |
+| FAGLFLEXA | no | 1,284,073 | new G/L line items, RYEAR 2025 |
+| Left out | | | MARA, MAKT, T009, COEP, PRPS, EKBZ, CDHDR, CDPOS, TDPC22: not in `db/raw.cds` and not requested |
+
+## 7. Loader design requirements (owner rule, 14 Dec 2026, 14:51 UTC)
+
+The app loader (build plan 3.2) and production must use the design that worked here.
+
+1. **Small requests, never whole tables.** One big pull ran the agent out of memory. Each request must be a
+   slice that returns a few thousand rows.
+2. **Slice keys per table.**
+
+| Table(s) | Slice key | Slice size |
+|---|---|---|
+| EKPO, EKKN, EKET, EKBE | first 7 characters of the PO number (from the loaded EKKO headers) | about 1,000 POs, 69 slices |
+| BSEG, FAGLFLEXA | company code and first 6 characters of the document number (from the loaded BKPF headers) | up to 10,000 documents |
+| SAPPCE_TDPC20 | company code, posting date in the year | 25 slices |
+| SAPPCE_TDPC21, SAPPCE_TDPC01 | company code and first 8 characters of the chain number, from loaded TDPC20 | 100 chain numbers; production should use the exact chain keys instead (18% of the rows fetched here were kept) |
+| Headers and small tables | one request with the year filter | up to 370k rows worked |
+
+3. **Year filter goes into the SAP request.** Use literal values in the request text; variables were not proven to be pushed down.
+4. **Client 300 filter on every table.** Read only, never write to SAP.
+5. **Count check per table.** The loaded count must equal the SAP count for the same filter. A mismatch fails the run.
+6. **Timing log per table.** Start, end, seconds, rows, slice count and a note, as in section 5.
+7. **Streaming Read stays off** (owner decision, 14 Dec).
+8. **One stream at a time** until a parallel test shows the agent memory holds.
+9. The pilot schema `JOD_PILOT` and its virtual tables are throwaway. Drop them once the loader is live.

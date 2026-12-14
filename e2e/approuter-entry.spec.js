@@ -9,7 +9,7 @@ const demoAuthorization = `Basic ${Buffer.from('demo:').toString('base64')}`;
 const contentTypes = {
   'index.html': 'text/html; charset=utf-8',
   'styles.css': 'text/css; charset=utf-8',
-  'main.js': 'text/javascript; charset=utf-8',
+  'dist/main.js': 'text/javascript; charset=utf-8',
 };
 
 const approuter = createServer(async (incoming, outgoing) => {
@@ -67,6 +67,7 @@ test('protected App Router entry loads every registered page from approuter reso
   expect(unauthenticatedPage.status).toBe(401);
   expect(unauthenticatedOdata.status).toBe(401);
 
+  await page.setExtraHTTPHeaders({ authorization: demoAuthorization });
   await page.goto(origin);
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
@@ -88,6 +89,6 @@ test('protected App Router entry loads every registered page from approuter reso
   await expect(page.getByRole('heading', { name: 'Information', exact: true })).toBeVisible();
 
   const entry = await readFile(`${resources}index.html`, 'utf8');
-  expect(entry).toContain('/styles.css');
-  expect(entry).toContain('/main.js');
+  expect(entry).toContain('href="styles.css"');
+  expect(entry).toContain('src="dist/main.js"');
 });

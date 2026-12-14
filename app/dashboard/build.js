@@ -22,9 +22,10 @@ await build({
   define: { 'process.env.NODE_ENV': '"production"' },
 });
 await mkdir(resources, { recursive: true });
+await mkdir(`${resources}dist/`, { recursive: true });
 await Promise.all([
   copyFile(`${here}index.html`, `${resources}index.html`),
   copyFile(`${here}styles.css`, `${resources}styles.css`),
-  copyFile(`${here}dist/main.js`, `${resources}main.js`),
+  copyFile(`${here}dist/main.js`, `${resources}dist/main.js`),
 ]);
 process.stdout.write(`built ${pages.length} page(s): ${pages.join(', ')}\n`);

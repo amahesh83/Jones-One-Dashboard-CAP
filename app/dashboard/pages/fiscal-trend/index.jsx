@@ -45,6 +45,22 @@ function periodLabel(row) {
   return `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`;
 }
 
+function periodsWithBoundedGaps(periods) {
+  const sorted = [...periods].sort((left, right) => left.fiscal_year.localeCompare(right.fiscal_year)
+    || left.fiscal_period - right.fiscal_period);
+  const result = [];
+  for (let index = 0; index < sorted.length; index += 1) {
+    const current = sorted[index];
+    result.push(current);
+    const next = sorted[index + 1];
+    if (!next || next.fiscal_year !== current.fiscal_year) continue;
+    for (let fiscalPeriod = current.fiscal_period + 1; fiscalPeriod < next.fiscal_period; fiscalPeriod += 1) {
+      result.push({ fiscal_year: current.fiscal_year, fiscal_period: fiscalPeriod, unknown: true });
+    }
+  }
+  return result;
+}
+
 function seriesFor(rows) {
   const groups = new Map();
   const periodsByCompany = new Map();
@@ -61,9 +77,7 @@ function seriesFor(rows) {
   return [...groups.values()].map((group) => {
     group.rows.sort((left, right) => left.fiscal_year.localeCompare(right.fiscal_year)
       || left.fiscal_period - right.fiscal_period);
-    group.periods = [...(periodsByCompany.get(group.company_code)?.values() ?? [])]
-      .sort((left, right) => left.fiscal_year.localeCompare(right.fiscal_year)
-        || left.fiscal_period - right.fiscal_period);
+    group.periods = periodsWithBoundedGaps([...(periodsByCompany.get(group.company_code)?.values() ?? [])]);
     const scales = group.rows.map(({ total }) => String(total).split('.')[1]?.length ?? 0);
     const scale = Math.max(0, ...scales);
     const magnitudes = group.rows.map(({ total }) => amountMagnitude(total, scale));
@@ -84,12 +98,12 @@ function SeriesChart({ group }) {
   return (
     <article className="fiscal-trend-series">
       <h3>{group.company_code} <span aria-hidden="true">·</span> {basis} · {group.currency} · {origin}</h3>
-      <div className="fiscal-trend-bars" role="img"
+      <div className="fiscal-trend-bars" role="group"
         aria-label={`Returned fiscal period amounts for ${group.company_code}, ${basis} basis, ${group.currency}, ${origin}`}>
         {group.periods.map((period) => {
           const key = `${period.fiscal_year}|${period.fiscal_period}`;
           const row = group.byPeriod.get(key);
-          if (!row) {
+          if (!row || period.unknown) {
             return <div className="fiscal-trend-bar-row fiscal-trend-gap" key={key}>
               <span>{periodLabel(period)}</span><span className="fiscal-trend-gap-label">No row returned · unknown</span>
             </div>;
@@ -232,7 +246,7 @@ function Page({ view }) {
         {data && data.rows.length === 0 && <p role="status" className="fiscal-trend-status">No fiscal-period rows were returned for this scope. Amounts are unknown, not zero.</p>}
         {data && data.rows.length > 0 && (
           <>
-            <p className="fiscal-trend-row-note">Showing {data.rows.length} returned period row(s). Gaps remain unknown; no total is calculated in this screen.</p>
+            <p className="fiscal-trend-row-note">Showing {data.rows.length} returned period row(s). Missing numbered periods between returned periods in the same fiscal year are shown as unknown; no fiscal-year boundary is inferred, and no total is calculated in this screen.</p>
             <div className="fiscal-trend-series-list">{series.map((group) => (
               <SeriesChart key={`${group.company_code}|${group.basis}|${group.currency}|${group.origin}`} group={group} />
             ))}</div>

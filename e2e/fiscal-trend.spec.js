@@ -6,6 +6,7 @@ const fixtureRows = [
   { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 1, basis: 'DOCUMENT', currency: 'BHD', origin: 'NON_PO', total: '-50.000', lines: 3 },
   { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 1, basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '80.000', lines: 2 },
   { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 1, basis: 'LOCAL', currency: 'JPY', origin: 'PO', total: '300.000', lines: 2 },
+  { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 3, basis: 'DOCUMENT', currency: 'BHD', origin: 'NON_PO', total: '25.000', lines: 1 },
 ];
 
 async function setScope(page, all = false, company = 'S001') {
@@ -70,7 +71,12 @@ test('Fiscal Trend charts exact published rows at separate company, basis, curre
   await expect(panel.getByRole('heading', { name: 'S001 Document · BHD · No PO' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'S001 Document · BHD · PO' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'S001 Local · JPY · PO' })).toBeVisible();
-  await expect(panel.getByText('No row returned · unknown')).toHaveCount(2);
+  await expect(panel.getByText('No row returned · unknown')).toHaveCount(5);
+  const documentNoPo = panel.getByRole('group', {
+    name: 'Returned fiscal period amounts for S001, Document basis, BHD, No PO',
+  });
+  await expect(documentNoPo.getByText('2026 / 02')).toBeVisible();
+  await expect(documentNoPo.getByText('No row returned · unknown')).toBeVisible();
   await expect(panel.getByText('Periods without a returned row are unknown, never zero.')).toBeVisible();
 
   const table = panel.getByRole('table');

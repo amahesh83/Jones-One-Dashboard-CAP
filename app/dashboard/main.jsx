@@ -73,6 +73,7 @@ function App({ pages }) {
   const searchButtonRef = useRef(null);
   const mobileMenuButtonRef = useRef(null);
   const mainContentRef = useRef(null);
+  const sidebarRef = useRef(null);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const selectedPage = registered.find((page) => page.id === selected);
@@ -93,6 +94,15 @@ function App({ pages }) {
 
   useEffect(() => { localStorage.setItem('jod-menu', menuPosition); }, [menuPosition]);
   useEffect(() => { localStorage.setItem('jod-header', compactHeader ? 'compact' : 'regular'); }, [compactHeader]);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const firstReport = sidebarRef.current?.querySelector('.report-link');
+      (firstReport || sidebarRef.current?.querySelector('.primary-nav .nav-link'))?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [menuOpen]);
 
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -128,9 +138,13 @@ function App({ pages }) {
           setPaletteOpen(false);
           setMenuOpen(false);
           requestAnimationFrame(() => paletteOpenerRef.current?.focus());
-        } else if (menuOpen && window.matchMedia('(max-width: 760px)').matches) {
+        } else if (menuOpen) {
           setMenuOpen(false);
-          requestAnimationFrame(() => mobileMenuButtonRef.current?.focus());
+          requestAnimationFrame(() => {
+            const opener = mobileMenuButtonRef.current;
+            if (opener?.getClientRects().length) opener.focus();
+            else mainContentRef.current?.focus();
+          });
         }
       }
     };
@@ -152,7 +166,7 @@ function App({ pages }) {
   return (
     <div className={`app-shell menu-${menuPosition}${compactHeader ? ' compact-header' : ''}`}>
       <a className="skip-link" href="#main-content">Skip to content</a>
-      <aside className={`sidebar${menuOpen ? ' menu-open' : ''}`} aria-label="Main navigation">
+      <aside ref={sidebarRef} className={`sidebar${menuOpen ? ' menu-open' : ''}`} aria-label="Main navigation">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">J</span>
           <span className="brand-copy"><strong>Jones One</strong><small>DASHBOARD</small></span>

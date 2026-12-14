@@ -7,25 +7,36 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 
-  const menuButton = page.getByRole('button', { name: 'Open navigation' });
+  const menuButton = page.locator('.mobile-menu-button');
+  await expect(menuButton).toHaveAccessibleName('Open navigation');
   await menuButton.focus();
   await menuButton.press('Enter');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
   const reports = page.getByRole('navigation', { name: 'Registered reports' });
   const reportLinks = reports.getByRole('button');
-  await menuButton.press('Shift+Tab');
-  await expect(reportLinks.last()).toBeFocused();
+  await expect(reportLinks.first()).toBeFocused();
+  await expect(reportLinks.first()).toHaveAccessibleName('Invoiced');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.report-page-heading h1', { hasText: 'Down Payment Chains' })).toBeVisible();
+  await expect(page.locator('.report-page-heading h1', { hasText: 'Invoiced' })).toBeVisible();
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#main-content')).toBeFocused();
 
   await menuButton.focus();
-  await menuButton.press('Space');
+  await menuButton.press('Enter');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
+  await expect(reportLinks.first()).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
   await expect(menuButton).toBeFocused();
+
+  await menuButton.press('Enter');
+  await expect(reportLinks.first()).toBeFocused();
+  await page.setViewportSize({ width: 800, height: 844 });
+  await page.keyboard.press('Escape');
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#main-content')).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
 
   for (const title of ['Invoiced', 'Paid', 'Invoice Timing', 'Down Payment Chains']) {
     await page.keyboard.press('Control+k');

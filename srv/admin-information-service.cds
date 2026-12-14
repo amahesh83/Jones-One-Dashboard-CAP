@@ -22,8 +22,39 @@ service InformationService {
     planned     : String(1200);
   }
 
+  type ExampleLine {
+    document : String(20);
+    date     : String(10);
+    what     : String(40);
+    origin   : String(6);
+    amount   : String(30);    // exact decimal text
+    currency : String(3);
+  }
+
+  type ExampleResult {
+    label    : String(80);
+    basis    : String(8);     // DOCUMENT (the invoice's currency) or LOCAL (the company's currency)
+    origin   : String(6);
+    currency : String(3);
+    total    : String(30);    // exact decimal text
+  }
+
+  type WorkedExample {
+    id      : String(60);
+    measure : String(20);
+    title   : String(120);
+    intro   : String(300);
+    company : String(4);
+    lines   : many ExampleLine;
+    results : many ExampleResult;
+    note    : String(600);
+  }
+
   // One row per measure sheet, in sheet order, with the live version and its load time.
   function measures() returns many MeasureInfo;
+
+  // Worked examples with invented companies, every figure checked against a parity fixture.
+  function examples() returns many WorkedExample;
 
   // What the app does with currencies today, and what is planned.
   function currencyPolicy() returns CurrencyPolicy;

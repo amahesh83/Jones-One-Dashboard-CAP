@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
+import { calculateInvoiced } from '../srv/invoiced.ts';
+import { WORKED_EXAMPLES } from '../srv/admin-information-examples.ts';
+import { parseCsv } from '../load/synthetic.ts';
 import { MEASURE_SHEETS } from '../srv/admin-information-catalogue.ts';
 import { SHEET_MEASURE } from '../srv/admin-information.ts';
 import { OUTPUT, readCatalogue, render } from '../setup/measure-catalogue.js';
@@ -94,4 +97,61 @@ test('the currency policy says the EUR view is off and amounts are never added a
   assert.match(policy.in_force, /never added across currencies/);
   assert.match(policy.planned, /switched off/);
   assert.match(policy.planned, /decision 10/);
+});
+
+// The examples against the parity fixture: the real calculation over the reference ledger gives these exact figures.
+const parity = (file) => readFileSync(new URL(`../parity/invoiced/${file}`, import.meta.url), 'utf8');
+const ledger = parseCsv(parity('input/ledger.csv')).rows;
+const options = JSON.parse(parity('input/controls.json'));
+const expectedCases = JSON.parse(parity('expected.json'));
+
+test('every worked example is the real Invoiced calculation over the parity fixture', () => {
+  assert.ok(WORKED_EXAMPLES.length >= 2);
+  for (const example of WORKED_EXAMPLES) {
+    const dates = example.lines.map((line) => line.date).sort();
+    const range = { date_from: dates[0], date_to: dates.at(-1) };
+    const rows = ledger.filter((row) => row.company_code === example.company);
+    // The lines shown are exactly the fixture rows in that range: nothing added, nothing left out.
+    const inRange = rows.filter((row) => row.posting_date >= range.date_from && row.posting_date <= range.date_to);
+    assert.deepEqual(
+      example.lines.map((l) => [l.document, l.date, l.origin, l.amount, l.currency]),
+      inRange.map((r) => [String(Number(r.document_key)), r.posting_date, r.origin, r.net_document, r.currency_document]), example.id);
+    const whole = example.lines.length === rows.length;
+    const { groups } = calculateInvoiced(ledger, whole ? options : { ...options, ...range });
+    for (const result of example.results) {
+      const group = groups.find((g) => g.company_code === example.company && g.basis === result.basis &&
+        g.origin === result.origin && g.currency === result.currency);
+      assert.ok(group, `${example.id}: no group for ${JSON.stringify(result)}`);
+      assert.equal(group.total, result.total, `${example.id} ${result.label} ${result.basis}`);
+    }
+    // ... and it is what the pinned reference expected, for the whole period or for the stated date case.
+    const reference = whole ? expectedCases.groups : expectedCases.posting_date_cases.find((c) => c.from === range.date_from && c.to === range.date_to)?.groups;
+    assert.ok(reference, `${example.id}: the fixture has no such case`);
+    for (const result of example.results) {
+      assert.ok(reference.some((g) => g.company_code === example.company && g.basis === result.basis && g.origin === result.origin &&
+        g.currency === result.currency && g.total === result.total), `${example.id}: reference differs for ${result.label}`);
+    }
+  }
+});
+
+test('the first example: spend is the two origins added within one currency, and the sums in the note are true', () => {
+  const [example] = WORKED_EXAMPLES;
+  const spend = (basis) => example.results.filter((r) => r.basis === basis).map((r) => Number(r.total)).reduce((a, b) => a + b, 0);
+  assert.equal(spend('DOCUMENT'), 80);
+  assert.equal(spend('LOCAL'), 800);
+  assert.equal(100.125 - 20.125, 80);
+  assert.equal(50 - 50, 0);
+  for (const piece of ['100.125 - 20.125 = 80.000', '50.000 - 50.000 = 0.000', '80.000 BHD', '800 JPY']) assert.ok(example.note.includes(piece), piece);
+  const [, second] = WORKED_EXAMPLES;
+  assert.match(second.note, /4 January/);
+  assert.match(second.note, /2 January/);
+});
+
+test('the service gives every role the examples, as data', async () => {
+  const all = (await call('viewer', 'information/examples()')).body.value;
+  assert.deepEqual(all.map((e) => e.id), WORKED_EXAMPLES.map((e) => e.id));
+  assert.equal(all[0].lines.length, 4);
+  assert.deepEqual(all[0].results.map((r) => r.total), ['80.000', '0.000', '800', '0']);
+  assert.equal((await call('nobody', 'information/examples()')).status, 403);
+  assert.equal((await call(null, 'information/examples()')).status, 401);
 });

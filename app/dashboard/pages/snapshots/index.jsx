@@ -57,10 +57,17 @@ function OverviewTable({ rows, selected, onSelect }) {
   );
 }
 
-function VersionTable({ rows, measure }) {
+function VersionTable({ rows, measure, liveVersion }) {
   if (!rows.length) {
     return <p className="snapshots-status" role="status">The service returned no version rows for {display(measure)}.</p>;
   }
+  const currentLive = (row) => {
+    if (liveVersion === null || liveVersion === undefined) return 'Not available';
+    const sameVersion = String(row.version) === String(liveVersion);
+    if (sameVersion && row.is_live === true) return 'Yes';
+    if (!sameVersion && row.is_live === false) return 'No';
+    return 'Not available';
+  };
   return (
     <>
       <p className="snapshots-hint">Newest versions returned for this measure · up to 20 rows.</p>
@@ -80,7 +87,7 @@ function VersionTable({ rows, measure }) {
               <td>{display(row.problem)}</td>
               <td>{display(row.staged_at)}</td>
               <td>{display(row.loaded_at)}</td>
-              <td>{row.is_live === true ? 'Yes' : row.is_live === false ? 'No' : 'Not available'}</td>
+              <td>{currentLive(row)}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -125,6 +132,15 @@ function Page() {
     setSelected((current) => current === measure ? null : measure);
   }
 
+  function refreshSnapshot() {
+    setOverview(null);
+    setOverviewError(null);
+    setVersions(null);
+    setVersionsError(null);
+    setReload((value) => value + 1);
+    if (selected) setVersionsReload((value) => value + 1);
+  }
+
   return (
     <>
       <style>{styles}</style>
@@ -139,7 +155,7 @@ function Page() {
 
         <section className="snapshots-section" aria-labelledby="snapshots-overview-title">
           <div className="snapshots-section-heading"><h2 id="snapshots-overview-title">Published snapshots</h2>
-            {overview && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh overview</button>}
+            {overview && <button type="button" onClick={refreshSnapshot}>Refresh overview</button>}
           </div>
           {overviewError && <p className="snapshots-error" role="alert">
             Snapshot overview could not be loaded: {overviewError.message}.{' '}
@@ -151,14 +167,15 @@ function Page() {
 
         {selected && <section className="snapshots-section snapshots-history" aria-labelledby="snapshots-history-title">
           <div className="snapshots-section-heading"><h2 id="snapshots-history-title">{selected} version history</h2>
-            <button type="button" onClick={() => setVersionsReload((value) => value + 1)}>Refresh history</button>
+            <button type="button" onClick={refreshSnapshot}>Refresh history</button>
           </div>
           {versionsError && <p className="snapshots-error" role="alert">
             Version history could not be loaded: {versionsError.message}.{' '}
             <button type="button" onClick={() => setVersionsReload((value) => value + 1)}>Retry</button>
           </p>}
           {!versions && !versionsError && <p className="snapshots-status" role="status">Loading version history…</p>}
-          {versions && <VersionTable rows={versions} measure={selected} />}
+          {versions && <VersionTable rows={versions} measure={selected}
+            liveVersion={overview?.find((row) => row.measure === selected)?.live_version} />}
         </section>}
       </section>
     </>

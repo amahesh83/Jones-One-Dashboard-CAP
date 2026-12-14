@@ -135,3 +135,46 @@ test('overview and version-history errors can be retried without stale rows', as
   expect(overviewCalls).toBe(2);
   expect(versionCalls).toBe(2);
 });
+
+test('either refresh action reloads overview and history without conflicting live versions', async ({ page }) => {
+  let liveVersion = 7;
+  let overviewCalls = 0;
+  let versionCalls = 0;
+  const historyRows = () => [
+    { measure: 'invoiced', version: liveVersion, status: 'checked', problem: null, staged_at: '2026-12-10T08:10:00Z', loaded_at: null, is_live: true },
+    { measure: 'invoiced', version: liveVersion - 1, status: 'failed', problem: 'Invoiced', staged_at: '2026-12-09T08:10:00Z', loaded_at: null, is_live: false },
+  ];
+  await page.route(/\/odata\/v4\/snapshots\/overview\(\)/, async (route) => {
+    overviewCalls += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      value: [{ measure: 'invoiced', live_version: liveVersion, live_since: `2026-12-${String(liveVersion).padStart(2, '0')}T08:15:00Z` }],
+    }) });
+  });
+  await page.route(/\/odata\/v4\/snapshots\/versions\(/, async (route) => {
+    versionCalls += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: historyRows() }) });
+  });
+
+  const panel = await openSnapshots(page);
+  await panel.getByRole('button', { name: 'View versions for invoiced' }).click();
+  let overviewRow = panel.getByRole('row', { name: /invoiced 7/ });
+  let versionTable = panel.getByRole('region', { name: 'invoiced version history table' });
+  await expect(versionTable.getByRole('row', { name: /7 checked/ })).toContainText('Yes');
+
+  liveVersion = 8;
+  await panel.getByRole('button', { name: 'Refresh overview' }).click();
+  await expect(panel.getByRole('row', { name: /invoiced 8/ })).toBeVisible();
+  versionTable = panel.getByRole('region', { name: 'invoiced version history table' });
+  await expect(versionTable.getByRole('row', { name: /8 checked/ })).toContainText('Yes');
+  await expect(versionTable.getByRole('row', { name: /7 failed/ })).toContainText('No');
+
+  liveVersion = 9;
+  await panel.getByRole('button', { name: 'Refresh history' }).click();
+  await expect(panel.getByRole('row', { name: /invoiced 9/ })).toBeVisible();
+  versionTable = panel.getByRole('region', { name: 'invoiced version history table' });
+  await expect(versionTable.getByRole('row', { name: /9 checked/ })).toContainText('Yes');
+  await expect(versionTable.getByRole('row', { name: /8 failed/ })).toContainText('No');
+  expect(overviewCalls).toBe(3);
+  expect(versionCalls).toBe(3);
+  await expect(overviewRow).toHaveCount(0);
+});

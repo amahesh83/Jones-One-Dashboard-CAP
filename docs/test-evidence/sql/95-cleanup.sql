@@ -1,0 +1,4 @@
+-- 95-cleanup.sql: remove the oracle. Run only when the expected values have been exported or are no longer needed.
+-- DROP SCHEMA <REF> CASCADE;
+-- The oracle schema is independent of the pilot schema: dropping or reloading <SRC> does not touch it,
+-- but its tables are snapshots: after a reload (for example EKBE by invoice year) rebuild with 00-90 and compare.

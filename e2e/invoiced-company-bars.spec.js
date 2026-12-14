@@ -124,5 +124,10 @@ test('company bars scale signed exact amounts without combining currencies or so
     expect(dimensions.tableViewportScrollWidth, `table scroll area at ${width}px`).toBeGreaterThan(dimensions.tableViewportWidth);
     expect(dimensions.tableWidth).toBeGreaterThan(dimensions.tableViewportWidth);
     await expect(exactRow).toContainText('-9007199254740993.125');
+    await tableViewport.evaluate((element) => { element.scrollLeft = 0; });
+    await tableViewport.focus();
+    await expect(tableViewport).toBeFocused();
+    for (let step = 0; step < 20; step += 1) await tableViewport.press('ArrowRight');
+    expect(await tableViewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   }
 });

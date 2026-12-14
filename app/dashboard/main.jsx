@@ -71,6 +71,10 @@ function App({ pages }) {
   const paletteRef = useRef(null);
   const paletteOpenerRef = useRef(null);
   const searchButtonRef = useRef(null);
+  const mobileMenuButtonRef = useRef(null);
+  const mainContentRef = useRef(null);
+  const sidebarRef = useRef(null);
+  const skipLinkRef = useRef(null);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const selectedPage = registered.find((page) => page.id === selected);
@@ -91,6 +95,15 @@ function App({ pages }) {
 
   useEffect(() => { localStorage.setItem('jod-menu', menuPosition); }, [menuPosition]);
   useEffect(() => { localStorage.setItem('jod-header', compactHeader ? 'compact' : 'regular'); }, [compactHeader]);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const firstReport = sidebarRef.current?.querySelector('.report-link');
+      (firstReport || sidebarRef.current?.querySelector('.primary-nav .nav-link'))?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [menuOpen]);
 
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -121,31 +134,54 @@ function App({ pages }) {
           options[next].focus();
         }
       }
+      if (menuOpen && event.key === 'Tab' && window.matchMedia('(max-width: 680px)').matches) {
+        const controls = [...(sidebarRef.current?.querySelectorAll('button:not([disabled])') || [])]
+          .filter((control) => control.getClientRects().length);
+        const leavingForward = !event.shiftKey && controls.at(-1) === document.activeElement;
+        const leavingBackward = event.shiftKey && controls[0] === document.activeElement;
+        if (leavingForward || leavingBackward) {
+          event.preventDefault();
+          setMenuOpen(false);
+          requestAnimationFrame(() => {
+            if (leavingForward) mobileMenuButtonRef.current?.focus();
+            else skipLinkRef.current?.focus();
+          });
+        }
+      }
       if (event.key === 'Escape') {
         if (paletteOpen) {
           setPaletteOpen(false);
+          setMenuOpen(false);
           requestAnimationFrame(() => paletteOpenerRef.current?.focus());
+        } else if (menuOpen) {
+          setMenuOpen(false);
+          requestAnimationFrame(() => {
+            const opener = mobileMenuButtonRef.current;
+            if (opener?.getClientRects().length) opener.focus();
+            else mainContentRef.current?.focus();
+          });
         }
-        setMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [paletteOpen]);
+  }, [menuOpen, paletteOpen]);
 
   const navigate = (id) => {
+    const moveFocus = paletteOpen || menuOpen;
     setSelected(id);
     setPaletteOpen(false);
     setSearch('');
     setMenuOpen(false);
+    if (moveFocus) requestAnimationFrame(() => mainContentRef.current?.focus());
   };
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
 
   return (
     <div className={`app-shell menu-${menuPosition}${compactHeader ? ' compact-header' : ''}`}>
-      <a className="skip-link" href="#main-content">Skip to content</a>
-      <aside className={`sidebar${menuOpen ? ' menu-open' : ''}`} aria-label="Main navigation">
+      <a ref={skipLinkRef} className="skip-link" href="#main-content">Skip to content</a>
+      <aside ref={sidebarRef} className={`sidebar${menuOpen ? ' menu-open' : ''}`} aria-label="Main navigation">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">J</span>
           <span className="brand-copy"><strong>Jones One</strong><small>DASHBOARD</small></span>
@@ -180,7 +216,7 @@ function App({ pages }) {
 
       <div className="workspace">
         <header className="topbar">
-          <button className="icon-button mobile-menu-button" type="button" aria-label="Open navigation"
+          <button ref={mobileMenuButtonRef} className="icon-button mobile-menu-button" type="button" aria-label="Open navigation"
             aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button>
           <div className="breadcrumbs"><span>Jones One Dashboard</span><span aria-hidden="true">/</span><strong>{selectedPage?.title || NAV.find((item) => item.id === selected)?.label || 'Home'}</strong></div>
           <div className="topbar-actions">
@@ -198,7 +234,7 @@ function App({ pages }) {
           </div>
         </header>
 
-        <main id="main-content" className="content">
+        <main ref={mainContentRef} id="main-content" className="content" tabIndex={-1}>
           <div className="status-banner" role="note">
             <span className="banner-icon" aria-hidden="true">i</span>
             <p><strong>Unaudited management information</strong><span>Figures are for review until reconciled with SAP.</span></p>

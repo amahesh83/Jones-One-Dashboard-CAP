@@ -86,6 +86,12 @@ test('virtual tables: SRC_<SAP table>, one remote source, ABAP adapter names, fi
   }
 });
 
+test('virtual tables: exactly the tables the loader reads (loader list 14 Dec; add here when the loader needs more)', () => {
+  const expected = ['T001', 'TCURX', 'TCURF', 'TBSL', 'BKPF', 'BSEG', 'RBKP', 'RSEG', 'RBCO', 'BSIK', 'BSAK', 'SAPPCE_TDPC20',
+    'SAPPCE_TDPC21', 'SAPPCE_TDPC01', 'EKBE', 'EKKO', 'EKPO', 'EKKN', 'EKET', 'LFA1'].map((t) => `SRC_${t}.hdbvirtualtable`);
+  assert.deepEqual([...virtualTables].sort(), expected.sort());
+});
+
 test('db/src/.hdiconfig maps the virtual table suffix; grants files need no plugin', () => {
   const config = JSON.parse(read('db/src/.hdiconfig'));
   assert.equal(config.file_suffixes.hdbvirtualtable.plugin_name, 'com.sap.hana.di.virtualtable');

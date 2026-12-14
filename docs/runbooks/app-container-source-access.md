@@ -15,15 +15,17 @@ Agents never type or see a password. No host, user id or password is in this fil
 | Grantor service `jod-qas-grantor` | You create it with `cf cups` (section 4) | Holds that user's name and password for the deployer. **You type the password; no file or chat ever has it.** |
 | `db/src/source/qas-remote-source.hdbgrants` | In git | At deploy, gives the container's object owner `CREATE VIRTUAL TABLE` on `ECC_QAS` only. |
 | `db/src/source/pilot-schema-fallback.hdbgrants` | In git | At deploy, gives the object owner and the app's runtime user `SELECT` on the grantor's schema (`JOD_PILOT`). Delete this file when `JOD_PILOT` is dropped. |
-| `db/src/source/SRC_T001.hdbvirtualtable` | In git | The proof table: `SRC_T001` in the container, pointing at `T001` in QAS (25 rows in client 300). |
+| `db/src/source/SRC_*.hdbvirtualtable` (20 files) | In git | One virtual table per table the loader reads (`SRC_T001` ... `SRC_LFA1`, the list in section 1a). `SRC_T001` is the proof table (25 rows in client 300). |
 | `mta.yaml` | In git | Gives the database deployer the grantor service (and names the target container). Nothing else sees it. |
 
-**Naming for the loader:** relations the loader reads are called `SRC_<SAP table>` with slashes dropped (`SRC_EKPO`, `SRC_SAPPCE_TDPC20`). This change deploys only `SRC_T001`; after the proof passes, one follow-up change adds the rest.
+**Naming for the loader:** relations the loader reads are called `SRC_<SAP table>` with slashes dropped (`SRC_EKPO`, `SRC_SAPPCE_TDPC20`). All 20 are deployed together (list below). If the database deploy fails on one of them, delete that file and redeploy; the others do not depend on it. Slash-named tables (`SRC_SAPPCE_TDPC20/21/01`) are the likeliest to fail in a design-time file, because only the SQL form was proven in the pilot.
+
+**1a. The 20 relations:** T001, TCURX, TCURF, TBSL, BKPF, BSEG, RBKP, RSEG, RBCO, BSIK, BSAK, SAPPCE_TDPC20, SAPPCE_TDPC21, SAPPCE_TDPC01, EKBE, EKKO, EKPO, EKKN, EKET, LFA1 (the loader thread's list, 14 Dec; EBAN and FAGLFLEXA are not needed yet).
 
 ## 2. Order matters (read first)
 
 1. **Do not merge the PR before sections 3 and 4 are done.** `mta.yaml` points at a service that must already exist; if it does not, the next `cf deploy` stops with a missing-service error.
-2. The DP Agent must be **running** when the database deploys, because creating `SRC_T001` asks the agent for the table's columns (expected behaviour, not tested here). Do the deploy before you move the agent, or after it is up on the VM.
+2. The DP Agent must be **running** when the database deploys, because creating the `SRC_` tables asks the agent for the table's columns (expected behaviour, not tested here). Do the deploy before you move the agent, or after it is up on the VM.
 3. Claude does not deploy. After the merge you deploy as before, or Codex V2 posts "READY FOR REDEPLOY" on issue #58.
 
 ## 3. As `DBADMIN` in Database Explorer (instance `vob-hana-dev`)

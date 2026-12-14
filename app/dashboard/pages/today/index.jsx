@@ -8,6 +8,13 @@ const COUNTS = 'odata/v4/po-counts/';
 const PAGE_SIZE = 50;
 const EMPTY = { loading: true, loadingMore: false, data: null, error: null };
 
+function includedDates(view, summary) {
+  if (!view.from || !view.to || !summary.covered_from || !summary.covered_to) return 'unavailable';
+  const from = view.from > summary.covered_from ? view.from : summary.covered_from;
+  const to = view.to < summary.covered_to ? view.to : summary.covered_to;
+  return from <= to ? `${from} to ${to}` : 'no overlapping dates';
+}
+
 async function read(url, signal) {
   const response = await fetch(url, { signal });
   if (!response.ok) {
@@ -44,8 +51,10 @@ async function readInvoiced(view, signal) {
   try {
     spend = await read(`${INVOICED}supplierSpend(companies=${text(view.companies)}${dated(view)},expected_version=${summary.version})`, signal);
   } catch (error) {
-    if (error.code === 'TooManyRows') return { summary, spend: null };
-    throw error;
+    if (error.code === 'VersionChanged' || error.status === 409) {
+      throw Object.assign(error, { code: 'VersionChanged' });
+    }
+    return { summary, spend: null, spendError: error };
   }
   if (spend.version !== summary.version) {
     throw Object.assign(new Error('The Invoiced and supplier-class versions differ.'), { code: 'VersionChanged' });
@@ -147,11 +156,12 @@ function Page({ view }) {
       <div className="today-grid">
         <Section name="Invoiced" state={sections.invoiced} refresh={refresh}>
           {invoiced && <>
-            <p className="today-meta">Invoiced version {invoiced.summary.version} · supplier classes use this version · posting-date coverage: {invoiced.summary.covered_from && invoiced.summary.covered_to ? `${invoiced.summary.covered_from} to ${invoiced.summary.covered_to}` : 'unavailable'}</p>
+            <p className="today-meta">Invoiced version {invoiced.summary.version} · supplier-class request pinned to this version · selected posting dates: {dateLabel} · published coverage: {invoiced.summary.covered_from && invoiced.summary.covered_to ? `${invoiced.summary.covered_from} to ${invoiced.summary.covered_to}` : 'unavailable'}</p>
             {invoiced.summary.not_published?.length > 0 && <p role="note" className="today-hint">Invoiced not published for: {invoiced.summary.not_published.join(', ')}.</p>}
-            {!invoiced.spend && <p role="note" className="today-hint">The supplier-class breakdown exceeds the service row limit. Narrow the supported Invoiced posting-date range and retry.</p>}
+            {invoiced.spendError?.code === 'TooManyRows' && <p role="note" className="today-hint">The supplier-class breakdown exceeds the service row limit. Narrow the supported Invoiced posting-date range and retry.</p>}
+            {invoiced.spendError && invoiced.spendError.code !== 'TooManyRows' && <p role="alert" className="today-error">Supplier-class breakdown could not be loaded: {invoiced.spendError.message}. The Invoiced summary remains available.</p>}
             {invoiced.spend?.not_published?.length > 0 && <p role="note" className="today-hint">Supplier classes not published for: {invoiced.spend.not_published.join(', ')}.</p>}
-            {invoiced.summary.readiness === 'partial' && <p role="status" className="today-hint">Partial coverage: totals below cover the dates reported by the service.</p>}
+            {invoiced.summary.readiness === 'partial' && <p role="status" className="today-hint">Partial coverage · included overlap: {includedDates(view, invoiced.summary)}.</p>}
             {invoiced.summary.readiness === 'wrong-period' && <p role="status" className="today-hint">No data for the selected dates; see the returned service coverage above.</p>}
             {invoiced.summary.readiness === 'no-data' && <p role="status" className="today-hint">No invoices were returned for this selection.</p>}
             <Table label="Invoiced exact totals" columns={[

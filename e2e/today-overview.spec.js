@@ -39,12 +39,12 @@ async function routes(page, { summary = invoice, supplierSpend = supplier, group
   return record;
 }
 
-async function openToday(page) {
+async function openToday(page, { to = '2026-03-31' } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
-  await page.getByLabel('Posted to').fill('2026-03-31');
+  await page.getByLabel('Posted to').fill(to);
   await page.getByRole('button', { name: 'Show' }).click();
   await expect(page.getByRole('region', { name: 'Today overview' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
@@ -115,11 +115,19 @@ test('empty service results stay unknown rather than displaying zero', async ({ 
   });
   await openToday(page);
   await expect(page.getByText('No invoices were returned for this selection.')).toBeVisible();
-  await expect(page.getByText(/posting-date coverage: unavailable/)).toBeVisible();
-  await expect(page.getByText(/posting-date coverage: null/)).toHaveCount(0);
+  await expect(page.getByText(/published coverage: unavailable/)).toBeVisible();
+  await expect(page.getByText(/published coverage: null/)).toHaveCount(0);
   await expect(page.getByText(/No row version was returned; publication state is unknown/)).toHaveCount(2);
   await expect(page.getByText('An empty response does not establish a zero total.')).toHaveCount(4);
   await expect(page.getByText('$0')).toHaveCount(0);
+});
+
+test('partial Invoiced coverage shows selected, published, and included date intervals', async ({ page }) => {
+  await routes(page, { summary: { ...invoice, readiness: 'partial', covered_from: '2026-03-01', covered_to: '2026-03-31' } });
+  await openToday(page, { to: '2026-03-15' });
+  const invoiced = page.getByRole('region', { name: 'Invoiced' });
+  await expect(invoiced.getByText(/selected posting dates: 2026-01-01 to 2026-03-15 · published coverage: 2026-03-01 to 2026-03-31/)).toBeVisible();
+  await expect(invoiced.getByText('Partial coverage · included overlap: 2026-03-01 to 2026-03-15.')).toBeVisible();
 });
 
 test('a supplier-class version conflict withholds the whole Invoiced snapshot', async ({ page }) => {
@@ -140,6 +148,17 @@ test('TooManyRows keeps the Invoiced summary and explains how to narrow supplier
   await expect(invoicedSection.getByRole('region', { name: 'Invoiced exact totals' }).getByRole('cell', { name: '1200.00', exact: true })).toBeVisible();
   await expect(invoicedSection.getByText(/supplier-class breakdown exceeds the service row limit/i)).toBeVisible();
   await expect(invoicedSection.getByText(/narrow the supported Invoiced posting-date range and retry/i)).toBeVisible();
+  await expect(invoicedSection.getByRole('region', { name: 'Supplier class exact amounts' })).toHaveCount(0);
+});
+
+test('supplier breakdown 503 preserves the successful Invoiced summary', async ({ page }) => {
+  await routes(page, { onSupplier: async () => ({ status: 503, json: { error: { message: 'Temporarily unavailable' } } }) });
+  await openToday(page);
+  const invoicedSection = page.getByRole('region', { name: 'Invoiced' });
+  await expect(invoicedSection.getByText('Invoiced version 21')).toBeVisible();
+  await expect(invoicedSection.getByRole('region', { name: 'Invoiced exact totals' }).getByRole('cell', { name: '1200.00', exact: true })).toBeVisible();
+  await expect(invoicedSection.getByRole('alert')).toContainText('Supplier-class breakdown could not be loaded');
+  await expect(invoicedSection.getByRole('alert')).toContainText('The Invoiced summary remains available.');
   await expect(invoicedSection.getByRole('region', { name: 'Supplier class exact amounts' })).toHaveCount(0);
 });
 

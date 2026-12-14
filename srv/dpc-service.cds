@@ -67,12 +67,13 @@ annotate DpcService.Chains with @(
   jod.export.definition: 'Seven signed period measures, a separate Certified running total, flags and contributing segment keys, per chain and document currency.',
   jod.export.file      : 'down-payment-chains',
   jod.export.order     : ['company_code', 'currency', 'chain_id'],
-  jod.export.columns   : ['company_code', 'currency', 'chain_id', 'purchase_order', 'purchase_order_item', 'vendor_code', 'flags',
+  jod.export.columns   : ['company_code', 'currency', 'chain_id', 'purchase_order', 'purchase_order_item', 'vendor_code', 'vendor_name', 'flags',
     'certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable', 'retention_held',
     'paid', 'still_to_pay', 'contributing_row_keys']
 ) {
   version @jod.number: true;
   company_name @jod.name: true;
+  vendor_name @jod.name: true;
   certified_period @jod.currency: 'currency';
   certified_running_total @jod.currency: 'currency';
   awaiting_release @jod.currency: 'currency';

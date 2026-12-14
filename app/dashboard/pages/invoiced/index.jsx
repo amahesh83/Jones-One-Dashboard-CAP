@@ -1,7 +1,8 @@
 // The Invoiced page: the card with its explanation, the rows, and the export.
 // One view stays on one data version; if a newer one is live the user is asked to refresh.
-import { useEffect, useState } from 'react';
-import { dated, json, request, save, text } from '../../api.js';
+import { useEffect, useRef, useState } from 'react';
+import { dated, json, text } from '../../api.js';
+import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const PAGE = 50;
@@ -209,6 +210,18 @@ function Card({ card, view }) {
   );
 }
 
+function AppliedScope({ view }) {
+  const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
+  const dates = view.from && view.to ? `${view.from} to ${view.to} (inclusive)` : 'All posting dates';
+  return (
+    <section className="invoiced-applied-scope panel" aria-label="Applied scope">
+      <p><strong>Applied company scope:</strong> {companies}</p>
+      <p><strong>Applied invoice posting-date range:</strong> {dates}</p>
+      <p className="invoiced-scope-basis">The date range applies to invoice posting date.</p>
+    </section>
+  );
+}
+
 const COLUMNS = [
   ['company_code', 'Company'], ['posting_date', 'Posted'], ['document_key', 'Document'], ['line_key', 'Line'],
   ['net_document', 'Amount'], ['currency_document', 'Currency'], ['net_local', 'Local amount'], ['currency_local', 'Local'],
@@ -217,16 +230,20 @@ const COLUMNS = [
 function Rows({ view, version, onError }) {
   const [rows, setRows] = useState([]);
   const [more, setMore] = useState(false);
+  const mounted = useRef(true);
+
+  useEffect(() => () => { mounted.current = false; }, []);
 
   async function load(skip) {
     const filter = view.from ? `&$filter=posting_date ge ${view.from} and posting_date le ${view.to}` : '';
     try {
       const { value } = await json(`${SERVICE}Lines?companies=${encodeURIComponent(view.companies)}&expected_version=${version}`
         + `&$orderby=company_code,posting_date,document_key,line_key&$top=${PAGE}&$skip=${skip}${filter}`);
+      if (!mounted.current) return;
       setRows((now) => (skip ? [...now, ...value] : value));
       setMore(value.length === PAGE);
     } catch (error) {
-      onError(error);
+      if (mounted.current) onError(error);
     }
   }
   useEffect(() => { load(0); }, []);
@@ -250,13 +267,36 @@ function Rows({ view, version, onError }) {
 }
 
 function Export({ view, version, onError }) {
+  const controllers = useRef(new Set());
+
+  useEffect(() => () => {
+    controllers.current.forEach((controller) => controller.abort());
+    controllers.current.clear();
+  }, []);
+
   async function download(format) {
+    const controller = new AbortController();
+    controllers.current.add(controller);
     try {
-      const response = await request(`${SERVICE}exportLines(companies=${text(view.companies)},format='${format}',`
-        + `expected_version=${version}${dated(view)})`);
-      await save(response, `jod_invoiced_v${version}.${format}`);
+      const response = await fetch(`${SERVICE}exportLines(companies=${text(view.companies)},format='${format}',`
+        + `expected_version=${version}${dated(view)})`, { signal: controller.signal });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+          status: response.status, code: body.error?.code,
+        });
+      }
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `jod_invoiced_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(link.href);
     } catch (error) {
-      onError(error);
+      if (!controller.signal.aborted) onError(error);
+    } finally {
+      controllers.current.delete(controller);
     }
   }
   return (
@@ -271,22 +311,40 @@ function Page({ view }) {
   const [card, setCard] = useState(null);
   const [error, setError] = useState(null);
   const [run, setRun] = useState(0);
+  const summaryRequest = useRef(null);
 
   async function load() {
+    summaryRequest.current?.abort();
+    const controller = new AbortController();
+    summaryRequest.current = controller;
     setCard(null);
     setError(null);
     try {
-      setCard(await json(`${SERVICE}summary(companies=${text(view.companies)}${dated(view)})`));
+      const response = await fetch(`${SERVICE}summary(companies=${text(view.companies)}${dated(view)})`, { signal: controller.signal });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+          status: response.status, code: body.error?.code,
+        });
+      }
+      const result = await response.json();
+      if (controller.signal.aborted || summaryRequest.current !== controller) return;
+      setCard(result);
       setRun((n) => n + 1);
     } catch (failure) {
-      setError(failure);
+      if (!controller.signal.aborted && summaryRequest.current === controller) setError(failure);
     }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    return () => summaryRequest.current?.abort();
+  }, []);
 
   const changed = error?.code === 'VersionChanged';
   return (
     <>
+      <style>{styles}</style>
+      <AppliedScope view={view} />
       {error && (
         <p role="alert">
           {changed ? 'The data has changed since this view was loaded. ' : `${error.message} `}

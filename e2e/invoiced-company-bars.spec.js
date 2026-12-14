@@ -20,6 +20,7 @@ for (const theme of ['light', 'dark']) {
     await page.goto('/');
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
     await expect(page.getByText('Unaudited management information')).toBeVisible();
+    await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
     await page.getByLabel('All companies I can access').check();
     await page.getByLabel('Posted from').fill('2026-01-01');
     await page.getByLabel('Posted to').fill('2026-01-31');
@@ -31,7 +32,7 @@ for (const theme of ['light', 'dark']) {
     expect(summaryRequest.url()).toContain("companies='all'");
     expect(summaryRequest.url()).toContain('date_from=2026-01-01');
     expect(summaryRequest.url()).toContain('date_to=2026-01-31');
-    const chart = page.getByRole('region', { name: 'Invoiced' }).getByRole('region', { name: 'Invoiced by company' });
+    const chart = page.getByRole('region', { name: 'Invoiced', exact: true }).getByRole('region', { name: 'Invoiced by company' });
     await expect(chart).toBeVisible();
     await expect(chart.getByRole('heading', { name: 'Invoiced by company' })).toBeVisible();
 
@@ -54,11 +55,12 @@ for (const theme of ['light', 'dark']) {
 
 test('Invoiced company bars discard the old company scope when a new scope is applied', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   const firstResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/summary('));
   await page.getByRole('button', { name: 'Show' }).click();
   const first = await firstResponse.then((response) => response.json());
-  const chart = page.getByRole('region', { name: 'Invoiced' }).getByRole('region', { name: 'Invoiced by company' });
+  const chart = page.getByRole('region', { name: 'Invoiced', exact: true }).getByRole('region', { name: 'Invoiced by company' });
   await expect(chart.getByRole('row', { name: /S001/ }).first()).toBeVisible();
   await expect(chart.getByRole('row', { name: /S002/ })).toHaveCount(0);
 
@@ -90,6 +92,7 @@ test('company bars scale signed exact amounts without combining currencies or so
     }),
   }));
   await page.goto('/');
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 

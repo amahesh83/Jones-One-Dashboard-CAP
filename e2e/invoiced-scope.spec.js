@@ -1,0 +1,275 @@
+import { expect, test } from '@playwright/test';
+
+const row = (company_code, document_key) => ({
+  company_code, posting_date: '2026-02-03', document_key, line_key: '1',
+  net_document: '10.125', currency_document: 'BHD', net_local: '20.250', currency_local: 'JPY',
+});
+const summary = (company_code, version) => ({
+  readiness: 'ready', version, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [],
+  totals: [{ company_code, basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.125', lines: 1 }],
+});
+const supplierSpend = (company_code, version) => ({
+  version, not_published: [], groups: [{ company_code, basis: 'DOCUMENT', currency: 'BHD', invoiced: '10.125',
+    buckets: [{ bucket: 'CREDITOR', amount: '10.125' }] }],
+});
+
+async function openInvoiced(page, company, dates = null) {
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.getByRole('checkbox', { name: company, exact: true }).check();
+  if (dates) {
+    await page.getByLabel('Posted from').fill(dates.from);
+    await page.getByLabel('Posted to').fill(dates.to);
+  }
+  await page.getByRole('button', { name: 'Show' }).click();
+  await expect(page.getByRole('region', { name: 'Invoiced', exact: true })).toBeVisible();
+}
+
+function expectDates(url, from, to) {
+  expect(url).toContain(`date_from=${from}`);
+  expect(url).toContain(`date_to=${to}`);
+}
+
+test('selected posting dates stay aligned across summary, rows, supplier classes and versioned exports', async ({ page }) => {
+  const requests = { summary: [], rows: [], supplier: [], exports: [] };
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, async (route) => {
+    requests.summary.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(summary('S001', 41)) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, async (route) => {
+    requests.rows.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [row('S001', 'DATE-ROW')] }) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, async (route) => {
+    requests.supplier.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(supplierSpend('S001', 41)) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/exportLines\(/, async (route) => {
+    requests.exports.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: 'synthetic export' });
+  });
+
+  await openInvoiced(page, 'S001', { from: '2026-02-01', to: '2026-02-28' });
+  const scope = page.getByRole('region', { name: 'Applied scope' });
+  await expect(scope).toContainText('Applied company scope: S001');
+  await expect(scope).toContainText('Applied invoice posting-date range: 2026-02-01 to 2026-02-28 (inclusive)');
+  await expect(scope).toContainText('The date range applies to invoice posting date.');
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'DATE-ROW' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Supplier classes' }).getByRole('heading', { name: /S001.*Document.*BHD/ })).toBeVisible();
+
+  await expect.poll(() => [requests.summary.length, requests.rows.length, requests.supplier.length]).toEqual([1, 1, 1]);
+  const summaryUrl = requests.summary[0];
+  expect(summaryUrl).toContain("companies='S001'");
+  expectDates(summaryUrl, '2026-02-01', '2026-02-28');
+  const rowsUrl = new URL(requests.rows[0]);
+  expect(rowsUrl.searchParams.get('companies')).toBe('S001');
+  expect(rowsUrl.searchParams.get('expected_version')).toBe('41');
+  expect(rowsUrl.searchParams.get('$filter')).toBe('posting_date ge 2026-02-01 and posting_date le 2026-02-28');
+  expect(requests.supplier[0]).toContain("companies='S001'");
+  expectDates(requests.supplier[0], '2026-02-01', '2026-02-28');
+  expect(requests.supplier[0]).toContain('expected_version=41');
+
+  for (const [name, button] of [['csv', 'Export CSV'], ['xlsx', 'Export Excel']]) {
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: button }).click();
+    expect((await download).suggestedFilename()).toBe(`jod_invoiced_v41.${name}`);
+  }
+  expect(requests.exports).toHaveLength(2);
+  for (const url of requests.exports) {
+    expect(url).toContain("companies='S001'");
+    expectDates(url, '2026-02-01', '2026-02-28');
+    expect(url).toContain('expected_version=41');
+  }
+  expect(requests.exports.some((url) => url.includes("format='csv'"))).toBe(true);
+  expect(requests.exports.some((url) => url.includes("format='xlsx'"))).toBe(true);
+
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(scope).toBeVisible();
+      await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
+      const dimensions = await scope.evaluate((element) => ({
+        left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right,
+        width: element.clientWidth, scrollWidth: element.scrollWidth,
+        viewport: globalThis.document.documentElement.clientWidth,
+      }));
+      expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.width);
+      expect(dimensions.left).toBeGreaterThanOrEqual(0);
+      expect(dimensions.right).toBeLessThanOrEqual(dimensions.viewport);
+      await page.screenshot({ path: `test-results/invoiced-scope-${theme}-${width}.png`, fullPage: true });
+    }
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to light theme' }).click();
+  }
+});
+
+test('without dates Invoiced explicitly covers all posting dates and sends no date filter', async ({ page }) => {
+  const requests = { summary: [], rows: [], supplier: [], exports: [] };
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, async (route) => {
+    requests.summary.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(summary('S002', 42)) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, async (route) => {
+    requests.rows.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [row('S002', 'NO-DATE-ROW')] }) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, async (route) => {
+    requests.supplier.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(supplierSpend('S002', 42)) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/exportLines\(/, async (route) => {
+    requests.exports.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: 'synthetic export' });
+  });
+
+  await openInvoiced(page, 'S002');
+  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('All posting dates');
+  await expect.poll(() => [requests.summary.length, requests.rows.length, requests.supplier.length]).toEqual([1, 1, 1]);
+  expect(requests.summary[0]).toContain("companies='S002'");
+  expect(requests.summary[0]).not.toContain('date_from=');
+  expect(requests.summary[0]).not.toContain('date_to=');
+  const rowsUrl = new URL(requests.rows[0]);
+  expect(rowsUrl.searchParams.get('companies')).toBe('S002');
+  expect(rowsUrl.searchParams.get('expected_version')).toBe('42');
+  expect(rowsUrl.searchParams.has('$filter')).toBe(false);
+  expect(requests.supplier[0]).toContain("companies='S002'");
+  expect(requests.supplier[0]).toContain('expected_version=42');
+  expect(requests.supplier[0]).not.toContain('date_from=');
+  expect(requests.supplier[0]).not.toContain('date_to=');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  expect((await download).suggestedFilename()).toBe('jod_invoiced_v42.csv');
+  expect(requests.exports).toHaveLength(1);
+  expect(requests.exports[0]).toContain("companies='S002'");
+  expect(requests.exports[0]).toContain('expected_version=42');
+  expect(requests.exports[0]).not.toContain('date_from=');
+  expect(requests.exports[0]).not.toContain('date_to=');
+});
+
+test('a held summary for the old company is aborted and cannot replace the newly applied scope', async ({ page }) => {
+  let releaseOld;
+  let startOld;
+  let oldFinished;
+  const oldGate = new Promise((resolve) => { releaseOld = resolve; });
+  const oldStarted = new Promise((resolve) => { startOld = resolve; });
+  const oldHandlerFinished = new Promise((resolve) => { oldFinished = resolve; });
+  let oldRequestFailed = false;
+  page.on('requestfailed', (request) => {
+    if (request.url().includes('/odata/v4/invoiced/summary(') && request.url().includes("companies='S001'")) oldRequestFailed = true;
+  });
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, async (route) => {
+    if (route.request().url().includes("companies='S001'")) {
+      startOld();
+      await oldGate;
+      try { await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(summary('S001', 11)) }); }
+      catch { /* the obsolete summary request is expected to be aborted when scope changes */ }
+      oldFinished();
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(summary('S002', 12)) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, async (route) => {
+    const isOld = new URL(route.request().url()).searchParams.get('companies') === 'S001';
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [row(isOld ? 'S001' : 'S002', isOld ? 'OLD-ROW' : 'NEW-ROW')] }) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, async (route) => {
+    const isOld = route.request().url().includes("companies='S001'");
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(supplierSpend(isOld ? 'S001' : 'S002', isOld ? 11 : 12)) });
+  });
+
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  await oldStarted;
+
+  await page.locator('.scope-summary').click();
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  const panel = page.getByRole('region', { name: 'Invoiced', exact: true });
+  await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S002/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Supplier classes' }).getByRole('heading', { name: /S002/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('S002');
+  await expect.poll(() => oldRequestFailed).toBe(true);
+  releaseOld();
+  await oldHandlerFinished;
+  await expect(panel.getByText('OLD-ROW')).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: /S001/ })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Supplier classes' }).getByRole('heading', { name: /S001/ })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('S002');
+});
+
+test('an export from the old date scope is aborted and cannot download after the new scope is applied', async ({ page }) => {
+  let releaseOld;
+  let startOld;
+  let oldFinished;
+  const oldGate = new Promise((resolve) => { releaseOld = resolve; });
+  const oldStarted = new Promise((resolve) => { startOld = resolve; });
+  const oldHandlerFinished = new Promise((resolve) => { oldFinished = resolve; });
+  let oldRequestFailed = false;
+  const summaryUrls = [];
+  let oldExportUrl;
+
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, async (route) => {
+    const url = route.request().url();
+    summaryUrls.push(url);
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(summary('S001', 43)) });
+    expect(url).toContain("companies='S001'");
+  });
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [row('S001', 'CURRENT-ROW')] }) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(supplierSpend('S001', 43)) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/exportLines\(/, async (route) => {
+    const url = route.request().url();
+    if (url.includes('date_from=2026-01-01')) {
+      oldExportUrl = url;
+      startOld();
+      await oldGate;
+      try {
+        await route.fulfill({ status: 200, contentType: 'text/csv', body: 'stale,2026-01-01,2026-01-31' });
+      } catch { /* The obsolete export is expected to be aborted when its report unmounts. */ }
+      oldFinished();
+    } else {
+      await route.fulfill({ status: 200, contentType: 'text/csv', body: 'current,2026-02-01,2026-02-28' });
+    }
+  });
+  page.on('requestfailed', (request) => {
+    if (request.url().includes('/odata/v4/invoiced/exportLines(') && request.url().includes('date_from=2026-01-01')) oldRequestFailed = true;
+  });
+
+  await openInvoiced(page, 'S001', { from: '2026-01-01', to: '2026-01-31' });
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await oldStarted;
+  expect(oldExportUrl).toContain('expected_version=43');
+  expect(oldExportUrl).toContain('date_to=2026-01-31');
+
+  await page.locator('.scope-summary').click();
+  await page.getByLabel('Posted from').fill('2026-02-01');
+  await page.getByLabel('Posted to').fill('2026-02-28');
+  await page.getByRole('button', { name: 'Show' }).click();
+  const panel = page.getByRole('region', { name: 'Invoiced', exact: true });
+  const scope = page.getByRole('region', { name: 'Applied scope' });
+  await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
+  await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S001/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'CURRENT-ROW' })).toBeVisible();
+  await expect.poll(() => summaryUrls.length).toBe(2);
+  expect(summaryUrls[1]).toContain('date_from=2026-02-01');
+  expect(summaryUrls[1]).toContain('date_to=2026-02-28');
+
+  let downloaded = false;
+  const downloadResult = page.waitForEvent('download', { timeout: 1200 }).then(() => { downloaded = true; }).catch(() => {});
+  releaseOld();
+  await oldHandlerFinished;
+  await downloadResult;
+  expect(oldRequestFailed).toBe(true);
+  expect(downloaded).toBe(false);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
+  await expect(panel.getByText('stale,2026-01-01,2026-01-31')).toHaveCount(0);
+});

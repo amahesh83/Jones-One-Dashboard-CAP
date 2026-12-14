@@ -10,17 +10,22 @@ const fixtureRows = [
 
 async function setScope(page, all = false, company = 'S001') {
   await page.goto('/');
+  const reports = page.getByRole('navigation', { name: 'Registered reports' });
+  if (!await reports.isVisible()) await page.getByRole('button', { name: 'Open navigation' }).click();
+  await reports.getByRole('button', { name: 'Fiscal Trend' }).click();
   if (all) await page.getByLabel('All companies I can access').check();
   else await page.getByRole('checkbox', { name: new RegExp(`^${company}(?:\\s|$)`) }).check();
   await page.getByLabel('Posted from').fill('2025-01-01');
   await page.getByLabel('Posted to').fill('2026-12-31');
   await page.getByRole('button', { name: 'Show' }).click();
-  const reports = page.getByRole('navigation', { name: 'Registered reports' });
-  if (!await reports.isVisible()) await page.getByRole('button', { name: 'Open navigation' }).click();
-  await reports.getByRole('button', { name: 'Fiscal Trend' }).click();
 }
 
 async function mockPeriods(page, rows = fixtureRows, requests = []) {
+  await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ value: [{ code: 'S001', name: null }, { code: 'S002', name: null }] }),
+  }));
   await page.route(/\/odata\/v4\/fiscal-periods\/Periods(?:\?|$)/, async (route) => {
     const url = new URL(route.request().url());
     requests.push(url);

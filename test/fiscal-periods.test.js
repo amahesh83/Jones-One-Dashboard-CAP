@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { parseCsv } from '../srv/measures/csv.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
+import { calculateInvoiced } from '../srv/invoiced.ts';
 import {
   compareFiscalPeriodAmounts,
   fiscalPeriodComparisons,
@@ -94,4 +98,60 @@ test('invalid or overlapping period boundaries are rejected', () => {
   ] };
   assert.throws(() => resolveFiscalPeriod(overlapping, { postingDate: '2023-05-01' }), /must not overlap/);
   assert.throws(() => resolveFiscalPeriod(calendar, { postingDate: '2023-02-29' }), /date is invalid/);
+});
+
+test('synthetic fiscal buckets preserve signed amounts and reconcile to the same Invoiced rows', () => {
+  const controls = JSON.parse(readFileSync(new URL('../parity/invoiced/input/controls.json', import.meta.url), 'utf8'));
+  const [header, ...values] = parseCsv(readFileSync(new URL('../parity/invoiced/input/ledger.csv', import.meta.url), 'utf8'));
+  const rows = values.map((value) => Object.fromEntries(header.map((field, index) => [field, value[index]])))
+    .filter(({ company_code }) => company_code === 'S001');
+  const companyCalendar = {
+    companyCode: 'S001', fiscalYearVariant: 'FICTIONAL_APRIL_START', periods: [
+      { fiscalYear: '2026', period: 10, startDate: '2026-01-01', endDate: '2026-01-01', special: false },
+      { fiscalYear: '2026', period: 11, startDate: '2026-01-02', endDate: '2026-01-04', special: false },
+      { fiscalYear: '2026', period: 12, startDate: '2026-01-05', endDate: '2026-01-31', special: false },
+    ],
+  };
+  const amounts = new Map();
+  const lineCounts = new Map();
+  for (const row of rows) {
+    const period = resolveFiscalPeriod(companyCalendar, { postingDate: row.posting_date });
+    assert.ok(period, `fixture row ${row.document_key} must map to a supplied fiscal period`);
+    for (const [basis, currency, amount] of [
+      ['DOCUMENT', row.currency_document, row.net_document],
+      ['LOCAL', row.currency_local, row.net_local],
+    ]) {
+      const key = JSON.stringify([period.fiscalYear, period.period, row.company_code, basis, currency, row.origin]);
+      amounts.set(key, addDecimal(amounts.get(key) ?? parseDecimal('0'), parseDecimal(amount)));
+      lineCounts.set(key, (lineCounts.get(key) ?? 0) + 1);
+    }
+  }
+
+  const bucket = (period, basis, currency, origin) => {
+    const key = JSON.stringify(['2026', period, 'S001', basis, currency, origin]);
+    const amount = amounts.get(key);
+    return amount === undefined ? undefined : { total: toFixedDecimal(amount, controls.currency_decimals[currency]), lines: lineCounts.get(key) };
+  };
+  assert.deepEqual(bucket(10, 'DOCUMENT', 'BHD', 'PO'), { total: '100.125', lines: 1 });
+  assert.deepEqual(bucket(11, 'DOCUMENT', 'BHD', 'PO'), { total: '-20.125', lines: 1 });
+  assert.deepEqual(bucket(11, 'DOCUMENT', 'BHD', 'NON_PO'), { total: '0.000', lines: 2 });
+  assert.equal(bucket(12, 'DOCUMENT', 'BHD', 'PO'), undefined, 'no bucket is emitted for no matching rows');
+
+  const summary = calculateInvoiced(rows, {
+    currency_decimals: controls.currency_decimals,
+    company_currencies: controls.company_currencies,
+    date_from: '2026-01-01', date_to: '2026-01-31',
+  });
+  const bucketTotals = new Map();
+  for (const [key, amount] of amounts) {
+    const [, , company, basis, currency, origin] = JSON.parse(key);
+    const totalKey = JSON.stringify([basis, company, currency, origin]);
+    bucketTotals.set(totalKey, addDecimal(bucketTotals.get(totalKey) ?? parseDecimal('0'), amount));
+  }
+  assert.deepEqual([...bucketTotals].map(([key, amount]) => {
+    const [, , currency] = JSON.parse(key);
+    return [key, toFixedDecimal(amount, controls.currency_decimals[currency])];
+  }).sort(), summary.groups.map(({ basis, company_code, currency, origin, total }) => [
+    JSON.stringify([basis, company_code, currency, origin]), total,
+  ]).sort());
 });

@@ -153,3 +153,13 @@ test('a change is rolled back with its audit row when the audit write fails', as
   assert.equal(await settingValue(db, 'timing.overdue_tolerance_days'), 3, 'no audit, no change');
   assert.equal((await set('root', 'timing.overdue_tolerance_days', '9')).status, 204, 'works again afterwards');
 });
+
+test('a stored value that its check no longer accepts is never handed to a measure', async () => {
+  // As after a check is made stricter: written straight to the table, as an older release would have saved it.
+  await db.run(cds.ql.UPSERT.into('jod.settings.Values').entries({
+    name: 'timing.overdue_tolerance_days', value: '99', changed_by: 'root', changed_at: new Date().toISOString(),
+  }));
+  await assert.rejects(settingValue(db, 'timing.overdue_tolerance_days'), /0 to 30/);
+  await reset('root', 'timing.overdue_tolerance_days');
+  assert.equal(await settingValue(db, 'timing.overdue_tolerance_days'), 3);
+});

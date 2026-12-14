@@ -1,13 +1,67 @@
 import cds from '@sap/cds';
+import { knownSource } from './load-source.ts';
+import { ledgerNotes, poLedger, type LedgerExclusion } from './po-ledger.ts';
 import { calculateOpenCommitment, type OpenCommitmentOptions, type OpenCommitmentRow } from './measures/openCommitment.ts';
 
+/** Rows supplied by the caller: accepted for a synthetic load only, because nothing here proves where they came from. */
 export async function buildOpenCommitment(
   db: any, load_id: string, rows: OpenCommitmentRow[], options: OpenCommitmentOptions,
 ): Promise<void> {
-  const { SELECT, INSERT } = (cds as any).ql;
+  const { SELECT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   if (load.source !== 'synthetic') throw new Error('Open Commitment currently accepts a synthetic canonical ledger only');
+  await writeOpenCommitment(db, load, rows, options);
+}
+
+// Committed's default selection: purchase orders that are active (deleted lines count zero).
+const SETTINGS = { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] };
+
+/**
+ * Open Commitment from a load's own RAW rows: the PO ledger values every line of the year's PO cohort, and the source's
+ * net and progress totals (outside the loaded rows) must match before anything is written.
+ */
+export async function buildOpenCommitmentFromLoad(
+  db: any, load_id: string, year: string,
+  controls: Pick<OpenCommitmentOptions, 'controls' | 'progress_controls'>,
+): Promise<void> {
+  const { SELECT } = (cds as any).ql;
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  if (!load) throw new Error('Unknown load');
+  if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
+  const ledger = await poLedger(db, load_id, year);
+  if (!ledger.lines.length) throw new Error('Open Commitment has no PO lines in the load');
+  const [companies, currencies] = await Promise.all([
+    db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client })),
+    db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
+  ]);
+  const company_currencies = Object.fromEntries(companies.map((row: any) => [row.BUKRS, row.WAERS]));
+  const currency_decimals: Record<string, number> = {};
+  for (const line of ledger.lines) for (const currency of [line.currency_document, line.currency_local]) {
+    const found = currencies.find((row: any) => row.CURRKEY === currency);
+    currency_decimals[currency] = found ? Number(found.CURRDEC) : 2;
+  }
+  const rows: OpenCommitmentRow[] = ledger.lines.map((line) => ({
+    company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
+    document_date: line.document_date, document_category: line.document_category, item_state: line.item_state,
+    return_item: line.return_item, net_document: line.net_document, currency_document: line.currency_document,
+    net_local: line.net_local, currency_local: line.currency_local,
+    consumed_document: line.consumed_document, consumed_local: line.consumed_local,
+    delivery_completed: line.delivery_completed, final_invoice: line.final_invoice, invoice_expected: line.invoice_expected,
+    received_document: line.received_document, received_local: line.received_local,
+    invoiced_document: line.invoiced_document, invoiced_local: line.invoiced_local,
+  }));
+  await writeOpenCommitment(db, load, rows, {
+    ...controls, settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code))].sort(),
+    company_currencies, currency_decimals,
+  }, ledger.excluded);
+}
+
+async function writeOpenCommitment(
+  db: any, load: any, rows: OpenCommitmentRow[], options: OpenCommitmentOptions, ledgerExcluded: LedgerExclusion[] = [],
+): Promise<void> {
+  const { SELECT, INSERT } = (cds as any).ql;
+  const load_id: string = load.load_id;
   if (options.date_from !== undefined || options.date_to !== undefined) {
     throw new Error('Open Commitment publication requires a full-period canonical ledger');
   }
@@ -42,5 +96,6 @@ export async function buildOpenCommitment(
     currency: group.currency, category: group.category, open_commitment: group.total, line_count: group.row_keys.length }));
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.OpenCommitmentGroups').entries(entries));
+    if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'open-commitment', ledgerExcluded)));
   });
 }

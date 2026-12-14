@@ -54,7 +54,14 @@ function registeredReportTitles() {
 function openRegisteredReport(title) {
   const route = [...document.querySelectorAll('nav[aria-label="Registered reports"] button.report-link')]
     .find((button) => button.firstElementChild?.textContent?.trim() === title);
-  route?.click();
+  if (!route) return;
+  route.click();
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+    const heading = document.querySelector('main .report-page h1');
+    if (heading?.textContent?.trim() !== title) return;
+    heading.tabIndex = -1;
+    heading.focus();
+  }));
 }
 
 function AreaCard({ area, availableReports }) {

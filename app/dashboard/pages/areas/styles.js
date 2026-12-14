@@ -22,4 +22,5 @@ export default `
 .business-area-planned .business-area-no-data { margin-top: 6px; color: var(--text-muted-strong); font-size: 11px; }
 @media (max-width: 1100px) { .business-areas-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 680px) { .business-areas-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }.business-area-card { padding: 14px; } }
+@media (max-width: 360px) { .business-area-heading { display: grid; grid-template-columns: 29px minmax(0, 1fr); column-gap: 9px; row-gap: 9px; }.business-area-icon { grid-column: 1; grid-row: 1; }.business-area-heading h2 { grid-column: 2; grid-row: 1; }.business-area-status { grid-column: 2; grid-row: 2; justify-self: start; margin-left: 0; } }
 `;

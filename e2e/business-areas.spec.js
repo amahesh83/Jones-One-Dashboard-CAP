@@ -47,7 +47,9 @@ test('registered report actions work by keyboard and the directory fits small sc
   await invoiced.focus();
   await expect(invoiced).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Invoiced' })).toBeVisible();
+  const invoicedHeading = page.getByRole('heading', { level: 1, name: 'Invoiced' });
+  await expect(invoicedHeading).toBeVisible();
+  await expect(invoicedHeading).toBeFocused();
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Business areas' }).click();
   const reopenedDirectory = page.getByRole('region', { name: 'Business areas directory' });
@@ -62,5 +64,15 @@ test('registered report actions work by keyboard and the directory fits small sc
     await page.setViewportSize({ width, height: 844 });
     expect(await reopenedDirectory.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+    if (width === 320) {
+      const procurement = reopenedDirectory.getByRole('article', { name: 'Procurement' });
+      const overlaps = await procurement.evaluate((card) => {
+        const title = card.querySelector('h2').getBoundingClientRect();
+        const status = card.querySelector('.business-area-status').getBoundingClientRect();
+        return title.left < status.right && title.right > status.left
+          && title.top < status.bottom && title.bottom > status.top;
+      });
+      expect(overlaps).toBe(false);
+    }
   }
 });

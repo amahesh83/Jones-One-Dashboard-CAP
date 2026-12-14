@@ -79,12 +79,11 @@ Rules for option A:
 
 1. **Staging is separate from RAW.** The pilot pattern (virtual table, then a real column table) is the staging layer. Names are 3.2's choice.
 2. **Compose only after every slice passed its count check.** One transaction: a crash leaves no half-load.
-3. **Base load = the latest load that was checked** (last good). If the last night failed, the next delta composes on the last good load and the
+3. **Base load = the latest load that was successfully published** and is immutable (Codex Backend review, 14 Dec: `checked` can still mean unpublished). If the last night failed, the next delta composes on that load and the
    window grows to cover the gap (section 9).
 4. **Every compose records its base** (`base_load_id`, mode, window, cut-off) in the run record so a load can be audited back to a full load.
    A column on `Loads` or a separate run table is Codex Backend's call.
-5. **Retention.** Keep the last two previous loads plus the live one, matching build plan 7.5 ("two previous full versions"). Pruning is not
-   part of a night that failed.
+5. **Retention is by reference, not by count.** Keep every load that a live or reachable rollback version of any measure still points to (build plan 7.5, "two previous full versions"), and prune nothing in a night that failed. Size (Codex Backend, from the measured 259 MB): three comparable RAW copies are about 777 MB and four about 1,036 MB, before staging, CORE and MART, transaction peaks and Vendor Onboarding on the shared instance. No memory allocation figure is in the repo, so a representative compose and build must be tried alongside Vendor Onboarding before the retention number is fixed (Q4).
 
 ### The copy step in plain words (owner question, 14 Dec)
 
@@ -95,7 +94,7 @@ Rules for option A:
 | How long? | **Open, not measured** (probe P6). My expectation, not verified: seconds to about a minute for 6.26 million rows, because the data never leaves HANA |
 | How much space? | **Measured:** 259 MB for one FY 2025 load. Keeping the live load and two previous ones is about 0.8 GB. All history would be several times that (the source size ceiling in the pilot note is about 3 GB) |
 | Why is it needed? | Only because every RAW row carries a `load_id` and a load is staged and published as one whole. It is not an SAP need |
-| Simpler alternative | Update one set of RAW tables in place (a single `MERGE` in one transaction, after the counts and totals have passed; a failed check rolls back, so the safety is the same). No copy, no extra space. The price: the RAW keys, the CORE builders and the stage and publish code (Codex Backend's files) have to change, and RAW no longer keeps a snapshot per load, which `db/raw.cds` says decision 6 intends |
+| Simpler alternative | Update one set of RAW tables in place (a single `MERGE` in one transaction, after the counts and totals have passed; a failed check rolls back, so the safety is the same). No copy, no extra space. The price: the RAW keys, the CORE builders and the stage and publish code (Codex Backend's files) have to change, and RAW no longer keeps a snapshot per load, which `db/raw.cds` says decision 6 intends. Codex Backend's file list for the in-place option: `db/raw.cds`, `db/raw-committed.cds`, `load/synthetic.ts`, the affected `srv/core-*.ts` builders and the `srv/publish.ts` and `db/mart.cds` lifecycle handling. Copy-forward leaves `srv/core-invoiced.ts` and `srv/publish.ts` unchanged and adds loader and run-schema code only |
 | My recommendation | Keep the copy for release 1: nothing existing is rewritten and FY 2025 is small. Measure P6. Switch to the in-place update if the copy takes minutes or space gets tight. Codex Backend is asked to challenge this (issue #58) |
 
 ## 4. The three layers in detail
@@ -130,7 +129,7 @@ Rules for option A:
 | Point | Detail |
 |---|---|
 | Shape | Exactly what `stageMeasure` already compares: company, period, basis, currency, line count and amount (`srv/publish.ts`). **In repo:** `expected` must be "the source system's own totals, never totals derived from the rows here" |
-| Gap | Totals read **through the DP Agent** need an aggregate (`COUNT`, `SUM`, `GROUP BY`) that SAP computes. Whether the ABAP adapter pushes aggregates down is **Open** (probe P3). The pilot counts were taken by hand in SAP (DB02), not through the agent. If aggregates do not push down, totals computed from fetched rows only prove the load did not drop rows between the agent and HANA, which is weaker, and a separate SAP-side source (for example a small read-only report) is an owner decision |
+| Gap | Totals read **through the DP Agent** need an aggregate (`COUNT`, `SUM`, `GROUP BY`) that SAP computes. Whether the ABAP adapter pushes aggregates down is **Open** (probe P3). The pilot counts were taken by hand in SAP (DB02), not through the agent. If aggregates do not push down, totals computed from fetched rows only prove the load did not drop rows between the agent and HANA, which is weaker, and a separate SAP-side source (for example a small read-only report) is an owner decision. Codex Backend adds: it must use the same cut-off and the same company, month, basis, currency, sign and row-count definitions as `stageMeasure`; counts or sums from extracted rows are transfer checks only; and a measure with no eligible source totals stays unpublished (Q6) |
 | On mismatch | Re-read that company by month slice in full, check again once, then fail the run. The repair sits **inside the load step**, so the retry rule on `codex/batch-retry-decision` ("totals differ: stop") only ever sees the final answer |
 | Closed years | For a closed year the nightly compares totals only for slices the delta touched, and a full comparison runs on a schedule (Q3). A silent difference in an untouched old month is exactly what layer 3 is for |
 | DPC tables | No SAP-side count exists yet (PR 105 open point), so layer 3 cannot check them. Section 7 |
@@ -169,6 +168,8 @@ Times are the **Measured** FY 2025 full-load seconds (section 5 of the pilot not
 and read each touched block whole with the FY filter, as the pilot did. This stays inside the proven pattern but over-reads: a block with one touched PO is read in full.
 The worst case is every block touched, which equals a full refresh of that family, so a delta is **never slower than a full refresh of the same family** by more than the cost of finding the keys.
 If more than a set share of blocks is touched (suggested 60%, a setting), the run switches to a full refresh of that family and logs why.
+
+**Slice contract (Codex Backend review).** A slice carries more than its fetch filter: a typed source, client, fiscal scope, cut-off, the explicit keys it is allowed to replace, and evidence that it completed. Rows read beyond the touched keys (block over-read) never widen what is deleted: only the touched keys are replaced. Overlapping slices must give the same result when applied twice. An **empty** answer for a PO means the PO has no rows in SAP only if the request is recorded as complete; a **failed** request deletes nothing.
 Reading exact keys instead of blocks needs `IN` lists to push down, which is unproven (probe P7); if it works, over-read disappears.
 
 **Few touched keys: read them one by one.** If only a few POs are touched, ask SAP for each PO by its number (`EBELN = '<number>'`, a literal, in each of the four PO tables) instead of for a block of 1,000. The QAS pattern for FY 2025 POs in 2026 is about 51 touched POs a night on average (section 13). Scattered over the 69 blocks that would hit about 36 of them, roughly 4 minutes at the measured block times, against 51 POs x 4 tables = about 204 small requests, estimated at 2 to 3 minutes (request cost 0.55 to 0.8 s per request is measured on the `TDPC` tables only, not on PO tables). With `IN` lists of about 50 numbers it would be 4 requests. The loader picks the cheaper of the three by estimate and logs which one it used. Thresholds are set after the first real timings.
@@ -177,12 +178,12 @@ Reading exact keys instead of blocks needs `IN` lists to push down, which is unp
 
 | Case | Rule |
 |---|---|
-| PO moves in or out of the year | A re-read PO whose document date (`BEDAT`) is no longer in scope has all its rows removed from our copy; one that is backdated into FY 2025 and was not loaded is added. Seen on QAS: 183 FY 2025 POs were created in 2026 (section 13) |
+| PO moves in or out of the year | `EKKO` is re-read in full every night (class F), so compare it with the base (Codex Backend): a PO whose document date (`BEDAT`) has left the scope has all its rows removed; one that has entered it, for example backdated into FY 2025, is added to the touch set. This needs no log event. Seen on QAS: 183 FY 2025 POs were created in 2026 (section 13) |
 | PO item or account assignment removed in SAP | Covered by **replace by parent**: all copy rows of a touched PO are deleted before the fetched rows go in, so a vanished `EKKN` or `EKET` row vanishes here too. This is why the PO family is replaced by PO, not upserted by key |
 | PO item deleted flag (`LOEKZ`) | A normal change to the row; carried through the re-read. Status mapping stays config-driven, nothing hard-coded here |
-| Invoice or FI document reversal | **Partner rule:** every fetched `RBKP`/`BKPF` row that carries a reversal pointer (`STBLG`) also queues the document it points to, with its lines. The pointer is on both documents; reading only the new one leaves the old one stale. Reversal documents are normal new rows (net, not a delete) |
+| Invoice or FI document reversal | **Partner rule:** every fetched `RBKP`/`BKPF` row that carries a reversal pointer (`STBLG`) also queues the document it points to, with its lines. Partners are resolved by the **full source key including fiscal year** (an invoice reversed in the next year has a different year in its key). The pointer is on both documents; reading only the new one leaves the old one stale. Reversal documents are normal new rows (net, not a delete) |
 | Reversal partner in a later fiscal year | **Open, Q2.** Decision 19 loads nothing from later years, so an FY 2025 invoice reversed in FY 2026 shows as un-reversed. Independent of deltas, and a real number risk |
-| Open item cleared | In `BSIK` base, absent in the new `BSIK`: queue it for `BSAK` by exact key (or its document block). Catches a clearing whatever its clearing date, including a backdated one |
+| Open item cleared | `BSIK` and `BSAK` are reconciled by the full vendor-item identity (company, document, fiscal year, line) at one consistent cut-off. In `BSIK` base, absent in the new `BSIK`: queue it for `BSAK` by exact key (or its document block). Catches a clearing whatever its clearing date, including a backdated one |
 | Clearing reset | In the new `BSIK`, present in `BSAK` copy: delete from `BSAK`. The cross-table rule runs every night after both are refreshed |
 | Rows physically deleted or archived in SAP | **Recalled, not verified:** FI documents, invoices and POs are not deleted after posting, only flagged or reversed, so this should not occur inside a closed FY 2025. Archiving would remove them. A drop in a layer 3 count with no matching reversal is treated as a failed check, not "fixed" by the delta |
 | Amount sign and currency | Delta reads change which rows are present, never how a row is interpreted. `TCURX`/`TCURF` are class F. No signing or conversion logic belongs in the loader |
@@ -200,6 +201,8 @@ Reading exact keys instead of blocks needs `IN` lists to push down, which is unp
 | Partial chains | Decision 19 means a chain with earlier documents in an earlier year is partial. The delta changes nothing about that |
 
 ## 8. Run time estimate
+
+**These are extraction estimates only** (Codex Backend review). They leave out key discovery, the source controls, the in-HANA compose, the CORE build, retries and contention with other work, and there is no PRD timing. The 51-POs-a-night figure is a QAS test-copy pattern, the per-PO request times borrow the `TDPC` request rate, and the block fan-out and the copy time are unmeasured.
 
 Built from the **Measured** per-table seconds. A window of 60 or 90 days is 16.4% or 24.7% of a year of **entries**; that
 assumes entries spread evenly over the year. **Verified for `BKPF` on QAS (P5, partial):** monthly entries are even (section 4) and the last three months hold 24.7% of FY 2025 documents. Not checked for the PO tables, and the block count of P5 is still **Open**.
@@ -230,9 +233,10 @@ These are QAS rates on one stream, with the agent on a laptop (deviation D2 in t
 |---|---|
 | Atomic unit | A run: find keys, fetch into staging, count checks, compose the new load, totals, stage, publish. Only the last two are the existing publish path (`srv/publish.ts`) |
 | Slice is the retry unit | Each slice is idempotent into staging (delete staging rows of that scope, insert). Temporary failures (agent out of memory, timeout, connection) retry that slice up to the attempt limit of the retry rule; on an out-of-memory failure **halve the block size** for that slice (the pilot lesson) |
-| Resume | A retried run that keeps the same cut-off may reuse slices already in staging. A new cut-off discards them. A staged load is never staged twice, so a retried run makes a new `load_id` (runbook `nightly-run-gaps.md`) |
+| Runner state | Grace period, missed versus stuck detection, durable run and slice state, a lease so two runners cannot start at once, resume from the same manifest, bounded transient retries and one repair before staging live in the runner. The two pure decision functions stay as they are (Codex Backend review) |
+| Resume | A retried run that keeps the same base, cut-off and parameters may reuse slices already committed to staging. A new cut-off discards them. A staged load is never staged twice, so a retried run makes a new `load_id` (runbook `nightly-run-gaps.md`) |
 | Cut-off | Defined in SAP's own date, not the cloud clock. `UDATE`/`CPUDT` time zone is **Open** (probe P8); the 2-day overlap absorbs a zone difference |
-| High-water mark | Advances only when a load is checked, never on a failed or partial run. Stored in the run record (3.3), not in a file |
+| High-water mark | Advances only after the agreed publication unit has been published (`checked` can still mean unpublished), never on a failed or partial run. Stored in the run record (3.3), not in a file. Which measures publish together is still a choice in `nightly-run-gaps.md` |
 | Missed nights | Window start = last good cut-off minus overlap, so a missed night reads two nights. If the gap exceeds the window length, the run is a **full refresh** and says so |
 | Full refresh triggers | First run; gap longer than the window; failed repair; `CDHDR` unreadable (degrade, do not fail: full-refresh the PO family and raise a warning); owner "run now: full" (7.4); a scheduled drift guard (Q3) |
 | Concurrency | One stream at a time and one job per source (rule 8; 7.4) |
@@ -264,7 +268,7 @@ These are QAS rates on one stream, with the agent on a laptop (deviation D2 in t
 | P4 | Do the entry-date columns exist, and how late are documents entered? | `DD03L`; grouped counts on `BKPF` FY 2025 | The window column, entry date over posting date | **Done.** Columns exist; 0.65% of FY 2025 documents entered more than 90 days after posting (section 4) |
 | P5 | How many document and PO blocks does a real 60 and 90 day window touch? | Count of distinct blocks | Over-read factor and the section 8 range | **Done in part.** Even monthly spread for `BKPF` confirmed; block counts not taken |
 | P6 | Time of the HANA-internal copy of a full load | `INSERT ... SELECT` on the pilot schema or synthetic data. No SAP | Compose cost, storage and retention | **Not run.** HANA Cloud only |
-| P7 | Does an `IN` list of about 1,000 keys push down? | One timed request | Exact keys instead of blocks | **Not run.** DP Agent route |
+| P7 | Do filters on exact keys push down: one PO by equality, the same PO as a one-item list, then a small scattered list against the equivalent block? | Remote plan or rows transferred, exact counts and elapsed time, in a separately authorised bounded check (Codex Backend) | Exact keys instead of blocks, and the thresholds | **Not run.** DP Agent route |
 | P8 | Time zone of `UDATE` and `CPUDT` against UTC | One row's metadata or a day's boundary count | Cut-off definition | **Not run** |
 
 DB02 queries used (SQL Editor, `SELECT` only, schema `SAPABAP1`, `MANDANT`/`MANDT` = `'300'`, one result row or at most 35 grouped rows each,
@@ -282,7 +286,8 @@ Work continues without these; the nightly default is chosen so that none blocks 
 | Q1 | **Decided 14 Dec 2026 (owner):** production is one full FY 2025 load, then nightly deltas, the same in test | None. Full reload stays as repair and drift guard |
 | Q2 | A reversal or clearing posted in a later year for an FY 2025 document: load that one partner row, or accept the stale view? | Load partner documents only, with a visible "partner outside scope" count. Needs an owner call because it widens decision 19 |
 | Q3 | Scheduled full refresh as drift guard? | Monthly, outside business hours, plus after any failed repair |
-| Q4 | Keep how many nightly loads in RAW? | Live plus two previous (7.5), pruned only after a good night |
+| Q4 | Keep how many nightly loads in RAW? | Every load a live or rollback version points to (7.5), nothing pruned in a failed night; fix the number after a compose and build test next to Vendor Onboarding |
+| Q6 | If SAP cannot return aggregates through the DP Agent (P3), approve an independent SAP-side read-only aggregate, report or control file at the same cut-off? | Yes, owner approval; until then affected measures stay unpublished |
 | Q5 | Window default | 90 days, overlap 2 days, both in Settings |
 
 ## 12. For Codex Backend (3.2 and 3.3)
@@ -327,7 +332,7 @@ What the edits changed (counts of field changes in the change items of the 3,467
 
 | Test | Where | What it proves | Who |
 |---|---|---|---|
-| T-A | CI, synthetic, no SAP | An FY 2025 PO is loaded. Then in a synthetic 2026 batch: change an item quantity, add a goods receipt only, remove an account line, set a deletion flag, create a PO backdated into 2025, move a PO's date out of 2025. After one delta, our rows equal the fixture for each case. Two negative controls: with the change-log source switched off the edit-only case is missed; with the `EKBE` source switched off the receipt-only case is missed. Each source earns its place | Codex Backend (with the 3.2 and 3.3 tests; T8 in the PR 91 note) |
+| T-A | CI, synthetic, no SAP | An FY 2025 PO is loaded. Then in a synthetic 2026 batch: change an item quantity, add a goods receipt only, remove an account line, set a deletion flag, create a PO backdated into 2025, move a PO's date out of 2025. After one delta, our rows equal the fixture for each case. Two negative controls: with the change-log source switched off the edit-only case is missed; with the `EKBE` source switched off the receipt-only case is missed. Each source earns its place. Isolate the fixtures (edit-only, posting-only) and hold the repair layer out of the two controls so each detector is proven alone. Also: full against delta parity, empty answer against failed request, clearing and reset, reversal pairs, duplicate overlap, and a crash and retry that keeps the prior published pointer (Codex Backend review) | Codex Backend (with the 3.2 and 3.3 tests; T8 in the PR 91 note) |
 | T-B | QAS, read-only compare, after the first full load | Pick 50 edited POs, 50 posting-only POs and the backdated ones by query (numbers kept out of git). After a delta night, per PO compare row counts in the four tables and the sums of net value and quantity with SAP through DB02. Zero differences. Only counts and pass or fail go in the repo | Owner session with an agent, once the loader exists |
 | T-C | QAS, owner edits | The owner edits, by hand in QAS, one old FY 2025 PO (quantity), posts one goods receipt and sets one deletion flag, after the first full load. The next delta must show all three. This is the only test that proves capture of a change made after our copy was taken, because the 14 Dec pilot load already contains the 2026 edits. Agents never write to SAP | Owner |
 
@@ -342,3 +347,22 @@ What the edits changed (counts of field changes in the change items of the 3,467
 | E. Upsert by a change-date column only (for example `EKPO` change date after the last run) | One date column | Yes | No | Nothing | Not enough alone. It moved in 3,114 of the 3,467 edited POs, but whether a goods receipt moves it is **Open**, and it cannot see removed account or schedule lines. Fine as an optional extra detector |
 
 **Recommendation.** A, with B as the repair path and a scheduled drift guard (owner decides how often, Q3). A is not perfect: it relies on two detectors, and a third silent way of changing a PO that we have not found would be missed until the control totals or the next full reload. The control totals need SAP-side aggregates (probe P3, not yet run). If P3 fails, the weekly full reload becomes the main safety net, at 38.5 min a time for FY 2025. This is a judgement, not a measured result, and Codex Backend is asked to challenge it.
+
+## 15. Codex Backend design review, 14 Dec 2026 (issue #58) and our response
+
+Independent review by Codex Backend of the design as merged in PR 120. Every point is accepted; none needed pushing back. Verdicts are Codex's.
+
+| # | Question | Codex verdict | Our response | Now in |
+|---|---|---|---|---|
+| 1 | Slice engine | agree | Accept. A slice also needs typed source, client, fiscal scope, cut-off, explicit replacement keys and completion evidence; over-read never widens deletion | Section 5 |
+| 2 | Copy-forward | agree | Accept. In-place `MERGE` would change `db/raw.cds`, `db/raw-committed.cds`, `load/synthetic.ts`, the `srv/core-*.ts` builders and publish handling; rollback alone does not keep source snapshots | Section 3 |
+| 3 | Retention | unsure | Accept. Retention by reference to live and rollback versions; 3 copies about 777 MB, 4 about 1,036 MB; test next to Vendor Onboarding | Section 3, Q4 |
+| 4 | Fetch granularity | unsure | Accept. Equality first, blocks as the measured fallback; compare equality, singleton list, scattered list and block before fixing thresholds | P7 |
+| 5 | Replacement rules | disagree | Accept all: base and current `EKKO` diff for year moves; empty answer against failed request; partners by full key with fiscal year; `BSIK`/`BSAK` by full item identity; Q2 before importing out-of-year partners | Sections 5 and 6 |
+| 6 | Source totals | agree | Accept. Independent SAP-side totals at the same cut-off if aggregates do not push down; extracted-row totals are transfer checks only; measure stays unpublished without them | Layer 3, Q6 |
+| 7 | Failure and retry | agree | Accept. Runner holds grace, stuck detection, lease and resume; watermark advances only after publication | Section 9 |
+| 8 | Synthetic CI | agree | Accept the extra cases and the isolated controls | Section 13 |
+| 9 | Alternatives | agree | Accept. A SAP-maintained delta feed could replace key discovery later if the owner approves and coverage is proven | Section 14 |
+| 10 | Estimates | disagree | Accept. The 10 to 30 min figure is extraction only; it leaves out discovery, controls, compose, CORE build, retries and contention | Section 8 |
+
+**Needs an owner decision:** Q2 (out-of-year reversal and clearing partners, already open), Q6 (independent SAP-side totals if P3 fails), and Q4 (retention number, after a size test on the shared instance).

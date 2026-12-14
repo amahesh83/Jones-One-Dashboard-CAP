@@ -42,6 +42,8 @@ modules:
     parameters:
       memory: 256M
       disk-quota: 512M
+    build-parameters:
+      builder: npm-ci
     provides:
       - name: jod-approuter-api
         properties:

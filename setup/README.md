@@ -39,6 +39,9 @@ touching the data.
   request says so.
 - To roll back the app, deploy only the application modules of the previous archive and leave the
   database as it is: `cf deploy <previous>.mtar -e <subaccount>.mtaext --version-rule ALL -m jod-srv -m jod-approuter`.
+- The extension file for each subaccount starts from `deploy/test.mtaext.example` or
+  `deploy/prd.mtaext.example`. Copy it to `deploy/<subaccount>.mtaext` (git ignores that name),
+  fill in the placeholders, and keep the real copy off GitHub.
 - To roll back published numbers, point the measure back to its previous version. Nothing is deleted.
 
 Recovering lost data means recovering the whole HANA Cloud instance, not one container. The test

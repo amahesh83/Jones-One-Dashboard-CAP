@@ -81,7 +81,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['paid', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);
@@ -305,4 +305,47 @@ test('older POs that the year\'s events point to are loaded but do not enter Com
   const lines = await db.run(SELECT.from('jod.mart.CommittedLines').where({ version: 1 }));
   assert.equal(lines.length, 3);
   assert.ok(!JSON.stringify(lines).includes('4500000099'));
+});
+
+test('Down-payment chains: the source row counts and FI totals are read from outside, and a wrong count keeps the version off', async () => {
+  const setup = async (chains) => {
+    const db = await fresh(null, 'down-payments');
+    await addRelation(db, 'EXP_DPC_N', ['BUKRS', 'CH', 'DOC', 'SEG'], [['S003', chains, 8, 16]]);
+    await addRelation(db, 'EXP_DPC_FI', ['BUKRS', 'CCY', 'PK', 'SPGL', 'DC', 'AMOUNT'], [
+      // FI totals that agree with the scenario's chains: nothing awaiting release, 100.00 retention held
+      ['S003', 'EUR', '39', 'K', 'H', 0.75], ['S003', 'EUR', '39', 'K', 'S', 0.75], ['S003', 'EUR', '39', 'J', 'H', 100]]);
+    return { db, controls: configuredControls({
+      dpc_counts: { relation: 'EXP_DPC_N', columns: { company_code: 'BUKRS', chain_rows: 'CH', document_rows: 'DOC', segment_rows: 'SEG' } },
+      dpc_fi: { relation: 'EXP_DPC_FI', columns: { BUKRS: 'BUKRS', CURRENCY: 'CCY', POSTING_KEY: 'PK', SP_GL_IND: 'SPGL', SHKZG: 'DC', AMT_DOCCUR_NET: 'AMOUNT' } } }) };
+  };
+  const run = ({ db, controls }) => runNow(db, 'admin1', { load: { year: '2025', source: 'qas-extract' }, measures: ['down-payment-chains'], controls });
+
+  const good = await setup(2);
+  const result = await run(good);
+  assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  assert.equal(await activeVersion(good.db, 'down-payment-chains'), 1);
+
+  const wrong = await setup(3);
+  const refused = await run(wrong);
+  assert.equal(refused.measures[0].status, 'build-failed');
+  assert.match(refused.measures[0].problem, /source coverage does not match for S003/);
+  assert.equal(await activeVersion(wrong.db, 'down-payment-chains'), null);
+
+  // Without FI totals nothing checks the amounts: the run is refused.
+  const noFi = await setup(2);
+  const withoutFi = await run({ db: noFi.db, controls: configuredControls({ dpc_counts: { relation: 'EXP_DPC_N', columns: { company_code: 'BUKRS', chain_rows: 'CH', document_rows: 'DOC', segment_rows: 'SEG' } } }) });
+  assert.deepEqual([withoutFi.measures[0].status, withoutFi.measures[0].problem], ['build-failed', 'No FI totals for down-payment chains']);
+  assert.equal(await activeVersion(noFi.db, 'down-payment-chains'), null);
+
+  // A real load whose FI totals differ from the chain amounts does not go live; the synthetic label would only warn.
+  const off = await setup(2);
+  await off.db.run("UPDATE EXP_DPC_FI SET AMOUNT = AMOUNT + 1 WHERE SPGL = 'J'");
+  const differs = await run(off);
+  assert.equal(differs.measures[0].status, 'build-failed');
+  assert.match(differs.measures[0].problem, /DPC FI totals differ for: S003\/EUR/);
+  assert.equal(await activeVersion(off.db, 'down-payment-chains'), null);
+
+  const none = await fresh(null, 'down-payments');
+  const missing = await run({ db: none, controls: configuredControls({}) });
+  assert.match(missing.measures[0].problem, /No source row counts/);
 });

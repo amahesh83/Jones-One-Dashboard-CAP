@@ -3,6 +3,7 @@ import { request, text } from '../../api.js';
 import styles from './styles.js';
 
 const PAGE_SIZE = 200;
+const CHART_PREVIEW_SIZE = 8;
 const KEYS = ['counts', 'commitment', 'ageing', 'lifecycle'];
 const EMPTY = { loading: true, loadingMore: null, data: null, error: null };
 const LISTS = {
@@ -93,6 +94,48 @@ function Table({ label, rows, columns, rowKey }) {
         <td key={key} className={key === 'open_commitment' || key === 'document_net' || key === 'po_headers' || key === 'po_lines' || key === 'line_count' || key === 'lines' || key === 'included_lines' || key === 'lines_outside_window' ? 'po-overview-number' : ''}>{format ? format(row) : valueText(row[key])}</td>)}</tr>)}</tbody>
     </table>
   </div>;
+}
+
+function countInteger(value) {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : null;
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  return null;
+}
+
+function countBarStyle(value, max) {
+  const count = countInteger(value);
+  if (count === null || max === 0n || count === 0n) return { width: '0%', minWidth: '0px' };
+  const width = Number((count * 100000000000000n) / max) / 1000000000000;
+  return { width: `${width}%`, minWidth: '1px' };
+}
+
+function CountBars({ rows, version, more, companies }) {
+  const chartRows = rows.slice(0, CHART_PREVIEW_SIZE);
+  const measures = [
+    { key: 'po_headers', label: 'Distinct eligible PO documents', singular: 'document', plural: 'documents' },
+    { key: 'po_lines', label: 'Eligible PO lines', singular: 'line', plural: 'lines' },
+  ];
+  return <figure className="po-count-chart" aria-labelledby="po-count-chart-title">
+    <figcaption id="po-count-chart-title"><strong>PO Counts company comparison</strong>
+      <span>Applied company scope: {companies} · {version === null ? 'service version unknown' : `service version ${version}`}</span>
+    </figcaption>
+    <p className="po-overview-hint">Chart preview shows the first {chartRows.length} of {rows.length} company rows currently loaded in service order; the exact table below lists every loaded row. {more
+      ? `A full ${PAGE_SIZE}-row page was returned; whether another page exists is unknown until requested.`
+      : 'The service has not indicated another page; values remain limited to rows returned.'} PO documents and PO lines are separate counts, not additive. Dashboard dates are not applied; service coverage dates remain in the exact table.</p>
+    <p className="po-overview-hint">Each measure uses its own relative scale. A 1px minimum mark distinguishes positive counts from zero; exact values are shown beside the bars and in the table.</p>
+    {rows.length ? <div className="po-count-chart-grid">{measures.map(({ key, label, singular, plural }) => {
+      const known = chartRows.map((row) => countInteger(row[key])).filter((value) => value !== null);
+      const max = known.reduce((highest, value) => value > highest ? value : highest, 0n);
+      return <section className="po-count-chart-measure" aria-label={`${label} chart`} key={key}>
+        <h3>{label}</h3>
+        <ol>{chartRows.map((row) => <li key={row.company_code}>
+          <span className="po-count-chart-company">{row.company_code}</span>
+          <span className="po-count-chart-value">{row[key] === null || row[key] === undefined ? valueText(row[key]) : `${valueText(row[key])} ${valueText(row[key]) === '1' ? singular : plural}`}</span>
+          <span className="po-count-chart-track" aria-hidden="true"><span style={countBarStyle(row[key], max)} /></span>
+        </li>)}</ol>
+      </section>;
+    })}</div> : <p role="status" className="po-overview-status">No company rows returned. Chart values remain unknown; absence does not establish zero.</p>}
+  </figure>;
 }
 
 function ExportButtons({ name, keyName, companies, version, generationRef, onFailure }) {
@@ -242,6 +285,7 @@ function Page({ view }) {
     <div className="po-overview-grid">
       <Card name="PO count coverage" note="Distinct eligible PO documents and eligible lines from the same source population; not independent EKKO header rows." state={states.counts} retry={retry} preview={(data) => firstPage(data.rows, 'company row', 'company rows')}>
         {(data) => <details className="po-overview-details"><summary>View company counts and service coverage</summary>
+          <CountBars rows={data.rows} version={data.version} more={data.more} companies={companies} />
           <Table label="PO count coverage by company" rows={data.rows} rowKey={(row) => row.company_code} columns={[
             ['company_code', 'Company'], ['date_from', 'Service coverage from'], ['date_to', 'Service coverage through'], ['po_headers', 'Distinct eligible PO documents'], ['po_lines', 'Eligible PO lines'],
           ]} />

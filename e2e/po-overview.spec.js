@@ -99,14 +99,21 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   const panel = page.getByRole('region', { name: 'PO Overview' });
   await expect(page.getByRole('heading', { name: 'PO Overview', level: 1, exact: true })).toHaveCount(1);
   await expect(panel.getByText('Synthetic service outputs')).toBeVisible();
-  await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S001', { exact: true })).toBeVisible();
   await expect(panel.getByText(/dashboard date range is not applied.*2026-01-01 to 2026-03-31.*Each service has its own independent version/)).toBeVisible();
-  for (const version of [7, 11, 12, 17]) await expect(panel.getByText(`Service version ${version}`)).toBeVisible();
+  for (const [cardName, version] of [['PO count coverage', 7], ['Open Commitment', 11], ['Commitment Ageing', 12], ['Lifecycle statuses', 17]]) {
+    await expect(panel.getByRole('region', { name: cardName }).getByText(new RegExp(`^Service version ${version}`))).toBeVisible();
+  }
   await expect(panel.getByRole('region', { name: 'PO count coverage' }).getByText('1 company row currently loaded; not a total.')).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText('2 commitment groups currently loaded; not a total.')).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Commitment Ageing' }).getByText(/Coverage: 1 company row currently loaded.*Groups: 3 age groups currently loaded/)).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Lifecycle statuses' }).getByText('2 status groups currently loaded; not a total.')).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001 2026-01-01 2026-03-31 2 5/ })).toBeVisible();
+  const countsChart = panel.getByRole('figure', { name: /PO Counts company comparison/ });
+  await expect(countsChart).toContainText('Applied company scope: S001 · service version 7');
+  await expect(countsChart).toContainText('Dashboard dates are not applied');
+  await expect(countsChart.getByText('2 documents', { exact: true })).toBeVisible();
+  await expect(countsChart.getByText('5 lines', { exact: true })).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Distinct eligible PO documents' })).toBeVisible();
   await expect(panel.getByRole('cell', { name: '9007199254740993.125000', exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByRole('cell', { name: '0.000000', exact: true })).toBeVisible();
@@ -126,18 +133,19 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await expect(panel.getByText(/independent statuses, not a stage funnel/)).toBeVisible();
   await expect(panel.getByRole('heading', { name: /funnel/i })).toHaveCount(0);
 
-  for (const read of mock.reads) {
+  const overviewReads = mock.reads.filter((read) => read.query.get('$top') === '200');
+  for (const read of overviewReads) {
     expect(read.company).toBe('S001');
     expect(read.query.has('$filter')).toBe(false);
     expect(read.query.has('date_from')).toBe(false); expect(read.query.has('date_to')).toBe(false);
     expect(read.query.get('$select')).not.toContain('company_name');
     expect(Number(read.query.get('$top'))).toBe(200);
   }
-  expect(mock.reads.find((read) => read.key === 'counts').query.get('expected_version')).toBeNull();
-  expect(mock.reads.find((read) => read.key === 'commitment').query.get('expected_version')).toBeNull();
-  expect(mock.reads.find((read) => read.key === 'ageCoverage').query.get('expected_version')).toBeNull();
-  expect(mock.reads.find((read) => read.key === 'ageGroups').query.get('expected_version')).toBe('12');
-  expect(mock.reads.find((read) => read.key === 'lifecycle').query.get('expected_version')).toBeNull();
+  expect(overviewReads.find((read) => read.key === 'counts').query.get('expected_version')).toBeNull();
+  expect(overviewReads.find((read) => read.key === 'commitment').query.get('expected_version')).toBeNull();
+  expect(overviewReads.find((read) => read.key === 'ageCoverage').query.get('expected_version')).toBeNull();
+  expect(overviewReads.find((read) => read.key === 'ageGroups').query.get('expected_version')).toBe('12');
+  expect(overviewReads.find((read) => read.key === 'lifecycle').query.get('expected_version')).toBeNull();
 
   await page.addScriptTag({ content: axe.source });
   const violations = async () => panel.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
@@ -146,6 +154,7 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await countsChart.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       for (const label of ['PO count coverage by company', 'Open Commitment groups by company and currency', 'Commitment Ageing coverage', 'Commitment Ageing groups', 'Independent Lifecycle status groups']) {
         const table = panel.getByRole('region', { name: label });
         expect(await table.evaluate((el) => el.scrollWidth)).toBeGreaterThan(await table.evaluate((el) => el.clientWidth));
@@ -160,10 +169,32 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   }
 });
 
+test('PO Counts chart keeps zero distinct from a small positive value and matches the exact table', async ({ page }) => {
+  const data = { ...fixtures, counts: [
+    { ...counts[0], po_headers: 2000000, po_lines: 0 },
+    { ...counts[1], po_headers: 1, po_lines: 20000000 },
+  ] };
+  await mockServices(page, { data });
+  await openOverview(page, { companies: ['S001', 'S002'], dates: false }); await openDetails(page);
+  const card = page.getByRole('region', { name: 'PO count coverage' });
+  const chart = card.getByRole('figure', { name: /PO Counts company comparison/ });
+  const documents = chart.getByRole('region', { name: 'Distinct eligible PO documents chart' });
+  const lines = chart.getByRole('region', { name: 'Eligible PO lines chart' });
+  await expect(documents.getByText('1 document', { exact: true })).toBeVisible();
+  await expect(lines.getByText('0 lines', { exact: true })).toBeVisible();
+  await expect(card.getByRole('row', { name: /S001 2026-01-01 2026-03-31 2000000 0/ })).toBeVisible();
+  await expect(card.getByRole('row', { name: /S002 2026-01-01 2026-03-31 1 20000000/ })).toBeVisible();
+  const smallPositive = documents.locator('li').filter({ hasText: 'S002' }).locator('.po-count-chart-track span');
+  expect(await smallPositive.evaluate((el) => globalThis.getComputedStyle(el).minWidth)).toBe('1px');
+  const zero = lines.locator('li').filter({ hasText: 'S001' }).locator('.po-count-chart-track span');
+  expect(await zero.getAttribute('style')).toContain('width: 0%');
+  expect(await zero.evaluate((el) => globalThis.getComputedStyle(el).minWidth)).toBe('0px');
+});
+
 test('bounded first pages load later only on demand and pin each service version', async ({ page }) => {
   const padded = (value) => String(value).padStart(3, '0');
   const data = {
-    counts: Array.from({ length: 201 }, (_, i) => ({ version: 7, company_code: i < 200 ? `A${padded(i)}` : 'S001', date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 1, po_lines: 1 })),
+    counts: Array.from({ length: 200 }, (_, i) => ({ version: 7, company_code: `A${padded(i)}`, date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 1, po_lines: 1 })),
     commitment: Array.from({ length: 201 }, (_, i) => ({ version: 11, company_code: 'S001', category: `CAT${padded(i)}`, basis: 'DOCUMENT', currency: 'EUR', open_commitment: `${i}.000000`, line_count: 1 })),
     ageCoverage: Array.from({ length: 201 }, (_, i) => ({ version: 12, company_code: i < 200 ? `A${padded(i)}` : 'S001', business_date: '2026-12-10', time_zone: 'Europe/London', metric_revision: 'open-ageing-v1', max_lookback_days: 730, categories: 'PO', included_states: 'OPEN', included_lines: i, lines_outside_window: 0, lines_truncated: false })),
     ageGroups: Array.from({ length: 201 }, (_, i) => ({ version: 12, company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', category: `CAT${padded(i)}`, bucket: '0-30', open_commitment: `${i}.000000`, lines: 1 })),
@@ -171,20 +202,26 @@ test('bounded first pages load later only on demand and pin each service version
   };
   const mock = await mockServices(page, { data });
   await openOverview(page, { companies: [], dates: false }); await openDetails(page);
+  const countsChart = page.getByRole('figure', { name: /PO Counts company comparison/ });
+  await expect(countsChart).toContainText('first 8 of 200 company rows currently loaded');
+  await expect(countsChart).toContainText('whether another page exists is unknown until requested');
+  await expect(countsChart.getByRole('listitem')).toHaveCount(16);
   for (const [cardName, button] of [
     ['PO count coverage', 'More companies'], ['Open Commitment', 'More groups'], ['Commitment Ageing', 'More coverage'], ['Commitment Ageing', 'More groups'], ['Lifecycle statuses', 'More status groups'],
   ]) await page.getByRole('region', { name: cardName }).getByRole('button', { name: button, exact: true }).click();
-  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('201 company rows currently loaded; not a total.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('200 company rows currently loaded; not a total.')).toBeVisible();
+  await expect(countsChart).toContainText('first 8 of 200 company rows currently loaded');
+  await expect(countsChart).toContainText('service has not indicated another page');
   await expect(page.getByRole('region', { name: 'Open Commitment' }).getByText('201 commitment groups currently loaded; not a total.')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Commitment Ageing' }).getByText(/Coverage: 201 company rows currently loaded.*Groups: 201 age groups currently loaded/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'Lifecycle statuses' }).getByText('201 status groups currently loaded; not a total.')).toBeVisible();
-  const nextPages = mock.reads.filter((read) => Number(read.query.get('$skip')) === 200);
+  const nextPages = mock.reads.filter((read) => read.query.get('$top') === '200' && Number(read.query.get('$skip')) === 200);
   expect(nextPages).toHaveLength(5);
   for (const [key, version] of [['counts', '7'], ['commitment', '11'], ['ageCoverage', '12'], ['ageGroups', '12'], ['lifecycle', '17']]) {
     const next = nextPages.find((read) => read.key === key);
     expect(next).toBeTruthy(); expect(next.query.get('$top')).toBe('200'); expect(next.query.get('expected_version')).toBe(version);
   }
-  expect(mock.reads.filter((read) => Number(read.query.get('$skip')) === 0)).toHaveLength(5);
+  expect(mock.reads.filter((read) => read.query.get('$top') === '200' && Number(read.query.get('$skip')) === 0)).toHaveLength(5);
 });
 
 test('all supported CSV and Excel exports use their selected scope and displayed service version', async ({ page }) => {
@@ -249,8 +286,8 @@ test('a scope change while an export body is pending prevents a stale download',
 
 test('service sections expose loading and retryable error states independently', async ({ page }) => {
   const pending = deferred(); let countCalls = 0; let lifecycleCalls = 0;
-  await mockServices(page, { onList: async (key) => {
-    if (key === 'counts' && countCalls++ === 0) { pending.start(); await pending.wait; return { json: { value: [counts[0]] } }; }
+  await mockServices(page, { onList: async (key, url) => {
+    if (key === 'counts' && url.searchParams.get('$top') === '200' && countCalls++ === 0) { pending.start(); await pending.wait; return { json: { value: [counts[0]] } }; }
     if (key === 'lifecycle' && lifecycleCalls++ === 0) return { status: 503, json: { error: { message: 'Synthetic service failure' } } };
     return null;
   } });
@@ -262,7 +299,7 @@ test('service sections expose loading and retryable error states independently',
   await expect(countsCard.getByRole('status')).toContainText('Loading po count coverage');
   await expect(lifecycleCard.getByRole('alert')).toContainText('Synthetic service failure');
   await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText('Service version 11')).toBeVisible();
-  pending.release(); await expect(countsCard.getByText('Service version 7')).toBeVisible();
+  pending.release(); await expect(countsCard.getByText(/^Service version 7 · first page/)).toBeVisible();
   await lifecycleCard.getByRole('alert').getByRole('button', { name: 'Retry report' }).click();
   await expect(lifecycleCard.getByText('Service version 17')).toBeVisible();
 });
@@ -275,6 +312,10 @@ test('empty service responses keep publication and amounts unknown and disable e
   await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Excel' })).toHaveCount(0);
   await expect(panel.getByText('$0')).toHaveCount(0);
+  const countsChart = panel.getByRole('figure', { name: /PO Counts company comparison/ });
+  await expect(countsChart).toContainText('service version unknown');
+  await expect(countsChart).not.toContainText('service version null');
+  await expect(countsChart).toContainText('No company rows returned. Chart values remain unknown');
 });
 
 test('409 on a later page withholds that service rows and export actions', async ({ page }) => {
@@ -286,7 +327,7 @@ test('409 on a later page withholds that service rows and export actions', async
   await expect(card.getByRole('alert')).toContainText('previous values and exports are withheld');
   await expect(card.getByRole('table')).toHaveCount(0);
   await expect(card.getByRole('group', { name: 'Export Open Commitment groups' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('Service version 7')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText(/^Service version 7 · first page/)).toBeVisible();
   const later = mock.reads.find((read) => read.key === 'commitment' && read.query.get('$skip') === '200');
   expect(later.query.get('expected_version')).toBe('11');
 });
@@ -296,7 +337,7 @@ test('changing company scope aborts a pending request and shows only the new sco
     globalThis.poOverviewAborted = [];
     const nativeFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = (input, options) => {
-      if (typeof input === 'string' && input.includes('open-commitment/Groups?companies=S001')) {
+      if (typeof input === 'string' && input.includes('open-commitment/Groups?companies=S001') && new URL(input, globalThis.location.href).searchParams.get('$top') === '200') {
         options?.signal?.addEventListener('abort', () => globalThis.poOverviewAborted.push(input), { once: true });
       }
       return nativeFetch(input, options);

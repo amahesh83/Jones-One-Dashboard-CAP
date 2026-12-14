@@ -15,10 +15,13 @@ modules:
     parameters:
       instances: 1
     properties:
-      # Decision 26: the named admins of decision 14. Sign-in user ids, as the access table holds them.
-      # Left as is, nobody can be made admin through the app. The sign-in provider's own id format is
+      # Decision 26 and 29: the named admins of decision 14. Sign-in user ids (the token's user_name); letter case
+      # is ignored. At start-up, while no enabled admin exists, the app makes these people the first admins.
+      # `super_admins` (the same two ids): while they are enabled admins they see every company code in the live
+      # data, including codes added later, with no company rows to keep up. Left empty, nobody becomes admin.
+      # The sign-in provider's own id format is
       # confirmed at step 0.4/2.4; this value is read as cds.env.jod.admins.
-      CDS_CONFIG: '{"jod":{"admins":["REPLACE_ME_ADMIN_USER_ID_1","REPLACE_ME_ADMIN_USER_ID_2"]}}'
+      CDS_CONFIG: '{"jod":{"admins":["REPLACE_ME_ADMIN_USER_ID_1","REPLACE_ME_ADMIN_USER_ID_2"],"super_admins":["REPLACE_ME_ADMIN_USER_ID_1","REPLACE_ME_ADMIN_USER_ID_2"]}}'
 
   - name: jod-approuter
     parameters:

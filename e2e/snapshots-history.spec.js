@@ -43,7 +43,7 @@ test('shows global publication summary and only loads history for the selected m
   });
 
   const panel = await openSnapshots(page, true);
-  await expect(panel.getByText('Admin-only snapshot history · read-only')).toBeVisible();
+  await expect(panel.getByText('Admin-only snapshot history · controlled rollback')).toBeVisible();
   await expect(panel.getByText(/Dashboard company and posting-date selections do not filter/)).toBeVisible();
   await expect(panel.getByText(/not SAP or Finance certification/)).toBeVisible();
   await expect(panel.getByText(/group names, not amounts/)).toBeVisible();
@@ -165,14 +165,15 @@ test('cancel and Escape do not post; confirmed rollback sends CSRF action and re
   await confirm.focus();
   await page.keyboard.press('Enter');
   await actionStarted;
-  await expect(dialog.getByRole('button', { name: 'Confirm rollback' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Submitting…' })).toBeDisabled();
   expect(actions).toEqual([{ method: 'POST', body: { measure: 'invoiced' }, token: 'SYNTHETIC-SNAPSHOTS-TOKEN' }]);
   expect(tokenCalls).toEqual([{ method: 'GET', token: 'Fetch' }]);
   expect(overviewCalls).toBe(1);
   expect(versionCalls).toBe(1);
   releaseAction();
   await expect(dialog).toBeHidden();
-  await expect(panel.getByRole('status')).toContainText('live pointer moved from version 7 to version 6');
+  await expect(panel.getByRole('status').filter({ hasText: 'Rollback succeeded for invoiced' }))
+    .toContainText('live pointer moved from version 7 to version 6');
   await expect(panel.getByRole('row', { name: /invoiced 6 2026-12-06/ })).toBeVisible();
   const history = panel.getByRole('region', { name: 'invoiced version history table' });
   await expect(history.getByRole('row', { name: /6 checked/ })).toContainText('Yes');

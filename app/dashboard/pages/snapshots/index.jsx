@@ -52,9 +52,8 @@ function OverviewTable({ rows, selected, onSelect, onRollback, rollbackBusy }) {
               <td>{row.can_roll_back === true && Array.isArray(row.rollback_targets) && row.rollback_targets.length > 0
                 && row.live_version !== null && row.live_version !== undefined
                 ? <button type="button" disabled={rollbackBusy}
-                  aria-label={`Rollback ${display(row.measure)} to version ${display(row.rollback_targets[0])}`}
                   onClick={(event) => onRollback(row, event.currentTarget)}>
-                  Roll back one step
+                  Rollback {display(row.measure)} to version {display(row.rollback_targets[0])}
                 </button> : <span>{row.can_roll_back === true ? 'Target unavailable' : 'Not eligible'}</span>}</td>
             </tr>
           ))}</tbody>

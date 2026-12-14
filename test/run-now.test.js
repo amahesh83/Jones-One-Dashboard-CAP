@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { configuredControls, controlsFromRelation } from '../load/controls.ts';
-import { executeRun, runNow, startRun } from '../load/run-now.ts';
+import { AGEING_SETTINGS, executeRun, runNow, startRun } from '../load/run-now.ts';
 import { loadSynthetic, parseCsv } from '../load/synthetic.ts';
 import { buildReceived, receivedTotals } from '../srv/core-received.ts';
 import { poLedger } from '../srv/po-ledger.ts';
@@ -365,17 +365,42 @@ test('Down-payment chains: the source row counts and FI totals are read from out
 // What Open Commitment should be, worked out here from the ledger's lines with the decision table written out again
 // (deleted, final invoice or no invoice expected: 0; delivery completed: received less invoiced, else net less invoiced;
 // floored at zero; returns negative) so that the run's own result is not what it is compared with.
+const places = { BHD: 3, JPY: 0, EUR: 2 };
+const scaled = (text, currency) => {
+  const [whole, fraction = ''] = text.split('.');
+  return BigInt(whole + fraction.padEnd(places[currency], '0').slice(0, places[currency]));
+};
+const show = (value, currency) => {
+  const p = places[currency]; const negative = value < 0n; const v = negative ? -value : value;
+  const body = p === 0 ? String(v) : `${v / 10n ** BigInt(p)}.${String(v % 10n ** BigInt(p)).padStart(p, '0')}`;
+  return Number(`${negative ? '-' : ''}${body}`);
+};
+
+// What Committed should be, worked out here from the ledger's lines: every line counted and its net totalled for the build
+// check; PO lines that are ACTIVE or DELETED by month (a month with only other lines still has a row, with 0 lines), returns
+// negative, and a deleted line at what was consumed (not its net).
+function committedFigures(lines) {
+  const build = new Map(); const months = new Map();
+  const add = (map, key, make) => { if (!map.has(key)) map.set(key, make()); return map.get(key); };
+  for (const l of lines) for (const [basis, currency, net, consumed] of [
+    ['DOCUMENT', l.currency_document, l.net_document, l.consumed_document],
+    ['LOCAL', l.currency_local, l.net_local, l.consumed_local]]) {
+    const b = add(build, JSON.stringify([l.company_code, basis, currency]), () => ({ company_code: l.company_code, basis, currency, count: 0, net: 0n }));
+    b.count += 1; b.net += scaled(net, currency);
+    // Every group that has a line is in the source's totals, with 0 lines when none of its lines is selected (held, blocked, unreleased).
+    const period = l.document_date.slice(0, 7).replace('-', '');
+    const m = add(months, JSON.stringify([l.company_code, period, basis, currency]), () => ({ company_code: l.company_code, period, basis, currency, lines: 0, total: 0n }));
+    if (l.document_category !== 'PO' || !['ACTIVE', 'DELETED'].includes(l.item_state)) continue;
+    const value = scaled(l.item_state === 'DELETED' ? consumed : net, currency);
+    m.lines += 1; m.total += l.return_item === 'Y' ? -value : value;
+  }
+  return {
+    committed_build: [...build.values()].map((g) => [g.company_code, g.basis, g.currency, g.count, show(g.net, g.currency)]),
+    committed: [...months.values()].map((g) => [g.company_code, g.period, g.basis, g.currency, g.lines, show(g.total, g.currency)]),
+  };
+}
+
 function openFigures(lines) {
-  const places = { BHD: 3, JPY: 0, EUR: 2 };
-  const scaled = (text, currency) => {
-    const [whole, fraction = ''] = text.split('.');
-    return BigInt(whole + fraction.padEnd(places[currency], '0').slice(0, places[currency]));
-  };
-  const show = (value, currency) => {
-    const p = places[currency]; const negative = value < 0n; const v = negative ? -value : value;
-    const body = p === 0 ? String(v) : `${v / 10n ** BigInt(p)}.${String(v % 10n ** BigInt(p)).padStart(p, '0')}`;
-    return Number(`${negative ? '-' : ''}${body}`);
-  };
   const groups = new Map(); const get = (key, make) => { if (!groups.has(key)) groups.set(key, make()); return groups.get(key); };
   for (const l of lines) for (const [basis, currency, net, received, invoiced] of [
     ['DOCUMENT', l.currency_document, l.net_document, l.received_document, l.invoiced_document],
@@ -410,13 +435,18 @@ async function purchasingSetup() {
   ref.model = cds.compile.for.nodejs(model);
   const refLoad = await loadSynthetic(ref, 'purchasing');
   await ref.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id: refLoad, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
-  const figures = openFigures((await poLedger(ref, refLoad, '2026')).lines);
+  const ledgerLines = (await poLedger(ref, refLoad, '2026')).lines;
+  const figures = { ...openFigures(ledgerLines), ...committedFigures(ledgerLines) };
   assert.ok(figures.open.length > 0);
   const set = async (db, f) => {
     await addRelation(db, 'OPEN_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.open_build);
     await addRelation(db, 'OPEN_P', ['BUKRS', 'BASIS', 'CCY', 'REC', 'INV'], f.open_progress);
     await addRelation(db, 'OPEN_T', ['BUKRS', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.open);
+    await addRelation(db, 'COM_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.committed_build);
+    await addRelation(db, 'COM_M', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.committed);
     return configuredControls({
+      committed_build: { relation: 'COM_B', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
+      committed: { relation: 'COM_M', columns },
       open_build: { relation: 'OPEN_B', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
       open_progress: { relation: 'OPEN_P', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', received: 'REC', invoiced: 'INV' } },
       open: { relation: 'OPEN_T', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', lines: 'LINES', total: 'AMOUNT' } },
@@ -448,6 +478,33 @@ test('Open Commitment is built from the ledger and checked against three outside
   const stopped = await runNow(bad2, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['open-commitment'], controls: await set(bad2, off2) });
   assert.equal(stopped.measures[0].status, 'build-failed');
   assert.match(stopped.measures[0].problem, /progress controls differ/);
+});
+
+test('Committed and the control views count a deleted line the same way: in the line count, at what was consumed', async () => {
+  const { withFactor, figures, set } = await purchasingSetup();
+  const run = (db, controls) => runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['committed'], controls });
+  // The scenario's deleted PO line (net 50.000, consumed 20.000) is in the source's line count and totalled at 20.000.
+  const sourceLines = figures.committed.filter((r) => r[2] === 'DOCUMENT' && r[3] === 'BHD' && r[0] === 'S001').reduce((n, r) => n + r[4], 0);
+  assert.ok(sourceLines >= 2);
+
+  const db = await withFactor();
+  const result = await run(db, await set(db, figures));
+  assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  const lines = await db.run(SELECT.from('jod.core.CommittedLines').where({ load_id: result.load_id }));
+  const deleted = lines.find((l) => l.document_key === '4500000002');
+  assert.equal(Number(deleted.amount_document), 20);
+
+  // A view that counted the deleted line at its net (50.000) instead of what was consumed would not match the app.
+  const bad = await withFactor();
+  const net = { ...figures, committed: figures.committed.map((r, i) => (i || r[2] !== 'DOCUMENT' || r[3] !== 'BHD' ? r : [...r.slice(0, 5), r[5] + 30])) };
+  const refused = await run(bad, await set(bad, net));
+  assert.deepEqual(refused.measures.map((m) => m.status), ['not-published']);
+  assert.equal(await activeVersion(bad, 'committed'), null);
+});
+
+test('the ageing settings in the run are the ones in config/commitment-ageing.json', () => {
+  const config = JSON.parse(readFileSync(new URL('../config/commitment-ageing.json', import.meta.url), 'utf8'));
+  assert.deepEqual(AGEING_SETTINGS, config);
 });
 
 test('Commitment Ageing sorts the same open commitment into buckets and must add up to the source\'s open totals', async () => {

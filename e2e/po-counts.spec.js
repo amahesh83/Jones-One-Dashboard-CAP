@@ -67,6 +67,24 @@ async function openPoCounts(page) {
   await expect(page.getByRole('region', { name: 'Purchase order counts' })).toBeVisible();
 }
 
+test('PO counts name the applied company scope sent to reads and exports', async ({ page }) => {
+  const requests = await mockPoCounts(page);
+  await openPoCounts(page);
+  const panel = page.getByRole('region', { name: 'Purchase order counts' });
+
+  await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
+  const reads = requests.filter(({ path }) => path.endsWith('/Companies') || path.endsWith('/Vendors'));
+  expect(reads.length).toBeGreaterThanOrEqual(2);
+  expect(reads.every(({ search }) => search.get('companies') === 'S001')).toBe(true);
+
+  const download = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Export CSV for company counts' }).click();
+  expect((await download).suggestedFilename()).toBe('jod_po-counts-companies_v7.csv');
+  const exported = requests.find(({ path }) => path.includes('/exportCompanies('));
+  expect(exported.path).toContain("companies='S001'");
+  expect(exported.path).toContain('expected_version=7');
+});
+
 test('PO counts keep headers, lines, vendor currencies and service coverage distinct; exports pin the shown version', async ({ page }) => {
   const requests = await mockPoCounts(page);
   await openPoCounts(page);

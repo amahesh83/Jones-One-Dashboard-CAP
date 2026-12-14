@@ -1,0 +1,35 @@
+# MTA extension for the TEST subaccount (space jod-dev). TEMPLATE: every value below is a placeholder.
+#
+# Use: copy to deploy/test.mtaext (git ignores *.mtaext), replace each REPLACE_ME value, then
+#   mbt build                                (once: the same archive goes to every subaccount)
+#   cf deploy mta_archives/jod_1.0.0.mtar -e deploy/test.mtaext
+# Only a value that belongs to this subaccount goes here. No password, key or token, ever; the file
+# is for addresses and ids, and the real copy stays on the owner's machine.
+# Each placeholder is invalid on purpose, so a deploy with one left in fails instead of running wrong.
+_schema-version: "3.1"
+ID: jod-test
+extends: jod
+
+modules:
+  - name: jod-srv
+    parameters:
+      instances: 1
+    properties:
+      # Decision 26: the named admins of decision 14. Sign-in user ids, as the access table holds them.
+      # Left as is, nobody can be made admin through the app. The sign-in provider's own id format is
+      # confirmed at step 0.4/2.4; this value is read as cds.env.jod.admins.
+      CDS_CONFIG: '{"jod":{"admins":["REPLACE_ME_ADMIN_USER_ID_1","REPLACE_ME_ADMIN_USER_ID_2"]}}'
+
+  - name: jod-approuter
+    parameters:
+      instances: 1
+      # Route host, unique in the Cloud Foundry region. Uppercase and underscore are refused by the platform.
+      host: REPLACE_ME_ROUTE_HOST
+
+resources:
+  - name: jod-db
+    parameters:
+      config:
+        # The HANA Cloud instance of this subaccount that holds the HDI container (instance id, a GUID).
+        # Shared test instance: see setup/README.md, decision 21.
+        database_id: "00000000-0000-0000-0000-000000000000"

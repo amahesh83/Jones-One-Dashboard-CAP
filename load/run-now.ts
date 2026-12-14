@@ -70,8 +70,15 @@ export const JOBS: Job[] = [
       const source_counts = await controls.read('dpc_counts', c) as any[];
       if (!source_counts.length) throw new Error('No source row counts for down-payment chains');
       const windows = { period: { from: `${c.year}-01-01`, through: `${c.year}-12-31` }, running_total: { from: `${c.year}-01-01`, through: `${c.year}-12-31` } };
+      // The FI totals are the only outside check on the amounts (the staged result is compared with the one just calculated),
+      // so a run without them is refused, like a run without row counts.
       const fi_controls = await controls.read('dpc_fi', c) as any[];
+      if (!fi_controls.length) throw new Error('No FI totals for down-payment chains');
       const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls });
+      // A real load whose chain amounts differ from the FI totals does not go live. A synthetic load only shows the difference.
+      const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));
+      const differing = calculated.groups.filter((g) => g.reconciliation.verdict === 'mismatch').map((g) => `${g.company}/${g.currency}`);
+      if (load?.source !== 'synthetic' && differing.length) throw new Error(`DPC FI totals differ for: ${differing.join(', ')}`);
       return stageDpc(db, load_id, { ...calculated, windows, source_counts });
     },
   },

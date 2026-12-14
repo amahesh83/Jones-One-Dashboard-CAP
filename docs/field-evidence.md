@@ -5,6 +5,24 @@ the dictionary), `meaning` (code values or owner confirmation), `reconciled` (to
 A field used in code needs at least `exists` for its source system. Sources include the read-only
 reference repository and dated live-system checks recorded below.
 
+## Connection evidence: DP Agent to QAS (2026-12-14)
+
+Owner-run, recorded from the owner's build guide
+([`docs/critical/ECC_QAS_to_HANA_Cloud_Connection_Guide.md`](critical/ECC_QAS_to_HANA_Cloud_Connection_Guide.md),
+sections 9, 11, 13). The owner connected **QAS**, not TST. No agent ran any of it.
+
+| What | System, client | Proves | Evidence |
+|---|---|---|---|
+| Agent connected to HANA Cloud (`SYS.M_AGENTS` shows a recent connect time) | QAS 300 source | connection works | Guide section 9.1 |
+| `ABAPAdapter` registered | HANA Cloud | connection works | Guide sections 8.2, 9.1 |
+| Remote source `ECC_QAS` created and saved (login, client and network path accepted) | QAS 300 | connection works | Guide sections 10.2, 13 |
+| `T024` visible under ABAP tables by name, one virtual table created, `SELECT` returned rows with `MANDT = 300` | QAS 300 | `exists` for `T024` and `T024-MANDT`; rows read live, nothing copied | Guide sections 11.2, 11.3, 13 |
+
+**Not proven by this:** any field other than `MANDT` of `T024`; any table in permission batch B1;
+that a `MANDT`/company filter reaches SAP (no Explain Plan yet); the `T001` count against the 25
+company codes. Those are step 4 of `docs/runbooks/dp-agent-readiness.md`. Streaming Read is off on
+`ECC_QAS` (blank rows otherwise), consistent with decision 5 (batch only).
+
 ## Invoiced (first milestone)
 
 | Table-field | System, client | Proves | Evidence |

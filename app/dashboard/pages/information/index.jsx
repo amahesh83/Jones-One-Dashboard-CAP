@@ -1,0 +1,125 @@
+import { useEffect, useState } from 'react';
+import styles from './styles.js';
+
+const SERVICES = [
+  { key: 'measures', url: 'odata/v4/information/measures()', title: 'Measure definitions' },
+  { key: 'examples', url: 'odata/v4/information/examples()', title: 'Worked examples' },
+  { key: 'currency', url: 'odata/v4/information/currencyPolicy()', title: 'Currency policy' },
+];
+
+function unavailable(value) {
+  return value === null || value === undefined || value === '' ? 'Not available' : String(value);
+}
+
+function scrollTable(event) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  event.currentTarget.scrollLeft += event.key === 'ArrowRight'
+    ? Math.round(event.currentTarget.clientWidth * 0.8)
+    : -Math.round(event.currentTarget.clientWidth * 0.8);
+}
+
+function useService(url, list) {
+  const [state, setState] = useState({ loading: true, value: null, error: null });
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ loading: true, value: null, error: null });
+    fetch(url, { signal: controller.signal }).then(async (response) => {
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error?.message ?? `Request failed (${response.status})`);
+      }
+      const result = await response.json();
+      if (list && !Array.isArray(result.value)) throw new Error('The service returned an invalid list.');
+      if (!list && (!result || typeof result !== 'object' || Array.isArray(result))) throw new Error('The service returned an invalid policy.');
+      return list ? result.value : result;
+    }).then((value) => { if (!controller.signal.aborted) setState({ loading: false, value, error: null }); })
+      .catch((error) => { if (!controller.signal.aborted) setState({ loading: false, value: null, error }); });
+    return () => controller.abort();
+  }, [url, list, retry]);
+  return { ...state, retry: () => setRetry((value) => value + 1) };
+}
+
+function ServiceSection({ service, children, empty }) {
+  const result = useService(service.url, service.key !== 'currency');
+  return (
+    <section className="information-section panel" aria-labelledby={`information-${service.key}`}>
+      <h2 id={`information-${service.key}`}>{service.title}</h2>
+      {result.loading && <p role="status">Loading {service.title.toLocaleLowerCase()}…</p>}
+      {result.error && <p className="information-error" role="alert">{service.title} could not be loaded: {result.error.message}. <button type="button" onClick={result.retry}>Retry</button></p>}
+      {!result.loading && !result.error && service.key !== 'currency' && result.value.length === 0 && <p role="status">{empty}</p>}
+      {!result.loading && !result.error && (service.key === 'currency' || result.value.length > 0) && children(result.value)}
+    </section>
+  );
+}
+
+function MeasureList({ rows }) {
+  return <div className="information-measures">{rows.map((row) => (
+    <article className="information-measure" key={row.sheet}>
+      <div className="information-measure-title"><h3>{row.title}</h3><code>{row.sheet}</code></div>
+      <p className="information-status">{row.status}</p>
+      <p>{row.definition}</p>
+      {row.tooltip && <p className="information-tooltip"><strong>In brief:</strong> {row.tooltip}</p>}
+      <dl className="information-asof">
+        <div><dt>Live version</dt><dd>{unavailable(row.live_version)}</dd></div>
+        <div><dt>Live since</dt><dd>{unavailable(row.live_since)}</dd></div>
+        <div><dt>Data loaded at</dt><dd>{unavailable(row.loaded_at)}</dd></div>
+      </dl>
+    </article>
+  ))}</div>;
+}
+
+function ExampleList({ rows }) {
+  return <div className="information-examples">{rows.map((example) => (
+    <article className="information-example" key={example.id}>
+      <h3>{example.title}</h3><p>{example.intro}</p>
+      <p className="information-synthetic">Invented company {example.company} · synthetic example</p>
+      <div className="information-table-wrap" role="region" aria-label={`${example.title} input lines`} tabIndex="0" onKeyDown={scrollTable}>
+        <table><caption>Input lines returned by the Information service</caption><thead><tr>
+          <th scope="col">Document</th><th scope="col">Date</th><th scope="col">What</th><th scope="col">Origin</th><th scope="col">Amount</th><th scope="col">Currency</th>
+        </tr></thead><tbody>{example.lines.map((line, index) => <tr key={`${line.document}-${index}`}>
+          <th scope="row">{line.document}</th><td>{line.date}</td><td>{line.what}</td><td>{line.origin}</td><td>{line.amount}</td><td>{line.currency}</td>
+        </tr>)}</tbody></table>
+      </div>
+      <div className="information-table-wrap" role="region" aria-label={`${example.title} supplied results`} tabIndex="0" onKeyDown={scrollTable}>
+        <table><caption>Supplied results, shown without front-end recalculation</caption><thead><tr>
+          <th scope="col">Result</th><th scope="col">Basis</th><th scope="col">Origin</th><th scope="col">Currency</th><th scope="col">Exact result</th>
+        </tr></thead><tbody>{example.results.map((result, index) => <tr key={`${result.label}-${index}`}>
+          <th scope="row">{result.label}</th><td>{result.basis}</td><td>{result.origin}</td><td>{result.currency}</td><td>{result.total}</td>
+        </tr>)}</tbody></table>
+      </div>
+      <p className="information-example-note">{example.note}</p>
+    </article>
+  ))}</div>;
+}
+
+function CurrencyPolicy({ policy }) {
+  return <>
+    <p><strong>EUR view:</strong> {policy.eur_view_on === true ? 'On' : policy.eur_view_on === false ? 'Off' : 'Not available'}</p>
+    <h3>In force</h3><p>{unavailable(policy.in_force)}</p>
+    <h3>Planned</h3><p>{unavailable(policy.planned)}</p>
+  </>;
+}
+
+function Page() {
+  return <>
+    <style>{styles}</style>
+    <section className="information-page" aria-label="Information reference">
+      <p className="information-eyebrow">HOW THINGS ARE COUNTED</p>
+      <p className="information-synthetic">Reference information · measure status is not SAP or Finance certification</p>
+      <p className="information-scope">This page is global. Dashboard company and date selections do not apply.</p>
+      <ServiceSection service={SERVICES[0]} empty="No measure definitions were returned. Definitions, publication versions and data times are unknown.">
+        {(rows) => <MeasureList rows={rows} />}
+      </ServiceSection>
+      <ServiceSection service={SERVICES[1]} empty="No worked examples were returned. No examples have been invented in the page.">
+        {(rows) => <ExampleList rows={rows} />}
+      </ServiceSection>
+      <ServiceSection service={SERVICES[2]} empty="">
+        {(policy) => <CurrencyPolicy policy={policy} />}
+      </ServiceSection>
+    </section>
+  </>;
+}
+
+export default { id: 'information', title: 'Information', order: 0, scopeFree: true, Page };

@@ -1,0 +1,112 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const measures = [
+  { measure: 'invoiced', sheet: 'invoiced', title: 'Invoiced', status: 'Synthetic only · not reconciled to SAP', definition: 'PO-based invoiced plus non-PO invoiced.', tooltip: 'Net of credits and reversals.', live_version: 12, live_since: '2026-12-10T10:00:00Z', loaded_at: '2026-12-10T09:00:00Z' },
+  { measure: null, sheet: 'people', title: 'People', status: 'Not published', definition: 'No supported measure is published.', tooltip: null, live_version: null, live_since: null, loaded_at: null },
+];
+const examples = [{ id: 'synthetic-invoiced', measure: 'invoiced', title: 'Invoice credits', intro: 'A small worked example.', company: 'X901',
+  lines: [{ document: '7001', date: '2026-01-02', what: 'Invoice', origin: 'PO', amount: '100.125', currency: 'BHD' }, { document: '7002', date: '2026-01-04', what: 'Credit', origin: 'PO', amount: '-20.125', currency: 'BHD' }],
+  results: [{ label: 'PO invoices', basis: 'DOCUMENT', origin: 'PO', currency: 'BHD', total: '80.000' }, { label: 'PO invoices', basis: 'LOCAL', origin: 'PO', currency: 'JPY', total: '800' }],
+  note: 'Figures are invented and checked against a synthetic parity example.' }];
+const policy = { eur_view_on: false, in_force: 'Document and local currencies are shown side by side and never added across currencies.', planned: 'A EUR view is planned and remains switched off.' };
+
+async function mockInformation(page, overrides = {}) {
+  const requests = [];
+  for (const [name, value] of Object.entries({ measures: { value: measures }, examples: { value: examples }, currencyPolicy: policy, ...overrides })) {
+    await page.route(`**/odata/v4/information/${name}()`, async (route) => {
+      requests.push(route.request().url());
+      if (typeof value === 'function') return value(route);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
+    });
+  }
+  return requests;
+}
+
+async function openInformation(page) {
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Information' }).click();
+  return page.getByRole('region', { name: 'Information reference' });
+}
+
+async function violations(page, region) {
+  await page.addScriptTag({ content: axe.source });
+  return region.evaluate(async (node) => (await globalThis.axe.run(node)).violations.map((item) => `${item.id}: ${item.description}`));
+}
+
+test('Information is global, uses only the three service responses, and preserves exact supplied values', async ({ page }) => {
+  const requests = await mockInformation(page);
+  const panel = await openInformation(page);
+  await expect(panel.getByText('This page is global. Dashboard company and date selections do not apply.')).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Measure definitions' })).toBeVisible();
+  await expect(panel.getByText('Synthetic only · not reconciled to SAP')).toBeVisible();
+  await expect(panel.getByText('PO-based invoiced plus non-PO invoiced.')).toBeVisible();
+  await expect(panel.locator('.information-measure').first().getByText('Live version').locator('..')).toContainText('12');
+  const people = panel.locator('.information-measure').filter({ hasText: 'people' });
+  await expect(people.getByText('Not available')).toHaveCount(3);
+  await expect(panel.getByText('null', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText('Invented company X901 · synthetic example')).toBeVisible();
+  await expect(panel.getByRole('cell', { name: '-20.125', exact: true })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: '80.000', exact: true })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: '800', exact: true })).toBeVisible();
+  await expect(panel.getByText('Document and local currencies are shown side by side and never added across currencies.')).toBeVisible();
+  await expect(panel.getByText('A EUR view is planned and remains switched off.')).toBeVisible();
+  await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests.map((url) => new URL(url).pathname).sort()).toEqual([
+    '/odata/v4/information/currencyPolicy()', '/odata/v4/information/examples()', '/odata/v4/information/measures()',
+  ]);
+  expect(requests.every((url) => !new URL(url).search)).toBe(true);
+
+  await page.keyboard.press('Control+k');
+  let dialog = page.getByRole('dialog', { name: 'Search pages and actions' });
+  await expect(dialog.getByRole('button', { name: /Choose report scope/ })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: /Information/ })).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Reports' }).click();
+  await expect(page.locator('.report-cards').getByRole('button', { name: 'Information', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  dialog = page.getByRole('dialog', { name: 'Search pages and actions' });
+  await dialog.getByLabel('Search pages and actions').fill('information');
+  await expect(dialog.getByRole('button', { name: /Information/ })).toHaveCount(1);
+  await dialog.getByRole('button', { name: /Information/ }).click();
+  await expect(page.getByRole('region', { name: 'Information reference' })).toBeVisible();
+});
+
+test('loading, empty and endpoint error states stay clear without invented publication data', async ({ page }) => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const requests = await mockInformation(page, {
+    measures: async (route) => { await held; await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }) }); },
+    examples: { value: [] },
+    currencyPolicy: async (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic service unavailable' } }) }),
+  });
+  const panel = await openInformation(page);
+  await expect(panel.getByText('Loading measure definitions…')).toBeVisible();
+  release();
+  await expect(panel.getByText(/No measure definitions were returned/)).toBeVisible();
+  await expect(panel.getByText(/No worked examples were returned/)).toBeVisible();
+  await expect(panel.getByRole('alert')).toContainText('Synthetic service unavailable');
+  await expect(panel.getByRole('alert').getByRole('button', { name: 'Retry' })).toBeVisible();
+  expect(requests).toHaveLength(3);
+});
+
+test('reference remains keyboard usable and contained at mobile widths in both themes', async ({ page }) => {
+  await mockInformation(page);
+  const panel = await openInformation(page);
+  const inputTable = panel.getByRole('region', { name: 'Invoice credits input lines' });
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(panel).toBeVisible();
+      await expect.poll(() => page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.document.documentElement.clientWidth)).toBe(true);
+      await inputTable.focus();
+      await page.keyboard.press('ArrowRight');
+      expect(await inputTable.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+      expect(await violations(page, panel), `${theme} at ${width}px`).toEqual([]);
+      await page.screenshot({ path: `test-results/information-${theme}-${width}.png`, fullPage: true });
+    }
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to light theme' }).click();
+  }
+});

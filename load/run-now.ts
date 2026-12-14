@@ -4,6 +4,8 @@
 // controls goes live (publishMeasure refuses anything but a checked version).
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { buildReceived } from '../srv/core-received.ts';
+import { publishReceived, stageReceived } from '../srv/received-publish.ts';
 import { buildCommitted } from '../srv/core-committed.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildPaid } from '../srv/core-paid.ts';
@@ -44,8 +46,17 @@ export const JOBS: Job[] = [
     measure: 'committed',
     publish: (db, version) => publishMeasure(db, 'committed', version),
     async run(db, load_id, controls, c) {
-      await buildCommitted(db, load_id, await controls.read('committed_build', c) as any);
+      await buildCommitted(db, load_id, await controls.read('committed_build', c) as any, { year: c.year });
       return stageCommitted(db, load_id, await controls.read('committed', c) as any);
+    },
+  },
+  {
+    // Receipts of the year's goods-receipt events, checked by company, month, basis and currency like Invoiced.
+    measure: 'received',
+    publish: publishReceived,
+    async run(db, load_id, controls, c) {
+      await buildReceived(db, load_id);
+      return stageReceived(db, load_id, await controls.read('received', c) as any);
     },
   },
   {
@@ -76,9 +87,10 @@ export async function startRun(db: any, requested_by: string, year: string): Pro
     const now = new Date().toISOString();
     try {
       await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now }));
-    } catch {
-      // Two starts at once: the other one took the lock row between our read and our insert.
-      refuse(409, 'A run is already in progress', 'RunInProgress');
+    } catch (error) {
+      // Two starts at once: the other one took the lock row between our read and our insert. Anything else is a real error.
+      if (/unique|duplicate/i.test(error instanceof Error ? error.message : String(error))) refuse(409, 'A run is already in progress', 'RunInProgress');
+      throw error;
     }
     await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running' }));
   });

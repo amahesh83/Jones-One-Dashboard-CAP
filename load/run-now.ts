@@ -20,7 +20,7 @@ export interface RunConfig {
   measures?: string[];
 }
 
-export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'build-failed'; version: number | null; problem: string }
+export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'publish-refused' | 'build-failed'; version: number | null; problem: string }
 export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
 
 const STALE_MS = 12 * 3_600_000;
@@ -74,7 +74,12 @@ export async function startRun(db: any, requested_by: string, year: string): Pro
         .where({ run_id: held.run_id, status: 'running' }));
     }
     const now = new Date().toISOString();
-    await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now }));
+    try {
+      await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now }));
+    } catch {
+      // Two starts at once: the other one took the lock row between our read and our insert.
+      refuse(409, 'A run is already in progress', 'RunInProgress');
+    }
     await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running' }));
   });
   return run_id;
@@ -98,6 +103,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
           const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300' });
           done.version = staged.version;
           if (staged.status === 'checked') {
+            done.status = 'publish-refused';
             await job.publish(db, staged.version);
             done.status = 'published';
           } else {

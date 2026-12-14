@@ -34,3 +34,14 @@ on `JOD_PILOT` (grant by the owner; PR #128 runbook).
 
 Section 3 of `jod-dev-redeploy-preflight.md` gets one more line: add the `jod.load` setting above to `CDS_CONFIG`
 (merge it with `jod.admins`; it is one JSON object). Without it a run loads and builds but publishes nothing.
+
+## What this test does and does not prove
+
+The oracle was computed from the same `JOD_PILOT` copy that the loader reads. A run that passes against it proves that
+the app's logic gives the oracle's figures. It does not prove that the copy matches SAP; that was checked separately in
+DB02 (`docs/runbooks/fy2025-pilot-reconciliation.md`). Say so in the test record (preflight section 7).
+
+## Before nightly runs
+
+Every run keeps a full FY copy in RAW under a new `load_id`. Decision 30 keeps three nightly loads; a clean-up of older
+loads (`discardLoad`) has to exist before runs are scheduled. Not part of this PR.

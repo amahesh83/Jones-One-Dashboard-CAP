@@ -133,6 +133,14 @@ test('only one run at a time; an abandoned lock is replaced after 12 hours', asy
   assert.notEqual(next, stuck);
 });
 
+test('two starts at the same moment: one wins, the other gets 409, not a 500', async () => {
+  const db = await fresh();
+  const results = await Promise.allSettled([startRun(db, 'a', '2026'), startRun(db, 'b', '2026')]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  const lost = results.find((r) => r.status === 'rejected').reason;
+  assert.deepEqual([lost.status, lost.code], [409, 'RunInProgress']);
+});
+
 test('control totals come only from the named relation and are checked for shape', async () => {
   const db = await fresh();
   const c = { db, load_id: 'x', year: '2026', client: '300' };

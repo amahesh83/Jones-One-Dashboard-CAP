@@ -24,7 +24,7 @@ function useSettings() {
     const nextController = new AbortController();
     controller.current = nextController;
     const currentGeneration = ++generation.current;
-    setState({ loading: true, rows: null, error: null });
+    setState((current) => ({ loading: true, rows: current.rows, error: null }));
     try {
       const response = await fetch(SETTINGS_URL, { signal: nextController.signal });
       if (!response.ok) {
@@ -38,9 +38,8 @@ function useSettings() {
       }
       return result.value;
     } catch (error) {
-      if (mounted.current && generation.current === currentGeneration && !nextController.signal.aborted) {
-        setState({ loading: false, rows: null, error });
-      }
+      if (!mounted.current || generation.current !== currentGeneration || nextController.signal.aborted) return null;
+      setState({ loading: false, rows: null, error });
       throw error;
     }
   }, []);
@@ -84,7 +83,7 @@ function SettingCard({ setting, onSet, onReset }) {
     try {
       await action();
     } catch (actionError) {
-      if (mounted.current) setError(actionError.message);
+      if (mounted.current) setError(`Could not update ${display(setting.label)}: ${actionError.message}`);
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -120,12 +119,12 @@ function SettingCard({ setting, onSet, onReset }) {
           spellCheck="false"
         />
         <div className="admin-setting-actions">
-          <button type="button" onClick={() => {
+          <button type="button" aria-label={`Save change — ${display(setting.label)}`} onClick={() => {
             if (draft !== setting.value) runAction(() => onSet(setting, draft));
           }} aria-disabled={busy || draft === setting.value}>
             {busy ? 'Saving…' : 'Save change'}
           </button>
-          <button type="button" onClick={reset} aria-disabled={busy || setting.is_default === true}>Reset to default</button>
+          <button type="button" aria-label={`Reset to default — ${display(setting.label)}`} onClick={reset} aria-disabled={busy || setting.is_default === true}>Reset to default</button>
         </div>
         {busy && <p role="status" className="admin-setting-action-status">Updating {display(setting.label)}…</p>}
         {error && <p role="alert" className="admin-setting-action-error">{error}</p>}
@@ -169,21 +168,24 @@ function Page() {
     }
   }, [settings.loading, settings.rows]);
   const refreshSettings = () => { settings.refresh().catch(() => {}); };
-  const performAction = async (action, payload) => {
+  const performAction = async (action, setting, payload) => {
     setActionNotice(null);
     await actionWithCsrf(SETTINGS_SERVICE_URL, `odata/v4/settings/${action}`, payload);
-    focusSetting.current = payload.name;
+    focusSetting.current = setting.name;
     refreshButton.current?.focus();
     try {
       const rows = await settings.refresh();
-      if (rows) setActionNotice('Settings were updated and the returned values have been refreshed.');
+      if (rows) {
+        const result = action === 'reset' ? 'was reset to the service default' : 'was saved';
+        setActionNotice(`${display(setting.label)} ${result}; the returned value has been refreshed.`);
+      }
     } catch (error) {
       focusSetting.current = null;
-      setActionNotice(`The action succeeded, but settings could not be refreshed: ${error.message}`);
+      setActionNotice(`${display(setting.label)} was updated, but settings could not be refreshed: ${error.message}`);
     }
   };
-  const setSetting = (setting, value) => performAction('set', { name: setting.name, value });
-  const resetSetting = (setting) => performAction('reset', { name: setting.name });
+  const setSetting = (setting, value) => performAction('set', setting, { name: setting.name, value });
+  const resetSetting = (setting) => performAction('reset', setting, { name: setting.name });
   return (
     <>
       <style>{styles}</style>

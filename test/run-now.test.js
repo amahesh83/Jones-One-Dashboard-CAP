@@ -8,6 +8,7 @@ import { configuredControls, controlsFromRelation } from '../load/controls.ts';
 import { executeRun, runNow, startRun } from '../load/run-now.ts';
 import { loadSynthetic, parseCsv } from '../load/synthetic.ts';
 import { buildReceived, receivedTotals } from '../srv/core-received.ts';
+import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { startServer } from './server.js';
 
@@ -81,7 +82,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);
@@ -348,4 +349,86 @@ test('Down-payment chains: the source row counts and FI totals are read from out
   const none = await fresh(null, 'down-payments');
   const missing = await run({ db: none, controls: configuredControls({}) });
   assert.match(missing.measures[0].problem, /No source row counts/);
+});
+
+// What Open Commitment should be, worked out here from the ledger's lines with the decision table written out again
+// (deleted, final invoice or no invoice expected: 0; delivery completed: received less invoiced, else net less invoiced;
+// floored at zero; returns negative) so that the run's own result is not what it is compared with.
+function openFigures(lines) {
+  const places = { BHD: 3, JPY: 0, EUR: 2 };
+  const scaled = (text, currency) => {
+    const [whole, fraction = ''] = text.split('.');
+    return BigInt(whole + fraction.padEnd(places[currency], '0').slice(0, places[currency]));
+  };
+  const show = (value, currency) => {
+    const p = places[currency]; const negative = value < 0n; const v = negative ? -value : value;
+    const body = p === 0 ? String(v) : `${v / 10n ** BigInt(p)}.${String(v % 10n ** BigInt(p)).padStart(p, '0')}`;
+    return Number(`${negative ? '-' : ''}${body}`);
+  };
+  const groups = new Map(); const get = (key, make) => { if (!groups.has(key)) groups.set(key, make()); return groups.get(key); };
+  for (const l of lines) for (const [basis, currency, net, received, invoiced] of [
+    ['DOCUMENT', l.currency_document, l.net_document, l.received_document, l.invoiced_document],
+    ['LOCAL', l.currency_local, l.net_local, l.received_local, l.invoiced_local]]) {
+    const key = JSON.stringify([l.company_code, basis, currency]);
+    const g = get(key, () => ({ company_code: l.company_code, basis, currency, count: 0, net: 0n, received: 0n, invoiced: 0n, lines: 0, open: 0n }));
+    g.count += 1; g.net += scaled(net, currency); g.received += scaled(received, currency); g.invoiced += scaled(invoiced, currency);
+    if (l.document_category === 'PO' && ['ACTIVE', 'DELETED'].includes(l.item_state)) {
+      const zero = l.item_state === 'DELETED' || l.final_invoice === 'Y' || l.invoice_expected === 'N';
+      const limit = l.delivery_completed === 'Y' ? scaled(received, currency) : scaled(net, currency);
+      let open = zero ? 0n : limit - scaled(invoiced, currency);
+      if (open < 0n) open = 0n;
+      g.lines += 1; g.open += l.return_item === 'Y' ? -open : open;
+    }
+  }
+  const all = [...groups.values()];
+  return {
+    open_build: all.map((g) => [g.company_code, g.basis, g.currency, g.count, show(g.net, g.currency)]),
+    open_progress: all.map((g) => [g.company_code, g.basis, g.currency, show(g.received, g.currency), show(g.invoiced, g.currency)]),
+    open: all.filter((g) => g.lines > 0).map((g) => [g.company_code, g.basis, g.currency, g.lines, show(g.open, g.currency)]),
+  };
+}
+
+test('Open Commitment is built from the ledger and checked against three outside sets before it is published', async () => {
+  const withFactor = async () => {
+    const d = await fresh(null, 'purchasing');
+    await d.run("INSERT INTO SRC_TCURF (MANDT, KURST, FCURR, TCURR, GDATU, FFACT, TFACT) VALUES ('300','M','BHD','JPY','79739898',1,1)");
+    return d;
+  };
+  // The source's totals, worked out from the ledger of a reference build of the same files.
+  const ref = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  ref.model = cds.compile.for.nodejs(model);
+  const refLoad = await loadSynthetic(ref, 'purchasing');
+  await ref.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id: refLoad, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+  const figures = openFigures((await poLedger(ref, refLoad, '2026')).lines);
+  assert.ok(figures.open.length > 0);
+
+  const put = async (db, name, names, rows) => addRelation(db, name, names, rows);
+  const set = async (db, f) => {
+    await put(db, 'OPEN_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.open_build);
+    await put(db, 'OPEN_P', ['BUKRS', 'BASIS', 'CCY', 'REC', 'INV'], f.open_progress);
+    await put(db, 'OPEN_T', ['BUKRS', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.open);
+    return configuredControls({
+      open_build: { relation: 'OPEN_B', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
+      open_progress: { relation: 'OPEN_P', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', received: 'REC', invoiced: 'INV' } },
+      open: { relation: 'OPEN_T', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', lines: 'LINES', total: 'AMOUNT' } },
+    });
+  };
+  const db = await withFactor();
+  const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['open-commitment'], controls: await set(db, figures) });
+  assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  assert.equal(await activeVersion(db, 'open-commitment'), 1);
+
+  // One open total that differs by a unit keeps the version off.
+  const bad = await withFactor();
+  const off = { ...figures, open: figures.open.map((r, i) => (i ? r : [...r.slice(0, 4), r[4] + 1])) };
+  const refused = await runNow(bad, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['open-commitment'], controls: await set(bad, off) });
+  assert.deepEqual(refused.measures.map((m) => m.status), ['not-published']);
+  assert.equal(await activeVersion(bad, 'open-commitment'), null);
+
+  // A progress total that differs stops the build itself.
+  const bad2 = await withFactor();
+  const off2 = { ...figures, open_progress: figures.open_progress.map((r, i) => (i ? r : [...r.slice(0, 3), r[3] + 1, r[4]])) };
+  const stopped = await runNow(bad2, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['open-commitment'], controls: await set(bad2, off2) });
+  assert.equal(stopped.measures[0].status, 'build-failed');
+  assert.match(stopped.measures[0].problem, /progress controls differ/);
 });

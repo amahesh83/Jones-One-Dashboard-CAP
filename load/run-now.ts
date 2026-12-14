@@ -4,6 +4,8 @@
 // controls goes live (publishMeasure refuses anything but a checked version).
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { buildOpenCommitmentFromLoad } from '../srv/core-open-commitment.ts';
+import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitment-publish.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { buildReceived } from '../srv/core-received.ts';
@@ -59,6 +61,19 @@ export const JOBS: Job[] = [
     async run(db, load_id, controls, c) {
       await buildReceived(db, load_id);
       return stageReceived(db, load_id, await controls.read('received', c) as any);
+    },
+  },
+  {
+    // Open Commitment is checked three times against the source's own totals: the net of every PO line and the received and
+    // invoiced totals while building, then the open amounts by company, basis and currency when staging.
+    measure: 'open-commitment',
+    publish: publishOpenCommitment,
+    async run(db, load_id, controls, c) {
+      const net = await controls.read('open_build', c) as any[];
+      const progress = await controls.read('open_progress', c) as any[];
+      await buildOpenCommitmentFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any });
+      const expected = (await controls.read('open', c) as any[]).map((row) => ({ ...row, period: 'ALL' }));
+      return stageOpenCommitment(db, load_id, expected);
     },
   },
   {

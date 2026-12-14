@@ -50,10 +50,10 @@ export async function buildReceived(db: any, load_id: string, categories: string
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
-  const read = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, MANDT: load.client }));
+  const read = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client }));
   const [headers, items, events, companies, factors, currencies] = await Promise.all([
     read('EKKO'), read('EKPO'), read('EKBE'), read('T001'), read('TCURF'),
-    db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
+    db.run(SELECT.from('jod.raw.TCURX').where({ load_id, source: load.source })),
   ]);
   const orders = new Map(headers.map((row: any) => [row.EBELN, row]));
   const poItems = new Map(items.map((row: any) => [`${row.EBELN}\0${row.EBELP}`, row]));

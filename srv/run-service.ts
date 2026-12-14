@@ -9,6 +9,7 @@ export function runConfig(): RunConfig {
   return {
     load: { year: s.year ?? '2025', client: s.client ?? '300', source: s.source ?? 'qas-extract', schema: s.schema, relations: s.relations },
     controls: configuredControls(s.controls),
+    measures: s.measures,
   };
 }
 

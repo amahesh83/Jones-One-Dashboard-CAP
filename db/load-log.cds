@@ -29,11 +29,11 @@ entity Runs {
       problem      : String(500);
 }
 
-// What happened to each measure in a run: published, not-published (staged, controls differ or missing) or build-failed.
+// What happened to each measure in a run: published, not-published (staged, controls differ or missing) publish-refused (checked, but the publish step refused it) or build-failed.
 entity RunMeasures {
   key run_id  : String(36);
   key measure : String(20);
-      status  : String(13) not null;
+      status  : String(20) not null;
       version : Integer;
       problem : String(500);
 }

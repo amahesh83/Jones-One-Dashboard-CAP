@@ -44,6 +44,10 @@ Start from `deploy/test.mtaext.example`. For the test subaccount:
 
 Do not paste the filled file into chat, a PR or a ticket.
 
+Also for the first end-to-end data test: add the `jod.load` setting from `oracle-as-control-source.md` to the same
+`CDS_CONFIG` object (one JSON object holding `jod.admins`, `jod.super_admins` and `jod.load`). Without it a run
+loads and builds but publishes nothing, because there are no outside totals to check against.
+
 ## 4. Build and deploy (BAS terminal, same commands as the 14 Dec record)
 
 | # | Command | Watch for |

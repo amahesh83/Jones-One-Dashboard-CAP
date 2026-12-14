@@ -4,30 +4,68 @@
 // controls goes live (publishMeasure refuses anything but a checked version).
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { buildReceived } from '../srv/core-received.ts';
+import { publishReceived, stageReceived } from '../srv/received-publish.ts';
+import { buildCommitted } from '../srv/core-committed.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
-import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
+import { buildPaid } from '../srv/core-paid.ts';
+import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
+import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
 import { refuse } from '../srv/scope.ts';
-import type { ControlSource } from './controls.ts';
+import type { ControlContext, ControlSource } from './controls.ts';
 import { loadFromSource, type LoadOptions } from './loader.ts';
 
 export interface RunConfig {
   load: LoadOptions;
   controls: ControlSource;
+  /** Measures to run, by name; all wired measures when empty. */
+  measures?: string[];
 }
 
-export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'build-failed'; version: number | null; problem: string }
+export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'publish-refused' | 'build-failed'; version: number | null; problem: string }
 export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
 
 const STALE_MS = 12 * 3_600_000;
 
-interface Job { measure: string; publish: (db: any, version: number) => Promise<void>; run: (db: any, load_id: string, controls: ControlSource, year: string, client: string) => Promise<{ version: number; status: string; problem: string }> }
+interface Job {
+  measure: string;
+  publish: (db: any, version: number) => Promise<void>;
+  run: (db: any, load_id: string, controls: ControlSource, c: ControlContext) => Promise<{ version: number; status: string; problem: string }>;
+}
 export const JOBS: Job[] = [
   {
     measure: 'invoiced',
     publish: publishInvoiced,
-    async run(db, load_id, controls, year, client) {
+    async run(db, load_id, controls, c) {
       await buildInvoiced(db, load_id);
-      return stageInvoiced(db, load_id, await controls.invoiced({ db, load_id, year, client }));
+      return stageInvoiced(db, load_id, await controls.read('invoiced', c) as any);
+    },
+  },
+  {
+    // Committed checks its rows against the source's totals twice: per company and currency while building, then by month.
+    measure: 'committed',
+    publish: (db, version) => publishMeasure(db, 'committed', version),
+    async run(db, load_id, controls, c) {
+      await buildCommitted(db, load_id, await controls.read('committed_build', c) as any, { year: c.year });
+      return stageCommitted(db, load_id, await controls.read('committed', c) as any);
+    },
+  },
+  {
+    // Receipts of the year's goods-receipt events, checked by company, month, basis and currency like Invoiced.
+    measure: 'received',
+    publish: publishReceived,
+    async run(db, load_id, controls, c) {
+      await buildReceived(db, load_id);
+      return stageReceived(db, load_id, await controls.read('received', c) as any);
+    },
+  },
+  {
+    // Paid also checks every entry class (vendor payment, non-cash, down payment, unclassified); a missing class set fails the check.
+    measure: 'paid',
+    publish: publishPaid,
+    async run(db, load_id, controls, c) {
+      await buildPaid(db, load_id);
+      return stagePaid(db, load_id, await controls.read('paid', c) as any, await controls.read('paid_classes', c) as any);
     },
   },
 ];
@@ -47,7 +85,13 @@ export async function startRun(db: any, requested_by: string, year: string): Pro
         .where({ run_id: held.run_id, status: 'running' }));
     }
     const now = new Date().toISOString();
-    await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now }));
+    try {
+      await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now }));
+    } catch (error) {
+      // Two starts at once: the other one took the lock row between our read and our insert. Anything else is a real error.
+      if (/unique|duplicate/i.test(error instanceof Error ? error.message : String(error))) refuse(409, 'A run is already in progress', 'RunInProgress');
+      throw error;
+    }
     await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running' }));
   });
   return run_id;
@@ -65,12 +109,13 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
     } else {
       outcome.load_id = load.load_id;
       await db.run(UPDATE('jod.load.Runs').set({ load_id: load.load_id }).where({ run_id }));
-      for (const job of JOBS) {
+      for (const job of JOBS.filter((j) => !config.measures?.length || config.measures.includes(j.measure))) {
         const done: MeasureOutcome = { measure: job.measure, status: 'build-failed', version: null, problem: '' };
         try {
-          const staged = await job.run(db, load.load_id, config.controls, year, config.load.client ?? '300');
+          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300' });
           done.version = staged.version;
           if (staged.status === 'checked') {
+            done.status = 'publish-refused';
             await job.publish(db, staged.version);
             done.status = 'published';
           } else {

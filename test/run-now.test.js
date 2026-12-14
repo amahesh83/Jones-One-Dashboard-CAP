@@ -551,6 +551,23 @@ test('Allocation splits the Committed amounts over the account lines and is chec
   // A deleted line is split at what was consumed (20.000), not its net (50.000); a line with no account line stays whole and unassigned.
   assert.deepEqual(rows.filter((r) => r.document_key === '4500000002' && r.basis === 'DOCUMENT').map((r) => [r.account_line, Number(r.amount)]), [['', 20]]);
 
+  // The WBS key is numeric: SAP may hand an unused one over as '00000000'. That counts as not set, in both directions: a cost-centre line
+  // is still fine, and a line with neither a cost centre nor a WBS element (an order or asset line) is refused.
+  const zeros = await withFactor();
+  await zeros.run("UPDATE SRC_EKKN SET PS_PSP_PNR = '00000000' WHERE PS_PSP_PNR = ''");
+  const zeroed = await run(zeros, await set(zeros, figures));
+  assert.deepEqual(zeroed.measures.map((m) => [m.status, m.problem]), [['published', '']]);
+  const kept = await zeros.run(SELECT.from('jod.core.AllocationLines').where({ load_id: zeroed.load_id, document_key: '4500000006' }));
+  assert.ok(kept.length > 0 && kept.every((r) => r.wbs_element === '' || r.wbs_element === 'P-200-01'), 'a zero WBS is stored as empty');
+  const orderLine = await withFactor();
+  await orderLine.run("UPDATE SRC_EKKN SET KOSTL = '', PS_PSP_PNR = '00000000' WHERE EBELN = '4500000008' AND ZEKKN = '01'");
+  const refusedOrder = await run(orderLine, await set(orderLine, figures));
+  assert.equal(refusedOrder.measures[0].status, 'build-failed');
+  assert.match(refusedOrder.measures[0].problem, /neither cost centre nor WBS element/);
+  const blankOrder = await withFactor();
+  await blankOrder.run("UPDATE SRC_EKKN SET KOSTL = '', PS_PSP_PNR = '' WHERE EBELN = '4500000008' AND ZEKKN = '01'");
+  assert.match((await run(blankOrder, await set(blankOrder, figures))).measures[0].problem, /neither cost centre nor WBS element/);
+
   // One account row more in the source, or one line more with accounts, keeps the version off; so does a Committed total that differs.
   const refuse = async (changed, pattern) => {
     const bad = await withFactor();

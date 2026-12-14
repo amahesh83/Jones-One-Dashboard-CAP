@@ -228,6 +228,8 @@ export async function buildAllocationFromLoad(
   }
   const accounts: AllocationAccountRow[] = [];
   let unusable = 0;
+  // An unused account field is blank or, for the numeric WBS key, all zeros ('00000000'); both mean "not set".
+  const blank = (value: unknown): string => { const text = String(value ?? '').trim(); return /^0*$/.test(text) ? '' : text; };
   const zero = parseDecimal('0');
   for (const [key, rows] of byLine) {
     const [document_key, line_key] = key.split('\0');
@@ -240,7 +242,7 @@ export async function buildAllocationFromLoad(
       if (distribution !== 'SINGLE' && compareDecimal(parseDecimal(share), zero) <= 0) throw new Error(
         `Allocation: ${document_key}/${line_key} has an account line with no positive ${distribution.toLowerCase()} share`);
       const account = { company_code: companyOf.get(key)!, document_key, line_key, account_line: String(row.ZEKKN), distribution: distribution as AccountShares[number]['distribution'],
-        share, cost_center: row.KOSTL ?? '', wbs_element: row.PS_PSP_PNR ?? '', gl_account: row.SAKTO ?? '' };
+        share, cost_center: blank(row.KOSTL), wbs_element: blank(row.PS_PSP_PNR), gl_account: blank(row.SAKTO) };
       if (!account.gl_account || !(account.cost_center || account.wbs_element)) unusable += 1;
       accounts.push(account);
     }

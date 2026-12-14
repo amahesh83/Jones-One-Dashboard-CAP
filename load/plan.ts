@@ -1,0 +1,173 @@
+// The slice plan for the app loader (build plan 3.2). A slice is one request to the source: a literal filter on one
+// SAP table that returns a few thousand rows. Full and delta loads differ only in how this list is made (design note,
+// docs/delta-load-design-2026-12-14.md section 12); this file makes the full FY list the owner approved on 14 Dec 2026.
+//
+// Why each table is cut the way it is: docs/qas-fy2025-source-counts-2026-12-14.md section 7 (proven on QAS) and
+// docs/runbooks/pilot-reconciliation (EKBE by its own posting year, older POs by key list).
+
+export interface Slice {
+  label: string;
+  /** Literal predicate. It names only columns that exist both in the source and in RAW, so RAW can be counted with it. */
+  where: string;
+  /** Smaller slices for the same rows, used when the agent runs out of memory. Missing means the slice cannot shrink. */
+  split?: () => Promise<Slice[]>;
+}
+
+export interface Plan {
+  table: string;
+  /** Rows that a slice fetched only because it was wider than the key set are removed with this predicate (on RAW). */
+  keep?: (c: Ctx) => string;
+  slices: (c: Ctx) => Promise<Slice[]>;
+}
+
+export interface Ctx {
+  load_id: string;
+  client: string;
+  year: string;
+  /** Reads RAW of this load (never the source). */
+  read: (sql: string) => Promise<Record<string, unknown>[]>;
+  /** Largest number of key values in one IN list. */
+  listSize: number;
+  /** Days of posting dates in one EKBE slice. */
+  windowDays: number;
+}
+
+const VALUE = /^[A-Za-z0-9]+$/;
+/** A key value goes into SQL text as a literal, so it must be plain letters and digits (also keeps LIKE free of wildcards). */
+export function lit(value: unknown): string {
+  const text = String(value ?? '');
+  if (!VALUE.test(text)) throw new Error(`Key value is not plain letters and digits: ${JSON.stringify(text).slice(0, 40)}`);
+  return `'${text}'`;
+}
+export const rawTable = (table: string): string => `jod_raw_${table}`;
+
+const mandt = (c: Ctx): string => `MANDT = ${lit(c.client)}`;
+const mandtYear = (c: Ctx): string => `${mandt(c)} AND GJAHR = ${lit(c.year)}`;
+const dateRange = (col: string, c: Ctx): string => `${col} BETWEEN '${c.year}0101' AND '${c.year}1231'`;
+const mine = (c: Ctx): string => `load_id = '${c.load_id}'`;
+
+export const whole = (where: (c: Ctx) => string) => async (c: Ctx): Promise<Slice[]> => [{ label: 'whole table', where: where(c) }];
+
+interface Key { col: string; len?: number }
+
+/** One slice per distinct key (or key prefix) found in an already loaded parent table. A prefix slice can split into one more character. */
+export function byKeys(parent: { table: string; where?: (c: Ctx) => string }, keys: Key[], base: (c: Ctx) => string) {
+  return async (c: Ctx): Promise<Slice[]> => {
+    const make = async (lens: (number | undefined)[]): Promise<Slice[]> => {
+      const expr = (k: Key, i: number): string => lens[i] ? `SUBSTR(${k.col}, 1, ${lens[i]})` : k.col;
+      const rows = await c.read(`SELECT DISTINCT ${keys.map((k, i) => `${expr(k, i)} AS k${i}`).join(', ')} FROM ${rawTable(parent.table)} ` +
+        `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} ORDER BY ${keys.map((_, i) => `k${i}`).join(', ')}`);
+      return rows.map((row) => {
+        const values = keys.map((_, i) => String(row[`k${i}`]));
+        const where = [base(c), ...keys.map((k, i) => (lens[i] ? `${k.col} LIKE '${lit(values[i]).slice(1, -1)}%'` : `${k.col} = ${lit(values[i])}`))].join(' AND ');
+        const last = keys.length - 1;
+        const split = lens[last] && lens[last]! < 10 ? async () => {
+          const deeper = [...lens]; deeper[last] = lens[last]! + 1;
+          const again = await c.read(`SELECT DISTINCT SUBSTR(${keys[last].col}, 1, ${deeper[last]}) AS k FROM ${rawTable(parent.table)} ` +
+            `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} AND SUBSTR(${keys[last].col}, 1, ${lens[last]}) = ${lit(values[last])} ORDER BY k`);
+          return again.map((r) => ({ label: `${keys[last].col} ${r.k}`,
+            where: [base(c), ...keys.slice(0, last).map((k, i) => `${k.col} = ${lit(values[i])}`), `${keys[last].col} LIKE '${lit(r.k).slice(1, -1)}%'`].join(' AND ') }));
+        } : undefined;
+        return { label: keys.map((k, i) => `${k.col} ${values[i]}`).join(' '), where, split };
+      });
+    };
+    return make(keys.map((k) => k.len));
+  };
+}
+
+/** IN lists of exact key values (at most `listSize` each) taken from loaded tables; `by` makes one group per value of a second column. */
+export function byList(
+  spec: { col: string; by?: string; sources: { table: string; where?: (c: Ctx) => string }[]; notIn?: string },
+  base: (c: Ctx) => string,
+) {
+  const slicesOf = (c: Ctx, by: string | null, values: string[]): Slice[] => {
+    const out: Slice[] = [];
+    for (let i = 0; i < values.length; i += c.listSize) {
+      const part = values.slice(i, i + c.listSize);
+      const make = (items: string[]): Slice => ({
+        label: `${by ? `${spec.by} ${by}, ` : ''}${spec.col} ${items[0]}..${items.at(-1)}`,
+        where: [base(c), ...(by ? [`${spec.by} = ${lit(by)}`] : []), `${spec.col} IN (${items.map(lit).join(', ')})`].join(' AND '),
+        split: items.length > 1 ? async () => {
+          const half = Math.ceil(items.length / 2);
+          return [make(items.slice(0, half)), make(items.slice(half))];
+        } : undefined,
+      });
+      out.push(make(part));
+    }
+    return out;
+  };
+  return async (c: Ctx): Promise<Slice[]> => {
+    const cols = spec.by ? `${spec.by} AS g, ${spec.col} AS v` : `${spec.col} AS v`;
+    const union = spec.sources.map((s) => `SELECT ${cols} FROM ${rawTable(s.table)} WHERE ${mine(c)}${s.where ? ` AND ${s.where(c)}` : ''}`).join(' UNION ');
+    const rows = await c.read(`SELECT g2.${spec.by ? 'g, g2.' : ''}v FROM (${union}) g2 WHERE g2.v <> ''` +
+      `${spec.notIn ? ` AND g2.v NOT IN (SELECT ${spec.col} FROM ${rawTable(spec.notIn)} WHERE ${mine(c)})` : ''} ORDER BY ${spec.by ? 'g2.g, ' : ''}g2.v`);
+    const groups = new Map<string, string[]>();
+    for (const row of rows) {
+      const key = spec.by ? String(row.g) : '';
+      groups.set(key, [...(groups.get(key) ?? []), String(row.v)]);
+    }
+    return [...groups].flatMap(([by, values]) => slicesOf(c, spec.by ? by : null, values));
+  };
+}
+
+const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10).replaceAll('-', '');
+const dayMs = (iso: string): number => Date.UTC(+iso.slice(0, 4), +iso.slice(4, 6) - 1, +iso.slice(6, 8));
+
+/** Posting-date windows inside the year, plus one slice for each side, so together they cover every row of the base filter. */
+export function byWindows(col: string, base: (c: Ctx) => string) {
+  return async (c: Ctx): Promise<Slice[]> => {
+    const first = dayMs(`${c.year}0101`);
+    const last = dayMs(`${c.year}1231`);
+    const window = (from: number, to: number): Slice => ({
+      label: `${col} ${isoDay(from)}..${isoDay(to)}`,
+      where: `${base(c)} AND ${col} BETWEEN '${isoDay(from)}' AND '${isoDay(to)}'`,
+      split: to > from ? async () => {
+        const mid = from + Math.floor((to - from) / 2 / 86_400_000) * 86_400_000;
+        return [window(from, mid), window(mid + 86_400_000, to)];
+      } : undefined,
+    });
+    const out: Slice[] = [{ label: `${col} before ${c.year}`, where: `${base(c)} AND ${col} < '${c.year}0101'` }];
+    for (let from = first; from <= last; from += c.windowDays * 86_400_000) out.push(window(from, Math.min(last, from + (c.windowDays - 1) * 86_400_000)));
+    out.push({ label: `${col} after ${c.year}`, where: `${base(c)} AND ${col} > '${c.year}1231'` });
+    return out;
+  };
+}
+
+const companies = { table: 'T001' };
+const yearPos = (c: Ctx): string => dateRange('BEDAT', c);
+const eachCompany = (base: (c: Ctx) => string) => byKeys(companies, [{ col: 'BUKRS' }], base);
+
+// Order matters: a table that is sliced by keys of another table comes after it.
+export const PLANS: Plan[] = [
+  { table: 'T001', slices: whole(mandt) },
+  { table: 'TCURX', slices: whole(() => '1 = 1') }, // client-independent: SAP's TCURX has no MANDT
+  { table: 'TCURF', slices: whole(mandt) },
+  { table: 'TBSL', slices: whole(mandt) },
+  { table: 'BKPF', slices: eachCompany(mandtYear) },
+  { table: 'BSEG', slices: byKeys({ table: 'BKPF', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BUKRS' }, { col: 'BELNR', len: 6 }], mandtYear) },
+  { table: 'RBKP', slices: eachCompany(mandtYear) },
+  { table: 'RSEG', slices: byKeys({ table: 'RBKP', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BELNR', len: 6 }], mandtYear) },
+  { table: 'RBCO', slices: byKeys({ table: 'RBKP', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BELNR', len: 6 }], mandtYear) },
+  { table: 'BSIK', slices: eachCompany(mandtYear) },
+  { table: 'BSAK', slices: eachCompany(mandtYear) },
+  { table: 'SAPPCE_TDPC20', slices: eachCompany((c) => `${mandt(c)} AND ${dateRange('PSTNG_DATE', c)}`) },
+  // Exact chain keys from the loaded TDPC20 rows: the pilot's 100-chain blocks fetched five times what it kept.
+  { table: 'SAPPCE_TDPC21', slices: byList({ col: 'DPCNR', by: 'BUKRS', sources: [{ table: 'SAPPCE_TDPC20' }] }, mandt) },
+  { table: 'SAPPCE_TDPC01', slices: byList({ col: 'DPCNR', by: 'BUKRS', sources: [{ table: 'SAPPCE_TDPC20' }] }, mandt) },
+  // EKBE by its own posting year (PR 119: a PO-date load missed 13.2% of the invoice lines), in posting-date windows.
+  { table: 'EKBE', slices: byWindows('BUDAT', mandtYear) },
+  // POs dated in the year, then the older POs that the year's EKBE lines refer to, by exact key.
+  { table: 'EKKO', slices: eachCompany((c) => `${mandt(c)} AND ${yearPos(c)}`) },
+  { table: 'EKKO', slices: byList({ col: 'EBELN', sources: [{ table: 'EKBE' }], notIn: 'EKKO' }, mandt) },
+  // PO items of the year's POs by number prefix (about 1,000 POs), cut back to those POs; older POs by exact key.
+  ...['EKPO', 'EKKN', 'EKET'].flatMap((table): Plan[] => [
+    {
+      table,
+      keep: (c) => `EBELN IN (SELECT EBELN FROM ${rawTable('EKKO')} WHERE ${mine(c)} AND ${yearPos(c)})`,
+      slices: byKeys({ table: 'EKKO', where: yearPos }, [{ col: 'EBELN', len: 7 }], mandt),
+    },
+    { table, slices: byList({ col: 'EBELN', sources: [{ table: 'EKKO', where: (c) => `NOT (${yearPos(c)})` }] }, mandt) },
+  ]),
+  // Only suppliers that appear in the loaded year (names are admin-visible only).
+  { table: 'LFA1', slices: byList({ col: 'LIFNR', sources: ['EKKO', 'RBKP', 'BSIK', 'BSAK'].map((table) => ({ table })) }, mandt) },
+];

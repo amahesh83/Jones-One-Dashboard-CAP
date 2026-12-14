@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import cds from '@sap/cds';
+import { discardLoad, loadFromSource, relationFor } from '../load/loader.ts';
+import { byWindows, lit, PLANS } from '../load/plan.ts';
+
+const model = await cds.load('db');
+const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+db.model = cds.compile.for.nodejs(model);
+const { SELECT } = cds.ql;
+
+// A synthetic source: one SRC_<TABLE> relation per RAW table, in the same database, holding SAP-shaped rows for
+// two years, two clients and POs that need the older-PO and trimming rules.
+const rawTables = Object.keys(db.model.definitions).filter((n) => n.startsWith('jod.raw.') && db.model.definitions[n].kind === 'entity' && n !== 'jod.raw.Loads').map((n) => n.slice(8));
+const cols = (table) => Object.keys(db.model.definitions[`jod.raw.${table}`].elements).filter((c) => c !== 'load_id' && c !== 'source');
+for (const table of rawTables) {
+  await db.run(`DROP TABLE IF EXISTS SRC_${table}`);
+  await db.run(`CREATE TABLE SRC_${table} (${cols(table).join(', ')})`);
+}
+const put = async (table, ...rows) => {
+  for (const row of rows) {
+    const names = Object.keys(row);
+    await db.run(`INSERT INTO SRC_${table} (${names.join(', ')}) VALUES (${names.map((n) => `'${row[n]}'`).join(', ')})`);
+  }
+};
+const M = '300';
+await put('T001', { MANDT: M, BUKRS: 'C1', WAERS: 'EUR' }, { MANDT: M, BUKRS: 'C2', WAERS: 'EUR' }, { MANDT: '100', BUKRS: 'C9', WAERS: 'EUR' });
+await put('TCURX', { CURRKEY: 'EUR', CURRDEC: '2' }, { CURRKEY: 'JPY', CURRDEC: '0' });
+await put('TCURF', { MANDT: M, KURST: 'M', FCURR: 'USD', TCURR: 'EUR', GDATU: '79999999' }, { MANDT: '100', KURST: 'M', FCURR: 'USD', TCURR: 'EUR', GDATU: '79999999' });
+await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
+const doc = (bukrs, belnr, gjahr) => ({ MANDT: M, BUKRS: bukrs, BELNR: belnr, GJAHR: gjahr });
+await put('BKPF', doc('C1', '1900000001', '2025'), doc('C1', '1900000002', '2025'), doc('C1', '1900000003', '2024'), doc('C2', '1900000001', '2025'), { ...doc('C9', '1900000001', '2025'), MANDT: '100' });
+await put('BSEG', { ...doc('C1', '1900000001', '2025'), BUZEI: '001' }, { ...doc('C1', '1900000001', '2025'), BUZEI: '002' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001' },
+  { ...doc('C1', '1900000003', '2024'), BUZEI: '001' }, { ...doc('C2', '1900000001', '2025'), BUZEI: '001' });
+await put('RBKP', { MANDT: M, BELNR: '5100000001', GJAHR: '2025', BUKRS: 'C1', LIFNR: 'V1' }, { MANDT: M, BELNR: '5100000002', GJAHR: '2024', BUKRS: 'C1', LIFNR: 'V3' });
+await put('RSEG', { MANDT: M, BELNR: '5100000001', GJAHR: '2025', BUZEI: '000001' }, { MANDT: M, BELNR: '5100000002', GJAHR: '2024', BUZEI: '000001' });
+await put('RBCO', { MANDT: M, BELNR: '5100000001', GJAHR: '2025', BUZEI: '000001', COBL_NR: '0001' });
+await put('BSIK', { ...doc('C1', '1900000001', '2025'), BUZEI: '001', LIFNR: 'V1' });
+await put('BSAK', { ...doc('C2', '1900000001', '2025'), BUZEI: '001', LIFNR: 'V2' }, { ...doc('C2', '1900000009', '2024'), BUZEI: '001', LIFNR: 'V4' });
+const chain = (bukrs, dpcnr, date) => ({ MANDT: M, BUKRS: bukrs, DPCNR: dpcnr, DCPNR: '1', DPNRB: '1', PSTNG_DATE: date });
+await put('SAPPCE_TDPC20', chain('C1', 'D1', '20250601'), chain('C1', 'D2', '20241201'));
+await put('SAPPCE_TDPC21', { MANDT: M, BUKRS: 'C1', DPCNR: 'D1', DCPNR: '1', DPNRB: '1', DPNRS: '1' }, { MANDT: M, BUKRS: 'C1', DPCNR: 'D2', DCPNR: '1', DPNRB: '1', DPNRS: '1' });
+await put('SAPPCE_TDPC01', { MANDT: M, BUKRS: 'C1', DPCNR: 'D1' }, { MANDT: M, BUKRS: 'C1', DPCNR: 'D2' });
+// POs: A (dated 2025), B (older, invoiced in 2025), C (older, only 2024 history), D (2025, other company), E (2023, shares A's number prefix).
+const po = (n, bukrs, bedat, lifnr) => ({ MANDT: M, EBELN: n, BUKRS: bukrs, BEDAT: bedat, LIFNR: lifnr });
+await put('EKKO', po('4500000001', 'C1', '20250310', 'V1'), po('4500000002', 'C1', '20240910', 'V2'), po('4500000003', 'C1', '20240101', 'V5'),
+  po('4500000004', 'C2', '20250505', 'V1'), po('4500000005', 'C1', '20230101', 'V6'));
+for (const n of ['4500000001', '4500000002', '4500000003', '4500000004', '4500000005']) {
+  await put('EKPO', { MANDT: M, EBELN: n, EBELP: '00010' });
+  await put('EKKN', { MANDT: M, EBELN: n, EBELP: '00010', ZEKKN: '01' });
+  await put('EKET', { MANDT: M, EBELN: n, EBELP: '00010', ETENR: '0001' });
+}
+const hist = (n, gjahr, belnr, budat) => ({ MANDT: M, EBELN: n, EBELP: '00010', ZEKKN: '00', VGABE: '1', GJAHR: gjahr, BELNR: belnr, BUZEI: '0001', BUDAT: budat });
+await put('EKBE', hist('4500000001', '2025', '5000000001', '20250401'), hist('4500000001', '2025', '5000000002', '20250105'),
+  hist('4500000002', '2025', '5000000003', '20250201'), hist('4500000001', '2026', '5000000004', '20260105'), hist('4500000003', '2024', '5000000005', '20240301'),
+  hist('4500000004', '2025', '5000000006', '20241231'), hist('4500000004', '2025', '5000000007', '20260105'), hist('4500000004', '2025', '5000000008', '20251231'));
+await put('LFA1', ...['V1', 'V2', 'V3', 'V4', 'V5', 'V6'].map((v) => ({ MANDT: M, LIFNR: v, NAME1: v })), { MANDT: '100', LIFNR: 'V1', NAME1: 'other client' });
+
+const read = (table, load_id) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id }));
+const keys = async (table, load_id, ...names) => (await read(table, load_id)).map((r) => names.map((n) => r[n]).join('/')).sort();
+
+// A copy of the database handle whose statements can be intercepted, to play out failures the source can cause.
+const meddle = (hook) => ({
+  model: db.model, run: (...a) => db.run(...a),
+  tx: (fn) => db.tx((tx) => fn({ run: (sql, ...rest) => (typeof sql === 'string' && hook(sql)) || tx.run(sql, ...rest) })),
+});
+
+test('loads only the year and client, every table, with source and provenance', async () => {
+  const result = await loadFromSource(db, { source: 'qas-extract' });
+  assert.equal(result.status, 'complete', result.problem);
+  const id = result.load_id;
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id: id }));
+  assert.deepEqual([load.source, load.client], ['qas-extract', '300']);
+  assert.deepEqual(await keys('T001', id, 'BUKRS'), ['C1', 'C2']);
+  assert.deepEqual(await keys('TCURX', id, 'CURRKEY'), ['EUR', 'JPY']);
+  assert.equal((await read('TCURF', id)).length, 1);
+  assert.equal((await read('TBSL', id)).length, 1);
+  assert.deepEqual(await keys('BKPF', id, 'BUKRS', 'BELNR'), ['C1/1900000001', 'C1/1900000002', 'C2/1900000001']);
+  assert.equal((await read('BSEG', id)).length, 4);
+  assert.deepEqual(await keys('RBKP', id, 'BELNR'), ['5100000001']);
+  assert.equal((await read('RSEG', id)).length, 1);
+  assert.equal((await read('RBCO', id)).length, 1);
+  assert.deepEqual(await keys('BSIK', id, 'LIFNR'), ['V1']);
+  assert.deepEqual(await keys('BSAK', id, 'LIFNR'), ['V2']);
+  // Down-payment chains: only the chain posted in the year, and its follow-on rows by exact key.
+  assert.deepEqual(await keys('SAPPCE_TDPC20', id, 'DPCNR'), ['D1']);
+  assert.deepEqual(await keys('SAPPCE_TDPC21', id, 'DPCNR'), ['D1']);
+  assert.deepEqual(await keys('SAPPCE_TDPC01', id, 'DPCNR'), ['D1']);
+  for (const table of rawTables) assert.ok((await read(table, id)).every((r) => r.source === 'qas-extract'), table);
+});
+
+test('EKBE is loaded by its own posting year, and the POs it names come with their items', async () => {
+  const id = (await loadFromSource(db)).load_id;
+  // Both edges of the year and the middle are covered; 2026 and 2024 history are not.
+  assert.deepEqual(await keys('EKBE', id, 'BELNR'), ['5000000001', '5000000002', '5000000003', '5000000006', '5000000007', '5000000008']);
+  // A and D are dated in the year, B only appears through its 2025 history; C and E are not part of the year.
+  assert.deepEqual(await keys('EKKO', id, 'EBELN'), ['4500000001', '4500000002', '4500000004']);
+  for (const table of ['EKPO', 'EKKN', 'EKET']) assert.deepEqual(await keys(table, id, 'EBELN'), ['4500000001', '4500000002', '4500000004'], table);
+  assert.deepEqual(await keys('LFA1', id, 'LIFNR'), ['V1', 'V2']);
+});
+
+test('the log has one row per table and shows slices, trimmed rows and the source count', async () => {
+  const result = await loadFromSource(db);
+  const log = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: result.load_id }));
+  assert.equal(log.length, new Set(PLANS.map((p) => p.table)).size);
+  const ekpo = log.find((r) => r.table_name === 'EKPO');
+  // The prefix slice fetched all five POs' items (one number prefix) and kept the two dated in the year; B is then
+  // fetched again by exact key, C and E are never kept.
+  assert.deepEqual([ekpo.status, ekpo.trimmed_rows, ekpo.loaded_rows, ekpo.slices], ['ok', 3, 3, 2]);
+  assert.ok(log.every((r) => r.status === 'ok' && r.slices >= 1 && r.source_rows >= r.loaded_rows && r.finished_at));
+  assert.equal(log.find((r) => r.table_name === 'EKKO').loaded_rows, 3);
+});
+
+test('a count that differs from the source fails the load and leaves nothing behind', async () => {
+  const lying = meddle((sql) => (sql.startsWith('SELECT COUNT(*) AS n FROM SRC_BSEG') ? Promise.resolve([{ n: 99 }]) : undefined));
+  const result = await loadFromSource(lying);
+  assert.equal(result.status, 'failed');
+  assert.match(result.problem, /^BSEG: Count differs for BSEG .*source 99, loaded \d/);
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0);
+  for (const table of rawTables) assert.equal((await read(table, result.load_id)).length, 0, table);
+  const log = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: result.load_id }));
+  assert.equal(log.find((r) => r.table_name === 'BSEG').status, 'failed');
+  assert.ok(!log.some((r) => r.table_name === 'EKBE'), 'later tables are not started');
+});
+
+test('a slice the agent cannot hold is cut smaller and the result is the same', async () => {
+  const plain = await loadFromSource(db);
+  let refused = 0;
+  const oom = () => { refused += 1; return Promise.reject(new Error('No more memory available to add rows to an internal table')); };
+  const tight = meddle((sql) => {
+    if (sql.startsWith('INSERT INTO jod_raw_EKPO') && sql.includes("LIKE '4500000%'")) return oom();
+    if (sql.startsWith('INSERT INTO jod_raw_EKBE') && sql.includes("BETWEEN '20250101' AND '20250107'")) return oom();
+    return undefined;
+  });
+  const result = await loadFromSource(tight, { windowDays: 7 });
+  assert.equal(result.status, 'complete', result.problem);
+  assert.equal(refused, 2);
+  for (const table of ['EKPO', 'EKBE']) assert.deepEqual(await keys(table, result.load_id, 'EBELN', 'BELNR'), await keys(table, plain.load_id, 'EBELN', 'BELNR'), table);
+  const log = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: result.load_id, table_name: 'EKPO' }));
+  assert.match(log[0].note, /^cut EBELN 4500000 into/);
+});
+
+test('another kind of failure is tried once more, then the load is removed', async () => {
+  let tries = 0;
+  const flaky = meddle((sql) => (sql.startsWith('INSERT INTO jod_raw_T001') && tries++ < 1 ? Promise.reject(new Error('connection lost')) : undefined));
+  assert.equal((await loadFromSource(flaky)).status, 'complete');
+  const down = meddle((sql) => (sql.startsWith('INSERT INTO jod_raw_RSEG') ? Promise.reject(new Error('connection lost')) : undefined));
+  const result = await loadFromSource(down, { attempts: 3 });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.tables.find((t) => t.table === 'RSEG').retries, 3);
+  for (const table of rawTables) assert.equal((await read(table, result.load_id)).length, 0, table);
+});
+
+test('the loader refuses what it must never do', async () => {
+  await assert.rejects(loadFromSource(db, { source: 'synthetic' }), /never synthetic/);
+  await assert.rejects(loadFromSource(db, { countCheck: false }), /cannot be switched off/);
+  await assert.rejects(loadFromSource(db, { year: '25' }), /four digits/);
+  assert.throws(() => relationFor('EKPO', { EKPO: 'X; DROP TABLE Y' }), /plain name/);
+  assert.equal(relationFor('SAPPCE_TDPC20'), 'SRC_SAPPCE_TDPC20');
+  assert.equal(relationFor('EKPO', { EKPO: '"JOD_PILOT"."EKPO"' }), '"JOD_PILOT"."EKPO"');
+  assert.equal(relationFor('EKPO', {}, 'JOD_PILOT'), '"JOD_PILOT"."EKPO"');
+  assert.throws(() => relationFor('EKPO', {}, 'X"; DROP'), /plain name/);
+  assert.throws(() => lit("1' OR '1'='1"), /plain letters and digits/);
+  await assert.rejects(discardLoad(db, "x' OR 1=1 --"), /Not a load id/);
+});
+
+test('every table in RAW has a plan, and the windows cover each day of the year once', async () => {
+  const planned = new Set(PLANS.map((p) => p.table));
+  assert.deepEqual([...planned].sort(), [...rawTables].sort());
+  const slices = await byWindows('BUDAT', () => 'MANDT = 300')({ year: '2024', windowDays: 7 });
+  assert.equal(slices.length, 2 + 53);
+  const covered = slices.filter((s) => s.where.includes('BETWEEN'));
+  assert.match(covered[0].where, /BETWEEN '20240101' AND '20240107'/);
+  assert.match(covered.at(-1).where, /BETWEEN '20241230' AND '20241231'/);
+  const children = await covered[0].split();
+  assert.deepEqual(children.map((s) => s.where.slice(-31)), ["'20240101' AND '20240104'", "'20240105' AND '20240107'"].map((t) => `BETWEEN ${t}`.slice(-31)));
+});

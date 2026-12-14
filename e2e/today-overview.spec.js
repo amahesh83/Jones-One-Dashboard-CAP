@@ -132,6 +132,17 @@ test('a supplier-class version conflict withholds the whole Invoiced snapshot', 
   await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('S001')).toBeVisible();
 });
 
+test('TooManyRows keeps the Invoiced summary and explains how to narrow supplier classes', async ({ page }) => {
+  await routes(page, { onSupplier: async () => ({ status: 422, json: { error: { code: 'TooManyRows', message: 'Supplier scope exceeds limit' } } }) });
+  await openToday(page);
+  const invoicedSection = page.getByRole('region', { name: 'Invoiced' });
+  await expect(invoicedSection.getByText('Invoiced version 21')).toBeVisible();
+  await expect(invoicedSection.getByRole('region', { name: 'Invoiced exact totals' }).getByRole('cell', { name: '1200.00', exact: true })).toBeVisible();
+  await expect(invoicedSection.getByText(/supplier-class breakdown exceeds the service row limit/i)).toBeVisible();
+  await expect(invoicedSection.getByText(/narrow the supported Invoiced posting-date range and retry/i)).toBeVisible();
+  await expect(invoicedSection.getByRole('region', { name: 'Supplier class exact amounts' })).toHaveCount(0);
+});
+
 test('Open Commitment later pages pin their own version and withhold stale rows on 409', async ({ page }) => {
   let firstPage = true;
   const manyGroups = Array.from({ length: 50 }, (_, index) => ({ ...group, category: `Category ${index}` }));

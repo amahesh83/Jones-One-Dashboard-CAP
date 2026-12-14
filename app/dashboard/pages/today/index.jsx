@@ -40,7 +40,13 @@ async function readList(kind, companies, skip, version, signal) {
 
 async function readInvoiced(view, signal) {
   const summary = await read(`${INVOICED}summary(companies=${text(view.companies)}${dated(view)})`, signal);
-  const spend = await read(`${INVOICED}supplierSpend(companies=${text(view.companies)}${dated(view)},expected_version=${summary.version})`, signal);
+  let spend;
+  try {
+    spend = await read(`${INVOICED}supplierSpend(companies=${text(view.companies)}${dated(view)},expected_version=${summary.version})`, signal);
+  } catch (error) {
+    if (error.code === 'TooManyRows') return { summary, spend: null };
+    throw error;
+  }
   if (spend.version !== summary.version) {
     throw Object.assign(new Error('The Invoiced and supplier-class versions differ.'), { code: 'VersionChanged' });
   }
@@ -143,7 +149,8 @@ function Page({ view }) {
           {invoiced && <>
             <p className="today-meta">Invoiced version {invoiced.summary.version} · supplier classes use this version · posting-date coverage: {invoiced.summary.covered_from && invoiced.summary.covered_to ? `${invoiced.summary.covered_from} to ${invoiced.summary.covered_to}` : 'unavailable'}</p>
             {invoiced.summary.not_published?.length > 0 && <p role="note" className="today-hint">Invoiced not published for: {invoiced.summary.not_published.join(', ')}.</p>}
-            {invoiced.spend.not_published?.length > 0 && <p role="note" className="today-hint">Supplier classes not published for: {invoiced.spend.not_published.join(', ')}.</p>}
+            {!invoiced.spend && <p role="note" className="today-hint">The supplier-class breakdown exceeds the service row limit. Narrow the supported Invoiced posting-date range and retry.</p>}
+            {invoiced.spend?.not_published?.length > 0 && <p role="note" className="today-hint">Supplier classes not published for: {invoiced.spend.not_published.join(', ')}.</p>}
             {invoiced.summary.readiness === 'partial' && <p role="status" className="today-hint">Partial coverage: totals below cover the dates reported by the service.</p>}
             {invoiced.summary.readiness === 'wrong-period' && <p role="status" className="today-hint">No data for the selected dates; see the returned service coverage above.</p>}
             {invoiced.summary.readiness === 'no-data' && <p role="status" className="today-hint">No invoices were returned for this selection.</p>}
@@ -151,10 +158,10 @@ function Page({ view }) {
               ['company_code', 'Company'], ['basis', 'Basis'], ['currency', 'Currency'], ['origin', 'Source'], ['total', 'Exact amount'], ['lines', 'Lines'],
             ]} rows={invoiced.summary.totals} row={(item) => `${item.company_code}|${item.basis}|${item.currency}|${item.origin}`} />
             <h3 className="today-subheading">Supplier classes · exact service values</h3>
-            <Table label="Supplier class exact amounts" columns={[
+            {invoiced.spend && <Table label="Supplier class exact amounts" columns={[
               ['company_code', 'Company'], ['basis', 'Basis'], ['currency', 'Currency'], ['bucket', 'Supplier class'], ['amount', 'Exact amount'],
             ]} rows={invoiced.spend.groups.flatMap((item) => item.buckets.map((bucket) => ({ ...item, bucket: bucket.bucket, amount: bucket.amount })))}
-            row={(item) => `${item.company_code}|${item.basis}|${item.currency}|${item.bucket}`} />
+            row={(item) => `${item.company_code}|${item.basis}|${item.currency}|${item.bucket}`} />}
           </>}
         </Section>
         <Section name="Open Commitment" state={sections.open} refresh={refresh}>

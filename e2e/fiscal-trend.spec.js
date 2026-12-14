@@ -63,7 +63,7 @@ test('Fiscal Trend charts exact published rows at separate company, basis, curre
   await expect(panel.getByRole('heading', { name: 'S001 · Document · BHD · No PO' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'S001 · Document · BHD · PO' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'S001 · Local · JPY · PO' })).toBeVisible();
-  await expect(panel.getByText('No row returned · unknown')).toBeVisible();
+  await expect(panel.getByText('No row returned · unknown')).toHaveCount(2);
   await expect(panel.getByText('Periods without a returned row are unknown, never zero.')).toBeVisible();
 
   const table = panel.getByRole('table');

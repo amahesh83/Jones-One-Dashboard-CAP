@@ -45,7 +45,7 @@ export async function openLedgerInput(db: any, load_id: string, year: string) {
     received_document: line.received_document, received_local: line.received_local,
     invoiced_document: line.invoiced_document, invoiced_local: line.invoiced_local,
   }));
-  return { load, rows, excluded: ledger.excluded, base: {
+  return { load, rows, ledgerLines: ledger.lines, excluded: ledger.excluded, base: {
     settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code))].sort(), company_currencies, currency_decimals } };
 }
 

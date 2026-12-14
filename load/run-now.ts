@@ -4,6 +4,8 @@
 // controls goes live (publishMeasure refuses anything but a checked version).
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { buildPoCountsFromLoad } from '../srv/core-po-counts.ts';
+import { publishPoCounts, stagePoCounts } from '../srv/po-counts-publish.ts';
 import { buildCommitmentAgeingFromLoad } from '../srv/core-commitment-ageing.ts';
 import { publishCommitmentAgeing, stageCommitmentAgeing } from '../srv/commitment-ageing-publish.ts';
 import { buildOpenCommitmentFromLoad } from '../srv/core-open-commitment.ts';
@@ -97,6 +99,22 @@ export const JOBS: Job[] = [
         ageing: AGEING_SETTINGS,
       }, open);
       return stageCommitmentAgeing(db, load_id, calculated);
+    },
+  },
+  {
+    // PO counts: the source's PO lines per company (from the net totals' counts, which every valued line is in once per basis)
+    // are checked against the loaded rows, and the source's PO headers and lines for the selected population against the result.
+    // The vendor counts have no independent figure yet; they are counted from the same lines.
+    measure: 'po-counts',
+    publish: publishPoCounts,
+    async run(db, load_id, controls, c) {
+      const net = (await controls.read('open_build', c) as any[]).filter((row) => row.basis === 'DOCUMENT');
+      const sourceRows = [...new Set(net.map((row) => row.company_code))].map((company_code) => ({ company_code,
+        rows: net.filter((row) => row.company_code === company_code).reduce((sum, row) => sum + Number(row.count), 0) }));
+      const expected = await controls.read('po_counts', c) as any[];
+      if (!expected.length) throw new Error('No PO counts from the source');
+      const result = await buildPoCountsFromLoad(db, load_id, c.year, sourceRows, expected);
+      return stagePoCounts(db, load_id, result);
     },
   },
   {

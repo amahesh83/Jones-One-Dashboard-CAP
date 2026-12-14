@@ -39,17 +39,28 @@ unsigned user to the sign-in page.
 | MTA | `jod` version 1.0.0 (same version number, redeployed under `--version-rule ALL`) |
 | Approuter, not signed in | Answers and redirects to the XSUAA login page ("Welcome to Jones Applications Non-Prod"). No redirect loop and no `redirect_uri` error, so the PR #13 fix holds |
 | `jod-srv` called directly, no token | HTTP 404 on `/` (CAP serves no page at `/`; expected, see the PR #13 review) |
-| Signed-in check | See "Sign-in result" below |
+| Signed-in check | Works. Role check refuses with 403 (no role yet); `/` has no screen. See "Sign-in result" |
 
 ## Sign-in result
 
-Pending at the time of writing: the owner signs in through the company identity provider and the result is added here.
+**Sign-in works. The user is not yet allowed in, and the screens are not served.** The owner signed in through the company identity provider on 14 Dec 2026 (about 16:03 UTC).
+
+| Check (after sign-in) | Result | What it means |
+|---|---|---|
+| `GET /` on the approuter | `Cannot GET /` | Expected, not a fault: the deployed build has no screen to serve at `/` (see below) |
+| `GET /odata/v4/information/` | 403: "User ... is lacking required roles: [DASH_Viewer]" | Sign-in and the token reached CAP, which named the signed-in user and refused for lack of a role. Authentication works; authorisation has no role yet |
+
+| Finding | Owner of the next step |
+|---|---|
+| The user has no role collection. `xs-security.json` defines four (`DASH_Viewer`, `DASH_Analyst`, `DASH_Technical`, `DASH_Admin`), so the subaccount should list them after this deploy | Owner: assign a role collection to the user in the subaccount cockpit, then sign in again |
+| The screens are not part of the deployable app. `npm run build` runs `build:app` (`app/dashboard/build.js`) but the deploy serves no `index.html` at `/` | Codex V2 (screen wiring). Not changed here; `build.js` and `index.html` are left alone |
 
 ## What is still open on step 2.3
 
 | Item | Who |
 |---|---|
-| Sign-in through the company identity provider and the first page after it | Owner (the agent never enters credentials) |
+| Assign a role collection to the owner's user, then check that `/odata/v4/information/` answers with data (Viewer) | Owner (the agent never enters credentials or changes roles) |
+| Serve the screens from the deployed app (so `/` shows the dashboard) | Codex V2 |
 | `xs-security.json` redeploy for the four roles (PR #90). The `jod-uaa` update ran in this deploy, but whether the new roles show in the subaccount is not checked here | Owner, subaccount cockpit |
 | `jod.admins` is empty, so nobody can be made admin through the app yet | Owner: give the real sign-in ids, then redeploy with a filled `deploy/test.mtaext` (step 0.4 / 2.4) |
 | A repeatable record per release (step 7.11) | Later. This file is a one-off |

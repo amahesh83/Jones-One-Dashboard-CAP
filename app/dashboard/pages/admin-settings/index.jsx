@@ -37,6 +37,10 @@ function settingState(isDefault) {
   return 'Not available';
 }
 
+function groupHeadingId(group) {
+  return `admin-settings-group-${Array.from(group, (character) => character.codePointAt(0).toString(16)).join('-') || 'unknown'}`;
+}
+
 function SettingCard({ setting }) {
   const state = settingState(setting.is_default);
   return (
@@ -66,14 +70,17 @@ function SettingGroups({ rows }) {
   if (!groups.size) {
     return <p role="status" className="admin-settings-status">No settings were returned. Available settings and values are unknown.</p>;
   }
-  return [...groups].map(([group, settings]) => (
-    <section className="admin-settings-group" key={group} aria-labelledby={`admin-settings-${group}`}>
-      <h2 id={`admin-settings-${group}`}>{group}</h2>
+  return [...groups].map(([group, settings]) => {
+    const headingId = groupHeadingId(group);
+    return (
+    <section className="admin-settings-group" key={group} aria-labelledby={headingId}>
+      <h2 id={headingId}>{group}</h2>
       <div className="admin-settings-grid">{settings.map((setting) => (
         <SettingCard key={setting.name} setting={setting} />
       ))}</div>
     </section>
-  ));
+  );
+  });
 }
 
 function Page() {
@@ -91,7 +98,7 @@ function Page() {
 
         <div className="admin-settings-toolbar">
           <h2>Registered settings</h2>
-          {settings.rows && <button type="button" onClick={settings.refresh}>Refresh settings</button>}
+          <button type="button" onClick={settings.refresh}>Refresh settings</button>
         </div>
         {settings.loading && <p role="status" className="admin-settings-status">Loading settings…</p>}
         {settings.error && <p role="alert" className="admin-settings-error">

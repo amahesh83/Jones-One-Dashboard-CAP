@@ -56,6 +56,7 @@ test('catalogue shows returned setting groups and exact current/default values w
   await expect(panel.getByText('Admin-only settings · read-only')).toBeVisible();
   await expect(panel.getByText(/Dashboard company and posting-date selections do not filter/)).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Delivery timing' })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Delivery timing' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Committed', exact: true })).toBeVisible();
 
   const changed = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
@@ -79,10 +80,26 @@ test('catalogue shows returned setting groups and exact current/default values w
   expect(new URL(requests[0]).search).toBe('');
 
   const refresh = panel.getByRole('button', { name: 'Refresh settings' });
+  let releaseRefresh;
+  let markRefreshStarted;
+  const refreshStarted = new Promise((resolve) => { markRefreshStarted = resolve; });
+  const refreshWaiting = new Promise((resolve) => { releaseRefresh = resolve; });
+  await page.unroute(/\/odata\/v4\/settings\/list\(\)$/);
+  await page.route(/\/odata\/v4\/settings\/list\(\)$/, async (route) => {
+    requests.push(route.request().url());
+    markRefreshStarted();
+    await refreshWaiting;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: settings }) });
+  });
   await refresh.focus();
   await page.keyboard.press('Enter');
-  await expect.poll(() => requests.length).toBe(2);
+  await refreshStarted;
+  await expect(panel.getByRole('status')).toHaveText('Loading settings…');
+  await expect(refresh).toBeFocused();
+  releaseRefresh();
   await expect(panel.locator('.admin-setting-card')).toHaveCount(2);
+  await expect(refresh).toBeFocused();
+  expect(requests).toHaveLength(2);
 
   await page.addScriptTag({ content: axe.source });
   for (const theme of ['light', 'dark']) {

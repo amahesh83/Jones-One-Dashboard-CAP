@@ -22,7 +22,7 @@ const ageGroups = [
 ];
 const lifecycle = [
   { version: 17, company_code: 'S001', group_kind: 'PO_LINE', category: 'PO', dimension: 'DELIVERY', status: 'PARTIALLY_DELIVERED', currency: 'EUR', line_count: 2, document_net: '-12.345678901' },
-  { version: 17, company_code: 'S001', group_kind: 'INVOICE', category: 'PO', dimension: 'PAYMENT', status: 'REVERSED', currency: 'EUR', line_count: 1, document_net: '0.000000000' },
+  { version: 17, company_code: 'S001', group_kind: 'PAYMENT', category: 'NON_PO', dimension: 'PAYMENT', status: 'REVERSED', currency: 'EUR', line_count: 1, document_net: '0.000000000' },
   { version: 17, company_code: 'S002', group_kind: 'PO_LINE', category: 'NB', dimension: 'INVOICE', status: 'NOT_INVOICED', currency: 'JPY', line_count: 3, document_net: '7.125000000' },
 ];
 const fixtures = { counts, commitment, ageCoverage, ageGroups, lifecycle };
@@ -116,6 +116,8 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await expect(panel.getByRole('cell', { name: '0.000000000', exact: true })).toBeVisible();
   await expect(panel.getByText('PARTIALLY_DELIVERED')).toBeVisible();
   await expect(panel.getByText('REVERSED')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /PAYMENT Origin: NON_PO PAYMENT REVERSED EUR 1 invoice/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /PO_LINE Category: PO DELIVERY PARTIALLY_DELIVERED EUR 2 lines/ })).toBeVisible();
   await expect(panel.getByText('Europe/London')).toBeVisible();
   await expect(panel.getByText('open-ageing-v1')).toBeVisible();
   await expect(panel.getByText('Hidden synthetic company')).toHaveCount(0);
@@ -189,16 +191,15 @@ test('all supported CSV and Excel exports use their selected scope and displayed
   const mock = await mockServices(page);
   await openOverview(page); await openDetails(page);
   const exports = [
-    ['PO count coverage', 'Export PO count coverage', 7],
-    ['Open Commitment', 'Export Open Commitment groups', 11],
-    ['Commitment Ageing', 'Export Coverage', 12],
-    ['Commitment Ageing', 'Export Groups', 12],
-    ['Lifecycle statuses', 'Export Lifecycle status groups', 17],
+    ['Export PO count coverage', 7],
+    ['Export Open Commitment groups', 11],
+    ['Export Coverage', 12],
+    ['Export Groups', 12],
+    ['Export Lifecycle status groups', 17],
   ];
-  for (const [cardName, groupName, version] of exports) {
-    const group = page.getByRole('region', { name: cardName }).getByRole('group', { name: groupName });
+  for (const [datasetName, version] of exports) {
     for (const [label, format] of [['CSV', 'csv'], ['Excel', 'xlsx']]) {
-      const download = page.waitForEvent('download'); await group.getByRole('button', { name: label }).click();
+      const download = page.waitForEvent('download'); await page.getByRole('button', { name: `${datasetName} ${label}`, exact: true }).click();
       expect((await download).suggestedFilename()).toContain(`_v${version}.${format}`);
     }
   }
@@ -214,6 +215,36 @@ test('all supported CSV and Excel exports use their selected scope and displayed
     expect(matching).toHaveLength(2);
     expect(new Set(matching.map(({ path }) => path.match(/format='(csv|xlsx)'/)?.[1]))).toEqual(new Set(['csv', 'xlsx']));
   }
+});
+
+test('a scope change while an export body is pending prevents a stale download', async ({ page }) => {
+  await page.addInitScript(() => {
+    const originalBlob = globalThis.Response.prototype.blob;
+    let release; let started; let finished;
+    globalThis.poExportBlobWait = new Promise((resolve) => { started = resolve; });
+    globalThis.poExportBlobDone = new Promise((resolve) => { finished = resolve; });
+    globalThis.poExportBlobRelease = () => release?.();
+    const gate = new Promise((resolve) => { release = resolve; });
+    globalThis.Response.prototype.blob = function (...args) {
+      if (!this.url.includes('/exportCompanies(')) return originalBlob.apply(this, args);
+      started();
+      return gate.then(() => originalBlob.apply(this, args)).finally(() => finished());
+    };
+  });
+  await mockServices(page); await openOverview(page); await openDetails(page);
+  let downloads = 0; page.on('download', () => { downloads += 1; });
+  await page.getByRole('button', { name: 'Export PO count coverage CSV', exact: true }).click();
+  await page.evaluate(() => globalThis.poExportBlobWait);
+  await page.getByRole('button', { name: /S001/ }).first().click();
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+  await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
+  await page.evaluate(() => globalThis.poExportBlobRelease());
+  await page.evaluate(() => globalThis.poExportBlobDone);
+  await page.waitForTimeout(200);
+  expect(downloads).toBe(0);
 });
 
 test('service sections expose loading and retryable error states independently', async ({ page }) => {

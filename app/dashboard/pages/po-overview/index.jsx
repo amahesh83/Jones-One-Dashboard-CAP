@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { request, text } from '../../api.js';
 import styles from './styles.js';
 
 const PAGE_SIZE = 200;
@@ -89,8 +89,8 @@ function Table({ label, rows, columns, rowKey }) {
   return <div className="po-overview-table-wrap" role="region" aria-label={label} tabIndex="0" onKeyDown={scrollTable}>
     <table className="po-overview-table"><caption className="visually-hidden">Exact returned {label.toLowerCase()}</caption>
       <thead><tr>{columns.map(([key, title]) => <th scope="col" key={key}>{title}</th>)}</tr></thead>
-      <tbody>{rows.map((row) => <tr key={rowKey(row)}>{columns.map(([key]) =>
-        <td key={key} className={key === 'open_commitment' || key === 'document_net' || key === 'po_headers' || key === 'po_lines' || key === 'line_count' || key === 'lines' || key === 'included_lines' || key === 'lines_outside_window' ? 'po-overview-number' : ''}>{valueText(row[key])}</td>)}</tr>)}</tbody>
+      <tbody>{rows.map((row) => <tr key={rowKey(row)}>{columns.map(([key, , format]) =>
+        <td key={key} className={key === 'open_commitment' || key === 'document_net' || key === 'po_headers' || key === 'po_lines' || key === 'line_count' || key === 'lines' || key === 'included_lines' || key === 'lines_outside_window' ? 'po-overview-number' : ''}>{format ? format(row) : valueText(row[key])}</td>)}</tr>)}</tbody>
     </table>
   </div>;
 }
@@ -104,12 +104,19 @@ function ExportButtons({ name, keyName, companies, version, generationRef, onFai
       const functionName = keyName === 'ageing' ? `export${entity}` : source.export;
       const response = await request(`${source.service}${functionName}(companies=${text(companies)},format='${format}',expected_version=${version})`);
       if (generationRef.current[keyName] !== started) return;
-      await save(response, `jod_po-overview-${keyName}-${entity.toLowerCase()}_v${version}.${format}`);
+      const blob = await response.blob();
+      if (generationRef.current[keyName] !== started) return;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `jod_po-overview-${keyName}-${entity.toLowerCase()}_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(link.href);
     } catch (error) { onFailure(keyName, error, started, 'export'); }
   }
   return <div className="po-overview-exports">
     {choices.map(({ entity, label }) => <div className="po-overview-export-kind" role="group" aria-label={`Export ${label}`} key={entity}>
-      <span>{label}</span>{['csv', 'xlsx'].map((format) => <button type="button" key={format} onClick={() => download(entity, format)}>{format === 'csv' ? 'CSV' : 'Excel'}</button>)}
+      <span>{label}</span>{['csv', 'xlsx'].map((format) => <button type="button" key={format}
+        aria-label={`Export ${label} ${format === 'csv' ? 'CSV' : 'Excel'}`} onClick={() => download(entity, format)}>{format === 'csv' ? 'CSV' : 'Excel'}</button>)}
     </div>)}
   </div>;
 }
@@ -264,7 +271,11 @@ function Page({ view }) {
       <Card name="Lifecycle statuses" note="Delivery, invoice, and payment groups are independent statuses, not a stage funnel. Values remain in returned document currency." state={states.lifecycle} retry={retry} preview={(data) => firstPage(data.rows, 'status group', 'status groups')}>
         {(data) => <details className="po-overview-details"><summary>View independent exact status groups</summary>
           <Table label="Independent Lifecycle status groups" rows={data.rows} rowKey={(row) => `${row.company_code}|${row.group_kind}|${row.category}|${row.dimension}|${row.status}|${row.currency}`} columns={[
-            ['company_code', 'Company'], ['group_kind', 'Group'], ['category', 'Category'], ['dimension', 'Dimension'], ['status', 'Status'], ['currency', 'Currency'], ['line_count', 'Lines'], ['document_net', 'Exact document net'],
+            ['company_code', 'Company'], ['group_kind', 'Group'],
+            ['category', 'Origin / category', (row) => `${row.group_kind === 'PAYMENT' ? 'Origin' : 'Category'}: ${valueText(row.category)}`],
+            ['dimension', 'Dimension'], ['status', 'Status'], ['currency', 'Currency'],
+            ['line_count', 'Count and unit', (row) => `${valueText(row.line_count)} ${row.group_kind === 'PAYMENT' ? (Number(row.line_count) === 1 ? 'invoice' : 'invoices') : (Number(row.line_count) === 1 ? 'line' : 'lines')}`],
+            ['document_net', 'Exact document net'],
           ]} />
           {data.more && <More name="status groups" loading={states.lifecycle.loadingMore === 'Statuses'} disabled={!!states.lifecycle.loadingMore} onClick={() => loadMore('lifecycle', 'Statuses')} />}
           <Export name="Lifecycle status groups" keyName="lifecycle" companies={view.companies} version={data.version} generationRef={generations} onFailure={fail} />

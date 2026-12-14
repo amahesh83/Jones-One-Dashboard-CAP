@@ -63,3 +63,25 @@ them); the delta mode (decision 30, after the full load works); the run-now job 
 | `LIKE 'prefix%'` and `IN (...)` pushed to SAP | The pilot used both and they worked; whether the adapter pushes them down is unproven (Codex Backend review, #58) |
 | `COUNT(*)` against the source | Runs once per slice. If the adapter fetches rows to count, the run takes about twice as long. It is on by default and cannot be switched off |
 | Time | Pilot: 38.5 min for 22 tables. This load has more slices and a second count per slice; expect more, measure it |
+
+## Run now (second PR): `load/run-now.ts`, `srv/run-service.ts`
+
+An admin starts `POST /odata/v4/run/runNow` (no parameters); `GET /odata/v4/run/runs()` shows the 20 newest runs with
+one result per measure. The run goes on in the background (a load takes tens of minutes), commits slice by slice, and
+holds one lock (`jod.load.RunLock`): a second start answers 409 `RunInProgress`; a lock older than 12 hours is
+treated as abandoned. Year, client, source label, schema or relations and the totals relations come from the
+deployment setting `jod.load` in `CDS_CONFIG`, never from the caller. Every start writes an audit row (`run:<id>`).
+
+Steps: load into RAW (fails the run if any slice fails); then, per measure, build CORE, stage against the
+**outside** control totals and publish only a `checked` version. A measure that cannot be built or checked does not
+stop the others, and never goes live. Measures wired so far: Invoiced.
+
+Control totals (`load/controls.ts`): the expected totals must come from outside the loaded rows
+(`srv/publish.ts`). The source is a relation named in `jod.load.controls.invoiced` with the columns company, month
+(`YYYYMM` or `YYYY-MM`), basis, currency, lines and total; rows of one group are added. With nothing configured
+the measure is staged as failed ("No control totals from the source") and nothing goes live. Decision 30 names
+SAP's own totals tables (`FAGLFLEXT`, `LFC1`) as the source once probe P9 confirms them; until then a relation
+filled from the independent FY2025 oracle can be named for testing.
+
+Example (`CDS_CONFIG`):
+`{"jod":{"load":{"year":"2025","schema":"JOD_PILOT","controls":{"invoiced":{"relation":"\"JOD_TESTREF\".\"EXP_INVOICED\"","columns":{"company_code":"BUKRS","period":"PERIOD","basis":"BASIS","currency":"CCY","lines":"LINES","total":"AMOUNT"}}}}}}`

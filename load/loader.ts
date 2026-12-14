@@ -37,6 +37,11 @@ const RELATION = /^"?[A-Za-z_][A-Za-z0-9_$]*"?(\."?[A-Za-z_][A-Za-z0-9_$]*"?)?$/
 const memory = (error: unknown): boolean => /memory/i.test(error instanceof Error ? error.message : String(error));
 const count = (rows: Record<string, unknown>[]): number => Number(Object.values(rows[0] ?? { n: 0 })[0]);
 
+export function plainRelation(name: string): string {
+  if (!RELATION.test(name)) throw new Error('Relation is not a plain name');
+  return name;
+}
+
 export function relationFor(table: string, relations: Record<string, string> = {}, schema?: string): string {
   if (schema !== undefined && !/^[A-Za-z_][A-Za-z0-9_$]*$/.test(schema)) throw new Error('Source schema is not a plain name');
   const name = relations[table] ?? (schema ? `"${schema}"."${table}"` : `SRC_${table}`);

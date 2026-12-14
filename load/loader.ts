@@ -93,56 +93,65 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
     load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7,
     read: (sql) => db.run(sql),
   };
-  const tables = new Map<string, TableResult & { started: Date }>();
+  const tables = new Map<string, TableResult & { started: Date; finished: Date }>();
   let problem = '';
+  let unexpected: unknown;
 
   try {
     for (const plan of options.plans ?? PLANS) {
       if (problem) break;
-      const t = tables.get(plan.table) ?? { table: plan.table, slices: 0, retries: 0, source_rows: 0, loaded_rows: 0, trimmed_rows: 0, seconds: 0, status: 'ok' as const, note: '', started: new Date() };
+      const t = tables.get(plan.table) ?? { table: plan.table, slices: 0, retries: 0, source_rows: 0, loaded_rows: 0, trimmed_rows: 0, seconds: 0, status: 'ok' as const, note: '', started: new Date(), finished: new Date() };
       tables.set(plan.table, t);
-      const queue = [...await plan.slices(ctx)];
-      for (let slice = queue.shift(); slice && !problem; slice = queue.shift()) {
-        for (let tries = 1; ; tries++) {
-          try {
-            const done = await runSlice(db, ctx, plan, slice, { ...options, source });
-            t.slices += 1; t.source_rows += done.sourceRows; t.trimmed_rows += done.trimmed;
-            break;
-          } catch (error) {
-            if (memory(error) && slice.split) {
-              const smaller = await slice.split();
-              t.note = `cut ${slice.label} into ${smaller.length}`;
-              queue.unshift(...smaller);
+      try {
+        const queue = [...await plan.slices(ctx)];
+        for (let slice = queue.shift(); slice && !problem; slice = queue.shift()) {
+          for (let tries = 1; ; tries++) {
+            try {
+              const done = await runSlice(db, ctx, plan, slice, { ...options, source });
+              t.slices += 1; t.source_rows += done.sourceRows; t.trimmed_rows += done.trimmed;
               break;
-            }
-            t.retries += 1;
-            if (tries >= attempts) {
-              problem = `${plan.table}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
-              t.status = 'failed'; t.note = problem;
-              break;
+            } catch (error) {
+              if (memory(error) && slice.split) {
+                const smaller = await slice.split();
+                t.note = `cut ${slice.label} into ${smaller.length}`;
+                queue.unshift(...smaller);
+                break;
+              }
+              t.retries += 1;
+              if (tries >= attempts) throw error;
             }
           }
         }
+      } catch (error) {
+        problem = `${plan.table}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
+        t.status = 'failed'; t.note = problem;
       }
+      // The plans of one table are contiguous, so the last one to end sets the table's finish time.
+      t.finished = new Date();
+      t.loaded_rows = count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable(t.table)} WHERE load_id = '${load_id}'`));
     }
   } catch (error) {
-    await discardLoad(db, load_id);
-    throw error;
+    problem ||= `Load stopped: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
+    unexpected = error;
   }
-  // One log row per table, written before a failed load is discarded so the evidence stays.
+  // One log row per table, with its own start and finish, written before a failed load is discarded so the evidence stays.
   const results: TableResult[] = [];
-  for (const { started, ...t } of tables.values()) {
-    t.loaded_rows = count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable(t.table)} WHERE load_id = '${load_id}'`));
-    t.seconds = Math.round((Date.now() - started.getTime()) / 100) / 10;
-    await db.run(INSERT.into('jod.load.LoadLog').entries({
-      load_id, table_name: t.table, started_at: started.toISOString(), finished_at: new Date().toISOString(), seconds: t.seconds,
-      slices: t.slices, retries: t.retries, source_rows: t.source_rows, loaded_rows: t.loaded_rows, trimmed_rows: t.trimmed_rows,
-      status: t.status, note: t.note.slice(0, 500),
-    }));
-    results.push(t);
+  try {
+    for (const { started, finished, ...t } of tables.values()) {
+      t.seconds = Math.round((finished.getTime() - started.getTime()) / 100) / 10;
+      await db.run(INSERT.into('jod.load.LoadLog').entries({
+        load_id, table_name: t.table, started_at: started.toISOString(), finished_at: finished.toISOString(), seconds: t.seconds,
+        slices: t.slices, retries: t.retries, source_rows: t.source_rows, loaded_rows: t.loaded_rows, trimmed_rows: t.trimmed_rows,
+        status: t.status, note: t.note.slice(0, 500),
+      }));
+      results.push(t);
+    }
+  } catch (error) {
+    unexpected ??= error;
   }
   if (problem) {
     await discardLoad(db, load_id);
+    if (unexpected) throw unexpected;
     return { load_id, status: 'failed', problem, tables: results };
   }
   await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source, client, loaded_at: new Date().toISOString() }));

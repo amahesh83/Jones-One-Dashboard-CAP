@@ -50,6 +50,8 @@ half the list, half the date window). Anything left over removes every RAW row o
 is written only at the end. `jod.load.LoadLog` keeps one row per table (start, end, seconds, slices, retries, source rows,
 loaded rows, trimmed rows, status, note), also for a failed load.
 
+The EKBE slices for dates before and after the year cannot be cut smaller; an out-of-memory failure there fails the load. That is fine at FY2025 volumes (the pilot had no such rows to speak of) and is a known limit.
+
 Not in this PR, on purpose: `EBAN` and `FAGLFLEXA` (loaded in the pilot, but not in `db/raw.cds`, and no measure reads
 them); the delta mode (decision 30, after the full load works); the run-now job (PR 2).
 

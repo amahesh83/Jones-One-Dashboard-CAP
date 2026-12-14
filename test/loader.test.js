@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { discardLoad, loadFromSource, relationFor } from '../load/loader.ts';
@@ -174,4 +175,33 @@ test('every table in RAW has a plan, and the windows cover each day of the year 
   assert.match(covered.at(-1).where, /BETWEEN '20241230' AND '20241231'/);
   const children = await covered[0].split();
   assert.deepEqual(children.map((s) => s.where.slice(-31)), ["'20240101' AND '20240104'", "'20240105' AND '20240107'"].map((t) => `BETWEEN ${t}`.slice(-31)));
+});
+
+test('each table has its own finish time and seconds, not the end of the whole load', async () => {
+  // LFA1 is the last table; hold its inserts back so the load takes a while after every other table is done.
+  const slow = {
+    model: db.model, run: (...a) => db.run(...a),
+    tx: (fn) => db.tx((tx) => fn({ run: async (sql, ...rest) => {
+      if (typeof sql === 'string' && sql.startsWith('INSERT INTO jod_raw_LFA1')) await sleep(1500);
+      return tx.run(sql, ...rest);
+    } })),
+  };
+  const result = await loadFromSource(slow);
+  assert.equal(result.status, 'complete', result.problem);
+  const log = Object.fromEntries((await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: result.load_id }))).map((r) => [r.table_name, r]));
+  assert.ok(log.LFA1.seconds >= 1.4, `LFA1 took ${log.LFA1.seconds}`);
+  assert.ok(log.T001.seconds < 1, `T001 took ${log.T001.seconds}`);
+  assert.ok(new Date(log.T001.finished_at) < new Date(log.LFA1.finished_at) - 1000, 'T001 finished well before LFA1');
+  for (const row of Object.values(log)) assert.ok(new Date(row.started_at) <= new Date(row.finished_at), row.table_name);
+  // A table with two plans (EKKO) spans both of them.
+  assert.ok(new Date(log.EKKO.finished_at) >= new Date(log.EKKO.started_at));
+});
+
+test('a plan that cannot find its keys fails the load with a log row instead of losing the evidence', async () => {
+  const broken = [{ table: 'T001', slices: async () => { throw new Error('keys unreadable'); } }];
+  const result = await loadFromSource(db, { plans: broken });
+  assert.equal(result.status, 'failed');
+  assert.match(result.problem, /^T001: keys unreadable/);
+  const [row] = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: result.load_id }));
+  assert.deepEqual([row.table_name, row.status], ['T001', 'failed']);
 });

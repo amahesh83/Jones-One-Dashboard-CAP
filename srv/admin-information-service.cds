@@ -53,7 +53,7 @@ service InformationService {
   // One row per measure sheet, in sheet order, with the live version and its load time.
   function measures() returns many MeasureInfo;
 
-  // Worked examples with invented companies, every figure checked against a parity fixture. 
+  // Worked examples with invented companies, every figure checked against a parity fixture.
   function examples() returns many WorkedExample;
 
   // What the app does with currencies today, and what is planned.

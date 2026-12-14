@@ -104,7 +104,7 @@ function countInteger(value) {
 
 function countBarStyle(value, max) {
   const count = countInteger(value);
-  if (count === null || max === 0n) return { width: '0%' };
+  if (count === null || max === 0n || count === 0n) return { width: '0%', minWidth: '0px' };
   const width = Number((count * 100000000000000n) / max) / 1000000000000;
   return { width: `${width}%`, minWidth: '1px' };
 }

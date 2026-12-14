@@ -188,6 +188,7 @@ test('PO Counts chart keeps zero distinct from a small positive value and matche
   expect(await smallPositive.evaluate((el) => globalThis.getComputedStyle(el).minWidth)).toBe('1px');
   const zero = lines.locator('li').filter({ hasText: 'S001' }).locator('.po-count-chart-track span');
   expect(await zero.getAttribute('style')).toContain('width: 0%');
+  expect(await zero.evaluate((el) => globalThis.getComputedStyle(el).minWidth)).toBe('0px');
 });
 
 test('bounded first pages load later only on demand and pin each service version', async ({ page }) => {

@@ -6,12 +6,13 @@ import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { buildReceived } from '../srv/core-received.ts';
+import { buildTiming } from '../srv/core-timing.ts';
 import { knownSource } from '../srv/load-source.ts';
 
 const model = await cds.load(['db', 'srv']);
 const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
 db.model = cds.compile.for.nodejs(model);
-const { SELECT, UPDATE } = cds.ql;
+const { SELECT, UPDATE, INSERT } = cds.ql;
 
 const rawTables = Object.entries(db.model.definitions)
   .filter(([n, d]) => n.startsWith('jod.raw.') && d.kind === 'entity' && n !== 'jod.raw.Loads').map(([n]) => n);
@@ -44,11 +45,40 @@ test('DPC reads only the rows that carry its load label', async () => {
   await assert.rejects(buildDpc(db, load_id, input), /coverage does not match/);
 });
 
-test('Received builds from a real-labelled load, writing its CORE rows under that load', async () => {
+// A small receipts load under any label; `stray` adds a receipt row that carries another label.
+async function receiptsLoad(load_id, source, stray = false) {
+  const put = (table, entries) => db.run(INSERT.into(table).entries(entries.map((e) => ({ load_id, source, ...e }))));
+  await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source, client: '300', loaded_at: new Date().toISOString() }));
+  await put('jod.raw.T001', [{ MANDT: '300', BUKRS: 'S001', WAERS: 'JPY', BUTXT: 'Synthetic' }]);
+  await put('jod.raw.TCURX', [{ CURRKEY: 'JPY', CURRDEC: 0 }, { CURRKEY: 'BHD', CURRDEC: 3 }]);
+  await put('jod.raw.EKKO', [{ MANDT: '300', EBELN: '4500000001', BUKRS: 'S001', BSTYP: 'F', WAERS: 'BHD', BEDAT: '20260110', WKURS: '2.00000' }]);
+  await put('jod.raw.EKPO', [{ MANDT: '300', EBELN: '4500000001', EBELP: '00010', NETPR: '10.00', PEINH: 1 }]);
+  await put('jod.raw.TCURF', [{ MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }]);
+  const event = (BELNR, BPMNG, src = source) => ({ source: src, MANDT: '300', EBELN: '4500000001', EBELP: '00010', ZEKKN: '00', VGABE: '1',
+    GJAHR: '2026', BELNR, BUZEI: '0001', BUDAT: '20260120', SHKZG: 'S', WAERS: 'BHD', WRBTR: '0.00', DMBTR: '0.00', HSWAE: 'JPY', BPMNG, MENGE: BPMNG });
+  await put('jod.raw.EKBE', [event('5000000001', '2.000'), event('5000000002', '1.000'), ...(stray ? [event('5000000003', '9.000', 'dev-extract')] : [])]);
+  return load_id;
+}
+
+test('Received on a real label writes what the synthetic load writes, and ignores rows with another label', async () => {
+  const strip = (rows) => rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => k !== 'load_id' && k !== 'source')))
+    .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+  const read = (load_id) => db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
+  await buildReceived(db, await receiptsLoad('rcv-syn', 'synthetic'));
+  const expected = strip(await read('rcv-syn'));
+  assert.equal(expected.length, 2);
+
+  await buildReceived(db, await receiptsLoad('rcv-real', 'qas-extract'));
+  assert.deepEqual(strip(await read('rcv-real')), expected);
+
+  // A third receipt under another label is not this load's row: the result stays the same.
+  await buildReceived(db, await receiptsLoad('rcv-stray', 'qas-extract', true));
+  assert.deepEqual(strip(await read('rcv-stray')), expected);
+});
+
+test('Timing still refuses a real-labelled load', async () => {
   const load_id = await labelled('invoiced', 'qas-extract');
-  await buildReceived(db, load_id);
-  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
-  assert.equal(load.source, 'qas-extract');
+  await assert.rejects(buildTiming(db, load_id, [], [{}]), /synthetic loads only/);
 });
 
 test('a load without a recognised label is refused', async () => {

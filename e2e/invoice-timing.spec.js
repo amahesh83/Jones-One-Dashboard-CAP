@@ -1,0 +1,196 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const VERSION = 11;
+const coverageRow = (company_code, more = {}) => ({ version: VERSION, company_code, loaded_at: '2026-12-12T15:45:00.000Z', source_invoice_count: 8, pair_rows: 5, ambiguous_invoices: 3, company_name: 'Synthetic name must stay hidden', ...more });
+const groupRow = (company_code, more = {}) => ({ version: VERSION, company_code, metric_revision: 'invoice-timing-v1', definition: 'Invoice posting date minus unambiguous receipt posting date in whole calendar days.', status: 'available', measured: 3, unknown: 2, ambiguous_invoices: 3, median_days: '0.0', exception_count: 2, earliest_exception_days: -5, latest_exception_days: -1, company_name: 'Synthetic name must stay hidden', ...more });
+const gate = () => {
+  let release, started;
+  return { wait: new Promise((resolve) => { release = resolve; }), started: new Promise((resolve) => { started = resolve; }), release: () => release(), start: () => started() };
+};
+
+async function mockTiming(page, options = {}) {
+  const coverage = options.coverage ?? [coverageRow('S001'), coverageRow('S002', { source_invoice_count: 4, pair_rows: 3, ambiguous_invoices: 1 })];
+  const groups = options.groups ?? [groupRow('S001'), groupRow('S002', { status: 'no_data', measured: 0, unknown: 3, ambiguous_invoices: 1, median_days: null, exception_count: 0, earliest_exception_days: null, latest_exception_days: null })];
+  const requests = []; const pending = gate(); const pendingPage = gate(); const initialCoverage = gate();
+  let currentVersion = VERSION; let failedEntity = false; let failedPage = false; let held = false; let exportFailed = false;
+  await page.route(/\/odata\/v4\/invoice-timing\//, async (route) => {
+    const url = new URL(route.request().url()); const path = decodeURIComponent(url.pathname); const query = url.searchParams;
+    requests.push({ path, query });
+    const entity = path.endsWith('/Coverage') ? 'Coverage' : path.endsWith('/Groups') ? 'Groups' : null;
+    if (entity) {
+      const skip = Number(query.get('$skip') ?? 0); const source = entity === 'Coverage' ? coverage : groups;
+      if (options.holdCoverage && entity === 'Coverage' && skip === 0 && requests.filter((item) => item.path.endsWith('/Coverage')).length === 1) {
+        initialCoverage.start(); await initialCoverage.wait;
+      }
+      const holdPage = options.holdGroups && entity === 'Groups' && skip > 0;
+      if (holdPage) { pendingPage.start(); await pendingPage.wait; }
+      if (!failedEntity && options.failEntity === entity && entity === 'Groups' && query.get('expected_version')) {
+        failedEntity = true; if (options.bumpVersion) currentVersion += 1;
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic version conflict' } } });
+      }
+      if (!failedPage && options.failPage === entity && skip > 0) {
+        failedPage = true; if (options.bumpVersion) currentVersion += 1;
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic version conflict' } } });
+      }
+      if (query.get('expected_version') && query.get('expected_version') !== String(currentVersion)) {
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic version conflict' } } });
+      }
+      const selected = query.get('companies');
+      const scoped = selected === 'all' ? source : source.filter((row) => selected.split(',').includes(row.company_code));
+      const result = { json: { value: scoped.map((row) => ({ ...row, version: currentVersion })).slice(skip, skip + Number(query.get('$top') ?? 200)) } };
+      if (holdPage) { try { return await route.fulfill(result); } catch { return; } }
+      return route.fulfill(result);
+    }
+    if (path.includes('/exportCoverage(') || path.includes('/exportGroups(')) {
+      if (options.holdFirstExport && !held) { held = true; pending.start(); await pending.wait; return route.fulfill({ status: 503, json: { error: { message: 'Synthetic late failure' } } }); }
+      if (options.failExport && !exportFailed) {
+        exportFailed = true; if (options.bumpVersion) currentVersion += 1;
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic version conflict' } } });
+      }
+      const xlsx = path.includes("format='xlsx'");
+      return route.fulfill({ status: 200, contentType: xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv', body: 'synthetic invoice timing export' });
+    }
+    return route.continue();
+  });
+  return { requests, pending, pendingPage, initialCoverage };
+}
+
+async function openTiming(page, { companies = ['S001', 'S002'], dates = true } = {}) {
+  await page.goto('/'); await expect(page.getByText('Unaudited management information')).toBeVisible();
+  if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
+  else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
+  if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-01-31'); }
+  await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('button', { name: 'Invoice Timing', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toBeVisible();
+}
+
+const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocument.defaultView.axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) })));
+
+test('Coverage and results use one scoped version and export without dashboard dates', async ({ page }) => {
+  const mock = await mockTiming(page, { holdCoverage: true }); await openTiming(page);
+  const panel = page.getByRole('region', { name: 'Invoice Timing report' });
+  await mock.initialCoverage.started; await expect(panel.getByRole('status')).toContainText('Loading Invoice Timing publication');
+  mock.initialCoverage.release();
+  await expect(panel.getByText('Synthetic publication · not reconciled or certified to SAP')).toBeVisible();
+  await expect(panel.getByText(/dashboard date range \(2026-01-01 to 2026-01-31\) is not applied/)).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11')).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: 'Data loaded at' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 2026-12-12T15:45:00.000Z 8 5 3' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 invoice-timing-v1 .* available 3 2 3 0\.0 2 -5 -1/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002 invoice-timing-v1 .* no_data 0 3 1 Not available 0 Not available Not available/ })).toBeVisible();
+  await expect(panel.getByText('null', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText('Synthetic name must stay hidden')).toHaveCount(0);
+  const lists = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
+  expect(lists).toHaveLength(2); expect(lists[0].path.endsWith('/Coverage')).toBe(true);
+  expect(lists[0].query.get('companies')).toBe('S001,S002'); expect(lists[0].query.get('expected_version')).toBeNull();
+  expect(lists[1].path.endsWith('/Groups')).toBe(true); expect(lists[1].query.get('expected_version')).toBe('11');
+  for (const { query } of lists) { expect(query.get('$top')).toBe('200'); expect(query.get('$skip')).toBe('0'); expect(query.has('$filter')).toBe(false); expect(query.get('$select')).not.toContain('company_name'); }
+
+  await page.addScriptTag({ content: axe.source });
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 }); expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      for (const label of ['Invoice Timing coverage table', 'Invoice Timing results table']) {
+        const table = panel.getByRole('region', { name: label });
+        expect(await table.evaluate((el) => el.scrollWidth)).toBeGreaterThan(await table.evaluate((el) => el.clientWidth));
+        await table.evaluate((el) => { el.scrollLeft = 0; }); await table.focus(); await table.press('ArrowRight');
+        expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0); await table.evaluate((el) => { el.scrollLeft = 0; });
+      }
+      await page.evaluate(() => globalThis.scrollTo(0, 0)); await page.screenshot({ path: `test-results/invoice-timing-${width}-${theme}.png` });
+    }
+    expect(await violations(panel)).toEqual([]);
+  }
+  for (const [entity, label, format] of [['Coverage', 'coverage', 'csv'], ['Coverage', 'coverage', 'xlsx'], ['Groups', 'groups', 'csv'], ['Groups', 'groups', 'xlsx']]) {
+    const download = page.waitForEvent('download');
+    await panel.getByRole('group', { name: `Export Invoice Timing ${label}` }).getByRole('button', { name: format === 'csv' ? 'CSV' : 'Excel' }).click();
+    expect((await download).suggestedFilename()).toBe(`jod_invoice-timing-${entity.toLowerCase()}_v11.${format}`);
+  }
+  const exports = mock.requests.filter(({ path }) => path.includes('/export'));
+  expect(exports).toHaveLength(4);
+  for (const { path } of exports) { expect(path).toContain("companies='S001,S002'"); expect(path).toContain('expected_version=11'); expect(path).toMatch(/format='(?:csv|xlsx)'/); expect(path).not.toMatch(/date_from|date_to/); }
+});
+
+test('Coverage and results pages are explicit and pinned to one snapshot version', async ({ page }) => {
+  const coverage = Array.from({ length: 201 }, (_, i) => coverageRow(`A${String(i).padStart(3, '0')}`));
+  const groups = Array.from({ length: 201 }, (_, i) => groupRow(`A${String(i).padStart(3, '0')}`));
+  const mock = await mockTiming(page, { coverage, groups }); await openTiming(page, { companies: [], dates: false });
+  const panel = page.getByRole('region', { name: 'Invoice Timing report' });
+  await panel.getByRole('button', { name: 'More coverage' }).click(); await expect(panel.getByRole('row', { name: /A200/ })).toBeVisible();
+  await panel.getByRole('button', { name: 'More results' }).click(); await expect(panel.getByRole('row', { name: /A200 invoice-timing-v1/ })).toBeVisible();
+  const pages = mock.requests.filter(({ path, query }) => (path.endsWith('/Coverage') || path.endsWith('/Groups')) && Number(query.get('$skip')) > 0);
+  expect(pages).toHaveLength(2);
+  for (const { query } of pages) { expect(query.get('companies')).toBe('all'); expect(query.get('$skip')).toBe('200'); expect(query.get('expected_version')).toBe('11'); }
+  await expect(panel.getByText(/dashboard date range \(no dashboard dates selected\) is not applied/)).toBeVisible();
+});
+
+test('empty unversioned results remain unknown while no_data and zero remain distinct', async ({ page }) => {
+  await mockTiming(page, { coverage: [], groups: [] }); await openTiming(page, { companies: ['S001'], dates: false });
+  const panel = page.getByRole('region', { name: 'Invoice Timing report' });
+  await expect(panel.getByText(/No row version was returned.*status and versioned exports are unknown/)).toBeVisible();
+  await expect(panel.getByText(/coverage is unknown, not zero/)).toBeVisible();
+  await expect(panel.getByText(/empty results do not establish a zero lag or count/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: /no_data/ })).toHaveCount(0);
+});
+
+test('409 while loading pinned results or exporting withholds the prior snapshot and refreshes', async ({ page }) => {
+  const mock = await mockTiming(page, { failEntity: 'Groups', failExport: true, bumpVersion: true });
+  await openTiming(page); const panel = page.getByRole('region', { name: 'Invoice Timing report' });
+  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await expect(panel.getByRole('table')).toHaveCount(0); await panel.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(panel.getByText('Data version 12')).toBeVisible();
+  await panel.getByRole('group', { name: 'Export Invoice Timing groups' }).getByRole('button', { name: 'CSV' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Invoice Timing/ })).toHaveCount(0);
+  const pinned = mock.requests.filter(({ path }) => path.endsWith('/Groups'));
+  expect(pinned[0].query.get('expected_version')).toBe('11');
+  expect(mock.requests.find(({ path }) => path.includes('/exportGroups(')).path).toContain('expected_version=12');
+});
+
+test('409 on an explicit later page withholds both datasets and asks for refresh', async ({ page }) => {
+  const groups = Array.from({ length: 201 }, (_, i) => groupRow(`S${String(i).padStart(3, '0')}`));
+  await mockTiming(page, { groups, failPage: 'Groups', bumpVersion: true }); await openTiming(page, { companies: [], dates: false });
+  const panel = page.getByRole('region', { name: 'Invoice Timing report' }); await panel.getByRole('button', { name: 'More results' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Invoice Timing/ })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 12')).toBeVisible();
+});
+
+test('a late export failure cannot replace a version-conflict refresh state', async ({ page }) => {
+  const mock = await mockTiming(page, { holdFirstExport: true, failExport: true });
+  await openTiming(page); const panel = page.getByRole('region', { name: 'Invoice Timing report' });
+  await panel.getByRole('group', { name: 'Export Invoice Timing coverage' }).getByRole('button', { name: 'CSV' }).click(); await mock.pending.started;
+  await panel.getByRole('group', { name: 'Export Invoice Timing groups' }).getByRole('button', { name: 'CSV' }).click();
+  await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible(); const late = page.waitForResponse((response) => response.url().includes('/exportCoverage('));
+  mock.pending.release(); expect((await late).status()).toBe(503);
+  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible(); await expect(panel.getByRole('table')).toHaveCount(0);
+});
+
+test('scope changes cancel a pending version-pinned results page', async ({ page }) => {
+  await page.addInitScript(() => {
+    globalThis.abortedTiming = []; const originalFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (input, options) => {
+      if (typeof input === 'string' && input.startsWith('odata/v4/invoice-timing/Groups?')) {
+        const skip = new URL(input, globalThis.location.href).searchParams.get('$skip');
+        if (skip !== '0') options?.signal?.addEventListener('abort', () => globalThis.abortedTiming.push(skip), { once: true });
+      }
+      return originalFetch(input, options);
+    };
+  });
+  const coverage = Array.from({ length: 201 }, (_, i) => coverageRow(`A${String(i).padStart(3, '0')}`));
+  const groups = Array.from({ length: 201 }, (_, i) => groupRow(`A${String(i).padStart(3, '0')}`));
+  const mock = await mockTiming(page, { coverage: [...coverage, coverageRow('S002')], groups: [...groups, groupRow('S002')], holdGroups: true });
+  await openTiming(page, { companies: [], dates: false }); const panel = page.getByRole('region', { name: 'Invoice Timing report' });
+  await panel.getByRole('button', { name: 'More results' }).click(); await mock.pendingPage.started;
+  await page.getByRole('button', { name: 'All accessible companies' }).click();
+  await page.getByRole('checkbox', { name: /All companies I can access/ }).uncheck();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
+  await expect.poll(() => page.evaluate(() => globalThis.abortedTiming)).toEqual(['200']);
+  await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002/ })).toHaveCount(2);
+  await expect(panel.getByRole('row', { name: /A000/ })).toHaveCount(0); mock.pendingPage.release();
+});

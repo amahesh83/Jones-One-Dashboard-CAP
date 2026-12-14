@@ -62,6 +62,7 @@ unsigned user to the sign-in page.
 | Assign a role collection to the owner's user, then check that `/odata/v4/information/` answers with data (Viewer) | Owner (the agent never enters credentials or changes roles) |
 | Serve the screens from the deployed app (so `/` shows the dashboard) | Codex V2 |
 | `xs-security.json` redeploy for the four roles (PR #90). The `jod-uaa` update ran in this deploy, but whether the new roles show in the subaccount is not checked here | Owner, subaccount cockpit |
+| Renamed after this deploy (14 Dec follow-up): the four role collections and role templates are now `JOD_Viewer`, `JOD_Analyst`, `JOD_Technical`, `JOD_Admin`. The scopes inside keep the `DASH_*` names, so the 403 message above still names `DASH_Viewer`. After the next deploy the old `DASH_*` role collections may stay in the subaccount; delete them in the cockpit and assign a `JOD_*` one | Owner, subaccount cockpit |
 | `jod.admins` is empty, so nobody can be made admin through the app yet | Owner: give the real sign-in ids, then redeploy with a filled `deploy/test.mtaext` (step 0.4 / 2.4) |
 | A repeatable record per release (step 7.11) | Later. This file is a one-off |
 

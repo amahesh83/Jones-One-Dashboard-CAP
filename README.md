@@ -39,7 +39,7 @@ flowchart LR
 | Database | HANA Cloud, one HDI container per source system; SQLite only for fast local tests |
 | Overview and money drill-through | React + TypeScript (Fiori elements only once it gives identical rows and exports) |
 | Worklists, document lists, admin | Fiori elements on scoped OData V4 |
-| Sign-in | XSUAA trusting IAS trusting Entra ID; roles prefixed `DASH_` |
+| Sign-in | XSUAA trusting IAS trusting Entra ID; role collections `JOD_Viewer`, `JOD_Analyst`, `JOD_Technical`, `JOD_Admin` (scopes inside stay `DASH_*`) |
 | Load | DP Agent ABAP adapter, batch only, no triggers on ECC; synthetic loader first |
 | Deployment | One MTA archive, promoted unchanged; one extension file per subaccount |
 

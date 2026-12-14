@@ -104,6 +104,95 @@ function GroupsTable({ rows }) {
   </>;
 }
 
+function parseAmountUnits(value) {
+  const match = /^(-?)([0-9]+)(?:[.]([0-9]{1,6}))?$/.exec(String(value));
+  if (!match) return null;
+  const magnitude = BigInt(match[2]) * 1000000n + BigInt((match[3] ?? '').padEnd(6, '0'));
+  return match[1] === '-' ? -magnitude : magnitude;
+}
+
+function absolute(value) {
+  return value < 0n ? -value : value;
+}
+
+function percentWidth(value, maximum) {
+  if (value === 0n || maximum === 0n) return '0%';
+  const hundredths = (absolute(value) * 10000n) / maximum;
+  return String(hundredths / 100n) + '.' + String(hundredths % 100n).padStart(2, '0') + '%';
+}
+
+// The service orders these key fields before bucket; a key change closes the preceding series.
+function bucketSeries(rows) {
+  const grouped = [];
+  for (const row of rows) {
+    const key = JSON.stringify([row.company_code, row.basis, row.currency, row.category]);
+    let series = grouped[grouped.length - 1];
+    if (!series || series.key !== key) {
+      series = { key, company_code: row.company_code, basis: row.basis, currency: row.currency, category: row.category, rows: [] };
+      grouped.push(series);
+    }
+    series.rows.push(row);
+  }
+  return grouped;
+}
+function ChartBar({ row, units, maximum }) {
+  const zero = units === 0n;
+  const side = zero ? 'zero' : units < 0n ? 'negative' : 'positive';
+  const style = { width: percentWidth(units, maximum), minWidth: zero ? '0px' : '1px' };
+  return (
+    <li className="commitment-ageing-chart-row">
+      <span className="commitment-ageing-chart-bucket">{row.bucket}</span>
+      <span className="commitment-ageing-chart-track" aria-hidden="true">
+        <span className="commitment-ageing-chart-slot commitment-ageing-chart-negative">
+          {side === 'negative' && <span className="commitment-ageing-chart-bar" style={style} />}
+        </span>
+        <span className="commitment-ageing-chart-axis" />
+        <span className="commitment-ageing-chart-slot commitment-ageing-chart-positive">
+          {side === 'positive' && <span className="commitment-ageing-chart-bar" style={style} />}
+        </span>
+      </span>
+      <span className="commitment-ageing-chart-amount">{String(row.open_commitment)} {row.currency}</span>
+    </li>
+  );
+}
+
+function AgeBucketChart({ rows, more, version }) {
+  if (version === null) return null;
+  if (!rows.length) {
+    return <section className="commitment-ageing-chart" aria-label="Age bucket chart preview">
+      <h3>Age-bucket chart preview</h3>
+      <p role="status">No age-bucket rows were returned; no chart is drawn and no zero amount is inferred.</p>
+    </section>;
+  }
+
+  const allSeries = bucketSeries(rows);
+  const incomplete = more ? allSeries.pop() : null;
+  const preview = allSeries.slice(0, 6);
+  const beyondPreview = allSeries.length > preview.length;
+  return <section className="commitment-ageing-chart" aria-label="Age bucket chart preview">
+    <h3>Age-bucket chart preview</h3>
+    <p className="commitment-ageing-chart-note">Version {version}. Showing up to six complete company, basis, currency and category series from the currently loaded Groups rows. Exact values for every loaded group are in the table below; unrequested rows are not represented. Each series uses its own relative scale. Negative amounts extend left and positive amounts extend right; exact signed strings appear beside each bucket.</p>
+    {incomplete && <p className="commitment-ageing-chart-note">The final loaded series is omitted while more Groups may exist, because it could continue on the next page.</p>}
+    {beyondPreview && <p className="commitment-ageing-chart-note">Additional complete loaded series are omitted from this compact preview and remain in the exact table.</p>}
+    {!preview.length && <p role="status">No complete series is shown yet. Load more Groups to determine the final series boundary.</p>}
+    <div className="commitment-ageing-chart-series-list">
+      {preview.map((series) => {
+        const values = series.rows.map((row) => parseAmountUnits(row.open_commitment));
+        if (values.some((value) => value === null)) {
+          return <p key={JSON.stringify([series.company_code, series.basis, series.currency, series.category])} role="status">Chart unavailable for one series because a returned amount is not an exact decimal string.</p>;
+        }
+        const maximum = values.reduce((largest, value) => absolute(value) > largest ? absolute(value) : largest, 0n);
+        const label = [series.company_code, series.basis, series.currency, series.category].join(' · ');
+        return <figure className="commitment-ageing-chart-series" key={JSON.stringify([series.company_code, series.basis, series.currency, series.category])}>
+          <figcaption>{label}</figcaption>
+          <ul>{series.rows.map((row, index) => <ChartBar key={row.bucket} row={row} units={values[index]} maximum={maximum} />)}</ul>
+
+        </figure>;
+      })}
+    </div>
+  </section>;
+}
+
 function Exports({ companies, version, generation, onError }) {
   async function download(entity, format) {
     const startedGeneration = generation;
@@ -220,6 +309,7 @@ function Page({ view }) {
           {data.version !== null && <button className="commitment-ageing-more" type="button" onClick={() => loadMore('Groups')}
             disabled={!data.groupsMore || !!loading}>{loading === 'Groups' ? 'Loading groups…' : 'More groups'}</button>}
         </div>
+        <AgeBucketChart rows={data.groups} more={data.groupsMore} version={data.version} />
         <GroupsTable rows={data.groups} />
       </section>
       {loading && <p role="status" className="commitment-ageing-status">Loading more {loading.toLowerCase()} rows…</p>}

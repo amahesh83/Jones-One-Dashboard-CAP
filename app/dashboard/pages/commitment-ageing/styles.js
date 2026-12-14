@@ -28,8 +28,28 @@ export default `
 .commitment-ageing-exports button, .commitment-ageing-error button, .commitment-ageing-more { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 600; }
 .commitment-ageing-exports button:hover, .commitment-ageing-error button:hover, .commitment-ageing-more:hover:not(:disabled) { border-color: var(--accent); }
 .commitment-ageing-more:disabled { cursor: not-allowed; opacity: 0.7; }
+.commitment-ageing-chart { min-width: 0; margin: 10px 0 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); color: var(--text); }
+.commitment-ageing-chart h3 { margin: 0 0 6px; color: var(--text); font-size: 14px; }
+.commitment-ageing-chart-note { margin: 5px 0 8px; color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
+.commitment-ageing-chart-series-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 9px; margin-top: 9px; }
+.commitment-ageing-chart-series { min-width: 0; margin: 0; padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.commitment-ageing-chart-series figcaption { margin-bottom: 7px; color: var(--text); font-size: 12px; font-weight: 700; }
+.commitment-ageing-chart-series ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.commitment-ageing-chart-row { display: grid; grid-template-columns: 48px minmax(60px, 1fr) minmax(120px, max-content); gap: 7px; align-items: center; color: var(--text); font-size: 11px; }
+.commitment-ageing-chart-bucket { font-weight: 650; }
+.commitment-ageing-chart-amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.commitment-ageing-chart-track { display: grid; grid-template-columns: minmax(0, 1fr) 2px minmax(0, 1fr); height: 9px; overflow: hidden; border-radius: 5px; background: var(--line); }
+.commitment-ageing-chart-slot { display: flex; min-width: 0; }
+.commitment-ageing-chart-negative { justify-content: flex-end; }
+.commitment-ageing-chart-positive { justify-content: flex-start; }
+.commitment-ageing-chart-axis { z-index: 1; background: var(--text-muted-strong); }
+.commitment-ageing-chart-bar { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+.commitment-ageing-chart-negative .commitment-ageing-chart-bar { background: var(--amber); }
+.commitment-ageing-chart:focus-within { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
 @media (max-width: 680px) {
   .commitment-ageing-intro p:not(.eyebrow) { font-size: 11px; }
+  .commitment-ageing-chart-row { grid-template-columns: 46px minmax(0, 1fr); gap: 5px 8px; }
+  .commitment-ageing-chart-amount { grid-column: 1 / -1; text-align: left; }
   .commitment-ageing-section-heading { align-items: flex-start; }
   .commitment-ageing-table { min-width: 900px; font-size: 10px; }
   .commitment-ageing-table th, .commitment-ageing-table td { padding: 7px; }

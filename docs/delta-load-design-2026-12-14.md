@@ -9,6 +9,7 @@ note. Every SAP fact below carries one of these labels:
 |---|---|
 | **Measured** | In the 14 Dec pilot benchmark (PR 105) |
 | **In repo** | Read from this repository today, with the file named |
+| **Verified on QAS** | Read on QAS client 300 on 14 Dec 2026 through DB02 (SQL Editor, `SELECT` only). Metadata and aggregate counts only; no business row was displayed or kept. Section 10 lists each query |
 | **Recalled, not verified** | My memory of standard SAP behaviour. Do not build on it until the probe named in section 10 has run |
 | **Open** | Nobody knows yet, or the owner must decide |
 
@@ -24,7 +25,7 @@ note. Every SAP fact below carries one of these labels:
      POs in full. Layer 2 alone is not enough, see section 4.
    - **Layer 3, control totals.** Company by month totals against SAP; re-read the slice that does not match.
    - **Refinement A:** tables that are cheap to read in full (about a minute or less) are simply re-read in full each
-     night. Only five heavy families get delta logic (section 5). That is 88% of the load time and keeps the logic small.
+     night. Only three heavy families get delta logic: the document lines (`BSEG`, `FAGLFLEXA`), the PO family (`EKPO`, `EKKN`, `EKET`, `EKBE`) and the down-payment chain tables (`TDPC21`, `TDPC01`) (section 5). That is 88% of the load time and keeps the logic small.
    - **Refinement B:** the window is "since the last good run, plus a safety overlap", never shorter than the setting, so a missed night heals itself.
 3. **The numbers do not favour a delta at today's scope.** Decision 19 limits history to FY 2025, which is a closed year.
    A full FY 2025 reload measured **38.5 min**. A delta is estimated at **about 10 to 30 minutes** (section 8), a modest gain.
@@ -35,8 +36,7 @@ note. Every SAP fact below carries one of these labels:
 4. **Biggest design fact from the repo:** a load is a complete snapshot (`load_id` is part of every RAW key; `buildInvoiced` and
    `stageMeasure` read one `load_id`). A delta therefore has to **produce a new complete load** by copying the last good one inside
    HANA and applying the changes, not append a partial load (section 3). This costs storage per night, which needs a retention rule (Q4).
-5. **Everything marked Recalled needs eight cheap probes** before the build (section 10). None needs more than aggregate counts or
-   column metadata. They are for the owner's QAS session, not for agents to run on their own.
+5. **Four of the eight probes have now run on QAS** (section 10): the `CDHDR` client column is `MANDANT`, the change-log header carries purchase orders under `EINKBELEG`, and about 31% of POs that received a GR or invoice posting in Q4 2025 had no PO change document. That last result is why layer 2 alone is not enough. Everything still marked Recalled needs the open probes (P3, P6, P7, P8, and the block count of P5) before the build.
 
 ## 2. What changes in SAP, and who sees it
 
@@ -44,7 +44,7 @@ note. Every SAP fact below carries one of these labels:
 |---|---|---|
 | New document entered (invoice, GR, payment, FI document) | New rows, `CPUDT` today, `BUDAT` maybe old | 1 (entry date) |
 | Old PO edited (price, quantity, account assignment, delete flag) | `EKKO`/`EKPO`/`EKKN`/`EKET` rows change in place, and `EKKN`/`EKET` rows can disappear | 2 (`CDHDR`), and 3 |
-| GR or invoice posted against an old PO | New `EKBE` row; flags on the old `EKPO` (`ELIKZ`, `EREKZ`) change | 1 on `EKBE`, which then names the PO. **Recalled, not verified:** this writes no PO change document, so layer 2 may miss it (probe P2) |
+| GR or invoice posted against an old PO | New `EKBE` row; flags on the old `EKPO` (`ELIKZ`, `EREKZ`) change | 1 on `EKBE`, which then names the PO. **Verified in part on QAS (P2):** about 31% of POs with a new `EKBE` row in Q4 2025 had no PO change document in that quarter, so layer 2 misses them |
 | Invoice or FI document reversed | The old header gets a reversal pointer (`STBLG`); a new document appears | 1 on the new document, then the **partner rule** (section 6) |
 | Open vendor item cleared by a payment | Row leaves `BSIK`, appears in `BSAK` with a clearing date (`AUGDT`) | `BSIK` full refresh shows it left; section 6 |
 | Clearing reset | Row leaves `BSAK`, returns to `BSIK` | `BSIK` full refresh shows it arrived; section 6 |
@@ -82,10 +82,11 @@ Rules for option A:
 | Rule | Detail |
 |---|---|
 | Window start | `cut_off_of_last_good_run − overlap`, but never later than `today − window_days`. Defaults: `window_days` 90, `overlap` 2 days. Both are Settings (7.2), not constants |
-| Column | Entry date: `BKPF-CPUDT`, `EKBE-CPUDT`, `RBKP-CPUDT`. **Recalled, not verified** (probe P4) |
-| One request per day | A window of 90 days is 90 requests of one `CPUDT` each, so each request returns a few thousand rows, as design rule 1 requires. `EKBE` is about 1,900 rows a day (689,138 per year, **Measured** FY 2025 count) |
+| Column | Entry date: `BKPF-CPUDT`, `EKBE-CPUDT`, `RBKP-CPUDT`. **Verified on QAS (P4):** all three exist in `DD03L` with data element `CPUDT`. `RBKP` has no change-date field; `BKPF` also has `AEDAT` (changed on) and `UPDDT` |
+| One request per day | A window of 90 days is 90 requests of one `CPUDT` each, so each request returns a few thousand rows, as design rule 1 requires. The per-day row count for `EKBE` is **Open**: 689,138 is the whole history of POs dated 2025 (**Measured**), not rows entered in a year. If the 711,702 `EKBE` rows with fiscal year 2025 (**Measured**) spread evenly over a year it would be roughly 2,000 a day, an estimate only |
 | Year filter | The FY filter (decision 19) stays in every request. A window never reaches into a year that is not in scope |
-| Why entry date, not posting date | A document entered today can carry a posting date months ago. A window on `BUDAT` of 90 days misses it, and the control totals would flag it only after the fact. Whether such late entries are common is **Open** (probe P4) |
+| Why entry date, not posting date | A document entered today can carry a posting date months ago. A window on `BUDAT` of 90 days misses it, and the control totals would flag it only after the fact. **Verified on QAS (P4), `BKPF` FY 2025, 369,700 documents:** entered more than 30 days after posting 8,597 (2.3%), more than 60 days 2,676 (0.72%), more than 90 days 2,415 (0.65%). A posting-date window of 90 days would have missed those 2,415 |
+| Entry pattern seen on QAS | FY 2025 documents were entered evenly, 28,000 to 34,000 a month from February to December 2025 (January 22,000). The last three months of 2025 hold 91,493 documents, which is 24.7% of the year, the same as the 90-day share used in section 8. After year end, about 12,300 documents (3.3%) were still entered: 9,863 in January 2026, 2,156 in August 2026, and 242 in between. QAS is a test copy, so the pattern may not match PRD |
 | Why a longer window | Changes with no new row (a reversal marker, a flag) are caught only if the document is re-read, so the safety overlap and the window length matter |
 
 ### Layer 2: change-log headers (`CDHDR`, not `CDPOS`)
@@ -93,13 +94,13 @@ Rules for option A:
 | Point | Detail |
 |---|---|
 | Why headers only | The header says "object X changed on date D". Re-reading the whole PO answers "what changed" for free. `CDPOS` was 3.4 million rows for 2025 on TST (**old repo**, aggregate) and adds nothing we use |
-| Object class | Purchasing documents: `EINKBELEG`, object id = PO number. **Recalled, not verified.** Probe P1 lists the real classes with counts |
+| Object class | Purchasing documents: `EINKBELEG`, object id = PO number. **Verified on QAS (P1):** change headers with `UDATE` in Q4 2025 and client 300: `BANF` 65,084 updates and 12,869 inserts, `BELEG` 23,505 updates, `INCOMINGINVOICE` 19,452 updates, `EINKBELEG` 15,962 inserts and 15,818 updates, `BELEGR` 4,154 updates (the seven largest of 35 groups). Creating a PO writes a change header, so S3 below is a second source for the same event. The object id joins to the 10-character PO number |
 | Others worth checking | Purchase requisition `BANF`, vendor `KRED`, invoice `INCOMINGINVOICE`, FI document `BELEG`. **Recalled**, probe P1. Only `EINKBELEG` is planned for use; the rest are cheaper to re-read in full |
-| Client column | The old repo found no `MANDT` on `CDHDR` (TST count 735,478 for `UDATE` 2025, **old repo**). **Hypothesis, recalled:** the client column is named `MANDANT`, so the search for `MANDT` failed. Confirm with the `DD03L` metadata row (`DATATYPE` `CLNT`). If there truly is no client column the filter has to go through the PO number against loaded `EKKO` |
+| Client column | **Verified on QAS (P1, SE11 display of `CDHDR`):** the first key field is `MANDANT`, type `CLNT`, data element `MANDT`. The old repo's "no client field" on TST was a search for a column called `MANDT`. Filter on `MANDANT = '300'`; the old TST count 735,478 (**old repo**) can now be re-read as a client 300 count |
 | Daily slices | One `UDATE` per request and a literal object-class filter, so no request is large. Push-down of the class filter is **Open** (probe P3) |
 | Window | `UDATE >= last good cut-off − overlap`. Layer 2 is cheap and exact for edits, so it can use the short "since last run" window; the 90 days is for the things it cannot see |
 | Route | The DP Agent user needs `CDHDR` in the exposed tables. Build plan 0.18 (permission batch B3) lists it; its state on QAS is **Open** |
-| What it misses | Changes that write no change document. **Recalled, not verified:** goods receipts and invoices posted against a PO do not. This is why the PO touch set (section 5) also uses `EKBE`, not only `CDHDR`, and why probe P2 compares the two |
+| What it misses | Changes that write no change document. **Verified in part on QAS (P2):** about 31% of POs with a goods receipt or invoice posting in the quarter have no PO change document (21,978 POs touched by `EKBE`, 15,221 with a change header, 6,757 without; the 15,221 may have one for other reasons). This is why the PO touch set (section 5) also uses `EKBE`, not only `CDHDR`, and why probe P2 compares the two |
 
 ### Layer 3: control totals
 
@@ -137,9 +138,9 @@ Times are the **Measured** FY 2025 full-load seconds (section 5 of the pilot not
 
 | Source | How | Status |
 |---|---|---|
-| S1 | `CDHDR` object class `EINKBELEG`, `UDATE` since window start; object id is the PO | Recalled, probe P1 |
-| S2 | `EKBE` rows with `CPUDT` since window start (GR, invoice, reversal postings) | Recalled, probe P4. This is the source that covers delivery and invoice flags changing |
-| S3 | `EKKO` created since window start. `EKKO-AEDAT` is "created on" on standard SAP; the old repo's evidence says the same for `EKKN-AEDAT` (**old repo**, `DD03L` rollname `ERDAT`). Do **not** read `AEDAT` as "changed on" | Recalled, probe P4 |
+| S1 | `CDHDR` object class `EINKBELEG`, `UDATE` since window start; object id is the PO | Verified on QAS (P1) |
+| S2 | `EKBE` rows with `CPUDT` since window start (GR, invoice, reversal postings) | Column verified on QAS (P4). This is the source that covers delivery and invoice flags changing, and P2 shows `CDHDR` alone would miss about 31% of them |
+| S3 | `EKKO` created since window start. `EKKO-AEDAT` is "created on" on standard SAP; the old repo's evidence says the same for `EKKN-AEDAT` (**old repo**, `DD03L` rollname `ERDAT`). Do **not** read `AEDAT` as "changed on". **Verified on QAS (P4):** `EKKO.AEDAT` has data element `ERDAT`. `EKPO.AEDAT` has `PAEDT` and `EKPO.CREATIONDATE` has `ME_PDI_CREATIONDATE`; whether `EKPO.AEDAT` moves on a GR-driven flag change is **Open**, so it is not used | Verified on QAS (P4), and covered by the `CDHDR` insert header |
 
 **Block rule.** Group the touched keys by block (PO: 7-character prefix, about 1,000 POs; documents: company plus 6-character prefix, up to 10,000 documents),
 and read each touched block whole with the FY filter, as the pilot did. This stays inside the proven pattern but over-reads: a block with one touched PO is read in full.
@@ -175,8 +176,8 @@ Reading exact keys instead of blocks needs `IN` lists to push down, which is unp
 ## 8. Run time estimate
 
 Built from the **Measured** per-table seconds. A window of 60 or 90 days is 16.4% or 24.7% of a year of **entries**; that
-assumes entries spread evenly over the year, which is **Open** and probe P5 replaces it with the real count.
-Steady state means a year that is still receiving postings, so the window rows are real. Today's closed FY 2025 would show almost nothing in the window.
+assumes entries spread evenly over the year. **Verified for `BKPF` on QAS (P5, partial):** monthly entries are even (section 4) and the last three months hold 24.7% of FY 2025 documents. Not checked for the PO tables, and the block count of P5 is still **Open**.
+Steady state means a year that is still receiving postings, so the window rows are real. On QAS a closed FY 2025 still received about 12,300 late entries (section 4), so it is not static, but a 90-day window on today's date would see only a few.
 
 | Part | Best case | Worst case | Basis |
 |---|---:|---:|---|
@@ -227,18 +228,24 @@ These are QAS rates on one stream, with the agent on a laptop (deviation D2 in t
 | 8 One stream | Unchanged |
 | 9 `JOD_PILOT` throwaway | The delta uses the loader's own staging, not the pilot schema |
 
-**Probes before building** (aggregates or metadata only; QAS client 300; owner's session; none run yet):
+**Probes before building** (aggregates or metadata only; QAS client 300; owner's session). Status after the 14 Dec DB02 reads is in the last column:
 
-| # | Question | Evidence | Settles |
-|---|---|---|---|
-| P1 | `CDHDR` columns (is the client column `MANDANT`?), object classes with counts for a 30-day window | `DD03L` metadata; grouped count by `OBJECTCLAS` | Layer 2 filter and the open client question |
-| P2 | Do GR and invoice postings write a PO change document? | Count of POs with new `EKBE` rows in a window and how many of them have an `EINKBELEG` change document in it | Whether layer 2 needs S2 (it is planned in either case) |
-| P3 | Do `COUNT`, `SUM`, `GROUP BY` and the object-class filter push down through the ABAP adapter? | Timing or plan on a virtual table with a day slice | Layer 3 source, request sizes |
-| P4 | Do `BKPF-CPUDT`, `EKBE-CPUDT`, `RBKP-CPUDT`, `EKKO-AEDAT` exist with the assumed meaning, and how many FY 2025 documents were entered more than 60 or 90 days after posting? | `DD03L`; one grouped count | The window column, and the case for entry date over posting date |
-| P5 | How many document and PO blocks does a real 60 and 90 day window touch? | Count of distinct blocks | Over-read factor and the section 8 range |
-| P6 | Time of the HANA-internal copy of a full load | `INSERT ... SELECT` on the pilot schema or synthetic data. No SAP | Compose cost, storage and retention |
-| P7 | Does an `IN` list of about 1,000 keys push down? | One timed request | Exact keys instead of blocks |
-| P8 | Time zone of `UDATE` and `CPUDT` against UTC | One row's metadata or a day's boundary count | Cut-off definition |
+| # | Question | Evidence | Settles | Status, 14 Dec |
+|---|---|---|---|---|
+| P1 | `CDHDR` columns (is the client column `MANDANT`?), object classes with counts | `SE11` display of `CDHDR`; grouped count by `OBJECTCLAS` and `CHANGE_IND`, Q4 2025, client 300 | Layer 2 filter and the open client question | **Done.** Client column is `MANDANT`; `EINKBELEG` has inserts and updates (section 4). Still **Open:** whether the DP Agent user can read `CDHDR` (build plan 0.18) |
+| P2 | Do GR and invoice postings write a PO change document? | POs with new `EKBE` rows entered in Q4 2025, and how many have an `EINKBELEG` change header in Q4 2025 | Whether layer 2 needs S2 | **Done in part.** 21,978 POs touched, 15,221 with a change header, 6,757 (30.7%) without. S2 is required. The cause of the 15,221 is not shown |
+| P3 | Do `COUNT`, `SUM`, `GROUP BY` and the object-class filter push down through the ABAP adapter? | Timing or plan on a virtual table with a day slice | Layer 3 source, request sizes | **Not run.** Needs the HANA Cloud side and the DP Agent, not SAP |
+| P4 | Do the entry-date columns exist, and how late are documents entered? | `DD03L`; grouped counts on `BKPF` FY 2025 | The window column, entry date over posting date | **Done.** Columns exist; 0.65% of FY 2025 documents entered more than 90 days after posting (section 4) |
+| P5 | How many document and PO blocks does a real 60 and 90 day window touch? | Count of distinct blocks | Over-read factor and the section 8 range | **Done in part.** Even monthly spread for `BKPF` confirmed; block counts not taken |
+| P6 | Time of the HANA-internal copy of a full load | `INSERT ... SELECT` on the pilot schema or synthetic data. No SAP | Compose cost, storage and retention | **Not run.** HANA Cloud only |
+| P7 | Does an `IN` list of about 1,000 keys push down? | One timed request | Exact keys instead of blocks | **Not run.** DP Agent route |
+| P8 | Time zone of `UDATE` and `CPUDT` against UTC | One row's metadata or a day's boundary count | Cut-off definition | **Not run** |
+
+DB02 queries used (SQL Editor, `SELECT` only, schema `SAPABAP1`, `MANDANT`/`MANDT` = `'300'`, one result row or at most 35 grouped rows each,
+no business row read): grouped count on `CDHDR` by object class and change type for `UDATE` in Q4 2025; the `EKBE` to `CDHDR` comparison of
+distinct POs for Q4 2025; one aggregate on `BKPF` (`GJAHR` 2025) for the entry-date lag and the count of documents changed after entry; two aggregates of
+`BKPF` documents by entry month; one metadata read of `DD03L` for the date fields of `BKPF`, `RBKP`, `EKBE`, `EKKO`, `EKPO`, `EBAN`. `SE11` was used
+for the `CDHDR` field list. Nothing was written. QAS entry dates reflect how the test copy was built, so the late-entry shares are a guide, not a PRD forecast.
 
 ## 11. Open owner questions
 

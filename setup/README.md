@@ -54,7 +54,7 @@ that app too: agree it with its owner first. The practice run is step 8.6 and th
    (`@sap/cds` 10.2.2, `@cap-js/hana` and `@cap-js/sqlite` 3.1.2, Node 24).
 2. Add npm scripts `lint`, `typecheck`, `test`, `parity`, `build`, `e2e`, and commit the lockfile.
 3. Move `setup/ci.yml` to `.github/workflows/ci.yml`. The required check is the job `verify`.
-4. Add `mta.yaml`, `xs-security.json` (roles `DASH_Viewer`, `DASH_Admin`) and `approuter/`,
+4. Add `mta.yaml`, `xs-security.json` (role collections `JOD_Viewer`, `JOD_Admin`) and `approuter/`,
    modelled on Vendor Onboarding, with this app's own names.
 5. Empty `db/`, `srv/`, `app/dashboard/`, `app/admin/`, `load/`, `test/` with one passing test.
 

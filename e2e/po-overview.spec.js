@@ -1,0 +1,296 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const counts = [
+  { version: 7, company_code: 'S001', date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 2, po_lines: 5, company_name: 'Hidden synthetic company' },
+  { version: 7, company_code: 'S002', date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 0, po_lines: 0 },
+];
+const commitment = [
+  { version: 11, company_code: 'S001', category: 'PO', basis: 'DOCUMENT', currency: 'EUR', open_commitment: '9007199254740993.125000', line_count: 3 },
+  { version: 11, company_code: 'S001', category: 'PO', basis: 'LOCAL', currency: 'GBP', open_commitment: '0.000000', line_count: 1 },
+  { version: 11, company_code: 'S002', category: 'NB', basis: 'DOCUMENT', currency: 'JPY', open_commitment: '-12.340000', line_count: 2 },
+];
+const ageCoverage = [
+  { version: 12, company_code: 'S001', business_date: '2026-12-10', time_zone: 'Europe/London', metric_revision: 'open-ageing-v1', max_lookback_days: 730, categories: 'NB, ZB', included_states: 'OPEN', included_lines: 124, lines_outside_window: 5, lines_truncated: true },
+  { version: 12, company_code: 'S002', business_date: '2026-12-10', time_zone: 'Europe/London', metric_revision: 'open-ageing-v1', max_lookback_days: 730, categories: 'NB', included_states: 'OPEN', included_lines: 0, lines_outside_window: 0, lines_truncated: false },
+];
+const ageGroups = [
+  { version: 12, company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', category: 'PO', bucket: '0-30', open_commitment: '12345678901234567890.123456', lines: 2 },
+  { version: 12, company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', category: 'PO', bucket: '31-60', open_commitment: '-12.340000', lines: 1 },
+  { version: 12, company_code: 'S001', basis: 'LOCAL', currency: 'GBP', category: 'NB', bucket: '61-90', open_commitment: '0.000000', lines: 1 },
+  { version: 12, company_code: 'S002', basis: 'DOCUMENT', currency: 'JPY', category: 'NB', bucket: '91+', open_commitment: '7.125000', lines: 3 },
+];
+const lifecycle = [
+  { version: 17, company_code: 'S001', group_kind: 'PO_LINE', category: 'PO', dimension: 'DELIVERY', status: 'PARTIALLY_DELIVERED', currency: 'EUR', line_count: 2, document_net: '-12.345678901' },
+  { version: 17, company_code: 'S001', group_kind: 'INVOICE', category: 'PO', dimension: 'PAYMENT', status: 'REVERSED', currency: 'EUR', line_count: 1, document_net: '0.000000000' },
+  { version: 17, company_code: 'S002', group_kind: 'PO_LINE', category: 'NB', dimension: 'INVOICE', status: 'NOT_INVOICED', currency: 'JPY', line_count: 3, document_net: '7.125000000' },
+];
+const fixtures = { counts, commitment, ageCoverage, ageGroups, lifecycle };
+const endpointKeys = {
+  'po-counts/Companies': 'counts', 'open-commitment/Groups': 'commitment',
+  'commitment-ageing/Coverage': 'ageCoverage', 'commitment-ageing/Groups': 'ageGroups', 'lifecycle/Statuses': 'lifecycle',
+};
+
+function deferred() {
+  let release; let started;
+  return { wait: new Promise((resolve) => { release = resolve; }), started: new Promise((resolve) => { started = resolve; }), release: () => release(), start: () => started() };
+}
+
+async function mockServices(page, { data = fixtures, empty = false, onList } = {}) {
+  const reads = []; const exports = [];
+  await page.route(/\/odata\/v4\/(po-counts|open-commitment|commitment-ageing|lifecycle)\//, async (route) => {
+    const url = new URL(route.request().url());
+    const parts = url.pathname.split('/').filter(Boolean);
+    const endpoint = decodeURIComponent(parts.at(-1)).split('(')[0];
+    const serviceEndpoint = `${parts.at(-2)}/${endpoint}`;
+    if (endpoint.startsWith('export')) {
+      exports.push({ path: decodeURIComponent(url.pathname), url: url.href });
+      return route.fulfill({ status: 200, contentType: 'text/csv', body: 'synthetic export' });
+    }
+    const key = endpointKeys[serviceEndpoint];
+    if (!key) return route.continue();
+    reads.push({ key, url: url.href, query: url.searchParams, company: url.searchParams.get('companies') });
+    const override = await onList?.(key, url);
+    if (override) {
+      try {
+        return await route.fulfill(override.status
+          ? { status: override.status, contentType: 'application/json', body: JSON.stringify(override.json) }
+          : { json: override.json ?? override });
+      } catch { return; }
+    }
+    const allRows = empty ? [] : data[key] ?? [];
+    const company = url.searchParams.get('companies');
+    const scoped = company === 'all' ? allRows : allRows.filter((row) => (company ?? '').split(',').includes(row.company_code));
+    const skip = Number(url.searchParams.get('$skip') ?? 0);
+    const top = Number(url.searchParams.get('$top') ?? 200);
+    return route.fulfill({ json: { value: scoped.slice(skip, skip + top) } });
+  });
+  return { reads, exports };
+}
+
+async function openOverview(page, { companies = ['S001'], dates = true } = {}) {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
+  else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
+  if (dates) {
+    await page.getByLabel('Posted from').fill('2026-01-01');
+    await page.getByLabel('Posted to').fill('2026-03-31');
+  }
+  await page.getByRole('button', { name: 'Show' }).click();
+  const openNavigation = page.getByRole('button', { name: 'Open navigation' });
+  if (await openNavigation.isVisible()) await openNavigation.click();
+  await page.getByRole('button', { name: 'PO Overview', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'PO Overview' })).toBeVisible();
+}
+
+async function openDetails(page) {
+  for (const cardName of ['PO count coverage', 'Open Commitment', 'Commitment Ageing', 'Lifecycle statuses']) {
+    await page.getByRole('region', { name: cardName }).locator('summary').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('region', { name: cardName }).locator('details')).toHaveAttribute('open', '');
+  }
+}
+
+test('PO Overview keeps exact service groups separate, scoped, and accessible on mobile', async ({ page }) => {
+  const mock = await mockServices(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openOverview(page); await openDetails(page);
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+  await expect(page.getByRole('heading', { name: 'PO Overview', level: 1, exact: true })).toHaveCount(1);
+  await expect(panel.getByText('Synthetic service outputs')).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
+  await expect(panel.getByText(/dashboard date range is not applied.*2026-01-01 to 2026-03-31.*Each service has its own independent version/)).toBeVisible();
+  for (const version of [7, 11, 12, 17]) await expect(panel.getByText(`Service version ${version}`)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'PO count coverage' }).getByText('1 company row currently loaded; not a total.')).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText('2 commitment groups currently loaded; not a total.')).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Commitment Ageing' }).getByText(/Coverage: 1 company row currently loaded.*Groups: 3 age groups currently loaded/)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Lifecycle statuses' }).getByText('2 status groups currently loaded; not a total.')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 2026-01-01 2026-03-31 2 5/ })).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: 'Distinct eligible PO documents' })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: '9007199254740993.125000', exact: true })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByRole('cell', { name: '0.000000', exact: true })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Commitment Ageing' }).getByRole('cell', { name: '0.000000', exact: true })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: '12345678901234567890.123456', exact: true })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: '-12.340000', exact: true })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: '0.000000000', exact: true })).toBeVisible();
+  await expect(panel.getByText('PARTIALLY_DELIVERED')).toBeVisible();
+  await expect(panel.getByText('REVERSED')).toBeVisible();
+  await expect(panel.getByText('Europe/London')).toBeVisible();
+  await expect(panel.getByText('open-ageing-v1')).toBeVisible();
+  await expect(panel.getByText('Hidden synthetic company')).toHaveCount(0);
+  for (const unavailable of ['Ordered summary', 'Received / partial-delivery overview summary', 'GR/IR', 'Invoice not paid', 'After-the-fact POs']) await expect(panel.getByText(unavailable, { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Received events are available separately/i)).toBeVisible();
+  await expect(panel.getByText(/independent statuses, not a stage funnel/)).toBeVisible();
+  await expect(panel.getByRole('heading', { name: /funnel/i })).toHaveCount(0);
+
+  for (const read of mock.reads) {
+    expect(read.company).toBe('S001');
+    expect(read.query.has('$filter')).toBe(false);
+    expect(read.query.has('date_from')).toBe(false); expect(read.query.has('date_to')).toBe(false);
+    expect(read.query.get('$select')).not.toContain('company_name');
+    expect(Number(read.query.get('$top'))).toBe(200);
+  }
+  expect(mock.reads.find((read) => read.key === 'counts').query.get('expected_version')).toBeNull();
+  expect(mock.reads.find((read) => read.key === 'commitment').query.get('expected_version')).toBeNull();
+  expect(mock.reads.find((read) => read.key === 'ageCoverage').query.get('expected_version')).toBeNull();
+  expect(mock.reads.find((read) => read.key === 'ageGroups').query.get('expected_version')).toBe('12');
+  expect(mock.reads.find((read) => read.key === 'lifecycle').query.get('expected_version')).toBeNull();
+
+  await page.addScriptTag({ content: axe.source });
+  const violations = async () => panel.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      for (const label of ['PO count coverage by company', 'Open Commitment groups by company and currency', 'Commitment Ageing coverage', 'Commitment Ageing groups', 'Independent Lifecycle status groups']) {
+        const table = panel.getByRole('region', { name: label });
+        expect(await table.evaluate((el) => el.scrollWidth)).toBeGreaterThan(await table.evaluate((el) => el.clientWidth));
+        await table.focus(); await table.press('ArrowRight');
+        expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+        await table.evaluate((el) => { el.scrollLeft = 0; });
+      }
+      expect(await violations(), `${theme} at ${width}px`).toEqual([]);
+      await page.evaluate(() => globalThis.scrollTo(0, 0));
+      await page.screenshot({ path: `test-results/po-overview-${width}-${theme}.png`, fullPage: true });
+    }
+  }
+});
+
+test('bounded first pages load later only on demand and pin each service version', async ({ page }) => {
+  const padded = (value) => String(value).padStart(3, '0');
+  const data = {
+    counts: Array.from({ length: 201 }, (_, i) => ({ version: 7, company_code: i < 200 ? `A${padded(i)}` : 'S001', date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 1, po_lines: 1 })),
+    commitment: Array.from({ length: 201 }, (_, i) => ({ version: 11, company_code: 'S001', category: `CAT${padded(i)}`, basis: 'DOCUMENT', currency: 'EUR', open_commitment: `${i}.000000`, line_count: 1 })),
+    ageCoverage: Array.from({ length: 201 }, (_, i) => ({ version: 12, company_code: i < 200 ? `A${padded(i)}` : 'S001', business_date: '2026-12-10', time_zone: 'Europe/London', metric_revision: 'open-ageing-v1', max_lookback_days: 730, categories: 'PO', included_states: 'OPEN', included_lines: i, lines_outside_window: 0, lines_truncated: false })),
+    ageGroups: Array.from({ length: 201 }, (_, i) => ({ version: 12, company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', category: `CAT${padded(i)}`, bucket: '0-30', open_commitment: `${i}.000000`, lines: 1 })),
+    lifecycle: Array.from({ length: 201 }, (_, i) => ({ version: 17, company_code: 'S001', group_kind: 'PO_LINE', category: `CAT${padded(i)}`, dimension: 'DELIVERY', status: 'DELIVERED', currency: 'EUR', line_count: 1, document_net: `${i}.000000000` })),
+  };
+  const mock = await mockServices(page, { data });
+  await openOverview(page, { companies: [], dates: false }); await openDetails(page);
+  for (const [cardName, button] of [
+    ['PO count coverage', 'More companies'], ['Open Commitment', 'More groups'], ['Commitment Ageing', 'More coverage'], ['Commitment Ageing', 'More groups'], ['Lifecycle statuses', 'More status groups'],
+  ]) await page.getByRole('region', { name: cardName }).getByRole('button', { name: button, exact: true }).click();
+  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('201 company rows currently loaded; not a total.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Open Commitment' }).getByText('201 commitment groups currently loaded; not a total.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Commitment Ageing' }).getByText(/Coverage: 201 company rows currently loaded.*Groups: 201 age groups currently loaded/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Lifecycle statuses' }).getByText('201 status groups currently loaded; not a total.')).toBeVisible();
+  const nextPages = mock.reads.filter((read) => Number(read.query.get('$skip')) === 200);
+  expect(nextPages).toHaveLength(5);
+  for (const [key, version] of [['counts', '7'], ['commitment', '11'], ['ageCoverage', '12'], ['ageGroups', '12'], ['lifecycle', '17']]) {
+    const next = nextPages.find((read) => read.key === key);
+    expect(next).toBeTruthy(); expect(next.query.get('$top')).toBe('200'); expect(next.query.get('expected_version')).toBe(version);
+  }
+  expect(mock.reads.filter((read) => Number(read.query.get('$skip')) === 0)).toHaveLength(5);
+});
+
+test('all supported CSV and Excel exports use their selected scope and displayed service version', async ({ page }) => {
+  const mock = await mockServices(page);
+  await openOverview(page); await openDetails(page);
+  const exports = [
+    ['PO count coverage', 'Export PO count coverage', 7],
+    ['Open Commitment', 'Export Open Commitment groups', 11],
+    ['Commitment Ageing', 'Export Coverage', 12],
+    ['Commitment Ageing', 'Export Groups', 12],
+    ['Lifecycle statuses', 'Export Lifecycle status groups', 17],
+  ];
+  for (const [cardName, groupName, version] of exports) {
+    const group = page.getByRole('region', { name: cardName }).getByRole('group', { name: groupName });
+    for (const [label, format] of [['CSV', 'csv'], ['Excel', 'xlsx']]) {
+      const download = page.waitForEvent('download'); await group.getByRole('button', { name: label }).click();
+      expect((await download).suggestedFilename()).toContain(`_v${version}.${format}`);
+    }
+  }
+  expect(mock.exports).toHaveLength(10);
+  for (const { path, url } of mock.exports) {
+    expect(path).toMatch(/\/export(?:Companies|Groups|Coverage|Statuses)\(/);
+    expect(path).toContain("companies='S001'"); expect(path).toContain('expected_version=');
+    expect(url).toMatch(/format='(?:csv|xlsx)'/);
+    expect(url).not.toMatch(/date_from|date_to/);
+  }
+  for (const [functionName, version] of [['exportCompanies', '7'], ['exportGroups', '11'], ['exportCoverage', '12'], ['exportGroups', '12'], ['exportStatuses', '17']]) {
+    const matching = mock.exports.filter(({ path }) => path.includes(`/${functionName}(`) && path.includes(`expected_version=${version}`));
+    expect(matching).toHaveLength(2);
+    expect(new Set(matching.map(({ path }) => path.match(/format='(csv|xlsx)'/)?.[1]))).toEqual(new Set(['csv', 'xlsx']));
+  }
+});
+
+test('service sections expose loading and retryable error states independently', async ({ page }) => {
+  const pending = deferred(); let countCalls = 0; let lifecycleCalls = 0;
+  await mockServices(page, { onList: async (key) => {
+    if (key === 'counts' && countCalls++ === 0) { pending.start(); await pending.wait; return { json: { value: [counts[0]] } }; }
+    if (key === 'lifecycle' && lifecycleCalls++ === 0) return { status: 503, json: { error: { message: 'Synthetic service failure' } } };
+    return null;
+  } });
+  await openOverview(page);
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+  const countsCard = panel.getByRole('region', { name: 'PO count coverage' });
+  const lifecycleCard = panel.getByRole('region', { name: 'Lifecycle statuses' });
+  await pending.started;
+  await expect(countsCard.getByRole('status')).toContainText('Loading po count coverage');
+  await expect(lifecycleCard.getByRole('alert')).toContainText('Synthetic service failure');
+  await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText('Service version 11')).toBeVisible();
+  pending.release(); await expect(countsCard.getByText('Service version 7')).toBeVisible();
+  await lifecycleCard.getByRole('alert').getByRole('button', { name: 'Retry report' }).click();
+  await expect(lifecycleCard.getByText('Service version 17')).toBeVisible();
+});
+
+test('empty service responses keep publication and amounts unknown and disable exports', async ({ page }) => {
+  await mockServices(page, { empty: true }); await openOverview(page); await openDetails(page);
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+  await expect(panel.getByText(/No row version returned/)).toHaveCount(4);
+  await expect(panel.getByText(/empty result does not mean zero/)).toHaveCount(5);
+  await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Excel' })).toHaveCount(0);
+  await expect(panel.getByText('$0')).toHaveCount(0);
+});
+
+test('409 on a later page withholds that service rows and export actions', async ({ page }) => {
+  const many = Array.from({ length: 200 }, (_, i) => ({ ...commitment[0], category: `CAT${String(i).padStart(3, '0')}` }));
+  const mock = await mockServices(page, { data: { ...fixtures, commitment: many }, onList: async (key, url) => key === 'commitment' && url.searchParams.get('$skip') === '200'
+    ? { status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic version changed' } } } : null });
+  await openOverview(page); const card = page.getByRole('region', { name: 'Open Commitment' }); await card.locator('summary').click();
+  await card.getByRole('button', { name: 'More groups' }).click();
+  await expect(card.getByRole('alert')).toContainText('previous values and exports are withheld');
+  await expect(card.getByRole('table')).toHaveCount(0);
+  await expect(card.getByRole('group', { name: 'Export Open Commitment groups' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('Service version 7')).toBeVisible();
+  const later = mock.reads.find((read) => read.key === 'commitment' && read.query.get('$skip') === '200');
+  expect(later.query.get('expected_version')).toBe('11');
+});
+
+test('changing company scope aborts a pending request and shows only the new scope', async ({ page }) => {
+  await page.addInitScript(() => {
+    globalThis.poOverviewAborted = [];
+    const nativeFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (input, options) => {
+      if (typeof input === 'string' && input.includes('open-commitment/Groups?companies=S001')) {
+        options?.signal?.addEventListener('abort', () => globalThis.poOverviewAborted.push(input), { once: true });
+      }
+      return nativeFetch(input, options);
+    };
+  });
+  const pending = deferred();
+  const mock = await mockServices(page, { onList: async (key, url) => {
+    if (key === 'commitment' && url.searchParams.get('companies') === 'S001') {
+      pending.start(); await pending.wait; return { value: [commitment[0]] };
+    }
+    return null;
+  } });
+  await openOverview(page, { dates: false }); await pending.started;
+  await page.getByRole('button', { name: /S001/ }).first().click();
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+  await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
+  const commitmentCard = panel.getByRole('region', { name: 'Open Commitment' });
+  await expect(commitmentCard.getByText('Service version 11')).toBeVisible();
+  await commitmentCard.locator('summary').click();
+  await expect(commitmentCard.getByRole('region', { name: 'Open Commitment groups by company and currency' }).getByRole('row', { name: /S002 NB DOCUMENT JPY -12.340000 2/ })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => globalThis.poOverviewAborted.length)).toBe(1);
+  expect(mock.reads.some((read) => read.key === 'commitment' && read.company === 'S001')).toBe(true);
+  expect(mock.reads.some((read) => read.key === 'commitment' && read.company === 'S002')).toBe(true);
+  pending.release();
+});

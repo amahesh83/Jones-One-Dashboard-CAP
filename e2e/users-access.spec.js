@@ -393,6 +393,48 @@ test('company replacement stays disabled while another action refreshes the visi
   expect(calls.actions[1].body.companies).toEqual(['S002']);
 });
 
+test('superseded save feedback does not claim refreshed data when the newer refresh fails', async ({ page }) => {
+  let releaseFirstRead;
+  let markFirstReadStarted;
+  const firstReadGate = new Promise((resolve) => { releaseFirstRead = resolve; });
+  const firstReadStarted = new Promise((resolve) => { markFirstReadStarted = resolve; });
+  const { calls } = await installMocks(page, {
+    failUserReads: [3],
+    onCompanies: async (route, visible, readNumber) => {
+      if (readNumber === 2) {
+        markFirstReadStarted();
+        await firstReadGate;
+        try { await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: visible }) }); }
+        catch (error) { if (!route.request().failure()) throw error; }
+      } else {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: visible }) });
+      }
+    },
+  });
+  const panel = await openUsers(page);
+  const lee = panel.getByRole('article', { name: 'Access settings for lee@example.test' });
+  const pat = panel.getByRole('article', { name: 'Access settings for pat@example.test' });
+  await lee.getByRole('combobox', { name: 'Role for lee@example.test' }).selectOption('technical');
+  await lee.getByRole('button', { name: 'Save role and sign-in status — lee@example.test', exact: true }).click();
+  await firstReadStarted;
+  await pat.getByRole('combobox', { name: 'Role for pat@example.test' }).selectOption('technical');
+  await pat.getByRole('button', { name: 'Save role and sign-in status — pat@example.test', exact: true }).click();
+  await expect(panel.getByRole('alert')).toContainText('Refresh failed. Showing the last successfully loaded data.');
+  await expect(lee.getByRole('status').last()).toContainText('this refresh was superseded by a newer directory request');
+  await expect(lee.getByRole('status').last()).not.toContainText('the access directory was refreshed');
+  await expect(pat.getByRole('status').last()).toContainText('succeeded, but the directory could not be refreshed');
+  expect(calls.actions.map((call) => call.body)).toEqual([
+    { user_id: 'lee@example.test', role: 'technical' },
+    { user_id: 'pat@example.test', role: 'technical' },
+  ]);
+  releaseFirstRead();
+  await panel.getByRole('button', { name: 'Retry' }).click();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(lee.getByRole('combobox', { name: 'Role for lee@example.test' })).toHaveValue('technical');
+  await expect(pat.getByRole('combobox', { name: 'Role for pat@example.test' })).toHaveValue('technical');
+  await expect(pat.getByRole('status').last()).toContainText('The directory was refreshed; current values are shown.');
+});
+
 test('keyboard, responsive layout, and light/dark contrast remain usable', async ({ page }) => {
   await installMocks(page);
   const panel = await openUsers(page);

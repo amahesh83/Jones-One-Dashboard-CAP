@@ -288,8 +288,10 @@ function Page() {
     await actionWithCsrf(SERVICE, `${SERVICE}${action}`, payload);
     report(`${label} succeeded. Refreshing the access directory…`);
     try {
-      await directory.refresh();
-      report(`${label} succeeded; the access directory was refreshed.`);
+      const refreshed = await directory.refresh();
+      report(refreshed
+        ? `${label} succeeded; the access directory was refreshed.`
+        : `${label} succeeded; this refresh was superseded by a newer directory request.`);
     } catch (failure) {
       report(`${label} succeeded, but the directory could not be refreshed: ${serviceError(failure)}`);
     }

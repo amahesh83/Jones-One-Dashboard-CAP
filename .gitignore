@@ -1,6 +1,9 @@
 node_modules/
 gen/
 app/dashboard/dist/
+approuter/resources/index.html
+approuter/resources/styles.css
+approuter/resources/main.js
 mta_archives/
 *.mtar
 coverage/

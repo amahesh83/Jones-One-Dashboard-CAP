@@ -49,6 +49,13 @@ export const REGISTRY: SettingDef[] = [
     default: ['ACTIVE'],
     check: oneOf(['ACTIVE', 'BLOCKED', 'UNRELEASED'], 'Committed states', 'ACTIVE'),
   },
+  {
+    name: 'snapshots.rollback_steps', group: 'Snapshots', label: 'How many earlier versions an admin can go back to',
+    help: 'After each new version goes live, an admin can go back this many versions, one at a time. 1 to 5. Versions are never deleted.',
+    default: 2,
+    check: (value) => (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 5
+      ? value : bad('The number of versions must be a whole number from 1 to 5')),
+  },
 ];
 
 export const settingDef = (name: unknown): SettingDef | undefined => REGISTRY.find((def) => def.name === name);

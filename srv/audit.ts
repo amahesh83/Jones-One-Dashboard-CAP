@@ -37,9 +37,12 @@ export function recordAccessChange(db: any, actor: string, target: string, chang
   return add(db, { user_id: actor, action: 'access', subject: target.slice(0, 255), filter });
 }
 
-// A change to an admin setting (step 7.2): which setting, and its value before and after. No result data.
-export function recordSettingChange(db: any, actor: string, name: string, change: Record<string, unknown>): Promise<void> {
-  const filter = canonical({ setting: name, ...change });
+// A change an admin makes (steps 7.2, 7.5): what was changed, and its value before and after. No result data.
+// `subject` names the thing, for example a setting, or `snapshot:<measure>` for a rollback.
+export function recordAdminChange(db: any, actor: string, subject: string, change: Record<string, unknown>): Promise<void> {
+  const filter = canonical({ setting: subject, ...change });
   if (filter.length > 2000) throw Object.assign(new Error('Too much to record in one change'), { status: 400 });
-  return add(db, { user_id: actor, action: 'config', subject: name.slice(0, 255), filter });
+  return add(db, { user_id: actor, action: 'config', subject: subject.slice(0, 255), filter });
 }
+
+export const recordSettingChange = recordAdminChange;

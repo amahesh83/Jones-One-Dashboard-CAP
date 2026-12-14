@@ -338,6 +338,17 @@ test('Down-payment chains: the source row counts and FI totals are read from out
   assert.deepEqual([withoutFi.measures[0].status, withoutFi.measures[0].problem], ['build-failed', 'No FI totals for down-payment chains']);
   assert.equal(await activeVersion(noFi.db, 'down-payment-chains'), null);
 
+  // A company with chains but no FI row would publish unchecked: refused, and named.
+  const partial = await setup(2);
+  await addRelation(partial.db, 'EXP_DPC_N2', ['BUKRS', 'CH', 'DOC', 'SEG'], [['S003', 2, 8, 16], ['S009', 0, 0, 0]]);
+  const twoCompanies = configuredControls({
+    dpc_counts: { relation: 'EXP_DPC_N2', columns: { company_code: 'BUKRS', chain_rows: 'CH', document_rows: 'DOC', segment_rows: 'SEG' } },
+    dpc_fi: { relation: 'EXP_DPC_FI', columns: { BUKRS: 'BUKRS', CURRENCY: 'CCY', POSTING_KEY: 'PK', SP_GL_IND: 'SPGL', SHKZG: 'DC', AMT_DOCCUR_NET: 'AMOUNT' } },
+  });
+  const uncovered = await run({ db: partial.db, controls: twoCompanies });
+  assert.deepEqual([uncovered.measures[0].status, uncovered.measures[0].problem], ['build-failed', 'No FI totals for company: S009']);
+  assert.equal(await activeVersion(partial.db, 'down-payment-chains'), null);
+
   // A real load whose FI totals differ from the chain amounts does not go live; the synthetic label would only warn.
   const off = await setup(2);
   await off.db.run("UPDATE EXP_DPC_FI SET AMOUNT = AMOUNT + 1 WHERE SPGL = 'J'");
@@ -417,6 +428,9 @@ test('Open Commitment is built from the ledger and checked against three outside
   const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['open-commitment'], controls: await set(db, figures) });
   assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
   assert.equal(await activeVersion(db, 'open-commitment'), 1);
+  // The EUR PO with PO rate 0 cannot be valued: it is counted, not dropped.
+  const notes = await db.run(SELECT.from('jod.core.LedgerNotes').where({ load_id: result.load_id }));
+  assert.deepEqual(notes.map((n) => [n.measure, n.company_code, n.reason, n.items]), [['open-commitment', 'S001', 'no PO rate', 1]]);
 
   // One open total that differs by a unit keeps the version off.
   const bad = await withFactor();

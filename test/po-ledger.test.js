@@ -117,5 +117,8 @@ test('Committed builds a load with foreign-currency POs and deleted lines, valui
   const one = (document) => lines.find((l) => l.document_key === document);
   // The foreign-currency PO counts its full net in both currencies; the deleted PO only what was consumed (20.000 BHD / 200 JPY).
   assert.deepEqual([one('4500000001').amount_document, one('4500000001').amount_local], ['100.125000', '1000.000000']);
+  // The lines the ledger could not value are counted per company and reason (S001's EUR PO has no rate).
+  const notes = await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes').where({ load_id }));
+  assert.deepEqual(notes.map(({ measure, company_code, reason, items }) => [measure, company_code, reason, items]), [['committed', 'S001', 'no PO rate', 1]]);
   assert.deepEqual([one('4500000002').amount_document, one('4500000002').amount_local], ['20.000000', '200.000000']);
 });

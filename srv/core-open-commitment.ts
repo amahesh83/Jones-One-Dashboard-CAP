@@ -1,6 +1,6 @@
 import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
-import { poLedger } from './po-ledger.ts';
+import { ledgerNotes, poLedger, type LedgerExclusion } from './po-ledger.ts';
 import { calculateOpenCommitment, type OpenCommitmentOptions, type OpenCommitmentRow } from './measures/openCommitment.ts';
 
 /** Rows supplied by the caller: accepted for a synthetic load only, because nothing here proves where they came from. */
@@ -54,10 +54,12 @@ export async function buildOpenCommitmentFromLoad(
   await writeOpenCommitment(db, load, rows, {
     ...controls, settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code))].sort(),
     company_currencies, currency_decimals,
-  });
+  }, ledger.excluded);
 }
 
-async function writeOpenCommitment(db: any, load: any, rows: OpenCommitmentRow[], options: OpenCommitmentOptions): Promise<void> {
+async function writeOpenCommitment(
+  db: any, load: any, rows: OpenCommitmentRow[], options: OpenCommitmentOptions, ledgerExcluded: LedgerExclusion[] = [],
+): Promise<void> {
   const { SELECT, INSERT } = (cds as any).ql;
   const load_id: string = load.load_id;
   if (options.date_from !== undefined || options.date_to !== undefined) {
@@ -94,5 +96,6 @@ async function writeOpenCommitment(db: any, load: any, rows: OpenCommitmentRow[]
     currency: group.currency, category: group.category, open_commitment: group.total, line_count: group.row_keys.length }));
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.OpenCommitmentGroups').entries(entries));
+    if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'open-commitment', ledgerExcluded)));
   });
 }

@@ -141,7 +141,7 @@ function Page({ view }) {
       <div className="today-grid">
         <Section name="Invoiced" state={sections.invoiced} refresh={refresh}>
           {invoiced && <>
-            <p className="today-meta">Invoiced version {invoiced.summary.version} · supplier classes use this version · posting dates: {invoiced.summary.covered_from} to {invoiced.summary.covered_to}</p>
+            <p className="today-meta">Invoiced version {invoiced.summary.version} · supplier classes use this version · posting-date coverage: {invoiced.summary.covered_from && invoiced.summary.covered_to ? `${invoiced.summary.covered_from} to ${invoiced.summary.covered_to}` : 'unavailable'}</p>
             {invoiced.summary.not_published?.length > 0 && <p role="note" className="today-hint">Invoiced not published for: {invoiced.summary.not_published.join(', ')}.</p>}
             {invoiced.spend.not_published?.length > 0 && <p role="note" className="today-hint">Supplier classes not published for: {invoiced.spend.not_published.join(', ')}.</p>}
             {invoiced.summary.readiness === 'partial' && <p role="status" className="today-hint">Partial coverage: totals below cover the dates reported by the service.</p>}

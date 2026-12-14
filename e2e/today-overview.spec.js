@@ -110,11 +110,13 @@ for (const theme of ['light', 'dark']) {
 
 test('empty service results stay unknown rather than displaying zero', async ({ page }) => {
   await routes(page, {
-    summary: { ...invoice, version: 22, readiness: 'no-data', totals: [] },
+    summary: { ...invoice, version: 22, readiness: 'no-data', covered_from: null, covered_to: null, totals: [] },
     supplierSpend: { version: 22, not_published: [], groups: [] }, groups: [], companies: [],
   });
   await openToday(page);
   await expect(page.getByText('No invoices were returned for this selection.')).toBeVisible();
+  await expect(page.getByText(/posting-date coverage: unavailable/)).toBeVisible();
+  await expect(page.getByText(/posting-date coverage: null/)).toHaveCount(0);
   await expect(page.getByText(/No row version was returned; publication state is unknown/)).toHaveCount(2);
   await expect(page.getByText('An empty response does not establish a zero total.')).toHaveCount(4);
   await expect(page.getByText('$0')).toHaveCount(0);

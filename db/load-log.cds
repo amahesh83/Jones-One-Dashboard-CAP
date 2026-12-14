@@ -16,3 +16,31 @@ entity LoadLog {
       status      : String(8) not null;   // ok | failed
       note        : String(500);
 }
+
+// One row per "run now" (load, build, stage, publish). Admin-started; one at a time (RunLock).
+entity Runs {
+  key run_id       : String(36);
+      started_at   : Timestamp not null;
+      finished_at  : Timestamp;
+      requested_by : String(100) not null;
+      year         : String(4) not null;
+      status       : String(9) not null;   // running | published | partial | failed
+      load_id      : String(36);           // set once the load is complete
+      problem      : String(500);
+}
+
+// What happened to each measure in a run: published, not-published (staged, controls differ or missing) or build-failed.
+entity RunMeasures {
+  key run_id  : String(36);
+  key measure : String(20);
+      status  : String(13) not null;
+      version : Integer;
+      problem : String(500);
+}
+
+// One row at most: the primary key is the lock. A row older than 12 hours is an abandoned run and may be replaced.
+entity RunLock {
+  key name  : String(10);
+      run_id : String(36) not null;
+      since  : Timestamp not null;
+}

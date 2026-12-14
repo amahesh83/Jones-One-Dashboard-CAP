@@ -1,0 +1,104 @@
+// "Run now": load the year from the source into RAW, then for each measure build CORE, stage against the source's control
+// totals and publish what checked out. One run at a time (RunLock). Admin-started through srv/run-service.ts.
+// Each measure stands alone: one that cannot be built or checked does not stop the others, and nothing that failed its
+// controls goes live (publishMeasure refuses anything but a checked version).
+import { randomUUID } from 'node:crypto';
+import cds from '@sap/cds';
+import { buildInvoiced } from '../srv/core-invoiced.ts';
+import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
+import { refuse } from '../srv/scope.ts';
+import type { ControlSource } from './controls.ts';
+import { loadFromSource, type LoadOptions } from './loader.ts';
+
+export interface RunConfig {
+  load: LoadOptions;
+  controls: ControlSource;
+}
+
+export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'build-failed'; version: number | null; problem: string }
+export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
+
+const STALE_MS = 12 * 3_600_000;
+
+interface Job { measure: string; publish: (db: any, version: number) => Promise<void>; run: (db: any, load_id: string, controls: ControlSource, year: string, client: string) => Promise<{ version: number; status: string; problem: string }> }
+export const JOBS: Job[] = [
+  {
+    measure: 'invoiced',
+    publish: publishInvoiced,
+    async run(db, load_id, controls, year, client) {
+      await buildInvoiced(db, load_id);
+      return stageInvoiced(db, load_id, await controls.invoiced({ db, load_id, year, client }));
+    },
+  },
+];
+
+const text = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 500);
+
+/** Takes the single run lock and records the run as running. Refuses (409) while another run holds it. */
+export async function startRun(db: any, requested_by: string, year: string): Promise<string> {
+  const { SELECT, INSERT, DELETE, UPDATE } = (cds as any).ql;
+  const run_id = randomUUID();
+  await db.tx(async (tx: any) => {
+    const [held] = await tx.run(SELECT.from('jod.load.RunLock').where({ name: 'run' }));
+    if (held && Date.now() - new Date(held.since).getTime() < STALE_MS) refuse(409, 'A run is already in progress', 'RunInProgress');
+    if (held) {
+      await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run' }));
+      await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: 'Abandoned: no result after 12 hours', finished_at: new Date().toISOString() })
+        .where({ run_id: held.run_id, status: 'running' }));
+    }
+    const now = new Date().toISOString();
+    await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now }));
+    await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running' }));
+  });
+  return run_id;
+}
+
+/** Does the work of a run that startRun began, and always ends it and releases the lock. */
+export async function executeRun(db: any, run_id: string, config: RunConfig): Promise<RunOutcome> {
+  const { INSERT, UPDATE, DELETE } = (cds as any).ql;
+  const outcome: RunOutcome = { run_id, status: 'failed', load_id: null, problem: '', measures: [] };
+  const year = config.load.year ?? '2025';
+  try {
+    const load = await loadFromSource(db, config.load);
+    if (load.status !== 'complete') {
+      outcome.problem = `Load failed: ${load.problem}`;
+    } else {
+      outcome.load_id = load.load_id;
+      await db.run(UPDATE('jod.load.Runs').set({ load_id: load.load_id }).where({ run_id }));
+      for (const job of JOBS) {
+        const done: MeasureOutcome = { measure: job.measure, status: 'build-failed', version: null, problem: '' };
+        try {
+          const staged = await job.run(db, load.load_id, config.controls, year, config.load.client ?? '300');
+          done.version = staged.version;
+          if (staged.status === 'checked') {
+            await job.publish(db, staged.version);
+            done.status = 'published';
+          } else {
+            done.status = 'not-published';
+            done.problem = staged.problem;
+          }
+        } catch (error) {
+          done.problem = text(error);
+        }
+        outcome.measures.push(done);
+      }
+      const published = outcome.measures.filter((m) => m.status === 'published').length;
+      outcome.status = published === outcome.measures.length ? 'published' : published ? 'partial' : 'failed';
+    }
+  } catch (error) {
+    outcome.problem = text(error);
+  }
+  await db.tx(async (tx: any) => {
+    await tx.run(INSERT.into('jod.load.RunMeasures').entries(outcome.measures.map((m) => ({
+      run_id, measure: m.measure, status: m.status, version: m.version, problem: m.problem }))));
+    await tx.run(UPDATE('jod.load.Runs').set({ status: outcome.status, problem: outcome.problem, finished_at: new Date().toISOString() }).where({ run_id }));
+    await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id }));
+  });
+  return outcome;
+}
+
+/** Start and finish a run in one call (tests, scripts). */
+export async function runNow(db: any, requested_by: string, config: RunConfig): Promise<RunOutcome> {
+  const run_id = await startRun(db, requested_by, config.load.year ?? '2025');
+  return executeRun(db, run_id, config);
+}

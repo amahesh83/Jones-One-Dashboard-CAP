@@ -39,7 +39,7 @@ function useSettings() {
       return result.value;
     } catch (error) {
       if (!mounted.current || generation.current !== currentGeneration || nextController.signal.aborted) return null;
-      setState({ loading: false, rows: null, error });
+      setState((current) => ({ loading: false, rows: current.rows, error }));
       throw error;
     }
   }, []);
@@ -167,7 +167,12 @@ function Page() {
       globalThis.document.getElementById(id)?.focus();
     }
   }, [settings.loading, settings.rows]);
-  const refreshSettings = () => { settings.refresh().catch(() => {}); };
+  const refreshSettings = async () => {
+    try {
+      const rows = await settings.refresh();
+      if (rows) setActionNotice(null);
+    } catch {}
+  };
   const performAction = async (action, setting, payload) => {
     setActionNotice(null);
     await actionWithCsrf(SETTINGS_SERVICE_URL, `odata/v4/settings/${action}`, payload);
@@ -203,7 +208,8 @@ function Page() {
         </div>
         {settings.loading && <p role="status" className="admin-settings-status">Loading settings…</p>}
         {settings.error && <p role="alert" className="admin-settings-error">
-          Settings could not be loaded: {settings.error.message}.{' '}
+          {settings.rows !== null ? 'Settings could not be refreshed. Showing the last successfully loaded values. ' : 'Settings could not be loaded. '}
+          {settings.error.message}.{' '}
           <button type="button" onClick={refreshSettings}>Retry</button>
         </p>}
         {actionNotice && <p role="status" className="admin-settings-action-notice">{actionNotice}</p>}

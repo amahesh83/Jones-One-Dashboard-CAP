@@ -281,12 +281,18 @@ test('does not send an action when the CSRF token is missing', async ({ page }) 
 
 test('a successful change preserves another setting draft and its delayed validation error', async ({ page }) => {
   let rows = settings.map((setting) => ({ ...setting }));
+  let listCalls = 0;
   let releaseRollback;
   let markRollbackStarted;
   const rollbackStarted = new Promise((resolve) => { markRollbackStarted = resolve; });
   const rollbackWaiting = new Promise((resolve) => { releaseRollback = resolve; });
   const posts = [];
   await page.route(/\/odata\/v4\/settings\/list\(\)$/, async (route) => {
+    listCalls += 1;
+    if (listCalls === 2) {
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic refresh unavailable' } }) });
+      return;
+    }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: rows }) });
   });
   await page.route(/\/odata\/v4\/settings\/$/, async (route) => {
@@ -316,15 +322,24 @@ test('a successful change preserves another setting draft and its delayed valida
 
   await deliveryEditor.fill('6');
   await panel.getByRole('button', { name: 'Save change — Days a delivery may be late before it counts as overdue', exact: true }).click();
-  await expect(panel.locator('.admin-settings-action-notice')).toContainText('Days a delivery may be late before it counts as overdue was saved');
+  await expect(panel.locator('.admin-settings-action-notice')).toContainText('was updated, but settings could not be refreshed');
+  await expect(panel.getByRole('alert')).toContainText('Showing the last successfully loaded values');
+  await expect(panel.locator('.admin-setting-card')).toHaveCount(4);
+  await expect(rollbackEditor).toHaveValue('-1');
   const deliveryCard = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
+  await expect(deliveryCard.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('5');
+
+  await panel.getByRole('button', { name: 'Retry' }).click();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.locator('.admin-setting-card')).toHaveCount(4);
   await expect(deliveryCard.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('6');
   await expect(rollbackEditor).toHaveValue('-1');
 
   releaseRollback();
   await expect(panel.getByRole('alert')).toHaveText('Could not update How many earlier versions an admin can go back to: The number of versions must be a whole number from 1 to 5');
   await expect(rollbackEditor).toHaveValue('-1');
-  await expect(panel.locator('.admin-settings-action-notice')).toContainText('Days a delivery may be late before it counts as overdue was saved');
+  await expect(deliveryCard.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('6');
+  expect(listCalls).toBe(3);
   expect(posts).toEqual([
     { name: 'snapshots.rollback_steps', value: '-1' },
     { name: 'timing.overdue_tolerance_days', value: '6' },

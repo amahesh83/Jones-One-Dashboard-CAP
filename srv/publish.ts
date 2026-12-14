@@ -21,6 +21,7 @@ import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts'
 
 const VERSIONS = 'jod.mart.Versions';
 const ACTIVE = 'jod.mart.Active';
+const HISTORY = 'jod.mart.ActiveHistory';
 
 export interface Staged { version: number; status: 'checked' | 'failed'; problem: string }
 
@@ -38,6 +39,16 @@ function differences(actual: ControlTotal[], expected: ControlTotal[]): string {
     return !a || !b || a.lines !== b.lines || !sameAmount(a.total, b.total);
   });
   return wrong.length ? `Control totals differ: ${wrong.sort().join('; ')}`.slice(0, 500) : '';
+}
+
+// Companies and months the live version holds that the new one lacks. Names only, never amounts.
+// A company or month that really leaves the scope is a reviewed code change, not a flag (design note 4, R1).
+async function dropped(tx: any, measure: string, live: number, next: number): Promise<string[]> {
+  const { SELECT } = (cds as any).ql;
+  const groups = async (version: number): Promise<Set<string>> => new Set<string>((await tx.run(SELECT.from('jod.mart.ControlTotals')
+    .columns('company_code', 'period').where({ measure, version }))).map((c: any) => `${c.company_code} ${c.period}`));
+  const [held, wanted] = [await groups(live), await groups(next)];
+  return [...held].filter((key) => !wanted.has(key)).sort();
 }
 
 // `expected` is the source system's own totals for the load, never totals derived from the rows here.
@@ -79,13 +90,32 @@ export async function activeVersion(db: any, measure = 'invoiced'): Promise<numb
   return active?.version ?? null;
 }
 
+// The versions the live pointer has been on, oldest first, ending with the live one: a publish pushes, a rollback pops.
+// A pointer from before the history existed has no rows, so what Active says stands in for them.
+async function lineage(tx: any, active: any): Promise<number[]> {
+  const { SELECT } = (cds as any).ql;
+  const moves = await tx.run(SELECT.from(HISTORY).where({ measure: active.measure }).orderBy('seq'));
+  if (!moves.length) return [active.previous, active.version].filter((v) => v != null);
+  const stack: number[] = [];
+  for (const m of moves) m.action === 'published' ? stack.push(m.version) : stack.pop();
+  return stack;
+}
+
 // One row changes, and only if it still says what we read: readers see the old version or the new one.
-async function move(tx: any, measure: string, from: number, to: number, previous: number | null): Promise<void> {
-  const { UPDATE } = (cds as any).ql;
+// The move and its history row are written together; `previous` is the next step back after the move.
+async function move(tx: any, active: any, to: number, action: 'published' | 'rolled-back'): Promise<void> {
+  const { SELECT, UPDATE, INSERT } = (cds as any).ql;
+  const before = await lineage(tx, active);
+  const after = action === 'published' ? [...before, to] : before.slice(0, -1);
   const changed = await tx.run(UPDATE(ACTIVE)
-    .set({ version: to, previous, changed_at: new Date().toISOString() })
-    .where({ measure, version: from }));
+    .set({ version: to, previous: after.at(-2) ?? null, changed_at: new Date().toISOString() })
+    .where({ measure: active.measure, version: active.version }));
   if (changed !== 1) throw new Error('The live version changed meanwhile');
+  const [{ last }] = await tx.run(SELECT.from(HISTORY).columns('max(seq) as last').where({ measure: active.measure }));
+  const at = new Date().toISOString();
+  const rows: { action: string; version: number }[] = !last && before.length ? before.map((version) => ({ action: 'published', version })) : [];
+  rows.push({ action, version: to });
+  await tx.run(INSERT.into(HISTORY).entries(rows.map((row, i) => ({ measure: active.measure, seq: (last ?? 0) + i + 1, at, ...row }))));
 }
 
 export async function publishMeasure(db: any, measure: string, version: number): Promise<void> {
@@ -95,23 +125,37 @@ export async function publishMeasure(db: any, measure: string, version: number):
     if (batch?.status !== 'checked') throw new Error('Only a checked version can go live');
     const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
     if (!active) {
-      await tx.run(INSERT.into(ACTIVE).entries({ measure, version, previous: null, changed_at: new Date().toISOString() }));
+      const at = new Date().toISOString();
+      await tx.run(INSERT.into(ACTIVE).entries({ measure, version, previous: null, changed_at: at }));
+      await tx.run(INSERT.into(HISTORY).entries({ measure, seq: 1, version, action: 'published', at }));
       return;
     }
     if (version <= active.version) throw new Error('Only a newer version can be published; use rollback to go back');
-    await move(tx, measure, active.version, version, active.version);
+    const missing = await dropped(tx, measure, active.version, version);
+    if (missing.length) throw new Error(`Version drops published company and month groups: ${missing.join('; ')}`.slice(0, 500));
+    await move(tx, active, version, 'published');
   });
 }
 
-// Data-only: points at the version that was live before. One step back; nothing is deleted.
-export async function rollbackMeasure(db: any, measure: string): Promise<number> {
+// Data-only: moves the pointer one step back, on the caller's transaction, so a caller (the admin rollback) can write
+// its audit row in the same change. Repeatable while there is something left to go back to. Nothing is deleted.
+export async function rollbackOn(tx: any, measure: string): Promise<{ from: number; to: number }> {
   const { SELECT } = (cds as any).ql;
-  return db.tx(async (tx: any) => {
-    const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
-    if (!active?.previous) throw new Error('No previous version to go back to');
-    await move(tx, measure, active.version, active.previous, null);
-    return active.previous;
-  });
+  const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
+  if (!active?.previous) throw new Error('No previous version to go back to');
+  await move(tx, active, active.previous, 'rolled-back');
+  return { from: active.version, to: active.previous };
+}
+
+export async function rollbackMeasure(db: any, measure: string): Promise<number> {
+  return (await db.tx((tx: any) => rollbackOn(tx, measure))).to;
+}
+
+// The versions a rollback can reach, nearest first. How many steps an admin is offered is their rule, not this one's.
+export async function rollbackChain(db: any, measure: string): Promise<number[]> {
+  const { SELECT } = (cds as any).ql;
+  const [active] = await db.run(SELECT.from(ACTIVE).where({ measure }));
+  return active ? (await lineage(db, active)).slice(0, -1).reverse() : [];
 }
 
 // Invoiced: the totals come from its CORE lines, in each company's own currency decimals.

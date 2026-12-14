@@ -1,0 +1,188 @@
+// Snapshots and rollback (step 7.5, server part): admins only, one step back, atomic with its audit row, nothing deleted.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test, { after } from 'node:test';
+import cds from '@sap/cds';
+import { rollback } from '../srv/admin-snapshots.ts';
+import { activeVersion, publishMeasure, rollbackChain, rollbackMeasure, stageMeasure } from '../srv/publish.ts';
+import { addUser, startServer } from './server.js';
+
+const claim = { roles: ['DASH_Viewer', 'DASH_Admin'] }; // claims that must count for nothing
+const { db, call, stop } = await startServer({ root: claim, viewer: claim, tech: claim, nobody: claim }, { access: 'table' });
+after(stop);
+await addUser(db, 'root', 'admin');
+await addUser(db, 'viewer', 'viewer');
+await addUser(db, 'tech', 'technical');
+
+const { SELECT, INSERT } = cds.ql;
+const json = { 'content-type': 'application/json' };
+const rollbackCall = (user, measure) => call(user, 'snapshots/rollbackMeasure', { method: 'POST', headers: json, body: JSON.stringify({ measure }) });
+const overview = async () => (await call('root', 'snapshots/overview()')).body.value;
+const versions = async (measure) => (await call('root', `snapshots/versions(measure='${measure}')`)).body.value;
+// Only the rollback rows: setting changes are 'config' rows too.
+const audit = () => db.run(SELECT.from('jod.audit.Events').where({ action: 'config', subject: { like: 'snapshot:%' } }).orderBy('at'));
+const active = (measure, on = db) => on.run(SELECT.from('jod.mart.Active').where({ measure }));
+
+const group = (company, period = '2026-01') => ({ company_code: company, period, basis: 'LOCAL', currency: 'EUR', lines: 1, total: '1.00' });
+// A staged version of a measure with the given groups, no CORE rows; wrong controls make it a failed one.
+async function stage(on, measure, companies, controls = companies.map((c) => group(c))) {
+  const load_id = randomUUID();
+  await on.run(INSERT.into('jod.raw.Loads').entries({ load_id, source: 'synthetic', client: '300', loaded_at: new Date().toISOString() }));
+  return stageMeasure(on, measure, load_id, controls, async () => companies.map((c) => group(c)));
+}
+async function publishTwo(on, measure) {
+  const one = await stage(on, measure, ['S001']);
+  await publishMeasure(on, measure, one.version);
+  const two = await stage(on, measure, ['S001', 'S002']);
+  await publishMeasure(on, measure, two.version);
+  return [one.version, two.version];
+}
+
+test('only an admin may use it; a viewer, a technical user, a person with no row and no sign-in may not', async () => {
+  await publishTwo(db, 'paid');
+  for (const user of ['viewer', 'tech', 'nobody']) {
+    assert.equal((await call(user, 'snapshots/overview()')).status, 403, user);
+    assert.equal((await call(user, "snapshots/versions(measure='paid')")).status, 403, user);
+    assert.equal((await rollbackCall(user, 'paid')).status, 403, user);
+  }
+  assert.equal((await rollbackCall(null, 'paid')).status, 401);
+  assert.equal((await call(null, 'snapshots/overview()')).status, 401);
+  assert.deepEqual((await active('paid'))[0].version, 2, 'nothing moved');
+  assert.deepEqual(await audit(), []);
+});
+
+// paid: versions 1 and 2 published (see the first test), 3 staged but failed, 4 published. Live 4, chain 2 then 1.
+const publishFourth = async () => {
+  await stage(db, 'paid', ['S001', 'S002'], [group('S001'), group('S002', '2026-02')]); // version 3: failed
+  const four = await stage(db, 'paid', ['S001', 'S002']);
+  await publishMeasure(db, 'paid', four.version);
+  return four.version;
+};
+
+test('the overview shows what is live, the versions an admin can go back to, and whether a step back exists', async () => {
+  await publishTwo(db, 'received');
+  const first = await stage(db, 'open-commitment', ['S001']);
+  await publishMeasure(db, 'open-commitment', first.version);
+  await stage(db, 'lifecycle', ['S001']); // staged, not published
+  const four = await publishFourth();
+  assert.equal(four, 4);
+  const rows = await overview();
+  assert.deepEqual(rows.map((r) => r.measure), ['open-commitment', 'paid', 'received'], 'only published measures, by name');
+  const by = Object.fromEntries(rows.map((r) => [r.measure, r]));
+  assert.deepEqual([by.paid.live_version, by.paid.previous_version, by.paid.rollback_targets, by.paid.can_roll_back], [4, 2, [2, 1], true]);
+  assert.deepEqual([by.received.live_version, by.received.rollback_targets], [2, [1]]);
+  assert.deepEqual([by['open-commitment'].live_version, by['open-commitment'].previous_version, by['open-commitment'].rollback_targets, by['open-commitment'].can_roll_back], [1, null, [], false]);
+  assert.match(by.paid.live_since, /^\d{4}-\d\d-\d\dT/);
+});
+
+test('versions: newest first, live, next step and reachable ones marked, failed ones shown with the groups that differed', async () => {
+  const list = await versions('paid');
+  assert.deepEqual(list.map((v) => v.version), [4, 3, 2, 1]);
+  assert.deepEqual(list.map((v) => v.status), ['checked', 'failed', 'checked', 'checked']);
+  assert.deepEqual(list.map((v) => [v.is_live, v.is_previous, v.is_rollback_target]),
+    [[true, false, false], [false, false, false], [false, true, true], [false, false, true]]);
+  assert.match(list[1].problem, /^Control totals differ: S002 2026-01 LOCAL EUR; S002 2026-02 LOCAL EUR$/);
+  assert.doesNotMatch(JSON.stringify(list), /1\.00/, 'never an amount');
+  assert.match(list[0].loaded_at, /^\d{4}-\d\d-\d\dT/);
+  const unpublished = await versions('lifecycle');
+  assert.ok(unpublished.length === 1 && unpublished.every((v) => !v.is_live && !v.is_previous && !v.is_rollback_target));
+});
+
+test('the rollback steps setting cuts the offer: 1 offers only the next step back, and it is a setting like any other', async () => {
+  const setting = (value) => call('root', 'settings/set', { method: 'POST', headers: json, body: JSON.stringify({ name: 'snapshots.rollback_steps', value }) });
+  assert.equal((await setting('1')).status, 204);
+  assert.deepEqual((await overview()).find((r) => r.measure === 'paid').rollback_targets, [2]);
+  assert.deepEqual((await versions('paid')).map((v) => v.is_rollback_target), [false, false, true, false]);
+  for (const bad of ['0', '6', '2.5', '"2"']) assert.equal((await setting(bad)).status, 400, bad);
+  assert.equal((await setting('2')).status, 204);
+  assert.deepEqual((await overview()).find((r) => r.measure === 'paid').rollback_targets, [2, 1]);
+  assert.deepEqual(await rollbackChain(db, 'paid'), [2, 1], 'the chain itself is not cut, only the offer');
+  await call('root', 'settings/reset', { method: 'POST', headers: json, body: JSON.stringify({ name: 'snapshots.rollback_steps' }) });
+});
+
+test('versions lists the newest 20 only, and a bad measure name is refused', async () => {
+  for (let i = 0; i < 22; i += 1) await stage(db, 'po-counts', ['S001']);
+  const list = await versions('po-counts');
+  assert.equal(list.length, 20);
+  assert.deepEqual(list.map((v) => v.version), Array.from({ length: 20 }, (_, i) => 22 - i));
+  for (const bad of ['', 'Paid', '../x', 'a b', 'x'.repeat(21), '1abc']) {
+    assert.equal((await call('root', `snapshots/versions(measure='${encodeURIComponent(bad)}')`)).status, 400, JSON.stringify(bad));
+  }
+});
+
+test('rollback is refused, and changes and records nothing, when there is nothing to go back to or the name is wrong', async () => {
+  const before = JSON.stringify([await active('open-commitment'), await audit()]);
+  const one = await rollbackCall('root', 'open-commitment');
+  assert.equal(one.status, 409, 'one version only');
+  assert.equal(one.body.error.code, 'NoPreviousVersion');
+  assert.match(one.body.error.message, /no earlier version/);
+  const none = await rollbackCall('root', 'invoiced');
+  assert.equal(none.status, 404, 'never published');
+  assert.equal(none.body.error.code, 'NotPublished');
+  for (const bad of ['', 'Paid', '../x', 'x'.repeat(21), 'paid ']) assert.equal((await rollbackCall('root', bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await call('root', 'snapshots/rollbackMeasure', { method: 'POST', headers: json, body: '{}' })).status, 400);
+  assert.equal(JSON.stringify([await active('open-commitment'), await audit()]), before);
+});
+
+test('rollback can be repeated, each step audited, nothing is deleted, and the chain ends with a refusal', async () => {
+  const kept = JSON.stringify(await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'paid' })));
+  assert.equal((await rollbackCall('root', 'paid')).status, 204);
+  let [row] = await active('paid');
+  assert.deepEqual([row.version, row.previous], [2, 1]);
+  assert.equal(await activeVersion(db, 'paid'), 2, 'readers see it on the next request');
+  assert.deepEqual((await overview()).find((r) => r.measure === 'paid').rollback_targets, [1]);
+  assert.equal((await rollbackCall('root', 'paid')).status, 204);
+  [row] = await active('paid');
+  assert.deepEqual([row.version, row.previous], [1, null]);
+  assert.equal(JSON.stringify(await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'paid' }))), kept, 'no version removed');
+  const [first, second] = await audit();
+  assert.deepEqual([first.user_id, first.subject], ['root', 'snapshot:paid']);
+  assert.equal(first.filter, '{"after":{"live":2},"before":{"live":4},"rollback":true,"setting":"snapshot:paid"}');
+  assert.equal(second.filter, '{"after":{"live":1},"before":{"live":2},"rollback":true,"setting":"snapshot:paid"}');
+  assert.equal((await rollbackCall('root', 'paid')).status, 409);
+  assert.equal((await audit()).length, 2);
+  const history = await db.run(SELECT.from('jod.mart.ActiveHistory').where({ measure: 'paid' }).orderBy('seq'));
+  assert.deepEqual(history.map((h) => [h.version, h.action]),
+    [[1, 'published'], [2, 'published'], [4, 'published'], [2, 'rolled-back'], [1, 'rolled-back']]);
+  assert.deepEqual((await versions('paid')).map((v) => [v.version, v.is_live]), [[4, false], [3, false], [2, false], [1, true]]);
+});
+
+test('it gives the same result as rollbackMeasure', async () => {
+  const twin = await cds.deploy(await cds.load('db')).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  twin.model = cds.compile.for.nodejs(await cds.load('db'));
+  await publishTwo(twin, 'allocation');
+  await rollbackMeasure(twin, 'allocation');
+  await publishTwo(db, 'allocation');
+  assert.equal((await rollbackCall('root', 'allocation')).status, 204);
+  const [byPublish] = await active('allocation', twin);
+  const [byAdmin] = await active('allocation');
+  assert.deepEqual([byAdmin.version, byAdmin.previous], [byPublish.version, byPublish.previous]);
+  const rows = (on) => on.run(SELECT.from('jod.mart.ActiveHistory').where({ measure: 'allocation' }).orderBy('seq'))
+    .then((list) => list.map((h) => [h.seq, h.version, h.action]));
+  assert.deepEqual(await rows(db), await rows(twin));
+});
+
+test('a rollback is rolled back with its audit row and its history row when the audit write fails', async () => {
+  await publishTwo(db, 'timing');
+  const state = async () => JSON.stringify([await active('timing'), await db.run(SELECT.from('jod.mart.ActiveHistory').where({ measure: 'timing' }))]);
+  const before = await state();
+  await db.run('CREATE TRIGGER audit_down BEFORE INSERT ON jod_audit_Events BEGIN SELECT RAISE(ABORT, \'audit down\'); END');
+  try {
+    const response = await rollbackCall('root', 'timing');
+    assert.ok(response.status >= 500, `status ${response.status}`);
+  } finally { await db.run('DROP TRIGGER audit_down'); }
+  assert.equal(await state(), before, 'no audit, no rollback');
+  assert.equal((await rollbackCall('root', 'timing')).status, 204, 'works afterwards');
+});
+
+test('if the live version changes between the read and the move, nothing is changed', async () => {
+  await publishTwo(db, 'fiscal-periods');
+  const racing = {
+    run: async (query) => {
+      if (query.UPDATE) await db.run(cds.ql.UPDATE('jod.mart.Active').set({ version: 99 }).where({ measure: 'fiscal-periods' }));
+      return db.run(query);
+    },
+  };
+  await assert.rejects(rollback(racing, 'root', 'fiscal-periods'), { status: 409, code: 'VersionChanged' });
+  assert.equal((await active('fiscal-periods'))[0].version, 99, 'the other change stands, ours did not happen');
+});

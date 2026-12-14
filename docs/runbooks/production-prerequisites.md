@@ -43,7 +43,7 @@ Stop if an entitlement is missing: `cf deploy` fails at service creation. Check 
 | Instance id noted for `database_id` | You have the instance GUID. It goes only in `deploy/prd.mtaext` | Owner |
 | Allowed connections | Not "all IP addresses". BTP plus the one outgoing address of the managed DP Agent host, and nothing else. Do **not** copy the test setting (deviation D1) | BTP admin, owner |
 | Backups | Automatic backup is on and its retention is written down | BTP admin |
-| Dedicated or shared | Own instance, or a written arrangement with the other app's owner (open item O1 in part 1) | Owner |
+| Dedicated or shared | Own instance, or a written arrangement with the other app's owner (open item O2 in part 1) | Owner |
 | HDI container | **Not created by hand.** `cf deploy` creates `jod-db` (hana, plan `hdi-shared`) in the instance named by `database_id` | Deploy |
 
 With `database_id` left as the placeholder GUID the deploy fails on purpose. The test deploy set no

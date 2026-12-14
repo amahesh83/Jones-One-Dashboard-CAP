@@ -118,7 +118,7 @@ needed for S8 to S12, the owner adds and then removes it through the app so the 
 | Wrong numbers are live | Roll that measure back one step in the admin snapshots page or `/odata/v4/snapshots/` (`rollbackMeasure`). Nothing is deleted. Check the other measures are on the same load | Published pointer moves; raw rows stay |
 | A load is bad and not yet published | Do not publish. Make a **new** load. A staged load cannot be staged again (`nightly-run-gaps.md`) | None live |
 | The very first deploy fails or is unsafe | Stop the apps: `cf stop jod-approuter` then `cf stop jod-srv`. Fix. Do not delete `jod-db` or `jod-uaa` without an owner decision | None |
-| Database damage or lost data | Instance recovery of the **whole** HANA Cloud instance, run by the BTP admin. It rewinds every app on the instance (open item O1). Not a one-container restore | Loses everything after the recovery point |
+| Database damage or lost data | Instance recovery of the **whole** HANA Cloud instance, run by the BTP admin. It rewinds every app on the instance (open item O2). Not a one-container restore | Loses everything after the recovery point |
 | Anyone suspects a leak | Stop `jod-approuter`, tell the owner, keep the logs, rotate every credential that could be involved | |
 
 The compatibility rule that makes the first row safe: every database change must work with the previous app

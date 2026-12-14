@@ -1,6 +1,6 @@
 using { jod.core } from './core-dpc';
 using { jod.mart.Versions } from './mart';
-using { jod.raw.Loads, jod.raw.T001 } from './raw';
+using { jod.raw.Loads, jod.raw.T001, jod.raw.LFA1 } from './raw';
 
 namespace jod.mart;
 
@@ -57,6 +57,7 @@ view DpcChains as select from core.DpcChains as chain
   inner join Versions as batch on batch.load_id = chain.load_id and batch.measure = 'down-payment-chains' and batch.status = 'checked'
   inner join Loads as load on load.load_id = chain.load_id
   inner join T001 as company on company.load_id = chain.load_id and company.MANDT = load.client and company.BUKRS = chain.company_code
+  left join LFA1 as supplier on supplier.load_id = chain.load_id and supplier.MANDT = load.client and supplier.LIFNR = chain.vendor_code
 {
   key batch.version,
   key chain.company_code,
@@ -66,6 +67,7 @@ view DpcChains as select from core.DpcChains as chain
       chain.purchase_order,
       chain.purchase_order_item,
       chain.vendor_code,
+      supplier.NAME1 as vendor_name,
       chain.flags,
       chain.certified_period,
       chain.certified_running_total,

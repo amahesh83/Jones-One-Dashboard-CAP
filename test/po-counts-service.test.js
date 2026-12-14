@@ -37,6 +37,10 @@ async function seedLoad(db, companies = ['S001', 'S002']) {
     load_id, source: 'synthetic', MANDT: '300', BUKRS, WAERS: 'JPY', BUTXT: `Synthetic ${BUKRS}`,
   }));
   await db.run(cds.ql.INSERT.into('jod.raw.T001').entries(companyRows));
+  // V1 has a supplier name; V2 has none, so its name stays empty rather than guessed.
+  await db.run(cds.ql.INSERT.into('jod.raw.LFA1').entries([
+    { load_id, source: 'synthetic', MANDT: '300', LIFNR: 'V1', NAME1: 'Synthetic Supplier V1' },
+  ]));
   return load_id;
 }
 
@@ -76,7 +80,7 @@ test('PO counts publish current F07 and vendor results for scoped OData reads an
   assert.equal(vendorExport.status, 200, JSON.stringify(vendorExport.body));
   const vendorLines = vendorExport.bytes.toString('utf8').replace(/^\uFEFF/, '').split('\r\n')
     .filter((line) => line && !line.startsWith('# '));
-  assert.ok(vendorLines.includes('S001,Synthetic S001,2025-01-01,2025-01-31,V1,EUR,2'));
+  assert.ok(vendorLines.includes('S001,Synthetic S001,2025-01-01,2025-01-31,V1,Synthetic Supplier V1,EUR,2'));
 });
 
 test('PO counts preserve the selected company/date coverage while leaving empty groups absent', async (t) => {

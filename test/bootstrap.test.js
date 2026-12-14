@@ -14,7 +14,12 @@ import { chosenCompanies } from '../srv/scope.ts';
 import { addUser, grant, publishSynthetic, startServer } from './server.js';
 
 const claim = { roles: ['DASH_Viewer', 'DASH_Admin'] }; // claims that must count for nothing
-const users = { 'Boss@Example.test': claim, 'ops@example.test': claim, plain: claim, viewer: claim, limited: claim, stranger: claim };
+const KELVIN = '\u212Aate@example.test'; // looks like "kate@example.test"; Unicode lower-casing turns the first letter into "k"
+const NBSP = '\u00A0kate@example.test'; // a no-break space in front; trim() would drop it
+const users = {
+  'Boss@Example.test': claim, 'ops@example.test': claim, plain: claim, viewer: claim, limited: claim, stranger: claim,
+  'kate@example.test': claim, 'Kate@Example.test': claim, [KELVIN]: claim, [NBSP]: claim,
+};
 const { db, call, stop } = await startServer(users, { access: 'table' });
 after(stop);
 const { SELECT, UPDATE, DELETE, INSERT } = cds.ql;
@@ -37,8 +42,10 @@ async function reset() {
 await publishSynthetic(db);
 
 test('names are matched ignoring case, blanks and repeats are dropped, and non-text is ignored', () => {
-  assert.equal(normalizeId('  Boss@Example.TEST '), 'boss@example.test');
-  const env = { jod: { admins: ['Boss@Example.test', 'boss@example.TEST', '', '  ', 7, null, 'ops@example.test'] } };
+  assert.equal(normalizeId('Boss@Example.TEST'), 'boss@example.test');
+  assert.equal(normalizeId(' Boss@Example.TEST'), ' boss@example.test', 'a sign-in id is never trimmed');
+  // Blanks around an id in a deployment list are typing slips and go; the list holds the folded form.
+  const env = { jod: { admins: ['Boss@Example.test', ' boss@example.TEST ', '', '  ', 7, null, 'ops@example.test'] } };
   assert.deepEqual(namedAdmins(env), ['boss@example.test', 'ops@example.test']);
   assert.equal(isNamedAdmin('BOSS@example.test', env), true);
   assert.equal(isNamedAdmin('toString', env), false);
@@ -296,4 +303,40 @@ test('started through cds-serve with an empty table, the named admins can use th
     child.removeAllListeners('exit');
     child.kill();
   }
+});
+
+// Review R1: a different person's sign-in id must never turn into a named admin's id. Only A to Z are folded and
+// the sign-in id is not trimmed, so these two lookalikes stay what they are and find nothing.
+test('lookalike sign-in ids (Kelvin sign, leading no-break space) never become a named admin', async () => {
+  await reset();
+  settings(['kate@example.test'], ['kate@example.test']);
+  await bootstrapAdmins(db);
+  assert.equal(normalizeId(KELVIN), KELVIN);
+  assert.equal(normalizeId(NBSP), NBSP);
+  assert.equal(normalizeId(KELVIN.toLowerCase()), 'kate@example.test', 'the very lower-casing that must not be used');
+  for (const lookalike of [KELVIN, NBSP]) {
+    assert.equal(isNamedAdmin(lookalike), false);
+    assert.equal(await isSuperAdmin(db, lookalike), false);
+    assert.equal(await heldCompanies(db, lookalike).then((held) => held.length), 0);
+  }
+  // The real id, in any ASCII case, is the named admin; the lookalikes are refused everywhere.
+  for (const real of ['kate@example.test', 'Kate@Example.test']) {
+    assert.equal((await call(real, 'audit/Events')).status, 200, real);
+    assert.equal((await call(real, 'access-admin/Users')).status, 200, real);
+  }
+  for (const lookalike of [KELVIN, NBSP]) {
+    assert.equal((await call(lookalike, 'audit/Events')).status, 403, JSON.stringify(lookalike));
+    assert.equal((await call(lookalike, 'access-admin/Users')).status, 403, JSON.stringify(lookalike));
+    assert.equal((await call(lookalike, 'companies/myCompanies()')).status, 403, JSON.stringify(lookalike));
+  }
+  // No user row was created for a lookalike either.
+  assert.deepEqual((await rows()).map((r) => r.user_id), ['kate@example.test']);
+});
+
+test('an admin cannot add a lookalike id as a second copy of a named admin', async () => {
+  await reset();
+  settings(['kate@example.test', 'ops@example.test']);
+  await bootstrapAdmins(db);
+  assert.equal((await post('kate@example.test', 'setUser', { user_id: KELVIN, role: 'admin', enabled: true })).status, 403, 'not a named admin');
+  assert.equal((await post('kate@example.test', 'setUser', { user_id: NBSP, role: 'viewer', enabled: true })).status, 400, 'surrounding blank');
 });

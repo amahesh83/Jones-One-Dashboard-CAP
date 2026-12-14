@@ -42,8 +42,13 @@ export const rolesFor = (role: string | null): string[] =>
   (role && Object.hasOwn(ROLE_MAP, role) ? ROLE_MAP[role] : []);
 
 // User ids are matched ignoring letter case (decision 29): the table, the audit trail and the named-admin list all
-// hold the lower-case form, so a sign-in id that only differs in case still finds its row.
-export const normalizeId = (id: unknown): string => String(id).trim().toLowerCase();
+// hold the lower-case form, so a sign-in id that only differs in case still finds its row. Only the ASCII letters
+// A to Z are folded, and a sign-in id is never trimmed: full Unicode lower-casing turns the Kelvin sign (U+212A)
+// into "k", and trimming drops no-break spaces, so a different person's id could become a named admin's.
+export const normalizeId = (id: unknown): string => String(id).replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+// An id from a deployment list: blanks around it are typing slips, so they go, then it is folded as above.
+const listId = (id: string): string => normalizeId(id.trim());
 
 // The same user (id, attributes, sign-in details) with the table's roles instead of the claimed ones.
 export function withTableRoles(user: any, role: string | null): any {
@@ -66,7 +71,7 @@ function tableRoles(_req: any, _res: any, next: (error?: unknown) => void): void
 // Decision 26: the named admins of decision 14 are a deployment setting (`jod.admins`). Lower case, no blanks, no
 // repeats. Only the owner sets it, in the deployment's own extension file.
 export const namedAdmins = (env: any = (cds as any).env): string[] =>
-  [...new Set([env.jod?.admins ?? []].flat().filter((id: unknown) => typeof id === 'string').map(normalizeId).filter(Boolean))];
+  [...new Set([env.jod?.admins ?? []].flat().filter((id: unknown) => typeof id === 'string').map(listId).filter(Boolean))];
 
 export const isNamedAdmin = (user_id: unknown, env: any = (cds as any).env): boolean =>
   typeof user_id === 'string' && namedAdmins(env).includes(normalizeId(user_id));
@@ -75,7 +80,7 @@ export const isNamedAdmin = (user_id: unknown, env: any = (cds as any).env): boo
 // the table, so taking either away takes the extra reach away on the very next request. A named admin who is not
 // on that list is an ordinary admin, who holds only the companies given to them.
 export const superAdmins = (env: any = (cds as any).env): string[] =>
-  [...new Set([env.jod?.super_admins ?? []].flat().filter((id: unknown) => typeof id === 'string').map(normalizeId).filter(Boolean))];
+  [...new Set([env.jod?.super_admins ?? []].flat().filter((id: unknown) => typeof id === 'string').map(listId).filter(Boolean))];
 
 export async function isSuperAdmin(db: any, user_id: string): Promise<boolean> {
   return superAdmins().includes(normalizeId(user_id)) && (await roleOf(db, user_id)) === 'admin';

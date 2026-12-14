@@ -16,7 +16,9 @@ the same way everywhere. The rules are the FY2025 oracle's (`docs/test-evidence/
 | Deleted lines | Consumed = larger of received and invoiced, never more than the net. Other lines carry no consumed value |
 | Listed, not dropped | Unknown category, negative net, no PO rate for a foreign line, or history in another currency than the company's: the line goes to `excluded` with its reason |
 
-Used by Committed now. Open Commitment, Commitment Ageing, PO Counts, Allocation and Lifecycle read the same rows in later PRs.
+Used by Committed now, which writes the exclusions as notes. Open Commitment, Commitment Ageing, PO Counts, Allocation and Lifecycle read the same rows in later PRs.
 
 Not proven: the first jod-dev run (the ledger reads whole RAW tables into memory, like Received; if memory is a problem it needs the
-same chunking as the loader). The excluded lines are not stored yet.
+same chunking as the loader). Excluded lines are stored per measure as counts by company and reason (`jod.core.LedgerNotes`).
+
+History: the ledger reads the load's EKBE rows, which the loader fetches by posting year (`GJAHR`). If more years are loaded later, the cohort's history will include events of those years too.

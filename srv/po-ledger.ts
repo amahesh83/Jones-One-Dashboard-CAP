@@ -164,3 +164,15 @@ export async function poLedger(db: any, load_id: string, year?: string): Promise
   }
   return { lines, excluded };
 }
+
+/** The ledger's exclusions as stored rows: one per company and reason, with how many lines. */
+export function ledgerNotes(load_id: string, measure: string, excluded: LedgerExclusion[]): Record<string, unknown>[] {
+  const counts = new Map<string, { company_code: string; reason: string; items: number }>();
+  for (const line of excluded) {
+    const key = `${line.company_code}\0${line.reason}`;
+    const found = counts.get(key) ?? { company_code: line.company_code, reason: line.reason, items: 0 };
+    found.items += 1;
+    counts.set(key, found);
+  }
+  return [...counts.values()].map((note) => ({ load_id, measure, ...note }));
+}

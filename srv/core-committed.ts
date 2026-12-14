@@ -1,5 +1,5 @@
 import cds from '@sap/cds';
-import { poLedger } from './po-ledger.ts';
+import { ledgerNotes, poLedger } from './po-ledger.ts';
 import { calculateCommitted, type CommittedControl, type CommittedRow } from './measures/committed.ts';
 import { parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 
@@ -91,5 +91,8 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.CommittedLines').entries(entries));
     if (coverageRows.length) await tx.run(INSERT.into('jod.core.CommittedCoverage').entries(coverageRows));
+    // Lines the ledger could not value: kept as counts per company and reason, never dropped silently.
+    const notes = ledgerNotes(load_id, 'committed', ledger.excluded);
+    if (notes.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(notes));
   });
 }

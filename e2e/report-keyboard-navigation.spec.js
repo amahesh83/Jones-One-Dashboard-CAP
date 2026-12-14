@@ -16,6 +16,24 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   const reportLinks = reports.getByRole('button');
   await expect(reportLinks.first()).toBeFocused();
   await expect(reportLinks.first()).toHaveAccessibleName('Invoiced');
+  for (let index = 1; index < await reportLinks.count(); index += 1) await page.keyboard.press('Tab');
+  await expect(reportLinks.last()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(menuButton).toBeFocused();
+
+  await menuButton.press('Enter');
+  await expect(reportLinks.first()).toBeFocused();
+  const primaryLinks = page.getByRole('navigation', { name: 'Primary' }).getByRole('button');
+  for (let index = 0; index < await primaryLinks.count(); index += 1) await page.keyboard.press('Shift+Tab');
+  await expect(primaryLinks.first()).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
+
+  await menuButton.focus();
+  await menuButton.press('Enter');
+  await expect(reportLinks.first()).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.locator('.report-page-heading h1', { hasText: 'Invoiced' })).toBeVisible();
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');

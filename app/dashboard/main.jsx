@@ -74,6 +74,7 @@ function App({ pages }) {
   const mobileMenuButtonRef = useRef(null);
   const mainContentRef = useRef(null);
   const sidebarRef = useRef(null);
+  const skipLinkRef = useRef(null);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const selectedPage = registered.find((page) => page.id === selected);
@@ -133,6 +134,20 @@ function App({ pages }) {
           options[next].focus();
         }
       }
+      if (menuOpen && event.key === 'Tab' && window.matchMedia('(max-width: 680px)').matches) {
+        const controls = [...(sidebarRef.current?.querySelectorAll('button:not([disabled])') || [])]
+          .filter((control) => control.getClientRects().length);
+        const leavingForward = !event.shiftKey && controls.at(-1) === document.activeElement;
+        const leavingBackward = event.shiftKey && controls[0] === document.activeElement;
+        if (leavingForward || leavingBackward) {
+          event.preventDefault();
+          setMenuOpen(false);
+          requestAnimationFrame(() => {
+            if (leavingForward) mobileMenuButtonRef.current?.focus();
+            else skipLinkRef.current?.focus();
+          });
+        }
+      }
       if (event.key === 'Escape') {
         if (paletteOpen) {
           setPaletteOpen(false);
@@ -165,7 +180,7 @@ function App({ pages }) {
 
   return (
     <div className={`app-shell menu-${menuPosition}${compactHeader ? ' compact-header' : ''}`}>
-      <a className="skip-link" href="#main-content">Skip to content</a>
+      <a ref={skipLinkRef} className="skip-link" href="#main-content">Skip to content</a>
       <aside ref={sidebarRef} className={`sidebar${menuOpen ? ' menu-open' : ''}`} aria-label="Main navigation">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">J</span>

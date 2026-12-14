@@ -26,8 +26,17 @@ Rules that apply: synthetic data only in git; QAS client 300, FY2025, display on
 
 1. After a pilot reload (for example EKBE by invoice year), run `sql/00` to `sql/90` against the new pilot schema into a fresh oracle schema.
 2. Compare the new oracle with the previous one (`EXCEPT` both ways) to see exactly what moved.
-3. Point the app's measure tests at `EXP_*` for the company, month and currency of interest; read the tolerance and the "lower bound" flags in [test-cases.md](test-cases.md).
+3. Point the app's measure tests at `EXP_*` for the company, month and currency of interest; read the tolerance flags in [test-cases.md](test-cases.md) (the "lower bound" flags for the EKBE-dependent measures are lifted by the reload above, except Timing for older POs).
 
-## Important caveat: EKBE was loaded by PO date
+## EKBE reload (14 Dec 2026): what changed
 
-The pilot's EKBE holds history for POs dated in 2025, so it misses 48,521 invoice lines (13.2%) for older POs invoiced in 2025 (PR 119). Anything that depends on invoice or receipt events is a **lower bound** until EKBE is reloaded by invoice/posting year: Invoiced (PO origin), Received, Timing, and the Invoiced-based Supplier classes and Incomplete origin. Committed, Open commitment, PO counts, Ageing, Allocation and Lifecycle by PO cohort are complete for POs dated in 2025.
+The pilot's EKBE was first loaded by PO date and missed 48,521 invoice lines (13.2%) for older POs invoiced in 2025 (PR 119). It was reloaded by its own posting year 2025 (711,702 rows, 71,177 POs) together with EKKO, EKPO, EKKN and EKET of the 10,497 older POs it references. Every count matches SAP (DB02): EKBE 711,702, POs 71,177, EKPO 346,877, EKKN 346,930, EKET 346,879 for those POs.
+
+| Measure | State now |
+|---|---|
+| Invoiced (PO origin), supplier classes, incomplete origin | Rebuilt by `sql/60`. PO-origin included lines 320,440 to 368,961 (+48,521, the PR 119 finding); non-PO 83,215 unchanged. Earlier tables kept as `*_PREV`. |
+| Received, Timing | Event basis in `sql/62` (`*_EV` tables, receipts and invoices posted in 2025). Timing stays partial for older POs whose goods receipt was posted before 2025 (row kind UNKNOWN). |
+| Paid | `sql/65`, table `EXP_PAID`. Independent of EKBE (BKPF, BSIK, BSAK, TBSL). |
+| Committed, Open, PO counts, Ageing, Allocation, Lifecycle | PO-cohort measures (POs dated 2025). Unchanged: `TR_PO_LINE` keeps the `BEDAT` filter, so the older POs in the pilot do not enter these tables. |
+
+Caution for tests that read the pilot directly: `JOD_PILOT.EKKO/EKPO` now also hold older POs, so any statement on the pilot without the `BEDAT` 2025 filter returns more rows than before.

@@ -6,19 +6,19 @@ Legend. **Expected**: expected values computed in the oracle schema (`JOD_TESTRE
 
 | # | Measure | Expected computed | SAP cross-checked | Rebuild SQL | Open gaps |
 |---|---|---|---|---|---|
-| 1 | Committed | Yes (1,123 groups) | Inputs yes (D1 per-currency net values, D2 PO items); one PO item price spot check in ME23N | Exact | G3, G4 (history dependent only for deleted lines) |
-| 2 | Open commitment | Yes (1,123 groups) | Inputs yes (D2, D3) | Exact | G3, G4 |
-| 3 | Received | Yes (864 groups) | Inputs yes (D3 history) | **Not reproduced** (G1) | G1, G3, G4 |
+| 1 | Committed | Yes (1,123 groups) | Inputs yes (D1 per-currency net values, D2 PO items); one PO item price spot check in ME23N | Exact | G3 |
+| 2 | Open commitment | Yes (1,123 groups) | Inputs yes (D2, D3) | Exact | G3 |
+| 3 | Received | Yes (864 groups) | Inputs yes (D3 history) | **Not reproduced** (G1) | G1, G3 |
 | 4 | PO counts | Yes (381 groups; vendor counts 4,059 groups) | Inputs yes (D2) | PO counts exact; vendor counts approximate (G2) | G2 |
 | 5 | Commitment ageing | Yes (179 groups, as of 2025-12-31) | Inputs yes (D2) | Exact | G3 |
-| 6 | Invoiced | Yes (1,383 groups), reuses the Reconcile thread's view (PR 119) | PO origin: inputs yes (D3). Non-PO: reconciled by the Reconcile thread | Not re-run (copied from the oracle build) | G4 (PO origin lower bound), G11 |
-| 7 | Paid | **Not built here** | Reconcile thread (PR 119) | n/a | G5 |
-| 8 | Supplier classes | Yes (2,761 groups; six classes add to Invoiced) | Via Invoiced | Not re-run | G4, G11 |
-| 9 | Incomplete origin | Yes (833 groups: both 550, no non-PO 29, no PO 254) | Via Invoiced | Not re-run | G4, G12 |
+| 6 | Invoiced | Yes (1,383 groups), reuses the Reconcile thread's view (PR 119) | PO origin: inputs yes (D3). Non-PO: reconciled by the Reconcile thread | Rebuilt after the EKBE reload (PO origin 368,961 lines, non-PO 83,215) | G11 |
+| 7 | Paid | Yes (`EXP_PAID`, 792 rows, sql/65) | Reconcile thread (PR 119): payments 43,829 matched DB02 | Rebuilt from the PR 119 logic | G5 (clearing classes) |
+| 8 | Supplier classes | Yes (2,761 groups; six classes add to Invoiced) | Via Invoiced | Rebuilt after the EKBE reload | G11 |
+| 9 | Incomplete origin | Yes (833 groups: both 550, no non-PO 29, no PO 254) | Via Invoiced | Rebuilt after the EKBE reload | G12 |
 | 10 | Down-payment chains | Yes (28 company × currency groups, 14,175 chain-month rows) | Inputs yes (D4: 152,719 segments, 4,658 chains) | Not re-run | G9 |
 | 11 | Payables ageing | Yes (335 groups, as of 2025-12-31) | Inputs yes (D5: 39,015 items) | Not re-run | G13 |
 | 12 | Lifecycle | Yes (413 groups; delivery and invoice) | Inputs yes (D2, D3) | Not re-run | G7 |
-| 13 | Timing | Yes (175 company-month rows, 268,106 measured invoice rows) | Inputs yes (D3) | Not re-run | G4 |
+| 13 | Timing | Yes (175 company-month rows, 268,106 measured invoice rows) | Inputs yes (D3) | Event-basis rebuild (`EXP_TIMING_EV`, 188 rows, 373,185 invoice rows) | G4 |
 | 14 | Fiscal periods | Yes (216 groups; no posting month differs from the period key) | Not cross-checked in SAP | Not re-run | G10, G14 |
 | 15 | Descriptions | Partly (company 25 codes, vendor 7,087 codes, no blank text) | Not cross-checked | Not re-run | G8 |
 | 16 | Allocation | Yes (59 groups; 10 multi-account lines, no sign flips; allocated total equals Committed exactly) | Inputs not separately checked | Not re-run | G15 |
@@ -31,8 +31,8 @@ Legend. **Expected**: expected values computed in the oracle schema (`JOD_TESTRE
 | G1 | The rebuild SQL for `EXP_RECEIVED` does not reproduce the oracle. Keys and event counts are identical, but amounts differ in 327 of 864 groups (181 document, 146 local). The oracle table is authoritative; the SQL in `50-expected-po-side.sql` is marked approximate. | Re-run into a scratch schema, `EXCEPT` both ways; a variant using the posted amounts (`WRBTR`/`DMBTR`) was worse (863 differing groups) | Recover the original statement from the console that built it, or derive the intended rule from the Received sheet and re-run |
 | G2 | Rebuild SQL for `EXP_VENDOR_PO` gives 4,035 rows, the oracle has 4,059. | Same method | Same as G1 |
 | G3 | SAP spot checks are thin: one PO item price read in ME23N. The PO history tab, ME2N list views, FBL1N and MIR5 views were not compared. | Method doc | A short WebGUI session per sample class |
-| G4 | EKBE was loaded by PO date; 48,521 invoice lines (13.2%) for older POs invoiced in 2025 are missing (PR 119). Event-date-based values are lower bounds: Received, Invoiced (PO origin), Timing, and what is built on Invoiced. | PR 119 | EKBE reload by invoice/posting year, then re-run `sql/` and diff the oracle |
-| G5 | Paid is not in this oracle. | Owned by the Reconcile thread | Reuse `docs/runbooks/pilot-reconciliation/20-paid.sql`; store its totals in the oracle after the EKBE reload |
+| G4 | RESOLVED 14 Dec 2026. EKBE reloaded by own posting year 2025 plus the older POs it references; counts match SAP (DB02). Invoiced PO origin +48,521 lines (320,440 to 368,961). Received and Timing now have event-basis tables (`sql/62`). Remaining limit: Timing for older POs whose goods receipt was posted before 2025 is UNKNOWN. | PR 119 | Done; the cohort-basis tables are kept as the earlier oracle |
+| G5 | RESOLVED 14 Dec 2026. Paid is in the oracle (`sql/65`, `TR_PAID_EVT`, `EXP_PAID`, 792 rows). NON_CASH_21 and UNCLASSIFIED clearing classes are still not computed. | Reconcile thread (PR 119) | Compare the app's Paid against `EXP_PAID`; add the two clearing classes if the owner needs them |
 | G6 | `EBAN` has no company code in the pilot copy, so PR counts cannot be attributed to a company. Creator classes (technical, business) need the owner's identity map; without it the app must show "unavailable". | Source counts doc | Load `BUKRS` for requisitions (or map by plant); owner supplies the identity map |
 | G7 | Lifecycle payment status is not computed (it depends on Paid events). | Lifecycle sheet | After G5 |
 | G8 | Description texts exist only for company and vendor. Plant, purchasing organisation and group, document type, item category, material, material group source tables are not loaded. | Pilot table list | Load the text tables |

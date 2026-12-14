@@ -112,8 +112,16 @@ function SeriesChart({ group }) {
 }
 
 function PeriodTable({ rows }) {
+  function scrollWithKeyboard(event) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    event.currentTarget.scrollLeft += event.key === 'ArrowRight'
+      ? Math.round(event.currentTarget.clientWidth * 0.8)
+      : -Math.round(event.currentTarget.clientWidth * 0.8);
+  }
+
   return (
-    <div className="fiscal-trend-table-wrap" role="region" aria-label="Exact fiscal period rows" tabIndex="0">
+    <div className="fiscal-trend-table-wrap" role="region" aria-label="Exact fiscal period rows" tabIndex="0" onKeyDown={scrollWithKeyboard}>
       <table className="fiscal-trend-table">
         <caption>Published fiscal period rows. Amounts remain separate by company, basis, currency and origin.</caption>
         <thead><tr>

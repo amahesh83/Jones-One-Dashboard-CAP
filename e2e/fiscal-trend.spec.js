@@ -15,7 +15,9 @@ async function setScope(page, all = false, company = 'S001') {
   await page.getByLabel('Posted from').fill('2025-01-01');
   await page.getByLabel('Posted to').fill('2026-12-31');
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Fiscal Trend' }).click();
+  const reports = page.getByRole('navigation', { name: 'Registered reports' });
+  if (!await reports.isVisible()) await page.getByRole('button', { name: 'Open navigation' }).click();
+  await reports.getByRole('button', { name: 'Fiscal Trend' }).click();
 }
 
 async function mockPeriods(page, rows = fixtureRows, requests = []) {
@@ -60,9 +62,9 @@ test('Fiscal Trend charts exact published rows at separate company, basis, curre
   await setScope(page);
   const panel = page.getByRole('region', { name: 'Fiscal period trend' });
   await expect(panel.getByText('Fiscal periods version 7')).toBeVisible();
-  await expect(panel.getByRole('heading', { name: 'S001 · Document · BHD · No PO' })).toBeVisible();
-  await expect(panel.getByRole('heading', { name: 'S001 · Document · BHD · PO' })).toBeVisible();
-  await expect(panel.getByRole('heading', { name: 'S001 · Local · JPY · PO' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'S001 Document · BHD · No PO' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'S001 Document · BHD · PO' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'S001 Local · JPY · PO' })).toBeVisible();
   await expect(panel.getByText('No row returned · unknown')).toHaveCount(2);
   await expect(panel.getByText('Periods without a returned row are unknown, never zero.')).toBeVisible();
 

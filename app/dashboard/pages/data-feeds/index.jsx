@@ -96,7 +96,8 @@ function Page() {
 
   const needle = query.trim().toLocaleLowerCase();
   const visibleFeeds = (feeds ?? []).filter((feed) => {
-    const textMatch = !needle || SEARCH_FIELDS.some((key) => String(feed[key] ?? '').toLocaleLowerCase().includes(needle));
+    const textMatch = !needle || SEARCH_FIELDS.some((key) => String(feed[key] ?? '').toLocaleLowerCase().includes(needle))
+      || statusLabel(feed.status).toLocaleLowerCase().includes(needle);
     return textMatch && (statusFilter === 'all' || feed.status === statusFilter);
   });
 

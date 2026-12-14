@@ -75,6 +75,11 @@ test('catalogue shows metadata only, truthful statuses, searchable fields, and k
   expect(requestUrl.search).toBe('');
 
   const search = panel.getByRole('searchbox', { name: /Search stored name/ });
+  for (const phrase of ['Loaded from a real load', 'real load']) {
+    await search.fill(phrase);
+    await expect(panel.getByRole('row')).toHaveCount(2);
+    await expect(panel.getByRole('row', { name: /EKKO/ })).toBeVisible();
+  }
   await search.fill('TDPC01');
   await expect(panel.getByRole('row')).toHaveCount(2);
   await expect(panel.getByRole('row', { name: /SAPPCE_TDPC01/ })).toBeVisible();

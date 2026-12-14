@@ -22,6 +22,8 @@ now the QAS checks; TST is optional and comes last (step 5).
 
 ### Deviations to close, in this order
 
+Click-by-click steps for D1 to D7, with done and stop criteria: [`dp-agent-gap-closure.md`](dp-agent-gap-closure.md).
+
 These worked to prove the pipe. They break rules in this runbook or in `docs/sap-access.md`. All are
 owner or Basis actions (owner-only in `AGENTS.md`); agents record them and do not touch them.
 

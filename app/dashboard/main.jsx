@@ -71,6 +71,8 @@ function App({ pages }) {
   const paletteRef = useRef(null);
   const paletteOpenerRef = useRef(null);
   const searchButtonRef = useRef(null);
+  const mobileMenuButtonRef = useRef(null);
+  const mainContentRef = useRef(null);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const selectedPage = registered.find((page) => page.id === selected);
@@ -124,20 +126,25 @@ function App({ pages }) {
       if (event.key === 'Escape') {
         if (paletteOpen) {
           setPaletteOpen(false);
+          setMenuOpen(false);
           requestAnimationFrame(() => paletteOpenerRef.current?.focus());
+        } else if (menuOpen && window.matchMedia('(max-width: 760px)').matches) {
+          setMenuOpen(false);
+          requestAnimationFrame(() => mobileMenuButtonRef.current?.focus());
         }
-        setMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [paletteOpen]);
+  }, [menuOpen, paletteOpen]);
 
   const navigate = (id) => {
+    const moveFocus = paletteOpen || menuOpen;
     setSelected(id);
     setPaletteOpen(false);
     setSearch('');
     setMenuOpen(false);
+    if (moveFocus) requestAnimationFrame(() => mainContentRef.current?.focus());
   };
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
@@ -180,7 +187,7 @@ function App({ pages }) {
 
       <div className="workspace">
         <header className="topbar">
-          <button className="icon-button mobile-menu-button" type="button" aria-label="Open navigation"
+          <button ref={mobileMenuButtonRef} className="icon-button mobile-menu-button" type="button" aria-label="Open navigation"
             aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button>
           <div className="breadcrumbs"><span>Jones One Dashboard</span><span aria-hidden="true">/</span><strong>{selectedPage?.title || NAV.find((item) => item.id === selected)?.label || 'Home'}</strong></div>
           <div className="topbar-actions">
@@ -198,7 +205,7 @@ function App({ pages }) {
           </div>
         </header>
 
-        <main id="main-content" className="content">
+        <main ref={mainContentRef} id="main-content" className="content" tabIndex={-1}>
           <div className="status-banner" role="note">
             <span className="banner-icon" aria-hidden="true">i</span>
             <p><strong>Unaudited management information</strong><span>Figures are for review until reconciled with SAP.</span></p>

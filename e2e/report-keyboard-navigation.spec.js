@@ -12,10 +12,11 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   await menuButton.press('Enter');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
   const reports = page.getByRole('navigation', { name: 'Registered reports' });
-  const invoicedLink = reports.getByRole('button', { name: 'Invoiced' });
-  await invoicedLink.focus();
-  await invoicedLink.press('Enter');
-  await expect(page.locator('.report-page-heading h1', { hasText: 'Invoiced' })).toBeVisible();
+  const reportLinks = reports.getByRole('button');
+  await menuButton.press('Shift+Tab');
+  await expect(reportLinks.last()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.report-page-heading h1', { hasText: 'Down Payment Chains' })).toBeVisible();
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#main-content')).toBeFocused();
 

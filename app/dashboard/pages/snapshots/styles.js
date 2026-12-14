@@ -20,8 +20,18 @@ export default `
 .snapshots-status-failed { border-color: var(--error-text); color: var(--error-text); background: var(--surface); }
 .snapshots-status-unknown { color: var(--text-muted-strong); }
 .snapshots-error { color: var(--error-text); }
+.snapshots-rollback-dialog { box-sizing: border-box; width: min(34rem, calc(100vw - 28px)); max-width: calc(100vw - 28px); max-height: calc(100dvh - 28px); overflow: auto; margin: auto; padding: 20px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: 0 18px 56px rgb(0 0 0 / .24); overflow-wrap: anywhere; }
+.snapshots-rollback-dialog::backdrop { background: rgb(10 14 28 / .58); }
+.snapshots-rollback-dialog h2 { margin: 0 0 14px; font-size: 19px; line-height: 1.3; }
+.snapshots-rollback-dialog p { margin: 9px 0; color: var(--text-muted-strong); font-size: 14px; line-height: 1.5; }
+.snapshots-rollback-dialog strong { color: var(--text); }
+.snapshots-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.snapshots-dialog-actions button:disabled { cursor: wait; opacity: .65; }
 @media (max-width: 520px) {
   .snapshots-section { padding: 11px; }
   .snapshots-section-heading { align-items: flex-start; flex-direction: column; }
+  .snapshots-rollback-dialog { padding: 16px; }
+  .snapshots-dialog-actions { flex-direction: column-reverse; }
+  .snapshots-dialog-actions button { width: 100%; min-height: 42px; }
 }
 `;

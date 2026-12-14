@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { text } from '../../api.js';
+import { useEffect, useRef, useState } from 'react';
+import { actionWithCsrf, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/snapshots/';
@@ -27,7 +27,7 @@ function scrollTable(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function OverviewTable({ rows, selected, onSelect }) {
+function OverviewTable({ rows, selected, onSelect, onRollback, rollbackBusy }) {
   if (!rows.length) {
     return <p className="snapshots-status" role="status">No published measure snapshots are available. The service returned no published-version rows.</p>;
   }
@@ -38,7 +38,7 @@ function OverviewTable({ rows, selected, onSelect }) {
         <table className="snapshots-table">
           <caption className="visually-hidden">Published measure snapshots and their live version timestamps</caption>
           <thead><tr>
-            <th scope="col">Measure</th><th scope="col">Live version</th><th scope="col">Live since</th><th scope="col">History</th>
+            <th scope="col">Measure</th><th scope="col">Live version</th><th scope="col">Live since</th><th scope="col">History</th><th scope="col">Actions</th>
           </tr></thead>
           <tbody>{rows.map((row) => (
             <tr key={row.measure}>
@@ -49,6 +49,13 @@ function OverviewTable({ rows, selected, onSelect }) {
                 onClick={() => onSelect(row.measure)}>
                 {selected === row.measure ? 'Hide' : 'View'} versions for {display(row.measure)}
               </button></td>
+              <td>{row.can_roll_back === true && Array.isArray(row.rollback_targets) && row.rollback_targets.length > 0
+                && row.live_version !== null && row.live_version !== undefined
+                ? <button type="button" disabled={rollbackBusy}
+                  aria-label={`Rollback ${display(row.measure)} to version ${display(row.rollback_targets[0])}`}
+                  onClick={(event) => onRollback(row, event.currentTarget)}>
+                  Roll back one step
+                </button> : <span>{row.can_roll_back === true ? 'Target unavailable' : 'Not eligible'}</span>}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -104,6 +111,18 @@ function Page() {
   const [versions, setVersions] = useState(null);
   const [versionsError, setVersionsError] = useState(null);
   const [versionsReload, setVersionsReload] = useState(0);
+  const [rollback, setRollback] = useState(null);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [actionMessage, setActionMessage] = useState(null);
+  const [actionError, setActionError] = useState(null);
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (rollback && !dialog.open) dialog.showModal();
+    else if (!rollback && dialog.open) dialog.close();
+  }, [rollback]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -141,28 +160,65 @@ function Page() {
     if (selected) setVersionsReload((value) => value + 1);
   }
 
+  async function confirmRollback() {
+    if (!rollback || rollbackBusy) return;
+    const request = rollback;
+    setRollbackBusy(true);
+    setActionMessage(null);
+    setActionError(null);
+    try {
+      await actionWithCsrf(SERVICE, `${SERVICE}rollbackMeasure`, { measure: request.measure });
+      setActionMessage(`Rollback succeeded for ${request.measure}: the live pointer moved from version ${display(request.liveVersion)} to version ${display(request.target)}. Refreshing snapshot overview and version history.`);
+    } catch (error) {
+      const prefix = error.status === 409
+        ? `Rollback for ${request.measure} was refused because the snapshot changed or no earlier target is available.`
+        : `Rollback for ${request.measure} failed.`;
+      setActionError(`${prefix} ${error.message}`);
+    } finally {
+      setRollback(null);
+      refreshSnapshot();
+      setRollbackBusy(false);
+    }
+  }
+
+  function requestRollback(row) {
+    if (row.can_roll_back !== true || !Array.isArray(row.rollback_targets) || !row.rollback_targets.length
+      || row.live_version === null || row.live_version === undefined || rollbackBusy) return;
+    setActionMessage(null);
+    setActionError(null);
+    setRollback({ measure: row.measure, liveVersion: row.live_version, target: row.rollback_targets[0] });
+  }
+
+  function cancelRollback(event) {
+    event.preventDefault();
+    if (!rollbackBusy) setRollback(null);
+  }
+
   return (
     <>
       <style>{styles}</style>
       <section className="snapshots-page" aria-label="Snapshots history">
         <header className="snapshots-intro">
           <p className="snapshots-eyebrow">ADMIN HISTORY</p>
-          <p className="snapshots-admin-label">Admin-only snapshot history · read-only</p>
+          <p className="snapshots-admin-label">Admin-only snapshot history · controlled rollback</p>
           <p>This history is global. Dashboard company and posting-date selections do not filter these results.</p>
           <p>The service shows version status and timestamps only. Problem details contain group names, not amounts. “Checked” and “Failed” are service status labels, not SAP or Finance certification.</p>
-          <p>This page displays history only and does not provide snapshot actions.</p>
+          <p>Rollback moves the live pointer back one service-declared step. It does not delete versions or their history.</p>
         </header>
 
         <section className="snapshots-section" aria-labelledby="snapshots-overview-title">
           <div className="snapshots-section-heading"><h2 id="snapshots-overview-title">Published snapshots</h2>
             {overview && <button type="button" onClick={refreshSnapshot}>Refresh overview</button>}
           </div>
+          {actionMessage && <p className="snapshots-status" role="status">{actionMessage}</p>}
+          {actionError && <p className="snapshots-error" role="alert">{actionError}</p>}
           {overviewError && <p className="snapshots-error" role="alert">
             Snapshot overview could not be loaded: {overviewError.message}.{' '}
             <button type="button" onClick={() => setReload((value) => value + 1)}>Retry</button>
           </p>}
           {!overview && !overviewError && <p className="snapshots-status" role="status">Loading snapshot overview…</p>}
-          {overview && <OverviewTable rows={overview} selected={selected} onSelect={selectMeasure} />}
+          {overview && <OverviewTable rows={overview} selected={selected} onSelect={selectMeasure}
+            onRollback={requestRollback} rollbackBusy={rollbackBusy} />}
         </section>
 
         {selected && <section className="snapshots-section snapshots-history" aria-labelledby="snapshots-history-title">
@@ -177,6 +233,25 @@ function Page() {
           {versions && <VersionTable rows={versions} measure={selected}
             liveVersion={overview?.find((row) => row.measure === selected)?.live_version} />}
         </section>}
+        <dialog ref={dialogRef} className="snapshots-rollback-dialog"
+          aria-labelledby="snapshots-rollback-title" aria-describedby="snapshots-rollback-description"
+          onCancel={cancelRollback}>
+          {rollback && <>
+            <h2 id="snapshots-rollback-title">Confirm rollback for {display(rollback.measure)}</h2>
+            <div id="snapshots-rollback-description">
+              <p>Current live version: <strong>{display(rollback.liveVersion)}</strong></p>
+              <p>Next rollback target: <strong>{display(rollback.target)}</strong></p>
+              <p>This moves the live pointer one step back. It does not delete versions or their history.</p>
+            </div>
+            {rollbackBusy && <p className="snapshots-status" role="status">Submitting rollback…</p>}
+            <div className="snapshots-dialog-actions">
+              <button type="button" autoFocus disabled={rollbackBusy} onClick={() => setRollback(null)}>Cancel</button>
+              <button type="button" disabled={rollbackBusy} onClick={confirmRollback}>
+                {rollbackBusy ? 'Submitting…' : 'Confirm rollback'}
+              </button>
+            </div>
+          </>}
+        </dialog>
       </section>
     </>
   );

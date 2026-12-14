@@ -13,6 +13,16 @@ const settings = [
     help: 'Purchase orders always make sense here; scheduling agreements can be added.',
     value: '["PO"]', default_value: '["PO"]', is_default: true, changed_by: 'PRIVATE-SYNTHETIC-CHANGED-BY', changed_at: null,
   },
+  {
+    name: 'committed.included_states', group: 'Committed', label: 'Order line states that count as committed',
+    help: 'Active lines always count. Blocked and not yet released lines can be added.',
+    value: '["ACTIVE"]', default_value: '["ACTIVE"]', is_default: true, changed_by: 'PRIVATE-SYNTHETIC-CHANGED-BY', changed_at: null,
+  },
+  {
+    name: 'snapshots.rollback_steps', group: 'Snapshots', label: 'How many earlier versions an admin can go back to',
+    help: 'After each new version goes live, an admin can go back this many versions, one at a time. Versions are never deleted.',
+    value: '2', default_value: '2', is_default: true, changed_by: 'PRIVATE-SYNTHETIC-CHANGED-BY', changed_at: null,
+  },
 ];
 
 async function mockSettings(page, { response = { value: settings }, failOnce = false } = {}) {
@@ -50,10 +60,10 @@ async function violations(panel) {
   });
 }
 
-test('catalogue shows returned setting groups and exact current/default values without write affordances', async ({ page }) => {
+test('catalogue shows returned setting groups, exact values and scoped editors', async ({ page }) => {
   const requests = await mockSettings(page);
   const panel = await openAdminSettings(page, true);
-  await expect(panel.getByText('Admin-only settings · read-only')).toBeVisible();
+  await expect(panel.getByText('Admin-only settings', { exact: true })).toBeVisible();
   await expect(panel.getByText(/Dashboard company and posting-date selections do not filter/)).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Delivery timing' })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Delivery timing' })).toBeVisible();
@@ -62,18 +72,20 @@ test('catalogue shows returned setting groups and exact current/default values w
   const changed = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
   await expect(changed.getByRole('heading', { name: 'Days a delivery may be late before it counts as overdue' })).toBeVisible();
   await expect(changed.getByText('A delivery is overdue only when it is later than this many whole days. Equal is not overdue. 0 to 30.')).toBeVisible();
-  await expect(changed.getByText('5', { exact: true })).toBeVisible();
-  await expect(changed.getByText('3', { exact: true })).toBeVisible();
+  await expect(changed.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('5');
+  await expect(changed.locator('.admin-setting-values div').nth(1).locator('dd')).toHaveText('3');
   await expect(changed.getByText('Changed', { exact: true })).toBeVisible();
   await expect(changed.getByText('2026-12-01T09:00:00Z')).toBeVisible();
 
   const defaulted = panel.locator('.admin-setting-card').filter({ hasText: 'committed.categories' });
-  await expect(defaulted.getByText('["PO"]', { exact: true })).toHaveCount(2);
+  await expect(defaulted.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('["PO"]');
+  await expect(defaulted.locator('.admin-setting-values div').nth(1).locator('dd')).toHaveText('["PO"]');
   await expect(defaulted.getByText('Using default', { exact: true })).toBeVisible();
   await expect(defaulted.getByText('Not available', { exact: true })).toBeVisible();
   await expect(panel.getByText('PRIVATE-SYNTHETIC-CHANGED-BY')).toHaveCount(0);
-  await expect(panel.locator('form, input, select, textarea')).toHaveCount(0);
-  await expect(panel.getByRole('button', { name: /\b(?:set|reset|save|apply|update)\b/i })).toHaveCount(0);
+  await expect(panel.getByRole('textbox', { name: /New value \(JSON text\) for/ })).toHaveCount(4);
+  await expect(panel.getByRole('button', { name: 'Save change', exact: true })).toHaveCount(4);
+  await expect(panel.getByRole('button', { name: 'Reset to default', exact: true })).toHaveCount(4);
 
   expect(requests).toHaveLength(1);
   expect(new URL(requests[0]).pathname).toBe('/odata/v4/settings/list()');
@@ -97,7 +109,7 @@ test('catalogue shows returned setting groups and exact current/default values w
   await expect(panel.getByRole('status')).toHaveText('Loading settings…');
   await expect(refresh).toBeFocused();
   releaseRefresh();
-  await expect(panel.locator('.admin-setting-card')).toHaveCount(2);
+  await expect(panel.locator('.admin-setting-card')).toHaveCount(4);
   await expect(refresh).toBeFocused();
   expect(requests).toHaveLength(2);
 
@@ -112,6 +124,154 @@ test('catalogue shows returned setting groups and exact current/default values w
     }
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to light theme' }).click();
   }
+});
+
+test('set fetches a same-origin CSRF token, posts exact JSON text, then refreshes server values', async ({ page }) => {
+  let rows = settings.map((setting) => ({ ...setting }));
+  let listCount = 0;
+  let releaseRefresh;
+  let markRefreshStarted;
+  const refreshStarted = new Promise((resolve) => { markRefreshStarted = resolve; });
+  const refreshWaiting = new Promise((resolve) => { releaseRefresh = resolve; });
+  let tokenCount = 0;
+  const posts = [];
+  await page.context().addCookies([{ name: 'settings-session', value: 'synthetic-cookie', url: 'http://localhost:4321' }]);
+  await page.route(/\/odata\/v4\/settings\/list\(\)$/, async (route) => {
+    listCount += 1;
+    if (listCount === 2) {
+      markRefreshStarted();
+      await refreshWaiting;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: rows }) });
+  });
+  await page.route(/\/odata\/v4\/settings\/$/, async (route) => {
+    tokenCount += 1;
+    expect(route.request().method()).toBe('GET');
+    expect((await route.request().allHeaders())['x-csrf-token']).toBe('Fetch');
+    expect(route.request().url()).toContain('/odata/v4/settings/');
+    await route.fulfill({ status: 200, headers: { 'x-csrf-token': 'SYNTHETIC-CSRF-TOKEN' }, body: '{}' });
+  });
+  await page.route(/\/odata\/v4\/settings\/set$/, async (route) => {
+    const request = route.request();
+    const headers = await request.allHeaders();
+    posts.push({ method: request.method(), headers, body: request.postDataJSON() });
+    const payload = request.postDataJSON();
+    rows = rows.map((setting) => setting.name === payload.name
+      ? { ...setting, value: payload.value, is_default: false, changed_at: '2026-12-14T17:00:00Z' }
+      : setting);
+    await route.fulfill({ status: 204, body: '' });
+  });
+
+  const panel = await openAdminSettings(page);
+  const card = panel.locator('.admin-setting-card').filter({ hasText: 'committed.categories' });
+  await card.getByRole('textbox', { name: /New value/ }).fill('["PO","SCHEDULING_AGREEMENT"]');
+  const save = card.getByRole('button', { name: 'Save change', exact: true });
+  await save.focus();
+  await page.keyboard.press('Enter');
+  await refreshStarted;
+  await expect(panel.getByRole('status')).toHaveText('Loading settings…');
+  await expect(panel.getByRole('button', { name: 'Refresh settings' })).toBeFocused();
+  releaseRefresh();
+  await expect(panel.getByRole('status')).toContainText('updated and the returned values have been refreshed');
+  const updated = panel.locator('.admin-setting-card').filter({ hasText: 'committed.categories' });
+  await expect(updated.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('["PO","SCHEDULING_AGREEMENT"]');
+  await expect(updated.getByText('Changed', { exact: true })).toBeVisible();
+  await expect(updated.getByRole('textbox', { name: /New value/ })).toBeFocused();
+
+  expect(listCount).toBe(2);
+  expect(tokenCount).toBe(1);
+  expect(posts).toHaveLength(1);
+  expect(posts[0].method).toBe('POST');
+  expect(posts[0].headers['x-csrf-token']).toBe('SYNTHETIC-CSRF-TOKEN');
+  expect(posts[0].headers.cookie).toContain('settings-session=synthetic-cookie');
+  expect(posts[0].headers['content-type']).toContain('application/json');
+  expect(posts[0].body).toEqual({ name: 'committed.categories', value: '["PO","SCHEDULING_AGREEMENT"]' });
+});
+
+test('reset requires confirmation and refreshes the exact returned default; dismissal sends no action', async ({ page }) => {
+  let rows = settings.map((setting) => ({ ...setting }));
+  const posts = [];
+  const postHeaders = [];
+  await page.route(/\/odata\/v4\/settings\/list\(\)$/, async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: rows }) });
+  });
+  await page.route(/\/odata\/v4\/settings\/$/, async (route) => {
+    expect((await route.request().allHeaders())['x-csrf-token']).toBe('Fetch');
+    await route.fulfill({ status: 200, headers: { 'x-csrf-token': 'SYNTHETIC-CSRF-TOKEN' }, body: '{}' });
+  });
+  await page.route(/\/odata\/v4\/settings\/reset$/, async (route) => {
+    const payload = route.request().postDataJSON();
+    posts.push(payload);
+    postHeaders.push(await route.request().allHeaders());
+    rows = rows.map((setting) => setting.name === payload.name
+      ? { ...setting, value: setting.default_value, is_default: true, changed_at: null }
+      : setting);
+    await route.fulfill({ status: 204, body: '' });
+  });
+
+  const panel = await openAdminSettings(page);
+  const card = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await card.getByRole('button', { name: 'Reset to default', exact: true }).click();
+  await expect(card.getByRole('textbox', { name: /New value/ })).toBeVisible();
+  expect(posts).toHaveLength(0);
+
+  page.once('dialog', async (dialog) => {
+    expect(dialog.message()).toContain('Reset “Days a delivery may be late before it counts as overdue” to its service default?');
+    await dialog.accept();
+  });
+  await card.getByRole('button', { name: 'Reset to default', exact: true }).click();
+  await expect(panel.getByRole('status')).toContainText('updated and the returned values have been refreshed');
+  const refreshed = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
+  await expect(refreshed.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('3');
+  await expect(refreshed.getByText('Using default', { exact: true })).toBeVisible();
+  expect(posts).toEqual([{ name: 'timing.overdue_tolerance_days' }]);
+  expect(postHeaders[0]['x-csrf-token']).toBe('SYNTHETIC-CSRF-TOKEN');
+});
+
+test('failed validation keeps the entered JSON text and reports the service error', async ({ page }) => {
+  let listCount = 0;
+  await page.route(/\/odata\/v4\/settings\/list\(\)$/, async (route) => {
+    listCount += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: settings }) });
+  });
+  await page.route(/\/odata\/v4\/settings\/$/, async (route) => {
+    await route.fulfill({ status: 200, headers: { 'x-csrf-token': 'SYNTHETIC-CSRF-TOKEN' }, body: '{}' });
+  });
+  await page.route(/\/odata\/v4\/settings\/set$/, async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ name: 'timing.overdue_tolerance_days', value: '-1' });
+    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: 'The tolerance must be a whole number of days from 0 to 30' } }) });
+  });
+
+  const panel = await openAdminSettings(page);
+  const card = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
+  const editor = card.getByRole('textbox', { name: /New value/ });
+  await editor.fill('-1');
+  await card.getByRole('button', { name: 'Save change', exact: true }).click();
+  await expect(card.getByRole('alert')).toHaveText('The tolerance must be a whole number of days from 0 to 30');
+  await expect(editor).toHaveValue('-1');
+  await expect(card.getByText('5', { exact: true })).toBeVisible();
+  expect(listCount).toBe(1);
+});
+
+test('does not send an action when the CSRF token is missing', async ({ page }) => {
+  const posts = [];
+  await mockSettings(page);
+  await page.route(/\/odata\/v4\/settings\/$/, async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.route(/\/odata\/v4\/settings\/set$/, async (route) => {
+    posts.push(route.request().postDataJSON());
+    await route.fulfill({ status: 204, body: '' });
+  });
+
+  const panel = await openAdminSettings(page);
+  const card = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
+  await card.getByRole('textbox', { name: /New value/ }).fill('6');
+  await card.getByRole('button', { name: 'Save change', exact: true }).click();
+  await expect(card.getByRole('alert')).toContainText('No setting change was sent');
+  await expect(card.getByRole('textbox', { name: /New value/ })).toHaveValue('6');
+  expect(posts).toHaveLength(0);
 });
 
 test('loading and empty responses do not invent setting rows or values', async ({ page }) => {
@@ -143,7 +303,7 @@ test('ordinary service errors show retry and recover without write requests', as
   const panel = await openAdminSettings(page);
   await expect(panel.getByRole('alert')).toContainText('Synthetic settings service unavailable');
   await panel.getByRole('button', { name: 'Retry' }).click();
-  await expect(panel.locator('.admin-setting-card')).toHaveCount(2);
+  await expect(panel.locator('.admin-setting-card')).toHaveCount(4);
   expect(requests).toHaveLength(2);
   expect(settingsRequests.every((url) => url.includes('/list()'))).toBe(true);
 });

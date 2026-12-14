@@ -74,6 +74,10 @@ export const JOBS: Job[] = [
       // so a run without them is refused, like a run without row counts.
       const fi_controls = await controls.read('dpc_fi', c) as any[];
       if (!fi_controls.length) throw new Error('No FI totals for down-payment chains');
+      // A company with no FI row would publish unchecked (its reconciliation reads "not available"): refuse, name it.
+      const covered = new Set(fi_controls.map((row) => row.BUKRS));
+      const uncovered = source_counts.map((row) => row.company_code).filter((company) => !covered.has(company));
+      if (uncovered.length) throw new Error(`No FI totals for company: ${uncovered.join(', ')}`);
       const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls });
       // A real load whose chain amounts differ from the FI totals does not go live. A synthetic load only shows the difference.
       const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));

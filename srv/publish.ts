@@ -40,6 +40,16 @@ function differences(actual: ControlTotal[], expected: ControlTotal[]): string {
   return wrong.length ? `Control totals differ: ${wrong.sort().join('; ')}`.slice(0, 500) : '';
 }
 
+// Companies and months the live version holds that the new one lacks. Names only, never amounts.
+// A company or month that really leaves the scope is a reviewed code change, not a flag (design note 4, R1).
+async function dropped(tx: any, measure: string, live: number, next: number): Promise<string[]> {
+  const { SELECT } = (cds as any).ql;
+  const groups = async (version: number): Promise<Set<string>> => new Set<string>((await tx.run(SELECT.from('jod.mart.ControlTotals')
+    .columns('company_code', 'period').where({ measure, version }))).map((c: any) => `${c.company_code} ${c.period}`));
+  const [held, wanted] = [await groups(live), await groups(next)];
+  return [...held].filter((key) => !wanted.has(key)).sort();
+}
+
 // `expected` is the source system's own totals for the load, never totals derived from the rows here.
 export async function stageMeasure(
   db: any, measure: string, load_id: string, expected: ControlTotal[],
@@ -99,6 +109,8 @@ export async function publishMeasure(db: any, measure: string, version: number):
       return;
     }
     if (version <= active.version) throw new Error('Only a newer version can be published; use rollback to go back');
+    const missing = await dropped(tx, measure, active.version, version);
+    if (missing.length) throw new Error(`Version drops published company and month groups: ${missing.join('; ')}`.slice(0, 500));
     await move(tx, measure, active.version, version, active.version);
   });
 }

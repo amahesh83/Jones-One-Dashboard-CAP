@@ -169,10 +169,31 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   }
 });
 
+test('PO Counts chart keeps zero distinct from a small positive value and matches the exact table', async ({ page }) => {
+  const data = { ...fixtures, counts: [
+    { ...counts[0], po_headers: 2000000, po_lines: 0 },
+    { ...counts[1], po_headers: 1, po_lines: 20000000 },
+  ] };
+  await mockServices(page, { data });
+  await openOverview(page, { companies: ['S001', 'S002'], dates: false }); await openDetails(page);
+  const card = page.getByRole('region', { name: 'PO count coverage' });
+  const chart = card.getByRole('figure', { name: /PO Counts company comparison/ });
+  const documents = chart.getByRole('region', { name: 'Distinct eligible PO documents chart' });
+  const lines = chart.getByRole('region', { name: 'Eligible PO lines chart' });
+  await expect(documents.getByText('1 document', { exact: true })).toBeVisible();
+  await expect(lines.getByText('0 lines', { exact: true })).toBeVisible();
+  await expect(card.getByRole('row', { name: /S001 2026-01-01 2026-03-31 2000000 0/ })).toBeVisible();
+  await expect(card.getByRole('row', { name: /S002 2026-01-01 2026-03-31 1 20000000/ })).toBeVisible();
+  const smallPositive = documents.locator('li').filter({ hasText: 'S002' }).locator('.po-count-chart-track span');
+  expect(await smallPositive.evaluate((el) => globalThis.getComputedStyle(el).minWidth)).toBe('1px');
+  const zero = lines.locator('li').filter({ hasText: 'S001' }).locator('.po-count-chart-track span');
+  expect(await zero.getAttribute('style')).toContain('width: 0%');
+});
+
 test('bounded first pages load later only on demand and pin each service version', async ({ page }) => {
   const padded = (value) => String(value).padStart(3, '0');
   const data = {
-    counts: Array.from({ length: 201 }, (_, i) => ({ version: 7, company_code: i < 200 ? `A${padded(i)}` : 'S001', date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 1, po_lines: 1 })),
+    counts: Array.from({ length: 200 }, (_, i) => ({ version: 7, company_code: `A${padded(i)}`, date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 1, po_lines: 1 })),
     commitment: Array.from({ length: 201 }, (_, i) => ({ version: 11, company_code: 'S001', category: `CAT${padded(i)}`, basis: 'DOCUMENT', currency: 'EUR', open_commitment: `${i}.000000`, line_count: 1 })),
     ageCoverage: Array.from({ length: 201 }, (_, i) => ({ version: 12, company_code: i < 200 ? `A${padded(i)}` : 'S001', business_date: '2026-12-10', time_zone: 'Europe/London', metric_revision: 'open-ageing-v1', max_lookback_days: 730, categories: 'PO', included_states: 'OPEN', included_lines: i, lines_outside_window: 0, lines_truncated: false })),
     ageGroups: Array.from({ length: 201 }, (_, i) => ({ version: 12, company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', category: `CAT${padded(i)}`, bucket: '0-30', open_commitment: `${i}.000000`, lines: 1 })),
@@ -181,13 +202,14 @@ test('bounded first pages load later only on demand and pin each service version
   const mock = await mockServices(page, { data });
   await openOverview(page, { companies: [], dates: false }); await openDetails(page);
   const countsChart = page.getByRole('figure', { name: /PO Counts company comparison/ });
-  await expect(countsChart).toContainText('200 company rows currently loaded');
-  await expect(countsChart).toContainText('More company rows are available; this is a partial page');
+  await expect(countsChart).toContainText('first 8 of 200 company rows currently loaded');
+  await expect(countsChart).toContainText('whether another page exists is unknown until requested');
+  await expect(countsChart.getByRole('listitem')).toHaveCount(16);
   for (const [cardName, button] of [
     ['PO count coverage', 'More companies'], ['Open Commitment', 'More groups'], ['Commitment Ageing', 'More coverage'], ['Commitment Ageing', 'More groups'], ['Lifecycle statuses', 'More status groups'],
   ]) await page.getByRole('region', { name: cardName }).getByRole('button', { name: button, exact: true }).click();
-  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('201 company rows currently loaded; not a total.')).toBeVisible();
-  await expect(countsChart).toContainText('201 company rows currently loaded');
+  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('200 company rows currently loaded; not a total.')).toBeVisible();
+  await expect(countsChart).toContainText('first 8 of 200 company rows currently loaded');
   await expect(countsChart).toContainText('service has not indicated another page');
   await expect(page.getByRole('region', { name: 'Open Commitment' }).getByText('201 commitment groups currently loaded; not a total.')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Commitment Ageing' }).getByText(/Coverage: 201 company rows currently loaded.*Groups: 201 age groups currently loaded/)).toBeVisible();
@@ -289,6 +311,10 @@ test('empty service responses keep publication and amounts unknown and disable e
   await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Excel' })).toHaveCount(0);
   await expect(panel.getByText('$0')).toHaveCount(0);
+  const countsChart = panel.getByRole('figure', { name: /PO Counts company comparison/ });
+  await expect(countsChart).toContainText('service version unknown');
+  await expect(countsChart).not.toContainText('service version null');
+  await expect(countsChart).toContainText('No company rows returned. Chart values remain unknown');
 });
 
 test('409 on a later page withholds that service rows and export actions', async ({ page }) => {

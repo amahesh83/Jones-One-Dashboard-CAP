@@ -1,11 +1,14 @@
 ﻿import cds from '@sap/cds';
 import { companiesOf, setCompanies, setUser } from './access-admin.ts';
+import { isSuperAdmin } from './access.ts';
 import { limit } from './scope.ts';
 
 export default class AccessAdminService extends (cds as any).ApplicationService {
   init(): Promise<void> {
     // Company scope holds for the directory too: an admin reads only rows of companies they hold, counts included.
+    // A super admin (decision 29) holds every company, so reads every row.
     (this as any).before('READ', 'Companies', async (req: any) => {
+      if (await isSuperAdmin((cds as any).db, req.user.id)) return;
       const own = await companiesOf((cds as any).db, req.user.id);
       limit(req.query, 'company_code', own.length ? own : ['']); // no code is empty; HANA may reject an empty list
     });

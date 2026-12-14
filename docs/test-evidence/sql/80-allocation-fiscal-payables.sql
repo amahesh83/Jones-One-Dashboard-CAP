@@ -1,0 +1,70 @@
+-- 80-allocation-fiscal-payables.sql: allocation shares, fiscal periods, descriptions, payables ageing.
+
+-- Account-assignment shares (EKKN) for PO lines in the default committed selection.
+-- Weight order: single account -> 1; percentages that sum to 100 -> VPROZ; else quantity -> MENGE; else value -> NETWR.
+-- Shares rounded half-even at the document-currency decimals; the rounding remainder goes to the largest share.
+-- Lines with no EKKN rows are kept as UNASSIGNED. Decimals: BHD 3, otherwise 2 (extend if other 3-decimal currencies appear).
+CREATE TABLE <REF>.TR_ALLOC AS (
+  WITH k AS (SELECT EBELN, EBELP, ZEKKN, SAKTO, KOSTL, PS_PSP_PNR, VPROZ, MENGE, NETWR FROM <SRC>.EKKN WHERE MANDT = '<CLIENT>'),
+  agg AS (SELECT EBELN, EBELP, COUNT(*) AS CNT, SUM(VPROZ) AS SVP, SUM(MENGE) AS SMQ FROM k GROUP BY EBELN, EBELP),
+  w AS (SELECT k.*, agg.CNT,
+               CASE WHEN agg.CNT = 1 THEN 1 WHEN agg.SVP = 100 THEN k.VPROZ WHEN agg.SMQ > 0 THEN k.MENGE ELSE k.NETWR END AS WT,
+               CASE WHEN agg.CNT = 1 THEN 'SINGLE' WHEN agg.SVP = 100 THEN 'PERCENT' WHEN agg.SMQ > 0 THEN 'QUANTITY' ELSE 'VALUE' END AS DISTR
+        FROM k JOIN agg ON agg.EBELN = k.EBELN AND agg.EBELP = k.EBELP),
+  ws AS (SELECT EBELN, EBELP, SUM(WT) AS SW FROM w GROUP BY EBELN, EBELP),
+  l AS (SELECT BUKRS, EBELN, EBELP, CCY_DOC, SIGN_ * COMMIT_DOC AS AMT,
+               (SELECT CASE WHEN CCY_DOC = 'BHD' THEN 3 ELSE 2 END FROM DUMMY) AS DDEC
+        FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE','DELETED')),
+  s AS (SELECT l.BUKRS, l.EBELN, l.EBELP, l.CCY_DOC, l.AMT, w.ZEKKN, w.SAKTO, w.KOSTL, w.PS_PSP_PNR, w.WT, w.DISTR, w.CNT,
+               CAST(ROUND(l.AMT * w.WT / ws.SW, l.DDEC, ROUND_HALF_EVEN) AS DECIMAL(23,3)) AS SH
+        FROM l JOIN w ON w.EBELN = l.EBELN AND w.EBELP = l.EBELP
+        JOIN ws ON ws.EBELN = l.EBELN AND ws.EBELP = l.EBELP WHERE ws.SW <> 0),
+  r AS (SELECT s.*, ROW_NUMBER() OVER (PARTITION BY EBELN, EBELP ORDER BY WT DESC, ZEKKN) AS RK,
+               SUM(SH) OVER (PARTITION BY EBELN, EBELP) AS SUMSH FROM s)
+  SELECT BUKRS, EBELN, EBELP, ZEKKN, CCY_DOC, DISTR, CNT, SAKTO, KOSTL, PS_PSP_PNR, AMT AS LINE_AMT, SH AS ROUNDED_SHARE,
+         SH + CASE WHEN RK = 1 THEN AMT - SUMSH ELSE 0 END AS SHARE
+  FROM r
+  UNION ALL
+  SELECT l.BUKRS, l.EBELN, l.EBELP, NULL, l.CCY_DOC, 'UNASSIGNED', 0, NULL, NULL, NULL, l.AMT, l.AMT, l.AMT
+  FROM l WHERE NOT EXISTS (SELECT 1 FROM w WHERE w.EBELN = l.EBELN AND w.EBELP = l.EBELP));
+
+-- Test rule: per company and currency, SUM(allocated share) must equal EXP_COMMITTED default selection exactly.
+CREATE TABLE <REF>.EXP_ALLOCATION AS (
+  SELECT BUKRS, CCY_DOC AS CCY, DISTR, COUNT(*) AS ACCOUNT_LINES, COUNT(DISTINCT EBELN || EBELP) AS PO_LINES,
+         SUM(SHARE) AS ALLOCATED,
+         SUM(CASE WHEN SIGN(SHARE) <> SIGN(LINE_AMT) AND SHARE <> 0 THEN 1 ELSE 0 END) AS SIGN_FLIPS
+  FROM <REF>.TR_ALLOC GROUP BY BUKRS, CCY_DOC, DISTR);
+
+-- Fiscal periods: posting month vs the posting-period field per company (fiscal-year variant from T001).
+CREATE TABLE <REF>.EXP_FISCAL AS (
+  SELECT b.BUKRS, t.PERIV, SUBSTRING(b.BUDAT,1,6) AS POST_MONTH, b.MONAT AS PERIOD_KEY, COUNT(*) AS DOCS
+  FROM <SRC>.BKPF b JOIN <SRC>.T001 t ON t.MANDT = b.MANDT AND t.BUKRS = b.BUKRS
+  WHERE b.MANDT = '<CLIENT>' GROUP BY b.BUKRS, t.PERIV, SUBSTRING(b.BUDAT,1,6), b.MONAT);
+
+-- Descriptions: codes with a blank text (only the kinds whose source tables are loaded: company and vendor).
+CREATE TABLE <REF>.EXP_DESCRIPTIONS AS (
+  SELECT 'COMPANY' AS KIND, COUNT(*) AS CODES, SUM(CASE WHEN TRIM(COALESCE(BUTXT,'')) = '' THEN 1 ELSE 0 END) AS BLANK_TEXT
+  FROM <SRC>.T001 WHERE MANDT = '<CLIENT>'
+  UNION ALL
+  SELECT 'VENDOR', COUNT(*), SUM(CASE WHEN TRIM(COALESCE(NAME1,'')) = '' THEN 1 ELSE 0 END) FROM <SRC>.LFA1 WHERE MANDT = '<CLIENT>');
+
+-- Payables ageing as of <AS_OF>: vendor open items (BSIK) plus cleared items cleared after the as-of date (BSAK AUGDT > as-of),
+-- gross (WRBTR / DMBTR), credit memo sign H = +. KIND: NORMAL vs SPECIAL_GL. Buckets by days since posting.
+CREATE TABLE <REF>.EXP_PAYABLES_AGEING AS (
+  WITH v AS (
+    SELECT BUKRS, BUDAT, UMSKZ, SHKZG, WAERS, WRBTR, DMBTR FROM <SRC>.BSIK WHERE MANDT = '<CLIENT>' AND BUDAT <= '<AS_OF>'
+    UNION ALL
+    SELECT BUKRS, BUDAT, UMSKZ, SHKZG, WAERS, WRBTR, DMBTR FROM <SRC>.BSAK WHERE MANDT = '<CLIENT>' AND BUDAT <= '<AS_OF>' AND AUGDT > '<AS_OF>'),
+  x AS (
+    SELECT v.BUKRS, v.WAERS AS CCY_DOC, t.WAERS AS CCY_LOC,
+           CASE WHEN TRIM(v.UMSKZ) = '' THEN 'NORMAL' ELSE 'SPECIAL_GL' END AS KIND,
+           (CASE v.SHKZG WHEN 'H' THEN 1 ELSE -1 END) * v.WRBTR * COALESCE(f1.FACT,1) AS AD,
+           (CASE v.SHKZG WHEN 'H' THEN 1 ELSE -1 END) * v.DMBTR * COALESCE(f2.FACT,1) AS AL,
+           DAYS_BETWEEN(TO_DATE(v.BUDAT,'YYYYMMDD'), TO_DATE('<AS_OF>','YYYYMMDD')) AS AGE
+    FROM v JOIN <SRC>.T001 t ON t.BUKRS = v.BUKRS AND t.MANDT = '<CLIENT>'
+    LEFT JOIN <REF>.TR_CURR f1 ON f1.CURRKEY = v.WAERS
+    LEFT JOIN <REF>.TR_CURR f2 ON f2.CURRKEY = t.WAERS),
+  b AS (SELECT x.*, CASE WHEN AGE <= 30 THEN '0-30' WHEN AGE <= 60 THEN '31-60' WHEN AGE <= 90 THEN '61-90' ELSE '91+' END AS BUCKET FROM x)
+  SELECT BUKRS, KIND, BUCKET, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY, COUNT(*) AS ITEMS, SUM(AD) AS AMOUNT FROM b GROUP BY BUKRS, KIND, BUCKET, CCY_DOC
+  UNION ALL
+  SELECT BUKRS, KIND, BUCKET, 'LOCAL', CCY_LOC, COUNT(*), SUM(AL) FROM b GROUP BY BUKRS, KIND, BUCKET, CCY_LOC);

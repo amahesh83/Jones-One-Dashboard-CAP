@@ -12,6 +12,7 @@ const claim = { roles: ['DASH_Viewer', 'DASH_Admin'] };
 cds.env.requires.auth = { kind: 'mocked', users: { ghost: claim, rowed: { roles: [] }, off: claim, anonymous: claim } };
 cds.env.jod = { access: 'table', admins: ['rowed'] };
 const { url } = await serve([], { port: 0, 'in-memory': true });
-await cds.db.run(cds.ql.INSERT.into('jod.access.AppUsers').entries([
+// `rowed` is on the named list, so the start-up bootstrap may already have made it an admin: UPSERT, not INSERT.
+await cds.db.run(cds.ql.UPSERT.into('jod.access.AppUsers').entries([
   { user_id: 'rowed', role: 'admin', enabled: true }, { user_id: 'off', role: 'admin', enabled: false }]));
 console.log(`READY ${url}`);

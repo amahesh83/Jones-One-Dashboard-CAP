@@ -67,6 +67,12 @@ test('duplicate keys and future-dated source rows are rejected', () => {
   assert.throws(() => calculatePayablesAgeing([future], options), /after the as-of date/);
 });
 
+test('future dates are rejected even when cleared or zero-balance rows are excluded', () => {
+  const future = { ...ledger[0], dates: { posting_date: '2026-07-01' } };
+  assert.throws(() => calculatePayablesAgeing([{ ...future, item_state: 'CLEARED' }], options), /after the as-of date/);
+  assert.throws(() => calculatePayablesAgeing([{ ...future, open_amount: '0.00' }], options), /after the as-of date/);
+});
+
 test('the same FI item can contribute separate document- and local-currency groups', () => {
   const document = { ...ledger[0], basis: 'DOCUMENT', currency: 'EUR', open_amount: '10.25' };
   const local = { ...ledger[0], basis: 'LOCAL', currency: 'JPY', open_amount: '5' };

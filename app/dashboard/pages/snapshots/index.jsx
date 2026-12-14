@@ -9,7 +9,7 @@ function display(value) {
 }
 
 async function readRows(url, signal, label) {
-  const response = await fetch(url, { signal });
+  const response = await fetch(url, { signal, cache: 'no-store' });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error?.message ?? `${label} request failed (${response.status})`);
@@ -165,13 +165,29 @@ function Page() {
     setRollbackBusy(true);
     setActionMessage(null);
     setActionError(null);
+    let actionStarted = false;
     try {
+      const currentRows = await readRows(`${SERVICE}overview()`, undefined, 'Overview');
+      const current = currentRows.find((row) => row.measure === request.measure);
+      const currentTarget = current?.rollback_targets?.[0];
+      if (current?.can_roll_back !== true
+        || String(current.live_version) !== String(request.liveVersion)
+        || String(currentTarget) !== String(request.target)) {
+        const currentPair = current
+          ? `${display(current.live_version)} → ${display(currentTarget)}`
+          : 'unavailable';
+        setActionError(`The confirmed rollback target for ${request.measure} changed. Current service target: ${currentPair}. No rollback was sent; review the refreshed snapshot and confirm again.`);
+        return;
+      }
+      actionStarted = true;
       await actionWithCsrf(SERVICE, `${SERVICE}rollbackMeasure`, { measure: request.measure });
-      setActionMessage(`Rollback succeeded for ${request.measure}: the live pointer moved from version ${display(request.liveVersion)} to version ${display(request.target)}. Refreshing snapshot overview and version history.`);
+      setActionMessage(`Rollback action succeeded for ${request.measure}. The service accepted a one-step rollback request after the displayed target was rechecked. Refreshing snapshot overview and version history to show the current live version.`);
     } catch (error) {
-      const prefix = error.status === 409
-        ? `Rollback for ${request.measure} was refused because the snapshot changed or no earlier target is available.`
-        : `Rollback for ${request.measure} failed.`;
+      const prefix = !actionStarted
+        ? `The current rollback target for ${request.measure} could not be verified. No rollback was sent.`
+        : error.status === 409
+          ? `Rollback for ${request.measure} was refused because the snapshot changed or no earlier target is available.`
+          : `Rollback for ${request.measure} failed.`;
       setActionError(`${prefix} ${error.message}`);
     } finally {
       setRollback(null);
@@ -241,6 +257,7 @@ function Page() {
               <p>Current live version: <strong>{display(rollback.liveVersion)}</strong></p>
               <p>Next rollback target: <strong>{display(rollback.target)}</strong></p>
               <p>This moves the live pointer one step back. It does not delete versions or their history.</p>
+              <p>The page rechecks both versions immediately before sending. The service accepts only the measure, so a publication racing after that check cannot be bound to this confirmation.</p>
             </div>
             {rollbackBusy && <p className="snapshots-status" role="status">Submitting rollback…</p>}
             <div className="snapshots-dialog-actions">

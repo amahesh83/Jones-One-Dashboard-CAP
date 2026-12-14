@@ -168,19 +168,73 @@ test('cancel and Escape do not post; confirmed rollback sends CSRF action and re
   await expect(dialog.getByRole('button', { name: 'Submitting…' })).toBeDisabled();
   expect(actions).toEqual([{ method: 'POST', body: { measure: 'invoiced' }, token: 'SYNTHETIC-SNAPSHOTS-TOKEN' }]);
   expect(tokenCalls).toEqual([{ method: 'GET', token: 'Fetch' }]);
-  expect(overviewCalls).toBe(1);
+  expect(overviewCalls).toBe(2);
   expect(versionCalls).toBe(1);
   releaseAction();
   await expect(dialog).toBeHidden();
-  await expect(panel.getByRole('status').filter({ hasText: 'Rollback succeeded for invoiced' }))
-    .toContainText('live pointer moved from version 7 to version 6');
+  await expect(panel.getByRole('status').filter({ hasText: 'Rollback action succeeded for invoiced' }))
+    .toContainText('after the displayed target was rechecked');
   await expect(panel.getByRole('row', { name: /invoiced 6 2026-12-06/ })).toBeVisible();
   const history = panel.getByRole('region', { name: 'invoiced version history table' });
   await expect(history.getByRole('row', { name: /6 checked/ })).toContainText('Yes');
   await expect(history.getByRole('row', { name: /5 failed/ })).toContainText('No');
   await expect(panel.getByRole('button', { name: 'Rollback invoiced to version 5' })).toBeVisible();
-  expect(overviewCalls).toBe(2);
+  expect(overviewCalls).toBe(3);
   expect(versionCalls).toBe(2);
+});
+
+test('does not send rollback when the confirmed live and target versions changed', async ({ page }) => {
+  let liveVersion = 7;
+  let overviewCalls = 0;
+  let versionCalls = 0;
+  const actions = [];
+  const overviewRows = () => [{
+    measure: 'invoiced', live_version: liveVersion, live_since: null,
+    previous_version: liveVersion - 1, rollback_targets: [liveVersion - 1], can_roll_back: true,
+  }];
+  const historyRows = () => [{
+    measure: 'invoiced', version: liveVersion, status: 'checked', problem: null, staged_at: null,
+    loaded_at: null, is_live: true, is_previous: false, is_rollback_target: false,
+  }];
+  await page.route(/\/odata\/v4\/snapshots\/overview\(\)/, async (route) => {
+    overviewCalls += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: overviewRows() }) });
+  });
+  await page.route(/\/odata\/v4\/snapshots\/versions\(/, async (route) => {
+    versionCalls += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: historyRows() }) });
+  });
+  await page.route(/\/odata\/v4\/snapshots\/rollbackMeasure$/, async (route) => {
+    actions.push(route.request().postDataJSON());
+    await route.fulfill({ status: 204, body: '' });
+  });
+
+  const panel = await openSnapshots(page);
+  await panel.getByRole('button', { name: 'View versions for invoiced' }).click();
+  await panel.getByRole('button', { name: 'Rollback invoiced to version 6' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Confirm rollback for invoiced' });
+  await expect(dialog).toContainText('Current live version: 7');
+  await expect(dialog).toContainText('Next rollback target: 6');
+
+  // A publication lands after the confirmation opens but before Confirm is pressed.
+  liveVersion = 8;
+  await dialog.getByRole('button', { name: 'Confirm rollback' }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(panel.getByRole('alert')).toContainText('changed');
+  await expect(panel.getByRole('alert')).toContainText('Current service target: 8 → 7');
+  await expect(panel.getByRole('alert')).toContainText('No rollback was sent');
+  await expect(panel.getByRole('row', { name: /invoiced 8/ })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Rollback invoiced to version 7' })).toBeVisible();
+  expect(actions).toEqual([]);
+  expect(overviewCalls).toBe(3); // initial, preflight, refreshed display
+  expect(versionCalls).toBe(2); // selected history, refreshed history
+
+  await panel.getByRole('button', { name: 'Rollback invoiced to version 7' }).click();
+  await expect(dialog).toContainText('Current live version: 8');
+  await expect(dialog).toContainText('Next rollback target: 7');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(actions).toEqual([]);
 });
 
 test('409 refusal refreshes live version/history and removes stale rollback eligibility', async ({ page }) => {
@@ -226,7 +280,7 @@ test('409 refusal refreshes live version/history and removes stale rollback elig
   await expect(panel.getByRole('region', { name: 'invoiced version history table' }).getByRole('row', { name: /8 checked/ })).toContainText('Yes');
   await expect(panel.getByRole('status')).toHaveCount(0);
   expect(actions).toEqual([{ measure: 'invoiced' }]);
-  expect(overviewCalls).toBe(2);
+  expect(overviewCalls).toBe(3);
   expect(versionCalls).toBe(2);
 });
 

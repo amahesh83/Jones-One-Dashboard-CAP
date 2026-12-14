@@ -148,6 +148,34 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
     expect(await violations(panel)).toEqual([]);
   }
 
+  for (const width of [681, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await chart.scrollIntoViewIfNeeded();
+    await expect(documentSeries.getByText(LONG_AMOUNT + ' EUR')).toBeVisible();
+    const layout = await chart.evaluate((element) => {
+      const cards = [...element.querySelectorAll('.commitment-ageing-chart-series')];
+      const boxes = cards.map((card) => {
+        const rect = card.getBoundingClientRect();
+        const amount = card.querySelector('.commitment-ageing-chart-amount');
+        return {
+          left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+          amountOverflow: amount.scrollWidth > amount.clientWidth,
+        };
+      });
+      const overlap = boxes.some((a, index) => boxes.slice(index + 1).some((b) => (
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+      )));
+      return { overlap, amountOverflow: boxes.some((box) => box.amountOverflow) };
+    });
+    expect(layout.overlap, 'chart cards must not overlap').toBe(false);
+    expect(layout.amountOverflow, 'exact amount labels must fit their own cards').toBe(false);
+    const pageWidth = await page.evaluate(() => ({
+      viewport: globalThis.innerWidth, document: globalThis.document.documentElement.scrollWidth,
+    }));
+    expect(pageWidth.document, 'page must not overflow horizontally').toBeLessThanOrEqual(pageWidth.viewport);
+    expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.screenshot({ path: 'test-results/commitment-ageing-chart-' + width + '.png' });
+  }
   const exports = [
     ['coverage', 'CSV', 'csv'], ['coverage', 'Excel', 'xlsx'], ['groups', 'CSV', 'csv'], ['groups', 'Excel', 'xlsx'],
   ];

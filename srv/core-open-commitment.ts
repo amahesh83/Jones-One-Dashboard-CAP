@@ -17,20 +17,14 @@ export async function buildOpenCommitment(
 // Committed's default selection: purchase orders that are active (deleted lines count zero).
 const SETTINGS = { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] };
 
-/**
- * Open Commitment from a load's own RAW rows: the PO ledger values every line of the year's PO cohort, and the source's
- * net and progress totals (outside the loaded rows) must match before anything is written.
- */
-export async function buildOpenCommitmentFromLoad(
-  db: any, load_id: string, year: string,
-  controls: Pick<OpenCommitmentOptions, 'controls' | 'progress_controls'>,
-): Promise<void> {
+/** What a measure over PO lines needs from a load: the year's valued lines in the measure's row shape, and the load's currency facts. */
+export async function openLedgerInput(db: any, load_id: string, year: string) {
   const { SELECT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
   const ledger = await poLedger(db, load_id, year);
-  if (!ledger.lines.length) throw new Error('Open Commitment has no PO lines in the load');
+  if (!ledger.lines.length) throw new Error('No PO lines of the year in the load');
   const [companies, currencies] = await Promise.all([
     db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client })),
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
@@ -51,10 +45,20 @@ export async function buildOpenCommitmentFromLoad(
     received_document: line.received_document, received_local: line.received_local,
     invoiced_document: line.invoiced_document, invoiced_local: line.invoiced_local,
   }));
-  await writeOpenCommitment(db, load, rows, {
-    ...controls, settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code))].sort(),
-    company_currencies, currency_decimals,
-  }, ledger.excluded);
+  return { load, rows, ledgerLines: ledger.lines, excluded: ledger.excluded, base: {
+    settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code))].sort(), company_currencies, currency_decimals } };
+}
+
+/**
+ * Open Commitment from a load's own RAW rows: the PO ledger values every line of the year's PO cohort, and the source's
+ * net and progress totals (outside the loaded rows) must match before anything is written.
+ */
+export async function buildOpenCommitmentFromLoad(
+  db: any, load_id: string, year: string,
+  controls: Pick<OpenCommitmentOptions, 'controls' | 'progress_controls'>,
+): Promise<void> {
+  const { load, rows, excluded, base } = await openLedgerInput(db, load_id, year);
+  await writeOpenCommitment(db, load, rows, { ...controls, ...base }, excluded);
 }
 
 async function writeOpenCommitment(

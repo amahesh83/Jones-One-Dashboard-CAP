@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { calculatePoCounts, calculateVendorPoCounts } from '../srv/measures/po-counts.ts';
+import { vendorCountsDiffer } from '../srv/core-po-counts.ts';
 import { parseCsv } from '../srv/measures/csv.ts';
 
 const folder = new URL('../parity/po-counts/', import.meta.url);
@@ -114,4 +115,23 @@ test('vendor document identity must not drift across lines', () => {
     ? { ...row, vendor_code: 'V2' } : row), vendorOptions), /inconsistent ordered PO document/i);
   assert.throws(() => calculateVendorPoCounts(vendorRows.map((row, index) => index === 0
     ? { ...row, currency: 'eur' } : row), vendorOptions), /ordered PO currency/i);
+});
+
+test('vendor counts add up to the checked PO headers, with a PO that has only deleted lines as the one difference', () => {
+  const options = { companies: ['S001'], date_from: '2026-01-01', date_to: '2026-12-31',
+    settings: { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] } };
+  const line = (document_key, line_key, item_state, vendor_code, document_date = '2026-03-01') =>
+    ({ company_code: 'S001', document_key, line_key, document_date, document_category: 'PO', item_state, vendor_code, currency: 'EUR' });
+  // PO 1: two active lines, vendor A. PO 2: one active, one deleted line, vendor B. PO 3: deleted line only. PO 4: blocked (not selected).
+  const lines = [line('1', '10', 'ACTIVE', 'A'), line('1', '20', 'ACTIVE', 'A'), line('2', '10', 'ACTIVE', 'B'), line('2', '20', 'DELETED', 'B'),
+    line('3', '10', 'DELETED', 'C'), line('4', '10', 'BLOCKED', 'A'), line('5', '10', 'ACTIVE', 'A', '2025-12-31')];
+  const groups = calculatePoCounts(lines, options);
+  const vendors = calculateVendorPoCounts(lines, { ...options, vendors: ['A', 'B', 'C'] });
+  assert.deepEqual(groups.map((g) => [g.po_headers, g.po_lines]), [[3, 5]]);
+  assert.deepEqual(vendors.map((v) => [v.vendor_code, v.po_count]), [['A', 1], ['B', 1]]);
+  assert.deepEqual(vendorCountsDiffer(lines, options, groups, vendors), []);
+
+  // A PO counted under two vendors, or a PO dropped from the vendor counts, breaks the sum.
+  assert.deepEqual(vendorCountsDiffer(lines, options, groups, [...vendors, { company_code: 'S001', vendor_code: 'C', currency: 'EUR', po_count: 1 }]), ['S001']);
+  assert.deepEqual(vendorCountsDiffer(lines, options, groups, vendors.slice(1)), ['S001']);
 });

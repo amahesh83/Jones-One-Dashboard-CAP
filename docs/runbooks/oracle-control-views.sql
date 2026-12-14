@@ -1,0 +1,63 @@
+-- oracle-control-views.sql: views over the FY2025 oracle (JOD_TESTREF) that give the run its control totals.
+-- NOT RUN: written from the oracle SQL in docs/test-evidence/sql (10 to 50), no HANA session was available. Run each CREATE
+-- on its own, then `SELECT COUNT(*) FROM <view>` and compare one group with the oracle before pointing the run at it.
+-- Placeholders: <REF> is the oracle schema (JOD_TESTREF).
+--
+-- Why these and not EXP_*: the run's own checks are per company, basis and currency over *every line the ledger can
+-- value*. TR_LINE_EXP is the oracle's per-line table and already leaves out the lines the ledger excludes (unknown
+-- category, negative net, no PO rate, history in another currency; 30-ledger.sql, EXCL_REASON IS NULL). A control view
+-- built on anything wider (for example straight on EKPO) would count those lines and the first net check would fail.
+-- The app lists the same lines in jod.core.LedgerNotes, so the two lists can be compared.
+
+-- committed_build and open_build: count and unsigned net of every valued line of the year.
+CREATE VIEW <REF>.CTL_NET AS (
+  SELECT BUKRS, SUBSTRING(DOC_DATE,1,6) AS PERIOD, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY, COUNT(*) AS N, SUM(NET_DOC) AS AMOUNT
+  FROM <REF>.TR_LINE_EXP GROUP BY BUKRS, SUBSTRING(DOC_DATE,1,6), CCY_DOC
+  UNION ALL
+  SELECT BUKRS, SUBSTRING(DOC_DATE,1,6), 'LOCAL', CCY_LOCAL, COUNT(*), SUM(NET_LOCAL)
+  FROM <REF>.TR_LINE_EXP GROUP BY BUKRS, SUBSTRING(DOC_DATE,1,6), CCY_LOCAL);
+-- map: company_code=BUKRS, period=PERIOD (the run reads the load's year only and adds the months), basis=BASIS, currency=CCY, count=N, total=AMOUNT
+
+-- open_progress: what was received and invoiced on those lines (history already turned and floored at zero).
+CREATE VIEW <REF>.CTL_PROGRESS AS (
+  SELECT BUKRS, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY, SUM(REC_DOC) AS REC, SUM(INV_DOC) AS INV
+  FROM <REF>.TR_LINE_EXP GROUP BY BUKRS, CCY_DOC
+  UNION ALL
+  SELECT BUKRS, 'LOCAL', CCY_LOCAL, SUM(REC_LOC), SUM(INV_LOC)
+  FROM <REF>.TR_LINE_EXP GROUP BY BUKRS, CCY_LOCAL);
+-- map: company_code=BUKRS, basis=BASIS, currency=CCY, received=REC, invoiced=INV
+
+-- open: open commitment per company, basis and currency, all months added. App default selection: category PO,
+-- state ACTIVE, deleted lines count zero; returns negative.
+CREATE VIEW <REF>.CTL_OPEN AS (
+  SELECT BUKRS, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY, COUNT(*) AS LINES, SUM(SIGN_ * OPEN_DOC) AS AMOUNT
+  FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS, CCY_DOC
+  UNION ALL
+  SELECT BUKRS, 'LOCAL', CCY_LOCAL, COUNT(*), SUM(SIGN_ * OPEN_LOC)
+  FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS, CCY_LOCAL);
+-- map: company_code=BUKRS, basis=BASIS, currency=CCY, lines=LINES, total=AMOUNT
+
+-- committed (by month): the same selection, signed, with deleted lines at their consumed value. Deleted lines count in
+-- LINES like any other selected line, at what was consumed (COMMIT_*), never at their net. A company, month and currency
+-- whose lines are all held, blocked or unreleased still gets a row, with LINES 0: the app stages it that way (coverage),
+-- so a view that left it out would be refused ("Control totals differ").
+CREATE VIEW <REF>.CTL_COMMITTED AS (
+  SELECT BUKRS, SUBSTRING(DOC_DATE,1,6) AS PERIOD, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY,
+         SUM(CASE WHEN CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') THEN 1 ELSE 0 END) AS LINES,
+         SUM(CASE WHEN CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') THEN SIGN_ * COMMIT_DOC ELSE 0 END) AS AMOUNT
+  FROM <REF>.TR_LINE_EXP GROUP BY BUKRS, SUBSTRING(DOC_DATE,1,6), CCY_DOC
+  UNION ALL
+  SELECT BUKRS, SUBSTRING(DOC_DATE,1,6), 'LOCAL', CCY_LOCAL,
+         SUM(CASE WHEN CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') THEN 1 ELSE 0 END),
+         SUM(CASE WHEN CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') THEN SIGN_ * COMMIT_LOC ELSE 0 END)
+  FROM <REF>.TR_LINE_EXP GROUP BY BUKRS, SUBSTRING(DOC_DATE,1,6), CCY_LOCAL);
+-- map: company_code=BUKRS, period=PERIOD, basis=BASIS, currency=CCY, lines=LINES, total=AMOUNT
+
+-- po_counts: PO headers (distinct POs) and PO lines per company for the selected population (PO category, ACTIVE and DELETED lines).
+CREATE VIEW <REF>.CTL_PO_COUNTS AS (
+  SELECT BUKRS, COUNT(DISTINCT EBELN) AS H, COUNT(*) AS L
+  FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS);
+-- map: company_code=BUKRS, po_headers=H, po_lines=L
+
+-- Clean-up when the test is over:
+-- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS;

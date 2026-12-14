@@ -1,4 +1,7 @@
 import cds from '@sap/cds';
+import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
+import { openLedgerInput } from './core-open-commitment.ts';
+import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
 import { calculateCommitmentAgeing, type CommitmentAgeingOptions, type CommitmentAgeingResult } from './measures/commitmentAgeing.ts';
 
 export interface CommitmentAgeingPublication {
@@ -11,13 +14,40 @@ export interface CommitmentAgeingPublication {
   lines: CommitmentAgeingResult['lines'];
 }
 
+/** Rows supplied by the caller: accepted for a synthetic load only, because nothing here proves where they came from. */
 export async function buildCommitmentAgeing(
   db: any, load_id: string, rows: Parameters<typeof calculateCommitmentAgeing>[0], options: CommitmentAgeingOptions,
 ): Promise<CommitmentAgeingPublication> {
-  const { SELECT, INSERT } = (cds as any).ql;
+  const { SELECT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   if (load.source !== 'synthetic') throw new Error('Commitment ageing currently accepts a synthetic canonical ledger only');
+  return writeCommitmentAgeing(db, load, rows, options);
+}
+
+/**
+ * Commitment Ageing from a load's own RAW rows, through the PO ledger. `outside` are the source's totals for the year:
+ * net and progress controls (checked while calculating) and the open amounts per company, basis and currency. Ageing is
+ * the same open commitment sorted into age buckets, so when no line is outside the look-back window the buckets must add
+ * up to the source's open amounts; otherwise there is no independent figure to check against and the build is refused.
+ */
+export async function buildCommitmentAgeingFromLoad(
+  db: any, load_id: string, year: string,
+  controls: Pick<CommitmentAgeingOptions, 'controls' | 'progress_controls'>,
+  when: Pick<CommitmentAgeingOptions, 'business_date' | 'time_zone' | 'ageing'>,
+  open: Array<{ company_code: string; basis: string; currency: string; lines: number; total: string }>,
+): Promise<CommitmentAgeingPublication> {
+  const { load, rows, excluded, base } = await openLedgerInput(db, load_id, year);
+  const result = await writeCommitmentAgeing(db, load, rows, { ...controls, ...base, ...when }, excluded, open);
+  return result;
+}
+
+async function writeCommitmentAgeing(
+  db: any, load: any, rows: Parameters<typeof calculateCommitmentAgeing>[0], options: CommitmentAgeingOptions,
+  ledgerExcluded: LedgerExclusion[] = [], sourceOpen?: Array<{ company_code: string; basis: string; currency: string; lines: number; total: string }>,
+): Promise<CommitmentAgeingPublication> {
+  const { SELECT, INSERT } = (cds as any).ql;
+  const load_id: string = load.load_id;
   if ('date_from' in options || 'date_to' in options) {
     throw new Error('Commitment ageing publication requires a full-period canonical ledger');
   }
@@ -81,7 +111,27 @@ export async function buildCommitmentAgeing(
       (a.document_key < b.document_key ? -1 : a.document_key > b.document_key ? 1 : 0) ||
       (a.line_key < b.line_key ? -1 : a.line_key > b.line_key ? 1 : 0)),
   };
+  if (sourceOpen) {
+    if (result.coverage.some((row) => row.lines_outside_window > 0)) {
+      throw new Error('Commitment ageing has lines outside the look-back window: the source totals cannot check it');
+    }
+    const sum = (rows: Array<{ company_code: string; basis: string; currency: string; amount: string }>) => {
+      const totals = new Map<string, ReturnType<typeof parseDecimal>>();
+      for (const row of rows) {
+        const key = `${row.company_code}\0${row.basis}\0${row.currency}`;
+        totals.set(key, addDecimal(totals.get(key) ?? parseDecimal('0'), parseDecimal(String(row.amount))));
+      }
+      return totals;
+    };
+    const ours = sum(result.groups.map((group) => ({ ...group, amount: group.open_commitment })));
+    const theirs = sum(sourceOpen.map((row) => ({ ...row, amount: row.total })));
+    const differing = [...new Set([...ours.keys(), ...theirs.keys()])].filter((key) =>
+      compareDecimal(ours.get(key) ?? parseDecimal('0'), theirs.get(key) ?? parseDecimal('0')) !== 0)
+      .map((key) => key.split('\0').join('/'));
+    if (differing.length) throw new Error(`Commitment ageing differs from the source's open commitment for: ${differing.join(', ')}`);
+  }
   await db.tx(async (tx: any) => {
+    if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'commitment-ageing', ledgerExcluded)));
     if (result.coverage.length) await tx.run(INSERT.into('jod.core.CommitmentAgeingCoverage').entries(
       result.coverage.map((row) => ({ load_id, ...row }))));
     if (result.groups.length) await tx.run(INSERT.into('jod.core.CommitmentAgeingGroups').entries(

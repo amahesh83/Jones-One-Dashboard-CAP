@@ -12,6 +12,18 @@ export default `
 .po-overview-details summary { width: fit-content; color: var(--accent); cursor: pointer; font-size: 12px; font-weight: 650; }
 .po-overview-details summary:focus-visible, .po-overview-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; border-radius: 4px; }
 .po-overview-details h3 { color: var(--text); font-size: 14px; }
+.po-count-chart { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); color: var(--text); }
+.po-count-chart figcaption { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }
+.po-count-chart figcaption span, .po-count-chart .po-overview-hint { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
+.po-count-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.po-count-chart-measure { min-width: 0; }
+.po-count-chart-measure h3 { margin: 8px 0; color: var(--text); font-size: 13px; }
+.po-count-chart-measure ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.po-count-chart-measure li { display: grid; grid-template-columns: minmax(48px, auto) auto; gap: 3px 8px; align-items: center; font-size: 12px; }
+.po-count-chart-company { font-weight: 650; }
+.po-count-chart-value { color: var(--text-muted-strong); text-align: right; font-variant-numeric: tabular-nums; }
+.po-count-chart-track { grid-column: 1 / -1; display: block; height: 8px; overflow: hidden; border-radius: 5px; background: var(--line); }
+.po-count-chart-track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .po-overview-table-wrap { max-width: 100%; min-width: 0; margin: 10px 0; overflow-x: auto; overscroll-behavior-inline: contain; }
 .po-overview-table { width: max-content; min-width: 100%; border-collapse: collapse; color: var(--text); font-size: 12px; }
 .po-overview-table th, .po-overview-table td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
@@ -26,5 +38,6 @@ export default `
 .po-overview-unavailable p, .po-overview-unavailable li { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
 .po-overview-unavailable ul { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 0; padding-left: 18px; }
 @media (max-width: 760px) { .po-overview-grid { grid-template-columns: 1fr; } }
+@media (max-width: 480px) { .po-count-chart-grid { grid-template-columns: 1fr; } }
 @media (max-width: 380px) { .po-overview-card, .po-overview-unavailable { padding: 11px 9px; } }
 `;

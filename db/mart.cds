@@ -35,6 +35,17 @@ entity Active {
       changed_at : Timestamp not null;
 }
 
+// Every move of a measure's live pointer, in order: a publish pushes a version, a rollback pops it, so the
+// versions a rollback can reach are the ones left below the live one. Written only by publishMeasure and
+// rollbackMeasure, in the transaction that moves the pointer. Nothing here is ever deleted.
+entity ActiveHistory {
+  key measure : String(20);
+  key seq     : Integer;
+      version : Integer not null; // the version that is live after the move
+      action  : String(11) not null; // published or rolled-back
+      at      : Timestamp not null;
+}
+
 @jod.measure: 'invoiced'
 view InvoiceLines as
   select from core.InvoiceLines as line

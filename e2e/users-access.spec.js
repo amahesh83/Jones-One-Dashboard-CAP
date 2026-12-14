@@ -18,6 +18,7 @@ async function installMocks(page, {
   failUserReads = [],
   failActions = {},
   missingToken = false,
+  onUsers,
   onCompanies,
 } = {}) {
   const db = { users: users.map((row) => ({ ...row })), grants: grants.map((row) => ({ ...row })) };
@@ -29,7 +30,8 @@ async function installMocks(page, {
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic user list unavailable' } }) });
       return;
     }
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: db.users }) });
+    if (onUsers) await onUsers(route, db.users, calls.userReads);
+    else await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: db.users }) });
   });
   await page.route(/\/odata\/v4\/access-admin\/Companies(?:\?|$)/, async (route) => {
     calls.companyReads += 1;
@@ -168,6 +170,71 @@ test('company replacement waits for every bounded grant page and user search pag
     .every((url) => new URL(url).searchParams.get('$orderby') === 'user_id,company_code')).toBe(true);
 });
 
+test('an exactly full page without nextLink stays incomplete until bounded skip loads the remaining grants', async ({ page }) => {
+  const codes = Array.from({ length: 201 }, (_, index) => `C${String(index).padStart(3, '0')}`);
+  const grants = codes.map((company_code) => ({ user_id: 'lee@example.test', company_code }));
+  const requests = [];
+  const { calls } = await installMocks(page, {
+    users: [{ user_id: 'lee@example.test', role: 'viewer', enabled: true }],
+    grants,
+    companyChoices: codes.map((code) => ({ code })),
+    shellChoices: choices,
+    onCompanies: async (route, visible) => {
+      const url = new URL(route.request().url());
+      requests.push(url);
+      const skip = Number(url.searchParams.get('$skip') || 0);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: visible.slice(skip, skip + 200) }) });
+    },
+  });
+  const panel = await openUsers(page);
+  const lee = panel.getByRole('article', { name: 'Access settings for lee@example.test' });
+  const save = lee.getByRole('button', { name: 'Save company access — lee@example.test' });
+  await expect(panel.getByRole('button', { name: 'Load next company-grants page' })).toBeVisible();
+  await expect(save).toBeDisabled();
+  expect(requests[0].searchParams.get('$top')).toBe('200');
+  expect(requests[0].searchParams.get('$orderby')).toBe('user_id,company_code');
+  await panel.getByRole('button', { name: 'Load next company-grants page' }).click();
+  await expect(lee.getByRole('checkbox', { name: 'Grant C200 to lee@example.test', exact: true })).toBeChecked();
+  await lee.getByRole('checkbox', { name: 'Grant C000 to lee@example.test', exact: true }).uncheck();
+  await expect(save).toBeEnabled();
+  expect(requests).toHaveLength(2);
+  expect(requests[1].searchParams.get('$skip')).toBe('200');
+  expect(calls.companyReads).toBe(2);
+});
+
+test('an exactly full user page keeps adding disabled until a bounded skip checks for existing IDs', async ({ page }) => {
+  const rows = Array.from({ length: 200 }, (_, index) => ({
+    user_id: `user${String(index).padStart(3, '0')}@example.test`, role: 'viewer', enabled: true,
+  }));
+  rows.push({ user_id: 'zz-last@example.test', role: 'viewer', enabled: true });
+  const requests = [];
+  await installMocks(page, {
+    users: rows, grants: [], companyChoices: [], shellChoices: choices,
+    onUsers: async (route, allUsers) => {
+      const url = new URL(route.request().url());
+      requests.push(url);
+      const skip = Number(url.searchParams.get('$skip') || 0);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: allUsers.slice(skip, skip + 200) }) });
+    },
+  });
+  const panel = await openUsers(page);
+  const add = panel.getByRole('form', { name: 'Add existing sign-in access' });
+  const userId = add.getByRole('textbox', { name: 'Existing sign-in ID' });
+  const submit = add.getByRole('button', { name: 'Add existing sign-in' });
+  await expect(userId).toBeDisabled();
+  await expect(submit).toBeDisabled();
+  await panel.getByRole('button', { name: 'Load next user page' }).click();
+  const last = panel.getByRole('article', { name: 'Access settings for zz-last@example.test' });
+  await expect(last).toBeVisible();
+  await userId.fill('zz-last@example.test');
+  await expect(add.getByText('This ID already has an access entry. Use its user card to make changes.')).toBeVisible();
+  await expect(submit).toBeDisabled();
+  expect(requests).toHaveLength(2);
+  expect(requests[0].searchParams.get('$orderby')).toBe('user_id');
+  expect(requests[0].searchParams.get('$top')).toBe('200');
+  expect(requests[1].searchParams.get('$skip')).toBe('200');
+});
+
 test('failed refresh keeps drafts, retry updates returned rows, and action refusal stays on its user', async ({ page }) => {
   const { calls } = await installMocks(page, { failUserReads: [2], failActions: { setUser: { user_id: 'pat@example.test', status: 400, message: 'The role change was refused by the service.' } } });
   const panel = await openUsers(page);
@@ -261,6 +328,24 @@ test('empty directory, no visible grants, no company choices and 401/403 errors 
     await expect(errorPanel.locator('.users-access-card')).toHaveCount(0);
     await errorPage.close();
   }
+});
+
+test('adding access stays disabled after the first directory read fails and returns after a complete retry', async ({ page }) => {
+  const { calls } = await installMocks(page, { failUserReads: [1] });
+  const panel = await openUsers(page);
+  const add = panel.getByRole('form', { name: 'Add existing sign-in access' });
+  const userId = add.getByRole('textbox', { name: 'Existing sign-in ID' });
+  const submit = add.getByRole('button', { name: 'Add existing sign-in' });
+  await expect(panel.getByRole('alert')).toContainText('Synthetic user list unavailable');
+  await expect(userId).toBeDisabled();
+  await expect(submit).toBeDisabled();
+  await panel.getByRole('button', { name: 'Retry' }).click();
+  await expect(panel.getByRole('article', { name: 'Access settings for lee@example.test' })).toBeVisible();
+  await userId.fill('new@example.test');
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(add.getByRole('status')).toContainText('Dashboard access for new@example.test succeeded');
+  expect(calls.actions.at(-1).body).toEqual({ user_id: 'new@example.test', role: 'viewer', enabled: true });
 });
 
 test('keyboard, responsive layout, and light/dark contrast remain usable', async ({ page }) => {

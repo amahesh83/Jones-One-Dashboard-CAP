@@ -3,10 +3,20 @@ import { actionWithCsrf } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/access-admin/';
-const USERS_URL = `${SERVICE}Users?$orderby=user_id&$top=200`;
-const COMPANIES_URL = `${SERVICE}Companies?$orderby=user_id,company_code&$top=200`;
+const PAGE_SIZE = 200;
+const USERS_URL = `${SERVICE}Users?$orderby=user_id&$top=${PAGE_SIZE}&$count=true`;
+const COMPANIES_URL = `${SERVICE}Companies?$orderby=user_id,company_code&$top=${PAGE_SIZE}&$count=true`;
 const CHOICES_URL = 'odata/v4/companies/myCompanies()';
 const ROLES = ['viewer', 'analyst', 'technical', 'admin'];
+
+function nextPageUrl(page, baseUrl, loadedCount) {
+  const nextLink = page?.['@odata.nextLink'];
+  if (nextLink) return nextLink;
+  const rawCount = page?.['@odata.count'];
+  const count = rawCount === undefined || rawCount === null || rawCount === '' ? NaN : Number(rawCount);
+  if (Number.isFinite(count)) return loadedCount < count ? `${baseUrl}&$skip=${loadedCount}` : null;
+  return page?.value?.length === PAGE_SIZE ? `${baseUrl}&$skip=${loadedCount}` : null;
+}
 
 function serviceError(error) {
   if (error.status === 401) return 'Your sign-in may have expired. Sign in again, then retry.';
@@ -31,6 +41,7 @@ function useDirectory() {
   const initial = {
     loading: true, loadingPage: null, error: null, users: [], companies: [], companyCodes: [],
     userPages: [USERS_URL], companyPages: [COMPANIES_URL], usersNext: null, companiesNext: null,
+    usersComplete: false, companiesComplete: false,
   };
   const [state, setState] = useState(initial);
   const stateRef = useRef(initial);
@@ -65,10 +76,11 @@ function useDirectory() {
       const users = userPages.flatMap((page) => page.value);
       const companies = companyPages.flatMap((page) => page.value);
       const codes = [...new Set(choices.value.map((company) => company.code).filter((code) => typeof code === 'string'))].sort();
+      const usersNext = nextPageUrl(userPages.at(-1), USERS_URL, users.length);
+      const companiesNext = nextPageUrl(companyPages.at(-1), COMPANIES_URL, companies.length);
       update({
         ...stateRef.current, loading: false, loadingPage: null, error: null, users, companies, companyCodes: codes,
-        usersNext: userPages.at(-1)?.['@odata.nextLink'] || null,
-        companiesNext: companyPages.at(-1)?.['@odata.nextLink'] || null,
+        usersNext, companiesNext, usersComplete: !usersNext, companiesComplete: !companiesNext,
       });
       return true;
     } catch (error) {
@@ -89,14 +101,18 @@ function useDirectory() {
       const page = await read(url, request.signal);
       if (!current(request.id, request.signal)) return;
       const latest = stateRef.current;
+      const loadedCount = (isUsers ? latest.users : latest.companies).length + page.value.length;
+      const nextUrl = nextPageUrl(page, isUsers ? USERS_URL : COMPANIES_URL, loadedCount);
       update({
         ...latest, loadingPage: null,
         users: isUsers ? [...latest.users, ...page.value] : latest.users,
         companies: isUsers ? latest.companies : [...latest.companies, ...page.value],
         userPages: isUsers ? [...latest.userPages, url] : latest.userPages,
         companyPages: isUsers ? latest.companyPages : [...latest.companyPages, url],
-        usersNext: isUsers ? page['@odata.nextLink'] || null : latest.usersNext,
-        companiesNext: isUsers ? latest.companiesNext : page['@odata.nextLink'] || null,
+        usersNext: isUsers ? nextUrl : latest.usersNext,
+        companiesNext: isUsers ? latest.companiesNext : nextUrl,
+        usersComplete: isUsers ? !nextUrl : latest.usersComplete,
+        companiesComplete: isUsers ? latest.companiesComplete : !nextUrl,
       });
     } catch (error) {
       if (!current(request.id, request.signal)) return;
@@ -301,7 +317,7 @@ function Page() {
         onClick={() => directory.loadMore('companies')}>{directory.loadingPage === 'companies' ? 'Loading…' : 'Load next company-grants page'}</button>
     </p>}
     {directory.loadingPage && <p role="status" className="users-access-status">Loading the next {directory.loadingPage === 'users' ? 'user' : 'company-grants'} page…</p>}
-    {!directory.loading && <AddUserForm users={directory.users} complete={!directory.usersNext} refreshStamp={refreshStamp} onAdd={addUser} />}
+    <AddUserForm users={directory.users} complete={!directory.loading && directory.usersComplete && !directory.error} refreshStamp={refreshStamp} onAdd={addUser} />
     {!directory.loading && !directory.error && !directory.users.length && <p role="status" className="users-access-status">No dashboard access entries were returned.</p>}
     {directory.users.length > 0 && <>
       <label className="users-access-search">Search loaded users by sign-in ID
@@ -311,7 +327,7 @@ function Page() {
       {!search && directory.usersNext && <p className="users-access-muted">Search covers rows loaded so far. Load more users to extend it.</p>}
       <div className="users-access-list">{users.map((user) => <UserCard key={user.user_id} user={user}
         assigned={companyByUser.get(user.user_id) || []} codes={directory.companyCodes}
-        companiesComplete={!directory.companiesNext} refreshStamp={refreshStamp}
+        companiesComplete={directory.companiesComplete && !directory.error} refreshStamp={refreshStamp}
         onSaveUser={saveUser} onSaveCompanies={saveCompanies} />)}</div>
     </>}
   </section></>;

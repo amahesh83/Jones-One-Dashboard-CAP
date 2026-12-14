@@ -82,7 +82,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);
@@ -399,31 +399,34 @@ function openFigures(lines) {
   };
 }
 
-test('Open Commitment is built from the ledger and checked against three outside sets before it is published', async () => {
+// The purchasing scenario with its BHD to JPY rate, and the source's totals worked out from a reference ledger.
+async function purchasingSetup() {
   const withFactor = async () => {
     const d = await fresh(null, 'purchasing');
     await d.run("INSERT INTO SRC_TCURF (MANDT, KURST, FCURR, TCURR, GDATU, FFACT, TFACT) VALUES ('300','M','BHD','JPY','79739898',1,1)");
     return d;
   };
-  // The source's totals, worked out from the ledger of a reference build of the same files.
   const ref = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
   ref.model = cds.compile.for.nodejs(model);
   const refLoad = await loadSynthetic(ref, 'purchasing');
   await ref.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id: refLoad, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
   const figures = openFigures((await poLedger(ref, refLoad, '2026')).lines);
   assert.ok(figures.open.length > 0);
-
-  const put = async (db, name, names, rows) => addRelation(db, name, names, rows);
   const set = async (db, f) => {
-    await put(db, 'OPEN_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.open_build);
-    await put(db, 'OPEN_P', ['BUKRS', 'BASIS', 'CCY', 'REC', 'INV'], f.open_progress);
-    await put(db, 'OPEN_T', ['BUKRS', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.open);
+    await addRelation(db, 'OPEN_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.open_build);
+    await addRelation(db, 'OPEN_P', ['BUKRS', 'BASIS', 'CCY', 'REC', 'INV'], f.open_progress);
+    await addRelation(db, 'OPEN_T', ['BUKRS', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.open);
     return configuredControls({
       open_build: { relation: 'OPEN_B', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
       open_progress: { relation: 'OPEN_P', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', received: 'REC', invoiced: 'INV' } },
       open: { relation: 'OPEN_T', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', lines: 'LINES', total: 'AMOUNT' } },
     });
   };
+  return { withFactor, figures, set };
+}
+
+test('Open Commitment is built from the ledger and checked against three outside sets before it is published', async () => {
+  const { withFactor, figures, set } = await purchasingSetup();
   const db = await withFactor();
   const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['open-commitment'], controls: await set(db, figures) });
   assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
@@ -445,4 +448,26 @@ test('Open Commitment is built from the ledger and checked against three outside
   const stopped = await runNow(bad2, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['open-commitment'], controls: await set(bad2, off2) });
   assert.equal(stopped.measures[0].status, 'build-failed');
   assert.match(stopped.measures[0].problem, /progress controls differ/);
+});
+
+test('Commitment Ageing sorts the same open commitment into buckets and must add up to the source\'s open totals', async () => {
+  const { withFactor, figures, set } = await purchasingSetup();
+  const run = (db, controls) => runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['commitment-ageing'], controls });
+
+  const db = await withFactor();
+  const result = await run(db, await set(db, figures));
+  assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  assert.equal(await activeVersion(db, 'commitment-ageing'), 1);
+  const groups = await db.run(SELECT.from('jod.mart.CommitmentAgeingGroups').where({ version: 1 }));
+  // S001 BHD open commitment is 50.125 over its buckets (business date 31 December 2026).
+  const sum = groups.filter((g) => g.company_code === 'S001' && g.basis === 'DOCUMENT').reduce((total, g) => total + Number(g.open_commitment), 0);
+  assert.equal(Math.round(sum * 1000), 50125);
+
+  // The source says the open commitment is one unit more: the buckets cannot add up and nothing goes live.
+  const bad = await withFactor();
+  const off = { ...figures, open: figures.open.map((r, i) => (i ? r : [...r.slice(0, 4), r[4] + 1])) };
+  const refused = await run(bad, await set(bad, off));
+  assert.equal(refused.measures[0].status, 'build-failed');
+  assert.match(refused.measures[0].problem, /differs from the source's open commitment for: S001\/DOCUMENT\/BHD/);
+  assert.equal(await activeVersion(bad, 'commitment-ageing'), null);
 });

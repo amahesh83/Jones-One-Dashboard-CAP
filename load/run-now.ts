@@ -4,6 +4,8 @@
 // controls goes live (publishMeasure refuses anything but a checked version).
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { buildCommitmentAgeingFromLoad } from '../srv/core-commitment-ageing.ts';
+import { publishCommitmentAgeing, stageCommitmentAgeing } from '../srv/commitment-ageing-publish.ts';
 import { buildOpenCommitmentFromLoad } from '../srv/core-open-commitment.ts';
 import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitment-publish.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
@@ -74,6 +76,23 @@ export const JOBS: Job[] = [
       await buildOpenCommitmentFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any });
       const expected = (await controls.read('open', c) as any[]).map((row) => ({ ...row, period: 'ALL' }));
       return stageOpenCommitment(db, load_id, expected);
+    },
+  },
+  {
+    // Commitment Ageing sorts the same open commitment into age buckets as of 31 December of the load's year, with the
+    // settings of config/commitment-ageing.json. It is checked against the same net and progress totals and, because the
+    // buckets must add up to the open amounts, against the source's open commitment too.
+    measure: 'commitment-ageing',
+    publish: publishCommitmentAgeing,
+    async run(db, load_id, controls, c) {
+      const net = await controls.read('open_build', c) as any[];
+      const progress = await controls.read('open_progress', c) as any[];
+      const open = await controls.read('open', c) as any[];
+      const calculated = await buildCommitmentAgeingFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, {
+        business_date: `${c.year}-12-31`, time_zone: 'Europe/London',
+        ageing: { metric_revision: 'commitment-ageing-v1', bucket_upper_days: [30, 60, 90], max_lookback_days: 730, row_cap: 5000 },
+      }, open);
+      return stageCommitmentAgeing(db, load_id, calculated);
     },
   },
   {

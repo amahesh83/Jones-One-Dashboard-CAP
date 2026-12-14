@@ -34,13 +34,23 @@ on `JOD_PILOT` (grant by the owner; PR #128 runbook).
 | Received | `received` (company, month, basis, currency: lines and total) | `EXP_RECEIVED_EV` | **Try it.** The oracle's own re-run did not reproduce `EXP_RECEIVED` earlier (327 of 864 groups differ in amount); the event-basis table `EXP_RECEIVED_EV` is the one to map. Differences are named by group |
 | Paid | `paid` and `paid_classes` | `EXP_PAID` (classes VENDOR_PAYMENT, DOWN_PAYMENT only) | **Cannot pass yet.** The app also checks `NON_CASH_21` and `UNCLASSIFIED`, which the oracle has not computed (`docs/test-evidence/coverage-and-gaps.md`). `paid` totals would be `lines` = all events, `total` = vendor payments only. Until the two classes exist the run stages Paid as failed and does not publish it |
 | Open Commitment | `open_build` (per company, basis, currency: count and net of every PO line of the year; the same figures as `committed_build`), `open_progress` (the same groups: total received and total invoiced), `open` (open amount per company, basis, currency, lines counted, all months added; PO category, ACTIVE state, deleted lines count zero) | `EXP_OPEN_COMMITMENT` has company, month, category, state, basis and currency: a view that adds the months and keeps category PO and the selected states gives `open`; `open_progress` needs the received and invoiced totals of `TR_LINE_EXP` | **Needs three views.** The decision table is the app's own; the oracle is an independent re-statement of it |
+| Commitment Ageing | the three Open Commitment sets (no new view) | `EXP_AGEING` is the oracle's own re-statement; the run checks that the buckets add up to the `open` totals | **Ready once Open Commitment is.** As-of date is 31 December of the load's year, buckets 30/60/90, look-back 730 days (`config/commitment-ageing.json`). If any line falls outside the look-back window the run is refused, because then the source's open totals cannot check it. The list of lines is capped at 5,000 rows by design |
 | Down-payment chains | `dpc_counts` (per company: chain, document and segment rows) and `dpc_fi` (FI totals per company, currency, posting key, special G/L, debit/credit: columns `BUKRS, CURRENCY, POSTING_KEY, SP_GL_IND, SHKZG, AMT_DOCCUR_NET`; **required**, and every company named in `dpc_counts` needs at least one row (give a zero row for a company with nothing open): a run without it is refused, because it is the only outside check on the amounts. Map a `period` column on it, or build the view for the load year only; the run reads the whole relation otherwise) | `EXP_DPC` has chain amounts only, not these two | **Needs two views.** Counts must be what the loader keeps: TDPC20 documents posted in the year, and the TDPC21 and TDPC01 rows of those chains (not every row of the source). The run uses the whole year as both the period and the running total (1 January to 31 December); a month window is a later setting. The check on the amounts is the FI reconciliation, not an oracle figure. For a real load a **mismatch** between a chain group and the FI totals blocks the publish and names the company and currency; a synthetic load only shows it |
-| Ageing, PO Counts, Allocation, Lifecycle, Timing | read the PO ledger in the next PRs | | Next PRs |
+| PO Counts, Allocation, Lifecycle, Timing | read the PO ledger in the next PRs | | Next PRs |
 
 ## In the redeploy preflight
 
 Section 3 of `jod-dev-redeploy-preflight.md` gets one more line: add the `jod.load` setting above to `CDS_CONFIG`
 (merge it with `jod.admins`; it is one JSON object). Without it a run loads and builds but publishes nothing.
+
+## The control views
+
+`oracle-control-views.sql` (same folder) holds the views for Committed and Open Commitment (`CTL_NET`, `CTL_PROGRESS`,
+`CTL_OPEN`, `CTL_COMMITTED`). **They must leave out the lines the PO ledger leaves out** (unknown category, negative net,
+no PO rate, history in another currency), as the oracle does: they are built on `TR_LINE_EXP`, which already excludes them.
+A view built straight on the source tables would count those lines too, and the first net check would fail. The app stores
+the lines it left out in `jod.core.LedgerNotes` (company, reason, count) so the two lists can be compared. The SQL is **not run**
+yet; run it on its own, check one group by hand and then point the run at it.
 
 ## What this test does and does not prove
 

@@ -13,6 +13,19 @@ note. Every SAP fact below carries one of these labels:
 | **Recalled, not verified** | My memory of standard SAP behaviour. Do not build on it until the probe named in section 10 has run |
 | **Open** | Nobody knows yet, or the owner must decide |
 
+## In plain words
+
+Think of the app's copy of SAP as a photo album of FY 2025.
+
+1. **Night one:** photograph everything once. Measured on QAS: about 40 minutes.
+2. **Every night after:** ask SAP three questions. (a) Which documents were typed in since last night? (b) Which old purchase orders were edited, according to SAP's change log? (c) Do the monthly totals still match?
+3. **Re-read only those, and swap them into our copy.** Example: PO 4500001 has 3 items. In 2026 someone changes the quantity of item 2. The change log says "PO 4500001 changed". We read PO 4500001 again (header, 3 items, account lines, delivery lines, history, about 48 rows) and replace our rows for it. The other 65,941 FY 2025 POs are not touched.
+4. **Why the whole PO and not just item 2:** the change log header says which PO changed, not which item, and a PO is only about 48 rows. What costs time is the number of requests to SAP, not the number of rows.
+5. **The catch:** a goods receipt or an invoice posted against an old PO does not always leave a change-log header. On QAS, 7,381 of 10,000 FY 2025 POs that got a posting in 2026 had no change header. So we also ask "which POs got a new posting line since last night?" (section 5, source S2).
+6. **SAP does not push anything.** Our nightly job pulls: it asks SAP for the changed keys, then asks for those rows (decision 5: batch only, no triggers on ECC).
+
+Owner decision, 14 Dec 2026: **production = one full FY 2025 load, then nightly deltas; test works the same way.** Evidence from QAS for old FY 2025 POs changed in 2026 is in section 13, the options we compared are in section 14.
+
 ## 1. Short answer
 
 1. **One engine, two modes.** The loader works in slices: a table, a literal filter, and a rule for what the slice
@@ -27,12 +40,10 @@ note. Every SAP fact below carries one of these labels:
    - **Refinement A:** tables that are cheap to read in full (about a minute or less) are simply re-read in full each
      night. Only three heavy families get delta logic: the document lines (`BSEG`, `FAGLFLEXA`), the PO family (`EKPO`, `EKKN`, `EKET`, `EKBE`) and the down-payment chain tables (`TDPC21`, `TDPC01`) (section 5). That is 88% of the load time and keeps the logic small.
    - **Refinement B:** the window is "since the last good run, plus a safety overlap", never shorter than the setting, so a missed night heals itself.
-3. **The numbers do not favour a delta at today's scope.** Decision 19 limits history to FY 2025, which is a closed year.
-   A full FY 2025 reload measured **38.5 min**. A delta is estimated at **about 10 to 30 minutes** (section 8), a modest gain.
-   The delta pays off when more than one year is in scope: the cost of a delta depends on the window, not on how much history is held,
-   while a full reload grows with every year (5.4 h estimated for 2012 to 2026).
-   **Owner question Q1** (section 11): does the nightly in release 1 cover only FY 2025? If yes, I recommend the nightly ships as a
-   **full FY 2025 refresh** first, with the delta switched on later by a setting. The slice engine is the same work either way.
+3. **Decided (owner, 14 Dec 2026): one full FY 2025 load, then nightly deltas, in production and in test.** The measured full reload
+   (**38.5 min**) stays as the repair path and the drift guard. A delta is estimated at **about 10 to 30 minutes** at one year of volume
+   (section 8) and is tiny at today's QAS pattern (about 50 touched POs a night, section 13). The cost of a delta depends on the window,
+   not on how much history is held, while a full reload grows with every year (5.4 h estimated for 2012 to 2026).
 4. **Biggest design fact from the repo:** a load is a complete snapshot (`load_id` is part of every RAW key; `buildInvoiced` and
    `stageMeasure` read one `load_id`). A delta therefore has to **produce a new complete load** by copying the last good one inside
    HANA and applying the changes, not append a partial load (section 3). This costs storage per night, which needs a retention rule (Q4).
@@ -74,6 +85,18 @@ Rules for option A:
    A column on `Loads` or a separate run table is Codex Backend's call.
 5. **Retention.** Keep the last two previous loads plus the live one, matching build plan 7.5 ("two previous full versions"). Pruning is not
    part of a night that failed.
+
+### The copy step in plain words (owner question, 14 Dec)
+
+| Question | Answer |
+|---|---|
+| What is copied? | The rows of the last good load, inside HANA Cloud, into a new load, leaving out the POs and documents that are about to be replaced. Then the freshly read rows are added |
+| Who does it? | The loader job (build plan 3.2 and 3.3), automatically, as SQL inside HANA (`INSERT ... SELECT`). No person is involved and SAP is not touched by the copy. Codex Backend builds it |
+| How long? | **Open, not measured** (probe P6). My expectation, not verified: seconds to about a minute for 6.26 million rows, because the data never leaves HANA |
+| How much space? | **Measured:** 259 MB for one FY 2025 load. Keeping the live load and two previous ones is about 0.8 GB. All history would be several times that (the source size ceiling in the pilot note is about 3 GB) |
+| Why is it needed? | Only because every RAW row carries a `load_id` and a load is staged and published as one whole. It is not an SAP need |
+| Simpler alternative | Update one set of RAW tables in place (a single `MERGE` in one transaction, after the counts and totals have passed; a failed check rolls back, so the safety is the same). No copy, no extra space. The price: the RAW keys, the CORE builders and the stage and publish code (Codex Backend's files) have to change, and RAW no longer keeps a snapshot per load, which `db/raw.cds` says decision 6 intends |
+| My recommendation | Keep the copy for release 1: nothing existing is rewritten and FY 2025 is small. Measure P6. Switch to the in-place update if the copy takes minutes or space gets tight. Codex Backend is asked to challenge this (issue #58) |
 
 ## 4. The three layers in detail
 
@@ -142,16 +165,19 @@ Times are the **Measured** FY 2025 full-load seconds (section 5 of the pilot not
 | S2 | `EKBE` rows with `CPUDT` since window start (GR, invoice, reversal postings) | Column verified on QAS (P4). This is the source that covers delivery and invoice flags changing, and P2 shows `CDHDR` alone would miss about 31% of them |
 | S3 | `EKKO` created since window start. `EKKO-AEDAT` is "created on" on standard SAP; the old repo's evidence says the same for `EKKN-AEDAT` (**old repo**, `DD03L` rollname `ERDAT`). Do **not** read `AEDAT` as "changed on". **Verified on QAS (P4):** `EKKO.AEDAT` has data element `ERDAT`. `EKPO.AEDAT` has `PAEDT` and `EKPO.CREATIONDATE` has `ME_PDI_CREATIONDATE`; whether `EKPO.AEDAT` moves on a GR-driven flag change is **Open**, so it is not used | Verified on QAS (P4), and covered by the `CDHDR` insert header |
 
-**Block rule.** Group the touched keys by block (PO: 7-character prefix, about 1,000 POs; documents: company plus 6-character prefix, up to 10,000 documents),
+**Block rule (many touched keys).** Group the touched keys by block (PO: 7-character prefix, about 1,000 POs; documents: company plus 6-character prefix, up to 10,000 documents),
 and read each touched block whole with the FY filter, as the pilot did. This stays inside the proven pattern but over-reads: a block with one touched PO is read in full.
 The worst case is every block touched, which equals a full refresh of that family, so a delta is **never slower than a full refresh of the same family** by more than the cost of finding the keys.
 If more than a set share of blocks is touched (suggested 60%, a setting), the run switches to a full refresh of that family and logs why.
 Reading exact keys instead of blocks needs `IN` lists to push down, which is unproven (probe P7); if it works, over-read disappears.
 
+**Few touched keys: read them one by one.** If only a few POs are touched, ask SAP for each PO by its number (`EBELN = '<number>'`, a literal, in each of the four PO tables) instead of for a block of 1,000. The QAS pattern for FY 2025 POs in 2026 is about 51 touched POs a night on average (section 13). Scattered over the 69 blocks that would hit about 36 of them, roughly 4 minutes at the measured block times, against 51 POs x 4 tables = about 204 small requests, estimated at 2 to 3 minutes (request cost 0.55 to 0.8 s per request is measured on the `TDPC` tables only, not on PO tables). With `IN` lists of about 50 numbers it would be 4 requests. The loader picks the cheaper of the three by estimate and logs which one it used. Thresholds are set after the first real timings.
+
 ## 6. Deletes, reversals and moves
 
 | Case | Rule |
 |---|---|
+| PO moves in or out of the year | A re-read PO whose document date (`BEDAT`) is no longer in scope has all its rows removed from our copy; one that is backdated into FY 2025 and was not loaded is added. Seen on QAS: 183 FY 2025 POs were created in 2026 (section 13) |
 | PO item or account assignment removed in SAP | Covered by **replace by parent**: all copy rows of a touched PO are deleted before the fetched rows go in, so a vanished `EKKN` or `EKET` row vanishes here too. This is why the PO family is replaced by PO, not upserted by key |
 | PO item deleted flag (`LOEKZ`) | A normal change to the row; carried through the re-read. Status mapping stays config-driven, nothing hard-coded here |
 | Invoice or FI document reversal | **Partner rule:** every fetched `RBKP`/`BKPF` row that carries a reversal pointer (`STBLG`) also queues the document it points to, with its lines. The pointer is on both documents; reading only the new one leaves the old one stale. Reversal documents are normal new rows (net, not a delete) |
@@ -192,7 +218,7 @@ Steady state means a year that is still receiving postings, so the window rows a
 
 | Scope | Full reload | Delta, 90-day window |
 |---|---|---|
-| FY 2025 only, closed (decision 19 today) | 38.5 min, **Measured** | Not needed: mostly layer 2 and 3, a few minutes |
+| FY 2025 only (decision 19, the production plan) | 38.5 min once, **Measured** | A few minutes: about 50 touched POs a night on QAS, plus the full tables of class F (section 13) |
 | One open year plus a closed one | about 77 min if both re-read | about 10 to 30 min plus a scheduled check of the closed year |
 | 2012 to 2026, full history | about 5.4 h, an estimate with range 5 to 8 h | the same 10 to 30 min; the history is checked by layer 3, not re-read |
 
@@ -253,7 +279,7 @@ Work continues without these; the nightly default is chosen so that none blocks 
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | Does the nightly in release 1 cover only closed FY 2025 (decision 19), or also the open year? | If only FY 2025: nightly = full FY 2025 refresh plus layer 3. Delta mode built in the same engine and enabled by a setting when a second year is allowed |
+| Q1 | **Decided 14 Dec 2026 (owner):** production is one full FY 2025 load, then nightly deltas, the same in test | None. Full reload stays as repair and drift guard |
 | Q2 | A reversal or clearing posted in a later year for an FY 2025 document: load that one partner row, or accept the stale view? | Load partner documents only, with a visible "partner outside scope" count. Needs an owner call because it widens decision 19 |
 | Q3 | Scheduled full refresh as drift guard? | Monthly, outside business hours, plus after any failed repair |
 | Q4 | Keep how many nightly loads in RAW? | Live plus two previous (7.5), pruned only after a good night |
@@ -266,3 +292,53 @@ Work continues without these; the nightly default is chosen so that none blocks 
 3. Class F tables first; they are the whole nightly at FY 2025 scope.
 4. The T8 loader test (note on PR 91) should include one case per replace rule in section 6: removed account assignment, reversal partner, item cleared, clearing reset.
 5. Nothing in `db/` or `srv/` is changed by this note. Whether `Loads` gains a base column is your call.
+6. Challenge the copy step (section 3) and the alternatives (section 14), and own test T-A (section 13).
+
+## 13. An old PO changed later: evidence and test (owner question, 14 Dec)
+
+**Question:** a PO dated in FY 2025 is changed in FY 2026. Does the nightly delta capture it? **Yes, by three routes, and none of them is enough alone.**
+
+| Route | What it catches | Table rows re-read |
+|---|---|---|
+| Change-log header (`CDHDR`, class `EINKBELEG`) | PO edited: quantity, price, deletion flag, account lines, schedule lines; and POs created later with an old date | The whole PO: `EKKO` (class F, already re-read), `EKPO`, `EKKN`, `EKET`, `EKBE` |
+| New `EKBE` row entered since the last run (`CPUDT`) | A goods receipt or invoice posted against the old PO, which often leaves no change header | The same whole PO |
+| Control totals by company and month | Anything the first two missed | The company by month slice |
+
+**QAS evidence, read through DB02 on 14 Dec 2026 (client 300, counts only, nothing written).** Population: the 65,942 POs with a document date in 2025.
+
+| What | Count |
+|---|---:|
+| FY 2025 POs with an update header (`CHANGE_IND` `U`) dated 2026 | 3,467 (5.3%) |
+| FY 2025 POs created in 2026 with a 2025 date (header type `I`) | 183 |
+| Either of the two | 3,635 (5.5%) |
+| FY 2025 POs with a new `EKBE` row entered in 2026 (2 Jan to 5 Aug 2026, 95,775 rows, 185 entry days) | 10,000 |
+| of those, with any change header in 2026 | 2,619 |
+| of those, with no change header | 7,381 (73.8%) |
+| Touched by at least one route (10,000 + 3,635 - 2,619) | 11,016 (16.7% of the year's POs) |
+| Average per day over the 217 days from 1 Jan to 5 Aug | about 51 POs |
+
+The round 10,000 looks like a test-data effect, not a business rate, so read it as proof that the route works, not as a forecast.
+
+What the edits changed (counts of field changes in the change items of the 3,467 edited POs, the nine largest of 78 field rows): `EKPO` change date 17,438 changes in 3,114 POs; net value (`NETWR` and `EFFWR`) 10,737 in 1,929; gross value 10,139 in 1,890; item quantity 6,953 in 924; schedule line quantity 6,937 in 924; account line quantity 6,937 in 924; deletion flag 5,560 in 1,070; net price 4,003 in 1,146. Quantity, value and deletion flag are all columns our raw tables hold, so an edit that is not captured gives a wrong number.
+
+**One record or the whole PO.** The 3,467 edited POs hold 164,769 rows in the four PO tables (`EKPO` 23,532, `EKKN` 23,533, `EKET` 23,532, `EKBE` 94,172), which is about 48 rows a PO. Only 13,119 of the 23,532 items (56%) actually changed. Re-reading the whole PO is about 12 times more rows than the changed items alone, and it still costs seconds, because the cost is the number of requests. The change header names the PO, not the item, and an `EKBE` posting names the PO and item but changes flags on the PO, so the PO is the safe unit.
+
+**Test plan.**
+
+| Test | Where | What it proves | Who |
+|---|---|---|---|
+| T-A | CI, synthetic, no SAP | An FY 2025 PO is loaded. Then in a synthetic 2026 batch: change an item quantity, add a goods receipt only, remove an account line, set a deletion flag, create a PO backdated into 2025, move a PO's date out of 2025. After one delta, our rows equal the fixture for each case. Two negative controls: with the change-log source switched off the edit-only case is missed; with the `EKBE` source switched off the receipt-only case is missed. Each source earns its place | Codex Backend (with the 3.2 and 3.3 tests; T8 in the PR 91 note) |
+| T-B | QAS, read-only compare, after the first full load | Pick 50 edited POs, 50 posting-only POs and the backdated ones by query (numbers kept out of git). After a delta night, per PO compare row counts in the four tables and the sums of net value and quantity with SAP through DB02. Zero differences. Only counts and pass or fail go in the repo | Owner session with an agent, once the loader exists |
+| T-C | QAS, owner edits | The owner edits, by hand in QAS, one old FY 2025 PO (quantity), posts one goods receipt and sets one deletion flag, after the first full load. The next delta must show all three. This is the only test that proves capture of a change made after our copy was taken, because the 14 Dec pilot load already contains the 2026 edits. Agents never write to SAP | Owner |
+
+## 14. Alternatives compared (owner question, 14 Dec)
+
+| Option | How it finds changes | One record at a time | Deletes | Needs on the SAP side | Fit with decisions |
+|---|---|---|---|---|---|
+| **A. Batch delta by changed keys (this design)** | Pulls: new entries, change headers, then re-reads the touched PO or document | Yes, per PO or per document | Replace by parent removes vanished child rows | Nothing new on ECC; read access to `CDHDR` (build plan 0.18) | Fits decision 5 |
+| B. Full reload every night | None needed | No | Automatic | Nothing | Fits. 38.5 min for FY 2025 (measured), grows with each year. Kept as the repair and drift guard |
+| C. Real-time replication (SLT, or SDI log reader or triggers on the source database) | The database records every change | Yes, exact | Exact | Triggers or a log reader on the ECC database, Basis work, licence review | **Against decision 5** (no real-time replication or triggers on ECC) and risk R2 (no direct-database fallback). Revisit only if the owner changes decision 5 |
+| D. SAP extractors with a delta queue (ODP), or ABAP CDS views with delta | SAP tracks the delta itself | Yes | Depends on the extractor | Basis activates each extractor; covers business objects, not our raw tables one for one. Availability on this ECC not checked. Build plan risk R3 names SAP Note 3255746 as a possible limit on this kind of use; its content is not checked here | Not chosen. A feasibility check is cheap and could replace the change-header detector later |
+| E. Upsert by a change-date column only (for example `EKPO` change date after the last run) | One date column | Yes | No | Nothing | Not enough alone. It moved in 3,114 of the 3,467 edited POs, but whether a goods receipt moves it is **Open**, and it cannot see removed account or schedule lines. Fine as an optional extra detector |
+
+**Recommendation.** A, with B as the repair path and a scheduled drift guard (owner decides how often, Q3). A is not perfect: it relies on two detectors, and a third silent way of changing a PO that we have not found would be missed until the control totals or the next full reload. The control totals need SAP-side aggregates (probe P3, not yet run). If P3 fails, the weekly full reload becomes the main safety net, at 38.5 min a time for FY 2025. This is a judgement, not a measured result, and Codex Backend is asked to challenge it.

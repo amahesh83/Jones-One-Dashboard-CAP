@@ -98,14 +98,43 @@ export async function buildPoCountsFromLoad(
   const control = (company_code: string) => ({ company_code, date_from: options.date_from, date_to: options.date_to, complete: true,
     row_count: sourceRows.find((row) => row.company_code === company_code)?.rows ?? -1 });
   const controls = { f07: options.companies.map(control), vendors: options.companies.map(control) };
-  const result = await writePoCounts(db, load, lines, vendorRows, options, vendorOptions, controls, excluded, expected);
+  const result = await writePoCounts(db, load, lines, vendorRows, options, vendorOptions, controls, excluded, expected, true);
   return result;
+}
+
+/**
+ * Cross-check inside the result: for each company the vendor counts must add up to the checked PO header count. A PO has one
+ * vendor and one currency, so it sits in exactly one vendor group. The one difference is by design: the header count
+ * includes a PO whose only eligible lines are deleted, the vendor counts leave deleted lines out. Returns the companies
+ * where vendor counts plus deleted-only POs do not equal the headers.
+ */
+export function vendorCountsDiffer(rows: PoLine[], options: PoCountOptions, groups: PoCountResult['groups'], vendors: PoCountResult['vendor_po_counts']): string[] {
+  const live = new Map<string, boolean>(); // company + document -> has a line that is not deleted
+  for (const row of rows) {
+    if (!options.companies.includes(row.company_code) || !options.settings.categories.includes(row.document_category) ||
+        row.document_date < options.date_from || row.document_date > options.date_to ||
+        (row.item_state !== 'DELETED' && !options.settings.included_states.includes(row.item_state))) continue;
+    const key = JSON.stringify([row.company_code, row.document_key]);
+    live.set(key, (live.get(key) ?? false) || row.item_state !== 'DELETED');
+  }
+  const deletedOnly = new Map<string, number>();
+  for (const [key, hasLive] of live) if (!hasLive) {
+    const company = JSON.parse(key)[0] as string;
+    deletedOnly.set(company, (deletedOnly.get(company) ?? 0) + 1);
+  }
+  const vendorTotal = new Map<string, number>();
+  for (const group of vendors) vendorTotal.set(group.company_code, (vendorTotal.get(group.company_code) ?? 0) + group.po_count);
+  const headers = new Map(groups.map((group) => [group.company_code, group.po_headers]));
+  return [...new Set([...headers.keys(), ...vendorTotal.keys()])].sort()
+    .filter((company) => (vendorTotal.get(company) ?? 0) + (deletedOnly.get(company) ?? 0) !== (headers.get(company) ?? 0));
 }
 
 async function writePoCounts(
   db: any, load: any, rows: PoLine[], vendorRows: VendorPoLine[], options: PoCountOptions,
   vendorOptions: VendorPoCountOptions, controls: PoCountSourceControls,
   ledgerExcluded: LedgerExclusion[] = [], expected?: PoCountExpected[],
+  // true when the F07 and vendor lines come from one ledger (a load); the parity fixtures give the two their own inputs
+  sameLedger = false,
 ): Promise<PoCountResult> {
   const { SELECT, INSERT } = (cds as any).ql;
   const load_id: string = load.load_id;
@@ -135,6 +164,8 @@ async function writePoCounts(
     groups: calculatePoCounts(rows, options),
     vendor_po_counts: calculateVendorPoCounts(vendorRows, vendorOptions),
   };
+  const mismatched = sameLedger ? vendorCountsDiffer(rows, options, result.groups, result.vendor_po_counts) : [];
+  if (mismatched.length) throw new Error(`Vendor PO counts do not add up to the PO headers for: ${mismatched.join(', ')}`);
   if (expected) {
     const ours = new Map(result.groups.map((row) => [row.company_code, { company_code: row.company_code, po_headers: row.po_headers, po_lines: row.po_lines }]));
     const theirs = new Map(expected.map((row) => [row.company_code, row]));

@@ -91,7 +91,7 @@ Later questions, with the date each is needed, are in section 13.
 |---|---|
 | CAP skeleton, roster, required `verify` check, Invoiced calculation and parity | Merged (PRs 1 to 4). Sol ran 15 Invoiced tests and parity: all passed |
 | `jod-*` naming | Merged (PR 5, decision 12). This worktree and `main` are at `cb959cd` |
-| Roles in `xs-security.json` | Two (`DASH_Viewer`, `DASH_Admin`); A69 approved four (step 2.5) |
+| Roles in `xs-security.json` | Four (`DASH_Viewer`, `DASH_Analyst`, `DASH_Technical`, `DASH_Admin`), matching `srv/access.ts` (A69, step 2.5) |
 | `db/`, `load/`, `app/` | Empty |
 | BTP, HANA, DP Agent, SAP users | Not set up; the sister app has not run on the company's BTP yet |
 | Field evidence | Invoiced on TST, a little on QAS. Missing: BSIK/BSAK `AUGDT/AUGBL/REBZG/WSKTO`, EKET, TCURR, TFACT/FFACT, `/SAPPCE/TDPC*`, `LOEKZ`, RBCO |

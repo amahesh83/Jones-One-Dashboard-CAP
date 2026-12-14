@@ -4,15 +4,35 @@
   "description": "Jones One Dashboard",
   "scopes": [
     { "name": "$XSAPPNAME.DASH_Viewer", "description": "View dashboard data" },
-    { "name": "$XSAPPNAME.DASH_Admin", "description": "Administer dashboard configuration" }
+    { "name": "$XSAPPNAME.DASH_Analyst", "description": "Validate and publish uploads" },
+    { "name": "$XSAPPNAME.DASH_Technical", "description": "Run technical queries and pulls" },
+    { "name": "$XSAPPNAME.DASH_Admin", "description": "Administer dashboard configuration and access" }
   ],
   "attributes": [],
   "role-templates": [
     { "name": "DASH_Viewer", "scope-references": ["$XSAPPNAME.DASH_Viewer"] },
-    { "name": "DASH_Admin", "scope-references": ["$XSAPPNAME.DASH_Admin", "$XSAPPNAME.DASH_Viewer"] }
+    {
+      "name": "DASH_Analyst",
+      "scope-references": ["$XSAPPNAME.DASH_Analyst", "$XSAPPNAME.DASH_Viewer"]
+    },
+    {
+      "name": "DASH_Technical",
+      "scope-references": ["$XSAPPNAME.DASH_Technical", "$XSAPPNAME.DASH_Analyst", "$XSAPPNAME.DASH_Viewer"]
+    },
+    {
+      "name": "DASH_Admin",
+      "scope-references": [
+        "$XSAPPNAME.DASH_Admin",
+        "$XSAPPNAME.DASH_Technical",
+        "$XSAPPNAME.DASH_Analyst",
+        "$XSAPPNAME.DASH_Viewer"
+      ]
+    }
   ],
   "role-collections": [
     { "name": "DASH_Viewer", "role-template-references": ["$XSAPPNAME.DASH_Viewer"] },
+    { "name": "DASH_Analyst", "role-template-references": ["$XSAPPNAME.DASH_Analyst"] },
+    { "name": "DASH_Technical", "role-template-references": ["$XSAPPNAME.DASH_Technical"] },
     { "name": "DASH_Admin", "role-template-references": ["$XSAPPNAME.DASH_Admin"] }
   ]
 }

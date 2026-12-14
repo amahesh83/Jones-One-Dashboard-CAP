@@ -14,6 +14,11 @@ async function auditSupplierPanel(page) {
   });
 }
 
+async function openInvoiced(page) {
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+}
+
 for (const theme of ['light', 'dark']) {
   for (const state of ['loaded', 'error', 'loading', 'empty', 'not-published']) {
     test(`supplier class panel passes axe in ${theme} theme (${state})`, async ({ page }) => {
@@ -41,7 +46,7 @@ for (const theme of ['light', 'dark']) {
           status: 200, contentType: 'application/json', body: JSON.stringify(body),
         }));
       }
-      await page.goto('/');
+      await openInvoiced(page);
       if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
       await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
       if (state === 'not-published') await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
@@ -71,7 +76,7 @@ test('supplier class chart uses the applied company scope and reloads on reapply
   page.on('request', (request) => {
     if (request.url().includes('/odata/v4/invoiced/supplierSpend(')) requests.push(request.url());
   });
-  await page.goto('/');
+  await openInvoiced(page);
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
@@ -116,7 +121,7 @@ test('supplier class panel reports an unavailable service response without inven
     contentType: 'application/json',
     body: JSON.stringify({ error: { message: 'Service temporarily unavailable', code: 'Unavailable' } }),
   }));
-  await page.goto('/');
+  await openInvoiced(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 

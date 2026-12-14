@@ -37,13 +37,20 @@ CREATE VIEW <REF>.CTL_OPEN AS (
   FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS, CCY_LOCAL);
 -- map: company_code=BUKRS, basis=BASIS, currency=CCY, lines=LINES, total=AMOUNT
 
--- committed (by month): the same selection, signed, with deleted lines at their consumed value.
+-- committed (by month): the same selection, signed, with deleted lines at their consumed value. Deleted lines count in
+-- LINES like any other selected line, at what was consumed (COMMIT_*), never at their net. A company, month and currency
+-- whose lines are all held, blocked or unreleased still gets a row, with LINES 0: the app stages it that way (coverage),
+-- so a view that left it out would be refused ("Control totals differ").
 CREATE VIEW <REF>.CTL_COMMITTED AS (
-  SELECT BUKRS, SUBSTRING(DOC_DATE,1,6) AS PERIOD, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY, COUNT(*) AS LINES, SUM(SIGN_ * COMMIT_DOC) AS AMOUNT
-  FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS, SUBSTRING(DOC_DATE,1,6), CCY_DOC
+  SELECT BUKRS, SUBSTRING(DOC_DATE,1,6) AS PERIOD, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY,
+         SUM(CASE WHEN CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') THEN 1 ELSE 0 END) AS LINES,
+         SUM(CASE WHEN CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') THEN SIGN_ * COMMIT_DOC ELSE 0 END) AS AMOUNT
+  FROM <REF>.TR_LINE_EXP GROUP BY BUKRS, SUBSTRING(DOC_DATE,1,6), CCY_DOC
   UNION ALL
-  SELECT BUKRS, SUBSTRING(DOC_DATE,1,6), 'LOCAL', CCY_LOCAL, COUNT(*), SUM(SIGN_ * COMMIT_LOC)
-  FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS, SUBSTRING(DOC_DATE,1,6), CCY_LOCAL);
+  SELECT BUKRS, SUBSTRING(DOC_DATE,1,6), 'LOCAL', CCY_LOCAL,
+         SUM(CASE WHEN CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') THEN 1 ELSE 0 END),
+         SUM(CASE WHEN CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') THEN SIGN_ * COMMIT_LOC ELSE 0 END)
+  FROM <REF>.TR_LINE_EXP GROUP BY BUKRS, SUBSTRING(DOC_DATE,1,6), CCY_LOCAL);
 -- map: company_code=BUKRS, period=PERIOD, basis=BASIS, currency=CCY, lines=LINES, total=AMOUNT
 
 -- po_counts: PO headers (distinct POs) and PO lines per company for the selected population (PO category, ACTIVE and DELETED lines).

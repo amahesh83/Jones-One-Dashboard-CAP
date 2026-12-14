@@ -40,6 +40,10 @@ interface Job {
   publish: (db: any, version: number) => Promise<void>;
   run: (db: any, load_id: string, controls: ControlSource, c: ControlContext) => Promise<{ version: number; status: string; problem: string }>;
 }
+// The ageing settings of config/commitment-ageing.json, written out here because the load code does not read config files.
+// A test keeps the two the same; change both together.
+export const AGEING_SETTINGS = { metric_revision: 'commitment-ageing-v1', bucket_upper_days: [30, 60, 90], max_lookback_days: 730, row_cap: 5000 };
+
 export const JOBS: Job[] = [
   {
     measure: 'invoiced',
@@ -92,7 +96,7 @@ export const JOBS: Job[] = [
       const open = await controls.read('open', c) as any[];
       const calculated = await buildCommitmentAgeingFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, {
         business_date: `${c.year}-12-31`, time_zone: 'Europe/London',
-        ageing: { metric_revision: 'commitment-ageing-v1', bucket_upper_days: [30, 60, 90], max_lookback_days: 730, row_cap: 5000 },
+        ageing: AGEING_SETTINGS,
       }, open);
       return stageCommitmentAgeing(db, load_id, calculated);
     },

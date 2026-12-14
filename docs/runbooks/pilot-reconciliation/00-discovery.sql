@@ -1,0 +1,28 @@
+-- 00-discovery.sql  (HANA SQL, read-only, run in HANA Database Explorer on the pilot schema)
+-- Purpose: confirm the pilot tables hold the columns and types the next scripts assume.
+-- Metadata and counts only. Run each statement on its own (select it, then F8).
+
+-- D1. Columns of the tables the scripts use (names and data types, no row data).
+SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE_NAME, LENGTH, SCALE
+FROM SYS.TABLE_COLUMNS
+WHERE SCHEMA_NAME = 'JOD_PILOT'
+  AND TABLE_NAME IN ('EKBE','EKKO','RBKP','RSEG','RBCO','BKPF','BSIK','BSAK','T001','TCURX','TBSL')
+  AND COLUMN_NAME IN ('MANDT','BUKRS','BELNR','GJAHR','BUZEI','BUDAT','MONAT','BLART','AWTYP','STBLG',
+                      'EBELN','EBELP','ZEKKN','VGABE','SHKZG','WAERS','HSWAE','WRBTR','DMBTR','WMWST','MWSTS',
+                      'MWSKZ','RBSTAT','LIFNR','BSTYP','COBL_NR','BSCHL','UMSKZ','AUGDT','AUGBL','REBZG',
+                      'XZAHL','CURRKEY','CURRDEC')
+ORDER BY TABLE_NAME, COLUMN_NAME;
+
+-- D2. Row counts per table (must equal docs/qas-fy2025-source-counts-2026-12-14.md, section 2).
+SELECT 'BKPF' T, COUNT(*) N FROM JOD_PILOT.BKPF UNION ALL
+SELECT 'BSEG', COUNT(*) FROM JOD_PILOT.BSEG UNION ALL
+SELECT 'BSIK', COUNT(*) FROM JOD_PILOT.BSIK UNION ALL
+SELECT 'BSAK', COUNT(*) FROM JOD_PILOT.BSAK UNION ALL
+SELECT 'RBKP', COUNT(*) FROM JOD_PILOT.RBKP UNION ALL
+SELECT 'RSEG', COUNT(*) FROM JOD_PILOT.RSEG UNION ALL
+SELECT 'RBCO', COUNT(*) FROM JOD_PILOT.RBCO UNION ALL
+SELECT 'EKKO', COUNT(*) FROM JOD_PILOT.EKKO UNION ALL
+SELECT 'EKBE', COUNT(*) FROM JOD_PILOT.EKBE UNION ALL
+SELECT 'T001', COUNT(*) FROM JOD_PILOT.T001 UNION ALL
+SELECT 'TCURX', COUNT(*) FROM JOD_PILOT.TCURX UNION ALL
+SELECT 'TBSL', COUNT(*) FROM JOD_PILOT.TBSL;

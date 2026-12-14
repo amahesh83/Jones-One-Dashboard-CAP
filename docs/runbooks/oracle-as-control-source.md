@@ -43,6 +43,15 @@ on `JOD_PILOT` (grant by the owner; PR #128 runbook).
 Section 3 of `jod-dev-redeploy-preflight.md` gets one more line: add the `jod.load` setting above to `CDS_CONFIG`
 (merge it with `jod.admins`; it is one JSON object). Without it a run loads and builds but publishes nothing.
 
+## The control views
+
+`oracle-control-views.sql` (same folder) holds the views for Committed and Open Commitment (`CTL_NET`, `CTL_PROGRESS`,
+`CTL_OPEN`, `CTL_COMMITTED`). **They must leave out the lines the PO ledger leaves out** (unknown category, negative net,
+no PO rate, history in another currency), as the oracle does: they are built on `TR_LINE_EXP`, which already excludes them.
+A view built straight on the source tables would count those lines too, and the first net check would fail. The app stores
+the lines it left out in `jod.core.LedgerNotes` (company, reason, count) so the two lists can be compared. The SQL is **not run**
+yet; run it on its own, check one group by hand and then point the run at it.
+
 ## What this test does and does not prove
 
 The oracle was computed from the same `JOD_PILOT` copy that the loader reads. A run that passes against it proves that

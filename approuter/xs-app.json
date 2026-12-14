@@ -1,5 +1,6 @@
 {
   "authenticationMethod": "route",
+  "welcomeFile": "/index.html",
   "logout": {
     "logoutEndpoint": "/do/logout",
     "logoutPage": "/logout.html"
@@ -18,7 +19,7 @@
     },
     {
       "source": "^/(.*)$",
-      "destination": "jod-srv",
+      "localDir": "resources",
       "authenticationType": "xsuaa"
     }
   ]

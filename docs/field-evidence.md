@@ -22,9 +22,12 @@ sections 9, 11, 13). The owner connected **QAS**, not TST. No agent ran any of i
 FY2025 row counts for 14 transaction tables, no `BSEG` line without a `BKPF` header. See
 [`docs/qas-fy2025-source-counts-2026-12-14.md`](qas-fy2025-source-counts-2026-12-14.md).
 
+**Proven since:** the `T001` count of 25 company codes (SE16N, QAS 300, 2026-12-14) matches the 25
+company codes in `docs/sap-access.md` section 5 (section 1 of the counts record above).
+
 **Not proven by this:** any field other than `MANDT` of `T024`; any table in permission batch B1;
-that a `MANDT`/company filter reaches SAP (no Explain Plan yet); the `T001` count against the 25
-company codes. Those are step 4 of `docs/runbooks/dp-agent-readiness.md`. Streaming Read is off on
+that a `MANDT`/company filter reaches SAP (no Explain Plan yet). Those are step 4 of
+`docs/runbooks/dp-agent-readiness.md`. Streaming Read is off on
 `ECC_QAS` (blank rows otherwise), consistent with decision 5 (batch only).
 
 ## Invoiced (first milestone)

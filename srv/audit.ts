@@ -36,3 +36,10 @@ export function recordAccessChange(db: any, actor: string, target: string, chang
   if (filter.length > 2000) throw Object.assign(new Error('Too much to record in one change: grant fewer companies'), { status: 400 });
   return add(db, { user_id: actor, action: 'access', subject: target.slice(0, 255), filter });
 }
+
+// A change to an admin setting (step 7.2): which setting, and its value before and after. No result data.
+export function recordSettingChange(db: any, actor: string, name: string, change: Record<string, unknown>): Promise<void> {
+  const filter = canonical({ setting: name, ...change });
+  if (filter.length > 2000) throw Object.assign(new Error('Too much to record in one change'), { status: 400 });
+  return add(db, { user_id: actor, action: 'config', subject: name.slice(0, 255), filter });
+}

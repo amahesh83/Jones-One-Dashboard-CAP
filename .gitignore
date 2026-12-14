@@ -20,3 +20,4 @@ Thumbs.db
 # SAP downloads and extracts never live in the repository
 extracts/
 downloads/
+*.mtaext

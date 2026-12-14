@@ -285,10 +285,12 @@ test('missing CSRF token sends no access action and a delayed grants refresh sta
   const panel = await openUsers(secondPage);
   const leeCard = panel.getByRole('article', { name: 'Access settings for lee@example.test' });
   const patCard = panel.getByRole('article', { name: 'Access settings for pat@example.test' });
+  await patCard.getByRole('checkbox', { name: 'Grant S002 to pat@example.test', exact: true }).check();
   await leeCard.getByRole('combobox', { name: 'Role for lee@example.test' }).selectOption('analyst');
   await leeCard.getByRole('button', { name: 'Save role and sign-in status — lee@example.test', exact: true }).click();
   await companyReadStarted;
-  await patCard.getByRole('checkbox', { name: 'Grant S002 to pat@example.test', exact: true }).check();
+  await expect(patCard.getByRole('checkbox', { name: 'Grant S002 to pat@example.test', exact: true })).toBeDisabled();
+  await expect(patCard.getByRole('button', { name: 'Save company access — pat@example.test', exact: true })).toBeDisabled();
   releaseCompanyRead();
   await expect(patCard.getByRole('checkbox', { name: 'Grant S002 to pat@example.test', exact: true })).toBeChecked();
   await expect(patCard.getByRole('checkbox', { name: 'Grant S001 to pat@example.test', exact: true })).not.toBeChecked();
@@ -346,6 +348,49 @@ test('adding access stays disabled after the first directory read fails and retu
   await submit.click();
   await expect(add.getByRole('status')).toContainText('Dashboard access for new@example.test succeeded');
   expect(calls.actions.at(-1).body).toEqual({ user_id: 'new@example.test', role: 'viewer', enabled: true });
+});
+
+test('company replacement stays disabled while another action refreshes the visible grant directory', async ({ page }) => {
+  let releaseRefresh;
+  let refreshStarted;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  const started = new Promise((resolve) => { refreshStarted = resolve; });
+  const { calls } = await installMocks(page, {
+    grants: [{ user_id: 'pat@example.test', company_code: 'S001' }],
+    onCompanies: async (route, visible, readNumber) => {
+      if (readNumber === 2) {
+        refreshStarted();
+        await refreshGate;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [
+          { user_id: 'pat@example.test', company_code: 'S001' },
+          { user_id: 'pat@example.test', company_code: 'S002' },
+        ] }) });
+      } else {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: visible }) });
+      }
+    },
+  });
+  const panel = await openUsers(page);
+  const lee = panel.getByRole('article', { name: 'Access settings for lee@example.test' });
+  const pat = panel.getByRole('article', { name: 'Access settings for pat@example.test' });
+  await lee.getByRole('combobox', { name: 'Role for lee@example.test' }).selectOption('technical');
+  await lee.getByRole('button', { name: 'Save role and sign-in status — lee@example.test', exact: true }).click();
+  await started;
+  const patCompanySave = pat.getByRole('button', { name: 'Save company access — pat@example.test', exact: true });
+  await expect(pat.getByRole('checkbox', { name: 'Grant S001 to pat@example.test', exact: true })).toBeDisabled();
+  await expect(patCompanySave).toBeDisabled();
+  expect(calls.actions.map((call) => call.action)).toEqual(['setUser']);
+  releaseRefresh();
+  await expect(pat.getByRole('checkbox', { name: 'Grant S002 to pat@example.test', exact: true })).toBeChecked();
+  await expect(pat.getByRole('checkbox', { name: 'Grant S001 to pat@example.test', exact: true })).toBeChecked();
+  await expect(patCompanySave).toBeDisabled();
+  await pat.getByRole('checkbox', { name: 'Grant S001 to pat@example.test', exact: true }).uncheck();
+  await expect(patCompanySave).toBeEnabled();
+  await patCompanySave.click();
+  await expect(pat.getByRole('status').last()).toContainText('Company access for pat@example.test succeeded; the access directory was refreshed');
+  expect(calls.actions.map((call) => call.action)).toEqual(['setUser', 'setCompanies']);
+  expect(calls.actions[1].body.user_id).toBe('pat@example.test');
+  expect(calls.actions[1].body.companies).toEqual(['S002']);
 });
 
 test('keyboard, responsive layout, and light/dark contrast remain usable', async ({ page }) => {

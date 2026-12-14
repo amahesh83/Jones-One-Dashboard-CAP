@@ -132,7 +132,7 @@ function useDirectory() {
   return { ...state, refresh, loadMore };
 }
 
-function UserCard({ user, assigned, codes, companiesComplete, refreshStamp, onSaveUser, onSaveCompanies }) {
+function UserCard({ user, assigned, codes, companiesComplete, companiesRefreshing, refreshStamp, onSaveUser, onSaveCompanies }) {
   const [role, setRole] = useState(user.role);
   const [enabled, setEnabled] = useState(user.enabled === true);
   const assignedKey = assigned.join('|');
@@ -141,8 +141,17 @@ function UserCard({ user, assigned, codes, companiesComplete, refreshStamp, onSa
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const mounted = useRef(true);
+  const assignedRef = useRef(assigned);
   useEffect(() => { setRole(user.role); setEnabled(user.enabled === true); }, [user.role, user.enabled]);
-  useEffect(() => { setSelected(assigned); }, [assignedKey]);
+  useEffect(() => {
+    const previous = assignedRef.current;
+    setSelected((current) => {
+      const added = current.filter((code) => !previous.includes(code));
+      const removed = previous.filter((code) => !current.includes(code));
+      return [...new Set([...assigned, ...added])].filter((code) => !removed.includes(code));
+    });
+    assignedRef.current = assigned;
+  }, [assignedKey]);
   useEffect(() => () => { mounted.current = false; }, []);
   useEffect(() => {
     if (refreshStamp) setNotice((current) => current?.includes('could not be refreshed') ? 'The directory was refreshed; current values are shown.' : current);
@@ -189,8 +198,9 @@ function UserCard({ user, assigned, codes, companiesComplete, refreshStamp, onSa
       {assigned.length ? <ul className="users-access-grants">{assigned.map((code) => <li key={code}>{code}</li>)}</ul>
         : <p className="users-access-muted">No company grants are visible to this admin.</p>}
       {!companiesComplete && <p className="users-access-muted">More visible grants remain to load. Assignment changes stay disabled until all managed grants are loaded.</p>}
+      {companiesRefreshing && <p role="status" className="users-access-muted">Company grants are refreshing. Save is disabled until the refreshed set is complete.</p>}
       {companiesComplete && !codes.length && <p className="users-access-muted">No company codes are available from your own company access.</p>}
-      {codes.length > 0 && <fieldset className="users-access-choice-list" disabled={!assignmentReady || !!busy}>
+      {codes.length > 0 && <fieldset className="users-access-choice-list" disabled={!assignmentReady || companiesRefreshing || !!busy}>
         <legend>Companies you can assign</legend>
         {codes.map((code) => <label key={code}>
           <input type="checkbox" aria-label={`Grant ${code} to ${user.user_id}`} checked={selected.includes(code)}
@@ -199,7 +209,7 @@ function UserCard({ user, assigned, codes, companiesComplete, refreshStamp, onSa
         </label>)}
       </fieldset>}
       <p className="users-access-muted">Saving replaces only the company grants visible to you; other memberships are left unchanged.</p>
-      <button type="button" disabled={!assignmentReady || !codes.length || !companiesChanged || !!busy}
+      <button type="button" disabled={!assignmentReady || companiesRefreshing || !codes.length || !companiesChanged || !!busy}
         aria-label={`Save company access — ${user.user_id}`} onClick={saveCompanies}>
         {busy === 'companies' ? 'Saving…' : 'Save company access'}
       </button>
@@ -327,7 +337,7 @@ function Page() {
       {!search && directory.usersNext && <p className="users-access-muted">Search covers rows loaded so far. Load more users to extend it.</p>}
       <div className="users-access-list">{users.map((user) => <UserCard key={user.user_id} user={user}
         assigned={companyByUser.get(user.user_id) || []} codes={directory.companyCodes}
-        companiesComplete={directory.companiesComplete && !directory.error} refreshStamp={refreshStamp}
+        companiesComplete={directory.companiesComplete && !directory.error} companiesRefreshing={directory.loading} refreshStamp={refreshStamp}
         onSaveUser={saveUser} onSaveCompanies={saveCompanies} />)}</div>
     </>}
   </section></>;

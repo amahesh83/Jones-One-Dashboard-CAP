@@ -77,8 +77,9 @@ function App({ pages }) {
   const skipLinkRef = useRef(null);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
+  const reportPages = registered.filter((page) => !page.scopeFree);
   const selectedPage = registered.find((page) => page.id === selected);
-  const pageGroups = registered.reduce((groups, page) => {
+  const pageGroups = reportPages.reduce((groups, page) => {
     const group = page.area || 'Reports';
     groups[group] = [...(groups[group] || []), page];
     return groups;
@@ -220,10 +221,10 @@ function App({ pages }) {
             aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button>
           <div className="breadcrumbs"><span>Jones One Dashboard</span><span aria-hidden="true">/</span><strong>{selectedPage?.title || NAV.find((item) => item.id === selected)?.label || 'Home'}</strong></div>
           <div className="topbar-actions">
-            <button className="button scope-summary" type="button" aria-expanded={scopeOpen}
+            {!selectedPage?.scopeFree && <button className="button scope-summary" type="button" aria-expanded={scopeOpen}
               aria-controls="scope-panel" onClick={() => setScopeOpen(!scopeOpen)}>
               <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
-            </button>
+            </button>}
             <button ref={searchButtonRef} className="button search-button" type="button" onClick={(event) => { paletteOpenerRef.current = event.currentTarget; setPaletteOpen(true); }}>
               <span aria-hidden="true">⌕</span> Search <kbd>Ctrl K</kbd>
             </button>
@@ -241,16 +242,16 @@ function App({ pages }) {
             <span className="banner-tag">DEVELOPMENT</span>
           </div>
 
-          {scopeOpen && <section className="scope-panel panel" id="scope-panel" aria-labelledby="scope-heading">
+          {scopeOpen && !selectedPage?.scopeFree && <section className="scope-panel panel" id="scope-panel" aria-labelledby="scope-heading">
             <div className="section-heading"><div><p className="eyebrow">REPORT CONTROLS</p><h1 id="scope-heading">Choose your scope</h1>
               <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
               <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => setScopeOpen(false)}>×</button></div>
             {error && <p role="alert" className="inline-error">{error.message}</p>}
-            {companies ? <CompanyPicker companies={companies} view={view} onApply={(next) => { setView(next); setScopeRun((run) => run + 1); setScopeOpen(false); if (!selectedPage && registered[0]) navigate(registered[0].id); }} />
+            {companies ? <CompanyPicker companies={companies} view={view} onApply={(next) => { setView(next); setScopeRun((run) => run + 1); setScopeOpen(false); if (!selectedPage && reportPages[0]) navigate(reportPages[0].id); }} />
               : !error && <p role="status" className="muted">Loading company codes…</p>}
           </section>}
 
-          {!scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={() => setScopeOpen(true)}>
+          {!selectedPage?.scopeFree && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={() => setScopeOpen(true)}>
             <span className="scope-prompt-icon" aria-hidden="true">⌖</span><span><strong>Set a company and date range</strong><small>Choose what each report will show. No scope is selected by default.</small></span>
             <span className="prompt-action">Choose scope →</span>
           </button>}
@@ -258,19 +259,19 @@ function App({ pages }) {
           {selected === 'home' && <section className="welcome-panel">
             <div className="welcome-heading"><div><p className="eyebrow">PROCUREMENT · FINANCE · OPERATIONS</p><h1>Good work starts with a clear view.</h1>
               <p className="lead">Use the reports to follow purchasing and spend across your selected company codes.</p></div><span className="welcome-art" aria-hidden="true"><span /><span /><span /></span></div>
-            <div className="welcome-footer"><span><i className="availability-dot" />{registered.length} registered report{registered.length === 1 ? '' : 's'}</span>
-              <button className="button button-primary" type="button" onClick={() => navigate(registered[0]?.id || 'reports')}>
-                Open {registered[0]?.title || 'reports'} <span aria-hidden="true">→</span></button></div>
+            <div className="welcome-footer"><span><i className="availability-dot" />{reportPages.length} registered report{reportPages.length === 1 ? '' : 's'}</span>
+              <button className="button button-primary" type="button" onClick={() => navigate(reportPages[0]?.id || 'reports')}>
+                Open {reportPages[0]?.title || 'reports'} <span aria-hidden="true">→</span></button></div>
           </section>}
 
           {selected === 'reports' && <section className="page-panel panel"><p className="eyebrow">REPORT LIBRARY</p><h1>Reports</h1>
             <p className="muted">Pages are listed here when they are registered in the dashboard.</p>
-            <div className="report-cards">{registered.map((page) => <button key={page.id} type="button" className="report-card" onClick={() => navigate(page.id)}>
+            <div className="report-cards">{reportPages.map((page) => <button key={page.id} type="button" className="report-card" onClick={() => navigate(page.id)}>
               <span className="report-card-icon" aria-hidden="true">▤</span><span><strong>{page.title}</strong><small>Available · opens with the current scope</small></span><span aria-hidden="true">→</span>
             </button>)}</div>
           </section>}
 
-          {['areas', 'needs', 'information'].includes(selected) && <section className="page-panel panel">
+          {!selectedPage && ['areas', 'needs', 'information'].includes(selected) && <section className="page-panel panel">
             <p className="eyebrow">WORKSPACE</p><h1>{NAV.find((item) => item.id === selected)?.label}</h1>
             <p className="muted">This section will show its reports and actions when they are registered.</p>
           </section>}
@@ -281,9 +282,9 @@ function App({ pages }) {
               <label><span><strong>Header size</strong><small>Choose a comfortable or compact workspace header.</small></span><select aria-label="Header size" value={compactHeader ? 'compact' : 'regular'} onChange={(event) => setCompactHeader(event.target.value === 'compact')}><option value="regular">Comfortable</option><option value="compact">Compact</option></select></label></div>
           </section>}
 
-          {selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{Object.keys(pageGroups).find((group) => pageGroups[group].some((page) => page.id === selectedPage.id)) || 'REPORT'}</p>
-            <h1>{selectedPage.title}</h1><p className="muted">{view ? scopeLabel : 'Set a company scope to load this report.'}</p></div></div>
-            {view && PageComponent ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={view} /> : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
+          {selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{selectedPage.scopeFree ? 'REFERENCE' : Object.keys(pageGroups).find((group) => pageGroups[group].some((page) => page.id === selectedPage.id)) || 'REPORT'}</p>
+            <h1>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : 'Set a company scope to load this report.'}</p></div></div>
+            {PageComponent && (selectedPage.scopeFree || view) ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} /> : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
               <button type="button" className="button button-primary" onClick={() => setScopeOpen(true)}>Choose scope</button></div>}
           </div>}
 
@@ -291,7 +292,7 @@ function App({ pages }) {
             <p className="eyebrow">WORKSPACE</p><h1>{selected}</h1><p className="muted">This page is not registered yet.</p>
           </section>}
 
-          <footer className="page-footer"><span>Jones One Dashboard</span><span>Read only · subject to reconciliation</span><span>{view ? `Scope: ${scopeLabel}` : 'No company scope selected'}</span></footer>
+          <footer className="page-footer"><span>Jones One Dashboard</span><span>Read only · subject to reconciliation</span><span>{selectedPage?.scopeFree ? 'Global reference · no company scope' : view ? `Scope: ${scopeLabel}` : 'No company scope selected'}</span></footer>
         </main>
       </div>
 
@@ -302,9 +303,9 @@ function App({ pages }) {
             <button className="icon-button" type="button" onClick={() => { setPaletteOpen(false); requestAnimationFrame(() => paletteOpenerRef.current?.focus()); }} aria-label="Close search">×</button></div>
           <div className="palette-results">{[
             ...NAV.map((item) => ({ label: item.label, detail: 'Page', action: () => navigate(item.id) })),
-            ...registered.map((page) => ({ label: page.title, detail: 'Report', action: () => navigate(page.id) })),
+            ...reportPages.map((page) => ({ label: page.title, detail: 'Report', action: () => navigate(page.id) })),
             { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
-            { label: 'Choose report scope', detail: 'Company and dates', action: () => { setScopeOpen(true); setPaletteOpen(false); } },
+            ...(!selectedPage?.scopeFree ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => { setScopeOpen(true); setPaletteOpen(false); } }] : []),
           ].filter((item) => item.label.toLowerCase().includes(search.toLowerCase())).map((item) => <button key={`${item.detail}-${item.label}`} type="button" onClick={item.action}>
             <span>{item.label}</span><small>{item.detail}</small><span aria-hidden="true">↵</span></button>)}</div>
           <div className="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> to navigate <kbd>Esc</kbd> to close</div>

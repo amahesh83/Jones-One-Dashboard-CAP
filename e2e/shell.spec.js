@@ -27,19 +27,20 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.getByLabel('Posted to').fill('');
 
   await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
   const card = page.getByRole('region', { name: 'Invoiced' });
   await expect(card.getByRole('cell', { name: 'S001' }).first()).toBeVisible();
   await card.getByText('How is this calculated?').click();
   await expect(card.getByText(/Data version \d+,/)).toBeVisible();
   await expect(page.getByText('S001', { exact: true }).first()).toBeVisible();
-  await expect.poll(() => summaryRequests).toBe(1);
+  await expect.poll(() => summaryRequests).toBe(2);
 
   // Changing scope remounts the report; neither its card, rows nor export may keep S001.
   await page.getByRole('button', { name: 'S001' }).click();
   await page.getByRole('checkbox', { name: 'S001' }).uncheck();
   await page.getByRole('checkbox', { name: 'S002' }).check();
   await page.getByRole('button', { name: 'Show' }).click();
-  await expect.poll(() => summaryRequests).toBe(2);
+  await expect.poll(() => summaryRequests).toBe(3);
   await expect(card.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(card.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
   let rows = page.getByRole('region', { name: 'Rows' });
@@ -55,7 +56,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.getByRole('button', { name: 'S002' }).click();
   await expect(page.getByRole('checkbox', { name: 'S002' })).toBeChecked();
   await page.getByRole('button', { name: 'Show' }).click();
-  await expect.poll(() => summaryRequests).toBe(3);
+  await expect.poll(() => summaryRequests).toBe(4);
   await expect(card.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(card.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
   rows = page.getByRole('region', { name: 'Rows' });
@@ -76,6 +77,8 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(dialog.getByRole('button', { name: /Information Page/ })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Information', exact: true })).toBeVisible();
+  await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Home' }).click();
 
   const searchButton = page.getByRole('button', { name: /Search/ });
   await searchButton.click();

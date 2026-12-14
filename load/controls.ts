@@ -7,7 +7,7 @@ import { plainRelation } from './loader.ts';
 export interface ControlContext { db: any; load_id: string; year: string; client: string }
 
 /** The sets of controls the run can ask for. Each is a relation of one shape (REQUIRED below). */
-export type ControlName = 'invoiced' | 'committed' | 'committed_build' | 'paid' | 'paid_classes' | 'received';
+export type ControlName = 'invoiced' | 'committed' | 'committed_build' | 'paid' | 'paid_classes' | 'received' | 'dpc_counts' | 'dpc_fi';
 
 export interface ControlSource {
   read(name: ControlName, c: ControlContext): Promise<Record<string, any>[]>;
@@ -24,6 +24,9 @@ const REQUIRED: Record<ControlName, string[]> = {
   paid: PERIOD_SHAPE,
   paid_classes: [...PERIOD_SHAPE, 'entry_class'],
   committed_build: ['company_code', 'basis', 'currency', 'count', 'total'],
+  // Down-payment chains: source row counts per company, and the FI totals the chain amounts are reconciled to.
+  dpc_counts: ['company_code', 'chain_rows', 'document_rows', 'segment_rows'],
+  dpc_fi: ['BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET'],
 };
 
 export interface RelationMap {
@@ -34,8 +37,10 @@ export interface RelationMap {
 }
 
 const COLUMN = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const SUMMED = new Set(['lines', 'count', 'total']);
-const LOGICAL = new Set([...PERIOD_SHAPE, 'entry_class', 'count']);
+const SUMMED = new Set(['lines', 'count', 'total', 'chain_rows', 'document_rows', 'segment_rows', 'AMT_DOCCUR_NET']);
+const AMOUNT = new Set(['total', 'AMT_DOCCUR_NET']); // sums kept as text; the others are counts
+const LOGICAL = new Set([...PERIOD_SHAPE, 'entry_class', 'count', 'chain_rows', 'document_rows', 'segment_rows',
+  'BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET']);
 
 /** Reads and groups a relation (rows of one group are added), limited to the load's year when it has a period. Never reads RAW. */
 export async function controlRows(c: ControlContext, map: RelationMap, needs: string[]): Promise<Record<string, any>[]> {
@@ -49,15 +54,16 @@ export async function controlRows(c: ControlContext, map: RelationMap, needs: st
   const filterOnly = needs.includes('period') ? [] : ['period'].filter((n) => logical.includes(n));
   const shown = logical.filter((n) => !filterOnly.includes(n));
   const keys = shown.filter((n) => !SUMMED.has(n));
-  const select = [...keys.map((n) => `${map.columns[n]} AS ${n}`),
-    ...shown.filter((n) => SUMMED.has(n)).map((n) => `CAST(SUM(${map.columns[n]}) AS NVARCHAR(40)) AS ${n}`)];
+  // Aliases are quoted so that HANA keeps their case (unquoted names come back in capitals).
+  const select = [...keys.map((n) => `${map.columns[n]} AS "${n}"`),
+    ...shown.filter((n) => SUMMED.has(n)).map((n) => `CAST(SUM(${map.columns[n]}) AS NVARCHAR(40)) AS "${n}"`)];
   const year = /^\d{4}$/.test(c.year) ? c.year : 'x';
   const where = map.columns.period ? ` WHERE ${map.columns.period} LIKE '${year}%'` : '';
   const rows: Record<string, unknown>[] = await c.db.run(
     `SELECT ${select.join(', ')} FROM ${relation}${where} GROUP BY ${keys.map((n) => map.columns[n]).join(', ')} ORDER BY ${keys.map((_, i) => i + 1).join(', ')}`);
   return rows.map((r) => {
     const row: Record<string, any> = {};
-    for (const n of shown) row[n] = SUMMED.has(n) && n !== 'total' ? Number(r[n]) : String(r[n]);
+    for (const n of shown) row[n] = SUMMED.has(n) && !AMOUNT.has(n) ? Number(r[n]) : String(r[n]);
     if (row.period !== undefined) {
       row.period = row.period.replace(/^(\d{4})(\d{2})$/, '$1-$2');
       if (!/^\d{4}-\d{2}$/.test(row.period)) throw new Error('Control period is not a month');

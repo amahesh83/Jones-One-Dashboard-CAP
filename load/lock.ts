@@ -46,3 +46,15 @@ export function startHeartbeat(db: any, run_id: string, onLost?: () => void, int
   timer.unref?.();
   return { stop: () => clearInterval(timer), lost: () => gone };
 }
+
+/** Thrown when this run's lock is no longer its own. The load stops WITHOUT discarding what it wrote: the process that took over may resume that load. */
+export class Fenced extends Error {
+  constructor(message = 'Stopped: another process took over the run lock') { super(message); this.name = 'Fenced'; }
+}
+
+/** The transactional fence: touches the run's lock row inside the caller's transaction (also a heartbeat) and throws Fenced if the row is not ours. */
+export async function fenceLock(tx: any, run_id: string): Promise<void> {
+  const { UPDATE } = (cds as any).ql;
+  const changed = await tx.run(UPDATE('jod.load.RunLock').set({ heartbeat_at: new Date().toISOString() }).where({ name: 'run', run_id }));
+  if (!changed) throw new Fenced();
+}

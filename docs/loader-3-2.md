@@ -86,3 +86,22 @@ filled from the independent FY2025 oracle can be named for testing.
 
 Example (`CDS_CONFIG`):
 `{"jod":{"load":{"year":"2025","schema":"JOD_PILOT","controls":{"invoiced":{"relation":"\"JOD_TESTREF\".\"EXP_INVOICED\"","columns":{"company_code":"BUKRS","period":"PERIOD","basis":"BASIS","currency":"CCY","lines":"LINES","total":"AMOUNT"}}}}}}`
+
+## Resume per table (15 Dec 2026)
+
+A load writes a `jod.load.LoadHeader` row (year, client, source, a hash of the plan's table order, state `loading`) before its first RAW
+write, and marks a table's `LoadLog` row `complete` only when every plan of that table has finished. If the process dies or the run is
+displaced, `runNow(resume: true)` carries on **the same load id**: tables marked complete are kept, everything else the attempt wrote
+(RAW rows, log rows, progress rows of the other tables) is removed, then those tables are loaded again. Redoing the whole unfinished
+table, not the unfinished slice, is what makes a crash between a slice's commit and its log row harmless (nothing is doubled).
+
+| Rule | Why |
+|---|---|
+| Only the same year, client, source and plan | A different plan or source would mix two loads under one id |
+| Only within 24 hours (`RESUME_WINDOW_MS`) | The source moves; older partial loads are removed by the start-up cleanup |
+| Only when the earlier run is not still running | The live run owns the load |
+| A displaced run (lost its lock) leaves its rows | The process that took over may be resuming that load; every slice also checks the lock row inside its own transaction (`fenceLock`), so a slice of a displaced run cannot commit after the takeover |
+| A failed count check still discards the whole load | A data failure is not a crash; it is not resumable |
+
+Not covered: the source changing between the two attempts (the per-slice count check catches rows that differ in the tables redone, not in the
+tables kept). Measure builds are not resumed; they are minutes, not tens of minutes, and a resumed run rebuilds every measure.

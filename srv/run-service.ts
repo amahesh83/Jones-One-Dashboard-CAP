@@ -31,7 +31,7 @@ export default class RunService extends (cds as any).ApplicationService {
     (this as any).on('runs', () => recentRuns((cds as any).db));
     (this as any).on('runNow', async (req: any) => {
       const db = (cds as any).db;
-      const config = runConfig();
+      const config = { ...runConfig(), resume: req.data?.resume === true };
       const run_id = await startRun(db, req.user.id, config.load.year!);
       await recordAdminChange(db, req.user.id, `run:${run_id}`, { action: 'run-now', year: config.load.year });
       // Only after this request has committed, so the run never finishes before its own lock row exists. Not cds.spawn:

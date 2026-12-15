@@ -116,7 +116,7 @@ function Exports({ companies, version, generation, onError, onStart }) {
     onStart();
     try {
       const response = await request(`${SERVICE}exportChains(companies=${text(companies)},format='${format}',expected_version=${version})`);
-      await save(response, `jod_down-payment-chains-chains_v${version}.${format}`);
+      await save(response, `jod_down-payment-chains_v${version}.${format}`);
     } catch (failure) { onError(failure, started); }
   }
   return <div className="dpcl-exports" role="group" aria-label="Export Down Payment Chain List">
@@ -212,7 +212,9 @@ function Page({ view }) {
         ? 'The publication version changed while this chain list was loading, paging, or exporting. Previous rows and export actions are withheld. '
         : failure.kind === 'export'
           ? `The export failed: ${failure.error.message}. The rows loaded from this version remain displayed. `
-          : `The chain list could not be loaded: ${failure.error.message}. `}
+          : failure.kind === 'page'
+            ? `The next page of chains could not be loaded: ${failure.error.message}. The rows already loaded remain displayed. `
+            : `The chain list could not be loaded: ${failure.error.message}. `}
       {versionChanged ? <button type="button" onClick={refresh}>Refresh list</button>
         : failure.kind === 'export' ? <button type="button" onClick={() => setFailure(null)}>Dismiss</button>
           : <button type="button" onClick={refresh}>Retry list</button>}

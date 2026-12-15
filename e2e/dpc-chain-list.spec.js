@@ -36,6 +36,9 @@ async function mockChains(page, options = {}) {
         conflictSent = true; version += 1;
         return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic chain snapshot changed' } } });
       }
+      if (options.failSecondPage && skip > 0) {
+        return route.fulfill({ status: 503, json: { error: { message: 'Synthetic page failure' } } });
+      }
       if (expected && expected !== String(version)) {
         return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic chain snapshot changed' } } });
       }
@@ -107,7 +110,7 @@ test('Chain rows keep their identity, separate measures, version and version-pin
   for (const format of ['csv', 'xlsx']) {
     const download = page.waitForEvent('download');
     await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: format === 'csv' ? 'CSV' : 'Excel' }).click();
-    expect((await download).suggestedFilename()).toBe(`jod_down-payment-chains-chains_v11.${format}`);
+    expect((await download).suggestedFilename()).toBe(`jod_down-payment-chains_v11.${format}`);
   }
   const exports = mock.requests.filter(({ path }) => path.includes('/exportChains('));
   expect(exports).toHaveLength(2);
@@ -149,6 +152,18 @@ test('More chains asks for the next page on the version already on screen', asyn
   expect(reads[1].query.get('expected_version')).toBe('11');
   expect(reads[1].query.get('$skip')).toBe('200');
   await expect(panel.getByRole('row', { name: /S001 EUR C2000/ })).toBeVisible();
+});
+
+test('A failed next page keeps the loaded rows and offers a retry', async ({ page }) => {
+  const first = Array.from({ length: 200 }, (_, index) => chain('S001', 'EUR', `C${String(index).padStart(3, '0')}`));
+  await mockChains(page, { firstRows: first, secondRows: [chain('S001', 'EUR', 'C2000')], failSecondPage: true });
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await panel.getByRole('button', { name: 'More chains' }).click();
+  await expect(panel.getByRole('alert')).toContainText('The next page of chains could not be loaded');
+  await expect(panel.getByText('200 chains currently loaded; not a total.')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 EUR C000/ })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Retry list' })).toBeVisible();
 });
 
 test('An unpublished source says Not loaded yet and offers no rows or exports', async ({ page }) => {

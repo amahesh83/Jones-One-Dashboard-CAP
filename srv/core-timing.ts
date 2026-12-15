@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
+import { distinctNumbers, inBlocks } from './raw-blocks.ts';
 import { calculateInvoiceTiming, MAX_INVOICE_ROWS } from './measures/timing.ts';
 
 export type TimingPairInput = {
@@ -113,32 +114,40 @@ export async function buildTimingFromLoad(db: any, load_id: string, year: string
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
-  const [headers, items, history, companies] = await Promise.all([
-    db.run(SELECT.from('jod.raw.EKKO').where({ load_id, MANDT: load.client })),
-    db.run(SELECT.from('jod.raw.EKPO').where({ load_id, MANDT: load.client })),
-    db.run(SELECT.from('jod.raw.EKBE').where({ load_id, MANDT: load.client })),
+  const [headers, companies] = await Promise.all([
+    db.run(SELECT.from('jod.raw.EKKO').columns('EBELN', 'BUKRS').where({ load_id, MANDT: load.client })),
     db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client })),
   ]);
   const companyOf = new Map<string, string>(headers.map((row: any) => [row.EBELN, row.BUKRS]));
   const itemKey = (row: any) => `${row.EBELN}\0${row.EBELP}`;
-  const known = new Set<string>(items.filter((row: any) => companyOf.has(row.EBELN)).map(itemKey));
-  const receipts = new Map<string, string[]>();
-  const invoices: any[] = [];
-  for (const row of history) {
-    if (!known.has(itemKey(row)) || row.SHKZG !== 'S') continue;
-    if (row.VGABE === '1') receipts.set(itemKey(row), [...(receipts.get(itemKey(row)) ?? []), row.BUDAT]);
-    else if (row.VGABE === '2' && String(row.BUDAT).slice(0, 4) === year) invoices.push(row);
-  }
   const pairs: TimingPairInput[] = [];
   const ambiguous = new Map<string, number>();
   const total = new Map<string, number>();
-  for (const row of invoices) {
-    const company_code = companyOf.get(row.EBELN)!;
-    total.set(company_code, (total.get(company_code) ?? 0) + 1);
-    const gr = receipts.get(itemKey(row)) ?? [];
-    if (gr.length > 1) { ambiguous.set(company_code, (ambiguous.get(company_code) ?? 0) + 1); continue; }
-    pairs.push({ company_code, pair_key: JSON.stringify([row.EBELN, row.EBELP, row.ZEKKN, row.GJAHR, row.BELNR, row.BUZEI]),
-      received_date: gr.length ? isoDate(gr[0]) : null, invoice_date: isoDate(row.BUDAT) });
+  // Every rule here is per PO item, so the history is read per block of PO numbers (receipts and invoices only, debits only) and
+  // only the columns used: memory holds one block, not all of EKPO and EKBE.
+  const numbers = await distinctNumbers(db, 'EKBE', { load_id, MANDT: load.client, VGABE: { in: ['1', '2'] }, SHKZG: 'S' });
+  for (const block of inBlocks(numbers)) {
+    const [items, history] = await Promise.all([
+      db.run(SELECT.from('jod.raw.EKPO').columns('EBELN', 'EBELP').where({ load_id, MANDT: load.client, EBELN: { in: block } })),
+      db.run(SELECT.from('jod.raw.EKBE').columns('EBELN', 'EBELP', 'ZEKKN', 'GJAHR', 'BELNR', 'BUZEI', 'VGABE', 'SHKZG', 'BUDAT')
+        .where({ load_id, MANDT: load.client, EBELN: { in: block }, VGABE: { in: ['1', '2'] }, SHKZG: 'S' })),
+    ]);
+    const known = new Set<string>(items.filter((row: any) => companyOf.has(row.EBELN)).map(itemKey));
+    const receipts = new Map<string, string[]>();
+    const invoices: any[] = [];
+    for (const row of history) {
+      if (!known.has(itemKey(row))) continue;
+      if (row.VGABE === '1') receipts.set(itemKey(row), [...(receipts.get(itemKey(row)) ?? []), row.BUDAT]);
+      else if (row.VGABE === '2' && String(row.BUDAT).slice(0, 4) === year) invoices.push(row);
+    }
+    for (const row of invoices) {
+      const company_code = companyOf.get(row.EBELN)!;
+      total.set(company_code, (total.get(company_code) ?? 0) + 1);
+      const gr = receipts.get(itemKey(row)) ?? [];
+      if (gr.length > 1) { ambiguous.set(company_code, (ambiguous.get(company_code) ?? 0) + 1); continue; }
+      pairs.push({ company_code, pair_key: JSON.stringify([row.EBELN, row.EBELP, row.ZEKKN, row.GJAHR, row.BELNR, row.BUZEI]),
+        received_date: gr.length ? isoDate(gr[0]) : null, invoice_date: isoDate(row.BUDAT) });
+    }
   }
   // The source's counts, per company of the load; none listed means none expected.
   const given = new Map(source.map((row) => [row.company_code, row]));

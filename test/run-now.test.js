@@ -68,7 +68,12 @@ const lock = (db) => db.run(SELECT.from('jod.load.RunLock'));
 
 test('a run loads, builds, checks against the outside totals and publishes', async () => {
   const db = await fresh();
+  const reads = [];
+  db.before('READ', (req) => { reads.push(JSON.stringify(req.query)); });
   const result = await runNow(db, 'admin1', config());
+  // Invoiced reads only invoice-receipt history (kind 2) from EKBE, never the receipts it does not use.
+  const history = reads.filter((q) => /jod\.raw\.EKBE/.test(q) && /"VGABE"/.test(q));
+  assert.ok(history.length > 0 && history.every((q) => /"VGABE"[^]*"val":"2"/.test(q)), 'Invoiced asks the database for VGABE 2 only');
   assert.deepEqual([result.status, result.problem], ['published', '']);
   assert.deepEqual(result.measures.map((m) => [m.measure, m.status, m.version]), [['invoiced', 'published', 1]]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
@@ -620,9 +625,14 @@ test('Invoice timing pairs each invoice with its single goods receipt and is che
     load: { year: '2026', source: 'qas-extract' }, measures: ['invoice-timing'],
     controls: configuredControls({ timing_invoices: { relation: 'TIM', columns: { company_code: 'BUKRS', period: 'PERIOD', invoices: 'INVOICES', ambiguous: 'AMBIGUOUS' } } }) }));
   const db = await fresh(null, 'purchasing');
+  const reads = [];
+  db.before('READ', (req) => { reads.push(JSON.stringify(req.query)); });
   // The source gives months; they are added. A 2025 row belongs to another year and is not read.
   const result = await run(db, [['S001', '202601', 3, 1], ['S001', '202602', 1, 0], ['S002', '202602', 1, 0], ['S001', '202512', 9, 9]]);
   assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  // The history is read per block of PO numbers and only receipts and invoices; items by the same block; never a whole table.
+  const timingReads = reads.filter((q) => /jod\.raw\.(EKPO|EKBE)/.test(q) && !/"distinct"/.test(q) && /"columns"/.test(q));
+  assert.ok(timingReads.length >= 2 && timingReads.every((q) => /"in"/.test(q)));
   assert.equal(await activeVersion(db, 'invoice-timing'), 1);
   const groups = await db.run(SELECT.from('jod.core.TimingGroups').where({ load_id: result.load_id }));
   const byCompany = Object.fromEntries(groups.map((g) => [g.company_code, g]));
@@ -937,4 +947,28 @@ test('a stale lock is taken over by run id: a lock re-taken meanwhile by another
   // A finishing old run deletes the lock only if it is its own.
   await db.run(cds.ql.DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: old }));
   assert.equal((await lock(db)).length, 1, 'the new run keeps its lock');
+});
+
+test('Received reads PO items and history in blocks and gives the same events whatever the block size; reads never name a whole table', async () => {
+  const make = async () => {
+    const d = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+    d.model = cds.compile.for.nodejs(model);
+    const load_id = await loadSynthetic(d, 'purchasing');
+    await d.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+    return { d, load_id };
+  };
+  const key = (r) => [r.document_key, r.line_key, r.year_key, r.receipt_key, r.receipt_line, r.account_assignment, r.posting_date].join('|');
+  const read = async ({ d, load_id }) => (await d.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }))).map((r) => ({ ...r, load_id: undefined })).sort((a, b) => key(a).localeCompare(key(b)));
+  const whole = await make();
+  await buildReceived(whole.d, whole.load_id);
+  const wanted = await read(whole);
+  assert.ok(wanted.length > 3);
+
+  const split = await make();
+  const seen = [];
+  split.d.before('READ', (req) => { seen.push(JSON.stringify(req.query)); });
+  await buildReceived(split.d, split.load_id, ['F'], { block: 1 });
+  assert.deepEqual(await read(split), wanted);
+  const big = seen.filter((q) => /jod\.raw\.(EKPO|EKBE)/.test(q) && !/DISTINCT|distinct/.test(q));
+  assert.ok(big.length > 2 && big.every((q) => /"in"/.test(q)), 'EKPO and EKBE are read by PO list');
 });

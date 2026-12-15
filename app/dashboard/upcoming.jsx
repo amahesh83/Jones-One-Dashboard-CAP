@@ -39,7 +39,6 @@ const groups = [
     ['process-health', 'Process health', 'The stage measures needed for process health are not available yet.'],
     ['work-waiting', 'Where work is waiting', 'The stage-level waiting evidence is not available yet.'],
     ['document-flow', 'Document flow', 'The linked document-flow service is not available yet.'],
-    ['people', 'People', 'The role-scoped creator and ownership measures are not available yet.'],
     ['my-documents', 'My documents', 'The approved user-to-document mapping and view are still pending.'],
     ['non-sap', 'Non-SAP datasets', 'The dataset registration and validated upload workflow are not available yet.'],
     ['collaboration', 'Collaboration', 'Comments and follow-up workflows are not available yet.'],

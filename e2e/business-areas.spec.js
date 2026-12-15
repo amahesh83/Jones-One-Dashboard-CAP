@@ -18,12 +18,17 @@ test('lists registered report routes and marks unimplemented coverage as planned
   await expect(page.getByRole('heading', { level: 1, name: 'Business areas' })).toBeVisible();
   await expect(directory.locator('.business-area-card')).toHaveCount(6);
 
-  for (const name of ['Projects', 'Suppliers', 'Operations']) {
+  for (const name of ['Projects', 'Suppliers']) {
     const card = directory.getByRole('article', { name });
     await expect(card.locator('.business-area-status')).toHaveText('Upcoming');
     await expect(card.getByRole('button').first()).toBeVisible();
     await expect(card.locator('.upcoming-badge').first()).toHaveText('Upcoming');
   }
+
+  const operations = directory.getByRole('article', { name: 'Operations' });
+  await expect(operations.locator('.business-area-status')).toHaveText('Reports available');
+  await expect(operations.getByRole('button', { name: 'Open People report' })).toBeVisible();
+  await expect(operations.locator('.upcoming-badge').first()).toHaveText('Upcoming');
 
   const payables = directory.getByRole('article', { name: 'Payables' });
   await expect(payables.getByRole('button', { name: 'Open Invoiced report' })).toBeVisible();

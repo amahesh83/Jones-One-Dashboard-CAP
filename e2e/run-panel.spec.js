@@ -1,0 +1,140 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const started = () => new Date(Date.now() - 12 * 60_000).toISOString();
+const running = (progress) => ({
+  run_id: 'run-2', started_at: started(), finished_at: null, requested_by: 'admin', year: '2025', status: 'running',
+  load_id: null, problem: '', measures: [],
+  progress: { phase: 'loading', percent: 25, eta_seconds: 2160, basis: 'previous-load', rows_loaded: 1500000, tables_done: 7, tables_total: 20,
+    last_table: 'BSEG', last_slice: 'company C1 block 3', last_at: new Date().toISOString(), ...progress },
+});
+const finished = {
+  run_id: 'run-1', started_at: '2026-12-14T09:00:00Z', finished_at: '2026-12-14T09:41:00Z', requested_by: 'admin', year: '2025', status: 'partial',
+  load_id: 'load-1', problem: '', progress: null,
+  measures: [
+    { measure: 'invoiced', status: 'published', version: 3, problem: '' },
+    { measure: 'paid', status: 'not-published', version: 2, problem: 'No totals to check against' },
+  ],
+};
+
+async function mockRuns(page, { status = 200, rows = [finished] } = {}) {
+  const state = { rows, polls: 0, started: 0, csrf: 0 };
+  await page.route(/\/odata\/v4\/run\/runs\(\)/, async (route) => {
+    state.polls += 1;
+    await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(status === 200 ? { value: state.rows } : { error: { message: 'no' } }) });
+  });
+  await page.route(/\/odata\/v4\/run\/runNow/, async (route) => {
+    state.started += 1;
+    if (state.conflict) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'RunInProgress', message: 'A run is already in progress' } }) });
+    state.rows = [running({ percent: 0, eta_seconds: null, rows_loaded: 0, tables_done: 0, last_table: null, last_slice: null, last_at: null }), ...state.rows];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: 'run-2' }) });
+  });
+  await page.route(/\/odata\/v4\/run\/$/, async (route) => {
+    state.csrf += 1;
+    await route.fulfill({ status: 200, headers: { 'x-csrf-token': 'tok' }, contentType: 'application/json', body: '{}' });
+  });
+  await page.route(/\/odata\/v4\/feeds\/feeds\(\)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }) }));
+  return state;
+}
+
+async function open(page) {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('button', { name: 'Data Feeds', exact: true }).click();
+}
+
+const violations = (panel) => panel.evaluate(async (element) => (await element.ownerDocument.defaultView.axe.run(element)).violations.map(({ id, help }) => ({ id, help })));
+
+test('a running run shows percent, time left, the last piece and says the percentage is an estimate', async ({ page }) => {
+  await mockRuns(page, { rows: [running(), finished] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('About 25% of the load')).toBeVisible();
+  await expect(panel.getByRole('progressbar', { name: 'Load progress, an estimate' })).toHaveAttribute('value', '25');
+  await expect(panel.getByText('about 36 min')).toBeVisible();
+  await expect(panel.getByText('7 of 20')).toBeVisible();
+  await expect(panel.getByText('1,500,000')).toBeVisible();
+  await expect(panel.getByText(/BSEG, company C1 block 3/)).toBeVisible();
+  await expect(panel.getByText(/compares rows loaded so far with the last finished load/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Start run now' })).toBeDisabled();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('the first load says its percentage is rough, and a run that is silent for a long time is flagged', async ({ page }) => {
+  await mockRuns(page, { rows: [running({ basis: 'tables', last_at: new Date(Date.now() - 25 * 60_000).toISOString() })] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText(/first load, so the percentage only counts finished tables/)).toBeVisible();
+  await expect(panel.getByRole('alert')).toContainText(/Nothing has finished for/);
+});
+
+test('while a run is going the panel refreshes itself, and a finished run shows each measure and why', async ({ page }) => {
+  await page.clock.install();
+  const state = await mockRuns(page, { rows: [running({ percent: 10 }), finished] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('About 10% of the load')).toBeVisible();
+  state.rows = [{ ...finished, run_id: 'run-2', status: 'published', measures: [{ measure: 'invoiced', status: 'published', version: 4, problem: '' }] }, finished];
+  await page.clock.runFor(6000);
+  await expect(panel.getByText('Published', { exact: true }).first()).toBeVisible();
+  await expect(panel.getByRole('row', { name: /invoiced Published 4/ })).toBeVisible();
+  expect(state.polls).toBeGreaterThan(1);
+  const before = state.polls;
+  await page.clock.runFor(20000);
+  expect(state.polls).toBe(before); // no run going: no more polling
+});
+
+test('a finished run lists its measures with the reason, and the refused ones are not hidden', async ({ page }) => {
+  await mockRuns(page);
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('Partly published')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /paid Built, not published .* 2 No totals to check against/ })).toBeVisible();
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('Start run asks first, then starts, and the new run shows at once', async ({ page }) => {
+  const state = await mockRuns(page);
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await panel.getByRole('button', { name: 'Start run now' }).click();
+  await expect(panel.getByText(/about 40 minutes and only one run can go at a time/)).toBeVisible();
+  expect(state.started).toBe(0);
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  expect(state.started).toBe(0);
+  await panel.getByRole('button', { name: 'Start run now' }).click();
+  await panel.getByRole('button', { name: 'Yes, start the run' }).click();
+  await expect(panel.getByText('Running', { exact: true })).toBeVisible();
+  expect(state.started).toBe(1);
+  expect(state.csrf).toBeGreaterThan(0);
+  await expect(panel.getByRole('button', { name: 'Start run now' })).toBeDisabled();
+});
+
+test('a refused start (a run is already going) says so in plain words', async ({ page }) => {
+  const state = await mockRuns(page);
+  state.conflict = true;
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await panel.getByRole('button', { name: 'Start run now' }).click();
+  await panel.getByRole('button', { name: 'Yes, start the run' }).click();
+  await expect(panel.getByRole('alert')).toContainText('A run is already going. Wait for it to finish.');
+});
+
+test('someone who is not an admin sees no run panel and no error', async ({ page }) => {
+  await mockRuns(page, { status: 403 });
+  await open(page);
+  await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Run now and progress' })).toHaveCount(0);
+  await expect(page.getByText(/Run status could not be read/)).toHaveCount(0);
+});

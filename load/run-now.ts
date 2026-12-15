@@ -453,7 +453,7 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
       // HANA answers a plain SQL string with upper-case column names (LOAD_ID, N), SQLite with the names as written.
       const id = String(row.load_id ?? row.LOAD_ID ?? '');
       found.add(id);
-      counts.set(id, [...(counts.get(id) ?? []), `${name.slice(8)} ${Number(row.n ?? row.N)}`]);
+      const entry = `${name.slice(8)} ${Number(row.n ?? row.N)}`; const list = counts.get(id); if (list) list.push(entry); else counts.set(id, [entry]);
     }
   }
   // Order matters (B2). The live runs are read FIRST, then the finished loads: a run that ends in between was live when we looked, or its

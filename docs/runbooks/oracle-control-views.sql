@@ -70,5 +70,13 @@ CREATE VIEW <REF>.CTL_ALLOC AS (
   FROM <REF>.TR_ALLOC GROUP BY BUKRS);
 -- map: company_code=BUKRS, account_rows=ROWS_, assigned_lines=ASSIGNED
 
+-- lifecycle_statuses: delivery and invoice status per PO line, from the oracle's own status table (EXP_LIFECYCLE), with the
+-- states ACTIVE and DELETED added together (the app's default selection) and category PO.
+CREATE VIEW <REF>.CTL_LIFECYCLE AS (
+  SELECT BUKRS, CATEGORY, DIM, STATUS, CCY, SUM(LINES) AS LINES, SUM(NET_SIGNED) AS AMOUNT
+  FROM <REF>.EXP_LIFECYCLE WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS, CATEGORY, DIM, STATUS, CCY);
+-- map: company_code=BUKRS, category=CATEGORY, dimension=DIM, status=STATUS, currency=CCY, lines=LINES, total=AMOUNT
+-- Note: a deleted line carries its net here (status CANCELLED), not what was consumed.
+
 -- Clean-up when the test is over:
--- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP VIEW <REF>.CTL_ALLOC;
+-- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP VIEW <REF>.CTL_ALLOC; DROP VIEW <REF>.CTL_LIFECYCLE;

@@ -8,7 +8,7 @@ export interface ControlContext { db: any; load_id: string; year: string; client
 
 /** The sets of controls the run can ask for. Each is a relation of one shape (REQUIRED below). */
 export type ControlName = 'invoiced' | 'committed' | 'committed_build' | 'paid' | 'paid_classes' | 'received' | 'dpc_counts' | 'dpc_fi'
-  | 'open' | 'open_build' | 'open_progress' | 'po_counts' | 'allocation_accounts';
+  | 'open' | 'open_build' | 'open_progress' | 'po_counts' | 'allocation_accounts' | 'timing_invoices';
 
 export interface ControlSource {
   read(name: ControlName, c: ControlContext): Promise<Record<string, any>[]>;
@@ -33,6 +33,8 @@ const REQUIRED: Record<ControlName, string[]> = {
   po_counts: ['company_code', 'po_headers', 'po_lines'],
   // Allocation: per company, the EKKN account rows of the selected PO lines and how many of those lines have any (the rest are unassigned).
   allocation_accounts: ['company_code', 'account_rows', 'assigned_lines'],
+  // Timing: per company, the invoice receipts (debit) posted in the year and how many of those belong to an item with several goods receipts.
+  timing_invoices: ['company_code', 'invoices', 'ambiguous'],
   // Down-payment chains: source row counts per company, and the FI totals the chain amounts are reconciled to.
   dpc_counts: ['company_code', 'chain_rows', 'document_rows', 'segment_rows'],
   dpc_fi: ['BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET'],
@@ -46,10 +48,10 @@ export interface RelationMap {
 }
 
 const COLUMN = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const SUMMED = new Set(['lines', 'count', 'total', 'chain_rows', 'document_rows', 'segment_rows', 'AMT_DOCCUR_NET', 'received', 'invoiced', 'po_headers', 'po_lines', 'account_rows', 'assigned_lines']);
+const SUMMED = new Set(['lines', 'count', 'total', 'chain_rows', 'document_rows', 'segment_rows', 'AMT_DOCCUR_NET', 'received', 'invoiced', 'po_headers', 'po_lines', 'account_rows', 'assigned_lines', 'invoices', 'ambiguous']);
 const AMOUNT = new Set(['total', 'AMT_DOCCUR_NET', 'received', 'invoiced']); // sums kept as text; the others are counts
 const LOGICAL = new Set([...PERIOD_SHAPE, 'entry_class', 'count', 'chain_rows', 'document_rows', 'segment_rows',
-  'BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET', 'received', 'invoiced', 'po_headers', 'po_lines', 'account_rows', 'assigned_lines']);
+  'BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET', 'received', 'invoiced', 'po_headers', 'po_lines', 'account_rows', 'assigned_lines', 'invoices', 'ambiguous']);
 
 /** Reads and groups a relation (rows of one group are added), limited to the load's year when it has a period. Never reads RAW. */
 export async function controlRows(c: ControlContext, map: RelationMap, needs: string[]): Promise<Record<string, any>[]> {

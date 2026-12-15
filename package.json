@@ -11,6 +11,7 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.js",
+    "test:volume": "node test/volume/volume.js",
     "parity": "node parity/run.js",
     "build": "npm run build:app && cds build --production && node setup/pack-srv.js",
     "build:app": "node app/dashboard/build.js",

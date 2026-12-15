@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
 import { buildAllocationFromLoad } from '../srv/core-allocation.ts';
 import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
+import { buildTimingFromLoad } from '../srv/core-timing.ts';
+import { publishTiming, stageTiming } from '../srv/timing-publish.ts';
 import { buildPoCountsFromLoad } from '../srv/core-po-counts.ts';
 import { publishPoCounts, stagePoCounts } from '../srv/po-counts-publish.ts';
 import { buildCommitmentAgeingFromLoad } from '../srv/core-commitment-ageing.ts';
@@ -130,6 +132,18 @@ export const JOBS: Job[] = [
       if (!committed.length || !accounts.length) throw new Error('No Committed totals or account-row counts from the source');
       const result = await buildAllocationFromLoad(db, load_id, c.year, committed, accounts);
       return stageAllocation(db, load_id, result);
+    },
+  },
+  {
+    // Invoice timing pairs each invoice receipt of the year with the single goods receipt of its PO item. The source's invoice and
+    // ambiguous counts per company are the outside check; the lag figures themselves are the app's (the oracle's per-month medians
+    // cannot be added to a company figure).
+    measure: 'invoice-timing',
+    publish: publishTiming,
+    async run(db, load_id, controls, c) {
+      const source = await controls.read('timing_invoices', c) as any[];
+      if (!source.length) throw new Error('No invoice counts from the source');
+      return stageTiming(db, load_id, await buildTimingFromLoad(db, load_id, c.year, source));
     },
   },
   {

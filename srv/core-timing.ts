@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
 import { distinctNumbers, inBlocks } from './raw-blocks.ts';
 import { calculateInvoiceTiming, MAX_INVOICE_ROWS } from './measures/timing.ts';
+import { addTo } from './group.ts';
 
 export type TimingPairInput = {
   company_code: string;
@@ -137,7 +138,7 @@ export async function buildTimingFromLoad(db: any, load_id: string, year: string
     const invoices: any[] = [];
     for (const row of history) {
       if (!known.has(itemKey(row))) continue;
-      if (row.VGABE === '1') receipts.set(itemKey(row), [...(receipts.get(itemKey(row)) ?? []), row.BUDAT]);
+      if (row.VGABE === '1') addTo(receipts, itemKey(row), row.BUDAT);
       else if (row.VGABE === '2' && String(row.BUDAT).slice(0, 4) === year) invoices.push(row);
     }
     for (const row of invoices) {

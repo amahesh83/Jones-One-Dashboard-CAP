@@ -30,6 +30,7 @@ import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
 import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
 import { refuse } from '../srv/scope.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
+import { selectRows } from './sql.ts';
 import { discardLoad, findResumable, loadFromSource, planSignature, RESUME_WINDOW_MS, type LoadOptions } from './loader.ts';
 import { PLANS } from './plan.ts';
 import { fenceLock, instanceId, isStale, startHeartbeat, LOCK_EXPIRY_MS } from './lock.ts';
@@ -449,11 +450,10 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
   const counts = new Map<string, string[]>(); // load id -> "TABLE rows", for the log before anything is deleted
   for (const [name, def] of Object.entries<any>(db.model.definitions)) {
     if (!name.startsWith('jod.raw.') || name === 'jod.raw.Loads' || def.kind !== 'entity') continue;
-    for (const row of await db.run(`SELECT load_id, COUNT(*) AS n FROM ${name.replaceAll('.', '_')} GROUP BY load_id`)) {
-      // HANA answers a plain SQL string with upper-case column names (LOAD_ID, N), SQLite with the names as written.
-      const id = String(row.load_id ?? row.LOAD_ID ?? '');
+    for (const row of await selectRows(db, `SELECT load_id, COUNT(*) AS n FROM ${name.replaceAll('.', '_')} GROUP BY load_id`, ['load_id', 'n'])) {
+      const id = String(row.load_id ?? '');   // an empty load id is a real case (rows copied in by hand), not a missing column
       found.add(id);
-      const entry = `${name.slice(8)} ${Number(row.n ?? row.N)}`; const list = counts.get(id); if (list) list.push(entry); else counts.set(id, [entry]);
+      const entry = `${name.slice(8)} ${Number(row.n)}`; const list = counts.get(id); if (list) list.push(entry); else counts.set(id, [entry]);
     }
   }
   // Order matters (B2). The live runs are read FIRST, then the finished loads: a run that ends in between was live when we looked, or its

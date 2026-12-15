@@ -4,7 +4,7 @@ Status: code is in the repo (this PR). **Nothing is created on BTP.** The steps 
 
 ## 1. What the app now writes
 
-**One JSON line per step on stdout** (only when `NODE_ENV=production`, or `JOD_EVENTS=on`; `JOD_EVENTS=off` silences it). Field `jod_event` names the step. Every line also has `level`, `ts`, `instance` and, while a run is active, `run_id`, `load_id`, `phase`, `table`, `slice`, `measure`. Code: `load/events.ts`. No row data, amounts or names are ever in an event: only counts, table and measure names, ids and short reasons.
+**One JSON line per step on stdout** (only when `NODE_ENV=production`, or `JOD_EVENTS=on`; `JOD_EVENTS=off` silences it). The Cloud Foundry Node.js buildpack sets `NODE_ENV=production` by default, but that is **Unverified for this app until the first event line is seen**; if no `jod_event` line appears, set `JOD_EVENTS=on` with `cf set-env jod-srv JOD_EVENTS on` (and in `test.mtaext`/the task launcher's environment, so a redeploy keeps it). Field `jod_event` names the step. Every line also has `level`, `ts`, `instance` and, while a run is active, `run_id`, `load_id`, `phase`, `table`, `slice`, `measure`. Code: `load/events.ts`. No row data, amounts or names are ever in an event: only counts, table and measure names, ids and short reasons.
 
 | `jod_event` | When | Extra fields |
 |---|---|---|

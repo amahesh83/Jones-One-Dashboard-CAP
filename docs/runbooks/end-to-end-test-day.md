@@ -45,7 +45,18 @@ result first. `measures` in `jod.load` limits the build step to the named measur
 
 ## While it runs
 
-Progress is the load log, one row per table, written as each table finishes. In Database Explorer on the app's container
+**Stream the app log to a file before you start the run** (in a BAS terminal; `cf logs --recent` keeps only the last few lines, so
+a crash reason is lost): `cf logs jod-srv > /tmp/jod-srv.log 2>&1 &`. If the app dies, the reason is also written into the run:
+`runs()` shows the run as `failed` with a one-line problem starting `Crashed:` (the full error and stack are in the log file) or
+`Interrupted:` (the app was stopped from outside, so nothing could be written). On the next start the app marks any run still `running` as failed, frees the lock and removes every unfinished
+load's RAW rows (it logs the row counts per load first; this data is never used, so no approval is needed), so you can start a new run at once instead of waiting 12 hours.
+
+`runs()` also has a `progress` block while a run is going: `phase`, `percent`, `eta_seconds`, `rows_loaded`, `tables_done`,
+`last_table`, `last_slice`, `last_at`. Percent is rows so far over the rows of the last finished load; on the very first load there
+is none, so it is tables finished over tables planned (rough: the ledger tables are most of the time). Both are estimates.
+`jod.load.LoadProgress` holds one row per finished slice and survives a crash.
+
+The load log has one row per table, written as each table finishes (it is written as the load goes, not at its end). In Database Explorer on the app's container
 (schema placeholder `[CONTAINER_SCHEMA]`, as in `interim-pilot-to-raw-copy.md`):
 
 ```sql

@@ -5,7 +5,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { configuredControls, controlsFromRelation } from '../load/controls.ts';
-import { AGEING_SETTINGS, executeRun, runNow, startRun } from '../load/run-now.ts';
+import { AGEING_SETTINGS, discardOrphanLoads, executeRun, failInterruptedRuns, runNow, startRun } from '../load/run-now.ts';
+import { runProgress } from '../load/progress.ts';
+import { installCrashGuard, recordCrash } from '../srv/crash-guard.ts';
+import { EventEmitter } from 'node:events';
 import { loadSynthetic, parseCsv } from '../load/synthetic.ts';
 import { buildReceived, receivedTotals } from '../srv/core-received.ts';
 import { poLedger } from '../srv/po-ledger.ts';
@@ -745,4 +748,193 @@ test('PO counts are built from the ledger and checked against the source\'s line
   const stopped = await run(bad2, await set(bad2, off2));
   assert.equal(stopped.measures[0].status, 'build-failed');
   assert.match(stopped.measures[0].problem, /F07 source row count does not match canonical input/);
+});
+
+// ---- A run that is cut off (the 15 Dec 2026 first run died with the app 5 minutes in and left the lock and half a load) ----
+
+test('a finished load leaves one progress row per slice and one log row per table, and the run remembers its load', async () => {
+  const db = await fresh();
+  const result = await runNow(db, 'admin1', config());
+  const progress = await db.run(SELECT.from('jod.load.LoadProgress').where({ load_id: result.load_id }).orderBy('seq'));
+  assert.ok(progress.length >= 20, 'every table has at least one slice');
+  assert.deepEqual(progress.map((p) => p.seq), progress.map((_, i) => i + 1));
+  const log = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: result.load_id }));
+  const logged = new Set(log.map((l) => l.table_name));
+  assert.ok(progress.every((p) => logged.has(p.table_name)), 'every table with a slice row also has its table row (a table with nothing to load has only the table row)');
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: result.run_id }));
+  assert.equal(run.loading_id, result.load_id);
+});
+
+test('a load that stops half way keeps the rows of the tables it finished in the log, and its RAW rows are removed', async () => {
+  const db = await fresh();
+  await db.run('DROP TABLE SRC_EKPO'); // a table in the middle of the plan vanishes
+  const run_id = await startRun(db, 'admin1', '2026');
+  const outcome = await executeRun(db, run_id, config());
+  assert.equal(outcome.status, 'failed');
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id }));
+  const log = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: run.loading_id }));
+  assert.ok(log.length >= 1, 'tables done before the stop are logged while the load goes, not only at its end');
+  assert.equal((await db.run(SELECT.from('jod.raw.EKKO').where({ load_id: run.loading_id }))).length, 0);
+});
+
+test('on start-up a run still marked running is failed and the lock is freed, so a new run can start', async () => {
+  const db = await fresh();
+  const dead = await startRun(db, 'admin1', '2026');
+  await assert.rejects(startRun(db, 'admin1', '2026'), (e) => e.code === 409 || /in progress/i.test(e.message));
+  assert.deepEqual(await failInterruptedRuns(db), [dead]);
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: dead }));
+  assert.equal(run.status, 'failed');
+  assert.match(run.problem, /Interrupted/);
+  assert.ok(run.finished_at);
+  assert.deepEqual(await lock(db), []);
+  assert.ok(await startRun(db, 'admin1', '2026'), 'a new run starts');
+  assert.deepEqual(await failInterruptedRuns(db, 'x').then((ids) => ids.length), 1, 'idempotent: only the new running run is touched');
+});
+
+test('start-up cleanup removes the RAW rows of a cut-off load, keeps finished loads and a load a live run is writing', async () => {
+  const db = await fresh();
+  const finished = await runNow(db, 'admin1', config());
+  const raw = { source: 'qas-extract', MANDT: '300', BUKRS: 'ZZ', WAERS: 'EUR' };
+  const cutOff = '11111111-1111-4111-8111-111111111111';
+  const live = '22222222-2222-4222-8222-222222222222';
+  await db.run(cds.ql.INSERT.into('jod.raw.T001').entries([{ load_id: cutOff, ...raw }, { load_id: live, ...raw }]));
+  const run_id = await startRun(db, 'admin1', '2026');
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ loading_id: live }).where({ run_id }));
+  assert.deepEqual(await discardOrphanLoads(db), [cutOff]);
+  const left = (await db.run(SELECT.from('jod.raw.T001'))).map((r) => r.load_id);
+  assert.ok(left.includes(finished.load_id) && left.includes(live) && !left.includes(cutOff));
+  assert.deepEqual(await discardOrphanLoads(db), [], 'idempotent');
+});
+
+test('a crash writes its reason into the running run, frees the lock and ends the process', async () => {
+  const db = await fresh();
+  const run_id = await startRun(db, 'admin1', '2026');
+  const proc = new EventEmitter();
+  const exits = [];
+  proc.exit = (code) => exits.push(code);
+  installCrashGuard(db, proc, 5000);
+  installCrashGuard(db, proc, 5000); // twice: still one pair of handlers
+  assert.equal(proc.listenerCount('uncaughtException'), 1);
+  proc.emit('uncaughtException', new Error('connection to the remote source was lost'));
+  proc.emit('unhandledRejection', new Error('second one is ignored'));
+  for (let i = 0; i < 50 && !exits.length; i++) await sleep(20);
+  assert.deepEqual(exits, [1]);
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id }));
+  assert.equal(run.status, 'failed');
+  assert.match(run.problem, /^Crashed: connection to the remote source was lost$/);
+  assert.ok(run.problem.length <= 200 && !run.problem.includes('\n') && !/ at /.test(run.problem), 'a short reason only, no stack');
+  assert.deepEqual(await lock(db), []);
+  await recordCrash({ run: () => { throw new Error('db gone'); } }, new Error('x')); // never throws
+});
+
+test('a crash ends the process even when the database cannot be reached', async () => {
+  const proc = new EventEmitter();
+  const exits = [];
+  proc.exit = (code) => exits.push(code);
+  installCrashGuard({ tx: () => new Promise(() => {}) }, proc, 50);
+  proc.emit('uncaughtException', new Error('boom'));
+  await sleep(150);
+  assert.deepEqual(exits, [1]);
+});
+
+test('runs() progress: tables finished over tables planned at first, rows over the last load once there is one', async () => {
+  const db = await fresh();
+  const started = new Date(Date.now() - 600_000).toISOString();
+  const loading_id = '33333333-3333-4333-8333-333333333333';
+  const run = { run_id: 'r', status: 'running', started_at: started, loading_id, load_id: null };
+  const slice = (seq, table, rows) => ({ load_id: loading_id, seq, table_name: table, slice_label: `s${seq}`, loaded_rows: rows, seconds: 1, finished_at: new Date().toISOString() });
+  await db.run(cds.ql.INSERT.into('jod.load.LoadProgress').entries([slice(1, 'T001', 25), slice(2, 'EKKO', 100)]));
+  await db.run(cds.ql.INSERT.into('jod.load.LoadLog').entries({ load_id: loading_id, table_name: 'T001', started_at: started, finished_at: started, seconds: 1, slices: 1, retries: 0, source_rows: 25, loaded_rows: 25, trimmed_rows: 0, status: 'ok', note: '' }));
+  let p = await runProgress(db, run);
+  assert.deepEqual([p.phase, p.basis, p.rows_loaded, p.tables_done, p.last_table, p.last_slice], ['loading', 'tables', 125, 1, 'EKKO', 's2']);
+  assert.equal(p.eta_seconds, null, 'no time left until a few slices are done');
+  await db.run(cds.ql.INSERT.into('jod.load.LoadProgress').entries([3, 4, 5].map((n) => slice(n, 'EKPO', 10))));
+  p = await runProgress(db, run);
+  assert.ok(p.percent > 0 && p.percent < 99 && p.eta_seconds > 0);
+  // An earlier finished load of 500 rows: 155 / 500 = 31 percent after 600 s -> about 1335 s left.
+  const before = '44444444-4444-4444-8444-444444444444';
+  await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({ load_id: before, source: 'qas-extract', client: '300', loaded_at: new Date(Date.now() - 86_400_000).toISOString() }));
+  await db.run(cds.ql.INSERT.into('jod.load.LoadLog').entries({ load_id: before, table_name: 'EKKO', started_at: started, finished_at: started, seconds: 1, slices: 1, retries: 0, source_rows: 500, loaded_rows: 500, trimmed_rows: 0, status: 'ok', note: '' }));
+  p = await runProgress(db, run);
+  assert.deepEqual([p.basis, p.percent], ['previous-load', 31]); // 155 of 500 rows
+  assert.ok(Math.abs(p.eta_seconds - 1335) < 30);
+  assert.equal((await runProgress(db, { ...run, load_id: 'x' })).phase, 'building');
+  assert.equal(await runProgress(db, { ...run, status: 'published' }), null);
+});
+
+// ---- Where a crash can land, and what each leaves behind (simulated: the leftover state is written as the dead process left it) ----
+
+test('crash before the first slice: the run is failed, the lock is freed, a duplicate start is refused until then and allowed after', async () => {
+  const db = await fresh();
+  const dead = await startRun(db, 'admin1', '2026');
+  const loading = '55555555-5555-4555-8555-555555555555';
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ loading_id: loading }).where({ run_id: dead })); // onStart had run, no slice yet
+  await assert.rejects(startRun(db, 'admin1', '2026'), (e) => e.code === 409 || /in progress/i.test(e.message));
+  assert.deepEqual(await failInterruptedRuns(db), [dead]);
+  assert.deepEqual(await discardOrphanLoads(db), [], 'nothing was written, nothing to remove');
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: dead }));
+  assert.deepEqual([run.status, run.load_id, run.loading_id], ['failed', null, loading]);
+  assert.ok(await startRun(db, 'admin1', '2026'));
+});
+
+test('crash after a committed slice: its RAW rows go, its progress and log rows stay as evidence, and finished loads are untouched', async () => {
+  const db = await fresh();
+  const earlier = await runNow(db, 'admin1', config());
+  const dead = await startRun(db, 'admin1', '2026');
+  const loading = '66666666-6666-4666-8666-666666666666';
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ loading_id: loading }).where({ run_id: dead }));
+  await db.run(cds.ql.INSERT.into('jod.raw.T001').entries({ load_id: loading, source: 'qas-extract', MANDT: '300', BUKRS: 'ZZ', WAERS: 'EUR' }));
+  await db.run(cds.ql.INSERT.into('jod.load.LoadProgress').entries({ load_id: loading, seq: 1, table_name: 'T001', slice_label: 's1', loaded_rows: 1, seconds: 1, finished_at: new Date().toISOString() }));
+  const rawBefore = (await db.run(SELECT.from('jod.raw.EKKO').where({ load_id: earlier.load_id }))).length;
+  assert.deepEqual(await failInterruptedRuns(db), [dead]);
+  assert.deepEqual(await discardOrphanLoads(db), [loading]);
+  assert.equal((await db.run(SELECT.from('jod.raw.T001').where({ load_id: loading }))).length, 0);
+  assert.equal((await db.run(SELECT.from('jod.load.LoadProgress').where({ load_id: loading }))).length, 1, 'the evidence stays');
+  assert.equal((await db.run(SELECT.from('jod.raw.EKKO').where({ load_id: earlier.load_id }))).length, rawBefore, 'the earlier finished load is untouched');
+  assert.equal(await activeVersion(db, 'invoiced'), 1, 'the published pointer is kept');
+  assert.ok(await startRun(db, 'admin1', '2026'));
+});
+
+test('crash after a measure published: its result row and the published version stay; the run is failed, not published', async () => {
+  const db = await fresh();
+  const done = await runNow(db, 'admin1', config());
+  // The process died after the measure was published and its row written, before the run's last update.
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ status: 'running', finished_at: null }).where({ run_id: done.run_id }));
+  await db.run(cds.ql.INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id: done.run_id, since: new Date().toISOString() }));
+  assert.deepEqual(await failInterruptedRuns(db), [done.run_id]);
+  assert.deepEqual(await discardOrphanLoads(db), [], 'the load has its Loads row: it is finished, not an orphan');
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: done.run_id }));
+  assert.equal(run.status, 'failed');
+  assert.deepEqual((await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id: done.run_id }))).map((m) => [m.measure, m.status, m.version]), [['invoiced', 'published', 1]]);
+  assert.equal(await activeVersion(db, 'invoiced'), 1);
+  assert.ok((await db.run(SELECT.from('jod.raw.EKKO').where({ load_id: done.load_id }))).length > 0, 'the load stays');
+  assert.ok(await startRun(db, 'admin1', '2026'));
+});
+
+test('each measure result is written the moment the measure ends, not only at the end of the run', async () => {
+  const db = await fresh();
+  const seen = [];
+  const original = db.run.bind(db);
+  db.run = async (...args) => {
+    const q = args[0];
+    if (q?.UPSERT?.into === 'jod.load.RunMeasures' || q?.UPSERT?.into?.ref?.[0] === 'jod.load.RunMeasures') {
+      seen.push((await original(cds.ql.SELECT.from('jod.load.Runs').where({ status: 'running' }))).length); // is the run still running when its row is written?
+    }
+    return original(...args);
+  };
+  await runNow(db, 'admin1', config());
+  assert.ok(seen.length >= 1 && seen[0] === 1, 'the first write happens while the run is still running');
+});
+
+test('a stale lock is taken over by run id: a lock re-taken meanwhile by another run is not deleted', async () => {
+  const db = await fresh();
+  const old = await startRun(db, 'admin1', '2026');
+  await db.run(cds.ql.UPDATE('jod.load.RunLock').set({ since: new Date(Date.now() - 13 * 3_600_000).toISOString() }).where({ name: 'run' }));
+  const fresh1 = await startRun(db, 'admin1', '2026');
+  const [lockRow] = await lock(db);
+  assert.equal(lockRow.run_id, fresh1);
+  assert.equal((await db.run(SELECT.from('jod.load.Runs').where({ run_id: old })))[0].status, 'failed');
+  // A finishing old run deletes the lock only if it is its own.
+  await db.run(cds.ql.DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: old }));
+  assert.equal((await lock(db)).length, 1, 'the new run keeps its lock');
 });

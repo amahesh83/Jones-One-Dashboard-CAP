@@ -18,6 +18,8 @@ modules:
       buildpack: nodejs_buildpack
       memory: 512M
       disk-quota: 1024M
+      # ONE instance on purpose: a run lives inside this process and start-up recovery assumes no other instance is running one.
+      instances: 1
     build-parameters:
       builder: npm-ci
     provides:

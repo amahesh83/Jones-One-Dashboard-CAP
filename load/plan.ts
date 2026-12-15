@@ -120,17 +120,20 @@ export function byList(
   return async (c: Ctx): Promise<Slice[]> => {
     const cols = spec.by ? `${spec.by} AS g, ${spec.col} AS v` : `${spec.col} AS v`;
     const union = spec.sources.map((s) => `SELECT ${cols} FROM ${rawTable(s.table)} WHERE ${mine(c)}${s.where ? ` AND ${s.where(c)}` : ''}`).join(' UNION ');
-    const rows = await c.read(`SELECT g2.${spec.by ? 'g, g2.' : ''}v FROM (${union}) g2 WHERE g2.v <> ''` +
+    // DISTINCT matters: with one source there is no UNION to remove repeats, and a chain has several TDPC20 rows (a PO has several EKBE rows), so the same
+    // key would sit in two neighbouring lists, the rows would load twice and the second INSERT would break the RAW key (canary on jod-dev, 15 Dec).
+    const rows = await c.read(`SELECT DISTINCT g2.${spec.by ? 'g, g2.' : ''}v FROM (${union}) g2 WHERE g2.v <> ''` +
       `${spec.notIn ? ` AND g2.v NOT IN (SELECT ${spec.col} FROM ${rawTable(spec.notIn)} WHERE ${mine(c)})` : ''} ORDER BY ${spec.by ? 'g2.g, ' : ''}g2.v`, spec.by ? ['g', 'v'] : ['v']);
-    const groups = new Map<string, string[]>();
+    const groups = new Map<string, Set<string>>();
     for (const row of rows) {
       const key = spec.by ? keyValue(row, 'g') : '';
-      // push, never `[...old, x]`: copying the list for every row is quadratic (about 66,000 PO numbers = billions of copies, and the
+      // add, never `[...old, x]`: copying the list for every row is quadratic (about 66,000 PO numbers = billions of copies, and the
       // first HANA run's app was killed out of memory, exit 137, right after reading that list).
-      const list = groups.get(key);
-      if (list) list.push(keyValue(row, 'v')); else groups.set(key, [keyValue(row, 'v')]);
+      const value = keyValue(row, 'v');
+      const set = groups.get(key);
+      if (set) set.add(value); else groups.set(key, new Set([value]));   // a Set keeps the first-seen order, which is the sorted order, and drops repeats
     }
-    return [...groups].flatMap(([by, values]) => slicesOf(c, spec.by ? by : null, values));
+    return [...groups].flatMap(([by, values]) => slicesOf(c, spec.by ? by : null, [...values]));
   };
 }
 

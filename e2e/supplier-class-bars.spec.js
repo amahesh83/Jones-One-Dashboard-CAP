@@ -59,7 +59,7 @@ for (const theme of ['light', 'dark']) {
         await expect.poll(() => requestIntercepted).toBe(true);
       }
       if (state === 'empty') await expect(panel.getByText('No supplier class amounts in this scope.')).toBeVisible();
-      if (state === 'not-published') await expect(panel.getByText('Not published for: S002.')).toBeVisible();
+      if (state === 'not-published') await expect(panel.getByText('Not loaded yet for: S002.')).toBeVisible();
 
       try {
         expect(await auditSupplierPanel(page)).toEqual([]);

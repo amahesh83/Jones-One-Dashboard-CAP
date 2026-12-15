@@ -157,10 +157,10 @@ function Page({ view }) {
         <Section name="Invoiced" state={sections.invoiced} refresh={refresh}>
           {invoiced && <>
             <p className="today-meta">Invoiced version {invoiced.summary.version} · supplier-class request pinned to this version · selected posting dates: {dateLabel} · published coverage: {invoiced.summary.covered_from && invoiced.summary.covered_to ? `${invoiced.summary.covered_from} to ${invoiced.summary.covered_to}` : 'unavailable'}</p>
-            {invoiced.summary.not_published?.length > 0 && <p role="note" className="today-hint">Invoiced not published for: {invoiced.summary.not_published.join(', ')}.</p>}
+            {invoiced.summary.not_published?.length > 0 && <p role="note" className="today-hint">Invoiced not loaded yet for: {invoiced.summary.not_published.join(', ')}.</p>}
             {invoiced.spendError?.code === 'TooManyRows' && <p role="note" className="today-hint">The supplier-class breakdown exceeds the service row limit. Narrow the supported Invoiced posting-date range and retry.</p>}
             {invoiced.spendError && invoiced.spendError.code !== 'TooManyRows' && <p role="alert" className="today-error">Supplier-class breakdown could not be loaded: {invoiced.spendError.message}. The Invoiced summary remains available.</p>}
-            {invoiced.spend?.not_published?.length > 0 && <p role="note" className="today-hint">Supplier classes not published for: {invoiced.spend.not_published.join(', ')}.</p>}
+            {invoiced.spend?.not_published?.length > 0 && <p role="note" className="today-hint">Supplier classes not loaded yet for: {invoiced.spend.not_published.join(', ')}.</p>}
             {invoiced.summary.readiness === 'partial' && <p role="status" className="today-hint">Partial coverage · included overlap: {includedDates(view, invoiced.summary)}.</p>}
             {invoiced.summary.readiness === 'wrong-period' && <p role="status" className="today-hint">No data for the selected dates; see the returned service coverage above.</p>}
             {invoiced.summary.readiness === 'no-data' && <p role="status" className="today-hint">No invoices were returned for this selection.</p>}

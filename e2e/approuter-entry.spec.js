@@ -92,3 +92,37 @@ test('protected App Router entry loads every registered page from approuter reso
   expect(entry).toContain('href="styles.css"');
   expect(entry).toContain('src="dist/main.js"');
 });
+
+test('Upcoming navigation through the packaged entry keeps working reports and history distinct', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setExtraHTTPHeaders({ authorization: demoAuthorization });
+  await page.route(/\/odata\/v4\/snapshots\/overview\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }),
+  }));
+  await page.goto(origin);
+  await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Business areas' }).click();
+  const suppliers = page.getByRole('article', { name: 'Suppliers' });
+  const vendors = suppliers.getByRole('button', { name: /Vendors 360.*Upcoming/ });
+  await expect(vendors).toBeVisible();
+  await vendors.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
+  await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
+  await expect(page.getByText(/PO counts alone do not provide it/)).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Business areas' }).click();
+  await expect(page.getByRole('region', { name: 'Business areas directory' })).toBeVisible();
+  await page.getByRole('button', { name: /Search/ }).click();
+  await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Vendors 360');
+  await page.getByRole('dialog').getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();
+  await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Snapshots' }).click();
+  await page.getByRole('checkbox', { name: 'S001' }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  await expect(page.getByText(/Rollback.*Unavailable until/)).toBeVisible();
+  await expect(page.getByText(/Not loaded yet.*no published-version rows/)).toBeVisible();
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+});

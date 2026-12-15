@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { text } from '../../api.js';
 import styles from './styles.js';
+import { UpcomingBadge } from '../../upcoming.jsx';
 
 const SERVICE = 'odata/v4/snapshots/';
 
@@ -29,7 +30,7 @@ function scrollTable(event) {
 
 function OverviewTable({ rows, selected, onSelect }) {
   if (!rows.length) {
-    return <p className="snapshots-status" role="status">No published measure snapshots are available. The service returned no published-version rows.</p>;
+    return <p className="snapshots-status" role="status">Not loaded yet. The service returned no published-version rows.</p>;
   }
   return (
     <>
@@ -150,7 +151,7 @@ function Page() {
           <p className="snapshots-admin-label">Admin-only snapshot history · read-only</p>
           <p>This history is global. Dashboard company and posting-date selections do not filter these results.</p>
           <p>The service shows version status and timestamps only. Problem details contain group names, not amounts. “Checked” and “Failed” are service status labels, not SAP or Finance certification.</p>
-          <p>This page displays history only and does not provide snapshot actions.</p>
+          <p><strong>Rollback</strong> · <UpcomingBadge /> · Unavailable until the service supports a version-pair confirmation. No rollback action is available here.</p>
         </header>
 
         <section className="snapshots-section" aria-labelledby="snapshots-overview-title">

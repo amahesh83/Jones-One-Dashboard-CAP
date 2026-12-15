@@ -118,7 +118,7 @@ function SupplierClasses({ view, version, onRefresh }) {
       {result?.groups.map((group) => (
         <SupplierClassGroup key={`${group.company_code}|${group.basis}|${group.currency}`} group={group} />
       ))}
-      {result?.not_published?.length > 0 && <p role="note" className="supplier-class-status">Not published for: {result.not_published.join(', ')}.</p>}
+      {result?.not_published?.length > 0 && <p role="note" className="supplier-class-status">Not loaded yet for: {result.not_published.join(', ')}.</p>}
     </section>
   );
 }
@@ -194,7 +194,7 @@ function Card({ card, view }) {
   return (
     <section aria-label="Invoiced">
       <h2>Invoiced</h2>
-      {card.not_published.length > 0 && <p role="note">Not published yet: {card.not_published.join(', ')}.</p>}
+      {card.not_published.length > 0 && <p role="note">Not loaded yet: {card.not_published.join(', ')}.</p>}
       {card.readiness === 'partial' && (
         <p role="status" className="partial">
           Partial: the data covers {card.covered_from} to {card.covered_to}, and you asked for {view.from} to {view.to}.

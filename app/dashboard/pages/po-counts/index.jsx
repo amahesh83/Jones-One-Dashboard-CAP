@@ -164,7 +164,7 @@ function Page({ view }) {
       </p>}
       {!data && !error && <p role="status" className="po-counts-status">Loading purchase order counts…</p>}
       {data && <>
-        <p className="po-counts-version">{data.version === null ? 'No published count groups in this scope.' : `Data version ${data.version}`}</p>
+        <p className="po-counts-version">{data.version === null ? 'Not loaded yet. No published count groups were returned for this scope.' : `Data version ${data.version}`}</p>
         <section className="po-counts-section" aria-labelledby="po-company-heading">
           <h2 id="po-company-heading">PO counts by company</h2>
           <p>Header totals and eligible line totals are separate measures.</p>

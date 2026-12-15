@@ -355,3 +355,17 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
   .menu-top .sidebar.menu-open { width: auto; }.menu-top .mobile-menu-button { display: none; }
   .menu-top .topbar { top: 0; }
 }
+
+/* Unpublished destinations are clearly separated from the working report library. */
+.upcoming-links { display: grid; gap: 6px; padding: 0; margin: 8px 0 0; list-style: none; }
+.upcoming-link { display: flex; width: 100%; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; text-align: left; font: inherit; }
+.upcoming-link:hover { background: var(--surface-soft); }
+.upcoming-link:focus-visible, .upcoming-page button:focus-visible { outline: 3px solid var(--accent-strong); outline-offset: 2px; }
+.upcoming-link > span:first-child { display: grid; min-width: 0; gap: 3px; }
+.upcoming-link strong { font-size: 13px; }
+.upcoming-link small { color: var(--text-muted-strong); font-size: 12px; line-height: 1.45; }
+.upcoming-badge { display: inline-block; flex: 0 0 auto; padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-soft); color: var(--text-muted-strong); font-size: 11px; font-weight: 700; }
+.upcoming-page { display: grid; justify-items: start; gap: 10px; }
+.upcoming-page p, .upcoming-page h1 { margin: 0; }
+.business-area-planned .upcoming-link small { font-size: 11px; }
+@media (max-width: 360px) { .upcoming-link { flex-wrap: wrap; } }

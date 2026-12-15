@@ -25,6 +25,8 @@ export interface LoadOptions {
   /** Compare every slice with the source's own count for the same filter. On by default; a run may not switch it off. */
   countCheck?: true;
   plans?: Plan[];
+  /** Called with the new load id before anything is written to RAW, so the caller can record it and clean up after a crash. */
+  onStart?: (load_id: string) => Promise<void>;
 }
 
 export interface TableResult {
@@ -85,7 +87,7 @@ export async function discardLoad(db: any, load_id: string): Promise<void> {
 }
 
 export async function loadFromSource(db: any, options: LoadOptions = {}): Promise<LoadResult> {
-  const { INSERT } = (cds as any).ql;
+  const { INSERT, UPSERT } = (cds as any).ql;
   const year = options.year ?? '2025';
   const client = options.client ?? '300';
   const source = options.source ?? 'qas-extract';
@@ -98,9 +100,21 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
     load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7,
     read: (sql) => db.run(sql),
   };
+  await options.onStart?.(load_id);
   const tables = new Map<string, TableResult & { started: Date; finished: Date }>();
+  let seq = 0;
   let problem = '';
   let unexpected: unknown;
+  // One log row per table, written (and updated by a table's later plans) as soon as the table is done, so a run that
+  // is still going, or that was killed, shows how far it got. A failed load keeps its rows as evidence.
+  const logTable = async ({ started, finished, ...t }: TableResult & { started: Date; finished: Date }) => {
+    t.seconds = Math.round((finished.getTime() - started.getTime()) / 100) / 10;
+    await db.run(UPSERT.into('jod.load.LoadLog').entries({
+      load_id, table_name: t.table, started_at: started.toISOString(), finished_at: finished.toISOString(), seconds: t.seconds,
+      slices: t.slices, retries: t.retries, source_rows: t.source_rows, loaded_rows: t.loaded_rows, trimmed_rows: t.trimmed_rows,
+      status: t.status, note: t.note.slice(0, 500),
+    }));
+  };
 
   try {
     for (const plan of options.plans ?? PLANS) {
@@ -112,8 +126,15 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
         for (let slice = queue.shift(); slice && !problem; slice = queue.shift()) {
           for (let tries = 1; ; tries++) {
             try {
+              const began = Date.now();
               const done = await runSlice(db, ctx, plan, slice, { ...options, source });
               t.slices += 1; t.source_rows += done.sourceRows; t.trimmed_rows += done.trimmed;
+              // One row per finished slice, committed at once: what a killed run leaves behind, and what shows a running one's progress.
+              // Best effort: a failed progress write must not fail a load that is otherwise fine.
+              await db.run(INSERT.into('jod.load.LoadProgress').entries({
+                load_id, seq: seq += 1, table_name: plan.table, slice_label: String(slice.label).slice(0, 100),
+                loaded_rows: done.sourceRows - done.trimmed, seconds: Math.round((Date.now() - began) / 100) / 10, finished_at: new Date().toISOString(),
+              })).catch((e: unknown) => (cds as any).log('load').warn('Progress row not written', e));
               break;
             } catch (error) {
               if (memory(error) && slice.split) {
@@ -134,26 +155,13 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
       // The plans of one table are contiguous, so the last one to end sets the table's finish time.
       t.finished = new Date();
       t.loaded_rows = count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable(t.table)} WHERE load_id = '${load_id}'`));
+      await logTable(t);
     }
   } catch (error) {
     problem ||= `Load stopped: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
     unexpected = error;
   }
-  // One log row per table, with its own start and finish, written before a failed load is discarded so the evidence stays.
-  const results: TableResult[] = [];
-  try {
-    for (const { started, finished, ...t } of tables.values()) {
-      t.seconds = Math.round((finished.getTime() - started.getTime()) / 100) / 10;
-      await db.run(INSERT.into('jod.load.LoadLog').entries({
-        load_id, table_name: t.table, started_at: started.toISOString(), finished_at: finished.toISOString(), seconds: t.seconds,
-        slices: t.slices, retries: t.retries, source_rows: t.source_rows, loaded_rows: t.loaded_rows, trimmed_rows: t.trimmed_rows,
-        status: t.status, note: t.note.slice(0, 500),
-      }));
-      results.push(t);
-    }
-  } catch (error) {
-    unexpected ??= error;
-  }
+  const results: TableResult[] = [...tables.values()].map(({ started, finished, ...t }) => ({ ...t, seconds: Math.round((finished.getTime() - started.getTime()) / 100) / 10 }));
   if (problem) {
     await discardLoad(db, load_id);
     if (unexpected) throw unexpected;

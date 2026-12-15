@@ -2,6 +2,8 @@
 import cds from '@sap/cds';
 import { installAccess } from './access.ts';
 import { bootstrapAdmins } from './bootstrap.ts';
+import { installCrashGuard } from './crash-guard.ts';
+import { discardOrphanLoads, failInterruptedRuns } from '../load/run-now.ts';
 import { installQueryOptionGuard } from './query-options.ts';
 
 (cds as any).on('bootstrap', () => {
@@ -16,5 +18,23 @@ import { installQueryOptionGuard } from './query-options.ts';
     await bootstrapAdmins();
   } catch (error) {
     (cds as any).log('access').error('Bootstrap of the first admins failed', error);
+  }
+});
+
+// A run lives inside this one process, so a run still marked running now was cut off. Fail it and free the lock at once; remove
+// its half-loaded RAW rows in the background (a scan of RAW can take a while and must not hold up the start). Then install the
+// crash handlers, so the next crash leaves its reason in Runs.problem.
+(cds as any).on('served', async () => {
+  const log = (cds as any).log('run');
+  try {
+    const db = (cds as any).db;
+    installCrashGuard(db);
+    const interrupted = await failInterruptedRuns(db);
+    if (interrupted.length) {
+      log.warn(`Marked ${interrupted.length} interrupted run(s) failed and freed the lock`);
+      discardOrphanLoads(db).then((ids: string[]) => log.info(`Removed ${ids.length} unfinished load(s) from RAW`), (error: unknown) => log.error('Removing unfinished loads failed', error));
+    }
+  } catch (error) {
+    log.error('Start-up recovery of interrupted runs failed', error);
   }
 });

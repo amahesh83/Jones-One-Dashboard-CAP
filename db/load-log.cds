@@ -17,6 +17,18 @@ entity LoadLog {
       note        : String(500);
 }
 
+// One row per finished slice, written as the load goes (the per-table LoadLog row says only that a table is done).
+// A killed run leaves these behind, so the last row says where it stopped; a running one shows its progress from them.
+entity LoadProgress {
+  key load_id     : String(36);
+  key seq         : Integer;
+      table_name  : String(30) not null;
+      slice_label : String(100);
+      loaded_rows : Integer;   // rows this slice added to RAW (after trimming)
+      seconds     : Decimal(9, 1);
+      finished_at : Timestamp not null;
+}
+
 // One row per "run now" (load, build, stage, publish). Admin-started; one at a time (RunLock).
 entity Runs {
   key run_id       : String(36);
@@ -25,6 +37,7 @@ entity Runs {
       requested_by : String(100) not null;
       year         : String(4) not null;
       status       : String(9) not null;   // running | published | partial | failed
+      loading_id   : String(36);           // set before the load writes anything: the RAW rows to remove if the app dies mid-load
       load_id      : String(36);           // set once the load is complete
       problem      : String(500);
 }

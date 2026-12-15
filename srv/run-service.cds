@@ -12,6 +12,20 @@ service RunService {
     problem : String(500);
   }
 
+  // Only while a run is going. Percent and time left are estimates; `basis` says what they are measured against.
+  type Progress {
+    phase       : String(8);    // loading | building
+    percent     : Integer;      // load phase only
+    eta_seconds : Integer;
+    basis       : String(13);   // previous-load | tables
+    rows_loaded : Integer;
+    tables_done : Integer;
+    tables_total: Integer;
+    last_table  : String(30);
+    last_slice  : String(100);
+    last_at     : Timestamp;
+  }
+
   type RunRow {
     run_id       : String(36);
     started_at   : Timestamp;
@@ -21,6 +35,7 @@ service RunService {
     status       : String(9);   // running | published | partial | failed
     load_id      : String(36);
     problem      : String(500);
+    progress     : Progress;
     measures     : many MeasureResult;
   }
 

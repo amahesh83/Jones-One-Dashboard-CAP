@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { configuredControls } from '../load/controls.ts';
+import { runProgress } from '../load/progress.ts';
 import { executeRun, startRun, type RunConfig } from '../load/run-now.ts';
 import { recordAdminChange } from './audit.ts';
 
@@ -17,8 +18,12 @@ export async function recentRuns(db: any) {
   const { SELECT } = (cds as any).ql;
   const runs: any[] = await db.run(SELECT.from('jod.load.Runs').orderBy('started_at desc').limit(20));
   const done: any[] = await db.run(SELECT.from('jod.load.RunMeasures'));
-  return runs.map((run) => ({ ...run, measures: done.filter((m) => m.run_id === run.run_id)
-    .map(({ measure, status, version, problem }) => ({ measure, status, version, problem })) }));
+  const out: any[] = [];
+  for (const { loading_id, ...run } of runs) {
+    out.push({ ...run, progress: await runProgress(db, { ...run, loading_id }), measures: done.filter((m) => m.run_id === run.run_id)
+      .map(({ measure, status, version, problem }) => ({ measure, status, version, problem })) });
+  }
+  return out;
 }
 
 export default class RunService extends (cds as any).ApplicationService {

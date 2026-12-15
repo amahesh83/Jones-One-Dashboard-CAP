@@ -29,7 +29,7 @@ import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
 import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
 import { refuse } from '../srv/scope.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
-import { loadFromSource, type LoadOptions } from './loader.ts';
+import { discardLoad, loadFromSource, type LoadOptions } from './loader.ts';
 
 export interface RunConfig {
   load: LoadOptions;
@@ -245,7 +245,11 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
   const outcome: RunOutcome = { run_id, status: 'failed', load_id: null, problem: '', measures: [] };
   const year = config.load.year ?? '2025';
   try {
-    const load = await loadFromSource(db, config.load);
+    const load = await loadFromSource(db, {
+      ...config.load,
+      // Recorded before the load writes anything, so a restart can find and remove this load's RAW rows.
+      onStart: async (loading_id) => { await db.run(UPDATE('jod.load.Runs').set({ loading_id }).where({ run_id })); },
+    });
     if (load.status !== 'complete') {
       outcome.problem = `Load failed: ${load.problem}`;
     } else {
@@ -288,4 +292,41 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
 export async function runNow(db: any, requested_by: string, config: RunConfig): Promise<RunOutcome> {
   const run_id = await startRun(db, requested_by, config.load.year ?? '2025');
   return executeRun(db, run_id, config);
+}
+
+/**
+ * Start-up step 1 (fast): a run still marked `running` when the app starts was killed with the app (crash, restart, redeploy),
+ * because this app runs a run only inside its one web process. Marks each such run failed and frees the lock.
+ * Assumes ONE app instance (mta.yaml `instances: 1`); with two instances this would fail the other one's live run.
+ */
+export async function failInterruptedRuns(db: any, problem = 'Interrupted: the app stopped or restarted while this run was going. Start a new run.'): Promise<string[]> {
+  const { SELECT, UPDATE, DELETE } = (cds as any).ql;
+  return db.tx(async (tx: any) => {
+    const running: any[] = await tx.run(SELECT.from('jod.load.Runs').columns('run_id').where({ status: 'running' }));
+    for (const { run_id } of running) {
+      await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: problem.slice(0, 500), finished_at: new Date().toISOString() }).where({ run_id }));
+    }
+    await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run' }));
+    return running.map((r) => r.run_id);
+  });
+}
+
+/**
+ * Start-up step 2 (slow, run in the background): removes the RAW rows of every load that never got its `Loads` row, i.e. a load
+ * that was cut off. Finds them by scanning RAW itself, so it also covers a run from before `loading_id` existed. A load that a
+ * run in progress is writing is registered in `Runs.loading_id` before its first RAW write and is never touched.
+ */
+export async function discardOrphanLoads(db: any): Promise<string[]> {
+  const { SELECT } = (cds as any).ql;
+  const found = new Set<string>();
+  for (const [name, def] of Object.entries<any>(db.model.definitions)) {
+    if (!name.startsWith('jod.raw.') || name === 'jod.raw.Loads' || def.kind !== 'entity') continue;
+    for (const row of await db.run(`SELECT DISTINCT load_id FROM ${name.replaceAll('.', '_')}`)) found.add(row.load_id);
+  }
+  // Read AFTER the scan: a load that started during the scan registered itself before its first write, so it shows here.
+  const finished = new Set((await db.run(SELECT.from('jod.raw.Loads').columns('load_id'))).map((r: any) => r.load_id));
+  const live = new Set((await db.run(SELECT.from('jod.load.Runs').columns('loading_id').where({ status: 'running' }))).map((r: any) => r.loading_id));
+  const orphans = [...found].filter((id) => !finished.has(id) && !live.has(id));
+  for (const id of orphans) await discardLoad(db, id);
+  return orphans;
 }

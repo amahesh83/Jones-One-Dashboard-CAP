@@ -447,7 +447,7 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
       // HANA answers a plain SQL string with upper-case column names (LOAD_ID, N), SQLite with the names as written.
       const id = String(row.load_id ?? row.LOAD_ID ?? '');
       found.add(id);
-      counts.set(id, [...(counts.get(id) ?? []), `${name.slice(8)} ${Number(row.n ?? row.N)}`]);
+      const entry = `${name.slice(8)} ${Number(row.n ?? row.N)}`; const list = counts.get(id); if (list) list.push(entry); else counts.set(id, [entry]);
     }
   }
   // Read AFTER the scan: a load that started during the scan registered itself before its first write, so it shows here.

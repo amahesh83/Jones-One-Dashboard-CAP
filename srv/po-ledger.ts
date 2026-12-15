@@ -5,6 +5,7 @@ import cds from '@sap/cds';
 import { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { calculateReceivedEvent } from './measures/received.ts';
 import { knownSource } from './load-source.ts';
+import { addTo } from './group.ts';
 
 const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
 const flag = (value: unknown): 'Y' | 'N' => (value === 'X' ? 'Y' : 'N');
@@ -74,7 +75,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   const byPair = new Map<string, any[]>();
   for (const factor of factors) {
     const key = `${factor.KURST}\0${factor.FCURR}\0${factor.TCURR}`;
-    byPair.set(key, [...(byPair.get(key) ?? []), factor]);
+    addTo(byPair, key, factor);
   }
   const orders = new Map<string, any>(headers.map((row: any) => [row.EBELN, row]));
 
@@ -97,7 +98,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   const history = new Map<string, any[]>();
   for (const event of events) {
     const key = `${event.EBELN}\0${event.EBELP}`;
-    history.set(key, [...(history.get(key) ?? []), event]);
+    addTo(history, key, event);
   }
   for (const item of items) {
     const order = orders.get(item.EBELN)!;

@@ -50,8 +50,10 @@ a crash reason is lost): `cf logs jod-srv > /tmp/jod-srv.log 2>&1 &`. If the app
 `runs()` shows the run as `failed` with a one-line problem starting `Crashed:` (the full error and stack are in the log file) or
 `Interrupted:` (the app was stopped from outside, so nothing could be written). On the next start the app marks any run whose lock
 heartbeat stopped as failed, frees the lock and removes every unfinished load's RAW rows (it logs the row counts per load first; this
-data is never used, so no approval is needed). A run killed with the app may need up to 5 minutes (the lock expiry) before a new run
-can start, unless the crash handler got to write the reason first (then at once).
+data is never used, so no approval is needed). A run killed with the app (no time to write a reason) is failed by the app's sweep, which runs every minute and also at start-up,
+once its heartbeat is 5 minutes old (the lock expiry): so it can take up to about 6 minutes after the kill before the run shows `failed`
+and the lock is free. Start run now (or a new run request) also takes a stale lock by itself. If the crash handler got to write the reason
+first, it is at once.
 
 `runs()` also has a `progress` block while a run is going: `phase`, `percent`, `eta_seconds`, `rows_loaded`, `tables_done`,
 `last_table`, `last_slice`, `last_at`. Percent is rows so far over the rows of the last finished load; on the very first load there

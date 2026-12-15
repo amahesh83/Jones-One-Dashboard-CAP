@@ -1,5 +1,5 @@
-// The run lock with a heartbeat. The process that runs a run writes `RunLock.heartbeat_at` every minute; a lock whose heartbeat is
-// older than five minutes belongs to a dead process. Only such a lock is taken over, so several app instances, a separate worker
+// The run lock with a heartbeat. The process that runs a run writes `Runs.heartbeat_at` every minute; a lock whose run has not beaten for
+// five minutes belongs to a dead process. Only such a lock is taken over, so several app instances, a separate worker
 // and a restarting web app can share one lock without failing each other's live runs (a fixed 12 hours blocked a rerun all day).
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
@@ -11,28 +11,31 @@ export const LOCK_EXPIRY_MS = 5 * 60_000;
 const processId = `${process.env.CF_INSTANCE_GUID ?? process.env.HOSTNAME ?? 'local'}:${randomUUID().slice(0, 8)}`.slice(0, 100);
 export const instanceId = (): string => processId;
 
-/** The lock row as read from the database. A row from before the heartbeat existed has only `since`. */
-export interface LockRow { run_id: string; since: string; heartbeat_at?: string | null; owner?: string | null }
+/** The lock row as read from the database. */
+export interface LockRow { run_id: string; since: string }
 
-export function isStale(lock: LockRow, now = Date.now(), expiryMs = LOCK_EXPIRY_MS): boolean {
-  return now - new Date(lock.heartbeat_at ?? lock.since).getTime() > expiryMs;
+/** Stale = the run behind the lock has not beaten for the expiry (a run from before the heartbeat existed, or a lock with no run, counts from `since`). */
+export function isStale(lock: LockRow, run?: { heartbeat_at?: string | null } | null, now = Date.now(), expiryMs = LOCK_EXPIRY_MS): boolean {
+  return now - new Date(run?.heartbeat_at ?? lock.since).getTime() > expiryMs;
 }
 
 export interface Heartbeat { stop(): void; lost(): boolean }
 
 /**
- * Starts the heartbeat of a run's lock. If the lock row is no longer this run's (another process took it over because our beats did
- * not arrive), `lost()` turns true, the beating stops and `onLost` is called once, so the run can stop instead of carrying on as a second runner.
+ * Starts the heartbeat of a run: writes `Runs.heartbeat_at` every interval (a minute). It also checks that the lock row is still this run's
+ * (a read, which never waits for a slice's transaction); if another process took the lock over because our beats did not arrive, `lost()`
+ * turns true, the beating stops and `onLost` is called once, so the run stops instead of carrying on as a second runner.
  * A beat that fails (database busy or away) is logged and tried again; it does not stop the run, the expiry decides.
  */
 export function startHeartbeat(db: any, run_id: string, onLost?: () => void, intervalMs = HEARTBEAT_MS): Heartbeat {
-  const { UPDATE } = (cds as any).ql;
+  const { SELECT, UPDATE } = (cds as any).ql;
   let gone = false;
   const timer = setInterval(() => {
     void (async () => {
       try {
-        const changed = await db.run(UPDATE('jod.load.RunLock').set({ heartbeat_at: new Date().toISOString() }).where({ name: 'run', run_id }));
-        if (!changed && !gone) {
+        await db.run(UPDATE('jod.load.Runs').set({ heartbeat_at: new Date().toISOString() }).where({ run_id }));
+        const [held] = await db.run(SELECT.from('jod.load.RunLock').columns('run_id').where({ name: 'run', run_id }));
+        if (!held && !gone) {
           gone = true;
           clearInterval(timer);
           (cds as any).log('run').error('Run lost its lock: another process took it over', { run_id });

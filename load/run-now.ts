@@ -37,6 +37,8 @@ export interface RunConfig {
   controls: ControlSource;
   /** Measures to run, by name; all wired measures when empty. */
   measures?: string[];
+  /** Called once if the run finds its lock taken over by another process (also what stops the run). */
+  onLost?: () => void;
   /** Milliseconds between lock heartbeats (a minute unless a test says otherwise). */
   heartbeatMs?: number;
 }
@@ -225,23 +227,28 @@ export async function startRun(db: any, requested_by: string, year: string): Pro
   const run_id = randomUUID();
   await db.tx(async (tx: any) => {
     const [held] = await tx.run(SELECT.from('jod.load.RunLock').where({ name: 'run' }));
-    if (held && !isStale(held)) refuse(409, 'A run is already in progress', 'RunInProgress');
+    const [heldRun] = held ? await tx.run(SELECT.from('jod.load.Runs').columns('status', 'heartbeat_at').where({ run_id: held.run_id })) : [];
+    if (held && !isStale(held, heldRun)) refuse(409, 'A run is already in progress', 'RunInProgress');
     if (held) {
-      // Delete only the row we saw: if another starter took it over since, nothing is deleted and this start is refused.
+      // Compare and swap on the beat we saw: if the run beat (or finished) since, nothing changes and this start is refused.
+      if (heldRun?.status === 'running') {
+        const failed = await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: `Abandoned: no heartbeat for ${Math.round(LOCK_EXPIRY_MS / 60_000)} minutes (the process running it is gone)`, finished_at: new Date().toISOString() })
+          .where({ run_id: held.run_id, status: 'running', heartbeat_at: heldRun.heartbeat_at ?? null }));
+        if (!failed) refuse(409, 'A run is already in progress', 'RunInProgress');
+      }
+      // And delete only the row we saw, so a second starter that got here first makes this start refused.
       const taken = await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: held.run_id }));
       if (!taken) refuse(409, 'A run is already in progress', 'RunInProgress');
-      await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: `Abandoned: no heartbeat for ${Math.round(LOCK_EXPIRY_MS / 60_000)} minutes (the process running it is gone)`, finished_at: new Date().toISOString() })
-        .where({ run_id: held.run_id, status: 'running' }));
     }
     const now = new Date().toISOString();
     try {
-      await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now, owner: instanceId(), heartbeat_at: now }));
+      await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now, owner: instanceId() }));
     } catch (error) {
       // Two starts at once: the other one took the lock row between our read and our insert. Anything else is a real error.
       if (/unique|duplicate/i.test(error instanceof Error ? error.message : String(error))) refuse(409, 'A run is already in progress', 'RunInProgress');
       throw error;
     }
-    await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running', owner: instanceId() }));
+    await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running', owner: instanceId(), heartbeat_at: now }));
   });
   return run_id;
 }
@@ -256,7 +263,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
   const year = config.load.year ?? '2025';
   // The lock's heartbeat runs for the whole run. If another process takes the lock over (our beats did not arrive), the run stops at
   // the next slice or measure instead of carrying on beside the new run.
-  const beat = startHeartbeat(db, run_id, undefined, config.heartbeatMs);
+  const beat = startHeartbeat(db, run_id, config.onLost, config.heartbeatMs);
   const stopped = (): string => (beat.lost() ? 'Stopped: another process took over the run lock (no heartbeat reached the database)' : '');
   try {
     const load = await loadFromSource(db, {
@@ -327,13 +334,13 @@ export async function failInterruptedRuns(db: any, problem = 'Interrupted: the a
   scope: { staleOnly?: boolean; owner?: string; now?: number } = {}): Promise<string[]> {
   const { SELECT, UPDATE, DELETE } = (cds as any).ql;
   return db.tx(async (tx: any) => {
-    const running: any[] = await tx.run(SELECT.from('jod.load.Runs').columns('run_id', 'owner').where({ status: 'running' }));
+    const running: any[] = await tx.run(SELECT.from('jod.load.Runs').columns('run_id', 'owner', 'heartbeat_at').where({ status: 'running' }));
     const locks: any[] = await tx.run(SELECT.from('jod.load.RunLock'));
     const failed: string[] = [];
-    for (const { run_id, owner } of running) {
+    for (const { run_id, owner, heartbeat_at } of running) {
       const lock = locks.find((l) => l.run_id === run_id);
       if (scope.owner !== undefined && owner !== scope.owner) continue;
-      if (scope.staleOnly && lock && !isStale(lock, scope.now)) continue;
+      if (scope.staleOnly && lock && !isStale(lock, { heartbeat_at }, scope.now)) continue;
       await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: problem.slice(0, 500), finished_at: new Date().toISOString() }).where({ run_id }));
       await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id }));
       failed.push(run_id);
@@ -342,7 +349,7 @@ export async function failInterruptedRuns(db: any, problem = 'Interrupted: the a
     if (!scope.owner) {
       for (const lock of locks) {
         if (running.some((r) => r.run_id === lock.run_id)) continue;
-        if (!scope.staleOnly || isStale(lock, scope.now)) await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: lock.run_id }));
+        if (!scope.staleOnly || isStale(lock, null, scope.now)) await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: lock.run_id }));
       }
     }
     return failed;
@@ -374,4 +381,32 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
     await discardLoad(db, id);
   }
   return orphans;
+}
+
+/**
+ * Keeps sweeping after start-up: every minute, runs whose heartbeat stopped (a process killed hard, a restart inside the 5-minute expiry)
+ * are failed and their locks freed, then their half-loaded RAW rows are removed in the background. Without this, a run killed just before a
+ * restart would stay `running` for ever, because the start-up check alone finds it still fresh. Returns the function that stops it.
+ */
+export function startSweeper(db: any, intervalMs = 60_000): () => void {
+  const log = (cds as any).log('run');
+  let busy = false;
+  const sweep = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const failed = await failInterruptedRuns(db, undefined, { staleOnly: true });
+      if (failed.length) {
+        log.warn(`Sweep: marked ${failed.length} run(s) failed (no heartbeat) and freed the lock`);
+        discardOrphanLoads(db).then((ids) => log.info(`Sweep: removed ${ids.length} unfinished load(s) from RAW`), (error: unknown) => log.error('Sweep: removing unfinished loads failed', error));
+      }
+    } catch (error) {
+      log.error('Sweep of stale runs failed', error);
+    } finally {
+      busy = false;
+    }
+  };
+  const timer = setInterval(() => { void sweep(); }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }

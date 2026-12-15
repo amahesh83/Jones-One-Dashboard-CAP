@@ -69,8 +69,8 @@ them); the delta mode (decision 30, after the full load works); the run-now job 
 An admin starts `POST /odata/v4/run/runNow` (no parameters); `GET /odata/v4/run/runs()` shows the 20 newest runs with
 one result per measure. The run goes on in the background (a load takes tens of minutes), commits slice by slice, and
 holds one lock (`jod.load.RunLock`): a second start answers 409 `RunInProgress`; the running process writes a heartbeat
-on the lock every minute, and a lock with no heartbeat for 5 minutes is a dead process's and is taken over (the run behind it is
-failed). Only a stale lock is ever taken, so several instances or a separate worker can share it. Year, client, source label, schema or relations and the totals relations come from the
+on its run (`Runs.heartbeat_at`) every minute, and a lock whose run has not beaten for 5 minutes is a dead process's and is taken over (the run behind it is
+failed, compare-and-swap on the beat it saw). A sweep every minute does the same for runs nobody tries to start over. Only a stale lock is ever taken, so several instances or a separate worker can share it. Year, client, source label, schema or relations and the totals relations come from the
 deployment setting `jod.load` in `CDS_CONFIG`, never from the caller. Every start writes an audit row (`run:<id>`).
 
 Steps: load into RAW (fails the run if any slice fails); then, per measure, build CORE, stage against the

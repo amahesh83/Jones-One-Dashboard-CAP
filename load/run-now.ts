@@ -8,6 +8,8 @@ import { buildAllocationFromLoad } from '../srv/core-allocation.ts';
 import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
 import { buildFiscalPeriodsFromLoad } from '../srv/core-fiscal.ts';
 import { publishFiscalPeriods, stageFiscalPeriods } from '../srv/fiscal-publish.ts';
+import { buildLifecycleFromLoad } from '../srv/core-lifecycle.ts';
+import { publishLifecycle, stageLifecycle } from '../srv/lifecycle-publish.ts';
 import { buildTimingFromLoad } from '../srv/core-timing.ts';
 import { publishTiming, stageTiming } from '../srv/timing-publish.ts';
 import { buildPoCountsFromLoad } from '../srv/core-po-counts.ts';
@@ -146,6 +148,20 @@ export const JOBS: Job[] = [
       if (!committed.length || !accounts.length) throw new Error('No Committed totals or account-row counts from the source');
       const result = await buildAllocationFromLoad(db, load_id, c.year, committed, accounts);
       return stageAllocation(db, load_id, result);
+    },
+  },
+  {
+    // Lifecycle, PO-line half: delivery and invoice status per PO line. Checked against the source's net and progress totals (the
+    // Open Commitment sets) and its status groups. The payment statuses are not built yet, so that part of the screen stays empty.
+    measure: 'lifecycle',
+    publish: publishLifecycle,
+    async run(db, load_id, controls, c) {
+      const net = await controls.read('open_build', c) as any[];
+      const progress = await controls.read('open_progress', c) as any[];
+      const statuses = await controls.read('lifecycle_statuses', c) as any[];
+      if (!statuses.length) throw new Error('No lifecycle statuses from the source');
+      const result = await buildLifecycleFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, statuses);
+      return stageLifecycle(db, load_id, result);
     },
   },
   {

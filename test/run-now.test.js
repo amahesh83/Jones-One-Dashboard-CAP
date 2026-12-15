@@ -82,7 +82,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);
@@ -414,6 +414,26 @@ function allocationFigures(lines) {
   return [...out.values()].map((g) => [g.company_code, g.rows, g.assigned]);
 }
 
+// What the source's Lifecycle status groups should be, worked out with the oracle's CASE rules written out again (EXP_LIFECYCLE):
+// delivery and invoice status per PO line, grouped with the signed net (a return line is negative).
+function lifecycleFigures(lines) {
+  const groups = new Map();
+  for (const l of lines) {
+    if (l.document_category !== 'PO' || !['ACTIVE', 'DELETED'].includes(l.item_state)) continue;
+    const c = l.currency_document;
+    const net = scaled(l.net_document, c); const rec = scaled(l.received_document, c); const inv = scaled(l.invoiced_document, c);
+    const deleted = l.item_state === 'DELETED';
+    const delivery = deleted ? 'CANCELLED' : l.delivery_completed === 'Y' ? 'COMPLETED' : rec === 0n ? 'NOT_DELIVERED' : rec < net ? 'PARTIALLY_DELIVERED' : 'DELIVERED';
+    const invoice = deleted ? 'CANCELLED' : l.invoice_expected === 'N' ? 'NOT_EXPECTED' : l.final_invoice === 'Y' ? 'FINAL' : inv === 0n ? 'NOT_INVOICED' : inv < net ? 'PARTIALLY_INVOICED' : 'INVOICED';
+    for (const [dimension, status] of [['DELIVERY', delivery], ['INVOICE', invoice]]) {
+      const key = JSON.stringify([l.company_code, dimension, status, c]);
+      const g = groups.get(key) ?? { company_code: l.company_code, dimension, status, currency: c, lines: 0, net: 0n };
+      g.lines += 1; g.net += l.return_item === 'Y' ? -net : net; groups.set(key, g);
+    }
+  }
+  return [...groups.values()].map((g) => [g.company_code, 'PO', g.dimension, g.status, g.currency, g.lines, show(g.net, g.currency)]);
+}
+
 function openFigures(lines) {
   const groups = new Map(); const get = (key, make) => { if (!groups.has(key)) groups.set(key, make()); return groups.get(key); };
   for (const l of lines) for (const [basis, currency, net, received, invoiced] of [
@@ -458,7 +478,7 @@ async function purchasingSetup() {
   const refLoad = await loadSynthetic(ref, 'purchasing');
   await ref.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id: refLoad, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
   const ledgerLines = (await poLedger(ref, refLoad, '2026')).lines;
-  const figures = { ...openFigures(ledgerLines), ...committedFigures(ledgerLines), allocation_accounts: allocationFigures(ledgerLines) };
+  const figures = { ...openFigures(ledgerLines), ...committedFigures(ledgerLines), allocation_accounts: allocationFigures(ledgerLines), lifecycle_statuses: lifecycleFigures(ledgerLines) };
   assert.ok(figures.open.length > 0);
   const set = async (db, f) => {
     await addRelation(db, 'OPEN_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.open_build);
@@ -466,11 +486,13 @@ async function purchasingSetup() {
     await addRelation(db, 'OPEN_T', ['BUKRS', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.open);
     await addRelation(db, 'PO_N', ['BUKRS', 'H', 'L'], f.po_counts);
     await addRelation(db, 'COM_B', ['BUKRS', 'BASIS', 'CCY', 'N', 'AMOUNT'], f.committed_build);
+    await addRelation(db, 'LIFE_S', ['BUKRS', 'CAT', 'DIM', 'STATUS', 'CCY', 'LINES', 'AMOUNT'], f.lifecycle_statuses);
     await addRelation(db, 'ALLOC_A', ['BUKRS', 'ROWS_', 'ASSIGNED'], f.allocation_accounts);
     await addRelation(db, 'COM_M', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], f.committed);
     return configuredControls({
       committed_build: { relation: 'COM_B', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
       committed: { relation: 'COM_M', columns },
+      lifecycle_statuses: { relation: 'LIFE_S', columns: { company_code: 'BUKRS', category: 'CAT', dimension: 'DIM', status: 'STATUS', currency: 'CCY', lines: 'LINES', total: 'AMOUNT' } },
       allocation_accounts: { relation: 'ALLOC_A', columns: { company_code: 'BUKRS', account_rows: 'ROWS_', assigned_lines: 'ASSIGNED' } },
       open_build: { relation: 'OPEN_B', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', count: 'N', total: 'AMOUNT' } },
       open_progress: { relation: 'OPEN_P', columns: { company_code: 'BUKRS', basis: 'BASIS', currency: 'CCY', received: 'REC', invoiced: 'INV' } },
@@ -632,6 +654,34 @@ test('Fiscal periods regroup the Invoiced lines by calendar month, are checked a
   const none = await fresh();
   await none.run("UPDATE SRC_T001 SET PERIV = '' WHERE BUKRS = 'S001'");
   assert.match((await run(none)).measures[0].problem, /S001 \(no fiscal year variant\)/);
+});
+
+test('Lifecycle PO-line statuses are built from the ledger and checked against the source\'s status groups', async () => {
+  const { withFactor, figures, set } = await purchasingSetup();
+  const run = (db, controls) => runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['lifecycle'], controls });
+  const statuses = new Set(figures.lifecycle_statuses.map((r) => `${r[2]}:${r[3]}`));
+  for (const wanted of ['DELIVERY:CANCELLED', 'DELIVERY:PARTIALLY_DELIVERED', 'INVOICE:CANCELLED', 'INVOICE:NOT_INVOICED']) assert.ok(statuses.has(wanted), `the scenario has a ${wanted} line`);
+
+  const db = await withFactor();
+  const result = await run(db, await set(db, figures));
+  assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  assert.equal(await activeVersion(db, 'lifecycle'), 1);
+  const rows = await db.run(SELECT.from('jod.core.LifecycleStatusGroups').where({ load_id: result.load_id }));
+  assert.ok(rows.length > 0 && rows.every((r) => r.group_kind === 'PO_LINE'), 'no payment statuses are built');
+  assert.equal(rows.filter((r) => r.dimension === 'DELIVERY').reduce((n, r) => n + r.line_count, 0), figures.lifecycle_statuses.filter((r) => r[2] === 'DELIVERY').reduce((n, r) => n + r[5], 0));
+
+  // One line in the wrong status in the source, or a net that differs, keeps the version off and names the group.
+  const refuse = async (changed, pattern) => {
+    const bad = await withFactor();
+    const refused = await run(bad, await set(bad, changed));
+    assert.equal(refused.measures[0].status, 'build-failed');
+    assert.match(refused.measures[0].problem, pattern);
+    assert.equal(await activeVersion(bad, 'lifecycle'), null);
+  };
+  const first = figures.lifecycle_statuses[0];
+  await refuse({ ...figures, lifecycle_statuses: figures.lifecycle_statuses.map((r, i) => (i ? r : [...r.slice(0, 5), r[5] + 1, r[6]])) }, new RegExp(`Lifecycle statuses differ from the source for: ${first[0]} PO ${first[2]} ${first[3]} ${first[4]}`));
+  await refuse({ ...figures, lifecycle_statuses: figures.lifecycle_statuses.map((r, i) => (i ? r : [...r.slice(0, 6), r[6] + 1])) }, /Lifecycle statuses differ from the source/);
+  await refuse({ ...figures, lifecycle_statuses: figures.lifecycle_statuses.slice(1) }, /Lifecycle statuses differ from the source/);
 });
 
 test('the ageing settings in the run are the ones in config/commitment-ageing.json', () => {

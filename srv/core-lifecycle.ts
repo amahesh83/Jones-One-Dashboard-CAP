@@ -1,7 +1,9 @@
 import cds from '@sap/cds';
-import { calculateLifecycle, type LifecycleResult, type PaymentStatusOptions, type PaymentStatusRow } from './measures/lifecycle.ts';
+import { calculateLifecycle, calculatePoLineStatuses, type LifecycleResult, type PaymentStatusOptions, type PaymentStatusRow } from './measures/lifecycle.ts';
 import type { OpenCommitmentOptions, OpenCommitmentRow } from './measures/openCommitment.ts';
-import type { InvoiceOptions, InvoiceRow } from './invoiced.ts';
+import { sameAmount, type InvoiceOptions, type InvoiceRow } from './invoiced.ts';
+import { openLedgerInput } from './core-open-commitment.ts';
+import { ledgerNotes } from './po-ledger.ts';
 
 export async function buildLifecycle(
   db: any, load_id: string, poRows: OpenCommitmentRow[], poOptions: OpenCommitmentOptions,
@@ -68,4 +70,45 @@ export async function buildLifecycle(
       result.down_payments.map((group) => ({ load_id, ...group }))));
   });
   return result;
+}
+
+export interface LifecycleStatusExpected {
+  company_code: string; category: string; dimension: string; status: string; currency: string; lines: number | string; total: string;
+}
+
+/**
+ * The PO-line half of Lifecycle (delivery and invoice status of every PO line) from a load's own ledger. The source's Open
+ * Commitment net and progress totals check the lines, and its status groups (lines and signed net per company, category,
+ * dimension, status and currency) check every status. The payment half needs the invoice and payment ledgers and is not built
+ * here: the result has no payment statuses and no down-payment counts.
+ */
+export async function buildLifecycleFromLoad(
+  db: any, load_id: string, year: string,
+  controls: Pick<OpenCommitmentOptions, 'controls' | 'progress_controls'>, expected: LifecycleStatusExpected[],
+): Promise<LifecycleResult> {
+  const { INSERT } = (cds as any).ql;
+  const { rows, excluded, base } = await openLedgerInput(db, load_id, year);
+  const groups = calculatePoLineStatuses(rows, { ...controls, ...base });
+  const key = (g: { company_code: string; category: string; dimension: string; status: string; currency: string }) =>
+    JSON.stringify([g.company_code, g.category, g.dimension, g.status, g.currency]);
+  const ours = new Map(groups.map((g) => [key(g), g]));
+  const theirs = new Map<string, LifecycleStatusExpected>();
+  for (const row of expected) {
+    const k = key(row);
+    if (theirs.has(k)) throw new Error('Lifecycle source statuses repeat a group');
+    theirs.set(k, row);
+  }
+  const differing = [...new Set([...ours.keys(), ...theirs.keys()])].filter((k) => {
+    const a = ours.get(k); const b = theirs.get(k);
+    return !a || !b || a.line_count !== Number(b.lines) || !sameAmount(a.document_net, String(b.total));
+  }).map((k) => JSON.parse(k).join(' '));
+  if (differing.length) throw new Error(`Lifecycle statuses differ from the source for: ${differing.slice(0, 10).join('; ')}${differing.length > 10 ? ` and ${differing.length - 10} more` : ''}`);
+  const entries = groups.map((group) => ({ load_id, group_kind: 'PO_LINE', company_code: group.company_code,
+    category: group.category, dimension: group.dimension, status: group.status, currency: group.currency,
+    line_count: group.line_count, document_net: group.document_net }));
+  await db.tx(async (tx: any) => {
+    if (entries.length) await tx.run(INSERT.into('jod.core.LifecycleStatusGroups').entries(entries));
+    if (excluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'lifecycle', excluded)));
+  });
+  return { po_line_statuses: groups, payment_statuses: [], down_payments: [] };
 }

@@ -1,0 +1,13 @@
+{
+  "jod-qas-grantor": {
+    "object_owner": {
+      "global_object_privileges": [
+        {
+          "name": "ECC_QAS",
+          "type": "REMOTE SOURCE",
+          "privileges": ["CREATE VIRTUAL TABLE"]
+        }
+      ]
+    }
+  }
+}

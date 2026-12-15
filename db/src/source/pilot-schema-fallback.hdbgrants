@@ -1,0 +1,18 @@
+{
+  "jod-qas-grantor": {
+    "object_owner": {
+      "schema_privileges": [
+        {
+          "privileges": ["SELECT"]
+        }
+      ]
+    },
+    "application_user": {
+      "schema_privileges": [
+        {
+          "privileges": ["SELECT"]
+        }
+      ]
+    }
+  }
+}

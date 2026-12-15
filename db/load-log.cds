@@ -15,6 +15,19 @@ entity LoadLog {
       trimmed_rows: Integer;   // fetched because a slice was wider than the key set, then removed
       status      : String(8) not null;   // ok | failed
       note        : String(500);
+      complete    : Boolean;   // true once every plan of the table has finished: a resumed load keeps such tables and redoes the others
+}
+
+// One row per load attempt, written before the first RAW write. It is what a resume is checked against (same year, client, source
+// and plan) and what keeps a cut-off load from being cleaned up as an orphan while it can still be resumed (24 hours).
+entity LoadHeader {
+  key load_id   : String(36);
+      year      : String(4) not null;
+      client    : String(3) not null;
+      source    : String(20) not null;
+      plan      : String(16) not null;   // short hash of the table order of the plan
+      started_at: Timestamp not null;
+      state     : String(9) not null;    // loading | complete | discarded
 }
 
 // One row per finished slice, written as the load goes (the per-table LoadLog row says only that a table is done).
@@ -39,6 +52,7 @@ entity Runs {
       year         : String(4) not null;
       status       : String(9) not null;   // running | published | partial | failed
       heartbeat_at : Timestamp;            // beaten about every minute by the process running it; the lock is stale when this is 5 minutes old (load/lock.ts)
+      resumed_from : String(36);           // the interrupted run whose load this run carried on (per-table resume)
       owner        : String(100);          // the process that runs it (instance id): a crash handler only fails the runs of its own process
       loading_id   : String(36);           // set before the load writes anything: the RAW rows to remove if the app dies mid-load
       load_id      : String(36);           // set once the load is complete

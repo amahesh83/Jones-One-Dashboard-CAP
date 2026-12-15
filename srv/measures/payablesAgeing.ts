@@ -81,9 +81,9 @@ export function calculatePayablesAgeing(
     if (!Number.isInteger(precision) || precision! < 0 || precision! > 6) throw new Error(`Unsupported currency precision: ${row.currency}`);
     const amount = parseDecimal(row.open_amount);
     toFixedDecimal(amount, precision!);
-    if (row.item_state !== 'OPEN' || amount.coefficient === 0n) continue;
     const dayDiff = Math.floor((Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86400000);
     if (dayDiff < 0) throw new Error(`Supplier invoice age ${ageBasis} is after the as-of date for ${rowKey}`);
+    if (row.item_state !== 'OPEN' || amount.coefficient === 0n) continue;
     const bucket = bucketFor(dayDiff, ends);
     const key = [row.basis, row.company_code, row.currency, bucket].join('|');
     let group = groups.get(key);

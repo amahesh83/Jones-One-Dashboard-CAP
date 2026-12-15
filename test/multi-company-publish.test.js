@@ -151,7 +151,7 @@ test('T8 the loader writes one load for all companies, and a company that did no
 
 // Every measure's publish goes through publishMeasure, so the guard covers all of them.
 const measures = ['invoiced', 'committed', 'fiscal-periods', 'commitment-ageing', 'allocation', 'po-counts',
-  'down-payment-chains', 'lifecycle', 'open-commitment', 'received', 'invoice-timing', 'paid', 'people'];
+  'down-payment-chains', 'lifecycle', 'open-commitment', 'received', 'invoice-timing', 'paid', 'payables-ageing', 'people'];
 for (const measure of measures) {
   test(`T9 ${measure} refuses a version that drops a published company or month`, async () => {
     const db = await database();

@@ -7,7 +7,8 @@ import { MEASURE_SHEETS } from './admin-information-catalogue.ts';
 export const SHEET_MEASURE: Record<string, string> = {
   allocation: 'allocation', 'commitment-ageing': 'commitment-ageing', committed: 'committed',
   'down-payment-chains': 'down-payment-chains', 'fiscal-periods': 'fiscal-periods', invoiced: 'invoiced',
-  lifecycle: 'lifecycle', 'open-commitment': 'open-commitment', paid: 'paid', people: 'people',
+  lifecycle: 'lifecycle', 'open-commitment': 'open-commitment', paid: 'paid', 'payables-ageing': 'payables-ageing',
+  people: 'people',
   'po-counts': 'po-counts', received: 'received', timing: 'invoice-timing',
 };
 

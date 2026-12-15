@@ -7,6 +7,7 @@
 // A `jod.raw.Loads` row is written only at the very end, so a load that did not finish can never be built or staged.
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { logEvent, memoryMb, runContext } from './events.ts';
 import { PLANS, rawTable, type Ctx, type Plan, type Slice } from './plan.ts';
 
 export interface LoadOptions {
@@ -130,14 +131,17 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
           for (let tries = 1; ; tries++) {
             try {
               const began = Date.now();
+              runContext.set({ phase: 'loading', table: plan.table, slice: String(slice.label).slice(0, 100) });  // what a crash line will say
               const done = await runSlice(db, ctx, plan, slice, { ...options, source });
               t.slices += 1; t.source_rows += done.sourceRows; t.trimmed_rows += done.trimmed;
+              const mem = memoryMb();
               // One row per finished slice, committed at once: what a killed run leaves behind, and what shows a running one's progress.
               // Best effort: a failed progress write must not fail a load that is otherwise fine.
               await db.run(INSERT.into('jod.load.LoadProgress').entries({
                 load_id, seq: seq += 1, table_name: plan.table, slice_label: String(slice.label).slice(0, 100),
-                loaded_rows: done.sourceRows - done.trimmed, seconds: Math.round((Date.now() - began) / 100) / 10, finished_at: new Date().toISOString(),
+                loaded_rows: done.sourceRows - done.trimmed, seconds: Math.round((Date.now() - began) / 100) / 10, rss_mb: mem.rss_mb, finished_at: new Date().toISOString(),
               })).catch((e: unknown) => (cds as any).log('load').warn('Progress row not written', e));
+              logEvent('run.slice', { load_id, table: plan.table, slice: String(slice.label).slice(0, 100), seq, loaded_rows: done.sourceRows - done.trimmed, seconds: Math.round((Date.now() - began) / 100) / 10, ...mem });
               break;
             } catch (error) {
               if (memory(error) && slice.split) {

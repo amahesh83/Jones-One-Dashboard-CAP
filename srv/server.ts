@@ -2,6 +2,7 @@
 import cds from '@sap/cds';
 import { installAccess } from './access.ts';
 import { bootstrapAdmins } from './bootstrap.ts';
+import { logEvent } from '../load/events.ts';
 import { installCrashGuard } from './crash-guard.ts';
 import { discardOrphanLoads, failInterruptedRuns, startSweeper } from '../load/run-now.ts';
 import { installQueryOptionGuard } from './query-options.ts';
@@ -29,6 +30,7 @@ import { installQueryOptionGuard } from './query-options.ts';
   try {
     const db = (cds as any).db;
     installCrashGuard(db);
+    logEvent('app.start', { pid: process.pid, node: process.version });  // many of these in a short time = a crash loop
     // Only runs whose heartbeat has stopped: a live run on another instance or in a worker keeps going.
     const interrupted = await failInterruptedRuns(db, undefined, { staleOnly: true });
     if (interrupted.length) log.warn(`Marked ${interrupted.length} interrupted run(s) failed and freed the lock`);

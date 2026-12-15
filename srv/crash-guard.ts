@@ -2,6 +2,7 @@
 // in progress is marked failed with a SHORT reason that an admin can read, (3) the process exits.
 // Start-up recovery (`failInterruptedRuns`) never depends on step 2: a hard kill leaves nothing, and recovery handles that too.
 import cds from '@sap/cds';
+import { writeCrashLine } from '../load/events.ts';
 import { instanceId } from '../load/lock.ts';
 import { failInterruptedRuns } from '../load/run-now.ts';
 
@@ -28,6 +29,8 @@ export function installCrashGuard(db: any, proc: Pick<NodeJS.Process, 'on' | 'ex
   installed.add(proc);
   // Synchronous and runs before the exit, so the stack reaches the platform log even if nothing after it gets to run.
   proc.on('uncaughtExceptionMonitor' as any, (error: unknown, origin: string) => {
+    // First the one-line JSON (run, load, phase, memory) straight to stderr, then the full stack through the logger.
+    writeCrashLine(error, origin);
     (cds as any).log('run').error(`App stopping on ${origin}`, error);
   });
   let going = false;
@@ -41,6 +44,7 @@ export function installCrashGuard(db: any, proc: Pick<NodeJS.Process, 'on' | 'ex
   };
   proc.on('uncaughtException', stop);
   proc.on('unhandledRejection', (error: unknown) => {
+    writeCrashLine(error, 'unhandledRejection');
     (cds as any).log('run').error('App stopping on unhandledRejection', error);
     stop(error);
   });

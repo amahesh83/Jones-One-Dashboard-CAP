@@ -26,6 +26,7 @@ entity LoadProgress {
       slice_label : String(100);
       loaded_rows : Integer;   // rows this slice added to RAW (after trimming)
       seconds     : Decimal(9, 1);
+      rss_mb      : Integer;   // memory of the process (resident set, MB) when the slice finished
       finished_at : Timestamp not null;
 }
 
@@ -51,6 +52,9 @@ entity RunMeasures {
       status  : String(20) not null;
       version : Integer;
       problem : String(500);
+      seconds     : Decimal(9, 1);
+      rss_mb      : Integer;   // memory of the process (resident set, MB) when the measure finished
+      peak_rss_mb : Integer;   // highest resident set since the process started, MB
 }
 
 // One row at most: the primary key is the lock. Whether its holder is alive is `Runs.heartbeat_at` of the run behind it (a lock

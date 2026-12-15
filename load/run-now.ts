@@ -4,6 +4,7 @@
 // controls goes live (publishMeasure refuses anything but a checked version).
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { logEvent, memoryMb, runContext } from './events.ts';
 import { buildAllocationFromLoad } from '../srv/core-allocation.ts';
 import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
 import { buildFiscalPeriodsFromLoad } from '../srv/core-fiscal.ts';
@@ -43,7 +44,7 @@ export interface RunConfig {
   heartbeatMs?: number;
 }
 
-export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'publish-refused' | 'build-failed'; version: number | null; problem: string }
+export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'publish-refused' | 'build-failed'; version: number | null; problem: string; seconds?: number; rss_mb?: number; peak_rss_mb?: number }
 export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
 
 
@@ -254,7 +255,7 @@ export async function startRun(db: any, requested_by: string, year: string): Pro
 }
 
 const persistMeasure = (db: any, run_id: string, m: MeasureOutcome) => db.run((cds as any).ql.UPSERT.into('jod.load.RunMeasures')
-  .entries({ run_id, measure: m.measure, status: m.status, version: m.version, problem: m.problem }));
+  .entries({ run_id, measure: m.measure, status: m.status, version: m.version, problem: m.problem, seconds: m.seconds, rss_mb: m.rss_mb, peak_rss_mb: m.peak_rss_mb }));
 
 /** Does the work of a run that startRun began, and always ends it and releases the lock. */
 export async function executeRun(db: any, run_id: string, config: RunConfig): Promise<RunOutcome> {
@@ -264,22 +265,29 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
   // The lock's heartbeat runs for the whole run. If another process takes the lock over (our beats did not arrive), the run stops at
   // the next slice or measure instead of carrying on beside the new run.
   const beat = startHeartbeat(db, run_id, config.onLost, config.heartbeatMs);
+  const runStarted = Date.now();
+  runContext.clear();
+  runContext.set({ run_id, phase: 'loading' });
+  logEvent('run.start', { run_id, year, ...memoryMb() });
   const stopped = (): string => (beat.lost() ? 'Stopped: another process took over the run lock (no heartbeat reached the database)' : '');
   try {
     const load = await loadFromSource(db, {
       ...config.load,
       shouldStop: () => beat.lost(),
       // Recorded before the load writes anything, so a restart can find and remove this load's RAW rows.
-      onStart: async (loading_id) => { await db.run(UPDATE('jod.load.Runs').set({ loading_id }).where({ run_id })); },
+      onStart: async (loading_id) => { runContext.set({ load_id: loading_id }); await db.run(UPDATE('jod.load.Runs').set({ loading_id }).where({ run_id })); },
     });
     if (load.status !== 'complete') {
       outcome.problem = `Load failed: ${load.problem}`;
     } else {
       outcome.load_id = load.load_id;
+      runContext.set({ load_id: load.load_id, phase: 'building', table: undefined, slice: undefined });
       await db.run(UPDATE('jod.load.Runs').set({ load_id: load.load_id }).where({ run_id }));
       for (const job of JOBS.filter((j) => !config.measures?.length || config.measures.includes(j.measure))) {
         if (stopped()) { outcome.problem = stopped(); break; }
         const done: MeasureOutcome = { measure: job.measure, status: 'build-failed', version: null, problem: '' };
+        const measureStarted = Date.now();
+        runContext.set({ measure: job.measure });
         try {
           const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300' });
           done.version = staged.version;
@@ -296,6 +304,9 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
         } catch (error) {
           done.problem = text(error);
         }
+        const mem = memoryMb();
+        done.seconds = Math.round((Date.now() - measureStarted) / 100) / 10; done.rss_mb = mem.rss_mb; done.peak_rss_mb = mem.peak_rss_mb;
+        logEvent('run.measure', { run_id, measure: done.measure, status: done.status, version: done.version, seconds: done.seconds, ...mem }, done.status === 'published' ? 'info' : 'warn');
         outcome.measures.push(done);
         // At once, not at the end: a crash during a later measure must not lose what an earlier one already published.
         await persistMeasure(db, run_id, done).catch((error: unknown) => (cds as any).log('run').warn(`Result of ${done.measure} not written yet; the end of the run writes it again`, error));
@@ -309,6 +320,8 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
   beat.stop();
   if (stopped() && !outcome.problem) outcome.problem = stopped();
   if (stopped()) outcome.status = 'failed';
+  logEvent('run.end', { run_id, status: outcome.status, problem: outcome.problem.slice(0, 300), seconds: Math.round((Date.now() - runStarted) / 1000), published: outcome.measures.filter((m) => m.status === 'published').length, measures: outcome.measures.length, ...memoryMb() }, outcome.status === 'published' ? 'info' : outcome.status === 'partial' ? 'warn' : 'error');
+  runContext.clear();
   await db.tx(async (tx: any) => {
     for (const m of outcome.measures) await persistMeasure(tx, run_id, m); // again: covers one whose write above failed
     await tx.run(UPDATE('jod.load.Runs').set({ status: outcome.status, problem: outcome.problem, finished_at: new Date().toISOString() }).where({ run_id }));

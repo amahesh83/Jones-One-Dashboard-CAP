@@ -3,6 +3,7 @@
 // and a restarting web app can share one lock without failing each other's live runs (a fixed 12 hours blocked a rerun all day).
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { logEvent, memoryMb } from './events.ts';
 
 export const HEARTBEAT_MS = 60_000;
 export const LOCK_EXPIRY_MS = 5 * 60_000;
@@ -34,15 +35,18 @@ export function startHeartbeat(db: any, run_id: string, onLost?: () => void, int
     void (async () => {
       try {
         await db.run(UPDATE('jod.load.Runs').set({ heartbeat_at: new Date().toISOString() }).where({ run_id }));
+        logEvent('run.heartbeat', { run_id, ...memoryMb() });
         const [held] = await db.run(SELECT.from('jod.load.RunLock').columns('run_id').where({ name: 'run', run_id }));
         if (!held && !gone) {
           gone = true;
           clearInterval(timer);
           (cds as any).log('run').error('Run lost its lock: another process took it over', { run_id });
+          logEvent('run.lost-lock', { run_id }, 'error');
           onLost?.();
         }
       } catch (error) {
         (cds as any).log('run').warn('Heartbeat not written', { run_id, error: error instanceof Error ? error.message : String(error) });
+        logEvent('run.heartbeat-failed', { run_id, reason: (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 200) }, 'warn');
       }
     })();
   }, intervalMs);

@@ -49,7 +49,7 @@ export function stageIncompleteOrigin(db: any, load_id: string, expected: Incomp
   });
 }
 
-export const publishIncompleteOrigin = (db: any, version: number): Promise<void> => publishMeasure(db, MEASURE, version, async (tx, batch, active) => {
+export const publishIncompleteOrigin = (db: any, version: number): Promise<void> => publishMeasure(db, 'incomplete-origin', version, async (tx, batch, active) => {
   if (!active) return;
   const { SELECT } = (cds as any).ql;
   const [current] = await tx.run(SELECT.from('jod.mart.Versions').where({ measure: MEASURE, version: active.version }));

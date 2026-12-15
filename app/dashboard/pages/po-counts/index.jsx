@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
 
@@ -158,13 +159,13 @@ function Page({ view }) {
         <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
         <p>PO headers count distinct documents from the same eligible line population shown as eligible PO lines. Vendor ORDERED PO counts remain separate by company, vendor code and currency.</p>
       </div>
-      {error && <p role="alert" className="po-counts-error">
+      {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="po-counts-error">
         {versionChanged ? 'The data version changed while this report was loading or exporting. The previous values are withheld. ' : `Purchase order counts could not be loaded: ${error.message}. `}
         {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh counts</button>}
       </p>}
       {!data && !error && <p role="status" className="po-counts-status">Loading purchase order counts…</p>}
       {data && <>
-        <p className="po-counts-version">{data.version === null ? 'No published count groups in this scope.' : `Data version ${data.version}`}</p>
+        <p className="po-counts-version">{data.version === null ? 'No count rows were returned. Publication state is unknown.' : `Data version ${data.version}`}</p>
         <section className="po-counts-section" aria-labelledby="po-company-heading">
           <h2 id="po-company-heading">PO counts by company</h2>
           <p>Header totals and eligible line totals are separate measures.</p>

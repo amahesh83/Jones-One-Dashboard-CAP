@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
@@ -172,14 +173,16 @@ function More({ name, disabled, loading, onClick }) {
 
 function Card({ name, note, state, retry, preview, children }) {
   const conflict = state.error && isConflict(state.error.error);
+  const unpublished = state.error?.error?.code === 'SourceNotPublished';
   return <section className="po-overview-card" aria-label={name}>
     <div className="po-overview-card-head"><h2>{name}</h2><p>{note}</p></div>
     {state.loading && <p role="status" className="po-overview-status">Loading {name.toLowerCase()}…</p>}
-    {state.error && <p role="alert" className="po-overview-error">
-      {conflict ? 'This service version changed. Its previous values and exports are withheld. '
-        : state.error.kind === 'export' ? `Export failed: ${state.error.error.message}. Current rows remain displayed. `
+    {unpublished && state.error.kind === 'load' ? <UnpublishedStatus /> : state.error && <p role="alert" className="po-overview-error">
+      {unpublished ? 'The publication is no longer available. Previous values and exports are withheld. '
+        : conflict ? 'This service version changed. Its previous values and exports are withheld. '
+          : state.error.kind === 'export' ? `Export failed: ${state.error.error.message}. Current rows remain displayed. `
           : `${name} could not be loaded: ${state.error.error.message}. `}
-      <button type="button" onClick={retry}>{conflict ? 'Refresh report' : 'Retry report'}</button>
+      <button type="button" onClick={retry}>{conflict || unpublished ? 'Refresh report' : 'Retry report'}</button>
     </p>}
     {state.data && !state.loading && <>
       <p className="po-overview-version">{state.data.version === null
@@ -235,10 +238,10 @@ function Page({ view }) {
 
   function fail(key, error, started, kind) {
     if (started !== generations.current[key]) return;
-    if (isConflict(error)) {
+    if (isConflict(error) || error?.code === 'SourceNotPublished') {
       generations.current[key] += 1;
       controllers.current[key]?.abort();
-      setOne(key, { loading: false, loadingMore: null, data: null, error: { error, kind: 'conflict' } });
+      setOne(key, { loading: false, loadingMore: null, data: null, error: { error, kind: isConflict(error) ? 'conflict' : kind } });
     } else setOne(key, (state) => ({ ...state, loadingMore: null, error: { error, kind } }));
   }
 

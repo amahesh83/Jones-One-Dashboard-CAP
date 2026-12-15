@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import styles from './styles.js';
@@ -214,7 +215,7 @@ function Page({ view }) {
       <p>Certified this period and Certified running total are separate; the running total is not added to the seven period measures. Amounts stay separate by company and currency.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
     </div>
-    {error && <p role="alert" className="dpc-error">
+    {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="dpc-error">
       {versionChanged ? 'The publication version changed while this summary was loading, paging, or exporting. Previous values and export actions are withheld. '
         : `Down Payment Chains summary could not be loaded or exported: ${error.message}. `}
       <button type="button" onClick={refresh}>{versionChanged ? 'Refresh summary' : 'Retry summary'}</button>

@@ -98,7 +98,7 @@ test('loading and empty overview stay distinct from zero or invented unpublished
   await expect(panel.getByRole('status')).toHaveText('Loading snapshot overview…');
   await started;
   release();
-  await expect(panel.getByRole('status')).toContainText('No published measure snapshots are available');
+  await expect(panel.getByRole('status')).toContainText('Not loaded yet');
   await expect(panel.getByRole('status')).toContainText('no published-version rows');
   await expect(panel.getByRole('button', { name: /View versions/ })).toHaveCount(0);
   await expect(panel.getByText('$0')).toHaveCount(0);

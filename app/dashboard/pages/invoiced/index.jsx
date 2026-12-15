@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 // The Invoiced page: the card with its explanation, the rows, and the export.
 // One view stays on one data version; if a newer one is live the user is asked to refresh.
 import { useEffect, useRef, useState } from 'react';
@@ -109,7 +110,7 @@ function SupplierClasses({ view, version, onRefresh }) {
       <p className="supplier-class-note" role="note">
         Supplier-key mapping is not certified or reconciled to SAP. Amounts stay separate by company, basis and currency.
       </p>
-      {error && <p role="alert" className="supplier-class-error">
+      {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="supplier-class-error">
         {error.code === 'VersionChanged' ? 'The data version changed before this breakdown loaded. ' : `Supplier classes could not be loaded: ${error.message}. `}
         {error.code === 'VersionChanged' && <button type="button" onClick={onRefresh}>Refresh report</button>}
       </p>}
@@ -118,7 +119,7 @@ function SupplierClasses({ view, version, onRefresh }) {
       {result?.groups.map((group) => (
         <SupplierClassGroup key={`${group.company_code}|${group.basis}|${group.currency}`} group={group} />
       ))}
-      {result?.not_published?.length > 0 && <p role="note" className="supplier-class-status">Not published for: {result.not_published.join(', ')}.</p>}
+      {result?.not_published?.length > 0 && <p role="note" className="supplier-class-status">Not loaded yet for: {result.not_published.join(', ')}.</p>}
     </section>
   );
 }
@@ -194,7 +195,7 @@ function Card({ card, view }) {
   return (
     <section aria-label="Invoiced">
       <h2>Invoiced</h2>
-      {card.not_published.length > 0 && <p role="note">Not published yet: {card.not_published.join(', ')}.</p>}
+      {card.not_published.length > 0 && <p role="note">Not loaded yet: {card.not_published.join(', ')}.</p>}
       {card.readiness === 'partial' && (
         <p role="status" className="partial">
           Partial: the data covers {card.covered_from} to {card.covered_to}, and you asked for {view.from} to {view.to}.
@@ -345,7 +346,7 @@ function Page({ view }) {
     <>
       <style>{styles}</style>
       <AppliedScope view={view} />
-      {error && (
+      {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && (
         <p role="alert">
           {changed ? 'The data has changed since this view was loaded. ' : `${error.message} `}
           {changed && <button type="button" onClick={load}>Refresh</button>}

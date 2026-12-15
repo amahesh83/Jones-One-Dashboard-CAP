@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
 
@@ -147,7 +148,7 @@ function Page({ view }) {
         <p>The global dashboard date range does not filter these groups.</p>
         <p>Applied company scope: <strong>{appliedCompanies}</strong></p>
       </div>
-      {error && <p role="alert" className="open-commitment-error">
+      {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="open-commitment-error">
         {versionChanged ? 'The data version changed while this report was loading or exporting. Previous values are withheld. ' : `Open Commitment groups could not be loaded: ${error.message}. `}
         {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
       </p>}

@@ -50,8 +50,9 @@ entity Runs {
       finished_at  : Timestamp;
       requested_by : String(100) not null;
       year         : String(4) not null;
-      status       : String(9) not null;   // running | published | partial | failed
+      status       : String(9) not null;   // queued | running | published | partial | failed
       heartbeat_at : Timestamp;            // beaten about every minute by the process running it; the lock is stale when this is 5 minutes old (load/lock.ts)
+      resume       : Boolean;              // asked for a resume (kept on a queued run until a task claims it)
       resumed_from : String(36);           // the interrupted run whose load this run carried on (per-table resume)
       owner        : String(100);          // the process that runs it (instance id): a crash handler only fails the runs of its own process
       loading_id   : String(36);           // set before the load writes anything: the RAW rows to remove if the app dies mid-load

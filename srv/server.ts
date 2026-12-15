@@ -4,7 +4,7 @@ import { installAccess } from './access.ts';
 import { bootstrapAdmins } from './bootstrap.ts';
 import { logEvent } from '../load/events.ts';
 import { installCrashGuard } from './crash-guard.ts';
-import { discardOrphanLoads, failInterruptedRuns, startSweeper } from '../load/run-now.ts';
+import { discardOrphanLoads, expireUnclaimed, failInterruptedRuns, startSweeper } from '../load/run-now.ts';
 import { installQueryOptionGuard } from './query-options.ts';
 
 (cds as any).on('bootstrap', () => {
@@ -33,6 +33,7 @@ import { installQueryOptionGuard } from './query-options.ts';
     logEvent('app.start', { pid: process.pid, node: process.version });  // many of these in a short time = a crash loop
     // Only runs whose heartbeat has stopped: a live run on another instance or in a worker keeps going.
     const interrupted = await failInterruptedRuns(db, undefined, { staleOnly: true });
+    await expireUnclaimed(db);
     if (interrupted.length) log.warn(`Marked ${interrupted.length} interrupted run(s) failed and freed the lock`);
     // Every start, not only after an interrupted run: RAW left by a run that was failed some other way is removed too.
     // Background and idempotent; a load a live run is writing is never touched (see discardOrphanLoads).

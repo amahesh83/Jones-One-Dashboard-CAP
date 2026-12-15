@@ -5,7 +5,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { configuredControls, controlsFromRelation } from '../load/controls.ts';
-import { AGEING_SETTINGS, discardOrphanLoads, executeRun, failInterruptedRuns, runNow, startRun, startSweeper } from '../load/run-now.ts';
+import { AGEING_SETTINGS, claimRun, discardOrphanLoads, executeRun, expireUnclaimed, failInterruptedRuns, runNow, startRun, startSweeper } from '../load/run-now.ts';
+import { runTask } from '../load/task.ts';
 import { runProgress } from '../load/progress.ts';
 import { crashLine, memoryMb, runContext, sink } from '../load/events.ts';
 import { Fenced, fenceLock, instanceId, startHeartbeat } from '../load/lock.ts';
@@ -71,7 +72,12 @@ const lock = (db) => db.run(SELECT.from('jod.load.RunLock'));
 
 test('a run loads, builds, checks against the outside totals and publishes', async () => {
   const db = await fresh();
+  const reads = [];
+  db.before('READ', (req) => { reads.push(JSON.stringify(req.query)); });
   const result = await runNow(db, 'admin1', config());
+  // Invoiced reads only invoice-receipt history (kind 2) from EKBE, never the receipts it does not use.
+  const history = reads.filter((q) => /jod\.raw\.EKBE/.test(q) && /"VGABE"/.test(q));
+  assert.ok(history.length > 0 && history.every((q) => /"VGABE"[^]*"val":"2"/.test(q)), 'Invoiced asks the database for VGABE 2 only');
   assert.deepEqual([result.status, result.problem], ['published', '']);
   assert.deepEqual(result.measures.map((m) => [m.measure, m.status, m.version]), [['invoiced', 'published', 1]]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
@@ -313,6 +319,26 @@ test('only an admin starts a run; it runs in the background and runs() shows the
   const audit = await appDb.run(SELECT.from('jod.audit.Events').where({ action: 'config', subject: `run:${run_id}` }));
   assert.equal(audit.length, 1);
   assert.equal((await appDb.run(SELECT.from('jod.raw.Loads'))).every((l) => l.source === 'qas-extract'), true);
+});
+
+test('with execution = task, run now only queues the request: nothing runs in the web process', async () => {
+  const before = (await appDb.run(SELECT.from('jod.load.Runs'))).length;
+  cds.env.jod.load.execution = 'task';
+  try {
+    const started = await call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ resume: true }) });
+    assert.equal(started.status, 200);
+    await sleep(300);
+    const [row] = await appDb.run(SELECT.from('jod.load.Runs').where({ run_id: started.body.value }));
+    assert.deepEqual([row.status, row.resume, row.owner ?? null], ['queued', true, null]);
+    assert.deepEqual(await lock(appDb), [], 'no lock, no load: a task claims it');
+    assert.equal((await appDb.run(SELECT.from('jod.load.Runs'))).length, before + 1);
+    assert.equal((await call('admin', 'run/runNow', { method: 'POST', headers: json, body: '{}' })).status, 409, 'a second request while one waits is refused');
+    await appDb.run(cds.ql.DELETE.from('jod.load.Runs').where({ run_id: started.body.value }));
+    cds.env.jod.load.execution = 'nonsense';
+    assert.notEqual((await call('admin', 'run/runNow', { method: 'POST', headers: json, body: '{}' })).status, 200, 'an unknown mode is refused');
+  } finally {
+    delete cds.env.jod.load.execution;
+  }
 });
 
 test('Received is built from the loaded receipts and checked against the source totals before it is published', async () => {
@@ -683,9 +709,14 @@ test('Invoice timing pairs each invoice with its single goods receipt and is che
     load: { year: '2026', source: 'qas-extract' }, measures: ['invoice-timing'],
     controls: configuredControls({ timing_invoices: { relation: 'TIM', columns: { company_code: 'BUKRS', period: 'PERIOD', invoices: 'INVOICES', ambiguous: 'AMBIGUOUS' } } }) }));
   const db = await fresh(null, 'purchasing');
+  const reads = [];
+  db.before('READ', (req) => { reads.push(JSON.stringify(req.query)); });
   // The source gives months; they are added. A 2025 row belongs to another year and is not read.
   const result = await run(db, [['S001', '202601', 3, 1], ['S001', '202602', 1, 0], ['S002', '202602', 1, 0], ['S001', '202512', 9, 9]]);
   assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  // The history is read per block of PO numbers and only receipts and invoices; items by the same block; never a whole table.
+  const timingReads = reads.filter((q) => /jod\.raw\.(EKPO|EKBE)/.test(q) && !/"distinct"/.test(q) && /"columns"/.test(q));
+  assert.ok(timingReads.length >= 2 && timingReads.every((q) => /"in"/.test(q)));
   assert.equal(await activeVersion(db, 'invoice-timing'), 1);
   const groups = await db.run(SELECT.from('jod.core.TimingGroups').where({ load_id: result.load_id }));
   const byCompany = Object.fromEntries(groups.map((g) => [g.company_code, g]));
@@ -957,6 +988,96 @@ test('a resume with another plan, source or age is refused, and a slice of a dis
   await assert.rejects(db.tx((tx) => fenceLock(tx, run_id)), (e) => e instanceof Fenced);
 });
 
+test('a queued request holds no lock; one task claims it once, and only while no live run holds the lock', async () => {
+  const db = await fresh();
+  const queued = await startRun(db, 'admin1', '2026', { queue: true, resume: true });
+  const [row] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: queued }));
+  assert.deepEqual([row.status, row.resume, row.owner ?? null], ['queued', true, null]);
+  assert.deepEqual(await lock(db), []);
+  await assert.rejects(startRun(db, 'admin1', '2026', { queue: true }), (e) => e.status === 409, 'one request waits at a time');
+  await claimRun(db, queued);
+  const [claimed] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: queued }));
+  assert.deepEqual([claimed.status, claimed.owner], ['running', instanceId()]);
+  assert.deepEqual((await lock(db)).map((l) => l.run_id), [queued]);
+  await assert.rejects(claimRun(db, queued), (e) => e.code === 'NotQueued', 'claimed once');
+  await assert.rejects(startRun(db, 'admin1', '2026', { queue: true }), (e) => e.status === 409, 'no request while a run is going');
+  await db.run(cds.ql.DELETE.from('jod.load.RunLock'));
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ status: 'failed' }).where({ run_id: queued }));
+  // A live run elsewhere keeps a later request from being claimed.
+  const other = await startRun(db, 'admin1', '2026');
+  await db.run(cds.ql.INSERT.into('jod.load.Runs').entries({ run_id: 'queued-later', started_at: new Date().toISOString(), requested_by: 'x', year: '2026', status: 'queued' }));
+  await assert.rejects(claimRun(db, 'queued-later'), (e) => e.code === 'RunInProgress');
+  assert.deepEqual((await lock(db)).map((l) => l.run_id), [other]);
+});
+
+test('a queued request nobody claims fails after 30 minutes with a reason, and then a new request is accepted', async () => {
+  const db = await fresh();
+  const queued = await startRun(db, 'admin1', '2026', { queue: true });
+  assert.deepEqual(await expireUnclaimed(db), []);
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() }).where({ run_id: queued }));
+  assert.deepEqual(await expireUnclaimed(db), [queued]);
+  const [row] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: queued }));
+  assert.equal(row.status, 'failed');
+  assert.match(row.problem, /^Not started: no task claimed this run within 30 minutes/);
+  assert.ok(await startRun(db, 'admin1', '2026', { queue: true }));
+});
+
+test('the task entry claims a queued request and runs it; exit codes tell published, failed, partial and refused apart', async () => {
+  const db = await fresh();
+  assert.deepEqual(await runTask(db, ['--next'], config()), { code: 0, message: 'Nothing queued' });
+  const queued = await startRun(db, 'admin1', '2026', { queue: true });
+  const done = await runTask(db, ['--next'], config());
+  assert.deepEqual([done.code, done.message.startsWith(`run ${queued} published`)], [0, true]);
+  const [row] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: queued }));
+  assert.deepEqual([row.status, row.requested_by], ['published', 'admin1']);
+  assert.deepEqual(await lock(db), [], 'the task releases the lock');
+
+  // A run by id that is not queued, bad arguments, and a live run holding the lock are refusals (2), not crashes.
+  assert.equal((await runTask(db, ['--run', queued], config())).code, 2);
+  assert.equal((await runTask(db, ['--run', 'not-an-id'], config())).code, 2);
+  const live = await startRun(db, 'admin1', '2026');
+  assert.equal((await runTask(db, ['--scheduled'], config())).code, 2);
+  await db.run(cds.ql.DELETE.from('jod.load.RunLock'));
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ status: 'failed' }).where({ run_id: live }));
+
+  // Nothing published is a failure (1); some measures published and some not is partial (3).
+  const noControls = await runTask(db, ['--scheduled'], { ...config(), controls: configuredControls(undefined) });
+  assert.equal(noControls.code, 1);
+  const partial = await runTask(db, ['--scheduled'], { ...config(), measures: ['invoiced', 'received'] });
+  assert.equal(partial.code, 3);
+});
+
+test('a scheduled task resumes a cut-off load of the same year and source', async () => {
+  const db = await fresh();
+  let slices = 0;
+  const cut = await loadFromSource(db, { year: '2026', source: 'qas-extract', fence: async () => { if ((slices += 1) === 5) throw new Fenced(); } });
+  const result = await runTask(db, ['--scheduled'], config());
+  assert.equal(result.code, 0);
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ requested_by: 'schedule' }));
+  assert.equal(run.resumed_from, cut.load_id);
+  assert.equal(run.load_id, cut.load_id);
+});
+
+test('the task entry starts on its own with the app\'s own settings and database', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'jod-task-'));
+  const file = join(dir, 'task.db');
+  try {
+    const own = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: file } });
+    await own.disconnect();
+    const run = (...args) => spawnSync(process.execPath, ['load/task.ts', ...args], { env: { ...process.env, cds_requires_db_credentials_url: file }, encoding: 'utf8', timeout: 60000 });
+    const idle = run('--next');
+    assert.deepEqual([idle.status, idle.stdout.trim().split('\n').pop()], [0, 'Nothing queued'], idle.stderr);
+    assert.equal(run('--run', '11111111-1111-4111-8111-111111111111').status, 2);
+    assert.equal(run('--bogus').status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('start-up cleanup removes the RAW rows of a cut-off load, keeps finished loads and a load a live run is writing', async () => {
   const db = await fresh();
   const finished = await runNow(db, 'admin1', config());
@@ -1162,4 +1283,28 @@ test('the crash line is one JSON line with the run, phase, a one-line reason and
     assert.doesNotMatch(JSON.stringify(crash), /secret/);
     assert.ok(memoryMb().rss_mb > 0);
   } finally { runContext.clear(); }
+});
+
+test('Received reads PO items and history in blocks and gives the same events whatever the block size; reads never name a whole table', async () => {
+  const make = async () => {
+    const d = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+    d.model = cds.compile.for.nodejs(model);
+    const load_id = await loadSynthetic(d, 'purchasing');
+    await d.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+    return { d, load_id };
+  };
+  const key = (r) => [r.document_key, r.line_key, r.year_key, r.receipt_key, r.receipt_line, r.account_assignment, r.posting_date].join('|');
+  const read = async ({ d, load_id }) => (await d.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }))).map((r) => ({ ...r, load_id: undefined })).sort((a, b) => key(a).localeCompare(key(b)));
+  const whole = await make();
+  await buildReceived(whole.d, whole.load_id);
+  const wanted = await read(whole);
+  assert.ok(wanted.length > 3);
+
+  const split = await make();
+  const seen = [];
+  split.d.before('READ', (req) => { seen.push(JSON.stringify(req.query)); });
+  await buildReceived(split.d, split.load_id, ['F'], { block: 1 });
+  assert.deepEqual(await read(split), wanted);
+  const big = seen.filter((q) => /jod\.raw\.(EKPO|EKBE)/.test(q) && !/DISTINCT|distinct/.test(q));
+  assert.ok(big.length > 2 && big.every((q) => /"in"/.test(q)), 'EKPO and EKBE are read by PO list');
 });

@@ -10,6 +10,8 @@ const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDUL
 const flag = (value: unknown): 'Y' | 'N' => (value === 'X' ? 'Y' : 'N');
 const iso = (value: string): string => `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
 const ZERO: Decimal = { coefficient: 0n, scale: 0 };
+/** PO numbers per block of item and history reads. */
+export const LEDGER_BLOCK = 2000;
 
 /** TCURF stores the validity date inverted (99999999 minus the date). */
 export function factorDate(value: string): string {
@@ -39,17 +41,27 @@ export interface Ledger { lines: LedgerLine[]; excluded: LedgerExclusion[] }
  * reason and never silently dropped: unknown category, negative net, no PO rate for a foreign-currency line, or
  * history in another currency.
  */
-export async function poLedger(db: any, load_id: string, year?: string): Promise<Ledger> {
+export async function poLedger(db: any, load_id: string, year?: string, options: { block?: number } = {}): Promise<Ledger> {
   const { SELECT } = (cds as any).ql;
   if (year !== undefined && !/^\d{4}$/.test(year)) throw new Error('PO ledger needs a four-digit year');
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
+  const block = options.block ?? LEDGER_BLOCK;
+  if (!Number.isInteger(block) || block < 1) throw new Error('PO ledger block size must be a positive whole number');
   const read = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client }));
-  const [headers, items, events, companies, factors, currencies] = await Promise.all([
-    read('EKKO'), read('EKPO'), read('EKBE'), read('T001'), read('TCURF'),
+  // The small tables are read whole. The big ones (items, history) are read in blocks of PO numbers, so memory holds one block of
+  // raw rows plus the finished lines, never the whole of EKPO and EKBE (the jod-srv agent has 512 MB).
+  const [headers, companies, factors, currencies] = await Promise.all([
+    read('EKKO'), read('T001'), read('TCURF'),
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id, source: load.source })),
   ]);
+  // An item without a header anywhere in the load is a broken load, whatever its year: counted inside the database, not read.
+  if (!/^[0-9a-f-]{36}$/.test(load_id) || !/^\d{3}$/.test(String(load.client)) || !knownSource(load.source)) throw new Error('PO ledger load key is not plain');
+  const orphans = Number(Object.values((await db.run(
+    `SELECT COUNT(*) AS n FROM jod_raw_EKPO i WHERE i.load_id = '${load_id}' AND i.source = '${load.source}' AND i.MANDT = '${load.client}' ` +
+    `AND NOT EXISTS (SELECT 1 FROM jod_raw_EKKO h WHERE h.load_id = i.load_id AND h.source = i.source AND h.MANDT = i.MANDT AND h.EBELN = i.EBELN)`))[0] ?? { n: 0 })[0]);
+  if (orphans) throw new Error('PO ledger item has no header');
   const places: Record<string, number> = {};
   for (const row of currencies) {
     if (!/^\d+$/.test(String(row.CURRDEC)) || Number(row.CURRDEC) > 6) throw new Error('PO ledger currency precision is unsupported');
@@ -65,19 +77,30 @@ export async function poLedger(db: any, load_id: string, year?: string): Promise
     byPair.set(key, [...(byPair.get(key) ?? []), factor]);
   }
   const orders = new Map<string, any>(headers.map((row: any) => [row.EBELN, row]));
-  const history = new Map<string, any[]>();
-  for (const event of events) {
-    if (event.VGABE !== '1' && event.VGABE !== '2') continue;
-    const key = `${event.EBELN}\0${event.EBELP}`;
-    history.set(key, [...(history.get(key) ?? []), event]);
-  }
 
   const lines: LedgerLine[] = [];
   const excluded: LedgerExclusion[] = [];
+  // The cohort: the POs dated in the year (every PO when no year is given), in PO-number order, cut into blocks.
+  const cohort = [...orders.values()].filter((order: any) => year === undefined || String(order.BEDAT ?? '').startsWith(year))
+    .map((order: any) => String(order.EBELN)).sort();
+  for (let at = 0; at < cohort.length; at += block) {
+    const numbers = cohort.slice(at, at + block);
+    const [items, events] = await Promise.all([
+      db.run(SELECT.from('jod.raw.EKPO').where({ load_id, source: load.source, MANDT: load.client, EBELN: { in: numbers } })),
+      db.run(SELECT.from('jod.raw.EKBE').where({ load_id, source: load.source, MANDT: load.client, EBELN: { in: numbers }, VGABE: { in: ['1', '2'] } })),
+    ]);
+    ledgerBlock(items, events);
+  }
+  return { lines, excluded };
+
+  function ledgerBlock(items: any[], events: any[]): void {
+  const history = new Map<string, any[]>();
+  for (const event of events) {
+    const key = `${event.EBELN}\0${event.EBELP}`;
+    history.set(key, [...(history.get(key) ?? []), event]);
+  }
   for (const item of items) {
-    const order = orders.get(item.EBELN);
-    if (!order) throw new Error('PO ledger item has no header');
-    if (year !== undefined && !String(order.BEDAT ?? '').startsWith(year)) continue;
+    const order = orders.get(item.EBELN)!;
     const identity = { company_code: order.BUKRS, document_key: item.EBELN, line_key: item.EBELP };
     const local = companyCurrency.get(order.BUKRS);
     if (!local || !/^[A-Z]{3}$/.test(local) || !/^[A-Z]{3}$/.test(order.WAERS)) throw new Error('PO ledger company or PO currency is missing');
@@ -162,7 +185,7 @@ export async function poLedger(db: any, load_id: string, year?: string): Promise
       invoiced_document: fix(invoiced, documentPlaces), invoiced_local: fix(invoicedLoc, localPlaces),
     });
   }
-  return { lines, excluded };
+  }
 }
 
 /** The ledger's exclusions as stored rows: one per company and reason, with how many lines. */

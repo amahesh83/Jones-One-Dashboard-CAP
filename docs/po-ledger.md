@@ -18,7 +18,6 @@ the same way everywhere. The rules are the FY2025 oracle's (`docs/test-evidence/
 
 Used by Committed now, which writes the exclusions as notes. Open Commitment, Commitment Ageing, PO Counts, Allocation and Lifecycle read the same rows in later PRs.
 
-Not proven: the first jod-dev run (the ledger reads whole RAW tables into memory, like Received; if memory is a problem it needs the
-same chunking as the loader). Excluded lines are stored per measure as counts by company and reason (`jod.core.LedgerNotes`).
+Memory (15 Dec 2026): items (EKPO) and history (EKBE, receipts and invoices only) are read in blocks of 2,000 PO numbers, and Allocation reads EKKN the same way with only the columns it uses, so a block of raw rows is in memory at a time plus the finished lines. The small tables (EKKO, T001, TCURF, TCURX) are read whole. Still read whole by their own builders: EKKO/EKPO/EKBE in Invoice timing, and the RAW tables of Received, Invoiced and Paid; they are not moved yet. Not proven on jod-dev until the first run. Excluded lines are stored per measure as counts by company and reason (`jod.core.LedgerNotes`).
 
 History: the ledger reads the load's EKBE rows, which the loader fetches by posting year (`GJAHR`). If more years are loaded later, the cohort's history will include events of those years too.

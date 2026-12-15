@@ -122,3 +122,33 @@ test('Committed builds a load with foreign-currency POs and deleted lines, valui
   assert.deepEqual(notes.map(({ measure, company_code, reason, items }) => [measure, company_code, reason, items]), [['committed', 'S001', 'no PO rate', 1]]);
   assert.deepEqual([one('4500000002').amount_document, one('4500000002').amount_local], ['20.000000', '200.000000']);
 });
+
+const sorted = (rows) => [...rows].sort((a, b) => `${a.document_key}/${a.line_key}`.localeCompare(`${b.document_key}/${b.line_key}`));
+
+test('the ledger reads items and history in blocks of PO numbers, never a whole table, and the block size does not change the result', async (t) => {
+  const { db, load_id } = await database(t);
+  const whole = await poLedger(db, load_id, '2026');
+  assert.ok(whole.lines.length > 3);
+
+  // A block of one PO at a time: every EKPO and EKBE read names its POs, and the lines and exclusions are the same.
+  const seen = [];
+  const run = db.run.bind(db);
+  db.run = (query, ...rest) => { seen.push(JSON.stringify(query)); return run(query, ...rest); };
+  const small = await poLedger(db, load_id, '2026', { block: 1 });
+  db.run = run;
+  assert.deepEqual(sorted(small.lines), sorted(whole.lines));
+  assert.deepEqual(sorted(small.excluded), sorted(whole.excluded));
+  const bigReads = seen.filter((sql) => /jod\.raw\.(EKPO|EKBE)/.test(sql));
+  assert.ok(bigReads.length > 2, 'items and history were read');
+  for (const read of bigReads) assert.match(read, /"in"/, 'an EKPO or EKBE read without a PO list would load the whole table');
+  assert.ok(seen.every((sql) => !/jod\.raw\.EKBE/.test(sql) || /"VGABE"|VGABE/.test(sql)), 'history reads only the receipt and invoice kinds');
+  await assert.rejects(poLedger(db, load_id, '2026', { block: 0 }), /block size/);
+});
+
+test('an item whose PO header is missing is refused wherever it sits in the load', async (t) => {
+  const { db, load_id } = await database(t);
+  const [item] = await db.run(cds.ql.SELECT.from('jod.raw.EKPO').where({ load_id, MANDT: '300', EBELN: '4500000001', EBELP: '00010' }));
+  await db.run(INSERT.into('jod.raw.EKPO').entries({ ...item, EBELN: '4599999999' }));
+  await assert.rejects(poLedger(db, load_id, '2026'), /item has no header/);
+  await assert.rejects(poLedger(db, load_id, '2025'), /item has no header/);
+});

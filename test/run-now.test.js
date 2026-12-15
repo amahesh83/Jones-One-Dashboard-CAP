@@ -19,6 +19,7 @@ import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { startServer } from './server.js';
 import { PLANS } from '../load/plan.ts';
+import { hanaCase, hanaCaseOn } from './hana-case.js';
 
 const { SELECT } = cds.ql;
 const model = await cds.load('db');
@@ -56,6 +57,7 @@ async function fresh(rows, scenario = 'invoiced') {
   const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
   db.model = cds.compile.for.nodejs(model);
   await addSource(db, scenario);
+  if (hanaCaseOn) hanaCase(db);   // JOD_TEST_HANA_CASE=1: plain SQL answers in upper-case column names, as HANA does
   if (rows !== null) await addTotals(db, rows);
   return db;
 }
@@ -309,6 +311,12 @@ await appDb.run("INSERT INTO SRC_EKPO (MANDT, EBELN, EBELP, NETWR) VALUES ('300'
 await addTotals(appDb);
 cds.env.jod.load = { year: '2026', measures: ['invoiced'], controls: { invoiced: { relation: 'EXP_INV', columns } } };
 const json = { 'content-type': 'application/json' };
+
+test('runNow takes an optional canary company code and refuses anything else', async () => {
+  const bad = await call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: "S001' OR 1=1" }) });
+  assert.equal(bad.status, 400);
+  assert.equal((await call('viewer', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: 'S001' }) })).status, 403);
+});
 
 test('only an admin starts a run; it runs in the background and runs() shows the result', async () => {
   assert.equal((await call('viewer', 'run/runNow', { method: 'POST', headers: json, body: '{}' })).status, 403);
@@ -967,6 +975,20 @@ test('a load cut off by an older planner is never resumed, and start-up cleanup 
   assert.equal(Object.values(await rawCounts(db, cut.load_id)).reduce((a, b) => a + b, 0), 0);
 });
 
+test('a canary run loads one company, builds nothing, ends as canary and leaves no load for a build to use', async () => {
+  const db = await fresh();
+  const result = await runNow(db, 'admin1', config({ load: { year: '2026', source: 'qas-extract', plans: partialPlans, canaryCompany: 'S001' } }));
+  assert.equal(result.status, 'canary');
+  assert.deepEqual(result.measures, []);
+  assert.match(result.problem, /^Canary S001 loaded: \d+ rows in \d+ tables, \d+ MB peak, empty: .*Nothing built or published; the load was discarded\.$/);
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: result.run_id }));
+  assert.equal(run.status, 'canary');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads'))).length, 0);
+  assert.equal((await db.run(SELECT.from('jod.load.RunLock'))).length, 0, 'the lock is freed');
+  // A full run afterwards still works from scratch.
+  assert.equal((await runNow(db, 'admin1', config())).status, 'published');
+});
+
 test('without resume a new load starts; a cut-off load older than 24 hours is not resumed and is cleaned up at start-up', async () => {
   const db = await fresh();
   let slices = 0;
@@ -1339,12 +1361,7 @@ test('start-up cleanup works when the database answers plain SQL with upper-case
   const cutOff = '88888888-8888-4888-8888-888888888888';
   await db.run(cds.ql.INSERT.into('jod.raw.T001').entries([{ load_id: cutOff, ...raw }, { load_id: 'pilot-copy-by-hand', ...raw }]));
   // HANA returns LOAD_ID and N for `SELECT load_id, COUNT(*) AS n ...`; SQLite returns them as written.
-  const original = db.run.bind(db);
-  db.run = async (...args) => {
-    const rows = await original(...args);
-    if (typeof args[0] === 'string' && /^SELECT load_id, COUNT\(\*\) AS n/.test(args[0])) return rows.map((r) => ({ LOAD_ID: r.load_id, N: r.n }));
-    return rows;
-  };
+  if (!hanaCaseOn) hanaCase(db);
   assert.deepEqual(await discardOrphanLoads(db), [cutOff]);
   const left = (await db.run(SELECT.from('jod.raw.T001'))).map((r) => r.load_id);
   assert.ok(left.includes(finished.load_id) && left.includes('pilot-copy-by-hand') && !left.includes(cutOff));

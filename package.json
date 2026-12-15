@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.js",
     "parity": "node parity/run.js",
-    "build": "npm run build:app && cds build --production",
+    "build": "npm run build:app && cds build --production && node setup/pack-srv.js",
     "build:app": "node app/dashboard/build.js",
     "e2e": "npm run build:app && playwright test"
   },

@@ -38,10 +38,15 @@ export default class RunService extends (cds as any).ApplicationService {
     (this as any).on('runs', () => recentRuns((cds as any).db));
     (this as any).on('runNow', async (req: any) => {
       const db = (cds as any).db;
-      const config = { ...runConfig(), resume: req.data?.resume === true };
+      const base = runConfig();
+      // A canary only narrows a run (one company, first month of EKBE, nothing built or kept), so any admin may ask for it.
+      const canary = req.data?.canary ? String(req.data.canary).toUpperCase() : undefined;
+      if (canary && !/^[A-Z0-9]{1,4}$/.test(canary)) return req.reject(400, 'canary is one company code');
+      const config = { ...base, load: { ...base.load, canaryCompany: canary }, resume: req.data?.resume === true && !canary };
       const queue = executionMode() === 'task';
+      if (canary && queue) return req.reject(400, 'A canary run needs inline execution');
       const run_id = await startRun(db, req.user.id, config.load.year!, { queue, resume: config.resume });
-      await recordAdminChange(db, req.user.id, `run:${run_id}`, { action: 'run-now', year: config.load.year, execution: queue ? 'task' : 'inline' });
+      await recordAdminChange(db, req.user.id, `run:${run_id}`, { action: 'run-now', year: config.load.year, canary: canary ?? null, execution: queue ? 'task' : 'inline' });
       if (queue) return run_id; // a task claims it; nothing runs in this process
       // Only after this request has committed, so the run never finishes before its own lock row exists. Not cds.spawn:
       // that wraps the whole job in ONE transaction, but a run commits slice by slice and must show its progress.

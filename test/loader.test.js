@@ -4,10 +4,12 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { discardLoad, loadFromSource, relationFor } from '../load/loader.ts';
 import { byWindows, lit, PLANS } from '../load/plan.ts';
+import { hanaCase, hanaCaseOn } from './hana-case.js';
 
 const model = await cds.load('db');
 const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
 db.model = cds.compile.for.nodejs(model);
+if (hanaCaseOn) hanaCase(db);   // JOD_TEST_HANA_CASE=1: plain SQL answers in upper-case column names, as HANA does
 const { SELECT } = cds.ql;
 
 // A synthetic source: one SRC_<TABLE> relation per RAW table, in the same database, holding SAP-shaped rows for
@@ -234,7 +236,7 @@ test('a read that comes back without the key column stops the load instead of sl
   db.run = async (...args) => {
     const rows = await original(...args);
     return typeof args[0] === 'string' && /^SELECT DISTINCT /.test(args[0]) && Array.isArray(rows)
-      ? rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k === 'k0' ? 'renamed' : k, v])))
+      ? rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase() === 'k0' ? 'renamed' : k, v])))
       : rows;
   };
   let result;
@@ -265,4 +267,38 @@ test('a key list of tens of thousands of values is cut into IN lists in well und
   assert.equal(out.length, 400);
   assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
   assert.match(out[0].where, /EBELN IN \('4500000000', '4500000001'/);
+});
+
+test('a canary loads one company, keeps nothing and registers no load', async () => {
+  const result = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'C1' });
+  assert.equal(result.status, 'complete', result.problem);
+  assert.equal(result.canary, true);
+  const bkpf = result.tables.find((t) => t.table === 'BKPF');
+  assert.equal(bkpf.loaded_rows, 2, 'only the two FY2025 documents of C1 (C2 and the 2024 document are not read)');
+  assert.ok(result.tables.find((t) => t.table === 'T001').loaded_rows >= 1);
+  for (const table of rawTables) assert.equal((await read(table, result.load_id)).length, 0, `${table} rows are discarded`);
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'never registered, so no build can use it');
+  const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id: result.load_id }));
+  assert.equal(header.state, 'discarded');
+});
+
+test('a canary for a company that is not in T001 fails, and a bad company code is refused', async () => {
+  const unknown = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'ZZ' });
+  assert.equal(unknown.status, 'failed');
+  assert.match(unknown.problem, /Canary company ZZ is not in T001/);
+  await assert.rejects(loadFromSource(db, { source: 'qas-extract', canaryCompany: "C1' OR '1'='1" }), /canary names one company code/);
+});
+
+test('a canary cut off part-way is never resumable and its rows are removed at start-up', async () => {
+  const { findResumable } = await import('../load/loader.ts');
+  const { discardOrphanLoads } = await import('../load/run-now.ts');
+  let slices = 0;
+  const cut = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'C1', shouldStop: () => ++slices > 6 });
+  assert.equal(cut.status, 'failed');
+  assert.notEqual(await findResumable(db, { year: '2025', client: '300', source: 'qas-extract' }), cut.load_id);
+  // A kill leaves the header `loading` and the rows in place; the next start removes them.
+  await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ state: 'loading' }).where({ load_id: cut.load_id }));
+  assert.ok((await read('T001', cut.load_id)).length > 0, 'a lock-lost load leaves its rows');
+  assert.ok((await discardOrphanLoads(db)).includes(cut.load_id));
+  assert.equal((await read('T001', cut.load_id)).length, 0);
 });

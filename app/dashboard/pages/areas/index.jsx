@@ -5,7 +5,7 @@ const AREAS = [
   { id: 'finance', title: 'Finance', icon: 'ƒ', reports: ['Fiscal Trend'] },
   { id: 'projects', title: 'Projects', icon: '▦', reports: [] },
   { id: 'payables', title: 'Payables', icon: '▤', reports: ['Invoiced', 'Paid', 'Invoice Timing'] },
-  { id: 'procurement', title: 'Procurement', icon: '↗', reports: ['PO Overview', 'PO counts', 'Committed', 'Open Commitment', 'Received', 'Commitment Ageing', 'Down Payment Chains'] },
+  { id: 'procurement', title: 'Procurement', icon: '↗', reports: ['PO Overview', 'PO counts', 'Committed', 'Open Commitment', 'Received', 'Commitment Ageing', 'Down Payment Chains', 'Down Payment Chain List'] },
   { id: 'suppliers', title: 'Suppliers', icon: '◎', reports: [] },
   { id: 'operations', title: 'Operations', icon: '◈', reports: [] },
 ];

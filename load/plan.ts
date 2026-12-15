@@ -34,6 +34,8 @@ export interface Ctx {
   listSize: number;
   /** Days of posting dates in one EKBE slice. */
   windowDays: number;
+  /** Canary load: only this company code, and only the first month of EKBE. A dry run of every code path on a small part of the data. */
+  company?: string;
 }
 
 const VALUE = /^[A-Za-z0-9]+$/;
@@ -148,14 +150,16 @@ export function byWindows(col: string, base: (c: Ctx) => string) {
         return [window(from, mid), window(mid + 86_400_000, to)];
       } : undefined,
     });
-    const out: Slice[] = [{ label: `${col} before ${c.year}`, where: `${base(c)} AND ${col} < '${c.year}0101'` }];
-    for (let from = first; from <= last; from += c.windowDays * 86_400_000) out.push(window(from, Math.min(last, from + (c.windowDays - 1) * 86_400_000)));
-    out.push({ label: `${col} after ${c.year}`, where: `${base(c)} AND ${col} > '${c.year}1231'` });
+    // A canary reads the first 31 days of the year only (every kind of slice still runs, on a small part of the data).
+    const end = c.company ? Math.min(last, first + 30 * 86_400_000) : last;
+    const out: Slice[] = c.company ? [] : [{ label: `${col} before ${c.year}`, where: `${base(c)} AND ${col} < '${c.year}0101'` }];
+    for (let from = first; from <= end; from += c.windowDays * 86_400_000) out.push(window(from, Math.min(end, from + (c.windowDays - 1) * 86_400_000)));
+    if (!c.company) out.push({ label: `${col} after ${c.year}`, where: `${base(c)} AND ${col} > '${c.year}1231'` });
     return out;
   };
 }
 
-const companies = { table: 'T001' };
+const companies = { table: 'T001', where: (c: Ctx): string => (c.company ? `BUKRS = ${lit(c.company)}` : '1 = 1') };
 const yearPos = (c: Ctx): string => dateRange('BEDAT', c);
 const eachCompany = (base: (c: Ctx) => string) => byKeys(companies, [{ col: 'BUKRS' }], base);
 

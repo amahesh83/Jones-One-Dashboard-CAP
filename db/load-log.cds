@@ -50,7 +50,7 @@ entity Runs {
       finished_at  : Timestamp;
       requested_by : String(100) not null;
       year         : String(4) not null;
-      status       : String(9) not null;   // queued | running | published | partial | failed
+      status       : String(9) not null;   // queued | running | published | partial | failed | canary (load of one company, nothing built)
       heartbeat_at : Timestamp;            // beaten about every minute by the process running it; the lock is stale when this is 5 minutes old (load/lock.ts)
       resume       : Boolean;              // asked for a resume (kept on a queued run until a task claims it)
       resumed_from : String(36);           // the interrupted run whose load this run carried on (per-table resume)

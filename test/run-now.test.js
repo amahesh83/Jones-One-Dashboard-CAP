@@ -5,8 +5,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { configuredControls, controlsFromRelation } from '../load/controls.ts';
-import { AGEING_SETTINGS, discardOrphanLoads, executeRun, failInterruptedRuns, runNow, startRun } from '../load/run-now.ts';
+import { AGEING_SETTINGS, discardOrphanLoads, executeRun, failInterruptedRuns, runNow, startRun, startSweeper } from '../load/run-now.ts';
 import { runProgress } from '../load/progress.ts';
+import { instanceId, startHeartbeat } from '../load/lock.ts';
 import { installCrashGuard, recordCrash } from '../srv/crash-guard.ts';
 import { EventEmitter } from 'node:events';
 import { loadSynthetic, parseCsv } from '../load/synthetic.ts';
@@ -124,18 +125,78 @@ test('a load that fails stops the run before anything is built, and leaves no lo
   assert.deepEqual(await lock(db), []);
 });
 
-test('only one run at a time; an abandoned lock is replaced after 12 hours', async () => {
+test('only one run at a time; a lock whose heartbeat stopped is replaced after five minutes, a beating one never', async () => {
   const db = await fresh();
   const first = await startRun(db, 'a', '2026');
   await assert.rejects(startRun(db, 'b', '2026'), (e) => e.status === 409 && e.code === 'RunInProgress');
   await executeRun(db, first, config());
   assert.deepEqual(await lock(db), [], 'finishing frees it');
   const stuck = await startRun(db, 'a', '2026');
-  await db.run(cds.ql.UPDATE('jod.load.RunLock').set({ since: new Date(Date.now() - 13 * 3_600_000).toISOString() }));
+  const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+  // Started 13 hours ago but still beating 4 minutes ago: alive, so it is not taken over (the old 12-hour rule would have taken it).
+  await db.run(cds.ql.UPDATE('jod.load.RunLock').set({ since: ago(780) }));
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ heartbeat_at: ago(4) }).where({ run_id: stuck }));
+  await assert.rejects(startRun(db, 'b', '2026'), (e) => e.status === 409);
+  // No beat for 6 minutes: dead. The run behind it is failed and the lock is taken over.
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ heartbeat_at: ago(6) }).where({ run_id: stuck }));
   const next = await startRun(db, 'b', '2026');
   const [old] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: stuck }));
-  assert.deepEqual([old.status, old.problem], ['failed', 'Abandoned: no result after 12 hours']);
+  assert.deepEqual([old.status, old.problem], ['failed', 'Abandoned: no heartbeat for 5 minutes (the process running it is gone)']);
   assert.notEqual(next, stuck);
+  assert.deepEqual((await lock(db)).map((l) => l.run_id), [next]);
+});
+
+test('two starts at the same moment over a dead lock: one takes it, the other gets 409 and the winner keeps its lock', async () => {
+  const db = await fresh();
+  await startRun(db, 'a', '2026');
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ heartbeat_at: new Date(Date.now() - 10 * 60_000).toISOString() }));
+  const results = await Promise.allSettled([startRun(db, 'b', '2026'), startRun(db, 'c', '2026')]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  const winner = results.find((r) => r.status === 'fulfilled').value;
+  assert.deepEqual((await lock(db)).map((l) => l.run_id), [winner]);
+});
+
+test('the heartbeat moves the run\'s beat, and a run whose lock was taken over stops and discards its load', async () => {
+  const db = await fresh();
+  const run_id = await startRun(db, 'a', '2026');
+  const [before] = await db.run(SELECT.from('jod.load.Runs').where({ run_id }));
+  const beat = startHeartbeat(db, run_id, undefined, 10);
+  for (let i = 0; i < 100; i++) {
+    await sleep(10);
+    if (new Date((await db.run(SELECT.from('jod.load.Runs').where({ run_id })))[0].heartbeat_at) > new Date(before.heartbeat_at)) break;
+  }
+  assert.ok(new Date((await db.run(SELECT.from('jod.load.Runs').where({ run_id })))[0].heartbeat_at) > new Date(before.heartbeat_at), 'beats move Runs.heartbeat_at');
+  beat.stop();
+
+  // A plan that waits until the run has noticed the takeover (its own signal, not a sleep), then offers two slices (different rows).
+  let noticed;
+  const lost = new Promise((resolve) => { noticed = resolve; });
+  const plans = [{ table: 'T001', slices: async () => { await lost; return [{ label: 'a', where: "MANDT = '300' AND BUKRS < 'M'" }, { label: 'b', where: "MANDT = '300' AND BUKRS >= 'M'" }]; } }];
+  const running = executeRun(db, run_id, { ...config(), heartbeatMs: 10, onLost: noticed, load: { year: '2026', source: 'qas-extract', plans } });
+  await db.run(cds.ql.DELETE.from('jod.load.RunLock'));
+  await db.run(cds.ql.INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id: 'another-run', since: new Date().toISOString(), owner: 'other' }));
+  const outcome = await running;
+  assert.equal(outcome.status, 'failed');
+  assert.match(outcome.problem, /took over the run lock/);
+  assert.deepEqual((await lock(db)).map((l) => l.run_id), ['another-run'], 'the new owner keeps its lock; we release only our own');
+  assert.equal((await db.run(SELECT.from('jod.raw.T001'))).length, 0, 'what the load had written is removed');
+});
+
+test('the sweeper keeps failing runs whose heartbeat stops, also after start-up, and frees the lock', async () => {
+  const db = await fresh();
+  const run_id = await startRun(db, 'a', '2026');
+  const stop = startSweeper(db, 10);
+  try {
+    await sleep(60);
+    assert.equal((await db.run(SELECT.from('jod.load.Runs').where({ run_id })))[0].status, 'running', 'a fresh run is left alone');
+    await db.run(cds.ql.UPDATE('jod.load.Runs').set({ heartbeat_at: new Date(Date.now() - 6 * 60_000).toISOString() }).where({ run_id }));
+    let row;
+    for (let i = 0; i < 100 && (!row || row.status === 'running'); i++) { await sleep(10); row = (await db.run(SELECT.from('jod.load.Runs').where({ run_id })))[0]; }
+    assert.equal(row.status, 'failed');
+    assert.deepEqual(await lock(db), []);
+  } finally {
+    stop();
+  }
 });
 
 test('two starts at the same moment: one wins, the other gets 409, not a 500', async () => {
@@ -791,6 +852,23 @@ test('on start-up a run still marked running is failed and the lock is freed, so
   assert.deepEqual(await failInterruptedRuns(db, 'x').then((ids) => ids.length), 1, 'idempotent: only the new running run is touched');
 });
 
+test('start-up recovery fails only runs whose heartbeat stopped; a crash fails only the runs of its own process', async () => {
+  const db = await fresh();
+  const live = await startRun(db, 'admin1', '2026');
+  assert.deepEqual(await failInterruptedRuns(db, undefined, { staleOnly: true }), [], 'a beating run (maybe on another instance or in a worker) is left alone');
+  assert.deepEqual(await failInterruptedRuns(db, 'x', { owner: 'some-other-process' }), [], 'a crash of another process does not touch this run');
+  assert.equal((await lock(db)).length, 1);
+  assert.deepEqual(await failInterruptedRuns(db, 'x', { owner: instanceId() }), [live]);
+  const dead = await startRun(db, 'admin1', '2026');
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ heartbeat_at: new Date(Date.now() - 6 * 60_000).toISOString() }).where({ run_id: dead }));
+  assert.deepEqual(await failInterruptedRuns(db, undefined, { staleOnly: true }), [dead]);
+  assert.deepEqual(await lock(db), []);
+  // A run marked running with no lock row at all holds nothing and is failed too.
+  const orphan = await startRun(db, 'admin1', '2026');
+  await db.run(cds.ql.DELETE.from('jod.load.RunLock'));
+  assert.deepEqual(await failInterruptedRuns(db, undefined, { staleOnly: true }), [orphan]);
+});
+
 test('start-up cleanup removes the RAW rows of a cut-off load, keeps finished loads and a load a live run is writing', async () => {
   const db = await fresh();
   const finished = await runNow(db, 'admin1', config());
@@ -929,7 +1007,7 @@ test('each measure result is written the moment the measure ends, not only at th
 test('a stale lock is taken over by run id: a lock re-taken meanwhile by another run is not deleted', async () => {
   const db = await fresh();
   const old = await startRun(db, 'admin1', '2026');
-  await db.run(cds.ql.UPDATE('jod.load.RunLock').set({ since: new Date(Date.now() - 13 * 3_600_000).toISOString() }).where({ name: 'run' }));
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ heartbeat_at: new Date(Date.now() - 13 * 60_000).toISOString() }).where({ run_id: old }));
   const fresh1 = await startRun(db, 'admin1', '2026');
   const [lockRow] = await lock(db);
   assert.equal(lockRow.run_id, fresh1);

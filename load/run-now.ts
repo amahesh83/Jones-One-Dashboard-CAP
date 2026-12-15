@@ -30,18 +30,22 @@ import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '
 import { refuse } from '../srv/scope.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
 import { discardLoad, loadFromSource, type LoadOptions } from './loader.ts';
+import { instanceId, isStale, startHeartbeat, LOCK_EXPIRY_MS } from './lock.ts';
 
 export interface RunConfig {
   load: LoadOptions;
   controls: ControlSource;
   /** Measures to run, by name; all wired measures when empty. */
   measures?: string[];
+  /** Called once if the run finds its lock taken over by another process (also what stops the run). */
+  onLost?: () => void;
+  /** Milliseconds between lock heartbeats (a minute unless a test says otherwise). */
+  heartbeatMs?: number;
 }
 
 export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'publish-refused' | 'build-failed'; version: number | null; problem: string }
 export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
 
-const STALE_MS = 12 * 3_600_000;
 
 interface Job {
   measure: string;
@@ -214,27 +218,37 @@ export const JOBS: Job[] = [
 
 const text = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 500);
 
-/** Takes the single run lock and records the run as running. Refuses (409) while another run holds it. */
+/**
+ * Takes the single run lock and records the run as running. Refuses (409) while another run holds it. A lock whose heartbeat stopped
+ * more than five minutes ago (see load/lock.ts) is a dead process's: the run behind it is failed and the lock is taken over.
+ */
 export async function startRun(db: any, requested_by: string, year: string): Promise<string> {
   const { SELECT, INSERT, DELETE, UPDATE } = (cds as any).ql;
   const run_id = randomUUID();
   await db.tx(async (tx: any) => {
     const [held] = await tx.run(SELECT.from('jod.load.RunLock').where({ name: 'run' }));
-    if (held && Date.now() - new Date(held.since).getTime() < STALE_MS) refuse(409, 'A run is already in progress', 'RunInProgress');
+    const [heldRun] = held ? await tx.run(SELECT.from('jod.load.Runs').columns('status', 'heartbeat_at').where({ run_id: held.run_id })) : [];
+    if (held && !isStale(held, heldRun)) refuse(409, 'A run is already in progress', 'RunInProgress');
     if (held) {
-      await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: held.run_id }));
-      await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: 'Abandoned: no result after 12 hours', finished_at: new Date().toISOString() })
-        .where({ run_id: held.run_id, status: 'running' }));
+      // Compare and swap on the beat we saw: if the run beat (or finished) since, nothing changes and this start is refused.
+      if (heldRun?.status === 'running') {
+        const failed = await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: `Abandoned: no heartbeat for ${Math.round(LOCK_EXPIRY_MS / 60_000)} minutes (the process running it is gone)`, finished_at: new Date().toISOString() })
+          .where({ run_id: held.run_id, status: 'running', heartbeat_at: heldRun.heartbeat_at ?? null }));
+        if (!failed) refuse(409, 'A run is already in progress', 'RunInProgress');
+      }
+      // And delete only the row we saw, so a second starter that got here first makes this start refused.
+      const taken = await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: held.run_id }));
+      if (!taken) refuse(409, 'A run is already in progress', 'RunInProgress');
     }
     const now = new Date().toISOString();
     try {
-      await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now }));
+      await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now, owner: instanceId() }));
     } catch (error) {
       // Two starts at once: the other one took the lock row between our read and our insert. Anything else is a real error.
       if (/unique|duplicate/i.test(error instanceof Error ? error.message : String(error))) refuse(409, 'A run is already in progress', 'RunInProgress');
       throw error;
     }
-    await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running' }));
+    await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running', owner: instanceId(), heartbeat_at: now }));
   });
   return run_id;
 }
@@ -247,9 +261,14 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
   const { INSERT, UPDATE, DELETE } = (cds as any).ql;
   const outcome: RunOutcome = { run_id, status: 'failed', load_id: null, problem: '', measures: [] };
   const year = config.load.year ?? '2025';
+  // The lock's heartbeat runs for the whole run. If another process takes the lock over (our beats did not arrive), the run stops at
+  // the next slice or measure instead of carrying on beside the new run.
+  const beat = startHeartbeat(db, run_id, config.onLost, config.heartbeatMs);
+  const stopped = (): string => (beat.lost() ? 'Stopped: another process took over the run lock (no heartbeat reached the database)' : '');
   try {
     const load = await loadFromSource(db, {
       ...config.load,
+      shouldStop: () => beat.lost(),
       // Recorded before the load writes anything, so a restart can find and remove this load's RAW rows.
       onStart: async (loading_id) => { await db.run(UPDATE('jod.load.Runs').set({ loading_id }).where({ run_id })); },
     });
@@ -259,12 +278,15 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
       outcome.load_id = load.load_id;
       await db.run(UPDATE('jod.load.Runs').set({ load_id: load.load_id }).where({ run_id }));
       for (const job of JOBS.filter((j) => !config.measures?.length || config.measures.includes(j.measure))) {
+        if (stopped()) { outcome.problem = stopped(); break; }
         const done: MeasureOutcome = { measure: job.measure, status: 'build-failed', version: null, problem: '' };
         try {
           const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300' });
           done.version = staged.version;
           if (staged.status === 'checked') {
             done.status = 'publish-refused';
+            // Fence: a run that lost its lock must not publish beside the run that took it over.
+            if (stopped()) throw new Error(stopped());
             await job.publish(db, staged.version);
             done.status = 'published';
           } else {
@@ -284,6 +306,9 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
   } catch (error) {
     outcome.problem = text(error);
   }
+  beat.stop();
+  if (stopped() && !outcome.problem) outcome.problem = stopped();
+  if (stopped()) outcome.status = 'failed';
   await db.tx(async (tx: any) => {
     for (const m of outcome.measures) await persistMeasure(tx, run_id, m); // again: covers one whose write above failed
     await tx.run(UPDATE('jod.load.Runs').set({ status: outcome.status, problem: outcome.problem, finished_at: new Date().toISOString() }).where({ run_id }));
@@ -299,19 +324,35 @@ export async function runNow(db: any, requested_by: string, config: RunConfig): 
 }
 
 /**
- * Start-up step 1 (fast): a run still marked `running` when the app starts was killed with the app (crash, restart, redeploy),
- * because this app runs a run only inside its one web process. Marks each such run failed and frees the lock.
- * Assumes ONE app instance (mta.yaml `instances: 1`); with two instances this would fail the other one's live run.
+ * Fails runs still marked `running` and frees their locks. Which runs is the caller's choice, so several app instances and a
+ * separate worker can share the lock safely:
+ * - `staleOnly` (start-up): only runs whose lock is gone or whose heartbeat is older than the expiry. A live run on another instance is untouched.
+ * - `owner` (crash handler): only the runs this process started.
+ * - neither: every running run (tests, and a deliberate reset by an operator).
  */
-export async function failInterruptedRuns(db: any, problem = 'Interrupted: the app stopped or restarted while this run was going. Start a new run.'): Promise<string[]> {
+export async function failInterruptedRuns(db: any, problem = 'Interrupted: the app stopped or restarted while this run was going. Start a new run.',
+  scope: { staleOnly?: boolean; owner?: string; now?: number } = {}): Promise<string[]> {
   const { SELECT, UPDATE, DELETE } = (cds as any).ql;
   return db.tx(async (tx: any) => {
-    const running: any[] = await tx.run(SELECT.from('jod.load.Runs').columns('run_id').where({ status: 'running' }));
-    for (const { run_id } of running) {
+    const running: any[] = await tx.run(SELECT.from('jod.load.Runs').columns('run_id', 'owner', 'heartbeat_at').where({ status: 'running' }));
+    const locks: any[] = await tx.run(SELECT.from('jod.load.RunLock'));
+    const failed: string[] = [];
+    for (const { run_id, owner, heartbeat_at } of running) {
+      const lock = locks.find((l) => l.run_id === run_id);
+      if (scope.owner !== undefined && owner !== scope.owner) continue;
+      if (scope.staleOnly && lock && !isStale(lock, { heartbeat_at }, scope.now)) continue;
       await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: problem.slice(0, 500), finished_at: new Date().toISOString() }).where({ run_id }));
+      await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id }));
+      failed.push(run_id);
     }
-    await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run' }));
-    return running.map((r) => r.run_id);
+    // A lock whose run is not running at all (finished or never recorded) holds nothing: free it when it is stale or we are resetting everything.
+    if (!scope.owner) {
+      for (const lock of locks) {
+        if (running.some((r) => r.run_id === lock.run_id)) continue;
+        if (!scope.staleOnly || isStale(lock, null, scope.now)) await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: lock.run_id }));
+      }
+    }
+    return failed;
   });
 }
 
@@ -340,4 +381,32 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
     await discardLoad(db, id);
   }
   return orphans;
+}
+
+/**
+ * Keeps sweeping after start-up: every minute, runs whose heartbeat stopped (a process killed hard, a restart inside the 5-minute expiry)
+ * are failed and their locks freed, then their half-loaded RAW rows are removed in the background. Without this, a run killed just before a
+ * restart would stay `running` for ever, because the start-up check alone finds it still fresh. Returns the function that stops it.
+ */
+export function startSweeper(db: any, intervalMs = 60_000): () => void {
+  const log = (cds as any).log('run');
+  let busy = false;
+  const sweep = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const failed = await failInterruptedRuns(db, undefined, { staleOnly: true });
+      if (failed.length) {
+        log.warn(`Sweep: marked ${failed.length} run(s) failed (no heartbeat) and freed the lock`);
+        discardOrphanLoads(db).then((ids) => log.info(`Sweep: removed ${ids.length} unfinished load(s) from RAW`), (error: unknown) => log.error('Sweep: removing unfinished loads failed', error));
+      }
+    } catch (error) {
+      log.error('Sweep of stale runs failed', error);
+    } finally {
+      busy = false;
+    }
+  };
+  const timer = setInterval(() => { void sweep(); }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }

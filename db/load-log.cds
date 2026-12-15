@@ -37,6 +37,8 @@ entity Runs {
       requested_by : String(100) not null;
       year         : String(4) not null;
       status       : String(9) not null;   // running | published | partial | failed
+      heartbeat_at : Timestamp;            // beaten about every minute by the process running it; the lock is stale when this is 5 minutes old (load/lock.ts)
+      owner        : String(100);          // the process that runs it (instance id): a crash handler only fails the runs of its own process
       loading_id   : String(36);           // set before the load writes anything: the RAW rows to remove if the app dies mid-load
       load_id      : String(36);           // set once the load is complete
       problem      : String(500);
@@ -51,9 +53,12 @@ entity RunMeasures {
       problem : String(500);
 }
 
-// One row at most: the primary key is the lock. A row older than 12 hours is an abandoned run and may be replaced.
+// One row at most: the primary key is the lock. Whether its holder is alive is `Runs.heartbeat_at` of the run behind it (a lock
+// whose run has not beaten for five minutes belongs to a dead process and may be taken over, load/lock.ts). The beat is on the
+// Runs row, not here, because the load's slice transactions touch this row (the fence) and would block a beat on it.
 entity RunLock {
-  key name  : String(10);
-      run_id : String(36) not null;
-      since  : Timestamp not null;
+  key name         : String(10);
+      run_id       : String(36) not null;
+      since        : Timestamp not null;
+      owner        : String(100);
 }

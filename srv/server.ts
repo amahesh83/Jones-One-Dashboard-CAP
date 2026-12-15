@@ -3,7 +3,7 @@ import cds from '@sap/cds';
 import { installAccess } from './access.ts';
 import { bootstrapAdmins } from './bootstrap.ts';
 import { installCrashGuard } from './crash-guard.ts';
-import { discardOrphanLoads, failInterruptedRuns } from '../load/run-now.ts';
+import { discardOrphanLoads, failInterruptedRuns, startSweeper } from '../load/run-now.ts';
 import { installQueryOptionGuard } from './query-options.ts';
 
 (cds as any).on('bootstrap', () => {
@@ -29,10 +29,13 @@ import { installQueryOptionGuard } from './query-options.ts';
   try {
     const db = (cds as any).db;
     installCrashGuard(db);
-    const interrupted = await failInterruptedRuns(db);
+    // Only runs whose heartbeat has stopped: a live run on another instance or in a worker keeps going.
+    const interrupted = await failInterruptedRuns(db, undefined, { staleOnly: true });
     if (interrupted.length) log.warn(`Marked ${interrupted.length} interrupted run(s) failed and freed the lock`);
     // Every start, not only after an interrupted run: RAW left by a run that was failed some other way is removed too.
     // Background and idempotent; a load a live run is writing is never touched (see discardOrphanLoads).
+    // And keep sweeping every minute: a run killed hard just before this start is still fresh now and is only found stale later.
+    startSweeper(db);
     discardOrphanLoads(db).then((ids: string[]) => log.info(`Removed ${ids.length} unfinished load(s) from RAW`), (error: unknown) => log.error('Removing unfinished loads failed', error));
   } catch (error) {
     log.error('Start-up recovery of interrupted runs failed', error);

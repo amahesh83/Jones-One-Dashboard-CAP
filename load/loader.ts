@@ -27,6 +27,8 @@ export interface LoadOptions {
   plans?: Plan[];
   /** Called with the new load id before anything is written to RAW, so the caller can record it and clean up after a crash. */
   onStart?: (load_id: string) => Promise<void>;
+  /** Checked before every slice; true stops the load (the run lost its lock to another process). */
+  shouldStop?: () => boolean;
 }
 
 export interface TableResult {
@@ -124,6 +126,7 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
       try {
         const queue = [...await plan.slices(ctx)];
         for (let slice = queue.shift(); slice && !problem; slice = queue.shift()) {
+          if (options.shouldStop?.()) throw new Error('Stopped: another process took over the run lock');
           for (let tries = 1; ; tries++) {
             try {
               const began = Date.now();

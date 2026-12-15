@@ -254,3 +254,15 @@ test('a key-driven table that loads nothing although its parent has rows fails t
   assert.equal(result.status, 'failed');
   assert.match(result.problem, /BSEG: loaded no rows although BKPF has rows/);
 });
+
+test('a key list of tens of thousands of values is cut into IN lists in well under a second (no quadratic copying)', async () => {
+  // The first HANA run was killed out of memory (exit 137) while cutting the 60,000-odd PO numbers of EKBE into slices.
+  const { byList } = await import('../load/plan.ts');
+  const many = Array.from({ length: 80_000 }, (_, i) => ({ v: String(4500000000 + i) }));
+  const slices = byList({ col: 'EBELN', sources: [{ table: 'EKBE' }] }, () => "MANDT = '300'");
+  const started = Date.now();
+  const out = await slices({ load_id: 'x', client: '300', year: '2025', listSize: 200, windowDays: 7, read: async () => many });
+  assert.equal(out.length, 400);
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+  assert.match(out[0].where, /EBELN IN \('4500000000', '4500000001'/);
+});

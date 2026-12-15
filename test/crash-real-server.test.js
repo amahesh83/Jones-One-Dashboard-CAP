@@ -22,6 +22,12 @@ test('an uncaught error in the running server leaves a short reason in the run a
     clearTimeout(timer);
     assert.equal(code, 1, err);
     assert.match(err, /boom from the test/, 'the full error reaches stderr');
+    // The one-line JSON for the log service: written first, with the run and what it was doing, memory, and no stack.
+    const line = err.split('\n').find((l) => l.includes('"jod_event":"run.crash"'));
+    assert.ok(line, `a run.crash line reaches stderr\n${err}`);
+    const crash = JSON.parse(line);
+    assert.deepEqual([crash.run_id, crash.phase, crash.table, crash.reason], ['77777777-7777-4777-8777-777777777777', 'loading', 'EKPO', 'boom from the test']);
+    assert.ok(Number.isInteger(crash.rss_mb) && crash.rss_mb > 0 && crash.peak_rss_mb >= crash.rss_mb - 1);
     const db = await cds.connect.to('crashcheck', { kind: 'sqlite', credentials: { url: file } });
     const [run] = await db.run(cds.ql.SELECT.from('jod.load.Runs'));
     assert.equal(run.status, 'failed');

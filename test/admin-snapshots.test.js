@@ -82,7 +82,8 @@ test('versions: newest first, live, next step and reachable ones marked, failed 
   assert.deepEqual(list.map((v) => [v.is_live, v.is_previous, v.is_rollback_target]),
     [[true, false, false], [false, false, false], [false, true, true], [false, false, true]]);
   assert.match(list[1].problem, /^Control totals differ: S002 2026-01 LOCAL EUR; S002 2026-02 LOCAL EUR$/);
-  assert.doesNotMatch(JSON.stringify(list), /1\.00/, 'never an amount');
+  // Not preceded by a digit, so a clock time such as 14:38:51.007 is not mistaken for the amount 1.00 (a following digit is left open: 1.000 is how a 3-decimal currency prints).
+  assert.doesNotMatch(JSON.stringify(list), /(?<!\d)1\.00/, 'never an amount');
   assert.match(list[0].loaded_at, /^\d{4}-\d\d-\d\dT/);
   const unpublished = await versions('lifecycle');
   assert.ok(unpublished.length === 1 && unpublished.every((v) => !v.is_live && !v.is_previous && !v.is_rollback_target));

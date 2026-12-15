@@ -8,6 +8,7 @@ import { configuredControls, controlsFromRelation } from '../load/controls.ts';
 import { AGEING_SETTINGS, claimRun, discardOrphanLoads, executeRun, expireUnclaimed, failInterruptedRuns, runNow, startRun, startSweeper } from '../load/run-now.ts';
 import { runTask } from '../load/task.ts';
 import { runProgress } from '../load/progress.ts';
+import { crashLine, memoryMb, runContext, sink } from '../load/events.ts';
 import { Fenced, fenceLock, instanceId, startHeartbeat } from '../load/lock.ts';
 import { findResumable, loadFromSource } from '../load/loader.ts';
 import { installCrashGuard, recordCrash } from '../srv/crash-guard.ts';
@@ -1223,6 +1224,65 @@ test('a stale lock is taken over by run id: a lock re-taken meanwhile by another
   // A finishing old run deletes the lock only if it is its own.
   await db.run(cds.ql.DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: old }));
   assert.equal((await lock(db)).length, 1, 'the new run keeps its lock');
+});
+
+test('a run writes one JSON event per step with memory, and keeps the memory in the database', async () => {
+  const db = await fresh();
+  const lines = [];
+  const was = sink.write;
+  sink.write = (l) => lines.push(JSON.parse(l));
+  let result;
+  try { result = await runNow(db, 'admin1', config({ heartbeatMs: 20 })); } finally { sink.write = was; }
+  assert.equal(result.status, 'published');
+  const names = lines.map((l) => l.jod_event);
+  assert.equal(names[0], 'run.start');
+  assert.equal(names.at(-1), 'run.end');
+  assert.ok(names.includes('run.slice') && names.includes('run.measure'));
+  const slices = lines.filter((l) => l.jod_event === 'run.slice');
+  const progress = await db.run(SELECT.from('jod.load.LoadProgress').where({ load_id: result.load_id }).orderBy('seq'));
+  assert.equal(slices.length, progress.length, 'one event per slice row');
+  for (const s of slices) assert.ok(Number.isInteger(s.rss_mb) && s.rss_mb > 0 && Number.isInteger(s.heap_mb) && s.table && s.run_id === result.run_id && s.load_id === result.load_id);
+  assert.ok(progress.every((p) => p.rss_mb > 0), 'memory per slice is kept in LoadProgress');
+  const measure = lines.find((l) => l.jod_event === 'run.measure');
+  assert.deepEqual([measure.measure, measure.status], ['invoiced', 'published']);
+  const [stored] = await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id: result.run_id }));
+  assert.ok(stored.rss_mb > 0 && stored.peak_rss_mb >= stored.rss_mb - 1 && Number(stored.seconds) >= 0, 'memory and time per measure are kept');
+  const end = lines.at(-1);
+  assert.deepEqual([end.status, end.level, end.published, end.measures], ['published', 'info', 1, 1]);
+  // Only counts, names, ids and short reasons: no row from the source ever appears in an event.
+  assert.doesNotMatch(JSON.stringify(lines), /BHD|EUR|1000\.00/);
+  assert.deepEqual(runContext.get(), {}, 'the context is cleared when the run ends');
+});
+
+test('a failed run ends with an error event; a heartbeat event carries memory', async () => {
+  const db = await fresh();
+  const lines = [];
+  const was = sink.write;
+  sink.write = (l) => lines.push(JSON.parse(l));
+  try {
+    const run_id = await startRun(db, 'admin1', '2026');
+    const beat = startHeartbeat(db, run_id, undefined, 10);
+    await sleep(80);
+    beat.stop();
+    const result = await executeRun(db, run_id, config({ load: { year: '2026', source: 'qas-extract', schema: 'NO_SUCH_SCHEMA' } }));
+    assert.equal(result.status, 'failed');
+  } finally { sink.write = was; }
+  const beatEvent = lines.find((l) => l.jod_event === 'run.heartbeat');
+  assert.ok(beatEvent && beatEvent.rss_mb > 0 && beatEvent.run_id);
+  const end = lines.findLast((l) => l.jod_event === 'run.end');
+  assert.deepEqual([end.status, end.level], ['failed', 'error']);
+  assert.ok(end.problem.length > 0 && end.problem.length <= 300);
+});
+
+test('the crash line is one JSON line with the run, phase, a one-line reason and memory, and no stack', () => {
+  runContext.set({ run_id: 'r1', load_id: 'l1', phase: 'building', measure: 'paid' });
+  try {
+    const crash = JSON.parse(crashLine(new Error('first line\n    at secret (stack)'), 'uncaughtException'));
+    assert.deepEqual([crash.jod_event, crash.level, crash.run_id, crash.load_id, crash.phase, crash.measure, crash.origin, crash.reason], ['run.crash', 'error', 'r1', 'l1', 'building', 'paid', 'uncaughtException', 'first line']);
+    assert.ok(crash.rss_mb > 0 && crash.heap_mb > 0 && crash.peak_rss_mb > 0);
+    assert.doesNotMatch(JSON.stringify(crash), /secret/);
+    assert.ok(memoryMb().rss_mb > 0);
+  } finally { runContext.clear(); }
 });
 
 test('Received reads PO items and history in blocks and gives the same events whatever the block size; reads never name a whole table', async () => {

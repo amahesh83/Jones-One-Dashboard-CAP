@@ -26,7 +26,7 @@ const styles = `
 .run-facts dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .run-tag { display: inline-block; padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 11px; font-weight: 700; }
 .run-tag-published { border-color: var(--teal); background: var(--surface-soft); }
-.run-tag-partial, .run-tag-running { border-color: var(--amber); background: var(--warning-bg); color: var(--status-text); }
+.run-tag-partial, .run-tag-running, .run-tag-queued { border-color: var(--amber); background: var(--warning-bg); color: var(--status-text); }
 .run-tag-failed { border-color: var(--error-text); color: var(--error-text); }
 .run-panel .run-warn { color: var(--error-text); font-weight: 650; }
 .run-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; }
@@ -43,7 +43,7 @@ const MEASURE_STATUS = {
   'publish-refused': 'Checked, but the publish step refused it',
   'build-failed': 'Build failed',
 };
-const RUN_STATUS = { running: 'Running', published: 'Published', partial: 'Partly published', failed: 'Failed' };
+const RUN_STATUS = { queued: 'Queued', running: 'Running', published: 'Published', partial: 'Partly published', failed: 'Failed' };
 
 export function duration(seconds) {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return 'not known yet';
@@ -84,6 +84,22 @@ function Running({ run, now }) {
       {stale && (
         <p className="run-warn" role="alert">Nothing has finished for {duration(silentMinutes * 60)}, so there is no percentage or time left to show. A large table can take that long; if it goes on much longer the run may be stuck.</p>
       )}
+    </>
+  );
+}
+
+// A request that no task has picked up yet (task mode). The server fails it after 30 minutes if no task claims it.
+function Queued({ run, now }) {
+  const waited = (now - new Date(run.started_at).getTime()) / 1000;
+  return (
+    <>
+      <p className="run-big">Waiting for a task to start the run</p>
+      <dl className="run-facts">
+        <dt>Requested</dt><dd>{when(run.started_at)} by {run.requested_by}</dd>
+        <dt>Waiting for</dt><dd>{duration(waited)}</dd>
+        <dt>Year</dt><dd>{run.year}</dd>
+      </dl>
+      <p>The run starts as soon as the task launcher picks it up. If nothing has picked it up after 30 minutes, the run is marked failed and the reason says so.</p>
     </>
   );
 }
@@ -140,7 +156,7 @@ export default function RunPanel() {
       }
       const body = await response.json();
       if (!Array.isArray(body.value)) throw new Error('The service returned an invalid run list.');
-      const live = body.value.find((r) => r.status === 'running');
+      const live = body.value.find((r) => r.status === 'running' || r.status === 'queued');
       signature.current = live ? JSON.stringify([live.status, live.progress?.last_at, live.progress?.rows_loaded, live.progress?.phase]) : null;
       failed.current = false;
       setRuns(body.value); setError(null); setNow(Date.now());
@@ -150,7 +166,8 @@ export default function RunPanel() {
     }
   }, []);
 
-  const running = runs?.some((r) => r.status === 'running') ?? false;
+  // Running or queued: the panel keeps asking, and a second run cannot be started.
+  const running = runs?.some((r) => r.status === 'running' || r.status === 'queued') ?? false;
   useEffect(() => {
     const controller = new AbortController();
     load(controller.signal);
@@ -222,7 +239,7 @@ export default function RunPanel() {
         {latest && (
           <>
             <p><span className={`run-tag run-tag-${latest.status}`}>{RUN_STATUS[latest.status] ?? latest.status}</span></p>
-            {latest.status === 'running' ? <Running run={latest} now={now} /> : <Finished run={latest} />}
+            {latest.status === 'running' ? <Running run={latest} now={now} /> : latest.status === 'queued' ? <Queued run={latest} now={now} /> : <Finished run={latest} />}
           </>
         )}
         {older.length > 0 && (

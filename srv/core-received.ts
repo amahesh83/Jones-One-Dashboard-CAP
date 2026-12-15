@@ -3,6 +3,7 @@ import { knownSource } from './load-source.ts';
 import { distinctNumbers, inBlocks, PO_BLOCK } from './raw-blocks.ts';
 import { calculateReceivedEvent } from './measures/received.ts';
 import { addDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { addTo } from './group.ts';
 
 const date = (value: string, label: string): string => {
   if (!/^\d{8}$/.test(value) || value === '00000000') throw new Error(`Received ${label} is invalid`);
@@ -62,7 +63,7 @@ export async function buildReceived(db: any, load_id: string, categories: string
   const byPair = new Map<string, any[]>();
   for (const factor of factors) {
     const key = `${factor.KURST}\0${factor.FCURR}\0${factor.TCURR}`;
-    byPair.set(key, [...(byPair.get(key) ?? []), factor]);
+    addTo(byPair, key, factor);
   }
   // Receipts (goods-receipt history) and the items they belong to are read per block of PO numbers and written per block inside one
   // transaction: a rule that fails anywhere still leaves nothing behind, and memory holds one block of raw rows.

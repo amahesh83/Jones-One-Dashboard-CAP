@@ -12,13 +12,18 @@ const SQL_TEXT = /\.run\(\s*(`|'|"|sql\b)/;
 test('SQL text is sent only through load/sql.ts', () => {
   const offenders = [];
   for (const file of files) {
-    readFileSync(file, 'utf8').split('\n').forEach((line, i) => { if (SQL_TEXT.test(line)) offenders.push(`${file}:${i + 1}: ${line.trim().slice(0, 100)}`); });
+    // The whole file, not line by line: `db.run(` may be followed by a line break before the SQL text starts.
+    const text = readFileSync(file, 'utf8');
+    for (const match of text.matchAll(new RegExp(SQL_TEXT, 'g'))) {
+      const line = text.slice(0, match.index).split('\n').length;
+      offenders.push(`${file}:${line}: ${text.slice(match.index, match.index + 60).replace(/\s+/g, ' ')}`);
+    }
   }
   assert.deepEqual(offenders, [], 'send SQL text through selectRows, selectQuoted, selectCount or execSql from load/sql.ts');
 });
 
 test('the guard itself recognises the shapes it is meant to stop', () => {
-  for (const bad of ['await db.run(`SELECT 1`)', "await tx.run('DELETE FROM x')", 'await db.run(sql)']) assert.match(bad, SQL_TEXT, bad);
+  for (const bad of ['await db.run(`SELECT 1`)', "await tx.run('DELETE FROM x')", 'await db.run(sql)', 'await db.run(\n    `SELECT 1`)', "await tx.run(\n  'DELETE FROM x')"]) assert.match(bad, SQL_TEXT, bad);
   for (const fine of ['await db.run(SELECT.from(x))', 'await selectCount(db, `SELECT COUNT(*) AS n`)', 'await tx.run(INSERT.into(x))']) assert.doesNotMatch(fine, SQL_TEXT, fine);
 });
 

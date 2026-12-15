@@ -5,6 +5,8 @@ import cds from '@sap/cds';
 import { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { calculateReceivedEvent } from './measures/received.ts';
 import { knownSource } from './load-source.ts';
+import { addTo } from './group.ts';
+import { selectCount } from '../load/sql.ts';
 
 const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
 const flag = (value: unknown): 'Y' | 'N' => (value === 'X' ? 'Y' : 'N');
@@ -58,9 +60,9 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   ]);
   // An item without a header anywhere in the load is a broken load, whatever its year: counted inside the database, not read.
   if (!/^[0-9a-f-]{36}$/.test(load_id) || !/^\d{3}$/.test(String(load.client)) || !knownSource(load.source)) throw new Error('PO ledger load key is not plain');
-  const orphans = Number(Object.values((await db.run(
+  const orphans = await selectCount(db,
     `SELECT COUNT(*) AS n FROM jod_raw_EKPO i WHERE i.load_id = '${load_id}' AND i.source = '${load.source}' AND i.MANDT = '${load.client}' ` +
-    `AND NOT EXISTS (SELECT 1 FROM jod_raw_EKKO h WHERE h.load_id = i.load_id AND h.source = i.source AND h.MANDT = i.MANDT AND h.EBELN = i.EBELN)`))[0] ?? { n: 0 })[0]);
+    `AND NOT EXISTS (SELECT 1 FROM jod_raw_EKKO h WHERE h.load_id = i.load_id AND h.source = i.source AND h.MANDT = i.MANDT AND h.EBELN = i.EBELN)`);
   if (orphans) throw new Error('PO ledger item has no header');
   const places: Record<string, number> = {};
   for (const row of currencies) {
@@ -74,7 +76,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   const byPair = new Map<string, any[]>();
   for (const factor of factors) {
     const key = `${factor.KURST}\0${factor.FCURR}\0${factor.TCURR}`;
-    byPair.set(key, [...(byPair.get(key) ?? []), factor]);
+    addTo(byPair, key, factor);
   }
   const orders = new Map<string, any>(headers.map((row: any) => [row.EBELN, row]));
 
@@ -97,7 +99,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   const history = new Map<string, any[]>();
   for (const event of events) {
     const key = `${event.EBELN}\0${event.EBELP}`;
-    history.set(key, [...(history.get(key) ?? []), event]);
+    addTo(history, key, event);
   }
   for (const item of items) {
     const order = orders.get(item.EBELN)!;

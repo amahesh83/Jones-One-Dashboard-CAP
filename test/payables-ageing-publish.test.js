@@ -131,7 +131,8 @@ test('net-zero signed buckets retain lines and large exact JPY totals survive CO
   const [zeroGroup] = await db.run(SELECT.from('jod.mart.PayablesAgeGroups').where({ version: zeroStage.version }));
   assert.deepEqual([zeroGroup.total_text, zeroGroup.line_count], ['0.00', 2]);
 
-  const largeLoad = await syntheticLoad(db);
+  const largeDb = await database();
+  const largeLoad = await syntheticLoad(largeDb);
   const large = '9'.repeat(64);
   const largeOptions = { ...options, currencyDecimals: { JPY: 0 } };
   const largeRows = [{ ...rows[3], open_amount: large }];
@@ -141,10 +142,10 @@ test('net-zero signed buckets retain lines and large exact JPY totals survive CO
       age_basis: 'posting_date', as_of: options.as_of, total_text: large, line_count: 1 }],
     coverage: [{ ...largeControls[0], age_basis: 'posting_date', as_of: options.as_of, eligible_rows: 1, zero_open_rows: 0 }],
   };
-  await buildPayablesAgeing(db, largeLoad, largeRows, largeControls, largeOptions);
-  const largeStage = await stagePayablesAgeing(db, largeLoad, largeExpected);
+  await buildPayablesAgeing(largeDb, largeLoad, largeRows, largeControls, largeOptions);
+  const largeStage = await stagePayablesAgeing(largeDb, largeLoad, largeExpected);
   assert.equal(largeStage.status, 'checked');
-  await publishPayablesAgeing(db, largeStage.version);
-  const [largeGroup] = await db.run(SELECT.from('jod.mart.PayablesAgeGroups').where({ version: largeStage.version }));
+  await publishPayablesAgeing(largeDb, largeStage.version);
+  const [largeGroup] = await largeDb.run(SELECT.from('jod.mart.PayablesAgeGroups').where({ version: largeStage.version }));
   assert.equal(largeGroup.total_text, large);
 });

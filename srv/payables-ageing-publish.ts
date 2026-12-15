@@ -33,5 +33,5 @@ export function stagePayablesAgeing(db: any, load_id: string, expected: Payables
   });
 }
 
-export const publishPayablesAgeing = (db: any, version: number): Promise<void> => publishMeasure(db, MEASURE, version);
+export const publishPayablesAgeing = (db: any, version: number): Promise<void> => publishMeasure(db, 'payables-ageing', version);
 export const rollbackPayablesAgeing = (db: any): Promise<number> => rollbackMeasure(db, MEASURE);

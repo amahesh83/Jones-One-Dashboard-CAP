@@ -2,6 +2,7 @@
 // in progress is marked failed with a SHORT reason that an admin can read, (3) the process exits.
 // Start-up recovery (`failInterruptedRuns`) never depends on step 2: a hard kill leaves nothing, and recovery handles that too.
 import cds from '@sap/cds';
+import { instanceId } from '../load/lock.ts';
 import { failInterruptedRuns } from '../load/run-now.ts';
 
 /** One line, no stack: `runs()` sends this text to the screen. The stack is in the log. */
@@ -10,10 +11,10 @@ const reason = (error: unknown): string => {
   return `Crashed: ${message || 'unknown error'}`.slice(0, 200);
 };
 
-/** Marks the run in progress failed with the short reason and frees the lock. Never throws. */
+/** Marks the run THIS process was running failed with the short reason and frees its lock (another instance's run is not touched). Never throws. */
 export async function recordCrash(db: any, error: unknown): Promise<void> {
   try {
-    await failInterruptedRuns(db, reason(error));
+    await failInterruptedRuns(db, reason(error), { owner: instanceId() });
   } catch (inner) {
     (cds as any).log('run').error('Could not record the crash', inner);
   }

@@ -36,7 +36,7 @@ console.log(r.status, await r.text());
 | Answer | Meaning |
 |---|---|
 | 200 with a run id | Started. Note the id |
-| 409 `RunInProgress` | Another run holds the lock. A lock older than 12 hours counts as abandoned and is replaced |
+| 409 `RunInProgress` | Another run holds the lock. The lock's heartbeat is written every minute; one with no heartbeat for 5 minutes counts as abandoned and is replaced |
 | 403 | The signed-in user is not `DASH_Admin` in the app's access table (preflight section 5, check 6) |
 
 **One run is a full load.** Expect 40 minutes or more (pilot: 38.5 min for 22 tables; the app loader counts each slice
@@ -48,8 +48,12 @@ result first. `measures` in `jod.load` limits the build step to the named measur
 **Stream the app log to a file before you start the run** (in a BAS terminal; `cf logs --recent` keeps only the last few lines, so
 a crash reason is lost): `cf logs jod-srv > /tmp/jod-srv.log 2>&1 &`. If the app dies, the reason is also written into the run:
 `runs()` shows the run as `failed` with a one-line problem starting `Crashed:` (the full error and stack are in the log file) or
-`Interrupted:` (the app was stopped from outside, so nothing could be written). On the next start the app marks any run still `running` as failed, frees the lock and removes every unfinished
-load's RAW rows (it logs the row counts per load first; this data is never used, so no approval is needed), so you can start a new run at once instead of waiting 12 hours.
+`Interrupted:` (the app was stopped from outside, so nothing could be written). On the next start the app marks any run whose lock
+heartbeat stopped as failed, frees the lock and removes every unfinished load's RAW rows (it logs the row counts per load first; this
+data is never used, so no approval is needed). A run killed with the app (no time to write a reason) is failed by the app's sweep, which runs every minute and also at start-up,
+once its heartbeat is 5 minutes old (the lock expiry): so it can take up to about 6 minutes after the kill before the run shows `failed`
+and the lock is free. Start run now (or a new run request) also takes a stale lock by itself. If the crash handler got to write the reason
+first, it is at once.
 
 `runs()` also has a `progress` block while a run is going: `phase`, `percent`, `eta_seconds`, `rows_loaded`, `tables_done`,
 `last_table`, `last_slice`, `last_at`. Percent is rows so far over the rows of the last finished load; on the very first load there
@@ -89,7 +93,7 @@ Or `GET /odata/v4/run/runs()` for the 20 newest runs with the same fields.
 
 | Run status | Meaning |
 |---|---|
-| `running` | Not finished. A run that stays `running` past 12 hours is treated as abandoned |
+| `running` | Not finished. A run whose heartbeat stops for 5 minutes is treated as abandoned |
 | `published` | Every measure that was tried went live |
 | `partial` | At least one measure went live and at least one did not: normal on a first day |
 | `failed` | The load failed (`PROBLEM` starts `Load failed:`), or no measure went live |

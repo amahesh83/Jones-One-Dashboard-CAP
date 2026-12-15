@@ -30,7 +30,8 @@ import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
 import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
 import { refuse } from '../srv/scope.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
-import { discardLoad, findResumable, loadFromSource, RESUME_WINDOW_MS, type LoadOptions } from './loader.ts';
+import { discardLoad, findResumable, loadFromSource, planSignature, RESUME_WINDOW_MS, type LoadOptions } from './loader.ts';
+import { PLANS } from './plan.ts';
 import { fenceLock, instanceId, isStale, startHeartbeat, LOCK_EXPIRY_MS } from './lock.ts';
 
 export interface RunConfig {
@@ -453,8 +454,9 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
   const finished = new Set((await db.run(SELECT.from('jod.raw.Loads').columns('load_id'))).map((r: any) => r.load_id));
   const live = new Set((await db.run(SELECT.from('jod.load.Runs').columns('loading_id').where({ status: 'running' }))).map((r: any) => r.loading_id));
   // A cut-off load that can still be resumed (header `loading`, started within 24 hours) is kept for the resume; older ones go.
-  const headers: any[] = await db.run(SELECT.from('jod.load.LoadHeader').columns('load_id', 'started_at', 'state'));
-  const resumable = new Set(headers.filter((h) => h.state === 'loading' && Date.now() - new Date(h.started_at).getTime() <= RESUME_WINDOW_MS).map((h) => h.load_id));
+  const headers: any[] = await db.run(SELECT.from('jod.load.LoadHeader').columns('load_id', 'started_at', 'state', 'plan'));
+  // (A load made by an older planner version is not resumable, see findResumable, so it goes too.)
+  const resumable = new Set(headers.filter((h) => h.state === 'loading' && h.plan === planSignature(PLANS) && Date.now() - new Date(h.started_at).getTime() <= RESUME_WINDOW_MS).map((h) => h.load_id));
   const orphans = [...found].filter((id) => !finished.has(id) && !live.has(id) && !resumable.has(id));
   for (const id of orphans) {
     // Only loads this app made (a UUID) are removed. Anything else in RAW (a copy made by hand, an empty id) is left and logged.

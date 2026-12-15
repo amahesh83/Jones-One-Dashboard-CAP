@@ -48,7 +48,7 @@ export interface RunConfig {
 }
 
 export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'publish-refused' | 'build-failed'; version: number | null; problem: string; seconds?: number; rss_mb?: number; peak_rss_mb?: number }
-export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
+export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed' | 'canary'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
 
 
 interface Job {
@@ -342,6 +342,12 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
     });
     if (load.status !== 'complete') {
       outcome.problem = `Load failed: ${load.problem}`;
+    } else if (load.canary) {
+      // A canary loads one company, builds nothing and keeps nothing. The line says what it proved.
+      const rows = load.tables.reduce((n, t) => n + t.loaded_rows, 0);
+      const empty = load.tables.filter((t) => t.loaded_rows === 0).map((t) => t.table);
+      outcome.status = 'canary';
+      outcome.problem = `Canary ${config.load.canaryCompany} loaded: ${rows} rows in ${load.tables.length} tables, ${memoryMb().peak_rss_mb} MB peak, empty: ${empty.join(' ') || 'none'}. Nothing built or published; the load was discarded.`.slice(0, 500);
     } else {
       outcome.load_id = load.load_id;
       runContext.set({ load_id: load.load_id, phase: 'building', table: undefined, slice: undefined });

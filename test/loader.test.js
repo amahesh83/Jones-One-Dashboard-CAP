@@ -268,3 +268,23 @@ test('a key list of tens of thousands of values is cut into IN lists in well und
   assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
   assert.match(out[0].where, /EBELN IN \('4500000000', '4500000001'/);
 });
+
+test('a canary loads one company, keeps nothing and registers no load', async () => {
+  const result = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'C1' });
+  assert.equal(result.status, 'complete', result.problem);
+  assert.equal(result.canary, true);
+  const bkpf = result.tables.find((t) => t.table === 'BKPF');
+  assert.equal(bkpf.loaded_rows, 2, 'only the two FY2025 documents of C1 (C2 and the 2024 document are not read)');
+  assert.ok(result.tables.find((t) => t.table === 'T001').loaded_rows >= 1);
+  for (const table of rawTables) assert.equal((await read(table, result.load_id)).length, 0, `${table} rows are discarded`);
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'never registered, so no build can use it');
+  const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id: result.load_id }));
+  assert.equal(header.state, 'discarded');
+});
+
+test('a canary for a company that is not in T001 fails, and a bad company code is refused', async () => {
+  const unknown = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'ZZ' });
+  assert.equal(unknown.status, 'failed');
+  assert.match(unknown.problem, /Canary company ZZ is not in T001/);
+  await assert.rejects(loadFromSource(db, { source: 'qas-extract', canaryCompany: "C1' OR '1'='1" }), /canary names one company code/);
+});

@@ -312,6 +312,12 @@ await addTotals(appDb);
 cds.env.jod.load = { year: '2026', measures: ['invoiced'], controls: { invoiced: { relation: 'EXP_INV', columns } } };
 const json = { 'content-type': 'application/json' };
 
+test('runNow takes an optional canary company code and refuses anything else', async () => {
+  const bad = await call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: "S001' OR 1=1" }) });
+  assert.equal(bad.status, 400);
+  assert.equal((await call('viewer', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: 'S001' }) })).status, 403);
+});
+
 test('only an admin starts a run; it runs in the background and runs() shows the result', async () => {
   assert.equal((await call('viewer', 'run/runNow', { method: 'POST', headers: json, body: '{}' })).status, 403);
   assert.equal((await call(null, 'run/runs()')).status, 401);
@@ -967,6 +973,20 @@ test('a load cut off by an older planner is never resumed, and start-up cleanup 
   assert.notEqual(result.load_id, cut.load_id, 'a new load, not the old one');
   assert.deepEqual(await discardOrphanLoads(db), [cut.load_id], 'and the old planner\'s rows are removed at start-up');
   assert.equal(Object.values(await rawCounts(db, cut.load_id)).reduce((a, b) => a + b, 0), 0);
+});
+
+test('a canary run loads one company, builds nothing, ends as canary and leaves no load for a build to use', async () => {
+  const db = await fresh();
+  const result = await runNow(db, 'admin1', config({ load: { year: '2026', source: 'qas-extract', plans: partialPlans, canaryCompany: 'S001' } }));
+  assert.equal(result.status, 'canary');
+  assert.deepEqual(result.measures, []);
+  assert.match(result.problem, /^Canary S001 loaded: \d+ rows in \d+ tables, \d+ MB peak, empty: .*Nothing built or published; the load was discarded\.$/);
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: result.run_id }));
+  assert.equal(run.status, 'canary');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads'))).length, 0);
+  assert.equal((await db.run(SELECT.from('jod.load.RunLock'))).length, 0, 'the lock is freed');
+  // A full run afterwards still works from scratch.
+  assert.equal((await runNow(db, 'admin1', config())).status, 'published');
 });
 
 test('without resume a new load starts; a cut-off load older than 24 hours is not resumed and is cleaned up at start-up', async () => {

@@ -222,7 +222,7 @@ export async function startRun(db: any, requested_by: string, year: string): Pro
     const [held] = await tx.run(SELECT.from('jod.load.RunLock').where({ name: 'run' }));
     if (held && Date.now() - new Date(held.since).getTime() < STALE_MS) refuse(409, 'A run is already in progress', 'RunInProgress');
     if (held) {
-      await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run' }));
+      await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: held.run_id }));
       await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: 'Abandoned: no result after 12 hours', finished_at: new Date().toISOString() })
         .where({ run_id: held.run_id, status: 'running' }));
     }
@@ -238,6 +238,9 @@ export async function startRun(db: any, requested_by: string, year: string): Pro
   });
   return run_id;
 }
+
+const persistMeasure = (db: any, run_id: string, m: MeasureOutcome) => db.run((cds as any).ql.UPSERT.into('jod.load.RunMeasures')
+  .entries({ run_id, measure: m.measure, status: m.status, version: m.version, problem: m.problem }));
 
 /** Does the work of a run that startRun began, and always ends it and releases the lock. */
 export async function executeRun(db: any, run_id: string, config: RunConfig): Promise<RunOutcome> {
@@ -272,6 +275,8 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
           done.problem = text(error);
         }
         outcome.measures.push(done);
+        // At once, not at the end: a crash during a later measure must not lose what an earlier one already published.
+        await persistMeasure(db, run_id, done).catch((error: unknown) => (cds as any).log('run').warn(`Result of ${done.measure} not written yet; the end of the run writes it again`, error));
       }
       const published = outcome.measures.filter((m) => m.status === 'published').length;
       outcome.status = published === outcome.measures.length ? 'published' : published ? 'partial' : 'failed';
@@ -280,8 +285,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
     outcome.problem = text(error);
   }
   await db.tx(async (tx: any) => {
-    await tx.run(INSERT.into('jod.load.RunMeasures').entries(outcome.measures.map((m) => ({
-      run_id, measure: m.measure, status: m.status, version: m.version, problem: m.problem }))));
+    for (const m of outcome.measures) await persistMeasure(tx, run_id, m); // again: covers one whose write above failed
     await tx.run(UPDATE('jod.load.Runs').set({ status: outcome.status, problem: outcome.problem, finished_at: new Date().toISOString() }).where({ run_id }));
     await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id }));
   });
@@ -319,14 +323,21 @@ export async function failInterruptedRuns(db: any, problem = 'Interrupted: the a
 export async function discardOrphanLoads(db: any): Promise<string[]> {
   const { SELECT } = (cds as any).ql;
   const found = new Set<string>();
+  const counts = new Map<string, string[]>(); // load id -> "TABLE rows", for the log before anything is deleted
   for (const [name, def] of Object.entries<any>(db.model.definitions)) {
     if (!name.startsWith('jod.raw.') || name === 'jod.raw.Loads' || def.kind !== 'entity') continue;
-    for (const row of await db.run(`SELECT DISTINCT load_id FROM ${name.replaceAll('.', '_')}`)) found.add(row.load_id);
+    for (const row of await db.run(`SELECT load_id, COUNT(*) AS n FROM ${name.replaceAll('.', '_')} GROUP BY load_id`)) {
+      found.add(row.load_id);
+      counts.set(row.load_id, [...(counts.get(row.load_id) ?? []), `${name.slice(8)} ${Number(row.n)}`]);
+    }
   }
   // Read AFTER the scan: a load that started during the scan registered itself before its first write, so it shows here.
   const finished = new Set((await db.run(SELECT.from('jod.raw.Loads').columns('load_id'))).map((r: any) => r.load_id));
   const live = new Set((await db.run(SELECT.from('jod.load.Runs').columns('loading_id').where({ status: 'running' }))).map((r: any) => r.loading_id));
   const orphans = [...found].filter((id) => !finished.has(id) && !live.has(id));
-  for (const id of orphans) await discardLoad(db, id);
+  for (const id of orphans) {
+    (cds as any).log('run').warn(`Removing unfinished load ${id} from RAW (no Loads row): ${counts.get(id)?.join(', ')}`);
+    await discardLoad(db, id);
+  }
   return orphans;
 }

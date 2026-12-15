@@ -56,6 +56,9 @@
         "auth": "xsuaa",
         "db": "hana"
       }
+    },
+    "server": {
+      "shutdown_on_uncaught_errors": false
     }
   }
 }

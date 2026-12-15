@@ -31,7 +31,7 @@ test('lists registered report routes and marks unimplemented coverage as planned
   await expect(payables.getByRole('button', { name: 'Open Invoice Timing report' })).toBeVisible();
 
   const procurement = directory.getByRole('article', { name: 'Procurement' });
-  for (const title of ['PO Overview', 'PO counts', 'Committed', 'Open Commitment', 'Received', 'Commitment Ageing', 'Down Payment Chains']) {
+  for (const title of ['PO Overview', 'PO counts', 'Committed', 'Open Commitment', 'Received', 'Commitment Ageing', 'Down Payment Chains', 'Down Payment Chain List']) {
     await expect(procurement.getByRole('button', { name: `Open ${title} report` })).toBeVisible();
   }
 

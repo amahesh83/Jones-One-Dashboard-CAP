@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
 import { buildAllocationFromLoad } from '../srv/core-allocation.ts';
 import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
+import { buildFiscalPeriodsFromLoad } from '../srv/core-fiscal.ts';
+import { publishFiscalPeriods, stageFiscalPeriods } from '../srv/fiscal-publish.ts';
 import { buildTimingFromLoad } from '../srv/core-timing.ts';
 import { publishTiming, stageTiming } from '../srv/timing-publish.ts';
 import { buildPoCountsFromLoad } from '../srv/core-po-counts.ts';
@@ -55,6 +57,18 @@ export const JOBS: Job[] = [
     async run(db, load_id, controls, c) {
       await buildInvoiced(db, load_id);
       return stageInvoiced(db, load_id, await controls.read('invoiced', c) as any);
+    },
+  },
+  {
+    // Fiscal periods regroup the Invoiced lines by company fiscal period. For a calendar-month variant a period is a month, so the
+    // source's Invoiced totals by month are the outside check on every period total. Other variants are refused (see the build).
+    measure: 'fiscal-periods',
+    publish: publishFiscalPeriods,
+    async run(db, load_id, controls, c) {
+      const outside = await controls.read('invoiced', c) as any[];
+      if (!outside.length) throw new Error('No Invoiced totals from the source to check the fiscal periods against');
+      await buildFiscalPeriodsFromLoad(db, load_id);
+      return stageFiscalPeriods(db, load_id, outside);
     },
   },
   {

@@ -173,3 +173,24 @@ test('someone who is not an admin sees no run panel and no error', async ({ page
   await expect(page.getByRole('region', { name: 'Run now and progress' })).toHaveCount(0);
   await expect(page.getByText(/Run status could not be read/)).toHaveCount(0);
 });
+
+test('a queued run (waiting for a task) says so, blocks a second start, keeps polling and moves on when the task starts', async ({ page }) => {
+  await page.clock.install();
+  const queued = { run_id: 'run-3', started_at: new Date(Date.now() - 4 * 60_000).toISOString(), finished_at: null, requested_by: 'admin', year: '2025', status: 'queued', load_id: null, problem: '', measures: [], progress: null };
+  const state = await mockRuns(page, { rows: [queued, finished] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('Queued', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Waiting for a task to start the run')).toBeVisible();
+  await expect(panel.getByText('4 min')).toBeVisible();
+  await expect(panel.getByText(/marked failed/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Start run now' })).toBeDisabled();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+  const before = state.polls;
+  state.rows = [{ ...running({ percent: 5 }), run_id: 'run-3' }, finished];
+  await tick(page, 12);
+  expect(state.polls).toBeGreaterThan(before); // it kept asking while queued
+  await expect(panel.getByText('Load: about 5% done')).toBeVisible();
+});

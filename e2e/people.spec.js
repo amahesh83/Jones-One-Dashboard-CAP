@@ -1,0 +1,175 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const VERSION = 7;
+
+const coverageRow = (company_code, more = {}) => ({
+  version: VERSION, company_code, date_from: '2026-01-01', date_to: '2026-01-31',
+  state: 'available', documents: 3, unclassified_documents: 0, reason: '',
+  ruleset: 'creator-classification-v1', company_name: 'Hidden Company Name', ...more,
+});
+
+const groupRow = (company_code, document_kind, classification, currency_code, amount_text, documents, more = {}) => ({
+  version: VERSION, company_code, document_kind, classification, currency_code, amount_text, documents,
+  basis: classification === 'BUSINESS' ? 'floor' : 'exact', label: '', ruleset: 'creator-classification-v1',
+  creator_name: 'Hidden Creator Name', ...more,
+});
+
+async function mockPeople(page, options = {}) {
+  const requests = [];
+  await page.route(/\/odata\/v4\/people\//, async (route) => {
+    const url = new URL(route.request().url());
+    const path = decodeURIComponent(url.pathname);
+    const query = url.searchParams;
+    requests.push({ path, query });
+    if (!path.endsWith('/Coverage') && !path.endsWith('/Groups')) return route.continue();
+    if (options.unpublished) {
+      return route.fulfill({ status: 424, contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }) });
+    }
+    if (options.empty) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }) });
+    const expected = query.get('expected_version');
+    if (expected && expected !== String(VERSION)) {
+      return route.fulfill({ status: 409, contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published snapshot changed' } }) });
+    }
+    const entity = path.endsWith('/Coverage') ? options.coverage : options.groups;
+    const selected = query.get('companies');
+    const scoped = selected === 'all' || !selected ? entity : entity.filter((row) => selected.split(',').includes(row.company_code));
+    const skip = Number(query.get('$skip') ?? 0);
+    const top = Number(query.get('$top') ?? 200);
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ value: scoped.slice(skip, skip + top) }) });
+  });
+  return { requests };
+}
+
+async function openPeople(page) {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'People', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'People report' })).toBeVisible();
+}
+
+test('an unpublished People service says Not loaded yet and offers no rows', async ({ page }) => {
+  const mock = await mockPeople(page, { unpublished: true });
+  await openPeople(page);
+  const panel = page.getByRole('region', { name: 'People report' });
+  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
+  expect(mock.requests).toHaveLength(1);
+  expect(mock.requests[0].path.endsWith('/Coverage')).toBe(true);
+  expect(mock.requests[0].query.get('companies')).toBe('S001,S002');
+  expect(mock.requests[0].query.get('$select')).not.toMatch(/name|creator/i);
+  expect(mock.requests[0].query.get('$orderby')).toBe('company_code');
+});
+
+test('an empty 200 response leaves publication state unknown rather than zero', async ({ page }) => {
+  await mockPeople(page, { empty: true });
+  await openPeople(page);
+  const panel = page.getByRole('region', { name: 'People report' });
+  await expect(panel.getByText('No row version was returned for this company scope. Publication state is unknown.')).toBeVisible();
+  await expect(panel.getByText('No coverage rows were returned for this company scope. Publication state is unknown.')).toBeVisible();
+  await expect(panel.getByText('No group rows were returned for this company scope. Empty rows do not establish a zero amount or zero document count.')).toBeVisible();
+  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+});
+
+test('published coverage and groups keep exact amount text, scope and no combined total', async ({ page }) => {
+  const coverage = [
+    coverageRow('S001', { documents: 3, unclassified_documents: 1 }),
+    coverageRow('S002', { documents: 1, unclassified_documents: 0 }),
+  ];
+  const groups = [
+    groupRow('S001', 'PO', 'BUSINESS', 'EUR', '12345678901234567890.123456', 1),
+    groupRow('S001', 'PR', 'TECHNICAL', 'EUR', '1E-7', 1),
+    groupRow('S001', 'PR', 'UNCLASSIFIED', 'JPY', '1E+50', 1),
+    groupRow('S002', 'PO', 'TECHNICAL', 'USD', '12.50', 1),
+  ];
+  const mock = await mockPeople(page, { coverage, groups });
+  await openPeople(page);
+  const panel = page.getByRole('region', { name: 'People report' });
+  await expect(panel.getByText('Data version 7')).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
+  await expect(panel.getByText('Synthetic calculation · not reconciled or certified to SAP')).toBeVisible();
+  await expect(panel.getByText(/dashboard date range \(none selected\) does not filter this publication/)).toBeVisible();
+
+  const coverageTable = panel.getByRole('region', { name: 'People coverage table' });
+  await expect(coverageTable.getByRole('row', { name: /S001.*2026-01-01.*2026-01-31.*available.*3.*1/ })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: /S002.*2026-01-01.*2026-01-31.*available.*1.*0/ })).toBeVisible();
+
+  const groupTable = panel.getByRole('region', { name: 'People groups table' });
+  for (const name of [
+    'S001 PO BUSINESS EUR 12345678901234567890.123456 1',
+    'S001 PR TECHNICAL EUR 1E-7 1',
+    'S001 PR UNCLASSIFIED JPY 1E+50 1',
+    'S002 PO TECHNICAL USD 12.50 1',
+  ]) await expect(groupTable.getByRole('row', { name })).toBeVisible();
+  await expect(groupTable.locator('tbody tr')).toHaveCount(4);
+  await expect(groupTable.locator('tfoot')).toHaveCount(0);
+  await expect(panel.getByText(/no combined total is shown/)).toBeVisible();
+  await expect(panel.getByText('Hidden Company Name')).toHaveCount(0);
+  await expect(panel.getByText('Hidden Creator Name')).toHaveCount(0);
+
+  const coverageReads = mock.requests.filter(({ path }) => path.endsWith('/Coverage'));
+  const groupReads = mock.requests.filter(({ path }) => path.endsWith('/Groups'));
+  expect(coverageReads).toHaveLength(1);
+  expect(groupReads).toHaveLength(1);
+  expect(coverageReads[0].query.get('companies')).toBe('S001,S002');
+  expect(coverageReads[0].query.get('$select')).not.toMatch(/name|creator/i);
+  expect(groupReads[0].query.get('companies')).toBe('S001,S002');
+  expect(groupReads[0].query.get('expected_version')).toBe('7');
+  expect(groupReads[0].query.get('$orderby')).toBe('company_code,document_kind,currency_code,classification');
+  expect(groupReads[0].query.get('$select')).toContain('amount_text');
+  expect(groupReads[0].query.get('$select')).not.toMatch(/name|creator/i);
+
+  await page.addScriptTag({ content: axe.source });
+  const violations = await panel.evaluate(async (el) => (await el.ownerDocument.defaultView.axe.run(el))
+    .violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) })));
+  expect(violations).toEqual([]);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  for (const name of ['People coverage table', 'People groups table']) {
+    const table = panel.getByRole('region', { name });
+    expect(await table.evaluate((el) => el.scrollWidth)).toBeGreaterThan(await table.evaluate((el) => el.clientWidth));
+    await table.focus();
+    await table.press('ArrowRight');
+    expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  }
+});
+
+test('a not_available company shows coverage counts only and no class figures', async ({ page }) => {
+  const coverage = [
+    coverageRow('S001', { documents: 2, unclassified_documents: 0 }),
+    coverageRow('S002', {
+      documents: 5, unclassified_documents: null, state: 'not_available',
+      reason: 'creator classification not available: no technical-creator list supplied',
+    }),
+  ];
+  const groups = [
+    groupRow('S001', 'PO', 'BUSINESS', 'EUR', '10.00', 1),
+    groupRow('S001', 'PR', 'TECHNICAL', 'EUR', '20.00', 1),
+  ];
+  await mockPeople(page, { coverage, groups });
+  await openPeople(page);
+  const panel = page.getByRole('region', { name: 'People report' });
+  const coverageTable = panel.getByRole('region', { name: 'People coverage table' });
+  const unavailable = coverageTable.getByRole('row', { name: /S002/ });
+  await expect(unavailable).toContainText('not_available');
+  await expect(unavailable).toContainText('classification not available');
+  await expect(unavailable).toContainText('5');
+  await expect(unavailable).toContainText('Not available');
+  await expect(unavailable).toContainText('creator classification not available: no technical-creator list supplied');
+  await expect(panel.getByText(/Classification is not available for S002/)).toBeVisible();
+  await expect(panel.getByText(/Only coverage counts are shown for that company/)).toBeVisible();
+  const groupTable = panel.getByRole('region', { name: 'People groups table' });
+  await expect(groupTable.locator('tbody tr')).toHaveCount(2);
+  await expect(groupTable.getByRole('row', { name: /S002/ })).toHaveCount(0);
+  await expect(groupTable.getByText('0', { exact: true })).toHaveCount(0);
+});

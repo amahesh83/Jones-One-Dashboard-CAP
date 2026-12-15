@@ -148,11 +148,13 @@ function Page({ view }) {
   }
 
   const versionChanged = error?.code === 'VersionChanged';
+  const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   return (
     <section className="po-counts" aria-label="Purchase order counts">
       <div className="po-counts-intro">
         <p className="eyebrow">PURCHASE ORDERS</p>
         <p className="po-counts-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
+        <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
         <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
         <p>PO headers count distinct documents from the same eligible line population shown as eligible PO lines. Vendor ORDERED PO counts remain separate by company, vendor code and currency.</p>
       </div>

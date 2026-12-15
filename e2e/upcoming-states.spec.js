@@ -45,3 +45,23 @@ test('PO Overview shows unpublished count coverage as not loaded', async ({ page
   await expect(card.getByRole('status')).toHaveText('Not loaded yet. No published data is available for this selection.');
   await expect(card.getByRole('alert')).toHaveCount(0);
 });
+test('PO Overview withdraws unavailable exports and offers refresh', async ({ page }) => {
+  await page.route(/\/odata\/v4\/po-counts\/(Companies|exportCompanies)/, (route) => {
+    if (route.request().url().includes('exportCompanies')) return route.fulfill({
+      status: 424, contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }),
+    });
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ value: [{ version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31', po_headers: 3, po_lines: 8 }] }),
+    });
+  });
+  await openReport(page, 'PO Overview');
+  const card = page.getByRole('region', { name: 'PO count coverage' });
+  await card.getByText('View company counts and service coverage').click();
+  await card.getByRole('button', { name: 'Export PO count coverage CSV' }).click();
+  await expect(card.getByRole('alert')).toContainText('The publication is no longer available');
+  await expect(card.getByRole('button', { name: 'Export PO count coverage CSV' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(card.locator('.po-overview-version')).toHaveText(/Service version 7/);
+});

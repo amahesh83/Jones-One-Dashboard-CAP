@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import RunPanel from './run-panel.jsx';
 import styles from './styles.js';
 
 const FEEDS_URL = 'odata/v4/feeds/feeds()';
@@ -104,6 +105,7 @@ function Page() {
   return (
     <>
       <style>{styles}</style>
+      <RunPanel />
       <section className="data-feeds" aria-label="Data Feeds catalogue">
         <header className="data-feeds-intro">
           <p className="data-feeds-eyebrow">DATA CATALOGUE</p>

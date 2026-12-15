@@ -985,7 +985,7 @@ test('each measure result is written the moment the measure ends, not only at th
 test('a stale lock is taken over by run id: a lock re-taken meanwhile by another run is not deleted', async () => {
   const db = await fresh();
   const old = await startRun(db, 'admin1', '2026');
-  await db.run(cds.ql.UPDATE('jod.load.RunLock').set({ since: new Date(Date.now() - 13 * 3_600_000).toISOString() }).where({ name: 'run' }));
+  await db.run(cds.ql.UPDATE('jod.load.RunLock').set({ heartbeat_at: new Date(Date.now() - 13 * 60_000).toISOString() }).where({ name: 'run' }));
   const fresh1 = await startRun(db, 'admin1', '2026');
   const [lockRow] = await lock(db);
   assert.equal(lockRow.run_id, fresh1);

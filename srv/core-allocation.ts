@@ -7,6 +7,8 @@ import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
 import { allocatePlanned, type AllocatedShare, type AllocationOptions, type PlannedLine } from './measures/allocation.ts';
 
 export const MAX_ALLOCATION_ROWS = 100_000;
+/** PO numbers per block of account-line reads. */
+export const ACCOUNT_BLOCK = 2000;
 export type AllocationSourceLine = Omit<PlannedLine, 'shares'> & { category: string };
 export type AllocationAccountRow = PlannedLine['shares'][number] & Pick<PlannedLine, 'company_code' | 'document_key' | 'line_key'>;
 type AccountShares = PlannedLine['shares'];
@@ -219,12 +221,18 @@ export async function buildAllocationFromLoad(
 
   // Account lines of the selected PO lines only (the load also holds EKKN rows of older POs and of lines that are not selected).
   const companyOf = new Map(selected.map((line) => [`${line.document_key}\0${line.line_key}`, line.company_code]));
-  const ekkn = (await db.run(SELECT.from('jod.raw.EKKN').where({ load_id, MANDT: load.client })))
-    .filter((row: any) => companyOf.has(`${row.EBELN}\0${row.EBELP}`));
+  // Read in blocks of PO numbers and only the columns used, so memory never holds the whole of EKKN (the agent has 512 MB).
   const byLine = new Map<string, any[]>();
-  for (const row of ekkn) {
-    const key = `${row.EBELN}\0${row.EBELP}`;
-    byLine.set(key, [...(byLine.get(key) ?? []), row]);
+  const documents = [...new Set(selected.map((line) => line.document_key))].sort();
+  for (let at = 0; at < documents.length; at += ACCOUNT_BLOCK) {
+    const rows = await db.run(SELECT.from('jod.raw.EKKN')
+      .columns('EBELN', 'EBELP', 'ZEKKN', 'MENGE', 'VPROZ', 'NETWR', 'KOSTL', 'PS_PSP_PNR', 'SAKTO')
+      .where({ load_id, MANDT: load.client, EBELN: { in: documents.slice(at, at + ACCOUNT_BLOCK) } }));
+    for (const row of rows) {
+      const key = `${row.EBELN}\0${row.EBELP}`;
+      if (!companyOf.has(key)) continue;
+      byLine.set(key, [...(byLine.get(key) ?? []), row]);
+    }
   }
   const accounts: AllocationAccountRow[] = [];
   let unusable = 0;

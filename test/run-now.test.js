@@ -559,7 +559,14 @@ test('Allocation splits the Committed amounts over the account lines and is chec
   assert.ok(figures.allocation_accounts.some((r) => r[1] >= 3), 'the scenario has a split over three accounts');
 
   const db = await withFactor();
+  // Account lines are read in blocks of PO numbers and only the columns used, never the whole of EKKN.
+  const seen = [];
+  const dbRun = db.run.bind(db);
+  db.run = (query, ...rest) => { seen.push(JSON.stringify(query)); return dbRun(query, ...rest); };
   const result = await run(db, await set(db, figures));
+  db.run = dbRun;
+  const accountReads = seen.filter((sql) => /jod\.raw\.EKKN/.test(sql));
+  assert.ok(accountReads.length > 0 && accountReads.every((sql) => /"in"/.test(sql) && /SAKTO/.test(sql) && /"columns"/.test(sql)), 'EKKN is read by PO list and column list');
   assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
   assert.equal(await activeVersion(db, 'allocation'), 1);
   const rows = await db.run(SELECT.from('jod.core.AllocationLines').where({ load_id: result.load_id }));

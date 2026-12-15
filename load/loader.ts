@@ -10,6 +10,7 @@ import cds from '@sap/cds';
 import { logEvent, memoryMb, runContext } from './events.ts';
 import { createHash } from 'node:crypto';
 import { Fenced } from './lock.ts';
+import { execSql, selectCount, selectRows } from './sql.ts';
 import { PLANNER_VERSION, PLANS, rawTable, type Ctx, type Plan, type Slice } from './plan.ts';
 
 export interface LoadOptions {
@@ -52,7 +53,6 @@ export interface LoadResult { load_id: string; status: 'complete' | 'failed'; pr
 
 const RELATION = /^"?[A-Za-z_][A-Za-z0-9_$]*"?(\."?[A-Za-z_][A-Za-z0-9_$]*"?)?$/;
 const memory = (error: unknown): boolean => /memory/i.test(error instanceof Error ? error.message : String(error));
-const count = (rows: Record<string, unknown>[]): number => Number(Object.values(rows[0] ?? { n: 0 })[0]);
 
 export function plainRelation(name: string): string {
   if (!RELATION.test(name)) throw new Error('Relation is not a plain name');
@@ -79,14 +79,14 @@ async function runSlice(db: any, ctx: Ctx, plan: Plan, slice: Slice, o: Required
   const from = relationFor(plan.table, o.relations, o.schema);
   return db.tx(async (tx: any) => {
     await o.fence?.(tx);
-    await tx.run(`INSERT INTO ${raw} (load_id, source, ${cols}) SELECT '${ctx.load_id}', '${o.source}', ${cols} FROM ${from} WHERE ${slice.where}`);
-    const loaded = count(await tx.run(`SELECT COUNT(*) AS n FROM ${raw} WHERE load_id = '${ctx.load_id}' AND (${slice.where})`));
-    const sourceRows = count(await tx.run(`SELECT COUNT(*) AS n FROM ${from} WHERE ${slice.where}`));
+    await execSql(tx, `INSERT INTO ${raw} (load_id, source, ${cols}) SELECT '${ctx.load_id}', '${o.source}', ${cols} FROM ${from} WHERE ${slice.where}`);
+    const loaded = await selectCount(tx, `SELECT COUNT(*) AS n FROM ${raw} WHERE load_id = '${ctx.load_id}' AND (${slice.where})`);
+    const sourceRows = await selectCount(tx, `SELECT COUNT(*) AS n FROM ${from} WHERE ${slice.where}`);
     if (sourceRows !== loaded) throw new Error(`Count differs for ${plan.table} (${slice.label}): source ${sourceRows}, loaded ${loaded}`);
     let trimmed = 0;
     if (plan.keep) {
-      await tx.run(`DELETE FROM ${raw} WHERE load_id = '${ctx.load_id}' AND (${slice.where}) AND NOT (${plan.keep(ctx)})`);
-      trimmed = loaded - count(await tx.run(`SELECT COUNT(*) AS n FROM ${raw} WHERE load_id = '${ctx.load_id}' AND (${slice.where})`));
+      await execSql(tx, `DELETE FROM ${raw} WHERE load_id = '${ctx.load_id}' AND (${slice.where}) AND NOT (${plan.keep(ctx)})`);
+      trimmed = loaded - await selectCount(tx, `SELECT COUNT(*) AS n FROM ${raw} WHERE load_id = '${ctx.load_id}' AND (${slice.where})`);
     }
     return { sourceRows, trimmed };
   });
@@ -97,9 +97,9 @@ export async function discardLoad(db: any, load_id: string): Promise<void> {
   if (!/^[0-9a-f-]{36}$/.test(load_id)) throw new Error('Not a load id');
   for (const name of Object.keys(db.model.definitions)) {
     if (!name.startsWith('jod.raw.') || name === 'jod.raw.Loads' || db.model.definitions[name].kind !== 'entity') continue;
-    await db.run(`DELETE FROM ${name.replaceAll('.', '_')} WHERE load_id = '${load_id}'`);
+    await execSql(db, `DELETE FROM ${name.replaceAll('.', '_')} WHERE load_id = '${load_id}'`);
   }
-  await db.run(`DELETE FROM jod_raw_Loads WHERE load_id = '${load_id}'`);
+  await execSql(db, `DELETE FROM jod_raw_Loads WHERE load_id = '${load_id}'`);
 }
 
 export async function loadFromSource(db: any, options: LoadOptions = {}): Promise<LoadResult> {
@@ -127,7 +127,7 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
     load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7,
     // The planner reads columns it aliased in lower case (k0, k, g, v). HANA answers a plain SQL string with upper-case names, so
     // the keys are lower-cased here; without it every slice was keyed on the text "undefined" and loaded nothing.
-    read: async (sql) => (await db.run(sql)).map((row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v]))),
+    read: (sql, columns) => selectRows(db, sql, columns),
   };
   await options.onStart?.(load_id);
   const tables = new Map<string, TableResult & { started: Date; finished: Date }>();
@@ -196,10 +196,10 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
       }
       // The plans of one table are contiguous, so the last one to end sets the table's finish time.
       t.finished = new Date();
-      t.loaded_rows = count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable(t.table)} WHERE load_id = '${load_id}'`));
+      t.loaded_rows = await selectCount(db, `SELECT COUNT(*) AS n FROM ${rawTable(t.table)} WHERE load_id = '${load_id}'`);
       const needs = plans.find((p) => p.table === plan.table && p.needs)?.needs;
       if (!problem && needs && lastPlan.get(plan.table) === index && t.loaded_rows === 0
-        && count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable(needs)} WHERE load_id = '${load_id}'`)) > 0) {
+        && await selectCount(db, `SELECT COUNT(*) AS n FROM ${rawTable(needs)} WHERE load_id = '${load_id}'`) > 0) {
         problem = `${plan.table}: loaded no rows although ${needs} has rows (the slices matched nothing)`;
         t.status = 'failed'; t.note = problem;
       }
@@ -254,7 +254,7 @@ async function prepareResume(db: any, load_id: string, now: { year: string; clie
   const logged: any[] = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id }));
   for (const row of logged) if (row.complete === true) finished.set(row.table_name, row);
   for (const table of new Set(plans.map((p) => p.table))) {
-    if (!finished.has(table)) await db.run(`DELETE FROM ${rawTable(table)} WHERE load_id = '${load_id}'`);
+    if (!finished.has(table)) await execSql(db, `DELETE FROM ${rawTable(table)} WHERE load_id = '${load_id}'`);
   }
   const keep = [...finished.keys()];
   const other = (column: string) => (keep.length ? { load_id, [column]: { 'not in': keep } } : { load_id });

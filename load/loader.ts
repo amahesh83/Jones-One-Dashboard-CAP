@@ -234,9 +234,28 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
     await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id }));
     return { load_id, status: 'complete', problem: '', tables: results, canary: true };
   }
-  await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'complete' }).where({ load_id }));
-  await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source, client, loaded_at: new Date().toISOString() }));
+  // The finish is ONE transaction, fenced and guarded (release gate B1). Header `complete` and the Loads row appear together or not at all,
+  // so the cleanup can never see a load that is "complete" with no Loads row and take its RAW rows. Two things can still beat us to it:
+  //  - the run lost its lock (fence throws Fenced): the load stays `loading` with its rows, for the process that took over;
+  //  - the cleanup claimed the load first (header no longer `loading`): the claim wins, we must not turn it back into complete.
+  try {
+    await db.tx(async (tx: any) => {
+      await options.fence?.(tx);
+      const claimed = await tx.run(UPDATE('jod.load.LoadHeader').set({ state: 'complete' }).where({ load_id, state: 'loading' }));
+      if (!claimed) throw new Discarded();
+      await tx.run(INSERT.into('jod.raw.Loads').entries({ load_id, source, client, loaded_at: new Date().toISOString() }));
+    });
+  } catch (error) {
+    if (error instanceof Fenced) return { load_id, status: 'failed', problem: error.message, tables: results };
+    if (error instanceof Discarded) return { load_id, status: 'failed', problem: error.message, tables: results };
+    throw error;
+  }
   return { load_id, status: 'complete', problem: '', tables: results };
+}
+
+/** The cleanup claimed this load (header no longer `loading`) before it could be marked complete; its rows are gone or going. */
+class Discarded extends Error {
+  constructor() { super('Load stopped: the clean-up of unfinished loads removed it before it was marked complete'); this.name = 'Discarded'; }
 }
 
 /** The unfinished load a resume would carry on, or null: newest `loading` header of this year, client and source, inside the window, whose run is not still running. */

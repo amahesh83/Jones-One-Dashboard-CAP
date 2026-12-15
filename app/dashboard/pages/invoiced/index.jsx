@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 // The Invoiced page: the card with its explanation, the rows, and the export.
 // One view stays on one data version; if a newer one is live the user is asked to refresh.
 import { useEffect, useRef, useState } from 'react';
@@ -109,7 +110,7 @@ function SupplierClasses({ view, version, onRefresh }) {
       <p className="supplier-class-note" role="note">
         Supplier-key mapping is not certified or reconciled to SAP. Amounts stay separate by company, basis and currency.
       </p>
-      {error && <p role="alert" className="supplier-class-error">
+      {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="supplier-class-error">
         {error.code === 'VersionChanged' ? 'The data version changed before this breakdown loaded. ' : `Supplier classes could not be loaded: ${error.message}. `}
         {error.code === 'VersionChanged' && <button type="button" onClick={onRefresh}>Refresh report</button>}
       </p>}
@@ -345,7 +346,7 @@ function Page({ view }) {
     <>
       <style>{styles}</style>
       <AppliedScope view={view} />
-      {error && (
+      {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && (
         <p role="alert">
           {changed ? 'The data has changed since this view was loaded. ' : `${error.message} `}
           {changed && <button type="button" onClick={load}>Refresh</button>}

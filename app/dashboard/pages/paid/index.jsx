@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import paidStyles from './styles.js';
@@ -175,7 +176,7 @@ function Page({ view }) {
         <p>Applied company scope: <strong>{view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}</strong></p>
         <p>Applied month scope: <strong>{appliedMonths}</strong></p>
       </div>
-      {error && <p role="alert" className="paid-error">
+      {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="paid-error">
         {versionChanged ? 'The data version changed while this report was loading, paging or exporting. Previous rows are withheld. ' : `Paid rows could not be loaded: ${error.message}. `}
         {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
       </p>}

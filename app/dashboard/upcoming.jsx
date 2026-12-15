@@ -1,6 +1,7 @@
 // Navigation only. These destinations have no published screen or service action yet.
 const groups = [
   ['procurement', 'Procurement', [
+    ['no-receipt', 'PO lines with no receipt', 'The eligible line detail and receipt evidence for this exception are not available yet.'],
     ['po-detail', 'PO detail', 'The order-line list and its reconciliation contract are still pending.'],
     ['open-commitment-detail', 'Open Commitment detail', 'The line-level amounts needed to explain the grouped report are not available yet.'],
     ['requisitions', 'Requisitions', 'Requisition backlog and release information are not available yet.'],

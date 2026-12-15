@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import styles from './styles.js';
@@ -173,7 +174,7 @@ function Page({ view }) {
       <p>Applied company scope: <strong>{companies}</strong></p>
       <p>Applied document-date scope: <strong>{appliedDates}</strong></p>
     </div>
-    {error && <p role="alert" className="committed-error">
+    {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="committed-error">
       {versionChanged ? 'The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld. '
         : `Committed rows could not be loaded or exported: ${error.message}. `}
       {versionChanged && <button type="button" onClick={() => { generationRef.current += 1; setReload((value) => value + 1); }}>Refresh report</button>}

@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import styles from './styles.js';
@@ -205,7 +206,7 @@ function Page({ view }) {
       <p>The dashboard date range ({dates}) is not applied to this report. The data load timestamp appears in Coverage.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
     </div>
-    {error && <p role="alert" className="invoice-timing-error">
+    {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="invoice-timing-error">
       {versionChanged ? 'The publication version changed while this report was loading, paging, or exporting. Previous values and export actions are withheld. '
         : `Invoice Timing could not be loaded or exported: ${error.message}. `}
       <button type="button" onClick={refresh}>{versionChanged ? 'Refresh report' : 'Retry report'}</button>

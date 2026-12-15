@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { dated, text } from '../../api.js';
 import styles from './styles.js';
@@ -87,7 +88,7 @@ function Section({ name, state, refresh, children }) {
   return <section className="today-card" aria-label={name}>
     <h2>{name}</h2>
     {state.loading && <p role="status" className="today-status">Loading {name.toLowerCase()}…</p>}
-    {state.error && <p role="alert" className="today-error">
+    {state.error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : state.error && <p role="alert" className="today-error">
       {state.error.code === 'VersionChanged' ? `The ${name} data version changed. This section’s previous values are withheld. ` : `${name} could not be loaded: ${state.error.message}. `}
       <button type="button" onClick={refresh}>Refresh report</button>
     </p>}

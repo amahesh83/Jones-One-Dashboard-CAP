@@ -1,3 +1,4 @@
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { text } from '../../api.js';
 import styles from './styles.js';
@@ -238,7 +239,7 @@ function Page({ view }) {
           <button className="button button-primary" type="submit">Apply filters</button>
         </form>
         <p className="fiscal-trend-scope"><strong>Company scope:</strong> {view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}</p>
-        {error && <p role="alert" className="fiscal-trend-error">
+        {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="fiscal-trend-error">
           {versionChanged ? 'The fiscal-period version changed while this report was open. Previous rows are withheld. ' : `Fiscal periods could not be loaded: ${error.message}. `}
           {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
         </p>}

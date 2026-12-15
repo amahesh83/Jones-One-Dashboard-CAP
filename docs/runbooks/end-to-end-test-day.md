@@ -112,7 +112,7 @@ Not wired, so they never appear in a run: payables ageing, People, Descriptions,
 
 | Check | Why it matters | How |
 |---|---|---|
-| Lines the PO ledger left out | The views must exclude the same lines or the first net check fails | `SELECT COMPANY, REASON, "COUNT" FROM "[CONTAINER_SCHEMA]"."JOD_CORE_LEDGERNOTES"` (names **Unverified**); compare with the oracle's own exclusions |
+| Lines the PO ledger left out | The views must exclude the same lines or the first net check fails | `SELECT MEASURE, COMPANY_CODE, REASON, ITEMS FROM "[CONTAINER_SCHEMA]"."JOD_CORE_LEDGERNOTES" WHERE LOAD_ID = '[LOAD_ID]'` (the table name is CAP's usual mapping, **Unverified**); compare with the oracle's own exclusions |
 | Ageing lines outside the look-back window | The run refuses ("... outside the look-back window") | The message says so; widen the setting only by a decision |
 | Screens | A published measure should now show FY2025 numbers | Sign in as an admin; screens with an unpublished measure keep the empty state, not zeros |
 

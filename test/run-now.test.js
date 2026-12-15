@@ -82,7 +82,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);
@@ -579,6 +579,31 @@ test('Allocation splits the Committed amounts over the account lines and is chec
   await refuse({ ...figures, allocation_accounts: figures.allocation_accounts.map((r, i) => (i ? r : [r[0], r[1] + 1, r[2]])) }, /account row controls do not reconcile/);
   await refuse({ ...figures, allocation_accounts: figures.allocation_accounts.map((r, i) => (i ? r : [r[0], r[1], r[2] + 1])) }, /differ from the source/);
   await refuse({ ...figures, committed: figures.committed.map((r, i) => (i ? r : [...r.slice(0, 5), r[5] + 1])) }, /source totals do not reconcile/);
+});
+
+test('Invoice timing pairs each invoice with its single goods receipt and is checked against the source\'s invoice and ambiguous counts', async () => {
+  // Counted by hand from the scenario's EKBE file (client 300, invoice receipts posted in 2026): S001 has four (4500000001 has two goods
+  // receipts, so it is ambiguous; 4500000002, 5600000001 and 4500000008 have one each), S002 has one (4500000006).
+  const run = (db, rows) => addRelation(db, 'TIM', ['BUKRS', 'PERIOD', 'INVOICES', 'AMBIGUOUS'], rows).then(() => runNow(db, 'admin1', {
+    load: { year: '2026', source: 'qas-extract' }, measures: ['invoice-timing'],
+    controls: configuredControls({ timing_invoices: { relation: 'TIM', columns: { company_code: 'BUKRS', period: 'PERIOD', invoices: 'INVOICES', ambiguous: 'AMBIGUOUS' } } }) }));
+  const db = await fresh(null, 'purchasing');
+  // The source gives months; they are added. A 2025 row belongs to another year and is not read.
+  const result = await run(db, [['S001', '202601', 3, 1], ['S001', '202602', 1, 0], ['S002', '202602', 1, 0], ['S001', '202512', 9, 9]]);
+  assert.deepEqual([result.status, result.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+  assert.equal(await activeVersion(db, 'invoice-timing'), 1);
+  const groups = await db.run(SELECT.from('jod.core.TimingGroups').where({ load_id: result.load_id }));
+  const byCompany = Object.fromEntries(groups.map((g) => [g.company_code, g]));
+  // S001 lags: 4500000002 22 Jan to 31 Jan = 9, 5600000001 25 Jan to 5 Feb = 11, 4500000008 27 Jan to 10 Feb = 14; median 11.
+  assert.deepEqual([byCompany.S001.measured, byCompany.S001.unknown, byCompany.S001.ambiguous_invoices, Number(byCompany.S001.median_days)], [3, 0, 1, 11]);
+  assert.deepEqual([byCompany.S002.measured, byCompany.S002.ambiguous_invoices, Number(byCompany.S002.median_days)], [1, 0, 17]);
+
+  // One invoice more, or one ambiguous less, in the source: the run is refused. A company the source lists nothing for must have none.
+  for (const wrong of [[['S001', '202601', 5, 1], ['S002', '202601', 1, 0]], [['S001', '202601', 4, 0], ['S002', '202601', 1, 0]], [['S001', '202601', 4, 1]]]) {
+    const bad = await run(await fresh(null, 'purchasing'), wrong);
+    assert.equal(bad.measures[0].status, 'build-failed');
+    assert.match(bad.measures[0].problem, /invoice counts differ from the source for/);
+  }
 });
 
 test('the ageing settings in the run are the ones in config/commitment-ageing.json', () => {

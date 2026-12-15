@@ -7,7 +7,8 @@ import cds from '@sap/cds';
 import { configuredControls, controlsFromRelation } from '../load/controls.ts';
 import { AGEING_SETTINGS, discardOrphanLoads, executeRun, failInterruptedRuns, runNow, startRun, startSweeper } from '../load/run-now.ts';
 import { runProgress } from '../load/progress.ts';
-import { instanceId, startHeartbeat } from '../load/lock.ts';
+import { Fenced, fenceLock, instanceId, startHeartbeat } from '../load/lock.ts';
+import { findResumable, loadFromSource } from '../load/loader.ts';
 import { installCrashGuard, recordCrash } from '../srv/crash-guard.ts';
 import { EventEmitter } from 'node:events';
 import { loadSynthetic, parseCsv } from '../load/synthetic.ts';
@@ -867,6 +868,92 @@ test('start-up recovery fails only runs whose heartbeat stopped; a crash fails o
   const orphan = await startRun(db, 'admin1', '2026');
   await db.run(cds.ql.DELETE.from('jod.load.RunLock'));
   assert.deepEqual(await failInterruptedRuns(db, undefined, { staleOnly: true }), [orphan]);
+});
+
+const rawCounts = async (db, load_id) => Object.fromEntries(await Promise.all(rawTables.map(async (t) => [t, (await db.run(SELECT.from(`jod.raw.${t}`).where({ load_id }))).length])));
+
+test('a cut-off load is resumed per table under the same load id and ends up identical to an uninterrupted one', async () => {
+  const clean = await fresh();
+  const reference = await runNow(clean, 'admin1', config());
+  const wanted = await rawCounts(clean, reference.load_id);
+
+  const db = await fresh();
+  // The load is displaced (its lock is taken) at its sixth slice: the tables before it are done, the one it was in has part of its rows.
+  let slices = 0;
+  const options = { year: '2026', source: 'qas-extract' };
+  const cut = await loadFromSource(db, { ...options, fence: async () => { if ((slices += 1) === 6) throw new Fenced(); } });
+  assert.equal(cut.status, 'failed');
+  assert.match(cut.problem, /took over the run lock/);
+  const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id: cut.load_id }));
+  assert.equal(header.state, 'loading', 'a displaced load is left for the process that took over');
+  const done = (await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: cut.load_id }))).filter((r) => r.complete === true).map((r) => r.table_name);
+  assert.ok(done.length >= 1 && done.length < rawTables.length, `some tables finished (${done.join(',')})`);
+  const partial = await rawCounts(db, cut.load_id);
+  assert.ok(Object.values(partial).some((n) => n > 0), 'rows were left');
+  // A kill leaves no log row for the table it was in: remove the failed table's row as a real kill would.
+  await db.run(cds.ql.DELETE.from('jod.load.LoadLog').where({ load_id: cut.load_id, complete: false }));
+  await db.run(cds.ql.INSERT.into('jod.load.LoadProgress').entries({ load_id: cut.load_id, seq: 999, table_name: 'ZZ_PARTIAL', slice_label: 'x', loaded_rows: 5, seconds: 0, finished_at: new Date().toISOString() }));
+
+  assert.equal(await findResumable(db, { year: '2026', client: '300', source: 'other-label' }), null, 'a different source is never resumed');
+  assert.equal(await findResumable(db, { year: '2025', client: '300', source: 'qas-extract' }), null, 'nor a different year');
+  assert.equal(await findResumable(db, { ...options, client: '300' }), cut.load_id);
+
+  const result = await runNow(db, 'admin1', { ...config(), resume: true });
+  assert.deepEqual([result.status, result.problem], ['published', '']);
+  assert.equal(result.load_id, cut.load_id, 'same load id');
+  assert.deepEqual(await rawCounts(db, result.load_id), wanted, 'row for row the same as an uninterrupted load: nothing doubled, nothing missing');
+  const log = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: result.load_id }));
+  assert.ok(log.every((r) => r.complete === true && r.status === 'ok'));
+  assert.equal((await db.run(SELECT.from('jod.load.LoadProgress').where({ load_id: result.load_id, table_name: 'ZZ_PARTIAL' }))).length, 0, 'progress of the redone tables is cleared');
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: result.run_id }));
+  assert.equal(run.resumed_from, cut.load_id);
+  const [after] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id: cut.load_id }));
+  assert.equal(after.state, 'complete');
+  assert.equal(await findResumable(db, { ...options, client: '300' }), null, 'a finished load is not resumable');
+});
+
+test('without resume a new load starts; a cut-off load older than 24 hours is not resumed and is cleaned up at start-up', async () => {
+  const db = await fresh();
+  let slices = 0;
+  const cut = await loadFromSource(db, { year: '2026', source: 'qas-extract', fence: async () => { if ((slices += 1) === 4) throw new Fenced(); } });
+  const plain = await runNow(db, 'admin1', config());
+  assert.notEqual(plain.load_id, cut.load_id, 'resume is only on request');
+  // Start-up cleanup keeps a resumable load (younger than 24 hours) and removes it once it is older.
+  assert.deepEqual(await discardOrphanLoads(db), []);
+  await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ started_at: new Date(Date.now() - 25 * 3_600_000).toISOString() }).where({ load_id: cut.load_id }));
+  assert.equal(await findResumable(db, { year: '2026', client: '300', source: 'qas-extract' }), null);
+  assert.deepEqual(await discardOrphanLoads(db), [cut.load_id]);
+  const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id: cut.load_id }));
+  assert.equal(header.state, 'discarded');
+  assert.equal(Object.values(await rawCounts(db, cut.load_id)).reduce((a, b) => a + b, 0), 0);
+});
+
+test('the beat never writes the lock row that every slice transaction holds, so a long slice cannot look dead', async () => {
+  const db = await fresh();
+  const run_id = await startRun(db, 'a', '2026');
+  const seen = [];
+  const dbRun = db.run.bind(db);
+  db.run = (query, ...rest) => { seen.push(JSON.stringify(query)); return dbRun(query, ...rest); };
+  const beat = startHeartbeat(db, run_id, undefined, 10);
+  await sleep(100);
+  beat.stop();
+  db.run = dbRun;
+  assert.ok(seen.some((q) => /"UPDATE"/.test(q) && /jod\.load\.Runs/.test(q)), 'the beat writes the run row');
+  assert.ok(seen.every((q) => !(/"UPDATE"/.test(q) && /jod\.load\.RunLock/.test(q))), 'and never updates the lock row (the fence does, inside the slice)');
+});
+
+test('a resume with another plan, source or age is refused, and a slice of a displaced run cannot commit', async () => {
+  const db = await fresh();
+  let slices = 0;
+  const cut = await loadFromSource(db, { year: '2026', source: 'qas-extract', fence: async () => { if ((slices += 1) === 3) throw new Fenced(); } });
+  const shorter = [{ table: 'T001', slices: async () => [{ label: 'a', where: "MANDT = '300'" }] }];
+  await assert.rejects(loadFromSource(db, { year: '2026', source: 'qas-extract', resume: cut.load_id, plans: shorter }), /load plan differs/);
+  await assert.rejects(loadFromSource(db, { year: '2026', source: 'qas-other', resume: cut.load_id }), /differs/);
+  await assert.rejects(loadFromSource(db, { year: '2026', source: 'qas-extract', resume: '11111111-1111-4111-8111-111111111111' }), /not an unfinished one/);
+  // The fence is in the slice's own transaction: with the lock row somebody else's, nothing of the slice is left.
+  const run_id = await startRun(db, 'a', '2026');
+  await db.run(cds.ql.UPDATE('jod.load.RunLock').set({ run_id: 'someone-else' }));
+  await assert.rejects(db.tx((tx) => fenceLock(tx, run_id)), (e) => e instanceof Fenced);
 });
 
 test('start-up cleanup removes the RAW rows of a cut-off load, keeps finished loads and a load a live run is writing', async () => {

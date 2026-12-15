@@ -66,13 +66,19 @@ test('registered report actions work by keyboard and the directory fits small sc
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
     if (width === 320) {
       const procurement = reopenedDirectory.getByRole('article', { name: 'Procurement' });
-      const overlaps = await procurement.evaluate((card) => {
-        const title = card.querySelector('h2').getBoundingClientRect();
+      const geometry = await procurement.evaluate((card) => {
+        const titleRange = globalThis.document.createRange();
+        titleRange.selectNodeContents(card.querySelector('h2'));
+        const textRects = [...titleRange.getClientRects()];
         const status = card.querySelector('.business-area-status').getBoundingClientRect();
-        return title.left < status.right && title.right > status.left
-          && title.top < status.bottom && title.bottom > status.top;
+        return {
+          hasRenderedTitle: textRects.length > 0,
+          overlaps: textRects.some((text) => text.left < status.right && text.right > status.left
+            && text.top < status.bottom && text.bottom > status.top),
+        };
       });
-      expect(overlaps).toBe(false);
+      expect(geometry.hasRenderedTitle).toBe(true);
+      expect(geometry.overlaps).toBe(false);
     }
   }
 });

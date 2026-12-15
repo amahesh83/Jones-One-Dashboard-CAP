@@ -17,8 +17,12 @@ export async function buildInvoiced(db: any, load_id: string): Promise<void> {
   // Client filter on every read; TCURX is the one table without a client.
   const read = (table: string): Promise<Raw[]> => db.run(SELECT.from(`jod.raw.${table}`)
     .where(table === 'TCURX' ? { load_id } : { load_id, MANDT: load.client }));
-  const tables = ['T001', 'TCURX', 'EKKO', 'EKBE', 'RBKP', 'RSEG', 'RBCO', 'BKPF', 'BSIK', 'BSAK'];
-  const [t001, tcurx, ekko, ekbe, rbkp, rseg, rbco, bkpf, bsik, bsak] = await Promise.all(tables.map(read));
+  const tables = ['T001', 'TCURX', 'EKKO', 'RBKP', 'RSEG', 'RBCO', 'BKPF', 'BSIK', 'BSAK'];
+  // Only invoice receipts (history kind 2) are ever used from EKBE, so the other half of it is never read into memory.
+  const [[t001, tcurx, ekko, rbkp, rseg, rbco, bkpf, bsik, bsak], ekbe] = await Promise.all([
+    Promise.all(tables.map(read)),
+    db.run(SELECT.from('jod.raw.EKBE').where({ load_id, MANDT: load.client, VGABE: '2' })) as Promise<Raw[]>,
+  ]);
 
   const currencies = Object.fromEntries(t001.map((r) => [r.BUKRS, r.WAERS]));
   const options: InvoiceOptions = {

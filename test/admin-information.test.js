@@ -80,7 +80,7 @@ test('data as of: nothing is live before a publish, the live version and load ti
 });
 
 test('a sheet without published data has no measure id and no version', async () => {
-  const unpublished = (await measures()).find((m) => m.sheet === 'incomplete-origin');
+  const unpublished = (await measures()).find((m) => m.sheet === 'descriptions');
   assert.deepEqual([unpublished.measure, unpublished.live_version, unpublished.loaded_at], [null, null, null]);
 });
 

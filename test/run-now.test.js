@@ -1308,3 +1308,21 @@ test('Received reads PO items and history in blocks and gives the same events wh
   const big = seen.filter((q) => /jod\.raw\.(EKPO|EKBE)/.test(q) && !/DISTINCT|distinct/.test(q));
   assert.ok(big.length > 2 && big.every((q) => /"in"/.test(q)), 'EKPO and EKBE are read by PO list');
 });
+
+test('start-up cleanup works when the database answers plain SQL with upper-case column names (HANA), and leaves a load id it did not make alone', async () => {
+  const db = await fresh();
+  const finished = await runNow(db, 'admin1', config());
+  const raw = { source: 'qas-extract', MANDT: '300', BUKRS: 'ZZ', WAERS: 'EUR' };
+  const cutOff = '88888888-8888-4888-8888-888888888888';
+  await db.run(cds.ql.INSERT.into('jod.raw.T001').entries([{ load_id: cutOff, ...raw }, { load_id: 'pilot-copy-by-hand', ...raw }]));
+  // HANA returns LOAD_ID and N for `SELECT load_id, COUNT(*) AS n ...`; SQLite returns them as written.
+  const original = db.run.bind(db);
+  db.run = async (...args) => {
+    const rows = await original(...args);
+    if (typeof args[0] === 'string' && /^SELECT load_id, COUNT\(\*\) AS n/.test(args[0])) return rows.map((r) => ({ LOAD_ID: r.load_id, N: r.n }));
+    return rows;
+  };
+  assert.deepEqual(await discardOrphanLoads(db), [cutOff]);
+  const left = (await db.run(SELECT.from('jod.raw.T001'))).map((r) => r.load_id);
+  assert.ok(left.includes(finished.load_id) && left.includes('pilot-copy-by-hand') && !left.includes(cutOff));
+});

@@ -443,8 +443,10 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
   for (const [name, def] of Object.entries<any>(db.model.definitions)) {
     if (!name.startsWith('jod.raw.') || name === 'jod.raw.Loads' || def.kind !== 'entity') continue;
     for (const row of await db.run(`SELECT load_id, COUNT(*) AS n FROM ${name.replaceAll('.', '_')} GROUP BY load_id`)) {
-      found.add(row.load_id);
-      counts.set(row.load_id, [...(counts.get(row.load_id) ?? []), `${name.slice(8)} ${Number(row.n)}`]);
+      // HANA answers a plain SQL string with upper-case column names (LOAD_ID, N), SQLite with the names as written.
+      const id = String(row.load_id ?? row.LOAD_ID ?? '');
+      found.add(id);
+      counts.set(id, [...(counts.get(id) ?? []), `${name.slice(8)} ${Number(row.n ?? row.N)}`]);
     }
   }
   // Read AFTER the scan: a load that started during the scan registered itself before its first write, so it shows here.
@@ -455,11 +457,16 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
   const resumable = new Set(headers.filter((h) => h.state === 'loading' && Date.now() - new Date(h.started_at).getTime() <= RESUME_WINDOW_MS).map((h) => h.load_id));
   const orphans = [...found].filter((id) => !finished.has(id) && !live.has(id) && !resumable.has(id));
   for (const id of orphans) {
+    // Only loads this app made (a UUID) are removed. Anything else in RAW (a copy made by hand, an empty id) is left and logged.
+    if (!/^[0-9a-f-]{36}$/.test(id)) {
+      (cds as any).log('run').warn(`Leaving RAW rows with load id "${id}" alone: not a load id this app made (${counts.get(id)?.join(', ')})`);
+      continue;
+    }
     (cds as any).log('run').warn(`Removing unfinished load ${id} from RAW (no Loads row): ${counts.get(id)?.join(', ')}`);
     await discardLoad(db, id);
     await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id: id }));
   }
-  return orphans;
+  return orphans.filter((id) => /^[0-9a-f-]{36}$/.test(id));
 }
 
 /**

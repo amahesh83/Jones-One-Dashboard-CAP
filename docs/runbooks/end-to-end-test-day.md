@@ -106,7 +106,7 @@ Controls are mapped in `oracle-as-control-source.md` (one row per measure). The 
 | `paid` | Cannot pass yet | The oracle lacks the classes `NON_CASH_21` and `UNCLASSIFIED` (see "What would let Paid publish" in the Fiscal periods runbook note, next PR adds the SQL). Expected: `not-published` |
 | `fiscal-periods`, `invoice-timing`, `lifecycle` | After their PRs are on the head you deploy | Fiscal: "not a calendar-month variant (K4) for ..." names the company and variant; that is a decision for the owner, not a bug. Lifecycle: statuses differ for the group named |
 
-Not wired, so they never appear in a run: payables ageing, People, Descriptions, the Lifecycle payment half.
+Not wired, so they never appear in a run: payables ageing, People, Descriptions. **Lifecycle** shows PO-line statuses (delivery, invoice) only: payment statuses and down-payment counts stay empty on purpose in the first test. Payment status compares settled net with invoice net, but Invoiced is net of tax and SAP clearing amounts are gross; the owner and Finance choose how to split them (apportion by net/gross ratio, or compare gross to gross) before it is built.
 
 ## Checks that are not in the run
 

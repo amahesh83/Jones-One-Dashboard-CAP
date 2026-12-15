@@ -10,7 +10,7 @@ import cds from '@sap/cds';
 import { logEvent, memoryMb, runContext } from './events.ts';
 import { createHash } from 'node:crypto';
 import { Fenced } from './lock.ts';
-import { PLANNER_VERSION, PLANS, rawTable, type Ctx, type Plan, type Slice } from './plan.ts';
+import { lit, PLANNER_VERSION, PLANS, rawTable, type Ctx, type Plan, type Slice } from './plan.ts';
 
 export interface LoadOptions {
   year?: string;
@@ -28,6 +28,8 @@ export interface LoadOptions {
   /** Compare every slice with the source's own count for the same filter. On by default; a run may not switch it off. */
   countCheck?: true;
   plans?: Plan[];
+  /** A canary: load only this company code (and the first month of EKBE), count and check as usual, then discard the load. It is never registered in `Loads`, so nothing can build from it. */
+  canaryCompany?: string;
   /** Called with the new load id before anything is written to RAW, so the caller can record it and clean up after a crash. */
   onStart?: (load_id: string) => Promise<void>;
   /** Checked before every slice; true stops the load (the run lost its lock to another process). */
@@ -48,7 +50,7 @@ export interface TableResult {
   table: string; slices: number; retries: number; source_rows: number; loaded_rows: number; trimmed_rows: number; seconds: number;
   status: 'ok' | 'failed'; note: string;
 }
-export interface LoadResult { load_id: string; status: 'complete' | 'failed'; problem: string; tables: TableResult[] }
+export interface LoadResult { load_id: string; status: 'complete' | 'failed'; problem: string; tables: TableResult[]; canary?: boolean }
 
 const RELATION = /^"?[A-Za-z_][A-Za-z0-9_$]*"?(\."?[A-Za-z_][A-Za-z0-9_$]*"?)?$/;
 const memory = (error: unknown): boolean => /memory/i.test(error instanceof Error ? error.message : String(error));
@@ -110,9 +112,12 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   if (!/^\d{4}$/.test(year) || !/^\d{3}$/.test(client)) throw new Error('Year is four digits and client is three');
   if (!/^[a-z][a-z0-9-]{1,19}$/.test(source) || source === 'synthetic') throw new Error('A real load needs its own source label, never synthetic');
   if (options.countCheck !== undefined && options.countCheck !== true) throw new Error('The count check cannot be switched off');
+  if (options.canaryCompany !== undefined && (!/^[A-Za-z0-9]{1,4}$/.test(options.canaryCompany) || options.resume)) throw new Error('A canary names one company code (letters and digits) and cannot resume');
   const attempts = options.attempts ?? 2;
   const plans = options.plans ?? PLANS;
   const signature = planSignature(plans);
+  // A canary's header can never match a real plan, so a canary that is cut off (crash, lock lost) is never resumed and is removed at start-up.
+  const header_plan = options.canaryCompany ? `canary-${signature.slice(0, 9)}` : signature;
   const lastPlan = new Map<string, number>(plans.map((p, i) => [p.table, i]));
   const finished = new Map<string, any>();   // tables a resumed load already has, from their log rows
   let seq = 0;
@@ -121,10 +126,10 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
     load_id = options.resume;
     seq = await prepareResume(db, load_id, { year, client, source, plan: signature }, plans, finished);
   } else {
-    await db.run(INSERT.into('jod.load.LoadHeader').entries({ load_id, year, client, source, plan: signature, started_at: new Date().toISOString(), state: 'loading' }));
+    await db.run(INSERT.into('jod.load.LoadHeader').entries({ load_id, year, client, source, plan: header_plan, started_at: new Date().toISOString(), state: 'loading' }));
   }
   const ctx: Ctx = {
-    load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7,
+    load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7, company: options.canaryCompany,
     // The planner reads columns it aliased in lower case (k0, k, g, v). HANA answers a plain SQL string with upper-case names, so
     // the keys are lower-cased here; without it every slice was keyed on the text "undefined" and loaded nothing.
     read: async (sql) => (await db.run(sql)).map((row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v]))),
@@ -204,6 +209,10 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
         t.status = 'failed'; t.note = problem;
       }
       await logTable(t, !problem && lastPlan.get(plan.table) === index);
+      if (!problem && options.canaryCompany && plan.table === 'T001' && lastPlan.get('T001') === index
+        && count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable('T001')} WHERE load_id = '${load_id}' AND BUKRS = ${lit(options.canaryCompany)}`)) === 0) {
+        problem = `Canary company ${options.canaryCompany} is not in T001 of client ${client}`;   // stops at once, before the big tables
+      }
     }
   } catch (error) {
     problem ||= `Load stopped: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
@@ -218,6 +227,12 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
     }
     if (unexpected && !fenced) throw unexpected;
     return { load_id, status: 'failed', problem, tables: results };
+  }
+  if (options.canaryCompany) {
+    // The rows go: no Loads row, so no build can use them.
+    await discardLoad(db, load_id);
+    await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id }));
+    return { load_id, status: 'complete', problem: '', tables: results, canary: true };
   }
   // The finish is ONE transaction, fenced and guarded (release gate B1). Header `complete` and the Loads row appear together or not at all,
   // so the cleanup can never see a load that is "complete" with no Loads row and take its RAW rows. Two things can still beat us to it:

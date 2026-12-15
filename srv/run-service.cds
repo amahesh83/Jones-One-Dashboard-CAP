@@ -42,7 +42,7 @@ service RunService {
   // Starts a run and returns at once. 409 RunInProgress while another run holds the lock.
   // With resume = true, an unfinished load of the same year, client and source (cut off less than 24 hours ago) is carried on:
   // the tables it finished are kept and the rest are redone. Without it, or when there is none, a new load starts.
-  action runNow(resume : Boolean) returns String(36);
+  action runNow(resume : Boolean, canary : String(4)) returns String(36);
 
   // The 20 newest runs, newest first.
   function runs() returns many RunRow;

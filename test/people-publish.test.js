@@ -132,7 +132,8 @@ test('unavailable classification retains only coverage counts, and exact amount 
   await assert.rejects(buildPeople(db, collisionLoad, collisionInput), /cannot expose a creator identifier/);
   assert.equal((await db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id: collisionLoad }))).length, 0);
 
-  const preciseLoad = await syntheticLoad(db);
+  const preciseDb = await database();
+  const preciseLoad = await syntheticLoad(preciseDb);
   const preciseInput = { ...input, rows: [rows[0]], companies: new Set(['C1']) };
   preciseInput.rows = [{ ...rows[0], amount: '1E-7' }];
   const preciseExpected = {
@@ -141,10 +142,10 @@ test('unavailable classification retains only coverage counts, and exact amount 
     coverage: [{ company_code: 'C1', date_from: input.start, date_to: input.end, state: 'available',
       documents: 1, unclassified_documents: 0, reason: '', ruleset: 'creator-classification-v1' }],
   };
-  await buildPeople(db, preciseLoad, preciseInput);
-  const exact = await stagePeople(db, preciseLoad, preciseExpected);
+  await buildPeople(preciseDb, preciseLoad, preciseInput);
+  const exact = await stagePeople(preciseDb, preciseLoad, preciseExpected);
   assert.equal(exact.status, 'checked');
-  await publishPeople(db, exact.version);
-  const stored = await db.run(SELECT.from('jod.mart.PeopleGroups').where({ version: exact.version }));
+  await publishPeople(preciseDb, exact.version);
+  const stored = await preciseDb.run(SELECT.from('jod.mart.PeopleGroups').where({ version: exact.version }));
   assert.equal(stored[0].amount_text, '1E-7');
 });

@@ -269,6 +269,39 @@ test('a key list of tens of thousands of values is cut into IN lists in well und
   assert.match(out[0].where, /EBELN IN \('4500000000', '4500000001'/);
 });
 
+test('a key list drops repeated values and asks SQL for DISTINCT ones (a chain has several TDPC20 rows)', async () => {
+  const { byList } = await import('../load/plan.ts');
+  let sql = '';
+  const rows = ['D1', 'D1', 'D1', 'D2', 'D2', 'D3'].map((v) => ({ g: 'C1', v }));
+  const out = await byList({ col: 'DPCNR', by: 'BUKRS', sources: [{ table: 'SAPPCE_TDPC20' }] }, () => "MANDT = '300'")(
+    { load_id: 'x', client: '300', year: '2025', listSize: 2, windowDays: 7, read: async (text) => { sql = text; return rows; } });
+  assert.match(sql, /^SELECT DISTINCT /);
+  assert.deepEqual(out.map((s) => s.label), ['BUKRS C1, DPCNR D1..D2', 'BUKRS C1, DPCNR D3..D3']);
+});
+
+test('chains with several TDPC20 rows load once each when the chain list is cut into small IN lists', async () => {
+  // The first canary on jod-dev failed here: the list held every chain once per TDPC20 row, so a chain sat in two neighbouring lists,
+  // its TDPC21 rows were inserted twice and the RAW key refused the second insert. The shared source has one row per chain, which hid it.
+  const chains = ['E1', 'E2', 'E3', 'E4', 'E5'];
+  for (const d of chains) {
+    for (const n of ['1', '2', '3']) {
+      await put('SAPPCE_TDPC20', { ...chain('C1', d, '20250701'), DCPNR: n });
+      await put('SAPPCE_TDPC21', { MANDT: M, BUKRS: 'C1', DPCNR: d, DCPNR: n, DPNRB: '1', DPNRS: '1' });
+    }
+    await put('SAPPCE_TDPC01', { MANDT: M, BUKRS: 'C1', DPCNR: d });
+  }
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract', listSize: 2 });
+    assert.equal(result.status, 'complete', result.problem);
+    assert.equal((await keys('SAPPCE_TDPC21', result.load_id, 'DPCNR')).length, 16, 'D1 plus 5 chains of 3 rows, each once');
+    assert.equal((await keys('SAPPCE_TDPC01', result.load_id, 'DPCNR')).length, 6, 'D1 plus 5 chain heads, each once');
+  } finally {
+    for (const table of ['SAPPCE_TDPC20', 'SAPPCE_TDPC21', 'SAPPCE_TDPC01']) await db.run(`DELETE FROM SRC_${table} WHERE DPCNR IN (${chains.map((d) => `'${d}'`).join(', ')})`);
+    if (result) await discardLoad(db, result.load_id);
+  }
+});
+
 test('a canary loads one company, keeps nothing and registers no load', async () => {
   const result = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'C1' });
   assert.equal(result.status, 'complete', result.problem);

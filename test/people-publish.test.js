@@ -134,8 +134,7 @@ test('unavailable classification retains only coverage counts, and exact amount 
 
   const preciseDb = await database();
   const preciseLoad = await syntheticLoad(preciseDb);
-  const preciseInput = { ...input, rows: [rows[0]], companies: new Set(['C1']) };
-  preciseInput.rows = [{ ...rows[0], amount: '1E-7' }];
+  const preciseInput = { ...input, rows: [{ ...rows[0], amount: '1E-7' }], companies: new Set(['C1']) };
   const preciseExpected = {
     groups: [{ company_code: 'C1', document_kind: 'PR', currency_code: 'EUR', classification: 'TECHNICAL',
       amount_text: decimalExpected.single_negative_exponent, documents: 1, basis: 'exact', label: '', ruleset: 'creator-classification-v1' }],

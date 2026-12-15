@@ -7,6 +7,8 @@
 // A `jod.raw.Loads` row is written only at the very end, so a load that did not finish can never be built or staged.
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { createHash } from 'node:crypto';
+import { Fenced } from './lock.ts';
 import { PLANS, rawTable, type Ctx, type Plan, type Slice } from './plan.ts';
 
 export interface LoadOptions {
@@ -29,7 +31,14 @@ export interface LoadOptions {
   onStart?: (load_id: string) => Promise<void>;
   /** Checked before every slice; true stops the load (the run lost its lock to another process). */
   shouldStop?: () => boolean;
+  /** Runs first inside every slice's transaction; throws Fenced when the run no longer holds the lock, so a slice of a displaced run can never commit. */
+  fence?: (tx: any) => Promise<void>;
+  /** Carry on this unfinished load (same year, client, source and plan, started less than 24 hours ago) instead of starting a new one: tables that finished are kept, the rest are redone. */
+  resume?: string;
 }
+
+/** A cut-off load can be resumed for this long; after that the start-up cleanup removes it. */
+export const RESUME_WINDOW_MS = 24 * 3_600_000;
 
 export interface TableResult {
   table: string; slices: number; retries: number; source_rows: number; loaded_rows: number; trimmed_rows: number; seconds: number;
@@ -65,6 +74,7 @@ async function runSlice(db: any, ctx: Ctx, plan: Plan, slice: Slice, o: Required
   const raw = rawTable(plan.table);
   const from = relationFor(plan.table, o.relations, o.schema);
   return db.tx(async (tx: any) => {
+    await o.fence?.(tx);
     await tx.run(`INSERT INTO ${raw} (load_id, source, ${cols}) SELECT '${ctx.load_id}', '${o.source}', ${cols} FROM ${from} WHERE ${slice.where}`);
     const loaded = count(await tx.run(`SELECT COUNT(*) AS n FROM ${raw} WHERE load_id = '${ctx.load_id}' AND (${slice.where})`));
     const sourceRows = count(await tx.run(`SELECT COUNT(*) AS n FROM ${from} WHERE ${slice.where}`));
@@ -89,7 +99,7 @@ export async function discardLoad(db: any, load_id: string): Promise<void> {
 }
 
 export async function loadFromSource(db: any, options: LoadOptions = {}): Promise<LoadResult> {
-  const { INSERT, UPSERT } = (cds as any).ql;
+  const { INSERT, UPSERT, UPDATE } = (cds as any).ql;
   const year = options.year ?? '2025';
   const client = options.client ?? '300';
   const source = options.source ?? 'qas-extract';
@@ -97,36 +107,54 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   if (!/^[a-z][a-z0-9-]{1,19}$/.test(source) || source === 'synthetic') throw new Error('A real load needs its own source label, never synthetic');
   if (options.countCheck !== undefined && options.countCheck !== true) throw new Error('The count check cannot be switched off');
   const attempts = options.attempts ?? 2;
-  const load_id = randomUUID();
+  const plans = options.plans ?? PLANS;
+  const signature = createHash('sha256').update(plans.map((p) => p.table).join(',')).digest('hex').slice(0, 16);
+  const lastPlan = new Map<string, number>(plans.map((p, i) => [p.table, i]));
+  const finished = new Map<string, any>();   // tables a resumed load already has, from their log rows
+  let seq = 0;
+  let load_id: string = randomUUID();
+  if (options.resume) {
+    load_id = options.resume;
+    seq = await prepareResume(db, load_id, { year, client, source, plan: signature }, plans, finished);
+  } else {
+    await db.run(INSERT.into('jod.load.LoadHeader').entries({ load_id, year, client, source, plan: signature, started_at: new Date().toISOString(), state: 'loading' }));
+  }
   const ctx: Ctx = {
     load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7,
     read: (sql) => db.run(sql),
   };
   await options.onStart?.(load_id);
   const tables = new Map<string, TableResult & { started: Date; finished: Date }>();
-  let seq = 0;
   let problem = '';
+  let fenced = false;
   let unexpected: unknown;
   // One log row per table, written (and updated by a table's later plans) as soon as the table is done, so a run that
   // is still going, or that was killed, shows how far it got. A failed load keeps its rows as evidence.
-  const logTable = async ({ started, finished, ...t }: TableResult & { started: Date; finished: Date }) => {
+  const logTable = async ({ started, finished, ...t }: TableResult & { started: Date; finished: Date }, complete: boolean) => {
     t.seconds = Math.round((finished.getTime() - started.getTime()) / 100) / 10;
     await db.run(UPSERT.into('jod.load.LoadLog').entries({
       load_id, table_name: t.table, started_at: started.toISOString(), finished_at: finished.toISOString(), seconds: t.seconds,
       slices: t.slices, retries: t.retries, source_rows: t.source_rows, loaded_rows: t.loaded_rows, trimmed_rows: t.trimmed_rows,
-      status: t.status, note: t.note.slice(0, 500),
+      status: t.status, note: t.note.slice(0, 500), complete,
     }));
   };
 
   try {
-    for (const plan of options.plans ?? PLANS) {
+    for (const [index, plan] of plans.entries()) {
       if (problem) break;
+      const kept = finished.get(plan.table);
+      if (kept) {
+        // A table the interrupted attempt had finished: kept as it is, its log row stays.
+        if (!tables.has(plan.table)) tables.set(plan.table, { table: plan.table, slices: kept.slices, retries: kept.retries, source_rows: kept.source_rows, loaded_rows: kept.loaded_rows,
+          trimmed_rows: kept.trimmed_rows, seconds: Number(kept.seconds), status: 'ok', note: 'kept from the interrupted attempt', started: new Date(kept.started_at), finished: new Date(kept.finished_at) });
+        continue;
+      }
       const t = tables.get(plan.table) ?? { table: plan.table, slices: 0, retries: 0, source_rows: 0, loaded_rows: 0, trimmed_rows: 0, seconds: 0, status: 'ok' as const, note: '', started: new Date(), finished: new Date() };
       tables.set(plan.table, t);
       try {
         const queue = [...await plan.slices(ctx)];
         for (let slice = queue.shift(); slice && !problem; slice = queue.shift()) {
-          if (options.shouldStop?.()) throw new Error('Stopped: another process took over the run lock');
+          if (options.shouldStop?.()) throw new Fenced();
           for (let tries = 1; ; tries++) {
             try {
               const began = Date.now();
@@ -140,6 +168,7 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
               })).catch((e: unknown) => (cds as any).log('load').warn('Progress row not written', e));
               break;
             } catch (error) {
+              if (error instanceof Fenced) throw error;
               if (memory(error) && slice.split) {
                 const smaller = await slice.split();
                 t.note = `cut ${slice.label} into ${smaller.length}`;
@@ -152,13 +181,14 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
           }
         }
       } catch (error) {
+        fenced ||= error instanceof Fenced;
         problem = `${plan.table}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
         t.status = 'failed'; t.note = problem;
       }
       // The plans of one table are contiguous, so the last one to end sets the table's finish time.
       t.finished = new Date();
       t.loaded_rows = count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable(t.table)} WHERE load_id = '${load_id}'`));
-      await logTable(t);
+      await logTable(t, !problem && lastPlan.get(plan.table) === index);
     }
   } catch (error) {
     problem ||= `Load stopped: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
@@ -166,10 +196,54 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   }
   const results: TableResult[] = [...tables.values()].map(({ started, finished, ...t }) => ({ ...t, seconds: Math.round((finished.getTime() - started.getTime()) / 100) / 10 }));
   if (problem) {
-    await discardLoad(db, load_id);
-    if (unexpected) throw unexpected;
+    // A displaced run (its lock was taken over) leaves its rows: the process that took over may be resuming this very load.
+    if (!fenced) {
+      await discardLoad(db, load_id);
+      await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id }));
+    }
+    if (unexpected && !fenced) throw unexpected;
     return { load_id, status: 'failed', problem, tables: results };
   }
+  await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'complete' }).where({ load_id }));
   await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source, client, loaded_at: new Date().toISOString() }));
   return { load_id, status: 'complete', problem: '', tables: results };
+}
+
+/** The unfinished load a resume would carry on, or null: newest `loading` header of this year, client and source, inside the window, whose run is not still running. */
+export async function findResumable(db: any, where: { year: string; client: string; source: string }, now = Date.now()): Promise<string | null> {
+  const { SELECT } = (cds as any).ql;
+  const headers: any[] = await db.run(SELECT.from('jod.load.LoadHeader').where({ ...where, state: 'loading' }).orderBy('started_at desc'));
+  for (const header of headers) {
+    if (now - new Date(header.started_at).getTime() > RESUME_WINDOW_MS) continue;
+    const running = await db.run(SELECT.from('jod.load.Runs').columns('run_id').where({ loading_id: header.load_id, status: 'running' }));
+    const [done] = await db.run(SELECT.from('jod.raw.Loads').columns('load_id').where({ load_id: header.load_id }));
+    if (!running.length && !done) return header.load_id;
+  }
+  return null;
+}
+
+// Checks that `load_id` may be resumed with these settings and gets it ready: keeps the tables whose log row says complete, removes
+// everything else the attempt wrote (RAW rows, log rows, progress rows of the other tables), so a crash between a table's last commit
+// and its log row can never leave rows twice. Returns the last progress sequence number.
+async function prepareResume(db: any, load_id: string, now: { year: string; client: string; source: string; plan: string }, plans: Plan[], finished: Map<string, any>): Promise<number> {
+  const { SELECT, DELETE } = (cds as any).ql;
+  if (!/^[0-9a-f-]{36}$/.test(load_id)) throw new Error('Not a load id');
+  const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id }));
+  if (!header || header.state !== 'loading') throw new Error('Cannot resume: that load is not an unfinished one');
+  if (header.year !== now.year || header.client !== now.client || header.source !== now.source || header.plan !== now.plan) {
+    throw new Error('Cannot resume: the year, client, source or load plan differs from the interrupted attempt');
+  }
+  if (Date.now() - new Date(header.started_at).getTime() > RESUME_WINDOW_MS) throw new Error('Cannot resume: the interrupted attempt is older than 24 hours');
+  if ((await db.run(SELECT.from('jod.raw.Loads').columns('load_id').where({ load_id }))).length) throw new Error('Cannot resume: that load already finished');
+  const logged: any[] = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id }));
+  for (const row of logged) if (row.complete === true) finished.set(row.table_name, row);
+  for (const table of new Set(plans.map((p) => p.table))) {
+    if (!finished.has(table)) await db.run(`DELETE FROM ${rawTable(table)} WHERE load_id = '${load_id}'`);
+  }
+  const keep = [...finished.keys()];
+  const other = (column: string) => (keep.length ? { load_id, [column]: { 'not in': keep } } : { load_id });
+  await db.run(DELETE.from('jod.load.LoadLog').where(other('table_name')));
+  await db.run(DELETE.from('jod.load.LoadProgress').where(other('table_name')));
+  const rest: any[] = await db.run(SELECT.from('jod.load.LoadProgress').columns('seq').where({ load_id }));
+  return rest.reduce((max, r) => Math.max(max, r.seq), 0);
 }

@@ -73,9 +73,14 @@ test('PO counts name the applied company scope sent to reads and exports', async
   const panel = page.getByRole('region', { name: 'Purchase order counts' });
 
   await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
+  await expect(panel.getByText('Data version 7')).toBeVisible();
   const reads = requests.filter(({ path }) => path.endsWith('/Companies') || path.endsWith('/Vendors'));
-  expect(reads.length).toBeGreaterThanOrEqual(2);
-  expect(reads.every(({ search }) => search.get('companies') === 'S001')).toBe(true);
+  const companiesRead = reads.find(({ path }) => path.endsWith('/Companies'));
+  const vendorsRead = reads.find(({ path }) => path.endsWith('/Vendors'));
+  expect(companiesRead).toBeTruthy();
+  expect(companiesRead.search.get('companies')).toBe('S001');
+  expect(vendorsRead).toBeTruthy();
+  expect(vendorsRead.search.get('companies')).toBe('S001');
 
   const download = page.waitForEvent('download');
   await panel.getByRole('button', { name: 'Export CSV for company counts' }).click();

@@ -389,7 +389,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
   beat.stop();
   if (stopped() && !outcome.problem) outcome.problem = stopped();
   if (stopped()) outcome.status = 'failed';
-  logEvent('run.end', { run_id, status: outcome.status, problem: outcome.problem.slice(0, 300), seconds: Math.round((Date.now() - runStarted) / 1000), published: outcome.measures.filter((m) => m.status === 'published').length, measures: outcome.measures.length, ...memoryMb() }, outcome.status === 'published' ? 'info' : outcome.status === 'partial' ? 'warn' : 'error');
+  logEvent('run.end', { run_id, status: outcome.status, problem: outcome.problem.slice(0, 300), seconds: Math.round((Date.now() - runStarted) / 1000), published: outcome.measures.filter((m) => m.status === 'published').length, measures: outcome.measures.length, ...memoryMb() }, outcome.status === 'published' || outcome.status === 'canary' ? 'info' : outcome.status === 'partial' ? 'warn' : 'error');
   runContext.clear();
   await db.tx(async (tx: any) => {
     for (const m of outcome.measures) await persistMeasure(tx, run_id, m); // again: covers one whose write above failed

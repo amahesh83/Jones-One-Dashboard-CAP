@@ -116,6 +116,8 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   const attempts = options.attempts ?? 2;
   const plans = options.plans ?? PLANS;
   const signature = planSignature(plans);
+  // A canary's header can never match a real plan, so a canary that is cut off (crash, lock lost) is never resumed and is removed at start-up.
+  const header_plan = options.canaryCompany ? `canary-${signature.slice(0, 9)}` : signature;
   const lastPlan = new Map<string, number>(plans.map((p, i) => [p.table, i]));
   const finished = new Map<string, any>();   // tables a resumed load already has, from their log rows
   let seq = 0;
@@ -124,7 +126,7 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
     load_id = options.resume;
     seq = await prepareResume(db, load_id, { year, client, source, plan: signature }, plans, finished);
   } else {
-    await db.run(INSERT.into('jod.load.LoadHeader').entries({ load_id, year, client, source, plan: signature, started_at: new Date().toISOString(), state: 'loading' }));
+    await db.run(INSERT.into('jod.load.LoadHeader').entries({ load_id, year, client, source, plan: header_plan, started_at: new Date().toISOString(), state: 'loading' }));
   }
   const ctx: Ctx = {
     load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7, company: options.canaryCompany,
@@ -207,6 +209,10 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
         t.status = 'failed'; t.note = problem;
       }
       await logTable(t, !problem && lastPlan.get(plan.table) === index);
+      if (!problem && options.canaryCompany && plan.table === 'T001' && lastPlan.get('T001') === index
+        && count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable('T001')} WHERE load_id = '${load_id}' AND BUKRS = ${lit(options.canaryCompany)}`)) === 0) {
+        problem = `Canary company ${options.canaryCompany} is not in T001 of client ${client}`;   // stops at once, before the big tables
+      }
     }
   } catch (error) {
     problem ||= `Load stopped: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
@@ -223,11 +229,9 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
     return { load_id, status: 'failed', problem, tables: results };
   }
   if (options.canaryCompany) {
-    // The company must exist in T001 of this client, or the canary proved nothing. Then the rows go: no Loads row, so no build can use them.
-    const known = count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable('T001')} WHERE load_id = '${load_id}' AND BUKRS = ${lit(options.canaryCompany)}`));
+    // The rows go: no Loads row, so no build can use them.
     await discardLoad(db, load_id);
     await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id }));
-    if (!known) return { load_id, status: 'failed', problem: `Canary company ${options.canaryCompany} is not in T001 of client ${client}`, tables: results, canary: true };
     return { load_id, status: 'complete', problem: '', tables: results, canary: true };
   }
   await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'complete' }).where({ load_id }));

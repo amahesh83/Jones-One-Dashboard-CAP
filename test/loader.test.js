@@ -288,3 +288,17 @@ test('a canary for a company that is not in T001 fails, and a bad company code i
   assert.match(unknown.problem, /Canary company ZZ is not in T001/);
   await assert.rejects(loadFromSource(db, { source: 'qas-extract', canaryCompany: "C1' OR '1'='1" }), /canary names one company code/);
 });
+
+test('a canary cut off part-way is never resumable and its rows are removed at start-up', async () => {
+  const { findResumable } = await import('../load/loader.ts');
+  const { discardOrphanLoads } = await import('../load/run-now.ts');
+  let slices = 0;
+  const cut = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'C1', shouldStop: () => ++slices > 6 });
+  assert.equal(cut.status, 'failed');
+  assert.notEqual(await findResumable(db, { year: '2025', client: '300', source: 'qas-extract' }), cut.load_id);
+  // A kill leaves the header `loading` and the rows in place; the next start removes them.
+  await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ state: 'loading' }).where({ load_id: cut.load_id }));
+  assert.ok((await read('T001', cut.load_id)).length > 0, 'a lock-lost load leaves its rows');
+  assert.ok((await discardOrphanLoads(db)).includes(cut.load_id));
+  assert.equal((await read('T001', cut.load_id)).length, 0);
+});

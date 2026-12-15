@@ -52,7 +52,7 @@ refuse the split. No SAP reconciliation is claimed.
 ## Open points
 
 - Verify the creator field before real-data use. Owner maintains the list and identity map; real keys and mappings stay out of fixtures and audit.
-- Requester display, release timing, per-person reports, cycle times, fiscal periods, publication and role-restricted serving are out of scope; no technical key means unavailable, not zero.
+- Synthetic publication stores only aggregate groups and per-company coverage; it adds no service or export. Real creator-source mapping and role-restricted serving remain out of scope. Requester display, release timing, per-person reports, cycle times and fiscal periods also remain out of scope; no technical key means unavailable, not zero.
 
 ## Reference-sheet correction
 

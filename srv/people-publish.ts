@@ -83,5 +83,5 @@ export async function stagePeople(db: any, load_id: string, expected: PeoplePubl
   });
 }
 
-export const publishPeople = (db: any, version: number): Promise<void> => publishMeasure(db, MEASURE, version);
+export const publishPeople = (db: any, version: number): Promise<void> => publishMeasure(db, 'people', version);
 export const rollbackPeople = (db: any): Promise<number> => rollbackMeasure(db, MEASURE);

@@ -122,7 +122,9 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   }
   const ctx: Ctx = {
     load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7,
-    read: (sql) => db.run(sql),
+    // The planner reads columns it aliased in lower case (k0, k, g, v). HANA answers a plain SQL string with upper-case names, so
+    // the keys are lower-cased here; without it every slice was keyed on the text "undefined" and loaded nothing.
+    read: async (sql) => (await db.run(sql)).map((row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v]))),
   };
   await options.onStart?.(load_id);
   const tables = new Map<string, TableResult & { started: Date; finished: Date }>();

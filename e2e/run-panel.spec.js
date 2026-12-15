@@ -45,31 +45,49 @@ async function open(page) {
   await page.getByRole('button', { name: 'Data Feeds', exact: true }).click();
 }
 
+// Moves the page's fake clock in one-second steps, giving each answer time to arrive, so chained timers can run.
+async function tick(page, seconds) {
+  for (let i = 0; i < seconds; i++) {
+    await page.clock.runFor(1000);
+    await page.waitForTimeout(8);
+  }
+}
+
 const violations = (panel) => panel.evaluate(async (element) => (await element.ownerDocument.defaultView.axe.run(element)).violations.map(({ id, help }) => ({ id, help })));
 
 test('a running run shows percent, time left, the last piece and says the percentage is an estimate', async ({ page }) => {
   await mockRuns(page, { rows: [running(), finished] });
   await open(page);
   const panel = page.getByRole('region', { name: 'Run now and progress' });
-  await expect(panel.getByText('About 25% of the load')).toBeVisible();
+  await expect(panel.getByText('Load: about 25% done')).toBeVisible();
   await expect(panel.getByRole('progressbar', { name: 'Load progress, an estimate' })).toHaveAttribute('value', '25');
   await expect(panel.getByText('about 36 min')).toBeVisible();
   await expect(panel.getByText('7 of 20')).toBeVisible();
   await expect(panel.getByText('1,500,000')).toBeVisible();
   await expect(panel.getByText(/BSEG, company C1 block 3/)).toBeVisible();
-  await expect(panel.getByText(/compares rows loaded so far with the last finished load/)).toBeVisible();
+  await expect(panel.getByText(/covers the load only, not the build that follows/)).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Start run now' })).toBeDisabled();
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
 });
 
-test('the first load says its percentage is rough, and a run that is silent for a long time is flagged', async ({ page }) => {
+test('a run that has been silent for a long time shows progress unavailable, not a stale percentage', async ({ page }) => {
   await mockRuns(page, { rows: [running({ basis: 'tables', last_at: new Date(Date.now() - 25 * 60_000).toISOString() })] });
   await open(page);
   const panel = page.getByRole('region', { name: 'Run now and progress' });
-  await expect(panel.getByText(/first load, so the percentage only counts finished tables/)).toBeVisible();
+  await expect(panel.getByText('Progress unavailable')).toBeVisible();
   await expect(panel.getByRole('alert')).toContainText(/Nothing has finished for/);
+  await expect(panel.getByRole('progressbar')).toHaveCount(0);
+  await expect(panel.getByText('Time left', { exact: true })).toHaveCount(0);
+});
+
+test('the first load says its percentage is rough, covers the load only, and gives no time left until the server has one', async ({ page }) => {
+  await mockRuns(page, { rows: [running({ basis: 'tables', eta_seconds: null })] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText(/first load, so it only counts finished tables/)).toBeVisible();
+  await expect(panel.getByText('shown after the first few pieces are done')).toBeVisible();
 });
 
 test('while a run is going the panel refreshes itself, and a finished run shows each measure and why', async ({ page }) => {
@@ -77,15 +95,32 @@ test('while a run is going the panel refreshes itself, and a finished run shows 
   const state = await mockRuns(page, { rows: [running({ percent: 10 }), finished] });
   await open(page);
   const panel = page.getByRole('region', { name: 'Run now and progress' });
-  await expect(panel.getByText('About 10% of the load')).toBeVisible();
+  await expect(panel.getByText('Load: about 10% done')).toBeVisible();
   state.rows = [{ ...finished, run_id: 'run-2', status: 'published', measures: [{ measure: 'invoiced', status: 'published', version: 4, problem: '' }] }, finished];
-  await page.clock.runFor(6000);
+  await tick(page, 6);
   await expect(panel.getByText('Published', { exact: true }).first()).toBeVisible();
   await expect(panel.getByRole('row', { name: /invoiced Published 4/ })).toBeVisible();
   expect(state.polls).toBeGreaterThan(1);
   const before = state.polls;
-  await page.clock.runFor(20000);
+  await tick(page, 70);
   expect(state.polls).toBe(before); // no run going: no more polling
+});
+
+test('polling slows down while nothing changes', async ({ page }) => {
+  await page.clock.install();
+  const state = await mockRuns(page, { rows: [running({ percent: 10 }), finished] });
+  await open(page);
+  const base = state.polls;
+  await tick(page, 5 + 10 + 20 + 40 + 60); // waits of 5, 10, 20, 40, 60 s
+  const after = state.polls - base;
+  expect(after).toBeLessThanOrEqual(6);
+  expect(after).toBeGreaterThanOrEqual(4);
+  const [row] = state.rows;
+  state.rows = [{ ...row, progress: { ...row.progress, rows_loaded: row.progress.rows_loaded + 5, last_at: new Date().toISOString() } }, finished];
+  await tick(page, 61); // the next look (at most a minute away) sees the change
+  const changedAt = state.polls;
+  await tick(page, 6); // after a change the next look comes after 5 s again
+  expect(state.polls).toBeGreaterThan(changedAt);
 });
 
 test('a finished run lists its measures with the reason, and the refused ones are not hidden', async ({ page }) => {

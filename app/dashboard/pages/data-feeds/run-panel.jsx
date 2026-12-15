@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { actionWithCsrf } from '../../api.js';
 
 const RUNS_URL = 'odata/v4/run/runs()';
 const SERVICE = 'odata/v4/run/';
 const POLL_MS = 5000;
+const POLL_MAX_MS = 60000;
 const STUCK_MINUTES = 10;
 
 const styles = `
@@ -19,7 +20,7 @@ const styles = `
 .run-panel .run-confirm p { color: var(--status-text); }
 .run-panel .run-confirm button + button { margin-left: 8px; }
 .run-panel progress { display: block; width: 100%; height: 16px; margin: 8px 0 4px; accent-color: var(--accent); }
-.run-big { margin: 4px 0 0; font-size: 22px; font-weight: 750; color: var(--text); }
+.run-panel p.run-big { margin: 6px 0 0; font-size: 20px; font-weight: 750; color: var(--text); }
 .run-facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 8px 0; font-size: 13px; }
 .run-facts dt { color: var(--text-muted-strong); }
 .run-facts dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -28,6 +29,7 @@ const styles = `
 .run-tag-partial, .run-tag-running { border-color: var(--amber); background: var(--warning-bg); color: var(--status-text); }
 .run-tag-failed { border-color: var(--error-text); color: var(--error-text); }
 .run-panel .run-warn { color: var(--error-text); font-weight: 650; }
+.run-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; }
 .run-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; margin-top: 8px; }
 .run-table { width: 100%; border-collapse: collapse; font-size: 12px; color: var(--text); }
 .run-table th, .run-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
@@ -58,26 +60,29 @@ function Running({ run, now }) {
   const p = run.progress;
   const elapsed = (now - new Date(run.started_at).getTime()) / 1000;
   const silentMinutes = (now - new Date(p?.last_at ?? run.started_at).getTime()) / 60000;
+  // Nothing has finished for a long time: the figures below would be a guess about a run that may not be moving.
+  const stale = p?.phase === 'loading' && silentMinutes > STUCK_MINUTES;
   return (
     <>
       <p className="run-big">
         {p?.phase === 'building' ? 'Load finished. Building and checking the measures.'
-          : p?.percent === null || p?.percent === undefined ? 'Starting the load…' : `About ${p.percent}% of the load`}
+          : stale ? 'Progress unavailable'
+            : p?.percent === null || p?.percent === undefined ? 'Starting the load…' : `Load: about ${p.percent}% done`}
       </p>
-      {p?.phase === 'loading' && p.percent !== null && (
+      {p?.phase === 'loading' && !stale && p.percent !== null && (
         <progress max="100" value={p.percent} aria-label="Load progress, an estimate">{p.percent}%</progress>
       )}
       <dl className="run-facts">
         <dt>Running for</dt><dd>{duration(elapsed)}</dd>
-        {p?.phase === 'loading' && <><dt>Time left</dt><dd>{p.eta_seconds === null ? 'not known yet' : `about ${duration(p.eta_seconds)}`}</dd></>}
+        {p?.phase === 'loading' && !stale && <><dt>Time left</dt><dd>{p.eta_seconds === null ? 'shown after the first few pieces are done' : `about ${duration(p.eta_seconds)}`}</dd></>}
         {p?.phase === 'loading' && <><dt>Tables finished</dt><dd>{p.tables_done} of {p.tables_total}</dd></>}
         {p?.phase === 'loading' && <><dt>Rows loaded</dt><dd>{count(p.rows_loaded)}</dd></>}
         {p?.last_table && <><dt>Last piece done</dt><dd>{p.last_table}{p.last_slice ? `, ${p.last_slice}` : ''} ({when(p.last_at)})</dd></>}
       </dl>
-      {p?.phase === 'loading' && p.basis === 'previous-load' && <p>The percentage compares rows loaded so far with the last finished load. It is an estimate.</p>}
-      {p?.phase === 'loading' && p.basis === 'tables' && <p>This is the first load, so the percentage only counts finished tables. A few tables hold most of the rows, so treat it as rough.</p>}
-      {silentMinutes > STUCK_MINUTES && (
-        <p className="run-warn" role="alert">Nothing has finished for {duration(silentMinutes * 60)}. A large table can take that long; if it goes on much longer the run may be stuck.</p>
+      {p?.phase === 'loading' && !stale && p.basis === 'previous-load' && <p>The percentage covers the load only, not the build that follows. It compares rows loaded so far with the last finished load, so it is an estimate.</p>}
+      {p?.phase === 'loading' && !stale && p.basis === 'tables' && <p>The percentage covers the load only. This is the first load, so it only counts finished tables. A few tables hold most of the rows, so treat it as rough.</p>}
+      {stale && (
+        <p className="run-warn" role="alert">Nothing has finished for {duration(silentMinutes * 60)}, so there is no percentage or time left to show. A large table can take that long; if it goes on much longer the run may be stuck.</p>
       )}
     </>
   );
@@ -94,7 +99,7 @@ function Finished({ run }) {
       </dl>
       {run.problem && <p role="alert" className="run-warn">{run.problem}</p>}
       {run.measures?.length > 0 && (
-        <div className="run-table-wrap">
+        <div className="run-table-wrap" role="region" aria-label="Run measures" tabIndex="0">
           <table className="run-table">
             <caption className="visually-hidden">What happened to each measure in the latest run</caption>
             <thead><tr><th scope="col">Measure</th><th scope="col">Result</th><th scope="col">Version</th><th scope="col">Why</th></tr></thead>
@@ -121,6 +126,8 @@ export default function RunPanel() {
   const [confirming, setConfirming] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState(null);
+  const signature = useRef(null); // what the last answer said about the run in progress: a change resets the polling pace
+  const failed = useRef(false);
 
   const load = useCallback(async (signal) => {
     try {
@@ -133,8 +140,12 @@ export default function RunPanel() {
       }
       const body = await response.json();
       if (!Array.isArray(body.value)) throw new Error('The service returned an invalid run list.');
+      const live = body.value.find((r) => r.status === 'running');
+      signature.current = live ? JSON.stringify([live.status, live.progress?.last_at, live.progress?.rows_loaded, live.progress?.phase]) : null;
+      failed.current = false;
       setRuns(body.value); setError(null); setNow(Date.now());
     } catch (failure) {
+      failed.current = true;
       if (!signal?.aborted) setError(failure);
     }
   }, []);
@@ -145,11 +156,23 @@ export default function RunPanel() {
     load(controller.signal);
     return () => controller.abort();
   }, [load]);
+  // While a run is going: ask again after 5 s; when nothing changed, or the service did not answer, wait twice as long each
+  // time (up to a minute), and go back to 5 s as soon as something changes.
   useEffect(() => {
     if (!running) return undefined;
     const controller = new AbortController();
-    const timer = setInterval(() => load(controller.signal), POLL_MS);
-    return () => { clearInterval(timer); controller.abort(); };
+    let timer;
+    let wait = POLL_MS;
+    let seen = signature.current;
+    const again = async () => {
+      await load(controller.signal);
+      if (controller.signal.aborted) return;
+      wait = !failed.current && signature.current !== seen ? POLL_MS : Math.min(wait * 2, POLL_MAX_MS);
+      seen = signature.current;
+      timer = setTimeout(again, wait);
+    };
+    timer = setTimeout(again, wait);
+    return () => { clearTimeout(timer); controller.abort(); };
   }, [running, load]);
 
   async function start() {
@@ -205,7 +228,7 @@ export default function RunPanel() {
         {older.length > 0 && (
           <details>
             <summary>Earlier runs ({older.length})</summary>
-            <div className="run-table-wrap">
+            <div className="run-table-wrap" role="region" aria-label="Earlier runs table" tabIndex="0">
               <table className="run-table">
                 <caption className="visually-hidden">Earlier runs, newest first</caption>
                 <thead><tr><th scope="col">Started</th><th scope="col">Result</th><th scope="col">By</th><th scope="col">Note</th></tr></thead>

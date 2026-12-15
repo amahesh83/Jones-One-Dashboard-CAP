@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { knownSource } from './load-source.ts';
 import { calculateReceivedEvent } from './measures/received.ts';
 import { addDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 
@@ -40,7 +41,7 @@ export interface ReceivedControl {
   company_code: string; period: string; basis: string; currency: string; lines: number; total: string;
 }
 
-/** Build Received CORE for a synthetic load; foreign conversion has no missing-factor fallback. */
+/** Build Received CORE from the RAW rows of one load (synthetic or a real extract); foreign conversion has no missing-factor fallback. */
 export async function buildReceived(db: any, load_id: string, categories: string[] = ['F']): Promise<void> {
   const { SELECT, INSERT } = (cds as any).ql;
   if (!categories.length || categories.some((category) => !['F', 'K', 'L'].includes(category))) {
@@ -48,11 +49,11 @@ export async function buildReceived(db: any, load_id: string, categories: string
   }
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
-  if (load.source !== 'synthetic') throw new Error('Received adapter accepts synthetic loads only');
-  const read = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, MANDT: load.client }));
+  if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
+  const read = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client }));
   const [headers, items, events, companies, factors, currencies] = await Promise.all([
     read('EKKO'), read('EKPO'), read('EKBE'), read('T001'), read('TCURF'),
-    db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
+    db.run(SELECT.from('jod.raw.TCURX').where({ load_id, source: load.source })),
   ]);
   const orders = new Map(headers.map((row: any) => [row.EBELN, row]));
   const poItems = new Map(items.map((row: any) => [`${row.EBELN}\0${row.EBELP}`, row]));

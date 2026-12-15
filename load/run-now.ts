@@ -1,0 +1,291 @@
+// "Run now": load the year from the source into RAW, then for each measure build CORE, stage against the source's control
+// totals and publish what checked out. One run at a time (RunLock). Admin-started through srv/run-service.ts.
+// Each measure stands alone: one that cannot be built or checked does not stop the others, and nothing that failed its
+// controls goes live (publishMeasure refuses anything but a checked version).
+import { randomUUID } from 'node:crypto';
+import cds from '@sap/cds';
+import { buildAllocationFromLoad } from '../srv/core-allocation.ts';
+import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
+import { buildFiscalPeriodsFromLoad } from '../srv/core-fiscal.ts';
+import { publishFiscalPeriods, stageFiscalPeriods } from '../srv/fiscal-publish.ts';
+import { buildLifecycleFromLoad } from '../srv/core-lifecycle.ts';
+import { publishLifecycle, stageLifecycle } from '../srv/lifecycle-publish.ts';
+import { buildTimingFromLoad } from '../srv/core-timing.ts';
+import { publishTiming, stageTiming } from '../srv/timing-publish.ts';
+import { buildPoCountsFromLoad } from '../srv/core-po-counts.ts';
+import { publishPoCounts, stagePoCounts } from '../srv/po-counts-publish.ts';
+import { buildCommitmentAgeingFromLoad } from '../srv/core-commitment-ageing.ts';
+import { publishCommitmentAgeing, stageCommitmentAgeing } from '../srv/commitment-ageing-publish.ts';
+import { buildOpenCommitmentFromLoad } from '../srv/core-open-commitment.ts';
+import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitment-publish.ts';
+import { buildDpc } from '../srv/core-dpc.ts';
+import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
+import { buildReceived } from '../srv/core-received.ts';
+import { publishReceived, stageReceived } from '../srv/received-publish.ts';
+import { buildCommitted } from '../srv/core-committed.ts';
+import { buildInvoiced } from '../srv/core-invoiced.ts';
+import { buildPaid } from '../srv/core-paid.ts';
+import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
+import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
+import { refuse } from '../srv/scope.ts';
+import type { ControlContext, ControlSource } from './controls.ts';
+import { loadFromSource, type LoadOptions } from './loader.ts';
+
+export interface RunConfig {
+  load: LoadOptions;
+  controls: ControlSource;
+  /** Measures to run, by name; all wired measures when empty. */
+  measures?: string[];
+}
+
+export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'publish-refused' | 'build-failed'; version: number | null; problem: string }
+export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
+
+const STALE_MS = 12 * 3_600_000;
+
+interface Job {
+  measure: string;
+  publish: (db: any, version: number) => Promise<void>;
+  run: (db: any, load_id: string, controls: ControlSource, c: ControlContext) => Promise<{ version: number; status: string; problem: string }>;
+}
+// The ageing settings of config/commitment-ageing.json, written out here because the load code does not read config files.
+// A test keeps the two the same; change both together.
+export const AGEING_SETTINGS = { metric_revision: 'commitment-ageing-v1', bucket_upper_days: [30, 60, 90], max_lookback_days: 730, row_cap: 5000 };
+
+export const JOBS: Job[] = [
+  {
+    measure: 'invoiced',
+    publish: publishInvoiced,
+    async run(db, load_id, controls, c) {
+      await buildInvoiced(db, load_id);
+      return stageInvoiced(db, load_id, await controls.read('invoiced', c) as any);
+    },
+  },
+  {
+    // Fiscal periods regroup the Invoiced lines by company fiscal period. For a calendar-month variant a period is a month, so the
+    // source's Invoiced totals by month are the outside check on every period total. Other variants are refused (see the build).
+    measure: 'fiscal-periods',
+    publish: publishFiscalPeriods,
+    async run(db, load_id, controls, c) {
+      const outside = await controls.read('invoiced', c) as any[];
+      if (!outside.length) throw new Error('No Invoiced totals from the source to check the fiscal periods against');
+      await buildFiscalPeriodsFromLoad(db, load_id);
+      return stageFiscalPeriods(db, load_id, outside);
+    },
+  },
+  {
+    // Committed checks its rows against the source's totals twice: per company and currency while building, then by month.
+    measure: 'committed',
+    publish: (db, version) => publishMeasure(db, 'committed', version),
+    async run(db, load_id, controls, c) {
+      await buildCommitted(db, load_id, await controls.read('committed_build', c) as any, { year: c.year });
+      return stageCommitted(db, load_id, await controls.read('committed', c) as any);
+    },
+  },
+  {
+    // Receipts of the year's goods-receipt events, checked by company, month, basis and currency like Invoiced.
+    measure: 'received',
+    publish: publishReceived,
+    async run(db, load_id, controls, c) {
+      await buildReceived(db, load_id);
+      return stageReceived(db, load_id, await controls.read('received', c) as any);
+    },
+  },
+  {
+    // Open Commitment is checked three times against the source's own totals: the net of every PO line and the received and
+    // invoiced totals while building, then the open amounts by company, basis and currency when staging.
+    measure: 'open-commitment',
+    publish: publishOpenCommitment,
+    async run(db, load_id, controls, c) {
+      const net = await controls.read('open_build', c) as any[];
+      const progress = await controls.read('open_progress', c) as any[];
+      await buildOpenCommitmentFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any });
+      const expected = (await controls.read('open', c) as any[]).map((row) => ({ ...row, period: 'ALL' }));
+      return stageOpenCommitment(db, load_id, expected);
+    },
+  },
+  {
+    // Commitment Ageing sorts the same open commitment into age buckets as of 31 December of the load's year, with the
+    // settings of config/commitment-ageing.json. It is checked against the same net and progress totals and, because the
+    // buckets must add up to the open amounts, against the source's open commitment too.
+    measure: 'commitment-ageing',
+    publish: publishCommitmentAgeing,
+    async run(db, load_id, controls, c) {
+      const net = await controls.read('open_build', c) as any[];
+      const progress = await controls.read('open_progress', c) as any[];
+      const open = await controls.read('open', c) as any[];
+      const calculated = await buildCommitmentAgeingFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, {
+        business_date: `${c.year}-12-31`, time_zone: 'Europe/London',
+        ageing: AGEING_SETTINGS,
+      }, open);
+      return stageCommitmentAgeing(db, load_id, calculated);
+    },
+  },
+  {
+    // PO counts: the source's PO lines per company (from the net totals' counts, which every valued line is in once per basis)
+    // are checked against the loaded rows, and the source's PO headers and lines for the selected population against the result.
+    // The vendor counts have no independent figure yet; they are counted from the same lines.
+    measure: 'po-counts',
+    publish: publishPoCounts,
+    async run(db, load_id, controls, c) {
+      const net = (await controls.read('open_build', c) as any[]).filter((row) => row.basis === 'DOCUMENT');
+      const sourceRows = [...new Set(net.map((row) => row.company_code))].map((company_code) => ({ company_code,
+        rows: net.filter((row) => row.company_code === company_code).reduce((sum, row) => sum + Number(row.count), 0) }));
+      const expected = await controls.read('po_counts', c) as any[];
+      if (!expected.length) throw new Error('No PO counts from the source');
+      const result = await buildPoCountsFromLoad(db, load_id, c.year, sourceRows, expected);
+      return stagePoCounts(db, load_id, result);
+    },
+  },
+  {
+    // Allocation splits the year's Committed amounts (PO lines, deleted ones at what was consumed) over their account lines. The
+    // source's Committed totals check the selected lines and its account-row counts the EKKN rows; the split itself is the app's.
+    measure: 'allocation',
+    publish: publishAllocation,
+    async run(db, load_id, controls, c) {
+      const committed = await controls.read('committed', c) as any[];
+      const accounts = await controls.read('allocation_accounts', c) as any[];
+      if (!committed.length || !accounts.length) throw new Error('No Committed totals or account-row counts from the source');
+      const result = await buildAllocationFromLoad(db, load_id, c.year, committed, accounts);
+      return stageAllocation(db, load_id, result);
+    },
+  },
+  {
+    // Lifecycle, PO-line half: delivery and invoice status per PO line. Checked against the source's net and progress totals (the
+    // Open Commitment sets) and its status groups. The payment statuses are not built yet, so that part of the screen stays empty.
+    measure: 'lifecycle',
+    publish: publishLifecycle,
+    async run(db, load_id, controls, c) {
+      const net = await controls.read('open_build', c) as any[];
+      const progress = await controls.read('open_progress', c) as any[];
+      const statuses = await controls.read('lifecycle_statuses', c) as any[];
+      if (!statuses.length) throw new Error('No lifecycle statuses from the source');
+      const result = await buildLifecycleFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, statuses);
+      return stageLifecycle(db, load_id, result);
+    },
+  },
+  {
+    // Invoice timing pairs each invoice receipt of the year with the single goods receipt of its PO item. The source's invoice and
+    // ambiguous counts per company are the outside check; the lag figures themselves are the app's (the oracle's per-month medians
+    // cannot be added to a company figure).
+    measure: 'invoice-timing',
+    publish: publishTiming,
+    async run(db, load_id, controls, c) {
+      const source = await controls.read('timing_invoices', c) as any[];
+      if (!source.length) throw new Error('No invoice counts from the source');
+      return stageTiming(db, load_id, await buildTimingFromLoad(db, load_id, c.year, source));
+    },
+  },
+  {
+    // Down-payment chains: the source's row counts per company are the outside check on what was loaded, the FI totals the
+    // outside reconciliation. The windows are the load's year: period and running total both start on 1 January.
+    measure: 'down-payment-chains',
+    publish: publishDpc,
+    async run(db, load_id, controls, c) {
+      const source_counts = await controls.read('dpc_counts', c) as any[];
+      if (!source_counts.length) throw new Error('No source row counts for down-payment chains');
+      const windows = { period: { from: `${c.year}-01-01`, through: `${c.year}-12-31` }, running_total: { from: `${c.year}-01-01`, through: `${c.year}-12-31` } };
+      // The FI totals are the only outside check on the amounts (the staged result is compared with the one just calculated),
+      // so a run without them is refused, like a run without row counts.
+      const fi_controls = await controls.read('dpc_fi', c) as any[];
+      if (!fi_controls.length) throw new Error('No FI totals for down-payment chains');
+      // A company with no FI row would publish unchecked (its reconciliation reads "not available"): refuse, name it.
+      const covered = new Set(fi_controls.map((row) => row.BUKRS));
+      const uncovered = source_counts.map((row) => row.company_code).filter((company) => !covered.has(company));
+      if (uncovered.length) throw new Error(`No FI totals for company: ${uncovered.join(', ')}`);
+      const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls });
+      // A real load whose chain amounts differ from the FI totals does not go live. A synthetic load only shows the difference.
+      const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));
+      const differing = calculated.groups.filter((g) => g.reconciliation.verdict === 'mismatch').map((g) => `${g.company}/${g.currency}`);
+      if (load?.source !== 'synthetic' && differing.length) throw new Error(`DPC FI totals differ for: ${differing.join(', ')}`);
+      return stageDpc(db, load_id, { ...calculated, windows, source_counts });
+    },
+  },
+  {
+    // Paid also checks every entry class (vendor payment, non-cash, down payment, unclassified); a missing class set fails the check.
+    measure: 'paid',
+    publish: publishPaid,
+    async run(db, load_id, controls, c) {
+      await buildPaid(db, load_id);
+      return stagePaid(db, load_id, await controls.read('paid', c) as any, await controls.read('paid_classes', c) as any);
+    },
+  },
+];
+
+const text = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 500);
+
+/** Takes the single run lock and records the run as running. Refuses (409) while another run holds it. */
+export async function startRun(db: any, requested_by: string, year: string): Promise<string> {
+  const { SELECT, INSERT, DELETE, UPDATE } = (cds as any).ql;
+  const run_id = randomUUID();
+  await db.tx(async (tx: any) => {
+    const [held] = await tx.run(SELECT.from('jod.load.RunLock').where({ name: 'run' }));
+    if (held && Date.now() - new Date(held.since).getTime() < STALE_MS) refuse(409, 'A run is already in progress', 'RunInProgress');
+    if (held) {
+      await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run' }));
+      await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: 'Abandoned: no result after 12 hours', finished_at: new Date().toISOString() })
+        .where({ run_id: held.run_id, status: 'running' }));
+    }
+    const now = new Date().toISOString();
+    try {
+      await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now }));
+    } catch (error) {
+      // Two starts at once: the other one took the lock row between our read and our insert. Anything else is a real error.
+      if (/unique|duplicate/i.test(error instanceof Error ? error.message : String(error))) refuse(409, 'A run is already in progress', 'RunInProgress');
+      throw error;
+    }
+    await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running' }));
+  });
+  return run_id;
+}
+
+/** Does the work of a run that startRun began, and always ends it and releases the lock. */
+export async function executeRun(db: any, run_id: string, config: RunConfig): Promise<RunOutcome> {
+  const { INSERT, UPDATE, DELETE } = (cds as any).ql;
+  const outcome: RunOutcome = { run_id, status: 'failed', load_id: null, problem: '', measures: [] };
+  const year = config.load.year ?? '2025';
+  try {
+    const load = await loadFromSource(db, config.load);
+    if (load.status !== 'complete') {
+      outcome.problem = `Load failed: ${load.problem}`;
+    } else {
+      outcome.load_id = load.load_id;
+      await db.run(UPDATE('jod.load.Runs').set({ load_id: load.load_id }).where({ run_id }));
+      for (const job of JOBS.filter((j) => !config.measures?.length || config.measures.includes(j.measure))) {
+        const done: MeasureOutcome = { measure: job.measure, status: 'build-failed', version: null, problem: '' };
+        try {
+          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300' });
+          done.version = staged.version;
+          if (staged.status === 'checked') {
+            done.status = 'publish-refused';
+            await job.publish(db, staged.version);
+            done.status = 'published';
+          } else {
+            done.status = 'not-published';
+            done.problem = staged.problem;
+          }
+        } catch (error) {
+          done.problem = text(error);
+        }
+        outcome.measures.push(done);
+      }
+      const published = outcome.measures.filter((m) => m.status === 'published').length;
+      outcome.status = published === outcome.measures.length ? 'published' : published ? 'partial' : 'failed';
+    }
+  } catch (error) {
+    outcome.problem = text(error);
+  }
+  await db.tx(async (tx: any) => {
+    await tx.run(INSERT.into('jod.load.RunMeasures').entries(outcome.measures.map((m) => ({
+      run_id, measure: m.measure, status: m.status, version: m.version, problem: m.problem }))));
+    await tx.run(UPDATE('jod.load.Runs').set({ status: outcome.status, problem: outcome.problem, finished_at: new Date().toISOString() }).where({ run_id }));
+    await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id }));
+  });
+  return outcome;
+}
+
+/** Start and finish a run in one call (tests, scripts). */
+export async function runNow(db: any, requested_by: string, config: RunConfig): Promise<RunOutcome> {
+  const run_id = await startRun(db, requested_by, config.load.year ?? '2025');
+  return executeRun(db, run_id, config);
+}

@@ -1,0 +1,136 @@
+# End-to-end test day on `jod-dev`: deploy, first run, reading the result
+
+Paper only, written 15 Dec 2026. Built from `loader-3-2.md`, `jod-dev-redeploy-preflight.md` and
+`oracle-as-control-source.md`; it does not repeat them, it strings them together and says what you will see.
+Nothing here was run on HANA. **Unverified** marks anything recalled. No ids, hosts or secrets in this file.
+
+**The owner starts every step.** Claude does not redeploy, does not run the SQL and never sees a passcode.
+Deploy only after Codex V2 posts READY FOR REDEPLOY on issue #58 for the head you deploy.
+
+## The order of the day
+
+| # | Step | Where it is written | Done when |
+|---|---|---|---|
+| 1 | Source access: the app's container can read `JOD_PILOT` (or QAS) and `JOD_TESTREF` | `hdi-source-access-proof.md`, PR #128 runbook | `SELECT COUNT(*)` on one `SRC_` relation from the app's runtime user answers |
+| 2 | Oracle control views created and spot-checked | `oracle-control-views.sql`, `oracle-as-control-source.md` | One group checked by hand against `TR_LINE_EXP` |
+| 3 | `jod.load` added to `CDS_CONFIG` (year, schema, `controls`, optionally `measures`) | `oracle-as-control-source.md`, preflight section 3 | The filled `deploy/test.mtaext` stays on your machine |
+| 4 | Redeploy | `jod-dev-redeploy-preflight.md` sections 2 to 5 | Section 5 checks pass: task SUCCEEDED, 2 admins made, `/odata/v4/information/` answers |
+| 5 | **Run now** (below) | this file | A result row per measure |
+| 6 | Read the result, send back what refused | this file, last two sections | |
+
+Steps 1 to 3 are the usual cause of a wasted day: a missing grant or a wrong oracle column name fails after the load,
+not before it.
+
+## Starting the run
+
+`POST /odata/v4/run/runNow` (no body) as a `DASH_Admin` user. It answers at once with a run id; the work goes on in the
+background. Through the App Router the call needs a CSRF token (the route has `csrfProtection`): in a browser tab that is
+signed in to the app, open the developer console and run this. Standard App Router behaviour, **Unverified** on `jod-dev`.
+
+```js
+const t = (await fetch('/odata/v4/run/', { headers: { 'X-CSRF-Token': 'Fetch' } })).headers.get('X-CSRF-Token');
+const r = await fetch('/odata/v4/run/runNow', { method: 'POST', headers: { 'X-CSRF-Token': t, 'Content-Type': 'application/json' }, body: '{}' });
+console.log(r.status, await r.text());
+```
+
+| Answer | Meaning |
+|---|---|
+| 200 with a run id | Started. Note the id |
+| 409 `RunInProgress` | Another run holds the lock. A lock older than 12 hours counts as abandoned and is replaced |
+| 403 | The signed-in user is not `DASH_Admin` in the app's access table (preflight section 5, check 6) |
+
+**One run is a full load.** Expect 40 minutes or more (pilot: 38.5 min for 22 tables; the app loader counts each slice
+twice, so measure it). Every re-run loads again, so do not start a second run to "see if it was a blip": read the
+result first. `measures` in `jod.load` limits the build step to the named measures; it does not skip the load.
+
+## While it runs
+
+Progress is the load log, one row per table, written as each table finishes. In Database Explorer on the app's container
+(schema placeholder `[CONTAINER_SCHEMA]`, as in `interim-pilot-to-raw-copy.md`):
+
+```sql
+SELECT TABLE_NAME, STATUS, SECONDS, SLICES, RETRIES, SOURCE_ROWS, LOADED_ROWS, TRIMMED_ROWS, NOTE
+FROM "[CONTAINER_SCHEMA]"."JOD_LOAD_LOADLOG"
+WHERE LOAD_ID = (SELECT LOAD_ID FROM "[CONTAINER_SCHEMA]"."JOD_LOAD_LOADLOG" ORDER BY STARTED_AT DESC LIMIT 1)
+ORDER BY STARTED_AT;
+```
+
+Table names are CAP's usual mapping (`jod.load.LoadLog` to `JOD_LOAD_LOADLOG`), **Unverified** until you list them:
+`SELECT TABLE_NAME FROM SYS.TABLES WHERE SCHEMA_NAME = '[CONTAINER_SCHEMA]' AND TABLE_NAME LIKE 'JOD_LOAD_%'`.
+
+| What you see | Meaning | What to do |
+|---|---|---|
+| `STATUS = ok`, `SOURCE_ROWS = LOADED_ROWS + TRIMMED_ROWS` | The table matches SAP for the same filter | Nothing |
+| `RETRIES > 0` | A slice failed once and passed on the second try | Note it; send it back if the table is slow |
+| `STATUS = failed` | The load stops here; nothing is built; the run ends `failed` | Send back the row (the `NOTE` is the reason) |
+| No new row for far longer than the pilot's time for that table | Slow source or a filter not pushed down | `loader-3-2.md`, "Not proven by this PR" lists the three suspects |
+
+## Reading the result
+
+```sql
+SELECT r.STARTED_AT, r.STATUS, r.PROBLEM, m.MEASURE, m.STATUS AS MEASURE_STATUS, m."VERSION", m.PROBLEM AS MEASURE_PROBLEM
+FROM "[CONTAINER_SCHEMA]"."JOD_LOAD_RUNS" r
+LEFT JOIN "[CONTAINER_SCHEMA]"."JOD_LOAD_RUNMEASURES" m ON m.RUN_ID = r.RUN_ID
+WHERE r.RUN_ID = '[RUN_ID]' ORDER BY m.MEASURE;
+```
+
+Or `GET /odata/v4/run/runs()` for the 20 newest runs with the same fields.
+
+| Run status | Meaning |
+|---|---|
+| `running` | Not finished. A run that stays `running` past 12 hours is treated as abandoned |
+| `published` | Every measure that was tried went live |
+| `partial` | At least one measure went live and at least one did not: normal on a first day |
+| `failed` | The load failed (`PROBLEM` starts `Load failed:`), or no measure went live |
+
+| Measure status | Meaning | Whose move |
+|---|---|---|
+| `published` | Built, checked against the outside totals, live | None |
+| `not-published` | Built and staged, but the totals differ or there are none. `PROBLEM` is `Control totals differ: ...` (groups named: company, month, basis, currency; never amounts) or `No control totals from the source` | Check the control relation and the group named |
+| `build-failed` | The build refused before staging. `PROBLEM` is the reason, usually "... differ from the source for: ..." or "No ... from the source" | See the table below |
+| `publish-refused` | The check passed but the publish step refused it | Send back the text; this should not happen |
+
+`PROBLEM` is cut at 500 characters. A long list of groups ends mid-name: that is a lot of groups, not a bug. Send back
+the first 500 and say it was cut.
+
+## What each measure needs, and what a refusal usually means
+
+Controls are mapped in `oracle-as-control-source.md` (one row per measure). The reference for the first day:
+
+| Measure | Passes if | A refusal on day one most likely means |
+|---|---|---|
+| `invoiced` | `controls.invoiced` maps `EXP_INVOICED` | A wrong oracle column name (check with `SELECT * ... LIMIT 1`); or real groups that differ (the message names them) |
+| `committed`, `open-commitment`, `commitment-ageing`, `po-counts`, `allocation` | The views in `oracle-control-views.sql` exist and are mapped | A missing view or set: "No ... from the source". A named group that differs: the oracle and the app disagree on that company, month or currency; send it back |
+| `received` | `controls.received` maps `EXP_RECEIVED_EV` | Differences in amount are known for the older `EXP_RECEIVED`; use the event-basis table |
+| `down-payment-chains` | `dpc_counts` and `dpc_fi` exist; a zero row for every company with nothing open | "No FI totals for down-payment chains": `dpc_fi` is required |
+| `paid` | Cannot pass yet | The oracle lacks the classes `NON_CASH_21` and `UNCLASSIFIED` (see "What would let Paid publish" in the Fiscal periods runbook note, next PR adds the SQL). Expected: `not-published` |
+| `fiscal-periods`, `invoice-timing`, `lifecycle` | After their PRs are on the head you deploy | Fiscal: "not a calendar-month variant (K4) for ..." names the company and variant; that is a decision for the owner, not a bug. Lifecycle: statuses differ for the group named |
+
+Not wired, so they never appear in a run: payables ageing, People, Descriptions. **Lifecycle** shows PO-line statuses (delivery, invoice) only: payment statuses and down-payment counts stay empty on purpose in the first test. Payment status compares settled net with invoice net, but Invoiced is net of tax and SAP clearing amounts are gross; the owner and Finance choose how to split them (apportion by net/gross ratio, or compare gross to gross) before it is built.
+
+## Checks that are not in the run
+
+| Check | Why it matters | How |
+|---|---|---|
+| Lines the PO ledger left out | The views must exclude the same lines or the first net check fails | `SELECT MEASURE, COMPANY_CODE, REASON, ITEMS FROM "[CONTAINER_SCHEMA]"."JOD_CORE_LEDGERNOTES" WHERE LOAD_ID = '[LOAD_ID]'` (the table name is CAP's usual mapping, **Unverified**); compare with the oracle's own exclusions |
+| Ageing lines outside the look-back window | The run refuses ("... outside the look-back window") | The message says so; widen the setting only by a decision |
+| Screens | A published measure should now show FY2025 numbers | Sign in as an admin; screens with an unpublished measure keep the empty state, not zeros |
+
+A pass proves the app's logic gives the oracle's figures. It does not prove the pilot copy matches SAP; that was
+checked in DB02 (`fy2025-pilot-reconciliation.md`). Say so in the test record (preflight section 7).
+
+## What to send back when something refuses
+
+Paste into the thread, no values beyond this:
+
+| Item | Where from |
+|---|---|
+| The run row: `RUN_ID`, `STATUS`, `PROBLEM`, start and finish times | `JOD_LOAD_RUNS` |
+| One line per measure that is not `published`: measure, status, `PROBLEM` (first 500 characters) | `JOD_LOAD_RUNMEASURES` |
+| The load-log rows that are `failed`, have `RETRIES > 0`, or ran more than twice the pilot's time: table, seconds, slices, retries, source rows, loaded rows, `NOTE` | `JOD_LOAD_LOADLOG` |
+| The head SHA you deployed and `cf tasks jod-db-deployer` result | preflight section 7 |
+| For a control mismatch: the **group names** in the message and the result of `SELECT * FROM <control relation> LIMIT 1` (column names only) | your console |
+
+Never paste amounts, document numbers, vendor names, hostnames, ids or passcodes. Group names (company code, month,
+currency) are fine. If a refusal needs a figure to understand, say so and give the group; Claude will say which
+single aggregate to read.

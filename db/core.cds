@@ -19,6 +19,15 @@ entity InvoiceLines {
       supplier_key      : String(10);
 }
 
+// PO lines a measure could not value, counted per company and reason (the PO ledger lists them; nothing leaves silently).
+entity LedgerNotes {
+  key load_id      : String(36);
+  key measure      : String(30);
+  key company_code : String(4);
+  key reason       : String(200);
+      items        : Integer not null;
+}
+
 // What the build left out, or counted with a warning: always with a reason and a count.
 entity InvoiceNotes {
   key load_id      : String(36);

@@ -1,0 +1,46 @@
+// One row per table per load: the timing log the owner asked for (14 Dec 2026, rule 6) and the count check.
+// A failed load never gets a `jod.raw.Loads` row, so nothing can build or stage on it; its log rows stay as evidence.
+namespace jod.load;
+
+entity LoadLog {
+  key load_id     : String(36);
+  key table_name  : String(30);
+      started_at  : Timestamp not null;
+      finished_at : Timestamp not null;
+      seconds     : Decimal(9, 1);
+      slices      : Integer;
+      retries     : Integer;
+      source_rows : Integer;   // what the source said for the same filter, summed over slices
+      loaded_rows : Integer;   // what RAW holds after the table is done (after trimming)
+      trimmed_rows: Integer;   // fetched because a slice was wider than the key set, then removed
+      status      : String(8) not null;   // ok | failed
+      note        : String(500);
+}
+
+// One row per "run now" (load, build, stage, publish). Admin-started; one at a time (RunLock).
+entity Runs {
+  key run_id       : String(36);
+      started_at   : Timestamp not null;
+      finished_at  : Timestamp;
+      requested_by : String(100) not null;
+      year         : String(4) not null;
+      status       : String(9) not null;   // running | published | partial | failed
+      load_id      : String(36);           // set once the load is complete
+      problem      : String(500);
+}
+
+// What happened to each measure in a run: published, not-published (staged, controls differ or missing) publish-refused (checked, but the publish step refused it) or build-failed.
+entity RunMeasures {
+  key run_id  : String(36);
+  key measure : String(20);
+      status  : String(20) not null;
+      version : Integer;
+      problem : String(500);
+}
+
+// One row at most: the primary key is the lock. A row older than 12 hours is an abandoned run and may be replaced.
+entity RunLock {
+  key name  : String(10);
+      run_id : String(36) not null;
+      since  : Timestamp not null;
+}

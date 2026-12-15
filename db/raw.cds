@@ -20,7 +20,7 @@ aspect Loaded {
 
 entity T001 : Loaded {
   key MANDT : String(3); key BUKRS : String(4);
-  BUTXT : String(25); WAERS : String(5);
+  BUTXT : String(25); WAERS : String(5); PERIV : String(4);
 }
 
 entity TCURX : Loaded {

@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { knownSource } from './load-source.ts';
 import { calculateDownPaymentChains, type DpcWindow } from './measures/downPaymentChains.ts';
 import { compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 
@@ -30,7 +31,7 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
-  if (load.source !== 'synthetic') throw new Error('DPC publication currently accepts synthetic loads only');
+  if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
   validateWindows(inputs.windows);
   const companies = [...new Set(inputs.source_counts.map((row) => row.company_code))].sort();
   if (!companies.length || companies.length !== inputs.source_counts.length ||
@@ -38,9 +39,9 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
       [row.chain_rows, row.document_rows, row.segment_rows].some((n) => !Number.isInteger(n) || n < 0))) {
     throw new Error('DPC source coverage must give unique companies and nonnegative integer row counts');
   }
-  const clientRows = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, source: 'synthetic', MANDT: load.client }));
+  const clientRows = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client }));
   const [companiesRaw, placesRaw, chainsRaw, documentsRaw, segmentsRaw] = await Promise.all([
-    clientRows('T001'), db.run(SELECT.from('jod.raw.TCURX').where({ load_id, source: 'synthetic' })),
+    clientRows('T001'), db.run(SELECT.from('jod.raw.TCURX').where({ load_id, source: load.source })),
     clientRows('SAPPCE_TDPC01'), clientRows('SAPPCE_TDPC20'), clientRows('SAPPCE_TDPC21'),
   ]);
   const companyRows = companiesRaw.filter((row: any) => companies.includes(row.BUKRS));

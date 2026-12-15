@@ -1,18 +1,19 @@
-// When the app dies on an error nobody caught, write the reason where an admin can read it (Runs.problem), then exit.
-// Without this the reason lived only in the platform log, which keeps the last few lines (the 15 Dec 2026 first run was lost that way).
+// When the app dies on an error nobody caught: (1) the full error and stack go to stderr at once, (2) as a best effort the run
+// in progress is marked failed with a SHORT reason that an admin can read, (3) the process exits.
+// Start-up recovery (`failInterruptedRuns`) never depends on step 2: a hard kill leaves nothing, and recovery handles that too.
 import cds from '@sap/cds';
 import { failInterruptedRuns } from '../load/run-now.ts';
 
-const describe = (error: unknown): string => {
-  const e = error instanceof Error ? error : new Error(String(error));
-  // Message first, then as much of the stack as fits Runs.problem (500 characters).
-  return `Crashed: ${e.message} | ${(e.stack ?? '').split('\n').slice(1, 4).map((l) => l.trim()).join(' <- ')}`.slice(0, 500);
+/** One line, no stack: `runs()` sends this text to the screen. The stack is in the log. */
+const reason = (error: unknown): string => {
+  const message = (error instanceof Error ? error.message : String(error)).split('\n')[0].trim();
+  return `Crashed: ${message || 'unknown error'}`.slice(0, 200);
 };
 
-/** Marks the run in progress failed with the reason and frees the lock. Never throws. */
+/** Marks the run in progress failed with the short reason and frees the lock. Never throws. */
 export async function recordCrash(db: any, error: unknown): Promise<void> {
   try {
-    await failInterruptedRuns(db, describe(error));
+    await failInterruptedRuns(db, reason(error));
   } catch (inner) {
     (cds as any).log('run').error('Could not record the crash', inner);
   }
@@ -20,13 +21,16 @@ export async function recordCrash(db: any, error: unknown): Promise<void> {
 
 const installed = new WeakSet<object>();
 
-/** Installs the two process handlers, once per process. `proc` and `limitMs` are injectable for the test. */
+/** Installs the process handlers, once per process. `proc` and `limitMs` are injectable for the test. */
 export function installCrashGuard(db: any, proc: Pick<NodeJS.Process, 'on' | 'exit'> = process, limitMs = 3000): void {
   if (installed.has(proc)) return;
   installed.add(proc);
+  // Synchronous and runs before the exit, so the stack reaches the platform log even if nothing after it gets to run.
+  proc.on('uncaughtExceptionMonitor' as any, (error: unknown, origin: string) => {
+    (cds as any).log('run').error(`App stopping on ${origin}`, error);
+  });
   let going = false;
-  const handle = (kind: string) => (error: unknown) => {
-    (cds as any).log('run').error(`App stopping on ${kind}`, error);
+  const stop = (error: unknown) => {
     if (going) return;
     going = true;
     // Whatever the database does, the process must end: a process that survives an uncaught error is in an unknown state.
@@ -34,6 +38,9 @@ export function installCrashGuard(db: any, proc: Pick<NodeJS.Process, 'on' | 'ex
     timer.unref?.();
     void recordCrash(db, error).finally(() => proc.exit(1));
   };
-  proc.on('uncaughtException', handle('uncaughtException'));
-  proc.on('unhandledRejection', handle('unhandledRejection'));
+  proc.on('uncaughtException', stop);
+  proc.on('unhandledRejection', (error: unknown) => {
+    (cds as any).log('run').error('App stopping on unhandledRejection', error);
+    stop(error);
+  });
 }

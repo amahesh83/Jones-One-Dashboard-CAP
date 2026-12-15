@@ -47,9 +47,9 @@ result first. `measures` in `jod.load` limits the build step to the named measur
 
 **Stream the app log to a file before you start the run** (in a BAS terminal; `cf logs --recent` keeps only the last few lines, so
 a crash reason is lost): `cf logs jod-srv > /tmp/jod-srv.log 2>&1 &`. If the app dies, the reason is also written into the run:
-`runs()` shows the run as `failed` with a problem starting `Crashed:` (error and top of the stack) or `Interrupted:` (the app was
-stopped from outside). On the next start the app marks any run still `running` as failed, frees the lock and removes that load's
-half-written RAW rows, so you can start a new run at once instead of waiting 12 hours.
+`runs()` shows the run as `failed` with a one-line problem starting `Crashed:` (the full error and stack are in the log file) or
+`Interrupted:` (the app was stopped from outside, so nothing could be written). On the next start the app marks any run still `running` as failed, frees the lock and removes every unfinished
+load's RAW rows (it logs the row counts per load first; this data is never used, so no approval is needed), so you can start a new run at once instead of waiting 12 hours.
 
 `runs()` also has a `progress` block while a run is going: `phase`, `percent`, `eta_seconds`, `rows_loaded`, `tables_done`,
 `last_table`, `last_slice`, `last_at`. Percent is rows so far over the rows of the last finished load; on the very first load there

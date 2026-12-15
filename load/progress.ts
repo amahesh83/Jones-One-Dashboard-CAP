@@ -16,6 +16,9 @@ export interface Progress {
   last_at: string | null;
 }
 
+/** No time-left figure until this many slices are done: the first ones (small tables) say nothing about the big ones. */
+export const ETA_AFTER_SLICES = 5;
+
 const TABLES_TOTAL = new Set(PLANS.map((p) => p.table)).size;
 
 /**
@@ -41,7 +44,7 @@ export async function runProgress(db: any, run: any, now = Date.now()): Promise<
   fraction = Math.min(0.99, Math.max(0, fraction));
   return {
     phase: 'loading', percent: Math.floor(fraction * 100), basis,
-    eta_seconds: fraction > 0.01 ? Math.round(elapsed * (1 - fraction) / fraction) : null,
+    eta_seconds: slices.length >= ETA_AFTER_SLICES && fraction > 0.01 ? Math.round(elapsed * (1 - fraction) / fraction) : null,
     rows_loaded: rows, tables_done: tablesDone, tables_total: TABLES_TOTAL,
     last_table: last?.table_name ?? null, last_slice: last?.slice_label ?? null, last_at: last ? new Date(last.finished_at).toISOString() : null,
   };

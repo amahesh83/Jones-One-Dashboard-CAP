@@ -1,7 +1,7 @@
 # Supplier invoice ageing (Payables)
 
-Status: **synthetic grouping only; Finance's step 0.9 setting is undecided; SAP source mapping
-and reconciliation are not certified.** This does not yet implement full as-of reconstruction.
+Status: **synthetic aggregate publication only; Finance's step 0.9 setting is undecided; SAP source
+mapping and reconciliation are not certified.** This does not implement full as-of reconstruction.
 
 ## Definition
 
@@ -16,7 +16,8 @@ step 0.9 age-basis setting remains required at runtime and has no default; `post
 only supported setting for now. If Finance selects another basis, record that decision and update
 the code and tests before using it. Without the 0.9 setting, calculation refuses with an
 explanation. Due-date ageing is not implemented. Cleared items do not contribute. An absent
-group is absent, not zero.
+ageing group is absent, not zero; explicitly controlled empty company/basis/currency slices remain
+coverage only. Publication stores aggregate buckets and count coverage, not invoice-item keys.
 
 Amounts preserve their input sign and exact currency precision; currencies and amount bases are
 never combined. This is separate from PO commitment ageing (4.5).
@@ -30,8 +31,8 @@ golden fixture. The only ageing implementation/tests are for PO commitment (`dat
 `tests/test_ageing.py`). The old real-data design says AP due/blocked dates are not extracted and
 commitment ageing must not be relabelled (`docs/design/dev-real-data.md:52`). This PR does not
 claim reference numeric parity or full as-of reconstruction. The implementation is
-`srv/measures/payablesAgeing.ts`. No SAP evidence was used. `docs/field-evidence.md` remains
-unchanged.
+`srv/measures/payablesAgeing.ts`; synthetic publication projects its bucket aggregates into CORE/MART.
+No SAP evidence was used. `docs/field-evidence.md` remains unchanged.
 
 ## Synthetic case and checks
 

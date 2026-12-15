@@ -5,7 +5,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { configuredControls, controlsFromRelation } from '../load/controls.ts';
-import { AGEING_SETTINGS, discardOrphanLoads, executeRun, failInterruptedRuns, runNow, startRun, startSweeper } from '../load/run-now.ts';
+import { AGEING_SETTINGS, claimRun, discardOrphanLoads, executeRun, expireUnclaimed, failInterruptedRuns, runNow, startRun, startSweeper } from '../load/run-now.ts';
+import { runTask } from '../load/task.ts';
 import { runProgress } from '../load/progress.ts';
 import { Fenced, fenceLock, instanceId, startHeartbeat } from '../load/lock.ts';
 import { findResumable, loadFromSource } from '../load/loader.ts';
@@ -317,6 +318,26 @@ test('only an admin starts a run; it runs in the background and runs() shows the
   const audit = await appDb.run(SELECT.from('jod.audit.Events').where({ action: 'config', subject: `run:${run_id}` }));
   assert.equal(audit.length, 1);
   assert.equal((await appDb.run(SELECT.from('jod.raw.Loads'))).every((l) => l.source === 'qas-extract'), true);
+});
+
+test('with execution = task, run now only queues the request: nothing runs in the web process', async () => {
+  const before = (await appDb.run(SELECT.from('jod.load.Runs'))).length;
+  cds.env.jod.load.execution = 'task';
+  try {
+    const started = await call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ resume: true }) });
+    assert.equal(started.status, 200);
+    await sleep(300);
+    const [row] = await appDb.run(SELECT.from('jod.load.Runs').where({ run_id: started.body.value }));
+    assert.deepEqual([row.status, row.resume, row.owner ?? null], ['queued', true, null]);
+    assert.deepEqual(await lock(appDb), [], 'no lock, no load: a task claims it');
+    assert.equal((await appDb.run(SELECT.from('jod.load.Runs'))).length, before + 1);
+    assert.equal((await call('admin', 'run/runNow', { method: 'POST', headers: json, body: '{}' })).status, 409, 'a second request while one waits is refused');
+    await appDb.run(cds.ql.DELETE.from('jod.load.Runs').where({ run_id: started.body.value }));
+    cds.env.jod.load.execution = 'nonsense';
+    assert.notEqual((await call('admin', 'run/runNow', { method: 'POST', headers: json, body: '{}' })).status, 200, 'an unknown mode is refused');
+  } finally {
+    delete cds.env.jod.load.execution;
+  }
 });
 
 test('Received is built from the loaded receipts and checked against the source totals before it is published', async () => {
@@ -964,6 +985,96 @@ test('a resume with another plan, source or age is refused, and a slice of a dis
   const run_id = await startRun(db, 'a', '2026');
   await db.run(cds.ql.UPDATE('jod.load.RunLock').set({ run_id: 'someone-else' }));
   await assert.rejects(db.tx((tx) => fenceLock(tx, run_id)), (e) => e instanceof Fenced);
+});
+
+test('a queued request holds no lock; one task claims it once, and only while no live run holds the lock', async () => {
+  const db = await fresh();
+  const queued = await startRun(db, 'admin1', '2026', { queue: true, resume: true });
+  const [row] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: queued }));
+  assert.deepEqual([row.status, row.resume, row.owner ?? null], ['queued', true, null]);
+  assert.deepEqual(await lock(db), []);
+  await assert.rejects(startRun(db, 'admin1', '2026', { queue: true }), (e) => e.status === 409, 'one request waits at a time');
+  await claimRun(db, queued);
+  const [claimed] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: queued }));
+  assert.deepEqual([claimed.status, claimed.owner], ['running', instanceId()]);
+  assert.deepEqual((await lock(db)).map((l) => l.run_id), [queued]);
+  await assert.rejects(claimRun(db, queued), (e) => e.code === 'NotQueued', 'claimed once');
+  await assert.rejects(startRun(db, 'admin1', '2026', { queue: true }), (e) => e.status === 409, 'no request while a run is going');
+  await db.run(cds.ql.DELETE.from('jod.load.RunLock'));
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ status: 'failed' }).where({ run_id: queued }));
+  // A live run elsewhere keeps a later request from being claimed.
+  const other = await startRun(db, 'admin1', '2026');
+  await db.run(cds.ql.INSERT.into('jod.load.Runs').entries({ run_id: 'queued-later', started_at: new Date().toISOString(), requested_by: 'x', year: '2026', status: 'queued' }));
+  await assert.rejects(claimRun(db, 'queued-later'), (e) => e.code === 'RunInProgress');
+  assert.deepEqual((await lock(db)).map((l) => l.run_id), [other]);
+});
+
+test('a queued request nobody claims fails after 30 minutes with a reason, and then a new request is accepted', async () => {
+  const db = await fresh();
+  const queued = await startRun(db, 'admin1', '2026', { queue: true });
+  assert.deepEqual(await expireUnclaimed(db), []);
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ started_at: new Date(Date.now() - 31 * 60_000).toISOString() }).where({ run_id: queued }));
+  assert.deepEqual(await expireUnclaimed(db), [queued]);
+  const [row] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: queued }));
+  assert.equal(row.status, 'failed');
+  assert.match(row.problem, /^Not started: no task claimed this run within 30 minutes/);
+  assert.ok(await startRun(db, 'admin1', '2026', { queue: true }));
+});
+
+test('the task entry claims a queued request and runs it; exit codes tell published, failed, partial and refused apart', async () => {
+  const db = await fresh();
+  assert.deepEqual(await runTask(db, ['--next'], config()), { code: 0, message: 'Nothing queued' });
+  const queued = await startRun(db, 'admin1', '2026', { queue: true });
+  const done = await runTask(db, ['--next'], config());
+  assert.deepEqual([done.code, done.message.startsWith(`run ${queued} published`)], [0, true]);
+  const [row] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: queued }));
+  assert.deepEqual([row.status, row.requested_by], ['published', 'admin1']);
+  assert.deepEqual(await lock(db), [], 'the task releases the lock');
+
+  // A run by id that is not queued, bad arguments, and a live run holding the lock are refusals (2), not crashes.
+  assert.equal((await runTask(db, ['--run', queued], config())).code, 2);
+  assert.equal((await runTask(db, ['--run', 'not-an-id'], config())).code, 2);
+  const live = await startRun(db, 'admin1', '2026');
+  assert.equal((await runTask(db, ['--scheduled'], config())).code, 2);
+  await db.run(cds.ql.DELETE.from('jod.load.RunLock'));
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ status: 'failed' }).where({ run_id: live }));
+
+  // Nothing published is a failure (1); some measures published and some not is partial (3).
+  const noControls = await runTask(db, ['--scheduled'], { ...config(), controls: configuredControls(undefined) });
+  assert.equal(noControls.code, 1);
+  const partial = await runTask(db, ['--scheduled'], { ...config(), measures: ['invoiced', 'received'] });
+  assert.equal(partial.code, 3);
+});
+
+test('a scheduled task resumes a cut-off load of the same year and source', async () => {
+  const db = await fresh();
+  let slices = 0;
+  const cut = await loadFromSource(db, { year: '2026', source: 'qas-extract', fence: async () => { if ((slices += 1) === 5) throw new Fenced(); } });
+  const result = await runTask(db, ['--scheduled'], config());
+  assert.equal(result.code, 0);
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ requested_by: 'schedule' }));
+  assert.equal(run.resumed_from, cut.load_id);
+  assert.equal(run.load_id, cut.load_id);
+});
+
+test('the task entry starts on its own with the app\'s own settings and database', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'jod-task-'));
+  const file = join(dir, 'task.db');
+  try {
+    const own = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: file } });
+    await own.disconnect();
+    const run = (...args) => spawnSync(process.execPath, ['load/task.ts', ...args], { env: { ...process.env, cds_requires_db_credentials_url: file }, encoding: 'utf8', timeout: 60000 });
+    const idle = run('--next');
+    assert.deepEqual([idle.status, idle.stdout.trim().split('\n').pop()], [0, 'Nothing queued'], idle.stderr);
+    assert.equal(run('--run', '11111111-1111-4111-8111-111111111111').status, 2);
+    assert.equal(run('--bogus').status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('start-up cleanup removes the RAW rows of a cut-off load, keeps finished loads and a load a live run is writing', async () => {

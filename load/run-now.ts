@@ -220,39 +220,92 @@ export const JOBS: Job[] = [
 
 const text = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 500);
 
-/**
- * Takes the single run lock and records the run as running. Refuses (409) while another run holds it. A lock whose heartbeat stopped
- * more than five minutes ago (see load/lock.ts) is a dead process's: the run behind it is failed and the lock is taken over.
- */
-export async function startRun(db: any, requested_by: string, year: string): Promise<string> {
+/** How long a queued run waits for a task to claim it before it is failed (the launcher is missing or broken). */
+export const QUEUE_WAIT_MS = 30 * 60_000;
+
+// Takes the lock for `run_id` inside `tx`. 409 while a live run holds it; a lock whose run has not beaten for five minutes (see load/lock.ts)
+// is a dead process's: compare-and-swap fails the run behind it on the beat we saw, then only the lock row we saw is deleted.
+async function takeLock(tx: any, run_id: string, now: string): Promise<void> {
   const { SELECT, INSERT, DELETE, UPDATE } = (cds as any).ql;
+  const [held] = await tx.run(SELECT.from('jod.load.RunLock').where({ name: 'run' }));
+  const [heldRun] = held ? await tx.run(SELECT.from('jod.load.Runs').columns('status', 'heartbeat_at').where({ run_id: held.run_id })) : [];
+  if (held && !isStale(held, heldRun)) refuse(409, 'A run is already in progress', 'RunInProgress');
+  if (held) {
+    if (heldRun?.status === 'running') {
+      const failed = await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: `Abandoned: no heartbeat for ${Math.round(LOCK_EXPIRY_MS / 60_000)} minutes (the process running it is gone)`, finished_at: new Date().toISOString() })
+        .where({ run_id: held.run_id, status: 'running', heartbeat_at: heldRun.heartbeat_at ?? null }));
+      if (!failed) refuse(409, 'A run is already in progress', 'RunInProgress');
+    }
+    const taken = await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: held.run_id }));
+    if (!taken) refuse(409, 'A run is already in progress', 'RunInProgress');
+  }
+  try {
+    await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now, owner: instanceId() }));
+  } catch (error) {
+    // Two starts at once: the other one took the lock row between our read and our insert. Anything else is a real error.
+    if (/unique|duplicate/i.test(error instanceof Error ? error.message : String(error))) refuse(409, 'A run is already in progress', 'RunInProgress');
+    throw error;
+  }
+}
+
+/**
+ * Takes the single run lock and records the run as running. Refuses (409) while another run holds it.
+ * With `queue` it only records a request (status `queued`, no lock): a task started by an approved launcher claims it (`claimRun`),
+ * so the load runs in its own container instead of in the web process. Refused while a run is going or another request waits.
+ */
+export async function startRun(db: any, requested_by: string, year: string, options: { queue?: boolean; resume?: boolean } = {}): Promise<string> {
+  const { SELECT, INSERT } = (cds as any).ql;
   const run_id = randomUUID();
   await db.tx(async (tx: any) => {
-    const [held] = await tx.run(SELECT.from('jod.load.RunLock').where({ name: 'run' }));
-    const [heldRun] = held ? await tx.run(SELECT.from('jod.load.Runs').columns('status', 'heartbeat_at').where({ run_id: held.run_id })) : [];
-    if (held && !isStale(held, heldRun)) refuse(409, 'A run is already in progress', 'RunInProgress');
-    if (held) {
-      // Compare and swap on the beat we saw: if the run beat (or finished) since, nothing changes and this start is refused.
-      if (heldRun?.status === 'running') {
-        const failed = await tx.run(UPDATE('jod.load.Runs').set({ status: 'failed', problem: `Abandoned: no heartbeat for ${Math.round(LOCK_EXPIRY_MS / 60_000)} minutes (the process running it is gone)`, finished_at: new Date().toISOString() })
-          .where({ run_id: held.run_id, status: 'running', heartbeat_at: heldRun.heartbeat_at ?? null }));
-        if (!failed) refuse(409, 'A run is already in progress', 'RunInProgress');
-      }
-      // And delete only the row we saw, so a second starter that got here first makes this start refused.
-      const taken = await tx.run(DELETE.from('jod.load.RunLock').where({ name: 'run', run_id: held.run_id }));
-      if (!taken) refuse(409, 'A run is already in progress', 'RunInProgress');
-    }
     const now = new Date().toISOString();
-    try {
-      await tx.run(INSERT.into('jod.load.RunLock').entries({ name: 'run', run_id, since: now, owner: instanceId() }));
-    } catch (error) {
-      // Two starts at once: the other one took the lock row between our read and our insert. Anything else is a real error.
-      if (/unique|duplicate/i.test(error instanceof Error ? error.message : String(error))) refuse(409, 'A run is already in progress', 'RunInProgress');
-      throw error;
+    if (options.queue) {
+      await expireUnclaimed(tx);
+      const [held] = await tx.run(SELECT.from('jod.load.RunLock').where({ name: 'run' }));
+      const [heldRun] = held ? await tx.run(SELECT.from('jod.load.Runs').columns('heartbeat_at').where({ run_id: held.run_id })) : [];
+      const [waiting] = await tx.run(SELECT.from('jod.load.Runs').columns('run_id').where({ status: 'queued' }));
+      if ((held && !isStale(held, heldRun)) || waiting) refuse(409, 'A run is already in progress or waiting to start', 'RunInProgress');
+      await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'queued', resume: options.resume === true }));
+      return;
     }
+    await takeLock(tx, run_id, now);
     await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running', owner: instanceId(), heartbeat_at: now }));
   });
   return run_id;
+}
+
+/** Fails queued runs that no task claimed within QUEUE_WAIT_MS, so a missing launcher shows as a failed run, not a request that waits for ever. */
+export async function expireUnclaimed(db: any, now = Date.now()): Promise<string[]> {
+  const { SELECT, UPDATE } = (cds as any).ql;
+  const queued: any[] = await db.run(SELECT.from('jod.load.Runs').columns('run_id', 'started_at').where({ status: 'queued' }));
+  const late = queued.filter((r) => now - new Date(r.started_at).getTime() > QUEUE_WAIT_MS).map((r) => r.run_id);
+  for (const run_id of late) {
+    await db.run(UPDATE('jod.load.Runs').set({ status: 'failed', finished_at: new Date().toISOString(),
+      problem: `Not started: no task claimed this run within ${Math.round(QUEUE_WAIT_MS / 60_000)} minutes (is the task launcher set up?)` }).where({ run_id, status: 'queued' }));
+  }
+  return late;
+}
+
+/** The oldest queued run, or null. */
+export async function nextQueued(db: any): Promise<string | null> {
+  const { SELECT } = (cds as any).ql;
+  const [next] = await db.run(SELECT.from('jod.load.Runs').columns('run_id').where({ status: 'queued' }).orderBy('started_at').limit(1));
+  return next?.run_id ?? null;
+}
+
+/**
+ * A task claims a queued run: takes the lock for it and marks it running, in one transaction, so a run is claimed once (a second claim
+ * finds it no longer queued) and only while no live run holds the lock. 409 otherwise.
+ */
+export async function claimRun(db: any, run_id: string): Promise<void> {
+  const { SELECT, UPDATE } = (cds as any).ql;
+  await db.tx(async (tx: any) => {
+    const [row] = await tx.run(SELECT.from('jod.load.Runs').columns('status').where({ run_id }));
+    if (!row || row.status !== 'queued') refuse(409, 'That run is not waiting to start', 'NotQueued');
+    const now = new Date().toISOString();
+    await takeLock(tx, run_id, now);
+    const claimed = await tx.run(UPDATE('jod.load.Runs').set({ status: 'running', owner: instanceId(), started_at: now, heartbeat_at: now }).where({ run_id, status: 'queued' }));
+    if (!claimed) refuse(409, 'That run is not waiting to start', 'NotQueued');
+  });
 }
 
 const persistMeasure = (db: any, run_id: string, m: MeasureOutcome) => db.run((cds as any).ql.UPSERT.into('jod.load.RunMeasures')

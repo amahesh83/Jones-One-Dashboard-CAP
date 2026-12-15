@@ -5,6 +5,13 @@ import { executeRun, startRun, type RunConfig } from '../load/run-now.ts';
 import { recordAdminChange } from './audit.ts';
 
 // What a run loads and checks against is a deployment setting (`jod.load`), so the caller cannot widen it.
+/** `inline`: the run goes on in this web process (default). `task`: the request is only queued; a task started by an approved launcher claims it (load/task.ts). */
+export function executionMode(): 'inline' | 'task' {
+  const mode = (cds as any).env.jod?.load?.execution ?? 'inline';
+  if (mode !== 'inline' && mode !== 'task') throw new Error(`jod.load.execution must be inline or task, not ${JSON.stringify(mode)}`);
+  return mode;
+}
+
 export function runConfig(): RunConfig {
   const s = (cds as any).env.jod?.load ?? {};
   return {
@@ -32,8 +39,10 @@ export default class RunService extends (cds as any).ApplicationService {
     (this as any).on('runNow', async (req: any) => {
       const db = (cds as any).db;
       const config = { ...runConfig(), resume: req.data?.resume === true };
-      const run_id = await startRun(db, req.user.id, config.load.year!);
-      await recordAdminChange(db, req.user.id, `run:${run_id}`, { action: 'run-now', year: config.load.year });
+      const queue = executionMode() === 'task';
+      const run_id = await startRun(db, req.user.id, config.load.year!, { queue, resume: config.resume });
+      await recordAdminChange(db, req.user.id, `run:${run_id}`, { action: 'run-now', year: config.load.year, execution: queue ? 'task' : 'inline' });
+      if (queue) return run_id; // a task claims it; nothing runs in this process
       // Only after this request has committed, so the run never finishes before its own lock row exists. Not cds.spawn:
       // that wraps the whole job in ONE transaction, but a run commits slice by slice and must show its progress.
       req.on('succeeded', () => {

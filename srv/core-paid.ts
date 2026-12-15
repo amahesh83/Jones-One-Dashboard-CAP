@@ -1,6 +1,7 @@
 import cds from '@sap/cds';
 import { calculatePaidDetails } from './measures/paid.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { addTo } from './group.ts';
 
 const PAYMENT_TYPES = new Set(['ZP', 'KZ']);
 const EXCLUDED_TYPES = new Set(['ZR']);
@@ -81,7 +82,7 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
   for (const header of headers) {
     if (headerByKey.has(headerKey(header))) throw new Error('Duplicate Paid accounting document header');
     headerByKey.set(headerKey(header), header);
-    byNumber.set(documentKey(header), [...(byNumber.get(documentKey(header)) ?? []), header]);
+    addTo(byNumber, documentKey(header), header);
   }
   const pairs = reversalPairs(headers, byNumber);
   const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
@@ -96,12 +97,12 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     if (seen.has(itemKey(item))) throw new Error('A Paid vendor item is both open and cleared');
     seen.add(itemKey(item));
     if (!headerByKey.has(headerKey(item))) throw new Error('Paid vendor item has no accounting document header');
-    itemsByDocument.set(headerKey(item), [...(itemsByDocument.get(headerKey(item)) ?? []), item]);
+    addTo(itemsByDocument, headerKey(item), item);
     const when = sapDay(item.AUGDT);
     if (item.AUGBL && when) {
       const year = when.slice(0, 4);
       const key = `${item.BUKRS}\0${year}\0${item.AUGBL}`;
-      clearedBy.set(key, [...(clearedBy.get(key) ?? []), item]);
+      addTo(clearedBy, key, item);
     }
   }
   const rows: any[] = [];

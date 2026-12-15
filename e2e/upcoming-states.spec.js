@@ -35,3 +35,13 @@ test('the no-receipt destination is searchable as Upcoming', async ({ page }) =>
   await expect(page.getByRole('heading', { name: 'PO lines with no receipt' })).toBeVisible();
   await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
 });
+test('PO Overview shows unpublished count coverage as not loaded', async ({ page }) => {
+  await page.route(/\/odata\/v4\/po-counts\/Companies/, (route) => route.fulfill({
+    status: 424, contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }),
+  }));
+  await openReport(page, 'PO Overview');
+  const card = page.getByRole('region', { name: 'PO count coverage' });
+  await expect(card.getByRole('status')).toHaveText('Not loaded yet. No published data is available for this selection.');
+  await expect(card.getByRole('alert')).toHaveCount(0);
+});

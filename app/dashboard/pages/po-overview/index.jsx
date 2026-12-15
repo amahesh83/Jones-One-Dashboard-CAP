@@ -176,7 +176,7 @@ function Card({ name, note, state, retry, preview, children }) {
   return <section className="po-overview-card" aria-label={name}>
     <div className="po-overview-card-head"><h2>{name}</h2><p>{note}</p></div>
     {state.loading && <p role="status" className="po-overview-status">Loading {name.toLowerCase()}…</p>}
-    {state.error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : state.error && <p role="alert" className="po-overview-error">
+    {state.error?.error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : state.error && <p role="alert" className="po-overview-error">
       {conflict ? 'This service version changed. Its previous values and exports are withheld. '
         : state.error.kind === 'export' ? `Export failed: ${state.error.error.message}. Current rows remain displayed. `
           : `${name} could not be loaded: ${state.error.error.message}. `}

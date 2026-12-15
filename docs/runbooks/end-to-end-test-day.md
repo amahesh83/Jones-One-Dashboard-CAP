@@ -152,3 +152,9 @@ Paste into the thread, no values beyond this:
 Never paste amounts, document numbers, vendor names, hostnames, ids or passcodes. Group names (company code, month,
 currency) are fine. If a refusal needs a figure to understand, say so and give the group; Claude will say which
 single aggregate to read.
+
+## Canary run before the full load
+
+The first run on HANA found two bugs that only appear at real volume or on HANA (column-name case, memory). A canary runs the same load code for one company, then throws the rows away. EKBE has no company, so it loads the first 31 days of EKBE for every company, plus the older POs those lines name (EKKO, EKPO, EKKN, EKET) and their suppliers. It does not show full-volume memory (the first crash came at about 66,000 POs), full-year timing, or any build, publish or control-view SQL on HANA: it is a smoke test of the load only. It builds and publishes nothing and registers no load, so it cannot spoil anything. It takes a few minutes.
+
+Start it from the browser console (same route as `runNow`) with a company code that exists in T001 of the client: send `{"canary":"<company>"}` as the body of `POST /odata/v4/run/runNow`. Read the result in `runs()` or the panel: status `canary`, and the problem line says rows, tables, peak memory and which tables stayed empty. A canary is fine when no table fails, memory stays well under 512 MB, and the empty tables are only ones the company really does not use. Then start the full run.

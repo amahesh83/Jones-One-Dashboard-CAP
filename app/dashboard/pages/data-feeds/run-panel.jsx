@@ -25,7 +25,7 @@ const styles = `
 .run-facts dt { color: var(--text-muted-strong); }
 .run-facts dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .run-tag { display: inline-block; padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 11px; font-weight: 700; }
-.run-tag-published { border-color: var(--teal); background: var(--surface-soft); }
+.run-tag-published, .run-tag-canary { border-color: var(--teal); background: var(--surface-soft); }
 .run-tag-partial, .run-tag-running, .run-tag-queued { border-color: var(--amber); background: var(--warning-bg); color: var(--status-text); }
 .run-tag-failed { border-color: var(--error-text); color: var(--error-text); }
 .run-panel .run-warn { color: var(--error-text); font-weight: 650; }
@@ -43,7 +43,7 @@ const MEASURE_STATUS = {
   'publish-refused': 'Checked, but the publish step refused it',
   'build-failed': 'Build failed',
 };
-const RUN_STATUS = { queued: 'Queued', running: 'Running', published: 'Published', partial: 'Partly published', failed: 'Failed' };
+const RUN_STATUS = { queued: 'Queued', running: 'Running', published: 'Published', partial: 'Partly published', failed: 'Failed', canary: 'Canary (one company, nothing built)' };
 
 export function duration(seconds) {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return 'not known yet';

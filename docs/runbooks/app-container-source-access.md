@@ -39,7 +39,7 @@ ALTER USER JOD_SRC_GRANTOR DISABLE PASSWORD LIFETIME;   -- technical user; see n
 GRANT CREATE VIRTUAL TABLE ON REMOTE SOURCE "ECC_QAS" TO JOD_SRC_GRANTOR WITH GRANT OPTION;   -- note B
 GRANT SELECT ON SCHEMA "JOD_PILOT" TO JOD_SRC_GRANTOR WITH GRANT OPTION;
 
--- 3.3 Check: expect exactly these two rows (counts of privileges, no business data)
+-- 3.3 Check: expect three rows: the two grants below plus CREATE ANY on the user's own schema JOD_SRC_GRANTOR (every new user gets that; seen on 14 Dec)
 SELECT GRANTEE, OBJECT_TYPE, SCHEMA_NAME, OBJECT_NAME, PRIVILEGE, IS_GRANTABLE
   FROM SYS.GRANTED_PRIVILEGES WHERE GRANTEE = 'JOD_SRC_GRANTOR';
 ```
@@ -49,7 +49,7 @@ SELECT GRANTEE, OBJECT_TYPE, SCHEMA_NAME, OBJECT_NAME, PRIVILEGE, IS_GRANTABLE
 | A. `NO FORCE_FIRST_PASSWORD_CHANGE` and `DISABLE PASSWORD LIFETIME` | **Recalled** from the HANA SQL reference, not read from SAP Help. If a statement errors, use the error text; do not widen any privilege. |
 | B. `GRANT CREATE VIRTUAL TABLE ON REMOTE SOURCE ... WITH GRANT OPTION` | The statement shape (without `WITH GRANT OPTION`) is shown in SAP's blog "Create Virtual Table in HDI"; `WITH GRANT OPTION` is **recalled**. SAP's HDI deployer text says the owner needs privileges that a granting user passes on, so the user must hold them grantable. |
 
-If `SYS.GRANTED_PRIVILEGES` shows more than the two grants, stop and tell Claude.
+If `SYS.GRANTED_PRIVILEGES` shows anything beyond those three rows, stop and tell Claude.
 
 ## 4. In a terminal with `cf` (space `jod-dev`)
 
@@ -79,7 +79,7 @@ Unverified until step 3: whether the runtime user may read a virtual table in th
 |---|---|
 | Stop the app reading the source | Remove the files from `db/src/source/`, redeploy (a removed grants file does not revoke by itself), then as `DBADMIN`: `REVOKE ... FROM` the object owner, or drop the container user's access with a `.hdbrevokes` file |
 | Remove the grantor | `cf delete-service jod-qas-grantor`, and as `DBADMIN`: `DROP USER JOD_SRC_GRANTOR;` |
-| `JOD_PILOT` is dropped (owner rule 14 Dec) | First delete `pilot-schema-fallback.hdbgrants` and redeploy, then drop the schema, so the deploy never points at a missing schema |
+| `JOD_PILOT` is dropped (owner rule 14 Dec) | First delete `pilot-schema-fallback.hdbgrants` and redeploy. **Then change the service's `schema` to one that still exists** (the grantor's own schema, `JOD_SRC_GRANTOR`): `cf uups jod-qas-grantor -p "user,password,schema" -t hana` (three prompts, you type the password). The deploy tool runs `SET SCHEMA` on that value when it logs on as the grantor (read in `@sap/hdi-deploy` 5.7.0), so a dropped schema would stop every deploy. Only then drop `JOD_PILOT` |
 
 ## 7. Production
 

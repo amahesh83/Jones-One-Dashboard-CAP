@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +41,10 @@ test('no script reads or stores a credential, prints cf env whole, or can leave 
     assert.doesNotMatch(code, /prd\.mtaext|\.mtaext\s*(>|>>)|sed -i[^\n]*mtaext/, `${f}: production or writes an mtaext`);
     if (f !== '25-check-config.sh' && f !== '29-debug-bundle.sh') assert.doesNotMatch(code, /\bcf env\b/, `${f}: cf env prints the database password`);
   }
-  assert.match(read('common.sh'), /JOD_CF_SPACE:-jod-dev/);
+  const common = read('common.sh');
+  assert.match(common, /^JOD_CF_SPACE=jod-dev;\s+readonly JOD_CF_SPACE$/m);
+  assert.ok(common.indexOf('readonly JOD_CF_SPACE') > common.indexOf('. "$BAS_DIR/.env"'), 'the space is set after .env is read');
+  assert.doesNotMatch(read('bas.env.example'), /^\s*JOD_CF_SPACE/m);
 });
 
 test('scripts that change jod-dev check the target space and ask first', () => {
@@ -91,9 +94,9 @@ esac
   chmodSync(join(bin, 'cf'), 0o755);
   return { bin, log };
 }
-const runScript = (f, { space = 'jod-dev', input = '' } = {}) => {
+const runScript = (f, { space = 'jod-dev', input = '', env = {}, scriptsDir = dir } = {}) => {
   const { bin, log } = stubCf(space);
-  const r = spawnSync('bash', [join(dir, f)], { input, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: bin } });
+  const r = spawnSync('bash', [join(scriptsDir, f)], { input, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: bin, ...env } });
   return { ...r, calls: (() => { try { return readFileSync(log, 'utf8'); } catch { return ''; } })() };
 };
 
@@ -122,4 +125,27 @@ test('the run snippet accepts only a short company code', opts, () => {
   assert.match(ok.stdout, /body: '\{"canary":"1234"\}'/);
   const bad = spawnSync('bash', [join(dir, '28-print-run-snippet.sh'), 'canary', "1'};alert(1)"], { encoding: 'utf8' });
   assert.notEqual(bad.status, 0);
+});
+
+test('the space cannot be overridden from the environment or from .env (review R1)', opts, () => {
+  const fromEnv = runScript('30-restart-app.sh', { space: 'jod-prd', input: 'yes\n', env: { JOD_CF_SPACE: 'jod-prd' } });
+  assert.notEqual(fromEnv.status, 0);
+  assert.doesNotMatch(fromEnv.calls, /restart/);
+  // The same files in a scratch folder with a .env that tries to change the space and the app.
+  const scratch = mkdtempSync(join(tmpdir(), 'jod-bas-'));
+  const copy = join(scratch, 'scripts', 'bas');
+  mkdirSync(copy, { recursive: true });
+  cpSync(dir, copy, { recursive: true });
+  writeFileSync(join(copy, '.env'), 'JOD_CF_SPACE=jod-prd\nJOD_SRV_APP=other-app\n');
+  const fromFile = runScript('30-restart-app.sh', { space: 'jod-prd', input: 'yes\n', scriptsDir: copy });
+  assert.notEqual(fromFile.status, 0);
+  assert.doesNotMatch(fromFile.calls, /restart/);
+  const rightSpace = runScript('30-restart-app.sh', { input: 'yes\n', scriptsDir: copy });
+  assert.match(rightSpace.calls, /restart jod-srv\b/);
+  assert.doesNotMatch(rightSpace.calls, /other-app/);
+  for (const f of ['13-deploy.sh', '15-rollback.sh', '26-run-task.sh']) {
+    const r = runScript(f, { space: 'jod-prd', input: 'yes\n', env: { JOD_CF_SPACE: 'jod-prd' } });
+    assert.notEqual(r.status, 0, f);
+    assert.doesNotMatch(r.calls, /deploy|run-task/, f);
+  }
 });

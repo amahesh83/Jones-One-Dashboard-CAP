@@ -3,6 +3,7 @@
 # Never prints `cf env` itself: that output holds the database password. Only the CDS_CONFIG settings, with admin ids replaced by a count.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+# Prints the CDS_CONFIG settings except the admin lists. If a secret is ever added to CDS_CONFIG, hide it here too.
 require_cf; need node
 cf env "$JOD_SRV_APP" 2>/dev/null | node -e '
 const lines = require("fs").readFileSync(0, "utf8").split("\n");

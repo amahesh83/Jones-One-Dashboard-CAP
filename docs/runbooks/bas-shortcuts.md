@@ -61,7 +61,7 @@ Wait for READY FOR REDEPLOY on issue #58 for the commit you will deploy. Then:
 | Rule | How |
 |---|---|
 | No secrets | No script reads a passcode or password; `cf login --sso` asks you directly. `.env` holds only names |
-| Test space only | `JOD_CF_SPACE` defaults to `jod-dev`; scripts that change anything stop if `cf target` shows another space. Production has its own runbook (`production-deploy-and-rollback.md`) |
+| Test space only | The space (and the app names) are fixed inside `common.sh`; neither the shell nor `.env` can change them. Scripts that change anything stop if `cf target` shows another space. Production has its own runbook (`production-deploy-and-rollback.md`) |
 | Ask before change | Deploy, rollback, restart and task start need you to type `yes` |
 | Never edit `deploy/test.mtaext` | Only read (and grepped for `jod.load`) |
 | No deleting | No `cf delete`, `--delete-services`, `rm -rf`, `git push` or `git reset` in any script. A test enforces it |

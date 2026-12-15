@@ -6,12 +6,14 @@ BAS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$BAS_DIR/../.." && pwd)"
 cd "$ROOT" || exit 1
 
-# Optional local settings (git ignores a file named .env): JOD_CF_API, JOD_CF_ORG, JOD_CF_SPACE.
+# Optional local settings (git ignores a file named .env): JOD_CF_API and JOD_CF_ORG only.
 [ -f "$BAS_DIR/.env" ] && . "$BAS_DIR/.env"
-JOD_CF_SPACE="${JOD_CF_SPACE:-jod-dev}"
-JOD_SRV_APP="${JOD_SRV_APP:-jod-srv}"
-JOD_APPROUTER_APP="${JOD_APPROUTER_APP:-jod-approuter}"
-JOD_DB_DEPLOYER_APP="${JOD_DB_DEPLOYER_APP:-jod-db-deployer}"
+# Fixed on purpose, set AFTER .env and the shell environment so neither can change them: these scripts only ever work in the
+# test space, on these apps. Production has its own runbook (docs/runbooks/production-deploy-and-rollback.md).
+JOD_CF_SPACE=jod-dev;               readonly JOD_CF_SPACE
+JOD_SRV_APP=jod-srv;                readonly JOD_SRV_APP
+JOD_APPROUTER_APP=jod-approuter;    readonly JOD_APPROUTER_APP
+JOD_DB_DEPLOYER_APP=jod-db-deployer; readonly JOD_DB_DEPLOYER_APP
 JOD_MTAR="mta_archives/jod_1.0.0.mtar"
 JOD_MTAEXT="deploy/test.mtaext"
 JOD_LOG_DIR="${JOD_LOG_DIR:-$HOME/jod-logs}"

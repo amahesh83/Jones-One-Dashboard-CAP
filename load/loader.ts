@@ -10,7 +10,7 @@ import cds from '@sap/cds';
 import { logEvent, memoryMb, runContext } from './events.ts';
 import { createHash } from 'node:crypto';
 import { Fenced } from './lock.ts';
-import { PLANS, rawTable, type Ctx, type Plan, type Slice } from './plan.ts';
+import { PLANNER_VERSION, PLANS, rawTable, type Ctx, type Plan, type Slice } from './plan.ts';
 
 export interface LoadOptions {
   year?: string;
@@ -39,6 +39,9 @@ export interface LoadOptions {
 }
 
 /** A cut-off load can be resumed for this long; after that the start-up cleanup removes it. */
+/** What a load plan is called in LoadHeader: the planner version and the table list. A header with another signature is never resumed. */
+export const planSignature = (plans: Plan[]): string =>
+  createHash('sha256').update(`planner ${PLANNER_VERSION}: ${plans.map((p) => p.table).join(',')}`).digest('hex').slice(0, 16);
 export const RESUME_WINDOW_MS = 24 * 3_600_000;
 
 export interface TableResult {
@@ -109,7 +112,7 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   if (options.countCheck !== undefined && options.countCheck !== true) throw new Error('The count check cannot be switched off');
   const attempts = options.attempts ?? 2;
   const plans = options.plans ?? PLANS;
-  const signature = createHash('sha256').update(plans.map((p) => p.table).join(',')).digest('hex').slice(0, 16);
+  const signature = planSignature(plans);
   const lastPlan = new Map<string, number>(plans.map((p, i) => [p.table, i]));
   const finished = new Map<string, any>();   // tables a resumed load already has, from their log rows
   let seq = 0;
@@ -122,7 +125,9 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   }
   const ctx: Ctx = {
     load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7,
-    read: (sql) => db.run(sql),
+    // The planner reads columns it aliased in lower case (k0, k, g, v). HANA answers a plain SQL string with upper-case names, so
+    // the keys are lower-cased here; without it every slice was keyed on the text "undefined" and loaded nothing.
+    read: async (sql) => (await db.run(sql)).map((row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v]))),
   };
   await options.onStart?.(load_id);
   const tables = new Map<string, TableResult & { started: Date; finished: Date }>();
@@ -192,6 +197,12 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
       // The plans of one table are contiguous, so the last one to end sets the table's finish time.
       t.finished = new Date();
       t.loaded_rows = count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable(t.table)} WHERE load_id = '${load_id}'`));
+      const needs = plans.find((p) => p.table === plan.table && p.needs)?.needs;
+      if (!problem && needs && lastPlan.get(plan.table) === index && t.loaded_rows === 0
+        && count(await db.run(`SELECT COUNT(*) AS n FROM ${rawTable(needs)} WHERE load_id = '${load_id}'`)) > 0) {
+        problem = `${plan.table}: loaded no rows although ${needs} has rows (the slices matched nothing)`;
+        t.status = 'failed'; t.note = problem;
+      }
       await logTable(t, !problem && lastPlan.get(plan.table) === index);
     }
   } catch (error) {
@@ -214,9 +225,10 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
 }
 
 /** The unfinished load a resume would carry on, or null: newest `loading` header of this year, client and source, inside the window, whose run is not still running. */
-export async function findResumable(db: any, where: { year: string; client: string; source: string }, now = Date.now()): Promise<string | null> {
+export async function findResumable(db: any, where: { year: string; client: string; source: string }, plans: Plan[] = PLANS, now = Date.now()): Promise<string | null> {
   const { SELECT } = (cds as any).ql;
-  const headers: any[] = await db.run(SELECT.from('jod.load.LoadHeader').where({ ...where, state: 'loading' }).orderBy('started_at desc'));
+  // Only a load made by this planner version and table list: one cut off by an older planner may hold slices that were never right.
+  const headers: any[] = await db.run(SELECT.from('jod.load.LoadHeader').where({ ...where, plan: planSignature(plans), state: 'loading' }).orderBy('started_at desc'));
   for (const header of headers) {
     if (now - new Date(header.started_at).getTime() > RESUME_WINDOW_MS) continue;
     const running = await db.run(SELECT.from('jod.load.Runs').columns('run_id').where({ loading_id: header.load_id, status: 'running' }));

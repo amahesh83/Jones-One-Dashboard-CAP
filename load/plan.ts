@@ -18,6 +18,9 @@ export interface Plan {
   /** Rows that a slice fetched only because it was wider than the key set are removed with this predicate (on RAW). */
   keep?: (c: Ctx) => string;
   slices: (c: Ctx) => Promise<Slice[]>;
+  /** A table that cannot be empty when this parent table (loaded earlier in the same load) has rows: the load fails if it ends up empty.
+   *  It stops a keyed child from passing the count check with 0 = 0 after slicing on nothing. */
+  needs?: string;
 }
 
 export interface Ctx {
@@ -39,7 +42,19 @@ export function lit(value: unknown): string {
   if (!VALUE.test(text)) throw new Error(`Key value is not plain letters and digits: ${JSON.stringify(text).slice(0, 40)}`);
   return `'${text}'`;
 }
+/** Raise this whenever the planner's slice rules change in a way that makes a half-finished load unsafe to carry on. It is part of the
+ *  load-plan signature, so a load cut off by an older planner (for example the first HANA run, whose key slices were all 'undefined') can
+ *  never be resumed. */
+export const PLANNER_VERSION = 2;
 export const rawTable = (table: string): string => `jod_raw_${table}`;
+
+/** A key value read back from RAW. A missing one (a column the read did not return) must stop the load: `String(undefined)` is the text
+ *  "undefined", which passes `lit` and would make every later slice filter on a key that matches nothing (found on the first HANA run). */
+export function keyValue(row: Record<string, unknown>, column: string): string {
+  const value = row[column];
+  if (value === undefined || value === null) throw new Error(`The planner read a row without column ${column}: refusing to build slices from it`);
+  return String(value);
+}
 
 const mandt = (c: Ctx): string => `MANDT = ${lit(c.client)}`;
 const mandtYear = (c: Ctx): string => `${mandt(c)} AND GJAHR = ${lit(c.year)}`;
@@ -58,15 +73,18 @@ export function byKeys(parent: { table: string; where?: (c: Ctx) => string }, ke
       const rows = await c.read(`SELECT DISTINCT ${keys.map((k, i) => `${expr(k, i)} AS k${i}`).join(', ')} FROM ${rawTable(parent.table)} ` +
         `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} ORDER BY ${keys.map((_, i) => `k${i}`).join(', ')}`);
       return rows.map((row) => {
-        const values = keys.map((_, i) => String(row[`k${i}`]));
+        const values = keys.map((_, i) => keyValue(row, `k${i}`));
         const where = [base(c), ...keys.map((k, i) => (lens[i] ? `${k.col} LIKE '${lit(values[i]).slice(1, -1)}%'` : `${k.col} = ${lit(values[i])}`))].join(' AND ');
         const last = keys.length - 1;
         const split = lens[last] && lens[last]! < 10 ? async () => {
           const deeper = [...lens]; deeper[last] = lens[last]! + 1;
           const again = await c.read(`SELECT DISTINCT SUBSTR(${keys[last].col}, 1, ${deeper[last]}) AS k FROM ${rawTable(parent.table)} ` +
             `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} AND SUBSTR(${keys[last].col}, 1, ${lens[last]}) = ${lit(values[last])} ORDER BY k`);
-          return again.map((r) => ({ label: `${keys[last].col} ${r.k}`,
-            where: [base(c), ...keys.slice(0, last).map((k, i) => `${k.col} = ${lit(values[i])}`), `${keys[last].col} LIKE '${lit(r.k).slice(1, -1)}%'`].join(' AND ') }));
+          return again.map((r) => {
+            const next = keyValue(r, 'k');
+            return { label: `${keys[last].col} ${next}`,
+              where: [base(c), ...keys.slice(0, last).map((k, i) => `${k.col} = ${lit(values[i])}`), `${keys[last].col} LIKE '${lit(next).slice(1, -1)}%'`].join(' AND ') };
+          });
         } : undefined;
         return { label: keys.map((k, i) => `${k.col} ${values[i]}`).join(' '), where, split };
       });
@@ -103,8 +121,11 @@ export function byList(
       `${spec.notIn ? ` AND g2.v NOT IN (SELECT ${spec.col} FROM ${rawTable(spec.notIn)} WHERE ${mine(c)})` : ''} ORDER BY ${spec.by ? 'g2.g, ' : ''}g2.v`);
     const groups = new Map<string, string[]>();
     for (const row of rows) {
-      const key = spec.by ? String(row.g) : '';
-      groups.set(key, [...(groups.get(key) ?? []), String(row.v)]);
+      const key = spec.by ? keyValue(row, 'g') : '';
+      // push, never `[...old, x]`: copying the list for every row is quadratic (about 66,000 PO numbers = billions of copies, and the
+      // first HANA run's app was killed out of memory, exit 137, right after reading that list).
+      const list = groups.get(key);
+      if (list) list.push(keyValue(row, 'v')); else groups.set(key, [keyValue(row, 'v')]);
     }
     return [...groups].flatMap(([by, values]) => slicesOf(c, spec.by ? by : null, values));
   };
@@ -144,9 +165,9 @@ export const PLANS: Plan[] = [
   { table: 'TCURF', slices: whole(mandt) },
   { table: 'TBSL', slices: whole(mandt) },
   { table: 'BKPF', slices: eachCompany(mandtYear) },
-  { table: 'BSEG', slices: byKeys({ table: 'BKPF', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BUKRS' }, { col: 'BELNR', len: 6 }], mandtYear) },
+  { table: 'BSEG', needs: 'BKPF', slices: byKeys({ table: 'BKPF', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BUKRS' }, { col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'RBKP', slices: eachCompany(mandtYear) },
-  { table: 'RSEG', slices: byKeys({ table: 'RBKP', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BELNR', len: 6 }], mandtYear) },
+  { table: 'RSEG', needs: 'RBKP', slices: byKeys({ table: 'RBKP', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'RBCO', slices: byKeys({ table: 'RBKP', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'BSIK', slices: eachCompany(mandtYear) },
   { table: 'BSAK', slices: eachCompany(mandtYear) },
@@ -163,6 +184,7 @@ export const PLANS: Plan[] = [
   ...['EKPO', 'EKKN', 'EKET'].flatMap((table): Plan[] => [
     {
       table,
+      ...(table === 'EKPO' ? { needs: 'EKKO' } : {}),
       keep: (c) => `EBELN IN (SELECT EBELN FROM ${rawTable('EKKO')} WHERE ${mine(c)} AND ${yearPos(c)})`,
       slices: byKeys({ table: 'EKKO', where: yearPos }, [{ col: 'EBELN', len: 7 }], mandt),
     },

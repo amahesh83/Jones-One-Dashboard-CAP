@@ -205,3 +205,64 @@ test('a plan that cannot find its keys fails the load with a log row instead of 
   const [row] = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: result.load_id }));
   assert.deepEqual([row.table_name, row.status], ['T001', 'failed']);
 });
+
+test('a database that answers plain SQL with upper-case column names (HANA) loads exactly the same rows', async () => {
+  // HANA returns K0, K, G, V for `AS k0` etc.; SQLite returns them as written. The planner must not depend on the case.
+  const original = db.run.bind(db);
+  const upper = (row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toUpperCase(), v]));
+  db.run = async (...args) => {
+    const rows = await original(...args);
+    return typeof args[0] === 'string' && /^SELECT /.test(args[0]) && Array.isArray(rows) ? rows.map(upper) : rows;
+  };
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    db.run = original;
+  }
+  assert.equal(result.status, 'complete', result.problem);
+  const id = result.load_id;
+  assert.deepEqual(await keys('BKPF', id, 'BUKRS', 'BELNR'), ['C1/1900000001', 'C1/1900000002', 'C2/1900000001']);
+  assert.equal((await read('BSEG', id)).length, 4);
+  assert.deepEqual(await keys('BSAK', id, 'LIFNR'), ['V2']);
+  assert.ok(result.tables.every((t) => t.status === 'ok'));
+});
+
+test('a read that comes back without the key column stops the load instead of slicing on the text "undefined"', async () => {
+  // This is what the first HANA run did: every key-driven table was cut by `BUKRS = 'undefined'`, loaded 0 rows and still passed 0 = 0.
+  const original = db.run.bind(db);
+  db.run = async (...args) => {
+    const rows = await original(...args);
+    return typeof args[0] === 'string' && /^SELECT DISTINCT /.test(args[0]) && Array.isArray(rows)
+      ? rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k === 'k0' ? 'renamed' : k, v])))
+      : rows;
+  };
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    db.run = original;
+  }
+  assert.equal(result.status, 'failed');
+  assert.match(result.problem, /without column k0/);
+  assert.equal((await read('BKPF', result.load_id)).length, 0, 'a failed load leaves nothing behind');
+});
+
+test('a key-driven table that loads nothing although its parent has rows fails the load', async () => {
+  const plans = PLANS.map((plan) => (plan.table === 'BSEG' ? { ...plan, slices: async () => [{ label: 'matches nothing', where: "MANDT = '999'" }] } : plan));
+  const result = await loadFromSource(db, { source: 'qas-extract', plans });
+  assert.equal(result.status, 'failed');
+  assert.match(result.problem, /BSEG: loaded no rows although BKPF has rows/);
+});
+
+test('a key list of tens of thousands of values is cut into IN lists in well under a second (no quadratic copying)', async () => {
+  // The first HANA run was killed out of memory (exit 137) while cutting the 60,000-odd PO numbers of EKBE into slices.
+  const { byList } = await import('../load/plan.ts');
+  const many = Array.from({ length: 80_000 }, (_, i) => ({ v: String(4500000000 + i) }));
+  const slices = byList({ col: 'EBELN', sources: [{ table: 'EKBE' }] }, () => "MANDT = '300'");
+  const started = Date.now();
+  const out = await slices({ load_id: 'x', client: '300', year: '2025', listSize: 200, windowDays: 7, read: async () => many });
+  assert.equal(out.length, 400);
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+  assert.match(out[0].where, /EBELN IN \('4500000000', '4500000001'/);
+});

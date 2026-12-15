@@ -18,6 +18,7 @@ import { buildReceived, receivedTotals } from '../srv/core-received.ts';
 import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { startServer } from './server.js';
+import { PLANS } from '../load/plan.ts';
 
 const { SELECT } = cds.ql;
 const model = await cds.load('db');
@@ -62,8 +63,11 @@ async function addRelation(db, name, names, rows) {
   await db.run(`CREATE TABLE ${name} (${names.join(', ')})`);
   for (const row of rows) await db.run(`INSERT INTO ${name} VALUES (${row.map((v) => (typeof v === 'string' ? `'${v}'` : v)).join(', ')})`);
 }
+// The synthetic scenarios are partial (a scenario can have invoices but no BSEG lines), so they load with the planner's "child may not be
+// empty" guard taken off. The guard itself is tested in loader.test.js. `plans` cannot come from deploy config, so it cannot be switched off there.
+const partialPlans = PLANS.map((plan) => ({ ...plan, needs: undefined }));
 const config = (extra = {}) => ({
-  load: { year: '2026', source: 'qas-extract' },
+  load: { year: '2026', source: 'qas-extract', plans: partialPlans },
   measures: ['invoiced'],
   controls: configuredControls({ invoiced: { relation: 'EXP_INV', columns } }),
   ...extra,
@@ -274,7 +278,7 @@ test('Paid is built, checked by class as well as by month, and published; a miss
   await addRelation(db, 'EXP_PAID_C', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'CLS', 'LINES', 'AMOUNT'], classes);
   const paid = { relation: 'EXP_PAID_T', columns };
   const withClasses = configuredControls({ paid, paid_classes: { relation: 'EXP_PAID_C', columns: { ...columns, entry_class: 'CLS' } } });
-  const config = (controls) => ({ load: { year: '2026', source: 'qas-extract' }, measures: ['paid'], controls });
+  const config = (controls) => ({ load: { year: '2026', source: 'qas-extract', plans: partialPlans }, measures: ['paid'], controls });
 
   const without = await runNow(db, 'admin1', config(configuredControls({ paid })));
   assert.deepEqual([without.status, without.measures[0].status], ['failed', 'build-failed']);
@@ -299,6 +303,9 @@ const claim = { roles: ['DASH_Admin'] };
 const { db: appDb, call, stop } = await startServer({ admin: claim, viewer: { roles: ['DASH_Viewer'] } });
 after(stop);
 await addSource(appDb);
+// This scenario is partial (invoices, but no BSEG or EKPO lines); the loader's "child may not be empty" guard needs one neutral line of each.
+await appDb.run("INSERT INTO SRC_BSEG (MANDT, BUKRS, BELNR, GJAHR, BUZEI, KOART, SHKZG, WRBTR, DMBTR) VALUES ('300', 'S001', '1900000001', '2026', '001', 'S', 'S', '0', '0')");
+await appDb.run("INSERT INTO SRC_EKPO (MANDT, EBELN, EBELP, NETWR) VALUES ('300', '4500000001', '00010', '0')");
 await addTotals(appDb);
 cds.env.jod.load = { year: '2026', measures: ['invoiced'], controls: { invoiced: { relation: 'EXP_INV', columns } } };
 const json = { 'content-type': 'application/json' };
@@ -944,6 +951,22 @@ test('a cut-off load is resumed per table under the same load id and ends up ide
   assert.equal(await findResumable(db, { ...options, client: '300' }), null, 'a finished load is not resumable');
 });
 
+test('a load cut off by an older planner is never resumed, and start-up cleanup removes it', async () => {
+  const db = await fresh();
+  let slices = 0;
+  const cut = await loadFromSource(db, { year: '2026', source: 'qas-extract', fence: async () => { if ((slices += 1) === 4) throw new Fenced(); } });
+  const where = { year: '2026', client: '300', source: 'qas-extract' };
+  assert.equal(await findResumable(db, where), cut.load_id, 'same planner: resumable');
+  // Its header carries the signature of another planner version (or another table list), as the cut-off first HANA run's does.
+  await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ plan: 'planner-1-signature' }).where({ load_id: cut.load_id }));
+  assert.equal(await findResumable(db, where), null, 'another planner version: not resumable');
+  const result = await runNow(db, 'admin1', { ...config(), resume: true });
+  assert.equal(result.status, 'published');
+  assert.notEqual(result.load_id, cut.load_id, 'a new load, not the old one');
+  assert.deepEqual(await discardOrphanLoads(db), [cut.load_id], 'and the old planner\'s rows are removed at start-up');
+  assert.equal(Object.values(await rawCounts(db, cut.load_id)).reduce((a, b) => a + b, 0), 0);
+});
+
 test('without resume a new load starts; a cut-off load older than 24 hours is not resumed and is cleaned up at start-up', async () => {
   const db = await fresh();
   let slices = 0;
@@ -1307,4 +1330,22 @@ test('Received reads PO items and history in blocks and gives the same events wh
   assert.deepEqual(await read(split), wanted);
   const big = seen.filter((q) => /jod\.raw\.(EKPO|EKBE)/.test(q) && !/DISTINCT|distinct/.test(q));
   assert.ok(big.length > 2 && big.every((q) => /"in"/.test(q)), 'EKPO and EKBE are read by PO list');
+});
+
+test('start-up cleanup works when the database answers plain SQL with upper-case column names (HANA), and leaves a load id it did not make alone', async () => {
+  const db = await fresh();
+  const finished = await runNow(db, 'admin1', config());
+  const raw = { source: 'qas-extract', MANDT: '300', BUKRS: 'ZZ', WAERS: 'EUR' };
+  const cutOff = '88888888-8888-4888-8888-888888888888';
+  await db.run(cds.ql.INSERT.into('jod.raw.T001').entries([{ load_id: cutOff, ...raw }, { load_id: 'pilot-copy-by-hand', ...raw }]));
+  // HANA returns LOAD_ID and N for `SELECT load_id, COUNT(*) AS n ...`; SQLite returns them as written.
+  const original = db.run.bind(db);
+  db.run = async (...args) => {
+    const rows = await original(...args);
+    if (typeof args[0] === 'string' && /^SELECT load_id, COUNT\(\*\) AS n/.test(args[0])) return rows.map((r) => ({ LOAD_ID: r.load_id, N: r.n }));
+    return rows;
+  };
+  assert.deepEqual(await discardOrphanLoads(db), [cutOff]);
+  const left = (await db.run(SELECT.from('jod.raw.T001'))).map((r) => r.load_id);
+  assert.ok(left.includes(finished.load_id) && left.includes('pilot-copy-by-hand') && !left.includes(cutOff));
 });

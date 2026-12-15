@@ -304,8 +304,8 @@ function App({ pages }) {
           </section>}
 
           {selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{selectedPage.scopeFree ? 'REFERENCE' : Object.keys(pageGroups).find((group) => pageGroups[group].some((page) => page.id === selectedPage.id)) || 'REPORT'}</p>
-            <h1>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : 'Set a company scope to load this report.'}</p></div></div>
-            {PageComponent && (selectedPage.scopeFree || view) ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigate} /> : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
+            <h1>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
+            {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view) ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigate} /> : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
               <button type="button" className="button button-primary" onClick={() => setScopeOpen(true)}>Choose scope</button></div>}
           </div>}
 

@@ -194,3 +194,24 @@ test('a queued run (waiting for a task) says so, blocks a second start, keeps po
   expect(state.polls).toBeGreaterThan(before); // it kept asking while queued
   await expect(panel.getByText('Load: about 5% done')).toBeVisible();
 });
+
+test('the run panel opens with no company scope chosen, so the very first run can be started and followed', async ({ page }) => {
+  await mockRuns(page, { rows: [] });
+  await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }) }));
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('button', { name: 'Data Feeds', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('No run has been started yet.')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Start run now' })).toBeEnabled();
+  await expect(page.getByText('Choose a scope to continue')).toHaveCount(0);
+  await expect(page.getByText(/Works without a company scope/)).toBeVisible();
+});
+
+test('other report pages still ask for a company scope', async ({ page }) => {
+  await mockRuns(page, { status: 403 });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await expect(page.getByText('Choose a scope to continue')).toBeVisible();
+});

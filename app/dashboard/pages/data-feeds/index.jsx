@@ -147,4 +147,5 @@ function Page() {
   );
 }
 
-export default { id: 'data-feeds', title: 'Data Feeds', order: 90, Page };
+// scopeOptional: the run panel and the catalogue are not company data, and on the very first run no company exists yet to pick.
+export default { id: 'data-feeds', title: 'Data Feeds', order: 90, scopeOptional: true, Page };

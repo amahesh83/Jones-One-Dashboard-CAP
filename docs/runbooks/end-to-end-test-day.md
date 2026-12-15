@@ -61,6 +61,8 @@ If the load was cut off, start the next run with `runNow` `{"resume": true}` to 
 is none, so it is tables finished over tables planned (rough: the ledger tables are most of the time). Both are estimates.
 `jod.load.LoadProgress` holds one row per finished slice and survives a crash.
 
+The Data Feeds page, and with it the run panel, opens for an admin who has no company scope yet (before the first publish no company exists). Other report pages still ask for a scope. The console route above stays as the fallback.
+
 The load log has one row per table, written as each table finishes (it is written as the load goes, not at its end). In Database Explorer on the app's container
 (schema placeholder `[CONTAINER_SCHEMA]`, as in `interim-pilot-to-raw-copy.md`):
 

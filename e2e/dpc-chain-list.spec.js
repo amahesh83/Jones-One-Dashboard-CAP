@@ -1,0 +1,209 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const VERSION = 11;
+const chain = (company_code, currency, chain_id, more = {}) => ({ version: VERSION, company_code, currency, chain_id,
+  purchase_order: '4500001', purchase_order_item: '10', vendor_code: 'V001', flags: '["end-of-job","retention"]',
+  certified_period: '100.000000', certified_running_total: '165.000000', awaiting_release: '15.250000',
+  released: '90.000000', payable: '80.000000', retention_held: '10.000000', paid: '40.000000', still_to_pay: '40.000000',
+  contributing_row_keys: '["D1/1","D1/2"]', vendor_name: 'Restricted synthetic name', company_name: 'Restricted synthetic name',
+  ...more });
+
+const rows = [
+  chain('S001', 'EUR', 'C100'),
+  chain('S001', 'EUR', 'C101', { purchase_order: '4500002', certified_period: '0.000000', still_to_pay: '-2.500000' }),
+  chain('S002', 'JPY', 'C200', { purchase_order: '4500100', certified_period: '-2.000000', certified_running_total: '5.000000', flags: '[]' }),
+];
+
+async function mockChains(page, options = {}) {
+  const requests = [];
+  let version = VERSION;
+  let conflictSent = false;
+  const first = options.firstRows ?? rows;
+  const second = options.secondRows ?? [];
+  await page.route(/\/odata\/v4\/down-payment-chains\//, async (route) => {
+    const url = new URL(route.request().url());
+    const path = decodeURIComponent(url.pathname);
+    const query = url.searchParams;
+    requests.push({ path, query });
+    if (path.endsWith('/Chains')) {
+      if (options.unpublished) {
+        return route.fulfill({ status: 424, json: { error: { code: 'SourceNotPublished', message: 'Not published for this selection' } } });
+      }
+      const skip = Number(query.get('$skip') ?? 0);
+      const expected = query.get('expected_version');
+      if (options.conflictOnSecondPage && skip > 0 && !conflictSent) {
+        conflictSent = true; version += 1;
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic chain snapshot changed' } } });
+      }
+      if (expected && expected !== String(version)) {
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic chain snapshot changed' } } });
+      }
+      const source = skip === 0 ? first : second;
+      return route.fulfill({ json: { value: source.map((row) => ({ ...row, version })) } });
+    }
+    if (path.includes('/exportChains(')) {
+      if (options.exportUnpublished) {
+        return route.fulfill({ status: 424, json: { error: { code: 'SourceNotPublished', message: 'Not published for this selection' } } });
+      }
+      if (options.exportFails) {
+        return route.fulfill({ status: 503, json: { error: { message: 'Synthetic export failure' } } });
+      }
+      const xlsx = path.includes("format='xlsx'");
+      return route.fulfill({ status: 200, contentType: xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv', body: 'synthetic chain export' });
+    }
+    return route.continue();
+  });
+  return { requests };
+}
+
+async function openList(page) {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
+  await page.getByLabel('Posted from').fill('2026-01-01');
+  await page.getByLabel('Posted to').fill('2026-03-31');
+  await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('button', { name: 'Down Payment Chain List', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Down Payment Chain List', exact: true })).toBeVisible();
+}
+
+const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocument.defaultView.axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) })));
+
+test('Chain rows keep their identity, separate measures, version and version-pinned exports', async ({ page }) => {
+  const mock = await mockChains(page);
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await expect(panel.getByText('Synthetic list · source mapping unverified · not reconciled or certified to SAP')).toBeVisible();
+  await expect(panel.getByText(/Dashboard dates \(2026-01-01 to 2026-03-31\) are not applied/)).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
+  await expect(panel.getByText('Data version 11 · first page bounded to 200 rows')).toBeVisible();
+  await expect(panel.getByText('3 chains currently loaded; not a total.')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 EUR C100 4500001 10 V001 100\.000000 165\.000000 15\.250000 90\.000000 80\.000000 10\.000000 40\.000000 40\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 EUR C101 4500002 10 V001 0\.000000 165\.000000 .* -2\.500000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002 JPY C200 4500100 10 V001 -2\.000000 5\.000000/ })).toBeVisible();
+  await expect(panel.getByText('Restricted synthetic name')).toHaveCount(0);
+  const firstRow = panel.getByRole('row', { name: /S001 EUR C100/ });
+  await firstRow.locator('details').nth(0).locator('summary').click();
+  await expect(firstRow.locator('code').nth(0)).toHaveText('["end-of-job","retention"]');
+  await firstRow.locator('details').nth(1).locator('summary').click();
+  await expect(firstRow.locator('code').nth(1)).toHaveText('["D1/1","D1/2"]');
+
+  const reads = mock.requests.filter(({ path }) => path.endsWith('/Chains'));
+  expect(reads).toHaveLength(1);
+  expect(reads[0].query.get('companies')).toBe('S001,S002');
+  expect(reads[0].query.get('expected_version')).toBeNull();
+  expect(reads[0].query.get('$top')).toBe('200');
+  expect(reads[0].query.get('$skip')).toBe('0');
+  expect(reads[0].query.get('$orderby')).toBe('company_code,currency,chain_id');
+  expect(reads[0].query.get('$select')).toContain('chain_id');
+  expect(reads[0].query.get('$select')).not.toContain('vendor_name');
+  expect(reads[0].query.get('$select')).not.toContain('company_name');
+  expect(reads[0].query.has('$filter')).toBe(false);
+  expect(reads[0].query.has('date_from')).toBe(false);
+  expect(reads[0].query.has('date_to')).toBe(false);
+
+  for (const format of ['csv', 'xlsx']) {
+    const download = page.waitForEvent('download');
+    await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: format === 'csv' ? 'CSV' : 'Excel' }).click();
+    expect((await download).suggestedFilename()).toBe(`jod_down-payment-chains-chains_v11.${format}`);
+  }
+  const exports = mock.requests.filter(({ path }) => path.includes('/exportChains('));
+  expect(exports).toHaveLength(2);
+  for (const { path } of exports) {
+    expect(path).toContain("companies='S001,S002'");
+    expect(path).toContain('expected_version=11');
+    expect(path).toMatch(/format='(?:csv|xlsx)'/);
+    expect(path).not.toMatch(/date_from|date_to/);
+  }
+
+  await page.addScriptTag({ content: axe.source });
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const table = panel.getByRole('region', { name: 'Down Payment Chain List table' });
+      expect(await table.evaluate((el) => el.scrollWidth)).toBeGreaterThan(await table.evaluate((el) => el.clientWidth));
+      await table.evaluate((el) => { el.scrollLeft = 0; });
+      await table.focus(); await table.press('ArrowRight');
+      expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    }
+    expect(await violations(panel)).toEqual([]);
+  }
+});
+
+test('More chains asks for the next page on the version already on screen', async ({ page }) => {
+  const first = Array.from({ length: 200 }, (_, index) => chain('S001', 'EUR', `C${String(index).padStart(3, '0')}`));
+  const second = [chain('S001', 'EUR', 'C2000')];
+  const mock = await mockChains(page, { firstRows: first, secondRows: second });
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await expect(panel.getByText('200 chains currently loaded; not a total.')).toBeVisible();
+  await panel.getByRole('button', { name: 'More chains' }).click();
+  await expect(panel.getByText('201 chains currently loaded; not a total.')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'More chains' })).toHaveCount(0);
+  const reads = mock.requests.filter(({ path }) => path.endsWith('/Chains'));
+  expect(reads).toHaveLength(2);
+  expect(reads[1].query.get('expected_version')).toBe('11');
+  expect(reads[1].query.get('$skip')).toBe('200');
+  await expect(panel.getByRole('row', { name: /S001 EUR C2000/ })).toBeVisible();
+});
+
+test('An unpublished source says Not loaded yet and offers no rows or exports', async ({ page }) => {
+  await mockChains(page, { unpublished: true });
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.getByRole('group', { name: 'Export Down Payment Chain List' })).toHaveCount(0);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Refresh list' })).toHaveCount(0);
+});
+
+test('A version change on the next page withholds the rows and offers a refresh', async ({ page }) => {
+  const first = Array.from({ length: 200 }, (_, index) => chain('S001', 'EUR', `C${String(index).padStart(3, '0')}`));
+  await mockChains(page, { firstRows: first, secondRows: [chain('S001', 'EUR', 'C9000')], conflictOnSecondPage: true });
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await panel.getByRole('button', { name: 'More chains' }).click();
+  await expect(panel.getByRole('alert')).toContainText('The publication version changed');
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.getByRole('group', { name: 'Export Down Payment Chain List' })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Refresh list' }).click();
+  await expect(panel.getByText('Data version 12 · first page bounded to 200 rows')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 EUR C000/ })).toBeVisible();
+});
+
+test('An unpublished export withdraws the rows rather than showing a stale list', async ({ page }) => {
+  await mockChains(page, { exportUnpublished: true });
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: 'CSV' }).click();
+  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Refresh list' })).toBeVisible();
+});
+
+test('A failed export keeps the loaded rows visible', async ({ page }) => {
+  await mockChains(page, { exportFails: true });
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: 'Excel' }).click();
+  await expect(panel.getByRole('alert')).toContainText('The export failed: Synthetic export failure');
+  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
+  await expect(panel.getByText('3 chains currently loaded; not a total.')).toBeVisible();
+  await panel.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+});
+
+test('Rows without a complete, unique chain identity are flagged and still shown', async ({ page }) => {
+  await mockChains(page, { firstRows: [chain('S001', 'EUR', 'C100'), chain('S001', 'EUR', 'C100'), chain('S001', 'EUR', '')] });
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await expect(panel.getByText(/rows without a complete, unique chain identity/)).toBeVisible();
+  await expect(panel.getByText(/repeated chain S001\|EUR\|C100/)).toBeVisible();
+  await expect(panel.getByText(/missing\s+chain_id/)).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toHaveCount(2);
+});

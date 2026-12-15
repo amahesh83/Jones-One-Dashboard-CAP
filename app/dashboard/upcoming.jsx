@@ -7,7 +7,6 @@ const groups = [
     ['requisitions', 'Requisitions', 'Requisition backlog and release information are not available yet.'],
     ['delivery-performance', 'Delivery performance', 'The schedule-line measures needed for this view are not available yet.'],
     ['contracts', 'Contracts and renewals', 'Contract utilisation and renewal measures are not available yet.'],
-    ['chain-list', 'Down payment chain list', 'The chain-level list is awaiting its separate service and screen contract.'],
   ]],
   ['payables', 'Payables', [
     ['payables-overview', 'Payables', 'The separate payables overview needs published payables measures and coverage.'],

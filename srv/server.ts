@@ -29,7 +29,8 @@ import { installQueryOptionGuard } from './query-options.ts';
   try {
     const db = (cds as any).db;
     installCrashGuard(db);
-    const interrupted = await failInterruptedRuns(db);
+    // Only runs whose heartbeat has stopped: a live run on another instance or in a worker keeps going.
+    const interrupted = await failInterruptedRuns(db, undefined, { staleOnly: true });
     if (interrupted.length) log.warn(`Marked ${interrupted.length} interrupted run(s) failed and freed the lock`);
     // Every start, not only after an interrupted run: RAW left by a run that was failed some other way is removed too.
     // Background and idempotent; a load a live run is writing is never touched (see discardOrphanLoads).

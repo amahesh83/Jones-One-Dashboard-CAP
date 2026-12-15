@@ -19,6 +19,7 @@ import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { startServer } from './server.js';
 import { PLANS } from '../load/plan.ts';
+import { hanaCase, hanaCaseOn } from './hana-case.js';
 
 const { SELECT } = cds.ql;
 const model = await cds.load('db');
@@ -56,6 +57,7 @@ async function fresh(rows, scenario = 'invoiced') {
   const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
   db.model = cds.compile.for.nodejs(model);
   await addSource(db, scenario);
+  if (hanaCaseOn) hanaCase(db);   // JOD_TEST_HANA_CASE=1: plain SQL answers in upper-case column names, as HANA does
   if (rows !== null) await addTotals(db, rows);
   return db;
 }
@@ -1339,12 +1341,7 @@ test('start-up cleanup works when the database answers plain SQL with upper-case
   const cutOff = '88888888-8888-4888-8888-888888888888';
   await db.run(cds.ql.INSERT.into('jod.raw.T001').entries([{ load_id: cutOff, ...raw }, { load_id: 'pilot-copy-by-hand', ...raw }]));
   // HANA returns LOAD_ID and N for `SELECT load_id, COUNT(*) AS n ...`; SQLite returns them as written.
-  const original = db.run.bind(db);
-  db.run = async (...args) => {
-    const rows = await original(...args);
-    if (typeof args[0] === 'string' && /^SELECT load_id, COUNT\(\*\) AS n/.test(args[0])) return rows.map((r) => ({ LOAD_ID: r.load_id, N: r.n }));
-    return rows;
-  };
+  if (!hanaCaseOn) hanaCase(db);
   assert.deepEqual(await discardOrphanLoads(db), [cutOff]);
   const left = (await db.run(SELECT.from('jod.raw.T001'))).map((r) => r.load_id);
   assert.ok(left.includes(finished.load_id) && left.includes('pilot-copy-by-hand') && !left.includes(cutOff));

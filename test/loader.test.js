@@ -4,10 +4,12 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { discardLoad, loadFromSource, relationFor } from '../load/loader.ts';
 import { byWindows, lit, PLANS } from '../load/plan.ts';
+import { hanaCase, hanaCaseOn } from './hana-case.js';
 
 const model = await cds.load('db');
 const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
 db.model = cds.compile.for.nodejs(model);
+if (hanaCaseOn) hanaCase(db);   // JOD_TEST_HANA_CASE=1: plain SQL answers in upper-case column names, as HANA does
 const { SELECT } = cds.ql;
 
 // A synthetic source: one SRC_<TABLE> relation per RAW table, in the same database, holding SAP-shaped rows for
@@ -234,7 +236,7 @@ test('a read that comes back without the key column stops the load instead of sl
   db.run = async (...args) => {
     const rows = await original(...args);
     return typeof args[0] === 'string' && /^SELECT DISTINCT /.test(args[0]) && Array.isArray(rows)
-      ? rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k === 'k0' ? 'renamed' : k, v])))
+      ? rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase() === 'k0' ? 'renamed' : k, v])))
       : rows;
   };
   let result;

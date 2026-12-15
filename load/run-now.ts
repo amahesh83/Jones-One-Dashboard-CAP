@@ -456,25 +456,40 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
       counts.set(id, [...(counts.get(id) ?? []), `${name.slice(8)} ${Number(row.n ?? row.N)}`]);
     }
   }
-  // Read AFTER the scan: a load that started during the scan registered itself before its first write, so it shows here.
-  const finished = new Set((await db.run(SELECT.from('jod.raw.Loads').columns('load_id'))).map((r: any) => r.load_id));
+  // Order matters (B2). The live runs are read FIRST, then the finished loads: a run that ends in between was live when we looked, or its
+  // Loads row (written before the run ends) is there when we read it. The other way round, a run could end between the two reads and be seen as neither.
+  // A load that started during the scan registered itself before its first write, so it shows as live.
   const live = new Set((await db.run(SELECT.from('jod.load.Runs').columns('loading_id').where({ status: 'running' }))).map((r: any) => r.loading_id));
   // A cut-off load that can still be resumed (header `loading`, started within 24 hours) is kept for the resume; older ones go.
   const headers: any[] = await db.run(SELECT.from('jod.load.LoadHeader').columns('load_id', 'started_at', 'state', 'plan'));
+  const finished = new Set((await db.run(SELECT.from('jod.raw.Loads').columns('load_id'))).map((r: any) => r.load_id));
   // (A load made by an older planner version is not resumable, see findResumable, so it goes too.)
   const resumable = new Set(headers.filter((h) => h.state === 'loading' && h.plan === planSignature(PLANS) && Date.now() - new Date(h.started_at).getTime() <= RESUME_WINDOW_MS).map((h) => h.load_id));
-  const orphans = [...found].filter((id) => !finished.has(id) && !live.has(id) && !resumable.has(id));
-  for (const id of orphans) {
+  // A header that says `complete` is a load that is finishing (or finished): never removed, whatever the Loads row says at this moment.
+  const finishing = new Set(headers.filter((h) => h.state === 'complete').map((h) => h.load_id));
+  const state = new Map<string, string>(headers.map((h) => [h.load_id, h.state]));
+  const removed: string[] = [];
+  for (const id of [...found].filter((id) => !finished.has(id) && !live.has(id) && !resumable.has(id))) {
     // Only loads this app made (a UUID) are removed. Anything else in RAW (a copy made by hand, an empty id) is left and logged.
     if (!/^[0-9a-f-]{36}$/.test(id)) {
       (cds as any).log('run').warn(`Leaving RAW rows with load id "${id}" alone: not a load id this app made (${counts.get(id)?.join(', ')})`);
       continue;
     }
+    if (finishing.has(id)) {
+      (cds as any).log('run').warn(`Leaving load ${id} alone: its header says complete (it is finishing, or its Loads row is still to come) (${counts.get(id)?.join(', ')})`);
+      continue;
+    }
+    // Claim the load on its header before deleting anything: compare-and-set on the state we read. The finish of a load does the same
+    // from `loading` to `complete`, so exactly one of the two wins. (A load with no header at all is from before headers existed.)
+    if (state.has(id) && !(await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id: id, state: state.get(id) })))) {
+      (cds as any).log('run').warn(`Leaving load ${id} alone: its header changed while the clean-up was looking at it`);
+      continue;
+    }
     (cds as any).log('run').warn(`Removing unfinished load ${id} from RAW (no Loads row): ${counts.get(id)?.join(', ')}`);
     await discardLoad(db, id);
-    await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id: id }));
+    removed.push(id);
   }
-  return orphans.filter((id) => /^[0-9a-f-]{36}$/.test(id));
+  return removed;
 }
 
 /**

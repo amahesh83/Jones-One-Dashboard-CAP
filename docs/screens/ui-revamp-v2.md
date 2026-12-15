@@ -318,7 +318,7 @@ when its service merges.
 
 ## 7. Ownership and boundaries
 
-- **OpenCode** builds and reviews every task above. Nothing is assigned to Codex.
+- **OpenCode** builds and reviews every task above (decision 31, which supersedes decision 25 for screens). Nothing is assigned to Codex.
 - `pages/data-feeds/run-panel.jsx` was built by Claude; it **moves to OpenCode** for UI-17.
   Claude no longer edits it. Keep its behaviour and its e2e spec.
 - PR #131 (`codex/snapshots-rollback`, rollback UI) stays blocked; OpenCode does not take it over

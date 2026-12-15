@@ -30,6 +30,7 @@ import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
 import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
 import { refuse } from '../srv/scope.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
+import { selectRows } from './sql.ts';
 import { discardLoad, findResumable, loadFromSource, planSignature, RESUME_WINDOW_MS, type LoadOptions } from './loader.ts';
 import { PLANS } from './plan.ts';
 import { fenceLock, instanceId, isStale, startHeartbeat, LOCK_EXPIRY_MS } from './lock.ts';
@@ -48,7 +49,7 @@ export interface RunConfig {
 }
 
 export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'publish-refused' | 'build-failed'; version: number | null; problem: string; seconds?: number; rss_mb?: number; peak_rss_mb?: number }
-export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
+export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 'failed' | 'canary'; load_id: string | null; problem: string; measures: MeasureOutcome[] }
 
 
 interface Job {
@@ -342,6 +343,12 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
     });
     if (load.status !== 'complete') {
       outcome.problem = `Load failed: ${load.problem}`;
+    } else if (load.canary) {
+      // A canary loads one company, builds nothing and keeps nothing. The line says what it proved.
+      const rows = load.tables.reduce((n, t) => n + t.loaded_rows, 0);
+      const empty = load.tables.filter((t) => t.loaded_rows === 0).map((t) => t.table);
+      outcome.status = 'canary';
+      outcome.problem = `Canary ${config.load.canaryCompany} loaded: ${rows} rows in ${load.tables.length} tables, ${memoryMb().peak_rss_mb} MB peak, empty: ${empty.join(' ') || 'none'}. Nothing built or published; the load was discarded.`.slice(0, 500);
     } else {
       outcome.load_id = load.load_id;
       runContext.set({ load_id: load.load_id, phase: 'building', table: undefined, slice: undefined });
@@ -383,7 +390,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
   beat.stop();
   if (stopped() && !outcome.problem) outcome.problem = stopped();
   if (stopped()) outcome.status = 'failed';
-  logEvent('run.end', { run_id, status: outcome.status, problem: outcome.problem.slice(0, 300), seconds: Math.round((Date.now() - runStarted) / 1000), published: outcome.measures.filter((m) => m.status === 'published').length, measures: outcome.measures.length, ...memoryMb() }, outcome.status === 'published' ? 'info' : outcome.status === 'partial' ? 'warn' : 'error');
+  logEvent('run.end', { run_id, status: outcome.status, problem: outcome.problem.slice(0, 300), seconds: Math.round((Date.now() - runStarted) / 1000), published: outcome.measures.filter((m) => m.status === 'published').length, measures: outcome.measures.length, ...memoryMb() }, outcome.status === 'published' || outcome.status === 'canary' ? 'info' : outcome.status === 'partial' ? 'warn' : 'error');
   runContext.clear();
   await db.tx(async (tx: any) => {
     for (const m of outcome.measures) await persistMeasure(tx, run_id, m); // again: covers one whose write above failed
@@ -443,32 +450,46 @@ export async function discardOrphanLoads(db: any): Promise<string[]> {
   const counts = new Map<string, string[]>(); // load id -> "TABLE rows", for the log before anything is deleted
   for (const [name, def] of Object.entries<any>(db.model.definitions)) {
     if (!name.startsWith('jod.raw.') || name === 'jod.raw.Loads' || def.kind !== 'entity') continue;
-    for (const row of await db.run(`SELECT load_id, COUNT(*) AS n FROM ${name.replaceAll('.', '_')} GROUP BY load_id`)) {
-      // HANA answers a plain SQL string with upper-case column names (LOAD_ID, N), SQLite with the names as written.
-      const id = String(row.load_id ?? row.LOAD_ID ?? '');
+    for (const row of await selectRows(db, `SELECT load_id, COUNT(*) AS n FROM ${name.replaceAll('.', '_')} GROUP BY load_id`, ['load_id', 'n'])) {
+      const id = String(row.load_id ?? '');   // an empty load id is a real case (rows copied in by hand), not a missing column
       found.add(id);
-      counts.set(id, [...(counts.get(id) ?? []), `${name.slice(8)} ${Number(row.n ?? row.N)}`]);
+      const entry = `${name.slice(8)} ${Number(row.n)}`; const list = counts.get(id); if (list) list.push(entry); else counts.set(id, [entry]);
     }
   }
-  // Read AFTER the scan: a load that started during the scan registered itself before its first write, so it shows here.
-  const finished = new Set((await db.run(SELECT.from('jod.raw.Loads').columns('load_id'))).map((r: any) => r.load_id));
+  // Order matters (B2). The live runs are read FIRST, then the finished loads: a run that ends in between was live when we looked, or its
+  // Loads row (written before the run ends) is there when we read it. The other way round, a run could end between the two reads and be seen as neither.
+  // A load that started during the scan registered itself before its first write, so it shows as live.
   const live = new Set((await db.run(SELECT.from('jod.load.Runs').columns('loading_id').where({ status: 'running' }))).map((r: any) => r.loading_id));
   // A cut-off load that can still be resumed (header `loading`, started within 24 hours) is kept for the resume; older ones go.
   const headers: any[] = await db.run(SELECT.from('jod.load.LoadHeader').columns('load_id', 'started_at', 'state', 'plan'));
+  const finished = new Set((await db.run(SELECT.from('jod.raw.Loads').columns('load_id'))).map((r: any) => r.load_id));
   // (A load made by an older planner version is not resumable, see findResumable, so it goes too.)
   const resumable = new Set(headers.filter((h) => h.state === 'loading' && h.plan === planSignature(PLANS) && Date.now() - new Date(h.started_at).getTime() <= RESUME_WINDOW_MS).map((h) => h.load_id));
-  const orphans = [...found].filter((id) => !finished.has(id) && !live.has(id) && !resumable.has(id));
-  for (const id of orphans) {
+  // A header that says `complete` is a load that is finishing (or finished): never removed, whatever the Loads row says at this moment.
+  const finishing = new Set(headers.filter((h) => h.state === 'complete').map((h) => h.load_id));
+  const state = new Map<string, string>(headers.map((h) => [h.load_id, h.state]));
+  const removed: string[] = [];
+  for (const id of [...found].filter((id) => !finished.has(id) && !live.has(id) && !resumable.has(id))) {
     // Only loads this app made (a UUID) are removed. Anything else in RAW (a copy made by hand, an empty id) is left and logged.
     if (!/^[0-9a-f-]{36}$/.test(id)) {
       (cds as any).log('run').warn(`Leaving RAW rows with load id "${id}" alone: not a load id this app made (${counts.get(id)?.join(', ')})`);
       continue;
     }
+    if (finishing.has(id)) {
+      (cds as any).log('run').warn(`Leaving load ${id} alone: its header says complete (it is finishing, or its Loads row is still to come) (${counts.get(id)?.join(', ')})`);
+      continue;
+    }
+    // Claim the load on its header before deleting anything: compare-and-set on the state we read. The finish of a load does the same
+    // from `loading` to `complete`, so exactly one of the two wins. (A load with no header at all is from before headers existed.)
+    if (state.has(id) && !(await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id: id, state: state.get(id) })))) {
+      (cds as any).log('run').warn(`Leaving load ${id} alone: its header changed while the clean-up was looking at it`);
+      continue;
+    }
     (cds as any).log('run').warn(`Removing unfinished load ${id} from RAW (no Loads row): ${counts.get(id)?.join(', ')}`);
     await discardLoad(db, id);
-    await db.run(UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id: id }));
+    removed.push(id);
   }
-  return orphans.filter((id) => /^[0-9a-f-]{36}$/.test(id));
+  return removed;
 }
 
 /**

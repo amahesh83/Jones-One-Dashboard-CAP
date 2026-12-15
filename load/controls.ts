@@ -3,6 +3,7 @@
 // source that reads relations someone else fills (SAP's own totals, or the independent test oracle on the shared instance).
 // With no source configured nothing can be checked, so nothing is published.
 import { plainRelation } from './loader.ts';
+import { selectQuoted } from './sql.ts';
 
 export interface ControlContext { db: any; load_id: string; year: string; client: string }
 
@@ -72,8 +73,8 @@ export async function controlRows(c: ControlContext, map: RelationMap, needs: st
     ...shown.filter((n) => SUMMED.has(n)).map((n) => `CAST(SUM(${map.columns[n]}) AS NVARCHAR(40)) AS "${n}"`)];
   const year = /^\d{4}$/.test(c.year) ? c.year : 'x';
   const where = map.columns.period ? ` WHERE ${map.columns.period} LIKE '${year}%'` : '';
-  const rows: Record<string, unknown>[] = await c.db.run(
-    `SELECT ${select.join(', ')} FROM ${relation}${where} GROUP BY ${keys.map((n) => map.columns[n]).join(', ')} ORDER BY ${keys.map((_, i) => i + 1).join(', ')}`);
+  const rows = await selectQuoted(c.db,
+    `SELECT ${select.join(', ')} FROM ${relation}${where} GROUP BY ${keys.map((n) => map.columns[n]).join(', ')} ORDER BY ${keys.map((_, i) => i + 1).join(', ')}`, shown);
   return rows.map((r) => {
     const row: Record<string, any> = {};
     for (const n of shown) row[n] = SUMMED.has(n) && !AMOUNT.has(n) ? Number(r[n]) : String(r[n]);

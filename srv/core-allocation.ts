@@ -5,6 +5,7 @@ import { knownSource } from './load-source.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
 import { allocatePlanned, type AllocatedShare, type AllocationOptions, type PlannedLine } from './measures/allocation.ts';
+import { addTo } from './group.ts';
 
 export const MAX_ALLOCATION_ROWS = 100_000;
 /** PO numbers per block of account-line reads. */
@@ -231,7 +232,7 @@ export async function buildAllocationFromLoad(
     for (const row of rows) {
       const key = `${row.EBELN}\0${row.EBELP}`;
       if (!companyOf.has(key)) continue;
-      byLine.set(key, [...(byLine.get(key) ?? []), row]);
+      addTo(byLine, key, row);
     }
   }
   const accounts: AllocationAccountRow[] = [];

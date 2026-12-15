@@ -19,6 +19,7 @@ import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { startServer } from './server.js';
 import { PLANS } from '../load/plan.ts';
+import { hanaCase, hanaCaseOn } from './hana-case.js';
 
 const { SELECT } = cds.ql;
 const model = await cds.load('db');
@@ -56,6 +57,7 @@ async function fresh(rows, scenario = 'invoiced') {
   const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
   db.model = cds.compile.for.nodejs(model);
   await addSource(db, scenario);
+  if (hanaCaseOn) hanaCase(db);   // JOD_TEST_HANA_CASE=1: plain SQL answers in upper-case column names, as HANA does
   if (rows !== null) await addTotals(db, rows);
   return db;
 }
@@ -309,6 +311,12 @@ await appDb.run("INSERT INTO SRC_EKPO (MANDT, EBELN, EBELP, NETWR) VALUES ('300'
 await addTotals(appDb);
 cds.env.jod.load = { year: '2026', measures: ['invoiced'], controls: { invoiced: { relation: 'EXP_INV', columns } } };
 const json = { 'content-type': 'application/json' };
+
+test('runNow takes an optional canary company code and refuses anything else', async () => {
+  const bad = await call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: "S001' OR 1=1" }) });
+  assert.equal(bad.status, 400);
+  assert.equal((await call('viewer', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: 'S001' }) })).status, 403);
+});
 
 test('only an admin starts a run; it runs in the background and runs() shows the result', async () => {
   assert.equal((await call('viewer', 'run/runNow', { method: 'POST', headers: json, body: '{}' })).status, 403);
@@ -967,6 +975,20 @@ test('a load cut off by an older planner is never resumed, and start-up cleanup 
   assert.equal(Object.values(await rawCounts(db, cut.load_id)).reduce((a, b) => a + b, 0), 0);
 });
 
+test('a canary run loads one company, builds nothing, ends as canary and leaves no load for a build to use', async () => {
+  const db = await fresh();
+  const result = await runNow(db, 'admin1', config({ load: { year: '2026', source: 'qas-extract', plans: partialPlans, canaryCompany: 'S001' } }));
+  assert.equal(result.status, 'canary');
+  assert.deepEqual(result.measures, []);
+  assert.match(result.problem, /^Canary S001 loaded: \d+ rows in \d+ tables, \d+ MB peak, empty: .*Nothing built or published; the load was discarded\.$/);
+  const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: result.run_id }));
+  assert.equal(run.status, 'canary');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads'))).length, 0);
+  assert.equal((await db.run(SELECT.from('jod.load.RunLock'))).length, 0, 'the lock is freed');
+  // A full run afterwards still works from scratch.
+  assert.equal((await runNow(db, 'admin1', config())).status, 'published');
+});
+
 test('without resume a new load starts; a cut-off load older than 24 hours is not resumed and is cleaned up at start-up', async () => {
   const db = await fresh();
   let slices = 0;
@@ -1339,13 +1361,117 @@ test('start-up cleanup works when the database answers plain SQL with upper-case
   const cutOff = '88888888-8888-4888-8888-888888888888';
   await db.run(cds.ql.INSERT.into('jod.raw.T001').entries([{ load_id: cutOff, ...raw }, { load_id: 'pilot-copy-by-hand', ...raw }]));
   // HANA returns LOAD_ID and N for `SELECT load_id, COUNT(*) AS n ...`; SQLite returns them as written.
-  const original = db.run.bind(db);
-  db.run = async (...args) => {
-    const rows = await original(...args);
-    if (typeof args[0] === 'string' && /^SELECT load_id, COUNT\(\*\) AS n/.test(args[0])) return rows.map((r) => ({ LOAD_ID: r.load_id, N: r.n }));
-    return rows;
-  };
+  if (!hanaCaseOn) hanaCase(db);
   assert.deepEqual(await discardOrphanLoads(db), [cutOff]);
   const left = (await db.run(SELECT.from('jod.raw.T001'))).map((r) => r.load_id);
   assert.ok(left.includes(finished.load_id) && left.includes('pilot-copy-by-hand') && !left.includes(cutOff));
+});
+
+// ---- Release gate B1: a load that is finishing must never lose its RAW rows to the cleanup ----
+
+const oneTable = [{ table: 'T001', slices: async () => [{ label: 'all', where: "MANDT = '300'" }] }];
+const header = async (db, load_id) => (await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id })))[0];
+const finishedRows = async (db, load_id) => (await db.run(SELECT.from('jod.raw.Loads').where({ load_id }))).length;
+const t001Rows = async (db, load_id) => (await db.run(SELECT.from('jod.raw.T001').where({ load_id }))).length;
+
+test('start-up cleanup leaves a load alone whose header says complete although its Loads row is not there yet', async () => {
+  const db = await fresh();
+  const done = await loadFromSource(db, { year: '2026', source: 'qas-extract', plans: oneTable });
+  assert.equal(done.status, 'complete');
+  const rows = await t001Rows(db, done.load_id);
+  assert.ok(rows > 0);
+  // The window between "header complete" and "Loads row written", as an interrupted finish (or an older build) leaves it.
+  await db.run(`DELETE FROM jod_raw_Loads WHERE load_id = '${done.load_id}'`);
+  assert.deepEqual(await discardOrphanLoads(db), [], 'a complete header is a finishing load, not an orphan');
+  assert.equal(await t001Rows(db, done.load_id), rows, 'its RAW rows are still there');
+  assert.equal((await header(db, done.load_id)).state, 'complete');
+});
+
+test('a cleanup that runs in the middle of the finish cannot delete the RAW rows or leave a Loads row over nothing', async () => {
+  const db = await fresh();
+  // A last good load that is already published: the cleanup must never touch it.
+  const good = await runNow(db, 'admin1', config());
+  assert.equal(good.status, 'published');
+  const goodCounts = await rawCounts(db, good.load_id);
+  const publishedBefore = await activeVersion(db, 'invoiced');
+  // The sweeper declared this run dead (its run is not 'running') although its process is still finishing the load.
+  const run_id = await startRun(db, 'admin1', '2026');
+  const original = db.run.bind(db);
+  let swept = null;
+  db.run = async (query, ...rest) => {
+    const result = await original(query, ...rest);
+    // Right after the finish statement that sets the header to complete, the cleanup runs.
+    if (swept === null && /LoadHeader/.test(JSON.stringify(query)) && /"complete"/.test(JSON.stringify(query))) {
+      swept = 'running';
+      await original(cds.ql.UPDATE('jod.load.Runs').set({ status: 'failed' }).where({ run_id }));
+      swept = await discardOrphanLoads(db);
+    }
+    return result;
+  };
+  let loaded;
+  try {
+    loaded = await loadFromSource(db, { year: '2026', source: 'qas-extract', plans: oneTable,
+      onStart: async (loading_id) => { await original(cds.ql.UPDATE('jod.load.Runs').set({ loading_id }).where({ run_id })); } });
+  } finally {
+    db.run = original;
+  }
+  assert.equal(loaded.status, 'complete');
+  assert.deepEqual(swept, [], 'the cleanup found nothing to remove');
+  assert.equal(await finishedRows(db, loaded.load_id), 1);
+  assert.ok(await t001Rows(db, loaded.load_id) > 0, 'a finished load keeps its rows: no Loads row over nothing');
+  assert.deepEqual(await rawCounts(db, good.load_id), goodCounts, 'the last good load is untouched');
+  assert.equal((await activeVersion(db, 'invoiced')).version, publishedBefore.version, 'and so is what is published from it');
+});
+
+test('the finish is fenced: a run that lost its lock before the last step does not mark its load complete, and keeps its rows for the run that took over', async () => {
+  const db = await fresh();
+  let calls = 0;
+  // One slice (call 1), then the finish (call 2): the lock is gone by then.
+  const lost = await loadFromSource(db, { year: '2026', source: 'qas-extract', plans: oneTable, fence: async () => { if ((calls += 1) === 2) throw new Fenced(); } });
+  assert.equal(lost.status, 'failed');
+  assert.match(lost.problem, /took over/);
+  assert.equal(await finishedRows(db, lost.load_id), 0, 'no Loads row');
+  assert.equal((await header(db, lost.load_id)).state, 'loading', 'the header is not complete: the load stays resumable');
+  assert.ok(await t001Rows(db, lost.load_id) > 0, 'its RAW rows stay: the process that took over may resume this load');
+});
+
+test('the cleanup and the finish exclude each other on the load header: a load the cleanup claimed is not completed afterwards', async () => {
+  const db = await fresh();
+  // The cleanup wins the race: while the load is still writing (before its finish) the cleanup commits its claim on the header.
+  const claimedEarly = [{ table: 'T001', slices: async (ctx) => {
+    await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id: ctx.load_id }));
+    return [{ label: 'all', where: "MANDT = '300'" }];
+  } }];
+  const claimed = await loadFromSource(db, { year: '2026', source: 'qas-extract', plans: claimedEarly });
+  assert.equal(claimed.status, 'failed');
+  assert.equal(await finishedRows(db, claimed.load_id), 0, 'no Loads row for a load the cleanup claimed');
+  assert.equal((await header(db, claimed.load_id)).state, 'discarded', 'and it is not turned back into complete');
+});
+
+test('the cleanup reads the live runs before the finished loads, so a run that ends in between is seen as live or as finished', async () => {
+  const db = await fresh();
+  const raw = { source: 'qas-extract', MANDT: '300', BUKRS: 'ZZ', WAERS: 'EUR' };
+  const ending = '33333333-3333-4333-8333-333333333333';
+  await db.run(cds.ql.INSERT.into('jod.raw.T001').entries([{ load_id: ending, ...raw }]));
+  await db.run(cds.ql.INSERT.into('jod.load.LoadHeader').entries({ load_id: ending, year: '2026', client: '300', source: 'qas-extract', plan: 'other', started_at: new Date().toISOString(), state: 'loading' }));
+  const run_id = await startRun(db, 'admin1', '2026');
+  await db.run(cds.ql.UPDATE('jod.load.Runs').set({ loading_id: ending }).where({ run_id }));
+  const original = db.run.bind(db);
+  let ended = false;
+  db.run = async (query, ...rest) => {
+    const result = await original(query, ...rest);
+    const text = JSON.stringify(query);
+    // The run finishes right after the first of the two reads: the load gets its Loads row and the run is no longer running.
+    if (!ended && typeof query !== 'string' && (/jod\.load\.Runs/.test(text) || /jod\.raw\.Loads/.test(text)) && /"SELECT"/.test(text)) {
+      ended = true;
+      await original(cds.ql.INSERT.into('jod.raw.Loads').entries({ load_id: ending, source: 'qas-extract', client: '300', loaded_at: new Date().toISOString() }));
+      await original(cds.ql.UPDATE('jod.load.LoadHeader').set({ state: 'complete' }).where({ load_id: ending }));
+      await original(cds.ql.UPDATE('jod.load.Runs').set({ status: 'published' }).where({ run_id }));
+    }
+    return result;
+  };
+  let removed;
+  try { removed = await discardOrphanLoads(db); } finally { db.run = original; }
+  assert.deepEqual(removed, [], 'the load that just finished is not removed');
+  assert.equal(await t001Rows(db, ending), 1);
 });

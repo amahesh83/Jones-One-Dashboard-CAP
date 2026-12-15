@@ -29,9 +29,15 @@ A claim takes the run lock in the same transaction that marks the run running, s
 run holds the lock. The task writes the same heartbeat, progress rows and crash reason as an inline run, and a crash handler fails
 only its own run.
 
-Example (owner, from BAS with `cf` logged in; sizes are a guess until the RSS logs from a first run say otherwise):
+**Size: 4 GB, not 2 GB.** The Opus run-path audit (15 Dec, `audits/run-path-audit-2026-12-15.md`) measured the builds at FY2025 size on
+synthetic rows: Invoiced reads nine RAW tables whole (peak 1,814 MB), Paid 955 MB, the PO ledger 567 MB (rebuilt by six measures). HANA's
+driver adds its own buffers, so 2 GB is too tight and the 512 MB web app cannot do it at all. Node's default heap ceiling is also lower than
+the container, so the command raises it (V8 flag `--max-old-space-size`, in MB; recalled, check the first task's log line `memory` values).
+Check the space quota for 4 GB of memory first. A later change (builds per company code) will bring the need down.
+
+Example (owner, from BAS with `cf` logged in):
 ```
-cf run-task jod-srv --command "node load/task.ts --next" --name load-next -m 2G -k 2G
+cf run-task jod-srv --command "node --max-old-space-size=3072 load/task.ts --next" --name load-next -m 4G -k 2G
 cf tasks jod-srv
 cf logs jod-srv --recent
 ```
@@ -44,7 +50,7 @@ cf logs jod-srv --recent
      (BMC overview), but could not read SAP's own task documentation (the PDF is robots-blocked). Before building on it, check in the
      SAP Job Scheduling docs whether a job can name an app and a command for a CF task and what the service binding and scopes are.
      An HTTP job against the web app cannot start a task without a CF credential, so it would only suit `inline` mode.
-3. Task size: `-m` and `-k` per launch, from measured peak RSS (logged per slice and per measure, point 4).
+3. Task size: `-m 4G -k 2G` per launch (see above). Lower it only after the logged peak RSS per slice and per measure shows it is safe.
 4. Never run two launchers for one app: the lock refuses a second claim, which shows as a task with exit code 2.
 
 ## Not done / limits

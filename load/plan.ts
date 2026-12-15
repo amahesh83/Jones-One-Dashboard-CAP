@@ -28,11 +28,14 @@ export interface Ctx {
   client: string;
   year: string;
   /** Reads RAW of this load (never the source). */
-  read: (sql: string) => Promise<Record<string, unknown>[]>;
+  /** Reads RAW with SQL text; `columns` are the lower-case aliases the caller needs (see load/sql.ts: a missing one is an error). */
+  read: (sql: string, columns: string[]) => Promise<Record<string, unknown>[]>;
   /** Largest number of key values in one IN list. */
   listSize: number;
   /** Days of posting dates in one EKBE slice. */
   windowDays: number;
+  /** Canary load: only this company code, and only the first month of EKBE. A dry run of every code path on a small part of the data. */
+  company?: string;
 }
 
 const VALUE = /^[A-Za-z0-9]+$/;
@@ -71,7 +74,7 @@ export function byKeys(parent: { table: string; where?: (c: Ctx) => string }, ke
     const make = async (lens: (number | undefined)[]): Promise<Slice[]> => {
       const expr = (k: Key, i: number): string => lens[i] ? `SUBSTR(${k.col}, 1, ${lens[i]})` : k.col;
       const rows = await c.read(`SELECT DISTINCT ${keys.map((k, i) => `${expr(k, i)} AS k${i}`).join(', ')} FROM ${rawTable(parent.table)} ` +
-        `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} ORDER BY ${keys.map((_, i) => `k${i}`).join(', ')}`);
+        `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} ORDER BY ${keys.map((_, i) => `k${i}`).join(', ')}`, keys.map((_, i) => `k${i}`));
       return rows.map((row) => {
         const values = keys.map((_, i) => keyValue(row, `k${i}`));
         const where = [base(c), ...keys.map((k, i) => (lens[i] ? `${k.col} LIKE '${lit(values[i]).slice(1, -1)}%'` : `${k.col} = ${lit(values[i])}`))].join(' AND ');
@@ -79,7 +82,7 @@ export function byKeys(parent: { table: string; where?: (c: Ctx) => string }, ke
         const split = lens[last] && lens[last]! < 10 ? async () => {
           const deeper = [...lens]; deeper[last] = lens[last]! + 1;
           const again = await c.read(`SELECT DISTINCT SUBSTR(${keys[last].col}, 1, ${deeper[last]}) AS k FROM ${rawTable(parent.table)} ` +
-            `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} AND SUBSTR(${keys[last].col}, 1, ${lens[last]}) = ${lit(values[last])} ORDER BY k`);
+            `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} AND SUBSTR(${keys[last].col}, 1, ${lens[last]}) = ${lit(values[last])} ORDER BY k`, ['k']);
           return again.map((r) => {
             const next = keyValue(r, 'k');
             return { label: `${keys[last].col} ${next}`,
@@ -118,7 +121,7 @@ export function byList(
     const cols = spec.by ? `${spec.by} AS g, ${spec.col} AS v` : `${spec.col} AS v`;
     const union = spec.sources.map((s) => `SELECT ${cols} FROM ${rawTable(s.table)} WHERE ${mine(c)}${s.where ? ` AND ${s.where(c)}` : ''}`).join(' UNION ');
     const rows = await c.read(`SELECT g2.${spec.by ? 'g, g2.' : ''}v FROM (${union}) g2 WHERE g2.v <> ''` +
-      `${spec.notIn ? ` AND g2.v NOT IN (SELECT ${spec.col} FROM ${rawTable(spec.notIn)} WHERE ${mine(c)})` : ''} ORDER BY ${spec.by ? 'g2.g, ' : ''}g2.v`);
+      `${spec.notIn ? ` AND g2.v NOT IN (SELECT ${spec.col} FROM ${rawTable(spec.notIn)} WHERE ${mine(c)})` : ''} ORDER BY ${spec.by ? 'g2.g, ' : ''}g2.v`, spec.by ? ['g', 'v'] : ['v']);
     const groups = new Map<string, string[]>();
     for (const row of rows) {
       const key = spec.by ? keyValue(row, 'g') : '';
@@ -147,14 +150,16 @@ export function byWindows(col: string, base: (c: Ctx) => string) {
         return [window(from, mid), window(mid + 86_400_000, to)];
       } : undefined,
     });
-    const out: Slice[] = [{ label: `${col} before ${c.year}`, where: `${base(c)} AND ${col} < '${c.year}0101'` }];
-    for (let from = first; from <= last; from += c.windowDays * 86_400_000) out.push(window(from, Math.min(last, from + (c.windowDays - 1) * 86_400_000)));
-    out.push({ label: `${col} after ${c.year}`, where: `${base(c)} AND ${col} > '${c.year}1231'` });
+    // A canary reads the first 31 days of the year only (every kind of slice still runs, on a small part of the data).
+    const end = c.company ? Math.min(last, first + 30 * 86_400_000) : last;
+    const out: Slice[] = c.company ? [] : [{ label: `${col} before ${c.year}`, where: `${base(c)} AND ${col} < '${c.year}0101'` }];
+    for (let from = first; from <= end; from += c.windowDays * 86_400_000) out.push(window(from, Math.min(end, from + (c.windowDays - 1) * 86_400_000)));
+    if (!c.company) out.push({ label: `${col} after ${c.year}`, where: `${base(c)} AND ${col} > '${c.year}1231'` });
     return out;
   };
 }
 
-const companies = { table: 'T001' };
+const companies = { table: 'T001', where: (c: Ctx): string => (c.company ? `BUKRS = ${lit(c.company)}` : '1 = 1') };
 const yearPos = (c: Ctx): string => dateRange('BEDAT', c);
 const eachCompany = (base: (c: Ctx) => string) => byKeys(companies, [{ col: 'BUKRS' }], base);
 

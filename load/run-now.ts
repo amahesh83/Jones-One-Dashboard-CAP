@@ -4,6 +4,8 @@
 // controls goes live (publishMeasure refuses anything but a checked version).
 import { randomUUID } from 'node:crypto';
 import cds from '@sap/cds';
+import { buildAllocationFromLoad } from '../srv/core-allocation.ts';
+import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
 import { buildPoCountsFromLoad } from '../srv/core-po-counts.ts';
 import { publishPoCounts, stagePoCounts } from '../srv/po-counts-publish.ts';
 import { buildCommitmentAgeingFromLoad } from '../srv/core-commitment-ageing.ts';
@@ -115,6 +117,19 @@ export const JOBS: Job[] = [
       if (!expected.length) throw new Error('No PO counts from the source');
       const result = await buildPoCountsFromLoad(db, load_id, c.year, sourceRows, expected);
       return stagePoCounts(db, load_id, result);
+    },
+  },
+  {
+    // Allocation splits the year's Committed amounts (PO lines, deleted ones at what was consumed) over their account lines. The
+    // source's Committed totals check the selected lines and its account-row counts the EKKN rows; the split itself is the app's.
+    measure: 'allocation',
+    publish: publishAllocation,
+    async run(db, load_id, controls, c) {
+      const committed = await controls.read('committed', c) as any[];
+      const accounts = await controls.read('allocation_accounts', c) as any[];
+      if (!committed.length || !accounts.length) throw new Error('No Committed totals or account-row counts from the source');
+      const result = await buildAllocationFromLoad(db, load_id, c.year, committed, accounts);
+      return stageAllocation(db, load_id, result);
     },
   },
   {

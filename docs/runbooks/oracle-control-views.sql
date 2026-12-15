@@ -59,5 +59,16 @@ CREATE VIEW <REF>.CTL_PO_COUNTS AS (
   FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS);
 -- map: company_code=BUKRS, po_headers=H, po_lines=L
 
+-- allocation_accounts: per company, the EKKN account rows of the selected PO lines and how many of those lines have any
+-- (TR_ALLOC, 80-allocation-fiscal-payables.sql: one row per account line; lines with none are the 'UNASSIGNED' rows).
+-- A line whose weights add to zero is missing from TR_ALLOC altogether; the app refuses such a line, so a difference shows up as a refusal.
+-- The oracle also has company, currency and distribution totals (EXP_ALLOCATION); only the account counts are used here, because the
+-- split itself is the app's and the amounts it splits are already checked by the `committed` set.
+CREATE VIEW <REF>.CTL_ALLOC AS (
+  SELECT BUKRS, SUM(CASE WHEN DISTR = 'UNASSIGNED' THEN 0 ELSE 1 END) AS ROWS_,
+         COUNT(DISTINCT CASE WHEN DISTR = 'UNASSIGNED' THEN NULL ELSE EBELN || EBELP END) AS ASSIGNED
+  FROM <REF>.TR_ALLOC GROUP BY BUKRS);
+-- map: company_code=BUKRS, account_rows=ROWS_, assigned_lines=ASSIGNED
+
 -- Clean-up when the test is over:
--- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS;
+-- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP VIEW <REF>.CTL_ALLOC;

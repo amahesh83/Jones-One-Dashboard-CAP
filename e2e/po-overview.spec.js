@@ -292,7 +292,7 @@ test('a scope change while an export body is pending prevents a stale download',
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   const panel = page.getByRole('region', { name: 'PO Overview' });
-  await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S002', { exact: true })).toBeVisible();
   await page.evaluate(() => globalThis.poExportBlobRelease());
   await page.evaluate(() => globalThis.poExportBlobDone);
   await page.waitForTimeout(200);
@@ -375,7 +375,7 @@ test('changing company scope aborts a pending request and shows only the new sco
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   const panel = page.getByRole('region', { name: 'PO Overview' });
-  await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S002', { exact: true })).toBeVisible();
   const commitmentCard = panel.getByRole('region', { name: 'Open Commitment' });
   await expect(commitmentCard.getByText('Service version 11')).toBeVisible();
   await commitmentCard.locator('summary').click();

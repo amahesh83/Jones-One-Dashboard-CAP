@@ -6,6 +6,25 @@ using { jod.mart } from '../db/mart';
 service CommittedService {
   @readonly entity Lines as projection on mart.CommittedLines;
 
+  type Total {
+    company_code : String(4);
+    basis        : String(8); // DOCUMENT or LOCAL currency
+    currency     : String(3);
+    total        : String;    // exact decimal text in the currency's own places
+    lines        : Integer;
+  }
+
+  type Summary {
+    readiness     : String; // ready, partial, no-data or wrong-period
+    version       : Integer;
+    covered_from  : Date;
+    covered_to    : Date;
+    not_published : many String; // chosen companies the live version does not hold
+    totals        : many Total;
+  }
+
+  function summary(companies : String, date_from : Date, date_to : Date) returns Summary;
+
   function exportLines(companies : String, date_from : Date, date_to : Date, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }

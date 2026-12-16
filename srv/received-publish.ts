@@ -1,6 +1,9 @@
 import cds from '@sap/cds';
 import { expectedReceivedReceipts, receivedTotals } from './core-received.ts';
 import { diffReceivedReceipts, formatReceivedDiagnosis } from './received-diagnosis.ts';
+import {
+  reconcileReceived, receivedExceptionBatches, type ReceivedException,
+} from './received-exceptions.ts';
 import { RunProblem, persistRunProblems } from './run-problems.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import type { ControlTotal } from './invoiced.ts';
@@ -22,6 +25,21 @@ export async function recordReceivedDiagnosis(
   return records.length;
 }
 
+/**
+ * Records a build's listed receipts for one run: one RunProblem per problem code (blank_po_currency,
+ * no_po_rate, history_currency_mismatch; outcome LIST, step build), in its own transaction, so the
+ * exception report holds them even when the stage that follows refuses or holds. Returns the record count.
+ */
+export async function recordReceivedExceptions(
+  db: any, run_id: string, exceptions: readonly ReceivedException[],
+): Promise<number> {
+  let written = 0;
+  for (const { code, records } of receivedExceptionBatches(exceptions)) {
+    written += await persistRunProblems(db, run_id, 'received', new RunProblem(code, records, 'LIST', 'build'));
+  }
+  return written;
+}
+
 export interface StageReceivedOptions {
   /** The run this stage belongs to (threaded by load/run-now.ts). Absent: no diagnosis recording, stage unchanged. */
   run_id?: string;
@@ -29,25 +47,35 @@ export interface StageReceivedOptions {
   categories?: string[];
   /** PO numbers per RAW block for the expected-receipt reads, as in buildReceived. */
   block?: number;
+  /**
+   * The receipts buildReceived listed. The source's control totals hold every receipt (pre-exclusion),
+   * so they are taken back out before the check (srv/received-exceptions.ts): counts and amounts
+   * separately, a blank-currency receipt as a count-only marker on both sides, and never a fabricated
+   * local amount. A listed receipt whose source group is missing refuses the stage by name.
+   */
+  exceptions?: readonly ReceivedException[];
 }
 
 /**
- * Stages Received exactly as before (same totals, status and problem text), then -- diagnosis only, when a
- * run_id was threaded in -- diffs the receipt keys just totalled against the expected set derived from RAW
- * (srv/core-received.ts `expectedReceivedReceipts`) and records any key/count differences as
- * control_mismatch RunProblems (outcome LIST) in their own transaction via persistRunProblems. Recording
- * never changes the stage outcome: any failure there is logged and swallowed, and no-diff loads record
- * nothing. Without a run_id (direct service/test calls) nothing is recorded at all.
+ * Stages Received after reconciling the source's pre-exclusion control totals with the counted
+ * receipts (the build's exceptions taken out, see StageReceivedOptions.exceptions), then -- diagnosis
+ * only, when a run_id was threaded in -- diffs the receipt keys just totalled against the expected set
+ * derived from RAW (srv/core-received.ts `expectedReceivedReceipts`) and records any key/count
+ * differences as control_mismatch RunProblems (outcome LIST) in their own transaction via
+ * persistRunProblems. Recording never changes the stage outcome: any failure there is logged and
+ * swallowed, and no-diff loads record nothing. Without a run_id (direct service/test calls) nothing is
+ * recorded at all.
  */
 export async function stageReceived(
   db: any, load_id: string, expected: ControlTotal[], options: StageReceivedOptions = {},
 ): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
-  let appRows: any[] = [];
-  const staged = await stageMeasure(db, 'received', load_id, expected, async () => {
-    appRows = await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
-    return receivedTotals(appRows) as ControlTotal[];
-  });
+  const appRows = await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
+  const reconciled = reconcileReceived(expected, receivedTotals(appRows), options.exceptions ?? []);
+  // As before, a basis is a free string here (the UNVALUED marker is not in Invoiced's Basis union) and
+  // ControlTotals.basis is a String(8) column: the cast changes no stored value.
+  const staged = await stageMeasure(db, 'received', load_id, reconciled.expected as ControlTotal[],
+    async () => reconciled.actual as ControlTotal[]);
   if (options.run_id) {
     try {
       const expectedRows = await expectedReceivedReceipts(

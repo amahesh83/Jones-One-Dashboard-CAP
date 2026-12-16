@@ -79,6 +79,49 @@ function rawAmount(value: string, label: string): Decimal {
   }
 }
 
+interface DocumentParts { quantity: Decimal; price: Decimal; priceUnit: Decimal }
+
+function documentParts(input: { quantity: string; net_price: string; price_unit: string }): DocumentParts {
+  const quantity = amount(input.quantity, 12, 'BPMNG quantity');
+  const price = rawAmount(input.net_price, 'NETPR price');
+  const priceUnit = amount(input.price_unit, 12, 'PEINH price unit');
+  if (priceUnit.coefficient <= 0n) fail('positive PEINH price unit required');
+  return { quantity, price, priceUnit };
+}
+
+function documentValue(parts: DocumentParts, places: number): Decimal {
+  return roundRatioHalfUp(multiply(parts.quantity, parts.price), parts.priceUnit, places);
+}
+
+const signed = (value: Decimal, shkzg: 'S' | 'H'): Decimal =>
+  ({ coefficient: shkzg === 'H' ? -value.coefficient : value.coefficient, scale: value.scale });
+
+export interface ReceivedDocumentInput {
+  quantity: string;
+  net_price: string;
+  price_unit: string;
+  /** EKKO-WAERS, or null when the PO has no currency at all. */
+  currency_document: string | null;
+  currency_decimals: Record<string, number>;
+  shkzg: 'S' | 'H';
+}
+
+/**
+ * The document leg of a receipt event, with the same input validation and the same half-up rounding as
+ * calculateReceivedEvent (A39's first rounding, before any conversion) -- shared with the LIST paths so a
+ * listed receipt's amount is never rounded by a second copy of the rule. Returns null when the PO has no
+ * currency: BPMNG, NETPR, PEINH and SHKZG are still validated (a malformed input STOPs the build), but no
+ * amount can be rounded without a currency.
+ */
+export function calculateReceivedDocument(input: ReceivedDocumentInput): string | null {
+  if (input.shkzg !== 'S' && input.shkzg !== 'H') fail('known debit/credit indicator required');
+  const parts = documentParts(input);
+  if (input.currency_document === null) return null;
+  if (!/^[A-Z]{3}$/.test(input.currency_document)) fail('document currency required');
+  const places = precision(input.currency_document, input.currency_decimals);
+  return eventAmount(signed(documentValue(parts, places), input.shkzg), places);
+}
+
 /** A39: value one goods-receipt event at the current PO price; SHKZG H subtracts. */
 export function calculateReceivedEvent(input: ReceivedEventInput): ReceivedEvent {
   if (!input || !/^[A-Z]{3}$/.test(input.currency_document) || !/^[A-Z]{3}$/.test(input.currency_local)) {
@@ -87,12 +130,8 @@ export function calculateReceivedEvent(input: ReceivedEventInput): ReceivedEvent
   if (input.shkzg !== 'S' && input.shkzg !== 'H') fail('known debit/credit indicator required');
   const documentPlaces = precision(input.currency_document, input.currency_decimals);
   const localPlaces = precision(input.currency_local, input.currency_decimals);
-  const quantity = amount(input.quantity, 12, 'BPMNG quantity');
-  const price = rawAmount(input.net_price, 'NETPR price');
-  const priceUnit = amount(input.price_unit, 12, 'PEINH price unit');
-  if (priceUnit.coefficient <= 0n) fail('positive PEINH price unit required');
-
-  const document = roundRatioHalfUp(multiply(quantity, price), priceUnit, documentPlaces);
+  const parts = documentParts(input);
+  const document = documentValue(parts, documentPlaces);
   let local: Decimal;
   if (input.currency_document === input.currency_local) {
     // The PO collector bypasses conversion when the currencies match, even when WKURS is set.
@@ -116,11 +155,10 @@ export function calculateReceivedEvent(input: ReceivedEventInput): ReceivedEvent
     local = roundRatioHalfUp(localNumerator, localDenominator, localPlaces);
   }
 
-  const sign = input.shkzg === 'H' ? -1n : 1n;
   return {
-    amount_document: eventAmount({ coefficient: document.coefficient * sign, scale: document.scale }, documentPlaces),
+    amount_document: eventAmount(signed(document, input.shkzg), documentPlaces),
     currency_document: input.currency_document,
-    amount_local: eventAmount({ coefficient: local.coefficient * sign, scale: local.scale }, localPlaces),
+    amount_local: eventAmount(signed(local, input.shkzg), localPlaces),
     currency_local: input.currency_local,
   };
 }

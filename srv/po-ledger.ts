@@ -5,6 +5,7 @@ import cds from '@sap/cds';
 import { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { calculateReceivedEvent } from './measures/received.ts';
 import { knownSource } from './load-source.ts';
+import { currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
 import { addTo } from './group.ts';
 import { selectCount } from '../load/sql.ts';
 
@@ -66,15 +67,15 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   if (orphans) throw new Error('PO ledger item has no header');
   // TCURX on QAS holds rows that are not currencies in use (keys like '11'..'14' with 11..14 places). Only a currency this ledger
   // really values has to have usable places, so the check runs when a currency is looked up, never on the whole table
-  // (the first full run on jod-dev refused every PO measure because of those rows).
+  // (the first full run on jod-dev refused every PO measure because of those rows). The shared helper
+  // (srv/source-values.ts) also owns the missing-currency default: 2 only for a valid code from a load
+  // whose TCURX extract is known complete.
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const places: Record<string, unknown> = {};
   for (const row of currencies) places[String(row.CURRKEY)] = row.CURRDEC;
-  const decimals = (currency: string): number => {
-    if (!(currency in places)) return 2;
-    const raw = places[currency];
-    if (!/^\d+$/.test(String(raw)) || Number(raw) > 6) throw new Error('PO ledger currency precision is unsupported');
-    return Number(raw);
-  };
+  // A blank PO currency is listed below ('no PO rate'), never valued, so its places are never used;
+  // the 2 here only keeps that listing flow identical to the pre-F1 copy (blank-currency handling proper is F5).
+  const decimals = (currency: string): number => sapBlank(currency) ? 2 : currencyPlaces(currency, places, tcurxComplete);
   // SAP stores amounts with two decimals; the external amount is the stored one shifted by the currency's places.
   const external = (stored: unknown, currency: string): Decimal => shiftDecimal(parseDecimal(String(stored)), 2 - decimals(currency));
   const companyCurrency = new Map<string, string>(companies.map((row: any) => [row.BUKRS, row.WAERS]));
@@ -112,7 +113,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     const local = companyCurrency.get(order.BUKRS);
     // A PO with no currency at all (4 such POs on QAS FY2025) cannot be valued: it falls through to the 'no PO rate' listing below,
     // as the oracle does. A currency that is present but malformed, or a company without a usable currency, still stops the load.
-    const blankCurrency = order.WAERS == null || String(order.WAERS).trim() === '';
+    const blankCurrency = sapBlank(order.WAERS);
     if (!local || !/^[A-Z]{3}$/.test(local) || (!blankCurrency && !/^[A-Z]{3}$/.test(order.WAERS))) {
       throw new Error(`PO ledger company or PO currency is missing: ${currencyOffenders(cohort.map((number) => orders.get(number)), companyCurrency)}`);
     }

@@ -3,6 +3,7 @@ import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
 import { calculateCommitmentAgeing, type CommitmentAgeingOptions, type CommitmentAgeingResult } from './measures/commitmentAgeing.ts';
+import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
 
 export interface CommitmentAgeingPublication {
   coverage: Array<{
@@ -67,7 +68,8 @@ async function writeCommitmentAgeing(
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
   ]);
   const localCurrencies = new Map(companies.map((row: any) => [row.BUKRS, row.WAERS]));
-  const currencyPlaces = new Map(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
+  const placesMap = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
   for (const company of options.companies) {
     if (!localCurrencies.has(company) || options.company_currencies[company] !== localCurrencies.get(company)) {
       throw new Error('Commitment ageing company currency does not match this load');
@@ -75,10 +77,14 @@ async function writeCommitmentAgeing(
   }
   const effectiveDecimals: Record<string, number> = {};
   for (const currency of new Set(rows.flatMap((row) => [row.currency_document, row.currency_local]))) {
-    const raw = currencyPlaces.get(currency);
-    const validRaw = raw === undefined || typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw));
-    const actual = raw === undefined ? 2 : validRaw ? Number(raw) : Number.NaN;
-    if (!Number.isInteger(actual) || actual < 0 || actual > 6 || options.currency_decimals[currency] !== actual) {
+    let actual: number;
+    try {
+      actual = currencyPlaces(currency, placesMap, tcurxComplete);
+    } catch (error) {
+      if (error instanceof ReferenceTableIncompleteError) throw error;
+      throw new Error('Commitment ageing currency precision does not match this load');
+    }
+    if (options.currency_decimals[currency] !== actual) {
       throw new Error('Commitment ageing currency precision does not match this load');
     }
     effectiveDecimals[currency] = actual;

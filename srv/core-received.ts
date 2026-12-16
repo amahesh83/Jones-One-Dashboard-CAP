@@ -5,6 +5,7 @@ import { calculateReceivedEvent } from './measures/received.ts';
 import { addDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
 import type { ReceivedReceiptRow } from './received-diagnosis.ts';
+import { currencyPlaces, tcurxCompleteForLoad } from './source-values.ts';
 
 const date = (value: string, label: string): string => {
   if (!/^\d{8}$/.test(value) || value === '00000000') throw new Error(`Received ${label} is invalid`);
@@ -20,17 +21,6 @@ function factorDate(value: string): string {
   const inverted = 99_999_999 - Number(value);
   if (!Number.isInteger(inverted)) throw new Error('Received TCURF date is invalid');
   return date(String(inverted).padStart(8, '0'), 'TCURF date');
-}
-
-function currencyPlaces(currency: string, places: Record<string, unknown>): number {
-  if (!(currency in places)) return 2;
-  const raw = places[currency];
-  if (!(typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw)))) {
-    throw new Error('Received currency precision is unsupported');
-  }
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 0 || value > 6) throw new Error('Received currency precision is unsupported');
-  return value;
 }
 
 function requireIdentity(value: unknown, label: string): string {
@@ -61,6 +51,7 @@ export async function buildReceived(db: any, load_id: string, categories: string
   const orders = new Map(headers.map((row: any) => [row.EBELN, row]));
   const companyCurrency = new Map(companies.map((row: any) => [row.BUKRS, row.WAERS]));
   const places = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const byPair = new Map<string, any[]>();
   for (const factor of factors) {
     const key = `${factor.KURST}\0${factor.FCURR}\0${factor.TCURR}`;
@@ -97,8 +88,8 @@ export async function buildReceived(db: any, load_id: string, categories: string
         const receiptLine = requireIdentity(event.BUZEI, 'receipt line key');
         const accountAssignment = requireIdentity(event.ZEKKN, 'account-assignment key');
         if (!['S', 'H'].includes(event.SHKZG)) throw new Error('Received debit/credit indicator is invalid');
-        const documentPlaces = currencyPlaces(order.WAERS, places);
-        const localPlaces = currencyPlaces(localCurrency, places);
+        const documentPlaces = currencyPlaces(order.WAERS, places, tcurxComplete);
+        const localPlaces = currencyPlaces(localCurrency, places, tcurxComplete);
         const price = shiftDecimal(parseDecimal(String(item.NETPR)), 2 - documentPlaces);
         const documentDate = date(String(order.BEDAT), 'PO date');
         const input: any = {

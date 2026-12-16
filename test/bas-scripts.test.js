@@ -127,6 +127,22 @@ test('the run snippet accepts only a short company code', opts, () => {
   assert.notEqual(bad.status, 0);
 });
 
+test('the run snippet prints rebuild requests and rejects unsafe measures', opts, () => {
+  const all = spawnSync('bash', [join(dir, '28-print-run-snippet.sh'), 'rebuild'], { encoding: 'utf8' });
+  assert.equal(all.status, 0, all.stderr);
+  assert.match(all.stdout, /body: '\{"rebuild":true\}'/);
+  const some = spawnSync('bash', [join(dir, '28-print-run-snippet.sh'), 'rebuild', 'received,paid'], { encoding: 'utf8' });
+  assert.equal(some.status, 0, some.stderr);
+  assert.match(some.stdout, /body: '\{"rebuild":true,"measures":"received,paid"\}'/);
+  const bads = ['received","paid', 'received;paid', '$(alert(1))', 'received, paid', 'received,', ',paid', 'received,,paid', 'Received,paid'];
+  for (const measures of bads) {
+    const bad = spawnSync('bash', [join(dir, '28-print-run-snippet.sh'), 'rebuild', measures], { encoding: 'utf8' });
+    assert.notEqual(bad.status, 0, measures);
+    assert.doesNotMatch(bad.stdout, /body:/, measures);
+    assert.match(bad.stderr, /STOP/, measures);
+  }
+});
+
 test('the space cannot be overridden from the environment or from .env (review R1)', opts, () => {
   const fromEnv = runScript('30-restart-app.sh', { space: 'jod-prd', input: 'yes\n', env: { JOD_CF_SPACE: 'jod-prd' } });
   assert.notEqual(fromEnv.status, 0);

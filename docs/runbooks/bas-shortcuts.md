@@ -46,7 +46,7 @@ Wait for READY FOR REDEPLOY on issue #58 for the commit you will deploy. Then:
 |---|---|---|
 | 1 | `25-check-config.sh` | Shows `jod.load` and `execution` from `CDS_CONFIG`; admin ids hidden; **never prints `cf env`** (it holds the database password) |
 | 2 | `22-logs-start.sh` | Saves the app log to `~/jod-logs/` before the run (the recent log keeps only a few lines) |
-| 3 | `28-print-run-snippet.sh canary <code>` | Prints the console snippet for Run now. Paste it in the signed-in app tab (type `allow pasting` first). Run now needs your browser session, so a terminal cannot start it |
+| 3 | `28-print-run-snippet.sh canary <code>` or `28-print-run-snippet.sh rebuild [received,paid]` | Prints the console snippet for Run now (a canary, a resume, or a rebuild of every measure / the named measures). Paste it in the signed-in app tab (type `allow pasting` first). Run now needs your browser session, so a terminal cannot start it |
 | 3b | `26-run-task.sh next` | Only if `jod.load.execution` is `task`: starts the load as a 4 GB CF task (`cf run-task ... -m 4G -k 2G`, from `cf-task-run.md`); asks first |
 | 4 | `27-task-status.sh`, `20-status.sh` | Task state and exit code (0 done, 1 failed, 2 refused, 3 partial), app memory, services |
 | 5 | `23-find-errors.sh` | Problem lines, run steps and highest memory from the saved log |

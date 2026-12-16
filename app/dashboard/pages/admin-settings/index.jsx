@@ -94,11 +94,11 @@ function SettingCard({ setting, onSet, onReset }) {
     runAction(() => onReset(setting));
   };
   return (
-    <article className="admin-setting-card">
+    <article className="card admin-setting-card">
       <div className="admin-setting-heading">
         <div><h3>{display(setting.label)}</h3><code>{display(setting.name)}</code></div>
         <span className={`admin-setting-state ${setting.is_default === true ? 'is-default' : setting.is_default === false ? 'is-changed' : 'is-unknown'}`}>
-          {state}
+          <span className={`dot ${setting.is_default === false ? 'warn' : ''}`} aria-hidden="true" />{state}
         </span>
       </div>
       <p className="admin-setting-help">{display(setting.help)}</p>
@@ -119,12 +119,12 @@ function SettingCard({ setting, onSet, onReset }) {
           spellCheck="false"
         />
         <div className="admin-setting-actions">
-          <button type="button" aria-label={`Save change — ${display(setting.label)}`} onClick={() => {
+          <button type="button" className="btn" aria-label={`Save change — ${display(setting.label)}`} onClick={() => {
             if (draft !== setting.value) runAction(() => onSet(setting, draft));
           }} aria-disabled={busy || draft === setting.value}>
             {busy ? 'Saving…' : 'Save change'}
           </button>
-          <button type="button" aria-label={`Reset to default — ${display(setting.label)}`} onClick={reset} aria-disabled={busy || setting.is_default === true}>Reset to default</button>
+          <button type="button" className="btn" aria-label={`Reset to default — ${display(setting.label)}`} onClick={reset} aria-disabled={busy || setting.is_default === true}>Reset to default</button>
         </div>
         {busy && <p role="status" className="admin-setting-action-status">Updating {display(setting.label)}…</p>}
         {error && <p role="alert" className="admin-setting-action-error">{error}</p>}
@@ -195,22 +195,27 @@ function Page() {
     <>
       <style>{styles}</style>
       <section className="admin-settings-page" aria-label="Admin Settings catalogue">
-        <header className="admin-settings-intro">
-          <p className="admin-settings-eyebrow">ADMIN CATALOGUE</p>
-          <p className="admin-settings-label">Admin-only settings</p>
+        <header className="page-head">
+          <div>
+            <p className="eyebrow">Admin</p>
+            <h1>Admin Settings</h1>
+            <p>The registered settings catalogue, exactly as the service returns it.</p>
+          </div>
+        </header>
+        <div className="admin-settings-intro">
           <p>This catalogue is global. Dashboard company and posting-date selections do not filter these settings.</p>
           <p>Current and default values are shown exactly as returned by the service. “Using default” and “Changed” reflect the service’s default flag. Changes and resets are validated and recorded by the service.</p>
-        </header>
+        </div>
 
         <div className="admin-settings-toolbar">
           <h2>Registered settings</h2>
-          <button ref={refreshButton} type="button" onClick={refreshSettings}>Refresh settings</button>
+          <button ref={refreshButton} type="button" className="btn" onClick={refreshSettings}>Refresh settings</button>
         </div>
         {settings.loading && <p role="status" className="admin-settings-status">Loading settings…</p>}
         {settings.error && <p role="alert" className="admin-settings-error">
           {settings.rows !== null ? 'Settings could not be refreshed. Showing the last successfully loaded values. ' : 'Settings could not be loaded. '}
           {settings.error.message}.{' '}
-          <button type="button" onClick={refreshSettings}>Retry</button>
+          <button type="button" className="btn" onClick={refreshSettings}>Retry</button>
         </p>}
         {actionNotice && <p role="status" className="admin-settings-action-notice">{actionNotice}</p>}
         {settings.rows && <SettingGroups rows={settings.rows} onSet={setSetting} onReset={resetSetting} />}

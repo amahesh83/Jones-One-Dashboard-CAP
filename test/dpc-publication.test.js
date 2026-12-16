@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
+import { JOBS } from '../load/run-now.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 
@@ -232,4 +233,105 @@ test('DPC staging rejects altered persisted measures', async (t) => {
   const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls });
   await db.run(cds.ql.UPDATE('jod.core.DpcGroups').set({ certified_period: '2601.00' }).where({ load_id, company_code: 'S003', currency: 'EUR' }));
   await assert.rejects(stageDpc(db, load_id, { ...calculated, windows, source_counts }), /groups or reconciliation/);
+});
+
+// --- Control-view contract (docs/test-evidence/sql/dpc-control-views.sql): the DPC job in load/run-now.ts:207-225 ---
+// The full-run shapes already pinned in test/run-now.test.js:509-561 (no relations at all, wrong counts, no FI
+// relation, an uncovered counts company, a wrong FI total on a qas-extract load) are cited, not duplicated. What
+// follows pins the zero-vs-missing distinctions and the synthetic/non-synthetic FI split at the job/build seam.
+const dpcJob = JOBS.find((job) => job.measure === 'down-payment-chains');
+const jobCtx = (db, load_id) => ({ db, load_id, year: '2025', client: '300' });
+const jobControls = (counts, fi) => ({ read: async (name) => (name === 'dpc_counts' ? counts : name === 'dpc_fi' ? fi : []) });
+// FI totals that reconcile with the synthetic scenario (awaiting 0.00 after H/S signing, retention 100.00).
+const reconciledFi = [
+  { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '0.75' },
+  { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'S', AMT_DOCCUR_NET: '0.75' },
+  { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '100.00' },
+];
+const wrongFi = reconciledFi.map((row) => (row.SP_GL_IND === 'J' ? { ...row, AMT_DOCCUR_NET: '101.00' } : row));
+// S004 is a masters company (load/synthetic/masters/T001.csv) with no down-payment rows in the scenario.
+const zeroCountsS004 = { company_code: 'S004', chain_rows: 0, document_rows: 0, segment_rows: 0 };
+const zeroFiS004 = { BUKRS: 'S004', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '0.00' };
+
+test('DPC job refuses a missing counts relation, then a missing FI relation (absent is not zero)', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  // No relation configured for either set: configuredControls returns [] for an unmapped set (load/controls.ts:101-104).
+  await assert.rejects(dpcJob.run(db, load_id, jobControls([], []), jobCtx(db, load_id)),
+    /No source row counts for down-payment chains/);
+  await assert.rejects(dpcJob.run(db, load_id, jobControls(source_counts, []), jobCtx(db, load_id)),
+    /No FI totals for down-payment chains/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }))).length, 0);
+});
+
+test('DPC job names a counts company with no FI row, and the build refuses a counts company unknown to T001', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await assert.rejects(dpcJob.run(db, load_id, jobControls([...source_counts, zeroCountsS004], reconciledFi), jobCtx(db, load_id)),
+    /No FI totals for company: S004/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }))).length, 0);
+  // A company in the counts that T001 does not know is missing from the universe, not a verified zero.
+  await assert.rejects(buildDpc(db, load_id, {
+    windows, source_counts: [...source_counts, { company_code: 'S009', chain_rows: 0, document_rows: 0, segment_rows: 0 }], fi_controls: reconciledFi,
+  }), /names an unknown company/);
+});
+
+test('independently verified zero (explicit counts row plus explicit FI zero row) proceeds; the same company without the FI row refuses', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  const staged = await dpcJob.run(db, load_id,
+    jobControls([...source_counts, zeroCountsS004], [...reconciledFi, zeroFiS004]), jobCtx(db, load_id));
+  assert.equal(staged.status, 'checked', 'correct counts plus correct FI proceeds on the synthetic path');
+  const coverage = await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }));
+  assert.deepEqual(coverage.map((row) => [row.company_code, Number(row.chain_rows), Number(row.document_rows), Number(row.segment_rows)]).sort(),
+    [['S003', 2, 8, 16], ['S004', 0, 0, 0]], 'the verified zero is in coverage as an explicit row');
+  const [group] = await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id }));
+  assert.equal(group.company_code, 'S003');
+  assert.equal(group.reconciliation_verdict, 'reconciled', 'correct FI reconciles; the zero company invents no group');
+
+  const missing = await loadSynthetic(db, 'down-payments');
+  await assert.rejects(dpcJob.run(db, missing, jobControls([...source_counts, zeroCountsS004], reconciledFi), jobCtx(db, missing)),
+    /No FI totals for company: S004/, 'without its FI row the same zero counts row is missing, not verified');
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id: missing }))).length, 0);
+});
+
+test('false FI match (totals present but wrong) refuses on a non-synthetic load and only shows on a synthetic one', async (t) => {
+  const db = await database(t);
+  // The synthetic path: a present-but-wrong FI total stages checked and shows the mismatch (load/run-now.ts:220-224).
+  const syntheticLoad = await loadSynthetic(db, 'down-payments');
+  const staged = await dpcJob.run(db, syntheticLoad, jobControls(source_counts, wrongFi), jobCtx(db, syntheticLoad));
+  assert.equal(staged.status, 'checked');
+  const [shown] = await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id: syntheticLoad }));
+  assert.equal(shown.reconciliation_verdict, 'mismatch');
+
+  // The same fixture under a real source label (pattern of test/real-source.test.js): the job refuses, naming the group.
+  const realLoad = await loadSynthetic(db, 'down-payments');
+  const rawTables = Object.entries(model.definitions)
+    .filter(([name, def]) => name.startsWith('jod.raw.') && def.kind === 'entity' && name !== 'jod.raw.Loads').map(([name]) => name);
+  for (const table of rawTables) await db.run(cds.ql.UPDATE(table).set({ source: 'qas-extract' }).where({ load_id: realLoad }));
+  await db.run(cds.ql.UPDATE('jod.raw.Loads').set({ source: 'qas-extract' }).where({ load_id: realLoad }));
+  await assert.rejects(dpcJob.run(db, realLoad, jobControls(source_counts, wrongFi), jobCtx(db, realLoad)),
+    /DPC FI totals differ for: S003\/EUR/);
+});
+
+test('all-listed shape stages, and a zero-company-only shape is a named unavailable refusal, not a silent empty publish', async (t) => {
+  const db = await database(t);
+  // Every document parked (DOC_STAT 2): every segment is listed as status_2_excluded, nothing counts.
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC20').set({ DOC_STAT: '2' }).where({ load_id, MANDT: '300', BUKRS: 'S003' }));
+  const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls: [] });
+  assert.deepEqual(calculated.groups, []);
+  assert.equal(calculated.exceptions.length, 16, 'every segment is listed, none counted');
+  assert.equal(calculated.exceptions.every((exception) => exception.code === 'status_2_excluded'), true);
+  const staged = await stageDpc(db, load_id, { ...calculated, windows, source_counts });
+  assert.equal(staged.status, 'checked');
+
+  // A load whose ONLY counts company is an explicit verified zero has no down-payment inputs at all: the
+  // calculator refuses it by name ("unavailable, not zero", srv/measures/downPaymentChains.ts:229) and nothing
+  // is written. (Paired with a real company, the same zero row stages as coverage in the test above.)
+  const zeroLoad = await loadSynthetic(db, 'down-payments');
+  await assert.rejects(dpcJob.run(db, zeroLoad, jobControls([zeroCountsS004], [zeroFiS004]), jobCtx(db, zeroLoad)),
+    /Down-payment inputs are unavailable, not zero/);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id: zeroLoad }))).length, 0);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id: zeroLoad }))).length, 0);
 });

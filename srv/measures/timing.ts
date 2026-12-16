@@ -1,4 +1,6 @@
-export const MAX_INVOICE_ROWS = 100_000;
+// The most invoice rows (pairs plus ambiguous invoices) one Timing build takes. FY2025 on QAS has 373,185 (53,705 ambiguous), so 1,000,000
+// leaves room for about 2.7 times that. A bound is kept so a runaway source cannot fill the memory of the build.
+export const MAX_INVOICE_ROWS = 1_000_000;
 const DAY_MILLISECONDS = 86_400_000;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const EMPTY_SAP_DATE = '00000000';

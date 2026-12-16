@@ -128,7 +128,7 @@ function Page() {
     if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
     if (event.key === 'Home') next = 0;
     if (event.key === 'End') next = tabs.length - 1;
-    setActiveTab(TABS[next].id);
+    setActiveTab(tabs[next].id);
     tabRefs.current[next]?.focus();
   }
 

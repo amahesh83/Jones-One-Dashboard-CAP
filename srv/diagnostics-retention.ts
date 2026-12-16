@@ -66,16 +66,30 @@ export async function cleanupDiagnostics(db: any, now: Date | string | number, d
       await tx.run(DELETE.from('jod.load.Runs').where({ run_id: { in: deletableIds } }));
     }
 
-    // A candidate load's log rows go only when no run remains for it (a newer run of the same load
-    // keeps the whole log) and no version references it (already excluded above).
+    // A load's log rows belong to the load, not to one run: they go only when no run remains for
+    // the load (a newer run of the same load keeps the whole log), no version references it
+    // (excluded above), and the log itself is older than the cutoff (a load that just finished may
+    // get its run next). Old orphan loads with no run at all are cleaned here too.
+    const logAge = new Map<string, number>();
+    const remember = (row: any) => {
+      if (!row.load_id) return;
+      logAge.set(row.load_id, Math.max(logAge.get(row.load_id) ?? 0, timeOf(row.finished_at)));
+    };
+    for (const row of await tx.run(SELECT.from('jod.load.LoadLog').columns('load_id', 'finished_at'))) remember(row);
+    for (const row of await tx.run(SELECT.from('jod.load.LoadProgress').columns('load_id', 'finished_at'))) remember(row);
+    const candidates = new Set<string>([
+      ...candidateLoads,
+      ...[...logAge].filter(([, at]) => at > 0 && at < nowMs - days * DAY_MS).map(([load_id]) => load_id),
+    ]);
+    const aged = [...candidates].filter((load_id) => !referenced.has(load_id));
     let loadProgressCount = 0;
     let loadLogCount = 0;
     const removedLoads: string[] = [];
-    if (candidateLoads.length) {
+    if (aged.length) {
       const remaining: any[] = await tx.run(SELECT.from('jod.load.Runs')
-        .columns('load_id').where({ load_id: { in: candidateLoads } }));
+        .columns('load_id').where({ load_id: { in: aged } }));
       const stillUsed = new Set<string>(remaining.map((row: any) => row.load_id));
-      const removable = candidateLoads.filter((load_id) => !stillUsed.has(load_id));
+      const removable = aged.filter((load_id) => !stillUsed.has(load_id));
       if (removable.length) {
         loadProgressCount = (await tx.run(SELECT.from('jod.load.LoadProgress')
           .columns('load_id', 'seq').where({ load_id: { in: removable } }))).length;

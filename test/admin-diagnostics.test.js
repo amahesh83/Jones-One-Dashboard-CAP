@@ -202,13 +202,13 @@ test('the exception CSV is complete, audited as an export, and scoped', async ()
   const events = await db.run(SELECT.from('jod.audit.Events').where({ action: 'export' }));
   assert.equal(events.length, before + 1);
   const event = events.at(-1);
-  assert.deepEqual([event.user_id, event.subject, event.row_count], ['root', `exception-report:${LOAD}:received`, 4]);
+  assert.deepEqual([event.user_id, event.subject, event.row_count], ['root', `exception-report:${RUN1}:received`, 4]);
 
   const asTech = await reportCsvCall('tech', LOAD, 'received');
   assert.equal(asTech.status, 200);
   assert.ok(asTech.body.includes('4500000001'));
   assert.ok(!asTech.body.includes('4500000003'), 'S001 only: no S002 document in the file');
-  assert.ok(!asTech.body.includes('S002,'), 'S001 only: no S002 company cell');
+  assert.ok(!asTech.body.includes('S002'), 'S001 only: no other company named anywhere in the file');
 });
 
 test('if the exception CSV cannot be audited, no file leaves', async () => {
@@ -264,11 +264,25 @@ test('the run-log CSV holds all six sections for the run, scoped and audited', a
   assert.equal(asTech.status, 200);
   assert.ok(asTech.body.includes('4500000001'));
   assert.ok(!asTech.body.includes('4500000003'), 'S001 only in RunProblems');
-  // The Runs/RunMeasures problem text is the value-free stored summary (it names the companies the
-  // run touched); the company-scoped sections carry no S002 company cell.
-  assert.ok(!asTech.body.includes(',S002,'), 'S001 only in DataNotes too');
+  // The stored Runs/RunMeasures summary names the companies the run touched; it is narrowed to
+  // the caller's, and any other free text (slice labels, load notes) cannot name S002 either.
+  assert.ok(!asTech.body.includes('S002'), 'S001 only: no other company named anywhere in the file');
+  assert.ok(asTech.body.includes('in companies S001'), 'the summary still names S001');
 
   assert.equal((await runLogCall('root', '99999999-0000-4000-8000-000000000009')).status, 404, 'no such run');
+});
+
+test('if the run-log CSV cannot be audited, no file leaves', async () => {
+  await db.run(`CREATE TRIGGER diag_runlog_audit_down BEFORE INSERT ON jod_audit_Events BEGIN SELECT RAISE(ABORT, 'audit down'); END`);
+  try {
+    const response = await runLogCall('root', RUN1);
+    assert.ok(response.status >= 500, `status ${response.status}`);
+    assert.equal(response.headers.get('content-disposition'), null);
+    assert.ok(!String(response.body).includes('# Section: Runs'));
+  } finally {
+    await db.run('DROP TRIGGER diag_runlog_audit_down');
+  }
+  assert.equal((await runLogCall('root', RUN1)).status, 200, 'works again afterwards');
 });
 
 test('retention removes aged unreferenced diagnostics and keeps referenced and fresh ones', async () => {
@@ -278,6 +292,8 @@ test('retention removes aged unreferenced diagnostics and keeps referenced and f
   const REF_RUN = '40000000-0000-4000-8000-000000000002';
   const FRESH_LOAD = '30000000-0000-4000-8000-000000000003';
   const FRESH_RUN = '40000000-0000-4000-8000-000000000003';
+  const ORPHAN_LOAD = '30000000-0000-4000-8000-000000000004'; // log only: no run ever pointed at it
+  const FRESH_ORPHAN = '30000000-0000-4000-8000-000000000005';
   const stamp = '2026-01-01T10:00:00.000Z'; // older than the 30-day cutoff at the injected clock below
   const freshStamp = '2026-02-10T10:00:00.000Z';
   const insertRetentionRun = (run_id, load_id, at) => db.run(INSERT.into('jod.load.Runs').entries({
@@ -310,13 +326,23 @@ test('retention removes aged unreferenced diagnostics and keeps referenced and f
       load_id, seq: 1, table_name: 'EKKO', loaded_rows: 1, finished_at: stamp,
     }));
   }
+  // Logs with no run at all: the old one ages out, the fresh one is kept for the run that may come.
+  for (const [load_id, at] of [[ORPHAN_LOAD, stamp], [FRESH_ORPHAN, freshStamp]]) {
+    await db.run(INSERT.into('jod.load.LoadLog').entries({
+      load_id, table_name: 'EKKO', started_at: at, finished_at: at, seconds: '1.0', slices: 1,
+      source_rows: 1, loaded_rows: 1, status: 'ok', complete: true,
+    }));
+    await db.run(INSERT.into('jod.load.LoadProgress').entries({
+      load_id, seq: 1, table_name: 'EKKO', loaded_rows: 1, finished_at: at,
+    }));
+  }
   // The referenced load stays live through a checked version, so its run and log are protected.
   await db.run(INSERT.into('jod.mart.Versions').entries({
     measure: 'received', version: 900, load_id: REF_LOAD, status: 'checked', problem: '', staged_at: stamp,
   }));
 
   const removed = await cleanupDiagnostics(db, new Date('2026-02-15T00:00:00.000Z'), 30);
-  assert.deepEqual([removed.runs, removed.loads], [1, [OLD_LOAD]]);
+  assert.deepEqual([removed.runs, removed.loads.sort()], [1, [OLD_LOAD, ORPHAN_LOAD].sort()]);
   const runsLeft = (await db.run(SELECT.from('jod.load.Runs').columns('run_id'))).map((r) => r.run_id);
   assert.ok(!runsLeft.includes(OLD_RUN), 'old unreferenced run deleted');
   assert.ok(runsLeft.includes(REF_RUN), 'referenced run kept');
@@ -329,4 +355,6 @@ test('retention removes aged unreferenced diagnostics and keeps referenced and f
   const logsLeft = (await db.run(SELECT.from('jod.load.LoadLog').columns('load_id'))).map((l) => l.load_id);
   assert.ok(!logsLeft.includes(OLD_LOAD) && logsLeft.includes(REF_LOAD) && logsLeft.includes(FRESH_LOAD),
     'load log follows its runs: gone for the deleted load, kept for referenced and fresh');
+  assert.ok(!logsLeft.includes(ORPHAN_LOAD) && logsLeft.includes(FRESH_ORPHAN),
+    'an aged log with no run is removed; a fresh one is kept');
 });

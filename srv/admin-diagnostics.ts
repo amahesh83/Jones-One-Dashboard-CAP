@@ -19,7 +19,7 @@
 // changed) before the file is returned; if the audit write fails, no file leaves (srv/export.ts rule).
 import { Readable } from 'node:stream';
 import cds from '@sap/cds';
-import { heldCompanies, roleOf } from './access.ts';
+import { heldCompanies, liveCompanies, roleOf } from './access.ts';
 import { settingValue } from './admin-settings.ts';
 import { recordExport } from './audit.ts';
 import { toCsv, type Kind } from './files.ts';
@@ -55,6 +55,49 @@ async function scopedCompanies(db: any, user_id: string, choice: unknown): Promi
 }
 
 const catalogueOf = (code: string) => problemDef(code) ?? PROBLEM_CATALOGUE.unclassified_fallback;
+
+/**
+ * A stored problem summary (F2 `problemSummary`: "code: n row(s) in companies A, B") with only the
+ * companies the caller holds named. The summary is value-free, but the company list is still scope:
+ * a user of S001 must not learn S002 from it. A text without the clause is returned as it is.
+ */
+function scopedProblem(value: unknown, scoped: string[]): string {
+  const text = textOf(value);
+  const match = /^(.*?) in companies ([\s\S]*)$/.exec(text);
+  if (!match) return text;
+  const allowed = new Set(scoped);
+  const named = match[2].split(',').map((code) => code.trim()).filter((code) => allowed.has(code));
+  return named.length ? `${match[1]} in companies ${named.join(', ')}` : match[1];
+}
+
+// A company code as a whole word: not part of a longer number or word (a document number never
+// loses digits to this).
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function withoutOtherCompanies(value: unknown, hidden: string[]): string {
+  let text = textOf(value);
+  for (const code of hidden) {
+    if (!code) continue;
+    text = text.replace(new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(code)}(?![A-Za-z0-9])`, 'g'), '[other company]');
+  }
+  return text;
+}
+
+/**
+ * Every company code this run or load is known by, minus the caller's: the live companies, the
+ * load's T001 master rows and the codes on its problem and note records (read for this set only,
+ * never returned). Free text in the run log cannot then name a company the caller does not hold.
+ */
+async function otherCompanyCodes(db: any, scoped: string[], run_id: string, load_id: string | null): Promise<string[]> {
+  const { SELECT } = (cds as any).ql;
+  const known = new Set<string>(await liveCompanies(db));
+  const add = (rows: any[], column: string) => {
+    for (const row of rows) if (row[column]) known.add(String(row[column]).trim());
+  };
+  if (load_id) add(await db.run(SELECT.from('jod.raw.T001').columns('BUKRS').where({ load_id })), 'BUKRS');
+  add(await db.run(SELECT.from('jod.load.RunProblems').columns('company_code').where({ run_id })), 'company_code');
+  if (load_id) add(await db.run(SELECT.from('jod.core.DataNotes').columns('company_code').where({ load_id })), 'company_code');
+  return [...known].filter((code) => code && !scoped.includes(code)).sort();
+}
 
 function problemRecord(row: any): Record<string, unknown> {
   return {
@@ -104,7 +147,7 @@ async function latestRunDiagnostics(db: any, scoped: string[]) {
   const measures: any[] = await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id: run.run_id }));
   const byMeasure = new Map<string, any>();
   for (const m of measures) {
-    byMeasure.set(m.measure, { measure: m.measure, status: m.status ?? null, problem: m.problem ?? null, total: 0, groups: [] });
+    byMeasure.set(m.measure, { measure: m.measure, status: m.status ?? null, problem: scopedProblem(m.problem, scoped), total: 0, groups: [] });
   }
   const rowsByMeasure = new Map<string, any[]>();
   for (const row of problems) {
@@ -241,8 +284,10 @@ async function exceptionReportCsvData(db: any, user: any, data: any) {
       ['exported_by', user.id],
     ],
   });
-  // Audited before the file leaves: if this fails the request fails and no file is sent.
-  await recordExport(db, user.id, `exception-report:${report.load_id}:${report.measure ?? 'all'}`,
+  // Audited before the file leaves: if this fails the request fails and no file is sent. The
+  // subject names the runs the report drew from (the latest run per measure) and the measure.
+  const runPart = report.run_ids.join('+') || 'none';
+  await recordExport(db, user.id, `exception-report:${runPart}:${report.measure ?? 'all'}`,
     { load_id: report.load_id, measure: report.measure, companies: scoped.join(','), format: 'csv', runs: report.run_ids }, report.rows.length, 0);
   return {
     value: Readable.from([file]),
@@ -275,6 +320,11 @@ async function runLogCsvData(db: any, user: any, data: any) {
   const notes: any[] = load_id ? await db.run(SELECT.from('jod.core.DataNotes')
     .where({ load_id, company_code: { in: scoped } })
     .orderBy('measure', 'company_code', 'table_name', 'field_name', 'reason', 'outcome', 'currency_document')) : [];
+  const hidden = await otherCompanyCodes(db, scoped, run_id, load_id);
+  // The run's stored summary and each measure's are narrowed to the caller's companies; every
+  // other free text cell (a slice label, a load note) has any other known company code replaced.
+  const runRow = { ...run, problem: scopedProblem(run.problem, scoped) };
+  const measureRows = runMeasures.map((row: any) => ({ ...row, problem: scopedProblem(row.problem, scoped) }));
 
   const problemRows: any[] = problems.map((p) => ({
     ...problemRecord(p), reason: catalogueOf(String(p.code ?? '')).plain, created_at: textOf(p.created_at),
@@ -289,13 +339,13 @@ async function runLogCsvData(db: any, user: any, data: any) {
       title: 'Runs',
       columns: [['run_id', 'text'], ['started_at', 'text'], ['finished_at', 'text'], ['requested_by', 'text'],
         ['year', 'text'], ['status', 'text'], ['load_id', 'text'], ['problem', 'text']],
-      rows: cellsOf([run], ['run_id', 'started_at', 'finished_at', 'requested_by', 'year', 'status', 'load_id', 'problem']),
+      rows: cellsOf([runRow], ['run_id', 'started_at', 'finished_at', 'requested_by', 'year', 'status', 'load_id', 'problem']),
     },
     {
       title: 'RunMeasures',
       columns: [['run_id', 'text'], ['measure', 'text'], ['status', 'text'], ['version', 'text'], ['problem', 'text'],
         ['seconds', 'text'], ['rss_mb', 'text'], ['peak_rss_mb', 'text']],
-      rows: cellsOf(runMeasures, ['run_id', 'measure', 'status', 'version', 'problem', 'seconds', 'rss_mb', 'peak_rss_mb']),
+      rows: cellsOf(measureRows, ['run_id', 'measure', 'status', 'version', 'problem', 'seconds', 'rss_mb', 'peak_rss_mb']),
     },
     {
       title: 'LoadLog',
@@ -335,6 +385,13 @@ async function runLogCsvData(db: any, user: any, data: any) {
         'outcome', 'currency_document', 'items', 'amount_document']),
     },
   ];
+  // Company scope for the metadata free text: no cell may name a company the caller does not
+  // hold. Record sections are already company-scoped, so their business values are left intact.
+  const freeText = new Set(['problem', 'note', 'slice_label']);
+  for (const section of sections) {
+    section.rows = section.rows.map((row) => Object.fromEntries(Object.entries(row)
+      .map(([name, value]) => [name, freeText.has(name) ? withoutOtherCompanies(value, hidden) : value])));
+  }
   const knownRows = sections.reduce((sum, s) => sum + s.rows.length, 0);
   const about: Array<[string, string]> = [
     ['product', 'Jones One Dashboard'],

@@ -97,7 +97,7 @@ async function openReport(page, { dates = true } = {}) {
     await page.getByLabel('Posted to').fill('2025-12-31');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('button', { name: 'Open Commitment', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/open-commitment'; });
   await expect(page.getByRole('region', { name: 'Open Commitment report' })).toBeVisible();
 }
 

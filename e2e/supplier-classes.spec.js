@@ -34,9 +34,18 @@ async function mockInvoiced(page, { onSummary, onSupplier } = {}) {
   return record;
 }
 
+async function expandSuppliers(page) {
+  // The rail starts collapsed, so expand Suppliers before its reports
+  // (including Spend by supplier class) are rendered.
+  await page.getByRole('button', { name: 'Expand Suppliers reports' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' }))
+    .toHaveAttribute('aria-expanded', 'true');
+}
+
 async function openSupplierClasses(page, { withScope = true } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await expandSuppliers(page);
   await page.getByRole('navigation', { name: 'Registered reports' })
     .getByRole('button', { name: 'Spend by supplier class', exact: true }).click();
   if (withScope) {
@@ -61,6 +70,7 @@ test('Spend by supplier class shows the not-loaded state without a scope and sen
   const record = await mockInvoiced(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await expandSuppliers(page);
   await page.getByRole('navigation', { name: 'Registered reports' })
     .getByRole('button', { name: 'Spend by supplier class', exact: true }).click();
   await expect(page.getByText('Choose a scope to continue')).toBeVisible();

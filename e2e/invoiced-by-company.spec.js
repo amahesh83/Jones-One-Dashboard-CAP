@@ -25,6 +25,9 @@ async function panelViolations(page, panel) {
 async function openReport(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  // The rail starts collapsed, so expand Group finance before its reports
+  // (including Invoiced by company) are rendered.
+  await page.getByRole('button', { name: 'Expand Group finance reports' }).click();
   await page.getByRole('navigation', { name: 'Registered reports' })
     .getByRole('button', { name: 'Invoiced by company', exact: true }).click();
   return page.getByRole('region', { name: 'Invoiced by company report' });
@@ -54,6 +57,7 @@ for (const theme of ['light', 'dark']) {
     await page.goto('/');
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
     await expect(page.getByText('Unaudited management information')).toBeVisible();
+    await page.getByRole('button', { name: 'Expand Group finance reports' }).click();
     await page.getByRole('navigation', { name: 'Registered reports' })
       .getByRole('button', { name: 'Invoiced by company', exact: true }).click();
     await page.getByLabel('All companies I can access').check();

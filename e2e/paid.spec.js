@@ -110,7 +110,7 @@ async function openPaid(page, { dates = true } = {}) {
     await page.getByLabel('Posted to').fill('2026-02-20');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('button', { name: 'Paid', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/paid'; });
   await expect(page.getByRole('region', { name: 'Paid report' })).toBeVisible();
 }
 

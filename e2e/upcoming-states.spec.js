@@ -4,7 +4,8 @@ async function openReport(page, name) {
   await page.goto('/');
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name, exact: true }).click();
+  const ids = { Invoiced: 'invoiced', 'PO counts': 'po-counts', 'PO Overview': 'po-overview' };
+  await page.evaluate((id) => { globalThis.location.hash = `#/report/${id}`; }, ids[name]);
 }
 
 for (const [name, endpoint] of [['Invoiced', /\/odata\/v4\/invoiced\/summary/], ['PO counts', /\/odata\/v4\/po-counts\/Companies/]]) {

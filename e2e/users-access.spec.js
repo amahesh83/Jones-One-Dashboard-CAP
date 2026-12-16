@@ -74,7 +74,7 @@ async function openUsers(page) {
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('checkbox', { name: /^S001(?:\s|$)/ }).check();
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Users & Access', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/users-access'; });
   const panel = page.getByRole('region', { name: 'Users & Access admin page' });
   await expect(panel).toBeVisible();
   return panel;

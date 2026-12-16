@@ -3,6 +3,10 @@ import axe from 'axe-core';
 
 const basisLabel = (basis) => (basis === 'LOCAL' ? 'Local' : 'Document');
 const originLabel = (origin) => (origin === 'PO' ? 'PO' : 'No PO');
+const chipLabel = (basis, currency) => `${basisLabel(basis)} · ${currency}: Show ${basisLabel(basis)} basis in ${currency}`;
+const barLabel = (item) => `${item.company_code} · ${originLabel(item.origin)} ${item.total} ${item.currency}, `
+  + `${originLabel(item.origin)} source, ${basisLabel(item.basis)} basis, ${item.currency}, `
+  + `exact amount ${item.total} ${item.currency}, ${item.lines} lines`;
 const escapeRegExp = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 async function panelViolations(page, panel) {
@@ -66,7 +70,8 @@ for (const theme of ['light', 'dark']) {
 
     const panel = panelOf(page);
     await expect(panel).toBeVisible();
-    await expect(panel.getByRole('heading', { name: 'Invoiced by company' })).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'Basis and currency totals' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Invoiced by company', exact: true })).toHaveCount(1);
     await expect(panel.locator('.invoiced-by-company-meta'))
       .toContainText(`Data version ${summary.version}`);
     await expect(panel.locator('.invoiced-by-company-meta'))
@@ -84,7 +89,7 @@ for (const theme of ['light', 'dark']) {
     const chips = panel.getByRole('group', { name: 'Basis and currency' });
     for (const [index, combo] of combos.entries()) {
       const chip = chips.getByRole('button', {
-        name: `Show ${basisLabel(combo.basis)} basis in ${combo.currency}`,
+        name: chipLabel(combo.basis, combo.currency),
       });
       await expect(chip).toBeVisible();
       await expect(chip).toHaveAttribute('aria-pressed', index === 0 ? 'true' : 'false');
@@ -95,8 +100,7 @@ for (const theme of ['light', 'dark']) {
     const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
     await expect(bars.getByRole('button')).toHaveCount(active.length);
     for (const [index, item] of active.entries()) {
-      const label = `${item.company_code}, ${originLabel(item.origin)} source, ${basisLabel(item.basis)} basis, `
-        + `${item.currency}, exact amount ${item.total} ${item.currency}, ${item.lines} lines`;
+      const label = barLabel(item);
       const bar = bars.getByRole('button').nth(index);
       await expect(bar).toHaveAttribute('aria-label', label);
       await expect(bar).toHaveAttribute('title', `Exact amount: ${item.total} ${item.currency}`);
@@ -124,6 +128,10 @@ for (const theme of ['light', 'dark']) {
 }
 
 test('currency chips isolate each basis and currency, with no combined total', async ({ page }) => {
+  const invoicedRequests = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/odata/v4/invoiced/')) invoicedRequests.push(request.url());
+  });
   const totals = [
     { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '-9007199254740993.125', lines: 1 },
     { company_code: 'S001', basis: 'DOCUMENT', currency: 'JPY', origin: 'NON_PO', total: '100', lines: 1 },
@@ -144,12 +152,17 @@ test('currency chips isolate each basis and currency, with no combined total', a
   const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
   const table = panel.getByRole('table');
   // Document basis chips come first, currencies in order, then Local.
-  const chipNames = await chips.getByRole('button').allAccessibleNames();
+  const chipNames = await chips.getByRole('button').evaluateAll(
+    (buttons) => buttons.map((button) => button.getAttribute('aria-label')),
+  );
   expect(chipNames).toEqual([
-    'Show Document basis in BHD',
-    'Show Document basis in JPY',
-    'Show Local basis in EUR',
+    'Document · BHD: Show Document basis in BHD',
+    'Document · JPY: Show Document basis in JPY',
+    'Local · EUR: Show Local basis in EUR',
   ]);
+  for (const [index, name] of chipNames.entries()) {
+    await expect(chips.getByRole('button').nth(index)).toHaveAccessibleName(name);
+  }
   await expect(panel.locator('.headline-band')).toContainText('Document · BHD');
   await expect(bars.getByRole('button')).toHaveCount(3);
   await expect(table.getByRole('row')).toHaveCount(4);
@@ -183,20 +196,20 @@ test('currency chips isolate each basis and currency, with no combined total', a
   await expect(detail).toContainText('-9007199254740993.125 BHD');
   await expect(detail).toContainText('1 lines');
 
-  await chips.getByRole('button', { name: 'Show Document basis in JPY' }).click();
+  await chips.getByRole('button', { name: chipLabel('DOCUMENT', 'JPY') }).click();
   await expect(panel.locator('.headline-band')).toContainText('Document · JPY');
   await expect(bars.getByRole('button')).toHaveCount(1);
   await expect(detail).toHaveCount(0);
   await expect(table.getByRole('row', { name: 'S001 Document JPY No PO 100 1' })).toBeVisible();
   await expect(table.getByRole('row', { name: /BHD/ })).toHaveCount(0);
 
-  await chips.getByRole('button', { name: 'Show Local basis in EUR' }).click();
+  await chips.getByRole('button', { name: chipLabel('LOCAL', 'EUR') }).click();
   await expect(bars.getByRole('button')).toHaveCount(1);
   await expect(table.getByRole('row', { name: 'S001 Local EUR PO 55.50 3' })).toBeVisible();
   await expect(table.getByRole('row', { name: /JPY/ })).toHaveCount(0);
 
   // Keyboard selection returns to the first (Document BHD) set.
-  const bhdChip = chips.getByRole('button', { name: 'Show Document basis in BHD' });
+  const bhdChip = chips.getByRole('button', { name: chipLabel('DOCUMENT', 'BHD') });
   await bhdChip.focus();
   await bhdChip.press('Enter');
   await expect(bars.getByRole('button')).toHaveCount(3);
@@ -229,6 +242,8 @@ test('currency chips isolate each basis and currency, with no combined total', a
     for (let step = 0; step < 20; step += 1) await tableViewport.press('ArrowRight');
     expect(await tableViewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   }
+  await expect.poll(() => invoicedRequests.length).toBe(1);
+  expect(invoicedRequests[0]).toContain('/odata/v4/invoiced/summary(');
 });
 
 test('partial coverage and not_published companies are stated beside the returned totals', async ({ page }) => {
@@ -291,4 +306,56 @@ test('an unpublished summary says Not loaded yet and offers no bars or rows', as
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(0);
   await expect(panel.getByRole('table')).toHaveCount(0);
+});
+
+test('ready with no totals says amounts are unknown, not zero', async ({ page }) => {
+  await mockSummary(page, {
+    readiness: 'ready', version: 4, covered_from: '2026-01-01', covered_to: '2026-01-31',
+    not_published: [], totals: [],
+  });
+  const panel = await openReport(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  await expect(panel.getByText('No invoiced totals were returned for this selection. Amounts are unknown, not zero.')).toBeVisible();
+  await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+});
+
+test('a generic failure shows an alert with Refresh report and retrying loads the totals', async ({ page }) => {
+  let attempts = 0;
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => {
+    attempts += 1;
+    if (attempts === 1) {
+      return route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'Unavailable', message: 'Service temporarily unavailable' } }),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        readiness: 'ready', version: 5, covered_from: '2026-01-01', covered_to: '2026-01-31',
+        not_published: [],
+        totals: [
+          { company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '42.50', lines: 2 },
+        ],
+      }),
+    });
+  });
+  const panel = await openReport(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const alert = panel.getByRole('alert');
+  await expect(alert).toContainText('Invoiced by company could not be loaded: Service temporarily unavailable.');
+  await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await alert.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(1);
+  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document EUR PO 42.50 2' })).toBeVisible();
+  expect(attempts).toBe(2);
 });

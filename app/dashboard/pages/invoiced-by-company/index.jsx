@@ -99,12 +99,12 @@ function CompanyBars({ combo, chosenKey, onChoose }) {
       {combo.rows.map((item, index) => {
         const magnitude = magnitudes[index];
         const key = keyOf(item);
-        const label = `${item.company_code}, ${originLabel(item.origin)} source, ${basisLabel(item.basis)} basis, ${item.currency}, exact amount ${item.total} ${item.currency}, ${item.lines} lines`;
+        const label = `${item.company_code} · ${originLabel(item.origin)} ${item.total} ${item.currency}, ${originLabel(item.origin)} source, ${basisLabel(item.basis)} basis, ${item.currency}, exact amount ${item.total} ${item.currency}, ${item.lines} lines`;
         return (
           <button type="button" key={key} className={`${PREFIX}-bar`} data-origin={item.origin}
             aria-pressed={chosenKey === key} aria-label={label} title={`Exact amount: ${item.total} ${item.currency}`}
             onClick={() => onChoose(key)}>
-            <span className={`${PREFIX}-bar-label`}>{item.company_code} · {originLabel(item.origin)}</span>
+            <span className={`${PREFIX}-bar-label`}>{item.company_code} · {originLabel(item.origin)}{' '}</span>
             <span className={`${PREFIX}-bar-track`} aria-hidden="true">
               <span className={`${PREFIX}-bar-fill${magnitude < 0n ? ' negative' : ''}`}
                 style={{ width: `${widthPercent(magnitude, largest)}%` }} />
@@ -190,7 +190,7 @@ function Page({ view }) {
       <style>{styles}</style>
       <div className={`${PREFIX}-head`}>
         <p className="eyebrow">GROUP FINANCE</p>
-        <h2>Invoiced by company</h2>
+        <h2>Basis and currency totals</h2>
         <p className={`${PREFIX}-definition`}>
           Supplier invoices by company, one basis and currency at a time. PO and No PO amounts stay
           separate bars; nothing is converted and nothing is combined across companies or currencies.
@@ -239,7 +239,7 @@ function Page({ view }) {
                   <button type="button" key={entry.key}
                     className={`chip${entry === combo ? ' active' : ''}`}
                     aria-pressed={entry === combo}
-                    aria-label={`Show ${basisLabel(entry.basis)} basis in ${entry.currency}`}
+                    aria-label={`${basisLabel(entry.basis)} · ${entry.currency}: Show ${basisLabel(entry.basis)} basis in ${entry.currency}`}
                     onClick={() => { setSelection(entry.key); setChosenKey(''); }}>
                     {basisLabel(entry.basis)} · {entry.currency}
                   </button>

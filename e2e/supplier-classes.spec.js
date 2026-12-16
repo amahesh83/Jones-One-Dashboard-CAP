@@ -73,6 +73,7 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
   const record = await mockInvoiced(page);
   const panel = await openSupplierClasses(page);
 
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(panel.getByText(/supplier-class request pinned to this version/)).toBeVisible();
   await expect(panel.getByText('Published coverage: 2026-03-01 to 2026-03-31')).toBeVisible();
   await expect(panel.getByText('1200.000000 BHD')).toBeVisible();

@@ -38,13 +38,23 @@ async function serveRows(rows) {
   };
 }
 
-async function openSupplierPoCounts(page) {
+async function openSupplierPoCounts(page, requests) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-03-31');
   await page.getByRole('button', { name: 'Show' }).click();
+  // The shell auto-opens Today (the first registered report) on Show, and
+  // Today's own effect reads po-counts/Companies before this test selects
+  // the supplier report. Wait for that transient shell read to be recorded,
+  // then clear the capture so request assertions below describe only reads
+  // made after Suppliers by PO count is selected.
+  await expect(page.getByRole('region', { name: 'Today overview' })).toBeVisible();
+  if (requests) {
+    await expect.poll(() => requests.some(({ path }) => path.endsWith('/Companies'))).toBeTruthy();
+    requests.length = 0;
+  }
   await page.getByRole('navigation', { name: 'Registered reports' })
     .getByRole('button', { name: 'Suppliers by PO count', exact: true }).click();
   return page.getByRole('region', { name: 'Suppliers by PO count' });
@@ -72,8 +82,9 @@ test('Suppliers by PO count shows the not-loaded state without a scope and sends
 
 test('Suppliers by PO count reads only Vendors, switches isolated currencies and exports the pinned version', async ({ page }) => {
   const requests = await mockVendors(page, await serveRows(vendorRows));
-  const panel = await openSupplierPoCounts(page);
+  const panel = await openSupplierPoCounts(page, requests);
 
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
   await expect(panel.getByText('Data version 7').first()).toBeVisible();
   await expect(panel.getByText('The selected dashboard date range is not applied to these service counts.')).toBeVisible();
@@ -157,7 +168,7 @@ test('Suppliers by PO count pins later pages to the first-read version', async (
     }
     await route.continue();
   });
-  const panel = await openSupplierPoCounts(page);
+  const panel = await openSupplierPoCounts(page, requests);
   await expect(panel.getByRole('row', { name: 'S001 V9999 EUR 2025-01-01 – 2025-01-31 201' })).toBeVisible();
   const reads = requests.filter(({ path }) => path.endsWith('/Vendors'));
   expect(reads).toHaveLength(2);
@@ -167,8 +178,8 @@ test('Suppliers by PO count pins later pages to the first-read version', async (
 });
 
 test('Suppliers by PO count keeps an empty result unknown rather than showing zero', async ({ page }) => {
-  await mockVendors(page, await serveRows([]));
-  const panel = await openSupplierPoCounts(page);
+  const requests = await mockVendors(page, await serveRows([]));
+  const panel = await openSupplierPoCounts(page, requests);
   await expect(panel.getByText('No vendor count rows were returned. Publication state is unknown.')).toBeVisible();
   await expect(panel.getByText(/No vendor count groups in this published scope\. An empty result does not establish a zero count\./)).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
@@ -177,7 +188,7 @@ test('Suppliers by PO count keeps an empty result unknown rather than showing ze
 });
 
 test('Suppliers by PO count shows the not-published state on 424', async ({ page }) => {
-  await mockVendors(page, async (route, _url, path) => {
+  const requests = await mockVendors(page, async (route, _url, path) => {
     if (path.endsWith('/Vendors')) {
       await route.fulfill({
         status: 424, contentType: 'application/json',
@@ -187,14 +198,14 @@ test('Suppliers by PO count shows the not-published state on 424', async ({ page
     }
     await route.continue();
   });
-  const panel = await openSupplierPoCounts(page);
+  const panel = await openSupplierPoCounts(page, requests);
   await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
 });
 
 test('Suppliers by PO count withholds mixed-version rows and recovers on refresh', async ({ page }) => {
   let calls = 0;
-  await mockVendors(page, async (route, _url, path) => {
+  const requests = await mockVendors(page, async (route, _url, path) => {
     if (path.endsWith('/Vendors')) {
       calls += 1;
       const rows = calls === 1
@@ -205,7 +216,7 @@ test('Suppliers by PO count withholds mixed-version rows and recovers on refresh
     }
     await route.continue();
   });
-  const panel = await openSupplierPoCounts(page);
+  const panel = await openSupplierPoCounts(page, requests);
   await expect(panel.getByRole('alert')).toContainText('previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await panel.getByRole('alert').getByRole('button', { name: 'Refresh counts' }).click();
@@ -224,11 +235,39 @@ test('Suppliers by PO count shows vendor names only when returned and unknown co
       vendor_code: 'V200', currency: 'EUR', po_count: null,
     },
   ];
-  await mockVendors(page, await serveRows(namedRows));
-  const panel = await openSupplierPoCounts(page);
+  const requests = await mockVendors(page, await serveRows(namedRows));
+  const panel = await openSupplierPoCounts(page, requests);
   const table = panel.getByRole('region', { name: 'Supplier PO counts table' });
   await expect(table.getByRole('columnheader', { name: 'Vendor name' })).toBeVisible();
   await expect(table.getByRole('row', { name: 'S001 V100 Synthetic supplier one EUR 2025-01-01 – 2025-01-31 12' })).toBeVisible();
   await expect(table.getByRole('row', { name: 'S001 V200 — EUR 2025-01-01 – 2025-01-31 —' })).toBeVisible();
   await expect(panel.getByText('0', { exact: true })).toHaveCount(0);
+});
+
+test('Suppliers by PO count chart shows only the first eight returned groups in service order', async ({ page }) => {
+  // Deliberately unsorted counts: sorting ascending or descending, or
+  // showing every row, would change the expected chart sequence below.
+  const counts = [50, 10, 90, 20, 70, 30, 100, 40, 60, 80];
+  const rows = counts.map((poCount, index) => ({
+    version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31',
+    vendor_code: `V10${index + 1}`, currency: 'EUR', po_count: poCount,
+  }));
+  const requests = await mockVendors(page, await serveRows(rows));
+  const panel = await openSupplierPoCounts(page, requests);
+
+  const chart = panel.locator('.supplier-po-chart-card');
+  await expect(chart.getByText('First 8 returned groups for EUR in service order')).toBeVisible();
+  const barRows = chart.locator('.supplier-po-bar-row');
+  await expect(barRows).toHaveCount(8);
+  await expect(barRows.locator('.supplier-po-bar-label')).toHaveText(
+    counts.slice(0, 8).map((_, index) => `S001 V10${index + 1}`),
+  );
+  await expect(barRows.locator('.supplier-po-bar-value')).toHaveText(
+    counts.slice(0, 8).map((poCount) => String(poCount)),
+  );
+  // The ninth and tenth returned groups are absent from the chart but
+  // still listed in the exact table.
+  const table = panel.getByRole('region', { name: 'Supplier PO counts table' });
+  await expect(table.getByRole('row', { name: 'S001 V109 EUR 2025-01-01 – 2025-01-31 60' })).toBeVisible();
+  await expect(table.getByRole('row', { name: 'S001 V1010 EUR 2025-01-01 – 2025-01-31 80' })).toBeVisible();
 });

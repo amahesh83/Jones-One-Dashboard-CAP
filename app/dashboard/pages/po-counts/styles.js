@@ -17,7 +17,7 @@ export default `
 .po-counts-chart figcaption span, .po-counts-chart-hint { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
 .po-counts-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .po-counts-chart-measure { min-width: 0; }
-.po-counts-chart-measure h3 { margin: 8px 0; color: var(--text); font-size: 13px; }
+.po-counts-chart-measure-title { margin: 8px 0; color: var(--text); font-family: inherit; font-size: 13px; letter-spacing: normal; }
 .po-counts-chart-measure ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .po-counts-chart-measure li { display: grid; grid-template-columns: minmax(48px, auto) auto; gap: 3px 8px; align-items: center; font-size: 12px; }
 .po-counts-chart-company { font-weight: 650; }

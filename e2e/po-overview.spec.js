@@ -390,7 +390,7 @@ test('tabs keep exports separate and a company slice filters every service on th
     } catch { return false; }
   });
   await panel.getByRole('region', { name: 'PO count coverage' })
-    .getByRole('button', { name: /Filter rows by company S001: Distinct eligible PO documents 2 documents/ }).click();
+    .getByRole('button', { name: /S001 2 documents, Distinct eligible PO documents/ }).click();
   expect(new URL((await slicedResponse).url()).searchParams.get('$filter')).toContain("company_code eq 'S001'");
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();

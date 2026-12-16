@@ -191,7 +191,7 @@ test('tabs keep exports separate and a company bar slice filters Companies and V
     const filter = new URL(response.url()).searchParams.get('$filter');
     return response.url().includes('/odata/v4/po-counts/Companies?') && filter?.includes("company_code eq 'S001'");
   });
-  await panel.getByRole('button', { name: /Distinct eligible PO documents 23 documents/ }).click();
+  await panel.getByRole('button', { name: /S001 23 documents, Distinct eligible PO documents/ }).click();
   expect(new URL((await slicedResponse).url()).searchParams.get('$filter')).toContain("company_code eq 'S001'");
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();

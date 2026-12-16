@@ -147,9 +147,9 @@ function CountBars({ rows, version, more, companies, onSlice, sliceCompany }) {
         <h3>{label}</h3>
         <ol>{chartRows.map((row) => {
           const shown = row[key] === null || row[key] === undefined ? valueText(row[key]) : `${valueText(row[key])} ${valueText(row[key]) === '1' ? singular : plural}`;
-          const company = <span className="po-count-chart-company">{row.company_code}</span>;
+          const company = <span className="po-count-chart-company">{row.company_code}{' '}</span>;
           const value = <span className="po-count-chart-value">{shown}</span>;
-          const ariaLabel = `Filter rows by company ${row.company_code}: ${label} ${shown}`;
+          const ariaLabel = `${row.company_code} ${shown}, ${label}, filter rows by company ${row.company_code}`;
           return <li key={row.company_code}>
             {onSlice ? (
               <button type="button" className="po-count-chart-slice" aria-label={ariaLabel} aria-pressed={sliceCompany === row.company_code} title={ariaLabel}

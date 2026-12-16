@@ -155,10 +155,10 @@ function CompanyChart({ rows, version, sliceCompany, onSlice }) {
           const max = known.reduce((highest, value) => (value > highest ? value : highest), 0n);
           return (
             <section className="po-counts-chart-measure" aria-label={`${label} chart`} key={key}>
-              <h3>{label}</h3>
+              <h2 className="po-counts-chart-measure-title">{label}</h2>
               <ol>{chartRows.map((row) => {
                 const shown = row[key] === null || row[key] === undefined ? valueText(row[key]) : `${valueText(row[key])} ${valueText(row[key]) === '1' ? singular : plural}`;
-                const ariaLabel = `Filter rows: company ${row.company_code}, ${label} ${shown}, service version ${version === null ? 'unknown' : version}`;
+                const ariaLabel = `${row.company_code} ${shown}, ${label}, filter rows by company ${row.company_code}, service version ${version === null ? 'unknown' : version}`;
                 return (
                   <li key={row.company_code}>
                     <button
@@ -169,7 +169,7 @@ function CompanyChart({ rows, version, sliceCompany, onSlice }) {
                       title={ariaLabel}
                       onClick={() => onSlice({ company_code: row.company_code, label: `Company ${row.company_code}` })}
                     >
-                      <span className="po-counts-chart-company">{row.company_code}</span>
+                      <span className="po-counts-chart-company">{row.company_code}{' '}</span>
                       <span className="po-counts-chart-value">{shown}</span>
                     </button>
                     <span className="po-counts-chart-track" aria-hidden="true"><span style={countBarStyle(row[key], max)} /></span>

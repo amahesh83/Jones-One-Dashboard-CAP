@@ -10,4 +10,6 @@ export default `
 .received-slice-note { margin: 0; }
 .received-overview-actions { margin-top: 10px; }
 .received-drawer-slice { margin-top: 12px; }
+.received-drawer-subheading { margin: var(--s5) 0 var(--s3); color: var(--sub); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+.received-drawer-subheading:first-child { margin-top: 0; }
 `;

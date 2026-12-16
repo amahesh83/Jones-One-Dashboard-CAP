@@ -13,6 +13,13 @@
 //
 // Procurement's committed summary (B2) and open-commitment summary (B3) are called as specified in
 // the revamp plan; until those services publish the function the page shows `—` with a reason.
+//
+// Intentional approximations to the section 4.3 matrix wording, using only published reads/fields
+// (confirmed on review): Projects has no "DPC groups by status" read, so its charts show Groups
+// period/amount measures by company; Group finance's fiscal chart uses the fiscal-periods Periods
+// entity read rather than a fiscal-periods/compare function; and entity reads are capped at the
+// first 200 returned rows (notes on those fetchers say so), so Suppliers' PO-count chart is not
+// ranked by count. Titles and notes on the page state these limits rather than implying them away.
 export const AREAS = [
   {
     id: 'procurement', name: 'Procurement', icon: '▣', blurb: 'Purchase orders, receipts and commitments across the selected companies.', order: 1,
@@ -82,7 +89,7 @@ export const AREAS = [
       charts: [
         { title: 'Spend by supplier class', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierClasses', featured: true },
         { title: 'Invoiced by company', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierCompany' },
-        { title: 'Suppliers by PO count', reportId: 'po-counts', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count' },
+        { title: 'PO count by supplier (first returned rows)', reportId: 'po-counts', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count' },
       ],
     },
   },

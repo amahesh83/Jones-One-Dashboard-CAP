@@ -96,23 +96,23 @@ const FETCHERS = {
   },
   'po-counts-companies': async (view, signal) => entityPayload(
     await readRows(`odata/v4/po-counts/Companies?companies=${encodeURIComponent(view.companies)}&$orderby=company_code&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · service coverage dates shown',
+    'Dashboard dates are not applied · service coverage dates shown · first 200 returned rows only',
   ),
   'po-counts-vendors': async (view, signal) => entityPayload(
     await readRows(`odata/v4/po-counts/Vendors?companies=${encodeURIComponent(view.companies)}&$orderby=company_code,vendor_code,currency&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · vendor names are not shown',
+    'Dashboard dates are not applied · vendor names are not shown · not ranked by PO count · first 200 returned rows only',
   ),
   'timing-coverage': async (view, signal) => entityPayload(
     await readRows(`odata/v4/invoice-timing/Coverage?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,loaded_at,source_invoice_count,pair_rows,ambiguous_invoices&$orderby=company_code&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · ambiguous invoices are unscored',
+    'Dashboard dates are not applied · ambiguous invoices are unscored · first 200 returned rows only',
   ),
   'dpc-groups': async (view, signal) => entityPayload(
     await readRows(`odata/v4/down-payment-chains/Groups?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,currency,certified_period,certified_running_total,awaiting_release,released,payable,retention_held,paid,still_to_pay&$orderby=company_code,currency&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · Certified running total is separate from period measures',
+    'Dashboard dates are not applied · Certified running total is separate from period measures · first 200 returned rows only',
   ),
   'fiscal-periods': async (view, signal) => entityPayload(
     await readRows(`odata/v4/fiscal-periods/Periods?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,fiscal_year,fiscal_period,basis,currency,origin,total,lines&$orderby=company_code,fiscal_year,fiscal_period,basis,currency,origin&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · first returned rows only',
+    'Dashboard dates are not applied · first 200 returned rows only',
   ),
 };
 
@@ -137,6 +137,18 @@ function summaryRowsFor(payload, descriptor) {
   if (descriptor.basis) return rows.filter((row) => row.basis === descriptor.basis);
   const documentRows = rows.filter((row) => row.basis === 'DOCUMENT');
   return documentRows.length ? documentRows : rows;
+}
+
+// A descriptor with no basis implicitly shows Document rows only (see summaryRowsFor) when both
+// bases were returned. Say so on the panel instead of leaving the omitted Local rows silent.
+function basisOmittedNote(payload, descriptor) {
+  if (!payload || descriptor?.basis) return '';
+  const rows = Array.isArray(payload?.data?.totals) ? payload.data.totals : [];
+  const hasDocument = rows.some((row) => row.basis === 'DOCUMENT');
+  const hasOtherBasis = rows.some((row) => row.basis && row.basis !== 'DOCUMENT');
+  return hasDocument && hasOtherBasis
+    ? 'Document-basis rows only here; Local-basis rows are omitted on this panel and are in the report.'
+    : '';
 }
 
 function itemsForDescriptor(descriptor, payload) {
@@ -190,11 +202,16 @@ function barsForChart(descriptor, payload) {
       value: valueText(row[descriptor.field ?? 'total']),
       currency: row.currency ?? '',
     }));
-    const other = rows.some((row) => row.currency !== currency);
+    const notes = [];
+    if (rows.some((row) => row.currency !== currency)) {
+      notes.push('Only the first currency is charted here; the other currencies are in the report.');
+    }
+    const basisNote = basisOmittedNote(payload, descriptor);
+    if (basisNote) notes.push(basisNote);
     return {
       bars,
       unit: rows[0]?.basis ? `${basisLabel(rows[0].basis)} basis · amount in ${currency}` : `Amount in ${currency}`,
-      extraNote: other ? 'Only the first currency is charted here; the other currencies and bases are in the report.' : '',
+      extraNote: notes.join(' '),
     };
   }
   if (descriptor.kind === 'entityCurrency') {
@@ -212,7 +229,14 @@ function barsForChart(descriptor, payload) {
     const unit = descriptor.valueKind === 'count'
       ? (currency ? `Count · ${currency}` : 'Count')
       : `Amount in ${currency}`;
-    return { bars, unit, extraNote: currencies.some((value) => value !== currency) ? 'Only the first currency is charted here; the other currencies are in the report.' : '' };
+    const notes = [];
+    if (currencies.some((value) => value !== currency)) {
+      notes.push('Only the first currency is charted here; the other currencies are in the report.');
+    }
+    if (descriptor.field === 'po_count' && rows.some((row) => row.vendor_code)) {
+      notes.push('Not ranked by PO count: rows are ordered by company, vendor and currency and capped at the first 200 returned rows.');
+    }
+    return { bars, unit, extraNote: notes.join(' ') };
   }
   if (descriptor.kind === 'supplierClasses') {
     const groups = Array.isArray(payload.data?.groups) ? payload.data.groups : [];
@@ -315,6 +339,10 @@ function footnoteText(meta) {
   return parts.filter(Boolean).join(' · ');
 }
 
+function panelFootnote(descriptor, payload) {
+  return [footnoteText(payload?.meta), basisOmittedNote(payload, descriptor)].filter(Boolean).join(' · ');
+}
+
 function StatePanel({ state, label, error, meta, onRetry }) {
   if (state === 'loading') {
     return <p role="status" className="area-state"><span className="spinner" aria-hidden="true" /> Loading {label.toLowerCase()}…</p>;
@@ -378,7 +406,7 @@ function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, 
         </button>
       </div>
       {state === 'ready' ? (
-        <p className="area-footnote">{footnoteText(result.payload.meta)}</p>
+        <p className="area-footnote">{panelFootnote(descriptor, result.payload)}</p>
       ) : (
         <StatePanel state={state} label={descriptor.label} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
       )}
@@ -406,7 +434,7 @@ function KpiCard({ descriptor, result, hasScope, reportTitle, onNavigate, onRetr
               Open report <span aria-hidden="true">→</span>
             </button>
           </p>
-          <p className="area-footnote">{footnoteText(result.payload.meta)}</p>
+          <p className="area-footnote">{panelFootnote(descriptor, result.payload)}</p>
         </>
       ) : (
         <>

@@ -14,7 +14,13 @@ export default `
   padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); color: var(--text);
   cursor: pointer; font-size: 12px; font-weight: 650; text-align: left; }
 .area-report-link:hover { border-color: var(--accent); }
-.area-report-link > span:last-child { color: var(--accent2); }
+/* Page-local AA overrides: the shared --sub token fails 4.5:1 as small text on card backgrounds
+   (the shared .foot-note fix on other pages is separate), and --accent2 / --bad as small text on
+   cards also fall short in the light theme. Darken only this page's usage by mixing toward
+   --text; the global tokens and decorative status dots are untouched. */
+.kpi-exact { color: var(--muted); }
+.area-layout .linkish { color: color-mix(in srgb, var(--accent2) 70%, var(--text)); }
+.area-report-link > span:last-child { color: color-mix(in srgb, var(--accent2) 70%, var(--text)); }
 .area-coming-later summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--muted); }
 .area-coming-later .area-report-link { margin-top: var(--s2); }
 .area-headline-figures { display: grid; gap: 2px; }
@@ -23,7 +29,7 @@ export default `
 .area-kpi-button:hover { border-color: var(--accent); }
 .area-state { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
 .area-state strong { color: var(--text); }
-.area-state-error { color: var(--error-text); }
+.area-state-error { color: color-mix(in srgb, var(--bad) 70%, var(--text)); }
 .area-state-error button { margin-left: var(--s2); }
 .area-footnote { margin: var(--s3) 0 0; padding-top: var(--s2); border-top: 1px solid var(--border);
   font-size: 11px; line-height: 1.5; color: var(--muted); }

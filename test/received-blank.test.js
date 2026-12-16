@@ -269,6 +269,85 @@ test('a listed receipt whose local money cannot be subtracted fails the stage an
   assert.equal(await activeVersion(db, 'received'), good.version, 'the last good version stays live');
 });
 
+// Handover §4 P1.2/P1.5: the control is re-aggregated at company/month/basis/currency only AFTER the
+// app's effective category selection. A control that mixes a non-selected category must not leak.
+test('a control that mixes a non-selected PO category fails against the PO-only build', async () => {
+  const receipts = [{ EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' }];
+  const addContract = async (db, load_id) => {
+    await insert(db, load_id, 'jod.raw.EKKO', [{ EBELN: '4500000050', BUKRS: 'S001', BSTYP: 'K', WAERS: 'BHD', BEDAT: '20260110', WKURS: '10.00000' }]);
+    await insert(db, load_id, 'jod.raw.EKPO', [{ EBELN: '4500000050', EBELP: '00010', NETWR: '100.00', NETPR: '10.00', PEINH: 1 }]);
+    await insert(db, load_id, 'jod.raw.EKBE', [{ ...receiptDefaults, EBELN: '4500000050', BELNR: '5000000100', BPMNG: '10.000' }]);
+  };
+  const totals = async (db, load_id) => receivedTotals(await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id })));
+
+  // A K-inclusive build produces exactly the mixed numbers: if categories were silently mixed, the
+  // PO-only stage below would match.
+  const mixedDb = await emptyDb();
+  const mixedLoad = await loadPack(mixedDb, { receipts });
+  await addContract(mixedDb, mixedLoad);
+  await buildReceived(mixedDb, mixedLoad, ['F', 'K']);
+  const mixed = await totals(mixedDb, mixedLoad);
+  assert.deepEqual(mixed.map((row) => [row.company_code, row.period, row.basis, row.currency, row.lines]), [
+    ['S001', '2026-01', 'DOCUMENT', 'BHD', 2], ['S001', '2026-01', 'LOCAL', 'JPY', 2],
+  ], 'the mixed aggregate is what a category-mixing build would count');
+
+  const db = await emptyDb();
+  const load_id = await loadPack(db, { receipts });
+  await addContract(db, load_id);
+  const built = await buildReceived(db, load_id); // default ['F']: the PO category only
+  assert.deepEqual(built.exceptions, []);
+  assert.deepEqual((await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }))).map((row) => row.receipt_key),
+    ['5000000040'], 'the contract receipt is out of the PO-only build');
+  const staged = await stageReceived(db, load_id, mixed, { exceptions: built.exceptions });
+  assert.equal(staged.status, 'failed');
+  assert.match(staged.problem, /Control totals differ: S001 2026-01 DOCUMENT BHD/);
+  assert.match(staged.problem, /S001 2026-01 LOCAL JPY/);
+  assert.equal(await activeVersion(db, 'received'), null);
+});
+
+// Handover §4 P1.4/P1.5: a listed receipt whose excluded LOCAL contribution is exactly zero leaves no
+// residual, so the pre-exclusion control reconciles and the version publishes.
+test('a pre-exclusion control with a listed zero-local receipt reconciles and publishes', async () => {
+  const db = await emptyDb();
+  const load_id = await loadPack(db, { receipts: [
+    { EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' },
+    { EBELN: '4500000027', BELNR: '5000000041', HSWAE: '', BPMNG: '0.000' },
+  ] });
+  const built = await buildReceived(db, load_id);
+  assert.deepEqual(built.exceptions.map((e) => [e.code, e.receipt_key, e.amount_document]),
+    [['history_currency_mismatch', '5000000041', '0']]);
+  // Source pre-exclusion: both receipts. The listed receipt's legs are zero, so one line leaves each
+  // basis and no money: the result equals the counted rows.
+  const staged = await stageReceived(db, load_id,
+    [total('DOCUMENT', 'BHD', 2, '10.000'), total('LOCAL', 'JPY', 2, '100')], { exceptions: built.exceptions });
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  await publishMeasure(db, 'received', staged.version);
+  assert.equal(await activeVersion(db, 'received'), staged.version);
+});
+
+// Handover §4 P1.4-P1.5: the listed receipt's LOCAL contribution is not independently known, so only
+// its line is taken out. The money stays as a residual, the stage holds, and the last-good stays live.
+test('a LOCAL residual from a listed receipt holds the stage and keeps the active version', async () => {
+  const db = await emptyDb();
+  const first = await loadPack(db, { receipts: [{ EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' }] });
+  const goodBuilt = await buildReceived(db, first);
+  assert.deepEqual(goodBuilt.exceptions, []);
+  const good = await stageReceived(db, first,
+    [total('DOCUMENT', 'BHD', 1, '10.000'), total('LOCAL', 'JPY', 1, '100')], { exceptions: goodBuilt.exceptions });
+  assert.deepEqual([good.status, good.problem], ['checked', '']);
+  await publishMeasure(db, 'received', good.version);
+
+  const second = await loadPack(db, { receipts: [{ EBELN: '4500000027', BELNR: '5000000041', HSWAE: '', BPMNG: '5.000' }] });
+  const built = await buildReceived(db, second);
+  assert.deepEqual(built.exceptions.map((e) => [e.code, e.amount_document]), [['history_currency_mismatch', '5.000']]);
+  const held = await stageReceived(db, second,
+    [total('DOCUMENT', 'BHD', 1, '5.000'), total('LOCAL', 'JPY', 1, '50')], { exceptions: built.exceptions });
+  assert.equal(held.status, 'failed');
+  assert.match(held.problem, /Control totals differ: S001 2026-01 LOCAL JPY/);
+  assert.doesNotMatch(held.problem, /DOCUMENT BHD/, 'the DOCUMENT group was emptied and removed');
+  assert.equal(await activeVersion(db, 'received'), good.version, 'the last good version stays live');
+});
+
 test('a rebuild writes DataNotes once and a re-recorded run keeps one RunProblems row per code', async () => {
   const db = await emptyDb();
   const load_id = await loadPack(db, { receipts: [

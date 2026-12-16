@@ -32,6 +32,18 @@ The source's Received control totals hold every in-scope receipt event, pre-excl
 
 A money residual after subtraction fails the stage (`Control totals differ: ...`) and the last published version stays live. The marker is exchanged on both sides, so a company/month whose receipts are all listed is still present and can publish.
 
+### Pre-exclusion control contract (handover P1)
+
+The control is read pre-exclusion from one kept load (its client, source and snapshot), after selecting exactly the categories the app builds with (default `BSTYP='F'`, `PO`; never a blanket all-category filter) and at `VGABE='1'`. Every PO line stays in, whatever its `EXCL_REASON`. Only then is it re-aggregated at company, posting month, basis and currency: `CATEGORY` is never an extra published key. A receipt with a blank document currency has no currency group and is exchanged as a count-only `UNVALUED`/`XXX` marker with no amount.
+
+Where the LOCAL excluded contribution is not independently known under the approved rule, LOCAL is taken out by count only (one line), never valued from the PO rate, `DMBTR` or the company currency. A nonzero LOCAL money residual is a counted-money failure, not a LIST failure: the stage holds and the last-good version stays live.
+
+Rows with no usable company, period or currency are structural stops or orphans, not listed receipts: they are counted separately and never folded into the control groups.
+
+### Post-exclusion pitfall: double subtraction
+
+If the control relation is already post-exclusion (the listed receipts are already gone), subtracting them again double-subtracts. The reconciliation must refuse that by name (`over-subtracts source group ...`), never pass silently and never drop the group. A group absent from the source refuses too and is never treated as zero; a group present with zero is kept and distinguished from an absent one. Each listed receipt is taken out exactly once: a repeated listed record cannot increase the reconciled counts -- it is refused when the group has no line left, and otherwise leaves a mismatch that fails the stage, never a pass.
+
 ## Data-quality closures (F4)
 
 | Item | Closed as |

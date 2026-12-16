@@ -189,12 +189,14 @@ test('the summary names each failed measure of the latest run with its groups an
   assert.ok(received.groups.some((g) => g.code === 'blank_po_currency' && g.count === 3 && g.outcome === 'LIST' && g.records.length === 0));
   assert.ok(body.measures.some((m) => m.measure === 'committed' && m.groups.some((g) => g.code === 'no_po_rate' && g.count === 25)));
 
-  // The stored RunMeasures summary says "4 row(s) in companies S001, S002"; the count is the
-  // caller's own rows, never the stored unscoped one.
+  // The stored RunMeasures summary says "4 row(s) in companies S001, S002"; the summary is built
+  // from the caller's own rows, never from the stored unscoped text.
   const asTech = (await summaryCall('tech')).body;
   const techReceived = asTech.measures.find((m) => m.measure === 'received');
   assert.equal(techReceived.total, 4, '2 LIST + 1 BUCKET + 1 STOP for S001 only');
-  assert.equal(techReceived.problem, 'blank_po_currency: 2 row(s) in companies S001');
+  assert.ok(techReceived.problem.includes('blank_po_currency: 2 row(s) in companies S001'));
+  assert.ok(techReceived.problem.includes('blank_document_currency: 1 row(s) in companies S001'));
+  assert.ok(!/blank_po_currency: [34] row\(s\)/.test(techReceived.problem), 'no stored unscoped count');
   const asS002 = (await summaryCall('root', 'S002')).body;
   assert.equal(asS002.measures.find((m) => m.measure === 'received').problem, 'blank_po_currency: 1 row(s) in companies S002');
 });
@@ -320,6 +322,75 @@ test('the run-log CSV holds all six sections for the run, scoped and audited', a
   assert.ok(!/blank_po_currency: [34] row\(s\)/.test(asTech.body), 'no unscoped count survives');
 
   assert.equal((await runLogCall('root', '99999999-0000-4000-8000-000000000009')).status, 404, 'no such run');
+});
+
+test('the run log never shows another company\'s planner slice labels or load notes to a scoped caller', async () => {
+  // Real planner labels carry document, PO and chain numbers (load/plan.ts), and the loader stores
+  // them in LoadProgress.slice_label and LoadLog.note (load/loader.ts). Only a label that starts
+  // with a held company (or carries no values) can be attributed to the caller.
+  await db.run(INSERT.into('jod.load.LoadProgress').entries([
+    { load_id: LOAD, seq: 101, table_name: 'BSEG', slice_label: 'BUKRS S002 BELNR 020000', loaded_rows: 7, seconds: '1.5', rss_mb: 512, finished_at: '2026-12-01T09:06:00.000Z' },
+    { load_id: LOAD, seq: 102, table_name: 'RSEG', slice_label: 'BELNR 123456', loaded_rows: 3, seconds: '0.5', rss_mb: 512, finished_at: '2026-12-01T09:06:01.000Z' },
+    { load_id: LOAD, seq: 103, table_name: 'EKPO', slice_label: 'EBELN 4500000', loaded_rows: 4, seconds: '0.6', rss_mb: 512, finished_at: '2026-12-01T09:06:02.000Z' },
+    { load_id: LOAD, seq: 104, table_name: 'EKPO', slice_label: 'EBELN 4500000003..4500000009', loaded_rows: 6, seconds: '0.7', rss_mb: 512, finished_at: '2026-12-01T09:06:03.000Z' },
+    { load_id: LOAD, seq: 105, table_name: 'SAPPCE_TDPC21', slice_label: 'BUKRS S002, DPCNR 9876543210', loaded_rows: 2, seconds: '0.8', rss_mb: 512, finished_at: '2026-12-01T09:06:04.000Z' },
+    { load_id: LOAD, seq: 106, table_name: 'BKPF', slice_label: 'BUKRS S001 BELNR 010000', loaded_rows: 9, seconds: '0.9', rss_mb: 512, finished_at: '2026-12-01T09:06:05.000Z' },
+  ]));
+  await db.run(INSERT.into('jod.load.LoadLog').entries([
+    {
+      load_id: LOAD, table_name: 'BSEG', started_at: '2026-12-01T09:06:00.000Z', finished_at: '2026-12-01T09:07:00.000Z',
+      seconds: '60.0', slices: 1, retries: 0, source_rows: 1, loaded_rows: 1, trimmed_rows: 0, status: 'failed',
+      note: 'Malformed synthetic row: S002,4500000003', complete: false,
+    },
+    {
+      load_id: LOAD, table_name: 'RSEG', started_at: '2026-12-01T09:07:00.000Z', finished_at: '2026-12-01T09:08:00.000Z',
+      seconds: '60.0', slices: 1, retries: 0, source_rows: 5, loaded_rows: 3, trimmed_rows: 0, status: 'failed',
+      note: 'Count differs for RSEG (BELNR 123456): source 5, loaded 3', complete: false,
+    },
+  ]));
+
+  const tech = (await runLogCall('tech', RUN1)).body;
+  for (const token of ['BUKRS S002 BELNR 020000', 'BELNR 123456', 'EBELN 4500000', 'EBELN 4500000003..4500000009',
+    'BUKRS S002, DPCNR 9876543210', 'Malformed synthetic row']) {
+    assert.ok(!tech.includes(token), `S001 only: ${token} is not in the run log`);
+  }
+  assert.ok(!tech.includes('9876543210') && !tech.includes('020000'), 'no chain or document value of S002');
+  assert.ok(tech.includes('BUKRS S001 BELNR 010000'), 'a label of a held company is kept');
+  assert.match(tech, /BSEG,\[other company\],7,1\.5,/, 'the row and its counts stay, only the label is replaced');
+  assert.match(tech, /RSEG,\[not attributed\],3,0\.5,/, 'a label with no company at all is not attributed');
+
+  const boss = (await runLogCall('boss', RUN1)).body; // super admin: holds every company
+  for (const kept of ['BUKRS S002 BELNR 020000', 'BELNR 123456', 'EBELN 4500000', 'EBELN 4500000003..4500000009',
+    'BUKRS S002, DPCNR 9876543210', 'Malformed synthetic row: S002,4500000003']) {
+    assert.ok(boss.includes(kept), `a super admin still gets ${kept}`);
+  }
+});
+
+test('the problem company list comes from the scoped rows, not from stored text', async () => {
+  const RUN3 = '20000000-0000-4000-8000-000000000004';
+  // Stale/tampered summary text names S001, but the only row is S002's.
+  await db.run(INSERT.into('jod.load.Runs').entries({
+    run_id: RUN3, started_at: '2026-11-01T09:00:00.000Z', finished_at: '2026-11-01T10:00:00.000Z',
+    requested_by: 'root', year: '2025', status: 'partial', load_id: null,
+    problem: 'control_mismatch: 1 row(s) in companies S001',
+  }));
+  await db.run(INSERT.into('jod.load.RunMeasures').entries({
+    run_id: RUN3, measure: 'control', status: 'build-failed',
+    problem: 'control_mismatch: 1 row(s) in companies S001',
+  }));
+  await db.run(INSERT.into('jod.load.RunProblems').entries({
+    run_id: RUN3, seq: 1, measure: 'control', step: 'build', code: 'control_mismatch', outcome: 'STOP',
+    company_code: 'S002', table_name: 'EKKO', field_name: 'MENGE', document: '7400000009', item: '10',
+    value: 'differs', count: 1, created_at: '2026-11-01T09:30:00.000Z',
+  }));
+
+  const asTech = (await runLogCall('tech', RUN3)).body; // S001 only: no row backs the summary
+  assert.ok(!asTech.includes('in companies S001'), 'stored text never names a company for the caller');
+  assert.ok(!asTech.includes('control_mismatch'), 'no summary for a code with no scoped rows');
+
+  const asBoss = (await runLogCall('boss', RUN3)).body; // holds both: the row names S002
+  assert.ok(asBoss.includes('control_mismatch: 1 row(s) in companies S002'), 'the company list is the rows');
+  assert.ok(!asBoss.includes('in companies S001'), 'the stored company name is never echoed');
 });
 
 test('if the run-log CSV cannot be audited, no file leaves', async () => {

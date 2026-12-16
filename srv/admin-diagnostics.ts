@@ -57,35 +57,68 @@ async function scopedCompanies(db: any, user_id: string, choice: unknown): Promi
 const catalogueOf = (code: string) => problemDef(code) ?? PROBLEM_CATALOGUE.unclassified_fallback;
 
 /**
- * A stored problem summary (F2 `problemSummary`: "code: n row(s) in companies A, B") rewritten for
- * the caller: only companies the caller holds are named, and the count is recomputed from the
- * caller's own RunProblems rows, never kept from the stored (unscoped) text. Any other stored text
- * is free text - a bare error can name a company and a document, e.g. "No configured fiscal period
- * for S002 4500000003/10" - and company scope on the records does not sanitise it, so it is dropped
- * rather than returned. A caller never gets another company's code, document or count.
+ * A problem summary built only from the caller's own RunProblems rows: per code, the true count and
+ * the companies those rows actually carry. Stored problem text is never echoed, even in part, and
+ * is never parsed for a company name: a bare error can name a company and a document ("No
+ * configured fiscal period for S002 4500000003/10") and stale text can name a company its rows do
+ * not back, so the rows are the only source. A caller never gets another company's code, document
+ * or count.
  */
-function scopedProblem(value: unknown, scoped: string[], rows: any[]): string | null {
-  const match = /^([A-Za-z0-9_]+): (\d+) row\(s\)(?: in companies ([\s\S]*))?$/.exec(textOf(value));
-  if (!match) return null;
-  const code = match[1];
-  const allowed = new Set(scoped);
-  const named = match[3] === undefined ? [] : match[3].split(',').map((entry) => entry.trim()).filter((entry) => allowed.has(entry));
-  if (match[3] !== undefined && !named.length) return null;
-  const count = rows.reduce((sum, row) => (String(row.code ?? '') === code ? sum + (Number(row.count ?? 1) || 0) : sum), 0);
-  if (!count) return null;
-  return `${code}: ${count} row(s)${named.length ? ` in companies ${named.join(', ')}` : ''}`;
+function scopedProblem(rows: any[]): string | null {
+  const byCode = new Map<string, { count: number; companies: Set<string> }>();
+  for (const row of rows) {
+    const code = String(row.code ?? '');
+    if (!code) continue;
+    const entry = byCode.get(code) ?? { count: 0, companies: new Set<string>() };
+    entry.count += Number(row.count ?? 1) || 0;
+    if (row.company_code) entry.companies.add(String(row.company_code));
+    byCode.set(code, entry);
+  }
+  const lines = [...byCode.entries()]
+    .filter(([, entry]) => entry.count > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([code, entry]) => `${code}: ${entry.count} row(s)`
+      + (entry.companies.size ? ` in companies ${[...entry.companies].sort().join(', ')}` : ''));
+  return lines.length ? lines.join('; ') : null;
 }
 
-// A company code as a whole word: not part of a longer number or word (a document number never
-// loses digits to this).
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function withoutOtherCompanies(value: unknown, hidden: string[]): string {
-  let text = textOf(value);
-  for (const code of hidden) {
-    if (!code) continue;
-    text = text.replace(new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(code)}(?![A-Za-z0-9])`, 'g'), '[other company]');
-  }
-  return text;
+/** True when `code` appears as a whole token: not part of a longer word or number. */
+const names = (text: string, code: string): boolean =>
+  !!code && new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(code)}(?![A-Za-z0-9])`).test(text);
+
+// A planner slice label is "KEY value" pairs: byKeys "BUKRS 1000 BELNR 010000", byList
+// "BUKRS 1000, DPCNR 9876543210" or "EBELN 4500000003..4500000009", windows
+// "BUDAT 20250101..20250131", and "whole table" (load/plan.ts; stored at load/loader.ts:179).
+// Values are real document, PO and chain numbers, so a restricted caller keeps a label only when
+// the company it starts with is one they hold (the keys after it were read from that company's
+// rows) or it carries no values at all. Anything else is replaced: never shown, not even in part.
+const OTHER_COMPANY = '[other company]';
+const UNATTRIBUTED = '[not attributed]';
+function sliceLabelFor(value: unknown, scoped: string[], hidden: string[]): string {
+  const label = textOf(value);
+  if (!label || !hidden.length || label === 'whole table') return label;
+  const named = /^BUKRS ([A-Za-z0-9]+)(?:[, ]|$)/.exec(label);
+  if (!named) return UNATTRIBUTED;
+  if (!scoped.includes(named[1])) return OTHER_COMPANY;
+  if (hidden.some((code) => names(label, code))) return OTHER_COMPANY;
+  return label;
+}
+
+// A digit run this long is a document, PO, chain or amount, not a count: never shown unattributed.
+const DOCUMENT_LIKE = /\d{5,}/;
+/**
+ * A load note for a restricted caller. It is dropped when it names a company they do not hold: the
+ * same line can carry that company's documents ("Malformed synthetic row: S002,4500000003"). It is
+ * kept when it is attributed to a company they do hold (the loader's error names the slice's
+ * company). A note with document-like numbers and no company at all is dropped too.
+ */
+function noteFor(value: unknown, scoped: string[], hidden: string[]): string {
+  const note = textOf(value);
+  if (!note || !hidden.length) return note;
+  if (hidden.some((code) => names(note, code))) return '';
+  if (!scoped.some((code) => names(note, code)) && DOCUMENT_LIKE.test(note)) return '';
+  return note;
 }
 
 /**
@@ -162,11 +195,11 @@ async function latestRunDiagnostics(db: any, scoped: string[]) {
   for (const m of measures) {
     byMeasure.set(m.measure, {
       measure: m.measure, status: m.status ?? null,
-      problem: scopedProblem(m.problem, scoped, rowsByMeasure.get(m.measure) ?? []), total: 0, groups: [],
+      problem: scopedProblem(rowsByMeasure.get(m.measure) ?? []), total: 0, groups: [],
     });
   }
   for (const [measure] of rowsByMeasure) {
-    if (!byMeasure.has(measure)) byMeasure.set(measure, { measure, status: null, problem: null, total: 0, groups: [] });
+    if (!byMeasure.has(measure)) byMeasure.set(measure, { measure, status: null, problem: scopedProblem(rowsByMeasure.get(measure) ?? []), total: 0, groups: [] });
   }
   const out = [...byMeasure.values()].sort((a, b) => String(a.measure).localeCompare(String(b.measure)));
   for (const entry of out) {
@@ -330,12 +363,13 @@ async function runLogCsvData(db: any, user: any, data: any) {
     .where({ load_id, company_code: { in: scoped } })
     .orderBy('measure', 'company_code', 'table_name', 'field_name', 'reason', 'outcome', 'currency_document')) : [];
   const hidden = await otherCompanyCodes(db, scoped, run_id, load_id);
-  // The run's stored summary and each measure's are narrowed to the caller's companies and
-  // recounted from the caller's own rows; every other free text cell (a slice label, a load note)
-  // has any other known company code replaced.
-  const runRow = { ...run, problem: scopedProblem(run.problem, scoped, problems) };
+  // The run's summary and each measure's are built only from the caller's own rows; the metadata
+  // free text (a slice label, a load note) is kept only where it can be attributed to a held
+  // company. Stored text is never echoed for a problem, and never for a label or note that names
+  // another company or carries document numbers that cannot be attributed to a held one.
+  const runRow = { ...run, problem: scopedProblem(problems) };
   const measureRows = runMeasures.map((row: any) => ({
-    ...row, problem: scopedProblem(row.problem, scoped, problems.filter((p) => p.measure === row.measure)),
+    ...row, problem: scopedProblem(problems.filter((p) => p.measure === row.measure)),
   }));
 
   const problemRows: any[] = problems.map((p) => ({
@@ -364,14 +398,16 @@ async function runLogCsvData(db: any, user: any, data: any) {
       columns: [['load_id', 'text'], ['table_name', 'text'], ['started_at', 'text'], ['finished_at', 'text'],
         ['seconds', 'text'], ['slices', 'text'], ['retries', 'text'], ['source_rows', 'text'], ['loaded_rows', 'text'],
         ['trimmed_rows', 'text'], ['status', 'text'], ['note', 'text'], ['complete', 'text']],
-      rows: cellsOf(loadLog, ['load_id', 'table_name', 'started_at', 'finished_at', 'seconds', 'slices', 'retries',
-        'source_rows', 'loaded_rows', 'trimmed_rows', 'status', 'note', 'complete']),
+      rows: cellsOf(loadLog.map((row: any) => ({ ...row, note: noteFor(row.note, scoped, hidden) })),
+        ['load_id', 'table_name', 'started_at', 'finished_at', 'seconds', 'slices', 'retries',
+          'source_rows', 'loaded_rows', 'trimmed_rows', 'status', 'note', 'complete']),
     },
     {
       title: 'LoadProgress',
       columns: [['load_id', 'text'], ['seq', 'text'], ['table_name', 'text'], ['slice_label', 'text'],
         ['loaded_rows', 'text'], ['seconds', 'text'], ['rss_mb', 'text'], ['finished_at', 'text']],
-      rows: cellsOf(loadProgress, ['load_id', 'seq', 'table_name', 'slice_label', 'loaded_rows', 'seconds', 'rss_mb', 'finished_at']),
+      rows: cellsOf(loadProgress.map((row: any) => ({ ...row, slice_label: sliceLabelFor(row.slice_label, scoped, hidden) })),
+        ['load_id', 'seq', 'table_name', 'slice_label', 'loaded_rows', 'seconds', 'rss_mb', 'finished_at']),
     },
     {
       title: 'RunProblems',
@@ -397,13 +433,6 @@ async function runLogCsvData(db: any, user: any, data: any) {
         'outcome', 'currency_document', 'items', 'amount_document']),
     },
   ];
-  // Company scope for the metadata free text: no cell may name a company the caller does not
-  // hold. Record sections are already company-scoped, so their business values are left intact.
-  const freeText = new Set(['problem', 'note', 'slice_label']);
-  for (const section of sections) {
-    section.rows = section.rows.map((row) => Object.fromEntries(Object.entries(row)
-      .map(([name, value]) => [name, freeText.has(name) ? withoutOtherCompanies(value, hidden) : value])));
-  }
   const knownRows = sections.reduce((sum, s) => sum + s.rows.length, 0);
   const about: Array<[string, string]> = [
     ['product', 'Jones One Dashboard'],

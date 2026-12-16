@@ -52,7 +52,12 @@ async function mockOpenCommitment(page, { groups = createGroups(1), failNextPage
         return;
       }
       const top = Number(url.searchParams.get('$top') ?? 200);
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: groups.slice(skip, skip + top) }) });
+      let filtered = groups;
+      for (const match of (url.searchParams.get('$filter') ?? '').matchAll(/(company_code|basis|currency|category) eq '((?:[^']|'')*)'/g)) {
+        const value = match[2].replaceAll("''", "'");
+        filtered = filtered.filter((row) => String(row[match[1]]) === value);
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: filtered.slice(skip, skip + top) }) });
       return;
     }
     if (path.includes('/exportGroups(')) {
@@ -93,6 +98,11 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT AHQ 200.000000 1' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'View full rows table' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'More groups' })).toBeVisible();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
 
@@ -133,6 +143,7 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
   expect(await violations(panel)).toEqual([]);
 
+  await page.getByRole('tab', { name: 'Exports' }).click();
   for (const [name, filename] of [['Export CSV', 'jod_open-commitment_v8.csv'], ['Export Excel', 'jod_open-commitment_v8.xlsx']]) {
     const download = page.waitForEvent('download');
     await panel.getByRole('button', { name }).click();
@@ -157,6 +168,9 @@ test('Open Commitment works without dashboard dates and does not imply an empty 
   await expect(panel.getByText('No Open Commitment groups were returned for this company scope.')).toBeVisible();
   await expect(panel.getByText('No group version was returned for this scope.')).toBeVisible();
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByText('Exports are available when a group version is returned for this scope.')).toBeVisible();
+  await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
   const read = requests.find(({ path }) => path.endsWith('/Groups'));
   expect(read.search.get('companies')).toBe('S001');
   expect(read.search.has('$filter')).toBe(false);
@@ -167,6 +181,7 @@ test('a version change during paging or export withholds prior Open Commitment g
   await openReport(page);
   const panel = page.getByRole('region', { name: 'Open Commitment report' });
   await expect(panel.getByText('Data version 8')).toBeVisible();
+  await page.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('button', { name: 'More groups' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
@@ -176,8 +191,29 @@ test('a version change during paging or export withholds prior Open Commitment g
 
   await page.unroute(/\/odata\/v4\/open-commitment\//);
   await mockOpenCommitment(page, { groups: createGroups(1), failExportOnce: true });
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('button', { name: 'Export CSV' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+});
+
+test('a chart bar slice re-queries Groups on the server and clearing it restores the snapshot groups', async ({ page }) => {
+  await mockOpenCommitment(page, { groups: createGroups(3) });
+  await openReport(page);
+  const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  await expect(panel.getByText('Data version 8')).toBeVisible();
+  const sliceResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && response.url().includes('$filter='));
+  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, PO category/ }).click();
+  const sliceUrl = new URL((await sliceResponse).url());
+  expect(sliceUrl.searchParams.get('$filter')).toBe("company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'BHD' and category eq 'PO'");
+  expect(sliceUrl.searchParams.get('expected_version')).toBe('8');
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /LOCAL JPY/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear slice filter' }).click();
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
 });

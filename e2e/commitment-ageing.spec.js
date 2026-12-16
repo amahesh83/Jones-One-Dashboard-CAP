@@ -50,7 +50,13 @@ async function mockAgeing(page, options = {}) {
         return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The published snapshot changed' } } });
       }
       const selected = query.get('companies'); const source = coverageRead ? coverage : groups;
-      const scoped = selected === 'all' ? source : source.filter((row) => selected.split(',').includes(row.company_code));
+      let scoped = selected === 'all' ? source : source.filter((row) => selected.split(',').includes(row.company_code));
+      if (groupsRead) {
+        for (const match of (query.get('$filter') ?? '').matchAll(/(company_code|basis|currency|category|bucket) eq '((?:[^']|'')*)'/g)) {
+          const value = match[2].replaceAll("''", "'");
+          scoped = scoped.filter((row) => String(row[match[1]]) === value);
+        }
+      }
       const versioned = scoped.map((row) => ({ ...row, version: currentVersion }));
       return route.fulfill({ json: { value: versioned.slice(skip, skip + Number(query.get('$top') ?? 200)) } });
     }
@@ -115,6 +121,8 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   await expect(chart.getByRole('figure', { name: 'S001 · DOCUMENT · GBP · PO' })).toBeVisible();
   await expect(chart.getByRole('figure', { name: 'S002 · DOCUMENT · EUR · PO' })).toBeVisible();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
   const detail = panel.locator('.commitment-ageing-details');
   await expect(detail.getByText('Age buckets and look-back')).toBeVisible();
   await detail.locator('summary').click();
@@ -176,6 +184,7 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
     expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.screenshot({ path: 'test-results/commitment-ageing-chart-' + width + '.png' });
   }
+  await page.getByRole('tab', { name: 'Exports' }).click();
   const exports = [
     ['coverage', 'CSV', 'csv'], ['coverage', 'Excel', 'xlsx'], ['groups', 'CSV', 'csv'], ['groups', 'Excel', 'xlsx'],
   ];
@@ -195,6 +204,7 @@ test('both collections page on demand using the same displayed version', async (
   const chart = panel.getByRole('region', { name: 'Age bucket chart preview' });
   await expect(chart.getByText(/final loaded series is omitted while more Groups may exist/)).toBeVisible();
   await expect(chart.getByRole('figure')).toHaveCount(6);
+  await page.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByRole('row', { name: /S002 DOCUMENT EUR SYNTHETIC_199 3 199[.]000000 1/ })).toBeVisible();
   await expect(chart.getByRole('figure', { name: /SYNTHETIC_199/ })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'More groups' })).toBeEnabled();
@@ -204,6 +214,7 @@ test('both collections page on demand using the same displayed version', async (
   const pages = mock.requests.filter(({ path, query }) => (path.endsWith('/Coverage') || path.endsWith('/Groups')) && Number(query.get('$skip')) > 0);
   expect(pages).toHaveLength(2);
   for (const { query } of pages) { expect(query.get('expected_version')).toBe('12'); expect(query.get('$skip')).toBe('200'); }
+  await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(chart.getByText(/final loaded series is omitted/)).toHaveCount(0);
   await expect(panel.getByText(/global dashboard date range \(none selected\) does not filter/)).toBeVisible();
 });
@@ -225,11 +236,12 @@ test('empty scope has unknown version; an observed zero is shown as a row', asyn
 test('409 on paging or export withholds the old snapshot and actions', async ({ page }) => {
   await mockAgeing(page, { coverage: rows(201, (i) => coverageRow(`A${String(i).padStart(3, '0')}`)), groups: rows(201, groupRow), failPage: 'Groups' });
   await openAgeing(page, [], false); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
-  await expect(panel.getByText('Data version 12')).toBeVisible(); await panel.getByRole('button', { name: 'More groups' }).click();
+  await expect(panel.getByText('Data version 12')).toBeVisible(); await page.getByRole('tab', { name: 'Rows' }).click(); await panel.getByRole('button', { name: 'More groups' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Commitment Ageing/ })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 12')).toBeVisible();
   await page.unroute(/\/odata\/v4\/commitment-ageing\//); await mockAgeing(page, { failExport: 'Groups' });
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Commitment Ageing groups' }).getByRole('button', { name: 'CSV' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Commitment Ageing/ })).toHaveCount(0);
@@ -238,6 +250,7 @@ test('409 on paging or export withholds the old snapshot and actions', async ({ 
 test('a delayed old export conflict cannot clear a refreshed snapshot', async ({ page }) => {
   const mock = await mockAgeing(page, { holdExport: 'Coverage', failExport: 'Groups', bumpVersionOnExportConflict: true });
   await openAgeing(page); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  await page.getByRole('tab', { name: 'Exports' }).click();
   const coverageExport = panel.getByRole('group', { name: 'Export Commitment Ageing coverage' }).getByRole('button', { name: 'CSV' });
   await coverageExport.click(); await mock.pendingExport.started;
   await panel.getByRole('group', { name: 'Export Commitment Ageing groups' }).getByRole('button', { name: 'CSV' }).click();
@@ -247,7 +260,9 @@ test('a delayed old export conflict cannot clear a refreshed snapshot', async ({
   mock.pendingExport.release(); expect((await lateResponse).status()).toBe(409);
   await page.evaluate(() => new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
   await expect(panel.getByRole('alert')).toHaveCount(0); await expect(panel.getByText('Data version 13')).toBeVisible();
+  await page.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByRole('table')).toHaveCount(2);
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('group', { name: 'Export Commitment Ageing coverage' }).getByRole('button', { name: 'CSV' })).toBeVisible();
   expect(mock.requests.find(({ path }) => path.includes('/exportCoverage(')).path).toContain('expected_version=12');
 });
@@ -265,7 +280,7 @@ test('changing company scope cancels a pending later page', async ({ page }) => 
   });
   const groups = [...rows(201, (i) => groupRow(i, { company_code: 'S001' })), groupRow(3)];
   const mock = await mockAgeing(page, { groups, holdNextPage: true }); await openAgeing(page, ['S001'], false);
-  const panel = page.getByRole('region', { name: 'Commitment Ageing report' }); await panel.getByRole('button', { name: 'More groups' }).click(); await mock.later.started;
+  const panel = page.getByRole('region', { name: 'Commitment Ageing report' }); await page.getByRole('tab', { name: 'Rows' }).click(); await panel.getByRole('button', { name: 'More groups' }).click(); await mock.later.started;
   await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect.poll(() => page.evaluate(() => globalThis.abortedAgeingPages)).toEqual(['200']);
@@ -277,4 +292,27 @@ test('initial service errors do not enable exports', async ({ page }) => {
   await mockAgeing(page, { failInitial: 'Coverage' }); await openAgeing(page, ['S001'], false);
   const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
   await expect(panel.getByRole('alert')).toContainText('Synthetic service failure'); await expect(panel.getByRole('button', { name: /CSV|Excel/ })).toHaveCount(0);
+});
+
+test('a chart bar slice re-queries Groups on the server, keeps coverage, and clearing it restores the snapshot groups', async ({ page }) => {
+  const mock = await mockAgeing(page);
+  await openAgeing(page); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  await expect(panel.getByText('Data version 12')).toBeVisible();
+  const coverageBefore = mock.requests.filter(({ path }) => path.endsWith('/Coverage')).length;
+  const sliceResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/commitment-ageing/Groups?') && response.url().includes('$filter='));
+  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, EUR, PO category, 31-60 age bucket/ }).click();
+  const sliceUrl = new URL((await sliceResponse).url());
+  expect(sliceUrl.searchParams.get('$filter')).toBe("company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'EUR' and category eq 'PO' and bucket eq '31-60'");
+  expect(sliceUrl.searchParams.get('expected_version')).toBe('12');
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 DOCUMENT EUR PO 31-60 -12.340000 1' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /0-30/ })).toHaveCount(0);
+  expect(mock.requests.filter(({ path }) => path.endsWith('/Coverage'))).toHaveLength(coverageBefore);
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(panel.getByRole('region', { name: 'Age bucket chart preview' }).getByRole('figure', { name: 'S001 · DOCUMENT · EUR · PO' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  await page.getByRole('button', { name: 'Clear slice filter' }).click();
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: `S001 DOCUMENT EUR PO 0-30 ${LONG_AMOUNT} 2` })).toBeVisible();
 });

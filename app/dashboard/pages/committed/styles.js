@@ -19,6 +19,9 @@ export default `
 .committed-exports { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 .committed-exports button, .committed-error button, .committed-more { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 600; }
 .committed-exports button:hover, .committed-error button:hover, .committed-more:hover { border-color: var(--accent); }
+.report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
+.committed-company-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.committed-slice-note { color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
 @media (max-width: 680px) {
   .committed-intro p:not(.eyebrow) { font-size: 11px; }
   .committed-table { min-width: 940px; font-size: 10px; }

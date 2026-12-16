@@ -42,6 +42,8 @@ async function mockCommitted(page, options = {}) {
       let scoped = selected === 'all' ? lines : lines.filter((row) => selected.split(',').includes(row.company_code));
       const filter = query.get('$filter')?.match(/document_date ge (\d{4}-\d{2}-\d{2}) and document_date le (\d{4}-\d{2}-\d{2})/);
       if (filter) scoped = scoped.filter((row) => row.document_date >= filter[1] && row.document_date <= filter[2]);
+      const companySlice = query.get('$filter')?.match(/company_code eq '([^']+)'/);
+      if (companySlice) scoped = scoped.filter((row) => row.company_code === companySlice[1]);
       const versioned = scoped.map((row) => ({ ...row, version: currentVersion }));
       return route.fulfill({ json: { value: versioned.slice(skip, skip + Number(query.get('$top') ?? 200)) } });
     }
@@ -88,6 +90,9 @@ test('Committed shows exact signed rows by inclusive PO document date and versio
   await expect(panel.getByRole('row', { name: /4500000012/ })).toHaveCount(0);
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
   await expect(panel.getByText(/no totals are calculated/i)).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'View full rows table' })).toBeVisible();
   const read = mock.requests.find(({ path }) => path.endsWith('/Lines'));
   expect(read.query.get('companies')).toBe('S001,S002');
   expect(read.query.get('$filter')).toBe('document_date ge 2026-01-01 and document_date le 2026-01-31');
@@ -107,6 +112,7 @@ test('Committed shows exact signed rows by inclusive PO document date and versio
     }
     expect(await violations(panel)).toEqual([]);
   }
+  await page.getByRole('tab', { name: 'Exports' }).click();
   for (const [label, format] of [['Export CSV', 'csv'], ['Export Excel', 'xlsx']]) {
     const download = page.waitForEvent('download'); await panel.getByRole('button', { name: label }).click();
     expect((await download).suggestedFilename()).toBe(`jod_committed_v7.${format}`);
@@ -123,6 +129,7 @@ test('later Committed pages are explicit and pinned to the displayed version', a
   const mock = await mockCommitted(page, { lines: rows(201, (i) => committedRow(i, { document_key: String(5000000000 + i), document_date: '2026-01-15' })) });
   await openCommitted(page, { companies: [], dates: false });
   const panel = page.getByRole('region', { name: 'Committed report' });
+  await page.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByRole('button', { name: 'More rows' })).toBeVisible();
   await panel.getByRole('button', { name: 'More rows' }).click();
   await expect(panel.getByRole('row', { name: /5000000200/ })).toBeVisible();
@@ -149,12 +156,12 @@ test('empty Committed rows stay unknown while an observed zero row remains visib
 test('409 on later page or export withholds stale Committed rows and actions', async ({ page }) => {
   await mockCommitted(page, { lines: rows(201, (i) => committedRow(i, { document_key: String(5100000000 + i), document_date: '2026-01-15' })), failNextPage: true });
   await openCommitted(page, { companies: [] }); const panel = page.getByRole('region', { name: 'Committed report' });
-  await expect(panel.getByText('Data version 7')).toBeVisible(); await panel.getByRole('button', { name: 'More rows' }).click();
+  await expect(panel.getByText('Data version 7')).toBeVisible(); await page.getByRole('tab', { name: 'Rows' }).click(); await panel.getByRole('button', { name: 'More rows' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous rows and actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 7')).toBeVisible();
   await page.unroute(/\/odata\/v4\/committed\//); await mockCommitted(page, { failExportOnce: true });
-  await panel.getByRole('button', { name: 'Export CSV' }).click();
+  await page.getByRole('tab', { name: 'Exports' }).click(); await panel.getByRole('button', { name: 'Export CSV' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous rows and actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
 });
@@ -162,6 +169,7 @@ test('409 on later page or export withholds stale Committed rows and actions', a
 test('a delayed old export conflict cannot clear a refreshed Committed view', async ({ page }) => {
   const mock = await mockCommitted(page, { holdFirstExport: true, failExportOnce: true, bumpVersionOnExportConflict: true });
   await openCommitted(page, { companies: ['S001'] }); const panel = page.getByRole('region', { name: 'Committed report' });
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('button', { name: 'Export CSV' }).click(); await mock.pendingExport.started;
   await panel.getByRole('button', { name: 'Export Excel' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous rows and actions are withheld');
@@ -170,28 +178,35 @@ test('a delayed old export conflict cannot clear a refreshed Committed view', as
   mock.pendingExport.release(); expect((await lateResponse).status()).toBe(409);
   await page.evaluate(() => new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
   await expect(panel.getByRole('alert')).toHaveCount(0); await expect(panel.getByText('Data version 8')).toBeVisible();
-  await expect(panel.getByRole('table')).toHaveCount(1); await expect(panel.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByRole('table')).toHaveCount(1);
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('button', { name: 'Export CSV' })).toBeVisible();
   expect(mock.requests.find(({ path }) => path.includes('/exportLines(')).path).toContain('expected_version=7');
 });
 
 test('a delayed export conflict from an old company scope cannot clear the new scope', async ({ page }) => {
   const mock = await mockCommitted(page, { holdFirstExport: true, failExportOnce: true });
   await openCommitted(page, { companies: ['S001'] }); const panel = page.getByRole('region', { name: 'Committed report' });
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('button', { name: 'Export CSV' }).click(); await mock.pendingExport.started;
   await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
+  await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
   const lateResponse = page.waitForResponse((response) => response.url().includes('/exportLines('));
   mock.pendingExport.release(); expect((await lateResponse).status()).toBe(409);
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toBeVisible();
 });
 
 test('a late export 503 cannot overwrite a version conflict or remove refresh', async ({ page }) => {
   const mock = await mockCommitted(page, { holdFirstExport: true, heldExportStatus: 503, failExportOnce: true });
   await openCommitted(page, { companies: ['S001'] }); const panel = page.getByRole('region', { name: 'Committed report' });
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('button', { name: 'Export CSV' }).click(); await mock.pendingExport.started;
   await panel.getByRole('button', { name: 'Export Excel' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous rows and actions are withheld');
@@ -217,11 +232,29 @@ test('changing company scope aborts a pending Committed page request', async ({ 
   });
   const lines = [...rows(201, (i) => committedRow(i, { company_code: 'S001', document_key: String(5200000000 + i), document_date: '2026-01-15' })), committedRow(1, { company_code: 'S002' })];
   const mock = await mockCommitted(page, { lines, holdNextPage: true }); await openCommitted(page, { companies: ['S001'], dates: false });
-  const panel = page.getByRole('region', { name: 'Committed report' }); await panel.getByRole('button', { name: 'More rows' }).click(); await mock.nextPage.started;
+  const panel = page.getByRole('region', { name: 'Committed report' }); await page.getByRole('tab', { name: 'Rows' }).click(); await panel.getByRole('button', { name: 'More rows' }).click(); await mock.nextPage.started;
   await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect.poll(() => page.evaluate(() => globalThis.abortedCommittedPages)).toEqual(['200']);
   await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
   expect(mock.requests.filter(({ path }) => path.endsWith('/Lines')).at(-1).query.get('companies')).toBe('S002'); mock.nextPage.release();
+});
+
+test('a company chip slice re-queries Lines on the server and clearing it restores the snapshot rows', async ({ page }) => {
+  await mockCommitted(page); await openCommitted(page);
+  const panel = page.getByRole('region', { name: 'Committed report' });
+  await expect(panel.getByText('Data version 7')).toBeVisible();
+  const sliceResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?') && response.url().includes('company_code'));
+  await panel.getByRole('button', { name: 'Filter rows by company S002' }).click();
+  const sliceUrl = new URL((await sliceResponse).url());
+  expect(sliceUrl.searchParams.get('$filter')).toBe("document_date ge 2026-01-01 and document_date le 2026-01-31 and company_code eq 'S002'");
+  expect(sliceUrl.searchParams.get('expected_version')).toBe('7');
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /4500000010/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear slice filter' }).click();
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: `S001 2026-01-01 4500000010 00010 PO ${amount} BHD -410.000000 JOD` })).toBeVisible();
 });

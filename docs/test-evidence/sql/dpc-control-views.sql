@@ -3,7 +3,7 @@
 -- deployed facts. Owner-authorized session only: an owner-authorized, read-only session may inspect the pilot
 -- schema (validation queries below are SELECT-only) and, only on the owner's instruction, create these views in
 -- the pilot/testref schema. OpenCode must not run this file. Treat every CREATE below as contract text to be
--- checked group by group before the run is pointed at it (same standing as oracle-control-views.sql:1-4).
+-- checked group by group before the run is pointed at it (same standing as docs/runbooks/oracle-control-views.sql:1-4).
 --
 -- Logical column names are the contract (load/controls.ts:50-51, REQUIRED):
 --   dpc_counts: company_code, chain_rows, document_rows, segment_rows
@@ -41,7 +41,8 @@
 -- company, so a company with no in-year TDPC20 document contributes ZERO RAW rows in TDPC20/TDPC21/TDPC01 --
 -- there is no explicit zero row in RAW, and a plain GROUP BY over the DPC tables would omit such a company
 -- entirely, making "verified zero" indistinguishable from "missing" (the run distinguishes them: an explicit
--- counts row is checked, an absent one is not in coverage at all, srv/core-dpc.ts:44-49). Because the company
+-- counts row is checked, an absent one is not in coverage at all, srv/core-dpc.ts:196-198,
+-- srv/dpc-publish.ts:80-88). Because the company
 -- universe is independently known (the client's T001 rows, loaded whole), this view LEFT JOINs that universe
 -- and emits an explicit 0/0/0 row for a company with no population rows. That T001-driven row is the ONLY
 -- zero this view mints: if Q1 shows the T001 universe in the pilot is not the load's company universe (for
@@ -94,7 +95,7 @@ CREATE VIEW <REF>.CTL_DPC_COUNTS AS (
 --   * <UNVERIFIED_OPEN_ITEM_FILTER>: what "open" means on that table (cleared/open flag, clearing date/document
 --     rules) and which fiscal-year column bounds it to <YEAR>, including opening/carry-over treatment for items
 --     posted before <YEAR> and cleared in <YEAR> (and the reverse). Unconfirmed -- leave open, do not default.
---   * <UNVERIFIED_YEAR_LITERAL>: the <YEAR> value/filter for that table, once its year column is confirmed.
+--   * <UNVERIFIED_YEAR_FILTER>: the <YEAR> value/filter for that table, once its year column is confirmed.
 -- Contract grain (independent of the physical table): POSTING_KEY = '39' and SP_GL_IND IN ('K','J') only
 -- (srv/measures/downPaymentChains.ts:335-336 counts nothing else; other rows would be summed by the control
 -- reader and then ignored, which must not be relied on). One row per (BUKRS, CURRENCY, POSTING_KEY,
@@ -102,8 +103,9 @@ CREATE VIEW <REF>.CTL_DPC_COUNTS AS (
 -- H positive / S negative itself (downPaymentChains.ts:332-341), so the view must emit the UNSIGNED
 -- AMT_DOCCUR_NET per sign row (or equivalently per-line unsigned rows); never pre-sign, never net H against S.
 -- Every company in CTL_DPC_COUNTS needs at least one row here (load/run-now.ts:216-218 refuses, naming the
--- company, otherwise). A company with verified nothing open gets ONE explicit zero-amount grain row minted by
--- this view's T001-universe LEFT JOIN (same universe rule as CTL_DPC_COUNTS): that row is the verified zero.
+-- company, otherwise). A company with verified nothing open must get ONE explicit zero-amount grain row minted by
+-- this view's T001-universe LEFT JOIN (same universe rule as CTL_DPC_COUNTS; the view must mint it -- it is not
+-- in the skeleton below): that row is the verified zero.
 -- Without it the company is missing (refused), never silently zero. Currencies are never added together.
 CREATE VIEW <REF>.CTL_DPC_FI AS (
   SELECT BUKRS, CURRENCY, POSTING_KEY, SP_GL_IND, SHKZG, SUM(AMT_DOCCUR_NET) AS AMT_DOCCUR_NET

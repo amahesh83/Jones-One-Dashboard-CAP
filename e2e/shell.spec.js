@@ -1,6 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+const ADMIN_ROLES = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin'];
+
+async function mockMyAccess(page, roles = ADMIN_ROLES, { status = 200 } = {}) {
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({
+    status, contentType: 'application/json',
+    body: JSON.stringify(status === 200 ? { roles } : { error: { message: 'Synthetic access service unavailable' } }),
+  }));
+}
+
 test('shell navigation, explicit scope, theme and responsive menu', async ({ page }) => {
   let summaryRequests = 0;
   page.on('request', (request) => {
@@ -112,6 +121,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
 });
 
 test('hash routes support Back, the area toggle, recent reports and not-found', async ({ page }) => {
+  await mockMyAccess(page);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
   expect(page.url()).not.toContain('#/');
@@ -176,10 +186,13 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
   await expect(page).toHaveURL(/#\/home$/);
 
-  // Bare #/admin opens the first admin page by order (Data Feeds, order 90).
-  // The page renders its own h1 too, so assert the shell page heading.
+  // Bare #/admin opens the first permitted admin page by order (Data Feeds,
+  // order 90). The hub renders no heading of its own beside the page's h1,
+  // and the breadcrumb is Jones One / Admin / Data Feeds.
   await page.evaluate(() => { globalThis.location.hash = '#/admin'; });
-  await expect(page.locator('.report-page-heading h1', { hasText: 'Data Feeds' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Data Feeds', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'Admin' })).toBeVisible();
 
   // Route ids are kind-checked: a report id under #/admin and an admin id
   // under #/report are both not found.
@@ -187,4 +200,82 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await page.evaluate(() => { globalThis.location.hash = '#/report/data-feeds'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+});
+
+test('admin gate: a viewer sees no Admin entry, no palette admin pages and no admin content', async ({ page }) => {
+  await mockMyAccess(page, ['DASH_Viewer']);
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: /Search/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Search pages and actions' });
+  await dialog.getByLabel('Search pages and actions').fill('Data Feeds');
+  await expect(dialog.getByRole('button', { name: /Data Feeds/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Admin sections' })).toHaveCount(0);
+});
+
+test('admin gate: technical sees Admin with Data Feeds only', async ({ page }) => {
+  await mockMyAccess(page, ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical']);
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await expect(page).toHaveURL(/#\/admin$/);
+  await expect(page.getByRole('heading', { name: 'Data Feeds', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+
+  const sections = page.getByRole('navigation', { name: 'Admin sections' });
+  await expect(sections.getByRole('button', { name: 'Data Feeds', exact: true })).toBeVisible();
+  for (const title of ['Snapshots', 'Admin Settings', 'Users & Access']) {
+    await expect(sections.getByRole('button', { name: title, exact: true })).toHaveCount(0);
+  }
+  await expect(sections.getByRole('heading', { name: 'Coming later' })).toHaveCount(0);
+
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/snapshots'; });
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Snapshots history' })).toHaveCount(0);
+});
+
+test('admin gate: admin sees all four sections and the Coming later list', async ({ page }) => {
+  await mockMyAccess(page);
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await expect(page).toHaveURL(/#\/admin$/);
+
+  const sections = page.getByRole('navigation', { name: 'Admin sections' });
+  for (const title of ['Data Feeds', 'Snapshots', 'Admin Settings', 'Users & Access']) {
+    await expect(sections.getByRole('button', { name: title, exact: true })).toBeVisible();
+  }
+  await expect(sections.getByRole('heading', { name: 'Coming later' })).toBeVisible();
+  await sections.getByRole('button', { name: 'Alerts and runbook', exact: true }).click();
+  await expect(page).toHaveURL(/#\/upcoming\/upcoming-alerts$/);
+  await expect(page.getByRole('heading', { name: 'Alerts and runbook', exact: true })).toBeVisible();
+  await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
+
+  await page.goBack();
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Snapshots', exact: true }).click();
+  await expect(page).toHaveURL(/#\/admin\/snapshots$/);
+  await expect(page.getByRole('heading', { name: 'Snapshots', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+});
+
+test('admin gate: a non-403 access failure shows Admin with an error state and no usable pages', async ({ page }) => {
+  await mockMyAccess(page, [], { status: 500 });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  const sections = page.getByRole('navigation', { name: 'Admin sections' });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await expect(sections).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Admin', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole('alert')).toContainText('Admin access could not be checked');
+  await expect(page.getByRole('alert')).toContainText('Synthetic access service unavailable');
+  await expect(sections.getByRole('button', { name: 'Data Feeds' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toHaveCount(0);
 });

@@ -52,7 +52,7 @@ async function summarisePaid(db: any, companies: string[], date_from?: string, d
     }
     if (row.entry_class !== 'DOWN_PAYMENT') group.observed = true;
     if (row.entry_class === 'VENDOR_PAYMENT') {
-      group.vendorTotal = String(row.total ?? '0');
+      group.vendorTotal = String(row.total);
       group.vendorLines = Number(row.lines);
     }
   }

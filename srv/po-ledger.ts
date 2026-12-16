@@ -64,12 +64,17 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     `SELECT COUNT(*) AS n FROM jod_raw_EKPO i WHERE i.load_id = '${load_id}' AND i.source = '${load.source}' AND i.MANDT = '${load.client}' ` +
     `AND NOT EXISTS (SELECT 1 FROM jod_raw_EKKO h WHERE h.load_id = i.load_id AND h.source = i.source AND h.MANDT = i.MANDT AND h.EBELN = i.EBELN)`);
   if (orphans) throw new Error('PO ledger item has no header');
-  const places: Record<string, number> = {};
-  for (const row of currencies) {
-    if (!/^\d+$/.test(String(row.CURRDEC)) || Number(row.CURRDEC) > 6) throw new Error('PO ledger currency precision is unsupported');
-    places[String(row.CURRKEY)] = Number(row.CURRDEC);
-  }
-  const decimals = (currency: string): number => places[currency] ?? 2;
+  // TCURX on QAS holds rows that are not currencies in use (keys like '11'..'14' with 11..14 places). Only a currency this ledger
+  // really values has to have usable places, so the check runs when a currency is looked up, never on the whole table
+  // (the first full run on jod-dev refused every PO measure because of those rows).
+  const places: Record<string, unknown> = {};
+  for (const row of currencies) places[String(row.CURRKEY)] = row.CURRDEC;
+  const decimals = (currency: string): number => {
+    if (!(currency in places)) return 2;
+    const raw = places[currency];
+    if (!/^\d+$/.test(String(raw)) || Number(raw) > 6) throw new Error('PO ledger currency precision is unsupported');
+    return Number(raw);
+  };
   // SAP stores amounts with two decimals; the external amount is the stored one shifted by the currency's places.
   const external = (stored: unknown, currency: string): Decimal => shiftDecimal(parseDecimal(String(stored)), 2 - decimals(currency));
   const companyCurrency = new Map<string, string>(companies.map((row: any) => [row.BUKRS, row.WAERS]));

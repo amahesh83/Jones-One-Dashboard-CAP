@@ -94,24 +94,28 @@ test('expected and built receipt keys agree on category, EKPO item, identity key
 
 // Identity and posting-date refusals: HSWAE equals the local currency (T001-WAERS, JPY), so the receipts
 // are otherwise valuable. Both selections must refuse the event: expected leaves it out (presentIdentity /
-// date) and the build throws (requireIdentity / date), writing no CORE row. requireIdentity rejects a
-// non-string, a blank value and any untrimmed value; both sides share exactly that predicate, so an
-// untrimmed key is refused, not trimmed into shape. Since F4 the build validates identity before its
+// dateProblem) and the build throws the named malformed_value STOP (requiredIdentity / dateProblem),
+// writing no CORE row. A structural key that is non-string, blank or untrimmed is refused, not trimmed
+// into shape; both sides share exactly that predicate. Since F4 the build validates identity before its
 // currency classification, so a mismatched HSWAE no longer skips these checks (it is listed instead).
+// Each named assertion checks the EKBE field the record names (F7 review: stronger than the old bare
+// sentence regexes, refusal still asserted).
+const malformedOn = (field_name) => (error) => error.code === 'malformed_value' && error.outcome === 'STOP'
+  && error.records[0].table_name === 'EKBE' && error.records[0].field_name === field_name;
 for (const [label, patch, message] of [
-  ['untrimmed BELNR', { BELNR: ' 5000000010 ' }, /receipt document key is missing or malformed/],
-  ['blank BELNR', { BELNR: '  ' }, /receipt document key is missing or malformed/],
-  ['untrimmed BUZEI', { BUZEI: ' 0001 ' }, /receipt line key is missing or malformed/],
-  ['blank EBELN', { EBELN: '' }, /PO key is missing or malformed/],
-  ['blank EBELP', { EBELP: '' }, /PO line key is missing or malformed/],
-  ['blank GJAHR', { GJAHR: '  ' }, /fiscal year key is missing or malformed/],
-  ['blank BUZEI', { BUZEI: '   ' }, /receipt line key is missing or malformed/],
-  ['blank ZEKKN', { ZEKKN: '' }, /account-assignment key is missing or malformed/],
+  ['untrimmed BELNR', { BELNR: ' 5000000010 ' }, malformedOn('BELNR')],
+  ['blank BELNR', { BELNR: '  ' }, malformedOn('BELNR')],
+  ['untrimmed BUZEI', { BUZEI: ' 0001 ' }, malformedOn('BUZEI')],
+  ['blank EBELN', { EBELN: '' }, malformedOn('EBELN')],
+  ['blank EBELP', { EBELP: '' }, malformedOn('EBELP')],
+  ['blank GJAHR', { GJAHR: '  ' }, malformedOn('GJAHR')],
+  ['blank BUZEI', { BUZEI: '   ' }, malformedOn('BUZEI')],
+  ['blank ZEKKN', { ZEKKN: '' }, malformedOn('ZEKKN')],
   // F7 (ruling 2): a receipt with no PO header in the load is a named orphan STOP (no LoadHeader
   // here, so no other-year excuse can be proved), whatever the old bare sentence said.
   ['missing PO header', { EBELN: '4500009999' }, (error) => error.code === 'orphan_item' && error.outcome === 'STOP'],
-  ['unusable BUDAT', { BUDAT: '20260230' }, /receipt posting date is invalid/],
-  ['blank BUDAT', { BUDAT: '' }, /receipt posting date is invalid/],
+  ['unusable BUDAT', { BUDAT: '20260230' }, malformedOn('BUDAT')],
+  ['blank BUDAT', { BUDAT: '' }, malformedOn('BUDAT')],
 ]) {
   test(`drift guard: ${label} is refused by both selections`, async () => {
     const db = await emptyDb();

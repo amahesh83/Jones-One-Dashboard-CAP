@@ -253,6 +253,35 @@ export function assertIndicator(value: unknown, allowed: readonly string[], ctx:
   throw new RunProblem('malformed_value', [recordOf(ctx, { value: String(value) })], 'STOP', 'build');
 }
 
+/**
+ * A currency code, or `null` when blank (the caller decides what a blank means: a listed
+ * blank document currency, or `company_currency_missing` for a company currency). A present
+ * but malformed code is the named `malformed_value` STOP (DQ-16) — this wraps the bare
+ * `currencyCode` helper in source-values.ts, whose throw must never escape a build directly
+ * (the F7 bare-error guard rejects direct calls to it in the F7-owned files).
+ */
+export function rawCurrencyCode(value: unknown, ctx: RawContext): string | null {
+  if (sapBlank(value)) return null;
+  const text = String(value);
+  if (!/^[A-Z]{3}$/.test(text)) {
+    throw new RunProblem('malformed_value', [recordOf(ctx, { value: text })], 'STOP', 'build');
+  }
+  return text;
+}
+
+/**
+ * A structural identity key (PO number, document key, fiscal year, …): a non-string, a blank
+ * (SAP blank, all spaces included) or an untrimmed value is the named `malformed_value` STOP
+ * (§3: a structural key is a STOP, never trimmed into shape or listed). The raw value is kept
+ * verbatim in the record; a blank keeps the `(blank)` marker the other blank records use.
+ */
+export function requiredIdentity(value: unknown, ctx: RawContext): string {
+  if (typeof value !== 'string' || !value.trim() || value !== value.trim()) {
+    throw new RunProblem('malformed_value', [recordOf(ctx, { value: sapBlank(value) ? '(blank)' : String(value) })], 'STOP', 'build');
+  }
+  return value;
+}
+
 /** See `DateProblem`: blank -> `{kind:'blank'}`, non-blank invalid -> `{kind:'invalid'}`, else `{kind:'ok'}`. */
 export function dateProblem(value: unknown, ctx: RawContext): DateProblem {
   try {

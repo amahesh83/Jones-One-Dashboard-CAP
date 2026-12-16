@@ -1,5 +1,6 @@
 // Run now: load from a synthetic source, build, stage against outside totals, publish; one run at a time; admin only.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import test, { after } from 'node:test';
@@ -435,6 +436,46 @@ test('the Received key-diff and the listed receipt are recorded under the run id
     ['only_in_control', '2026-01', 'LOCAL', 'JPY'],
   ]);
   for (const problem of problems.slice(1)) assert.match(problem.value, /\|5000000199\|0001\|/);
+});
+
+test('F7: the Received job in run-now stores a window-orphan LIST under its run id', async () => {
+  // The loader's EKBE slices are parent-driven (GJAHR = load year), so an other-year orphan receipt
+  // cannot be seeded through SRC tables; this drives the received JOBS entry in load/run-now.ts
+  // itself on a synthetic load — the exact code executeRun calls per measure — with its run id.
+  const ref = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  ref.model = cds.compile.for.nodejs(model);
+  const refLoad = await loadSynthetic(ref, 'purchasing');
+  await ref.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id: refLoad, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+  await buildReceived(ref, refLoad);
+  const totals = receivedTotals(await ref.run(SELECT.from('jod.core.ReceivedEvents')));
+
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  const load_id = await loadSynthetic(db, 'purchasing');
+  await db.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+  const [history] = await db.run(SELECT.from('jod.raw.EKBE').where({ load_id, MANDT: '300', VGABE: '1' }).limit(1));
+  const orphan = { ...history };
+  delete orphan.load_id;
+  delete orphan.source;
+  await db.run(cds.ql.INSERT.into('jod.raw.EKBE').entries({
+    ...orphan, load_id, source: 'synthetic', EBELN: '4599999998', BELNR: '5999999999', GJAHR: '2025',
+  }));
+  const job = JOBS.find((candidate) => candidate.measure === 'received');
+  const run_id = randomUUID();
+  const staged = await job.run(db, load_id, { read: async () => totals }, { db, load_id, year: '2026', client: '300', run_id });
+  assert.equal(staged.status, 'checked', 'the orphan carries no control contribution, so the stage still checks out');
+
+  // The orphan LIST record is persisted for this run (the received job's persistRunProblems call),
+  // and the build's DataNotes for the load carry the same orphan (F7 review: pin both writes).
+  const problems = await db.run(SELECT.from('jod.load.RunProblems')
+    .where({ run_id, measure: 'received', code: 'orphan_item' }));
+  assert.equal(problems.length, 1);
+  assert.deepEqual([problems[0].outcome, problems[0].table_name, problems[0].field_name, problems[0].document, problems[0].item],
+    ['LIST', 'EKBE', 'EBELN', '5999999999', '0001']);
+  const notes = await db.run(SELECT.from('jod.core.DataNotes')
+    .where({ load_id, measure: 'received', reason: 'orphan_item' }));
+  assert.equal(notes.length, 1);
+  assert.deepEqual([notes[0].outcome, notes[0].items], ['LIST', 1]);
 });
 
 test('older POs that the year\'s events point to are loaded but do not enter Committed', async () => {

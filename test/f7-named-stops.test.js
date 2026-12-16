@@ -6,6 +6,7 @@
 // (unusable CURRDEC). Synthetic data only. Assertions check the problem's code and record fields,
 // never the catalogue's sentence text.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
@@ -15,6 +16,8 @@ import { buildPaid } from '../srv/core-paid.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { buildAllocationFromLoad } from '../srv/core-allocation.ts';
+import { buildCommitted } from '../srv/core-committed.ts';
+import { persistMeasureExceptions } from '../srv/measure-exceptions.ts';
 import { ambiguousTcurfRecord, stopped } from '../srv/problem-values.ts';
 import { RunProblem, problemSummary } from '../srv/run-problems.ts';
 
@@ -367,6 +370,221 @@ test('TCURX: an incomplete extract is reference_table_incomplete, an unusable CU
   oneRecord(malformed, {
     company_code: 'S001', table_name: 'TCURX', field_name: 'CURRDEC', document: '4500000010', item: '00010', value: 'EUR',
   });
+});
+
+// --- Data-value dates, structural keys and currencies (DQ-16/DQ-12, review of b369ce5) -------
+// These were bare Errors allowlisted by the old guard: a malformed PO date escaped through the
+// bare `sapDate` helper, receipt dates and identity keys through local bare throws, a missing or
+// malformed company/PO currency through bare sentences, and a Paid posting date the same way.
+// Every one is now a named STOP with table/field/document/company and the raw value in its record.
+
+test('po-ledger: a malformed PO date is malformed_value naming EKKO/BEDAT, never the bare sapDate sentence', async (t) => {
+  const { db, load_id } = await scenario(t, 'purchasing');
+  await db.run(UPDATE('jod.raw.EKKO').set({ BEDAT: '20261340' }).where({ load_id, MANDT: '300', EBELN: '4500000001' }));
+  const problem = await problemOf(poLedger(db, load_id, '2026'));
+  assert.equal(problem.code, 'malformed_value');
+  oneRecord(problem, {
+    company_code: 'S001', table_name: 'EKKO', field_name: 'BEDAT', document: '4500000001', value: '20261340',
+  });
+});
+
+test('po-ledger: a malformed PO currency is malformed_value naming EKKO/WAERS and the raw code', async (t) => {
+  const { db, load_id } = await scenario(t, 'purchasing');
+  await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'EU' }).where({ load_id, MANDT: '300', EBELN: '4500000001' }));
+  const problem = await problemOf(poLedger(db, load_id, '2026'));
+  assert.equal(problem.code, 'malformed_value');
+  const [record] = problem.records;
+  assert.deepEqual(
+    [record.company_code, record.table_name, record.field_name, record.document, record.value],
+    ['S001', 'EKKO', 'WAERS', '4500000001', 'EU']);
+  assert.ok(record.item, 'the record names the PO line');
+});
+
+test('po-ledger: a company missing from T001 or with a blank currency is company_currency_missing; a malformed one is malformed_value', async (t) => {
+  const missing = await scenario(t, 'purchasing');
+  await missing.db.run(UPDATE('jod.raw.EKKO').set({ BUKRS: 'ZZ99' }).where({ load_id: missing.load_id, EBELN: '4500000001' }));
+  const missingProblem = await problemOf(poLedger(missing.db, missing.load_id, '2026'));
+  assert.equal(missingProblem.code, 'company_currency_missing');
+  const [missingRecord] = missingProblem.records;
+  assert.deepEqual(
+    [missingRecord.company_code, missingRecord.table_name, missingRecord.field_name, missingRecord.document],
+    ['ZZ99', 'T001', 'WAERS', '4500000001']);
+
+  const blank = await scenario(t, 'purchasing');
+  await blank.db.run(UPDATE('jod.raw.T001').set({ WAERS: '' }).where({ load_id: blank.load_id, BUKRS: 'S001' }));
+  const blankProblem = await problemOf(poLedger(blank.db, blank.load_id, '2026'));
+  assert.equal(blankProblem.code, 'company_currency_missing');
+  assert.equal(blankProblem.records[0].company_code, 'S001');
+  assert.equal(blankProblem.records[0].table_name, 'T001');
+  assert.equal(blankProblem.records[0].field_name, 'WAERS');
+
+  const malformed = await scenario(t, 'purchasing');
+  await malformed.db.run(UPDATE('jod.raw.T001').set({ WAERS: 'JP' }).where({ load_id: malformed.load_id, BUKRS: 'S001' }));
+  const malformedProblem = await problemOf(poLedger(malformed.db, malformed.load_id, '2026'));
+  assert.equal(malformedProblem.code, 'malformed_value');
+  oneRecord(malformedProblem, {
+    company_code: 'S001', table_name: 'T001', field_name: 'WAERS', document: '4500000001', value: 'JP',
+  });
+});
+
+test('core-received: a malformed receipt posting date is malformed_value naming EKBE/BUDAT', async (t) => {
+  const { db, load_id } = await scenario(t, 'purchasing');
+  await db.run(UPDATE('jod.raw.EKBE').set({ BUDAT: '20260230' })
+    .where({ load_id, MANDT: '300', EBELN: '4500000001', BELNR: '5000000100', VGABE: '1' }));
+  const problem = await problemOf(buildReceived(db, load_id));
+  assert.equal(problem.code, 'malformed_value');
+  oneRecord(problem, {
+    company_code: 'S001', table_name: 'EKBE', field_name: 'BUDAT', document: '4500000001', item: '00010', value: '20260230',
+  });
+});
+
+test('core-received: a blank receipt document key is malformed_value naming EKBE/BELNR with the blank marker', async (t) => {
+  const { db, load_id } = await scenario(t, 'purchasing');
+  await db.run(UPDATE('jod.raw.EKBE').set({ BELNR: '' })
+    .where({ load_id, MANDT: '300', EBELN: '4500000001', BELNR: '5000000100', VGABE: '1' }));
+  const problem = await problemOf(buildReceived(db, load_id));
+  assert.equal(problem.code, 'malformed_value');
+  oneRecord(problem, {
+    company_code: 'S001', table_name: 'EKBE', field_name: 'BELNR', document: '4500000001', item: '00010', value: '(blank)',
+  });
+});
+
+test('core-received: a company with no T001 currency is the named company_currency_missing STOP, naming the company', async (t) => {
+  const { db, load_id } = await scenario(t, 'purchasing');
+  await db.run(cds.ql.DELETE.from('jod.raw.T001').where({ load_id, BUKRS: 'S001' }));
+  const problem = await problemOf(buildReceived(db, load_id));
+  assert.equal(problem.code, 'company_currency_missing');
+  const [record] = problem.records;
+  assert.deepEqual(
+    [record.company_code, record.table_name, record.field_name, record.document, record.item],
+    ['S001', 'T001', 'WAERS', '4500000001', '00010']);
+});
+
+test('core-paid: a malformed posting date is malformed_value naming BKPF/BUDAT, never the bare sentence', async (t) => {
+  const { db, load_id } = await scenario(t, 'paid');
+  await db.run(UPDATE('jod.raw.BKPF').set({ BUDAT: '20260230' })
+    .where({ load_id, MANDT: '300', BUKRS: 'S001', BELNR: '1500000006', GJAHR: '2026' }));
+  const problem = await problemOf(buildPaid(db, load_id));
+  assert.equal(problem.code, 'malformed_value');
+  oneRecord(problem, {
+    company_code: 'S001', table_name: 'BKPF', field_name: 'BUDAT', document: '1500000006', value: '20260230',
+  });
+});
+
+// --- Counted non-PO RBCO amounts and Paid down-payment indicators (review of b369ce5) ---------
+
+test('core-invoiced: a blank amount on a counted non-PO RBCO line is blank_amount_text naming RBCO/RBKP/WRBTR', async (t) => {
+  const { db, load_id } = await scenario(t, 'non-po');
+  await db.run(UPDATE('jod.raw.RBCO').set({ WRBTR: null })
+    .where({ load_id, MANDT: '300', BELNR: '5100000009', BUZEI: '000001', COBL_NR: '0001' }));
+  const problem = await problemOf(buildInvoiced(db, load_id));
+  assert.equal(problem.code, 'blank_amount_text');
+  oneRecord(problem, {
+    company_code: 'S003', table_name: 'RBCO/RBKP', field_name: 'WRBTR', document: 'MM-2025-5100000009',
+    item: '000001-0001', currency_document: 'EUR', value: 'blank',
+  });
+});
+
+test('core-paid: a blank or unknown SHKZG on a down-payment line is unknown_code, never a silent drop', async (t) => {
+  for (const [label, raw, value] of [['blank', '', '(blank)'], ['unknown', 'X', 'X']]) {
+    const { db, load_id } = await scenario(t, 'paid');
+    await db.run(UPDATE('jod.raw.BSAK').set({ SHKZG: raw })
+      .where({ load_id, MANDT: '300', BUKRS: 'S001', BELNR: '1500000006', BUZEI: '001' }));
+    const problem = await problemOf(buildPaid(db, load_id));
+    assert.equal(problem.code, 'unknown_code', label);
+    oneRecord(problem, {
+      company_code: 'S001', table_name: 'BSIK/BSAK', field_name: 'SHKZG', document: '1500000006', item: '001', value,
+    });
+  }
+});
+
+// --- Orphan LIST persistence: RunProblems by run and DataNotes by load (review of b369ce5) ----
+// The classification itself is covered above; these pin the writes: a ledger build (Committed)
+// records its ledger orphans itself, and Paid/Invoiced exceptions go through the stage writer
+// (persistMeasureExceptions, srv/paid-publish.ts and srv/publish.ts stageInvoiced). Received's
+// run-level write is pinned in test/run-now.test.js (the received job in load/run-now.ts).
+
+test('ledger orphans listed by a ledger build are persisted: DataNotes by load and RunProblems by run', async (t) => {
+  const { db, load_id } = await scenario(t, 'purchasing');
+  await insert(db, load_id, 'TCURF', { KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 });
+  const [item] = await db.run(SELECT.from('jod.raw.EKPO').where({ load_id, MANDT: '300', EBELN: '4500000001', EBELP: '00010' }));
+  const [history] = await db.run(SELECT.from('jod.raw.EKBE').where({ load_id, MANDT: '300', VGABE: '1' }).limit(1));
+  await insert(db, load_id, 'EKPO', { ...item, EBELN: '4599999999' });
+  await insert(db, load_id, 'EKBE', { ...history, EBELN: '4599999999', GJAHR: '2025' });
+  const ledger = await poLedger(db, load_id, '2026');
+  assert.equal(ledger.orphanRecords.length, 1);
+  // Committed's build controls: the unsigned nets of the valued lines, per basis, company and currency.
+  const placesOf = { BHD: 3, JPY: 0, EUR: 2 };
+  const totals = new Map();
+  const add = (basis, company, currency, amount, places) => {
+    const key = JSON.stringify([basis, company, currency]);
+    const found = totals.get(key) ?? { basis, company_code: company, currency, count: 0, units: 0n, places };
+    found.count += 1; found.units += BigInt(amount.replace('.', ''));
+    totals.set(key, found);
+  };
+  for (const line of ledger.lines) {
+    add('DOCUMENT', line.company_code, line.currency_document, line.net_document, placesOf[line.currency_document]);
+    add('LOCAL', line.company_code, line.currency_local, line.net_local, placesOf[line.currency_local]);
+  }
+  const text = (units, places) => (places === 0 ? String(units) : `${units / 10n ** BigInt(places)}.${String(units % 10n ** BigInt(places)).padStart(places, '0')}`);
+  const controls = [...totals.values()].map((found) => ({ basis: found.basis, company_code: found.company_code,
+    currency: found.currency, count: found.count, total: text(found.units, found.places) }));
+  const run_id = randomUUID();
+  await buildCommitted(db, load_id, controls, { year: '2026', run_id });
+  const notes = await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, measure: 'committed', reason: 'orphan_item' }));
+  assert.equal(notes.length, 1);
+  assert.deepEqual([notes[0].outcome, notes[0].items, notes[0].table_name, notes[0].field_name],
+    ['LIST', 1, 'EKPO', 'EBELN']);
+  const problems = await db.run(SELECT.from('jod.load.RunProblems').where({ run_id, measure: 'committed', code: 'orphan_item' }));
+  assert.equal(problems.length, 1);
+  assert.deepEqual([problems[0].outcome, problems[0].table_name, problems[0].field_name, problems[0].document, problems[0].item],
+    ['LIST', 'EKPO', 'EBELN', '4599999999', '00010']);
+});
+
+test('paid orphans listed by the build are persisted through the stage writer: RunProblems and DataNotes', async (t) => {
+  const { db, load_id } = await scenario(t, 'paid');
+  const [item] = await db.run(SELECT.from('jod.raw.BSAK').where({ load_id, MANDT: '300', BUKRS: 'S001', BELNR: '1500000001', BUZEI: '001' }));
+  await insert(db, load_id, 'BSAK', { ...item, BELNR: '1500000099', GJAHR: '2025' });
+  const built = await buildPaid(db, load_id);
+  const orphans = built.exceptions.filter((exception) => exception.code === 'orphan_item');
+  assert.equal(orphans.length, 1);
+  assert.deepEqual(
+    [orphans[0].record.company_code, orphans[0].record.table_name, orphans[0].record.field_name,
+      orphans[0].record.document, orphans[0].record.item],
+    ['S001', 'BSIK/BSAK', 'BELNR', '1500000099', '001']);
+  const run_id = randomUUID();
+  await persistMeasureExceptions(db, { run_id, load_id, measure: 'paid' }, built.exceptions);
+  const problems = await db.run(SELECT.from('jod.load.RunProblems').where({ run_id, measure: 'paid', code: 'orphan_item' }));
+  assert.equal(problems.length, 1);
+  assert.deepEqual([problems[0].outcome, problems[0].company_code, problems[0].document, problems[0].item],
+    ['LIST', 'S001', '1500000099', '001']);
+  const notes = await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, measure: 'paid', reason: 'orphan_item' }));
+  assert.equal(notes.length, 1);
+  assert.deepEqual([notes[0].outcome, notes[0].items], ['LIST', 1]);
+});
+
+test('invoiced orphans listed by the build are persisted through the stage writer: RunProblems and DataNotes', async (t) => {
+  const { db, load_id } = await scenario(t, 'invoiced');
+  const [history] = await db.run(SELECT.from('jod.raw.EKBE').where({ load_id, MANDT: '300', VGABE: '2' }).limit(1));
+  const historyFields = { ...history };
+  delete historyFields.load_id;
+  delete historyFields.source;
+  await insert(db, load_id, 'EKBE', { ...historyFields, EBELN: '4599999997', GJAHR: '2025' });
+  const built = await buildInvoiced(db, load_id);
+  const orphans = built.exceptions.filter((exception) => exception.code === 'orphan_item');
+  assert.equal(orphans.length, 1);
+  assert.deepEqual(
+    [orphans[0].record.table_name, orphans[0].record.field_name, orphans[0].record.document],
+    ['EKBE', 'EBELN', `MM-2025-${history.BELNR}`]);
+  const run_id = randomUUID();
+  await persistMeasureExceptions(db, { run_id, load_id, measure: 'invoiced' }, built.exceptions);
+  const problems = await db.run(SELECT.from('jod.load.RunProblems').where({ run_id, measure: 'invoiced', code: 'orphan_item' }));
+  assert.equal(problems.length, 1);
+  assert.deepEqual([problems[0].outcome, problems[0].table_name, problems[0].field_name, problems[0].document],
+    ['LIST', 'EKBE', 'EBELN', `MM-2025-${history.BELNR}`]);
+  const notes = await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, measure: 'invoiced', reason: 'orphan_item' }));
+  assert.equal(notes.length, 1);
+  assert.deepEqual([notes[0].outcome, notes[0].items], ['LIST', 1]);
 });
 
 // --- Injection-safe record values ---------------------------------------------------------

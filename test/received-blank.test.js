@@ -234,7 +234,7 @@ for (const [label, patch, pattern] of [
   ['a malformed SHKZG', async (db, load_id) => db.run(UPDATE('jod.raw.EKBE').set({ SHKZG: 'X' }).where({ load_id, EBELN: '4500000020', BELNR: '5000000040' })),
     (error) => error.code === 'unknown_code' && error.records[0].field_name === 'SHKZG' && error.records[0].value === 'X'],
   ['a company missing from T001', async (db, load_id) => db.run(DELETE.from('jod.raw.T001').where({ load_id })),
-    /company not in T001/],
+    (error) => error.code === 'company_currency_missing' && error.records[0].table_name === 'T001' && error.records[0].field_name === 'WAERS'],
   ['an incomplete TCURX extract', async (db, load_id) => {
     await db.run(DELETE.from('jod.raw.TCURX').where({ load_id, CURRKEY: 'BHD' }));
     await db.run(UPDATE('jod.load.LoadLog').set({ status: 'error' }).where({ load_id, table_name: 'TCURX' }));

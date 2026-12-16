@@ -5,31 +5,41 @@ import cds from '@sap/cds';
 import { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { calculateReceivedEvent } from './measures/received.ts';
 import { knownSource } from './load-source.ts';
-import { sapBlank, sapDate, SAP_DATS_BLANK, tcurxCompleteForLoad } from './source-values.ts';
+import { sapBlank, SAP_DATS_BLANK, tcurxCompleteForLoad } from './source-values.ts';
 import { addTo } from './group.ts';
 import { NO_SUPPLIER } from './measures/po-counts.ts';
-import { ambiguousTcurfRecord, assertIndicator, compositeValue, loadYearFor, orphanClassByEkbe, parseRawAmount, rawCurrencyPlaces, stopped, type RawContext } from './problem-values.ts';
+import { ambiguousTcurfRecord, assertIndicator, compositeValue, dateProblem, loadYearFor, orphanClassByEkbe, parseRawAmount, rawCurrencyCode, rawCurrencyPlaces, stopped, type RawContext } from './problem-values.ts';
 import { RunProblem, type ProblemRecord } from './run-problems.ts';
 import { selectQuoted } from '../load/sql.ts';
 
 const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
 const flag = (value: unknown): 'Y' | 'N' => (value === 'X' ? 'Y' : 'N');
 const ZERO: Decimal = { coefficient: 0n, scale: 0 };
-const iso = (value: string): string => `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
 /** SAP's blank DATS value, for the cohort test only: a PO with no date is never assigned to a year. */
 const blankDats = (value: unknown): boolean => sapBlank(value) || String(value).trim() === SAP_DATS_BLANK;
 /** PO numbers per block of item and history reads. */
 export const LEDGER_BLOCK = 2000;
 
-/** TCURF stores the validity date inverted (99999999 minus the date). */
+/**
+ * TCURF stores the validity date inverted (99999999 minus the date). The non-throwing form is
+ * what the ledger uses: an unreadable GDATU becomes the caller's named `malformed_value` STOP
+ * with the line's company and keys (the bare sentence this replaced was caught and relabelled
+ * at the one call site, invisible to the F7 guard). The exported throwing form stays for any
+ * other caller and now throws that same named problem (no company/document context available).
+ */
+function factorDateOrNull(value: unknown): string | null {
+  const text = String(value ?? '');
+  if (!/^\d{8}$/.test(text)) return null;
+  const checked = dateProblem(String(99_999_999 - Number(text)).padStart(8, '0'), { table_name: 'TCURF', field_name: 'GDATU' });
+  return checked.kind === 'ok' ? checked.iso : null;
+}
+
 export function factorDate(value: string): string {
-  if (!/^\d{8}$/.test(value)) throw new Error('TCURF date is invalid');
-  const inverted = String(99_999_999 - Number(value)).padStart(8, '0');
-  const result = iso(inverted);
-  if (Number.isNaN(Date.parse(`${result}T00:00:00Z`)) || new Date(`${result}T00:00:00Z`).toISOString().slice(0, 10) !== result) {
-    throw new Error('TCURF date is invalid');
+  const valid = factorDateOrNull(value);
+  if (valid === null) {
+    throw new RunProblem('malformed_value', [{ table_name: 'TCURF', field_name: 'GDATU', value: String(value ?? '') }]);
   }
-  return result;
+  return valid;
 }
 
 export interface LedgerLine {
@@ -184,7 +194,18 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   // must refuse, never be silently skipped because its year prefix does not match the requested year
   // (ruling 2). A blank date stays blank (no year, period unknown).
   const poDates = new Map<string, string | null>();
-  for (const order of orders.values()) poDates.set(String(order.EBELN), sapDate(order.BEDAT));
+  for (const order of orders.values()) {
+    // Wired through dateProblem (F7 review): a present but malformed BEDAT is the named
+    // malformed_value STOP with the header's company and PO number, never the bare helper
+    // sentence the direct call used to escape with. Blank (incl. 00000000) stays null.
+    const checked = dateProblem(order.BEDAT, {
+      company_code: order.BUKRS ? String(order.BUKRS) : undefined,
+      table_name: 'EKKO', field_name: 'BEDAT',
+      document: order.EBELN ? String(order.EBELN) : undefined,
+    });
+    if (checked.kind === 'invalid') throw checked.problem;
+    poDates.set(String(order.EBELN), checked.kind === 'ok' ? checked.iso : null);
+  }
 
   const lines: LedgerLine[] = [];
   const excluded: LedgerExclusion[] = [];
@@ -220,8 +241,26 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     // which takes precedence over 'no PO rate' so the cause is not hidden. A currency that is present but malformed,
     // or a company without a usable currency, still stops the load.
     const blankCurrency = sapBlank(order.WAERS);
-    if (!local || !/^[A-Z]{3}$/.test(local) || (!blankCurrency && !/^[A-Z]{3}$/.test(order.WAERS))) {
-      throw new Error(`PO ledger company or PO currency is missing: ${currencyOffenders(cohort.map((number) => orders.get(number)), companyCurrency)}`);
+    // Company currency is configuration (F7 review): missing or blank is the named
+    // company_currency_missing STOP, a present but malformed code (company or PO) is
+    // malformed_value — both naming the company, table/field, PO and line and the raw code.
+    // A blank PO currency stays listed below ('blank PO currency'), never valued.
+    if (local == null || sapBlank(local)) {
+      throw new RunProblem('company_currency_missing', [{
+        company_code: String(order.BUKRS), table_name: 'T001', field_name: 'WAERS',
+        document: String(item.EBELN), item: String(item.EBELP),
+      }]);
+    }
+    // Validation only: the validated text is `local`/`order.WAERS` themselves below.
+    rawCurrencyCode(local, {
+      company_code: String(order.BUKRS), table_name: 'T001', field_name: 'WAERS',
+      document: String(item.EBELN), item: String(item.EBELP),
+    });
+    if (!blankCurrency) {
+      rawCurrencyCode(order.WAERS, {
+        company_code: String(order.BUKRS), table_name: 'EKKO', field_name: 'WAERS',
+        document: String(item.EBELN), item: String(item.EBELP),
+      });
     }
     const category = CATEGORIES[order.BSTYP] ?? 'UNKNOWN';
     assertIndicator(item.LOEKZ, ['', 'L', 'S'], { company_code: String(order.BUKRS), table_name: 'EKPO',
@@ -310,10 +349,8 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     if (order.WAERS !== local) {
       const matching = (byPair.get(`M\0${order.WAERS}\0${local}`) ?? [])
         .map((factor: any) => {
-          let valid: string;
-          try {
-            valid = factorDate(String(factor.GDATU));
-          } catch {
+          const valid = factorDateOrNull(factor.GDATU);
+          if (valid === null) {
             throw new RunProblem('malformed_value', [{ company_code: String(order.BUKRS), table_name: 'TCURF',
               field_name: 'GDATU', document: String(item.EBELN), item: String(item.EBELP), value: String(factor.GDATU ?? '') }]);
           }
@@ -415,8 +452,9 @@ export function ledgerNotes(load_id: string, measure: string, excluded: LedgerEx
   return [...counts.values()].map((note) => ({ load_id, measure, ...note }));
 }
 
-// Diagnosis for the refusal above: the distinct company / currency pairs that are unusable among the cohort's POs, with PO counts.
-// Codes only (company code, currency key, how it fails), never a PO number or an amount.
+// Diagnosis over a cohort's POs: the distinct company / currency pairs that are unusable, with PO counts.
+// Codes only (company code, currency key, how it fails), never a PO number or an amount. Kept exported
+// for tests/diagnosis; the ledger refusal itself is the named STOP in ledgerBlock above (F7 review).
 export function currencyOffenders(orders: any[], companyCurrency: Map<string, string>, limit = 8): string {
   const found = new Map<string, number>();
   for (const order of orders) {

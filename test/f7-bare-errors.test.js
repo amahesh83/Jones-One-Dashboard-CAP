@@ -18,24 +18,16 @@ const ROOT = new URL('../srv/', import.meta.url);
 
 // [file, exact message expression (whitespace-normalised), category]
 const ALLOWLIST = [
-  ['po-ledger.ts', "'TCURF date is invalid'", 'control'],
   ['po-ledger.ts', "'PO ledger needs a four-digit year'", 'control'],
   ['po-ledger.ts', "'Unknown load'", 'control'],
   ['po-ledger.ts', "'Load has no recognised source label'", 'control'],
   ['po-ledger.ts', "'PO ledger block size must be a positive whole number'", 'control'],
   ['po-ledger.ts', "'PO ledger load key is not plain'", 'control'],
-  ['po-ledger.ts', '`PO ledger company or PO currency is missing: ${currencyOffenders(cohort.map((number) => orders.get(number)), companyCurrency)}`', 'control'],
 
-  ['core-received.ts', '`Received ${label} is invalid`', 'deferred-F9'],
-  ['core-received.ts', "'Received TCURF date is invalid'", 'control'],
-  ['core-received.ts', '`Received ${label} is missing or malformed`', 'deferred-F9'],
   ['core-received.ts', "'Received categories must be a nonempty subset of F, K and L'", 'control'],
   ['core-received.ts', "'Unknown load'", 'control'],
   ['core-received.ts', "'Load has no recognised source label'", 'control'],
-  ['core-received.ts', "'Received company is missing from T001'", 'F4-F6-owned'],
-  ['core-received.ts', "'Received company currency is blank'", 'F4-F6-owned'],
 
-  ['core-paid.ts', "'Paid source date is invalid'", 'deferred-F9'],
   ['core-paid.ts', "'Paid reversal reference is ambiguous in the load'", 'control'],
   ['core-paid.ts', "'Paid reversal target is not a payment document'", 'control'],
   ['core-paid.ts', "'Paid reversal links are contradictory'", 'control'],
@@ -142,6 +134,19 @@ function unlisted(sources, allowlist) {
     .map((message) => `${file}: ${message}`));
 }
 
+// Helpers in source-values.ts that throw a bare Error for a bad raw value. A literal-throw scan
+// cannot see them (their throw lives in another file), so an F7-owned file must never call one
+// directly: it routes through problem-values.ts (dateProblem, rawCurrencyCode, ...). Imports and
+// prose do not count, because only a call has `(` after the name.
+const BARE_THROWING_HELPERS = ['sapDate', 'currencyCode'];
+
+/** `${helper}(` for every bare-throwing helper called in `text`. */
+function helperCalls(text) {
+  return BARE_THROWING_HELPERS
+    .filter((helper) => new RegExp(`\\b${helper}\\s*\\(`).test(text))
+    .map((helper) => `${helper}(`);
+}
+
 test('every bare Error in the F7-owned files is a reviewed allowlist entry', () => {
   const sources = FILES.map((file) => ({ file, text: readFileSync(new URL(file, ROOT), 'utf8') }));
   assert.deepEqual(unlisted(sources, ALLOWLIST), []);
@@ -165,4 +170,15 @@ test('the guard itself catches an unlisted throw, including a nested template ex
   ].join('\n') }];
   const allowlist = [['po-ledger.ts', "'known'", 'control']];
   assert.deepEqual(unlisted(sources, allowlist), ["po-ledger.ts: `bad ${rows.map((row) => row.key).join(', ')}`"]);
+});
+
+test('no F7-owned file calls a bare-throwing source helper directly', () => {
+  const found = FILES.flatMap((file) => helperCalls(readFileSync(new URL(file, ROOT), 'utf8'))
+    .map((call) => `${file}: ${call}`));
+  assert.deepEqual(found, []);
+});
+
+test('the helper guard itself catches a direct call, and ignores imports and prose', () => {
+  assert.deepEqual(helperCalls('const day = sapDate(row.BEDAT); const code = currencyCode(row.WAERS);'), ['sapDate(', 'currencyCode(']);
+  assert.deepEqual(helperCalls("import { sapDate } from './source-values.ts'; // sapDate is wrapped by dateProblem"), []);
 });

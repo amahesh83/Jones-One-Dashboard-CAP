@@ -3,8 +3,8 @@ import { calculatePaidDetails, classifyPaidRow, paidRowSign, type PaidClass, typ
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
 import { sapBlank, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
-import { RunProblem } from './run-problems.ts';
-import { assertIndicator, compositeValue, loadYearFor, orphanClassByGjahr, parseRawAmount, rawCurrencyPlaces, stopped, type RawContext } from './problem-values.ts';
+import { RunProblem, type ProblemRecord } from './run-problems.ts';
+import { assertIndicator, compositeValue, dateProblem, loadYearFor, orphanClassByGjahr, parseRawAmount, rawCurrencyPlaces, stopped, type RawContext } from './problem-values.ts';
 import { contribution, type ExceptionContribution, type MeasureException } from './measure-exceptions.ts';
 
 const PAYMENT_TYPES = new Set(['ZP', 'KZ']);
@@ -23,20 +23,38 @@ interface DaySource { table_name: string; row: any; field_name: string }
 const sapDay = (value: unknown, source?: DaySource): string | undefined => {
   const text = String(value ?? '');
   if (!/^\d{8}$/.test(text) || text === '00000000') return undefined;
+  const ctx: RawContext = {
+    company_code: source?.row?.BUKRS ? String(source.row.BUKRS) : undefined,
+    table_name: source?.table_name ?? 'BKPF', field_name: source?.field_name ?? 'BUDAT',
+    document: source?.row?.BELNR ? String(source.row.BELNR) : undefined,
+    item: source?.row?.BUZEI ? String(source.row.BUZEI) : undefined,
+  };
   // A present date in year 0000 is malformed, never a real day: only 00000000 is blank (§11.1 #3).
   // JavaScript's Date accepts 0000-01-01, so without this it would be counted as a month that never was.
   if (text.startsWith('0000')) {
-    throw new RunProblem('malformed_value', [{
-      company_code: source?.row?.BUKRS ? String(source.row.BUKRS) : undefined,
-      table_name: source?.table_name ?? 'BKPF', field_name: source?.field_name ?? 'BUDAT',
-      document: source?.row?.BELNR ? String(source.row.BELNR) : undefined,
-      item: source?.row?.BUZEI ? String(source.row.BUZEI) : undefined, value: text,
-    }]);
+    const record: ProblemRecord = {
+      company_code: ctx.company_code, table_name: ctx.table_name, field_name: ctx.field_name,
+      document: ctx.document, item: ctx.item, value: text,
+    };
+    for (const key of Object.keys(record) as (keyof ProblemRecord)[]) if (record[key] === undefined) delete record[key];
+    throw new RunProblem('malformed_value', [record]);
   }
-  const day = `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
-  const date = new Date(`${day}T00:00:00Z`);
-  if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== day) throw new Error('Paid source date is invalid');
-  return day;
+  // An unusable present date is the shared named malformed_value STOP (F7 review, DQ-16), with
+  // the source row's company/document/line: never the bare sentence this helper used to throw.
+  const checked = dateProblem(text, ctx);
+  if (checked.kind === 'invalid') throw checked.problem;
+  return checked.kind === 'ok' ? checked.iso : undefined;
+};
+
+/**
+ * A down-payment line's SHKZG selects whether the row is counted, so it is validated first:
+ * a blank or unknown indicator is a broken extract (unknown_code STOP naming the line), never
+ * a silent drop (F7 review, DQ-13). H stays allowed and keeps the existing selection rules.
+ */
+const assertDownPaymentIndicator = (item: any): void => {
+  if (!DOWN_PAYMENTS.has(String(item.UMSKZ ?? ''))) return;
+  assertIndicator(item.SHKZG, ['S', 'H'], { company_code: String(item.BUKRS), table_name: 'BSIK/BSAK',
+    field_name: 'SHKZG', document: String(item.BELNR), item: String(item.BUZEI) });
 };
 
 const headerKey = (row: any) => `${row.BUKRS}\0${row.GJAHR}\0${row.BELNR}`;
@@ -311,6 +329,8 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     const reversed = pair.header ? sapDay(pair.header.BUDAT, { table_name: 'BKPF', row: pair.header, field_name: 'BUDAT' }) : undefined;
     const originalItems = (itemsByDocument.get(originalKey) ?? []).filter((item) => {
       const special = String(item.UMSKZ ?? '');
+      // Validate before selecting: a down-payment row with a blank/unknown SHKZG must STOP, not vanish.
+      assertDownPaymentIndicator(item);
       return (paymentKey.get(String(item.BSCHL)) === true && !special) || (DOWN_PAYMENTS.has(special) && item.SHKZG === 'S');
     });
     const fallback = originalItems.map((item) => sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' })).find(Boolean);
@@ -344,9 +364,13 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
       const posting = String(item.BSCHL);
       const special = String(item.UMSKZ ?? '');
       if (DOWN_PAYMENT_REQUESTS.has(special)) continue;
-      if (DOWN_PAYMENTS.has(special) && item.SHKZG === 'S') {
-        emit(item, header, 'DOWN_PAYMENT', posted, false, String(header.BELNR));
-        continue;
+      if (DOWN_PAYMENTS.has(special)) {
+        // Validate before the S test: a blank/unknown SHKZG on a down-payment row is a STOP, never a silent drop.
+        assertDownPaymentIndicator(item);
+        if (item.SHKZG === 'S') {
+          emit(item, header, 'DOWN_PAYMENT', posted, false, String(header.BELNR));
+          continue;
+        }
       }
       if (special || paymentKey.get(posting) !== true) continue;
       // Open payments on account have neither clearing nor explicit invoice evidence (P8).

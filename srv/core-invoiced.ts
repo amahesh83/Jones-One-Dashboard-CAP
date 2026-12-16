@@ -197,11 +197,16 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
       skip(company, 'G/L lines: foreign currency, no local amount available');
       continue;
     }
+    // The counted branch validates its amount exactly like the blank-currency branch (F7 review):
+    // a blank or malformed RBCO-WRBTR is a named STOP with the invoice document and RBCO line,
+    // never the bare decimal() sentence normalizeSourceRows would throw for it (DQ-9/DQ-16).
+    const amount = rawAmount(r.WRBTR, { company_code: String(company), table_name: 'RBCO/RBKP', field_name: 'WRBTR',
+      document: documentKey, item: itemKey, currency_document: sapBlank(header.WAERS) ? undefined : String(header.WAERS) });
     sources.push({
       source: 'GL', company_code: company, status: header.RBSTAT, has_po_lines,
       document_key: documentKey, line_key: itemKey, posting_date: header.BUDAT,
-      debit_credit: r.SHKZG, document_amount: r.WRBTR, currency_document: header.WAERS,
-      local_amount: r.WRBTR, currency_local: header.WAERS, company_currency: currencies[company],
+      debit_credit: r.SHKZG, document_amount: amount, currency_document: header.WAERS,
+      local_amount: amount, currency_local: header.WAERS, company_currency: currencies[company],
     });
     supplierByLine.set(sourceKey({ company_code: company, document_key: documentKey,
       line_key: itemKey }), header.LIFNR || null);

@@ -114,7 +114,9 @@ test('Received refuses a blank source document key before CORE or publication', 
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   const load_id = await seed(app.db, { blankReceipt: true });
-  await assert.rejects(buildReceived(app.db, load_id), /receipt document key is missing or malformed/);
+  // F7 review: a blank structural key is the named malformed_value STOP on EKBE/BELNR, not a bare sentence.
+  await assert.rejects(buildReceived(app.db, load_id), (error) => error.code === 'malformed_value' && error.outcome === 'STOP'
+    && error.records[0].table_name === 'EKBE' && error.records[0].field_name === 'BELNR');
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
   assert.equal(rows.length, 0);
 });

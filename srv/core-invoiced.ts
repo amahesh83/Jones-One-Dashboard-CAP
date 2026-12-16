@@ -2,10 +2,11 @@
 // every sign, tax and exclusion rule stays in invoiced.ts.
 import cds from '@sap/cds';
 import { calculateInvoiced, normalizeSourceRows, type InvoiceOptions, type SourceRow } from './invoiced.ts';
-import { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
 import { calculateSupplierClasses } from './measures/supplier-classes.ts';
 import { currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
 import { contribution, type MeasureException } from './measure-exceptions.ts';
+import { RunProblem } from './run-problems.ts';
 
 // The reference app's default purchasing document categories: purchase orders only.
 const PO_CATEGORIES = ['F'];
@@ -103,30 +104,36 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
     const header = headers.get(invoice(r));
     if (!header) throw new Error('RBCO line without an invoice header');
     const company = header.BUKRS;
-    if (!currencies[company]) throw new Error('Company without a currency in T001');
+    // T001 is configuration: name it as a RunProblem, never a bare message (the other builds already do).
+    if (!currencies[company]) {
+      throw new RunProblem('company_currency_missing', [{ company_code: String(company), table_name: 'T001', field_name: 'WAERS' }]);
+    }
+    const documentKey = `MM-${invoice(r)}`;
+    const itemKey = `${r.BUZEI}-${r.COBL_NR}`;
     const has_po_lines = withPoLines.has(invoice(r));
     // PO amounts come from EKBE: receipts without RSEG rows would count the invoice twice.
     if (!has_po_lines && withReceipts.has(invoice(r))) {
       throw new Error('Invoice document counted as both PO-based and non-PO');
     }
-    // RBCO carries no local amount, so only a line already in company currency has one. Never converted.
     // A blank invoice currency is listed (blank_document_currency), never treated as a foreign currency.
+    // RBCO-WRBTR is a document-currency amount (field evidence: RBCO-WRBTR with currency DRSEG-WAERS,
+    // docs/field-evidence.md) and there is no evidence it is the company currency: with no header currency
+    // the document currency is unknown, so nothing is valued - not even a LOCAL amount.
     if (!has_po_lines && header.RBSTAT === '5' && sapBlank(header.WAERS)) {
+      if (sapBlank(r.WRBTR)) {
+        throw new RunProblem('blank_amount_text', [{ company_code: String(company), table_name: 'RBCO/RBKP', field_name: 'WRBTR',
+          document: documentKey, item: itemKey }]);
+      }
+      if (!['S', 'H'].includes(String(r.SHKZG ?? ''))) {
+        throw new RunProblem('malformed_value', [{ company_code: String(company), table_name: 'RBCO/RBKP', field_name: 'SHKZG',
+          document: documentKey, item: itemKey, value: String(r.SHKZG ?? '(blank)') }]);
+      }
       const period = monthOf(header.BUDAT);
-      const places = currencyPlaces(currencies[company], options.currency_decimals, options.tcurx_complete ?? true);
-      const shifted = shiftDecimal(parseDecimal(String(r.WRBTR)), 2 - places);
-      const direction = r.SHKZG === 'S' ? 1 : -1;
-      const signed = direction < 0 ? { ...shifted, coefficient: -shifted.coefficient } : shifted;
-      const amount = toFixedDecimal(signed, places);
-      const contributions = period ? [
-        contribution({ set: 'total', company_code: company, basis: 'UNVALUED', period, currency: 'XXX' }),
-        contribution({ set: 'total', company_code: company, basis: 'LOCAL', period, currency: currencies[company], amount }),
-      ] : [contribution({ set: 'total', company_code: company, basis: 'UNVALUED', currency: 'XXX' })];
       extraExceptions.push({
         code: 'blank_document_currency',
-        record: { company_code: company, table_name: 'RBCO/RBKP', field_name: 'WAERS', document: `${r.GJAHR}-${r.BELNR}`,
-          item: `${r.BUZEI}-${r.COBL_NR}`, value: '(blank)', amount_document: amount, currency_document: currencies[company], count: 1 },
-        contributions,
+        record: { company_code: company, table_name: 'RBCO/RBKP', field_name: 'WAERS', document: documentKey,
+          item: itemKey, value: '(blank)', count: 1 },
+        contributions: [contribution({ set: 'total', company_code: company, basis: 'UNVALUED', period, currency: 'XXX' })],
       });
       continue;
     }
@@ -136,12 +143,12 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
     }
     sources.push({
       source: 'GL', company_code: company, status: header.RBSTAT, has_po_lines,
-      document_key: `MM-${invoice(r)}`, line_key: `${r.BUZEI}-${r.COBL_NR}`, posting_date: header.BUDAT,
+      document_key: documentKey, line_key: itemKey, posting_date: header.BUDAT,
       debit_credit: r.SHKZG, document_amount: r.WRBTR, currency_document: header.WAERS,
       local_amount: r.WRBTR, currency_local: header.WAERS, company_currency: currencies[company],
     });
-    supplierByLine.set(sourceKey({ company_code: company, document_key: `MM-${invoice(r)}`,
-      line_key: `${r.BUZEI}-${r.COBL_NR}` }), header.LIFNR || null);
+    supplierByLine.set(sourceKey({ company_code: company, document_key: documentKey,
+      line_key: itemKey }), header.LIFNR || null);
   }
 
   // Non-PO type A: FI vendor lines, open and cleared.

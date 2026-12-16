@@ -1,8 +1,6 @@
 export default `
-.invoice-timing { min-width: 0; }
 .invoice-timing-intro { max-width: 960px; margin: 0 0 20px; }
-.invoice-timing-intro .eyebrow { margin: 0 0 6px; color: var(--text-muted-strong); }
-.invoice-timing-intro p:not(.eyebrow) { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
+.invoice-timing-intro p { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .invoice-timing-intro .invoice-timing-synthetic { color: var(--status-text); font-weight: 700; }
 .invoice-timing-intro strong { color: var(--text); }
 .invoice-timing-applied-scope { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin: 0 0 14px; padding: 11px 14px; }
@@ -12,7 +10,6 @@ export default `
 .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 .invoice-timing-headline-note { font-size: 11px; color: var(--muted); max-width: 220px; }
 .invoice-timing-headline-figure.active { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
-.invoice-timing-version { margin: 0 0 14px; color: var(--text-muted-strong); font-size: 11px; }
 .invoice-timing-section { margin: 20px 0 26px; }
 .invoice-timing-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 9px; }
 .invoice-timing-heading h2 { margin: 0; color: var(--text); font-size: 15px; }
@@ -41,7 +38,7 @@ export default `
 .invoice-timing-more:disabled { cursor: not-allowed; opacity: 0.7; }
 @media (max-width: 520px) { .invoice-timing-applied-scope { align-items: flex-start; flex-direction: column; gap: 4px; padding: 10px 12px; } }
 @media (max-width: 680px) {
-  .invoice-timing-intro p:not(.eyebrow) { font-size: 11px; }
+  .invoice-timing-intro p { font-size: 11px; }
   .invoice-timing-heading { align-items: flex-start; }
   .invoice-timing-table { min-width: 1100px; font-size: 10px; }
   .invoice-timing-table th, .invoice-timing-table td { padding: 7px; }

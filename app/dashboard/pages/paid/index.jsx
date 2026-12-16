@@ -98,7 +98,6 @@ function LinesTable({ rows, onOpenRow }) {
                 <button
                   type="button"
                   className="linkish paid-row-open"
-                  aria-label={`Details for payment ${row.payment_key} line ${row.line_key} event ${row.event_key}`}
                   onClick={(event) => { event.stopPropagation(); onOpenRow(row); }}
                 >
                   {row.payment_key}

@@ -92,12 +92,11 @@ function CoverageTable({ rows, onOpenRow }) {
         <caption className="visually-hidden">Invoice Timing publication coverage by company</caption>
         <thead><tr><th scope="col">Company</th><th scope="col">Data loaded at</th><th scope="col">Source invoices</th>
           <th scope="col">Date-pair rows</th><th scope="col">Ambiguous multi-receipt invoices</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.company_code}>
+        <tbody>{rows.map((row, index) => <tr key={`${row.company_code}|${index}`}>
           <th scope="row">
             <button
               type="button"
               className="linkish invoice-timing-row-open"
-              aria-label={`Details for company ${row.company_code} coverage`}
               onClick={() => onOpenRow({ kind: 'Coverage', row })}
             >
               {row.company_code}
@@ -123,12 +122,11 @@ function GroupsTable({ rows, onOpenRow }) {
           <th scope="col">Measured</th><th scope="col">Unknown</th><th scope="col">Ambiguous multi-receipt invoices</th>
           <th scope="col">Median days</th><th scope="col">Negative exceptions</th><th scope="col">Earliest exception (days)</th>
           <th scope="col">Latest exception (days)</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.company_code}>
+        <tbody>{rows.map((row, index) => <tr key={`${row.company_code}|${index}`}>
           <th scope="row">
             <button
               type="button"
               className="linkish invoice-timing-row-open"
-              aria-label={`Details for company ${row.company_code} results`}
               onClick={() => onOpenRow({ kind: 'Groups', row })}
             >
               {row.company_code}

@@ -1,8 +1,6 @@
 export default `
-.paid-report { min-width: 0; }
 .paid-intro { max-width: 920px; margin: 0 0 18px; }
-.paid-intro .eyebrow { margin: 0 0 6px; color: var(--text-muted-strong); }
-.paid-intro p:not(.eyebrow) { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
+.paid-intro p { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .paid-intro .paid-synthetic { color: var(--status-text); font-weight: 700; }
 .paid-intro strong { color: var(--text); }
 .paid-applied-scope { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin: 0 0 14px; padding: 11px 14px; }
@@ -11,7 +9,6 @@ export default `
 .paid-applied-scope .paid-scope-basis { color: var(--text-muted-strong); }
 .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 .paid-headline-note { max-width: 420px; }
-.paid-version { margin: 0 0 12px; color: var(--text-muted-strong); font-size: 11px; }
 .paid-table-hint { margin: 0 0 7px; color: var(--text-muted-strong); font-size: 9px; line-height: 1.4; }
 .paid-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
 .paid-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
@@ -34,7 +31,7 @@ export default `
 .paid-exports button:hover, .paid-error button:hover, .paid-more:hover { border-color: var(--accent); }
 @media (max-width: 520px) { .paid-applied-scope { align-items: flex-start; flex-direction: column; gap: 4px; padding: 10px 12px; } }
 @media (max-width: 680px) {
-  .paid-intro p:not(.eyebrow) { font-size: 10px; }
+  .paid-intro p { font-size: 10px; }
   .paid-table { min-width: 1120px; font-size: 10px; }
   .paid-table th, .paid-table td { padding: 7px; }
 }

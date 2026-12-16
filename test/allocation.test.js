@@ -6,6 +6,9 @@ import { loadSynthetic } from '../load/synthetic.ts';
 import { buildAllocation, buildAllocationFromLoad } from '../srv/core-allocation.ts';
 import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
 import { allocatePlanned, applySavedScope, parseSavedScope } from '../srv/measures/allocation.ts';
+import { openLedgerInput } from '../srv/core-open-commitment.ts';
+import { parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
+import { RunProblem } from '../srv/run-problems.ts';
 
 const root = new URL('../parity/allocation/', import.meta.url);
 const input = JSON.parse(readFileSync(new URL('input.json', root), 'utf8'));
@@ -157,4 +160,112 @@ test('allocation refuses orphan account rows and source-control count mismatches
   await assert.rejects(buildAllocation(db, load_id, sourceLines, accounts, input.options, { ...controls,
     source_totals: controls.source_totals.map((row, index) => index ? row : { ...row, total: '0.11' }) }), /source totals do not reconcile/);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id }))).length, 0);
+});
+
+// --- Non-positive chosen shares: aggregate-only diagnostic, refusal unchanged (handover P5) ---
+// The purchasing scenario's 4500000001/00010 line splits by QUANTITY over three account rows of
+// 33.375 each (company S001); one row's MENGE is mutated per case. The BHD/JPY rate must exist
+// for the line to be valued and its EKKN rows read at all.
+async function purchasingEkkn(t, mutate) {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'purchasing');
+  await db.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id, source: 'synthetic', MANDT: '300',
+    KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+  if (mutate) {
+    const changed = await db.run(cds.ql.UPDATE('jod.raw.EKKN').set(mutate.set)
+      .where({ load_id, MANDT: '300', EBELN: '4500000001', EBELP: '00010', ...(mutate.zekkn ? { ZEKKN: mutate.zekkn } : {}) }));
+    assert.ok(changed >= 1, 'the account row was updated');
+  }
+  return { db, load_id };
+}
+
+async function allocationRejection(promise) {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  return assert.fail('expected the allocation build to refuse');
+}
+
+function assertNoKeysOrSharesLeak(message) {
+  for (const leak of ['4500000001', '00010', '33.375', '100.125']) {
+    assert.ok(!message.includes(leak), `diagnostic must not contain ${leak}: ${message}`);
+  }
+}
+
+test('an individual zero weight in an otherwise positive split refuses with the aggregate diagnostic only', async (t) => {
+  const { db, load_id } = await purchasingEkkn(t, { set: { MENGE: '0.000' }, zekkn: '01' });
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+  assert.equal(error.message, 'Allocation: 1 PO line(s) in company S001 has an account line with no positive quantity share (QUANTITY split; rows positive 2 / zero 1 / negative 0 / blank 0; total weight positive; line conservation true)');
+  assertNoKeysOrSharesLeak(error.message);
+});
+
+test('an all-zero split refuses with the aggregate diagnostic at the VALUE fallback', async (t) => {
+  // Every MENGE is zero, so the precedence falls through to VALUE, whose NETWR weights are all zero too.
+  const { db, load_id } = await purchasingEkkn(t, { set: { MENGE: '0.000' } });
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+  assert.equal(error.message, 'Allocation: 1 PO line(s) in company S001 has an account line with no positive value share (VALUE split; rows positive 0 / zero 3 / negative 0 / blank 0; total weight zero; line conservation false)');
+  assertNoKeysOrSharesLeak(error.message);
+});
+
+test('a negative weight in a mixed split refuses with the aggregate diagnostic only', async (t) => {
+  const { db, load_id } = await purchasingEkkn(t, { set: { MENGE: '-10.000' }, zekkn: '01' });
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+  assert.equal(error.message, 'Allocation: 1 PO line(s) in company S001 has an account line with no positive quantity share (QUANTITY split; rows positive 2 / zero 0 / negative 1 / blank 0; total weight positive; line conservation true)');
+  assertNoKeysOrSharesLeak(error.message);
+});
+
+test('a blank chosen weight refuses via the named blank-amount path, not the aggregate diagnostic', async (t) => {
+  const { db, load_id } = await purchasingEkkn(t, { set: { MENGE: null }, zekkn: '01' });
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+  assert.ok(error instanceof RunProblem, `expected a RunProblem, got ${error?.name}: ${error?.message}`);
+  assert.equal(error.code, 'blank_amount_text');
+  assert.equal(error.records.length, 1);
+  assert.deepEqual([error.records[0].company_code, error.records[0].table_name, error.records[0].field_name,
+    error.records[0].document, error.records[0].item], ['S001', 'EKKN', 'MENGE', '4500000001', '00010-01']);
+  assert.doesNotMatch(error.message, /PO line\(s\)/);
+});
+
+test('a normal positive split still allocates exactly and conserves every line (FULL-07 case)', async (t) => {
+  const { db, load_id } = await purchasingEkkn(t, null);
+  // Allocation's source controls: the Committed contributions of its selected PO lines,
+  // and the EKKN rows per company (the same shape as test/run-problems.test.js).
+  const { ledgerLines, base } = await openLedgerInput(db, load_id, '2026');
+  const selected = ledgerLines.filter((line) => line.document_category === 'PO' && ['ACTIVE', 'DELETED'].includes(line.item_state));
+  const signed = (value, returned, currency) => {
+    const amount = parseDecimal(value);
+    return toFixedDecimal({ ...amount, coefficient: returned ? -amount.coefficient : amount.coefficient }, base.currency_decimals[currency]);
+  };
+  const committed = selected.flatMap((line) => [
+    { company_code: line.company_code, basis: 'DOCUMENT', currency: line.currency_document, lines: 1,
+      total: signed(line.item_state === 'DELETED' ? line.consumed_document : line.net_document, line.return_item === 'Y', line.currency_document) },
+    { company_code: line.company_code, basis: 'LOCAL', currency: line.currency_local, lines: 1,
+      total: signed(line.item_state === 'DELETED' ? line.consumed_local : line.net_local, line.return_item === 'Y', line.currency_local) },
+  ]);
+  const documents = [...new Set(selected.map((line) => line.document_key))];
+  const ekkn = await db.run(cds.ql.SELECT.from('jod.raw.EKKN').where({ load_id, MANDT: '300', EBELN: { in: documents } }));
+  const companyOfLine = new Map(selected.map((line) => [`${line.document_key}\0${line.line_key}`, line.company_code]));
+  const sourceAccounts = new Map();
+  const assignedLines = new Map();
+  for (const row of ekkn) {
+    const company = companyOfLine.get(`${row.EBELN}\0${row.EBELP}`);
+    if (!company) continue;
+    const found = sourceAccounts.get(company) ?? { company_code: company, account_rows: 0, assigned_lines: 0 };
+    found.account_rows += 1;
+    sourceAccounts.set(company, found);
+    assignedLines.set(company, (assignedLines.get(company) ?? new Set()).add(`${row.EBELN}\0${row.EBELP}`));
+  }
+  for (const [company, lines] of assignedLines) sourceAccounts.get(company).assigned_lines = lines.size;
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, [...sourceAccounts.values()]);
+  const of = (po, line, basis) => built.lines.filter((r) => r.document_key === po && r.line_key === line && r.basis === basis)
+    .sort((a, b) => a.account_line.localeCompare(b.account_line)).map((r) => [r.account_line, r.amount]);
+  // Three equal quantities: 100.125 BHD splits exactly; 1000 JPY leaves 1 over, to the first equal share.
+  assert.deepEqual(of('4500000001', '00010', 'DOCUMENT'), [['01', '33.375'], ['02', '33.375'], ['03', '33.375']]);
+  assert.deepEqual(of('4500000001', '00010', 'LOCAL'), [['01', '334'], ['02', '333'], ['03', '333']]);
+  // Every selected line's allocated shares sum back to the line amount, both bases.
+  for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
 });

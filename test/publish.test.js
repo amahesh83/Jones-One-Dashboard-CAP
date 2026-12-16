@@ -148,7 +148,9 @@ test('staging refuses a currency with no TCURX row when the load\'s TCURX extrac
   // After the build: the BHD row is gone and the load log no longer says the extract was complete.
   await db.run(cds.ql.DELETE.from('jod.raw.TCURX').where({ load_id, CURRKEY: 'BHD' }));
   await db.run(cds.ql.UPDATE('jod.load.LoadLog').set({ source_rows: 5 }).where({ load_id, table_name: 'TCURX' }));
-  await assert.rejects(stageInvoiced(db, load_id, controls), /reference table incomplete/);
+  // F7: an incomplete TCURX extract is the named reference_table_incomplete STOP, not the helper's bare sentence.
+  await assert.rejects(stageInvoiced(db, load_id, controls), (error) =>
+    error.code === 'reference_table_incomplete' && error.records[0].table_name === 'TCURX' && error.records[0].field_name === 'CURRDEC');
   assert.equal(await count(db, 'Versions'), 0, 'nothing is staged on a refusal');
 });
 
@@ -181,7 +183,9 @@ test('staging reads raw CURRDEC: a null row is refused, never read as zero place
   const db = await database();
   const load_id = await invoicedLoad(db);
   await db.run(cds.ql.UPDATE('jod.raw.TCURX').set({ CURRDEC: null }).where({ load_id, CURRKEY: 'BHD' }));
-  await assert.rejects(stageInvoiced(db, load_id, controls), /Unsupported TCURX decimals/);
+  // F7: an unusable CURRDEC is the named malformed_value STOP, not the helper's bare sentence.
+  await assert.rejects(stageInvoiced(db, load_id, controls), (error) =>
+    error.code === 'malformed_value' && error.records[0].table_name === 'TCURX' && error.records[0].field_name === 'CURRDEC');
 });
 
 test('the switch is all or nothing', async () => {

@@ -109,7 +109,8 @@ test('I8: TCURX scaling happens once and a missing entry defaults to two places'
   assert.equal(result.groups[0].total, '1000');
   const fallback = calculate([raw()], { currency_decimals: {}, company_currencies: { C1: 'EUR' } });
   assert.equal(fallback.result.groups[0].total, '10.00');
-  assert.throws(() => calculate([raw({ currency_document: 'BAD' })], { currency_decimals: { BAD: 7 }, company_currencies: { C1: 'EUR' } }), /Unsupported TCURX/);
+  assert.throws(() => calculate([raw({ currency_document: 'BAD' })], { currency_decimals: { BAD: 7 }, company_currencies: { C1: 'EUR' } }),
+    (error) => error.code === 'malformed_value' && error.records[0].table_name === 'TCURX' && error.records[0].field_name === 'CURRDEC');
   const bhd = calculate([raw({ document_amount: '1001.25', local_amount: '1001.25', currency_document: 'BHD', currency_local: 'BHD', company_currency: 'BHD' })], { currency_decimals: { BHD: 3 }, company_currencies: { C1: 'BHD' } });
   assert.equal(bhd.result.groups[0].total, '100.125');
 });

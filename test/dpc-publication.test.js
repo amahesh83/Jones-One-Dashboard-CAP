@@ -132,7 +132,8 @@ test('DPC refuses a malformed TCURX row instead of coercing it to zero decimals'
   const db = await database(t);
   const load_id = await loadSynthetic(db, 'down-payments');
   await db.run(cds.ql.INSERT.into('jod.raw.TCURX').entries({ load_id, source: 'synthetic', CURRKEY: 'EUR', CURRDEC: null }));
-  await assert.rejects(buildDpc(db, load_id, { windows, source_counts, fi_controls: [] }), /currency precision/);
+  await assert.rejects(buildDpc(db, load_id, { windows, source_counts, fi_controls: [] }), (error) =>
+    error.code === 'malformed_value' && error.records[0].table_name === 'TCURX' && error.records[0].field_name === 'CURRDEC');
 });
 
 test('DPC ignores TCURX rows for keys it does not use (QAS has keys 11 to 14 with 11 to 14 places) but refuses a used currency with unusable places', async (t) => {
@@ -147,7 +148,8 @@ test('DPC ignores TCURX rows for keys it does not use (QAS has keys 11 to 14 wit
   assert.deepEqual(withJunk.groups, expected.groups);
   const third = await loadSynthetic(db, 'down-payments');
   await db.run(cds.ql.INSERT.into('jod.raw.TCURX').entries({ load_id: third, source: 'synthetic', CURRKEY: 'EUR', CURRDEC: 7 }));
-  await assert.rejects(buildDpc(db, third, { windows, source_counts, fi_controls: [] }), /currency precision/);
+  await assert.rejects(buildDpc(db, third, { windows, source_counts, fi_controls: [] }), (error) =>
+    error.code === 'malformed_value' && error.records[0].table_name === 'TCURX' && error.records[0].field_name === 'CURRDEC');
 });
 
 test('DPC refuses FI diagnostics that exceed the export currency precision', async (t) => {

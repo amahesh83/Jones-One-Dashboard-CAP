@@ -29,8 +29,9 @@ const FRAME_STYLES = `
 .report-frame-chips { align-items: center; }
 .report-frame-slice-chip { display: inline-flex; align-items: center; gap: 8px; }
 .report-frame-slice-chip button { color: var(--accent2); }
-.report-frame-drawer .drawer-body h3 { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--sub); margin: var(--s5) 0 var(--s3); }
+.report-frame-drawer .drawer-body h3 { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: var(--s5) 0 var(--s3); }
 .report-frame-drawer .drawer-body h3:first-child { margin-top: 0; }
+.report-frame-drawer .facts span { color: var(--muted); }
 .report-frame-foot { margin-top: var(--s6); }
 `;
 
@@ -194,7 +195,8 @@ export function ReportFrame({
       {drawerOpen && (
         <>
           <div className="backdrop show" aria-hidden="true" onClick={onCloseDrawer} />
-          <aside
+          {/* A div, not an aside: aside's implicit complementary role does not allow dialog (axe aria-allowed-role). */}
+          <div
             ref={drawerRef}
             className="drawer open report-frame-drawer"
             role="dialog"
@@ -203,7 +205,7 @@ export function ReportFrame({
             tabIndex={-1}
           >
             {drawer}
-          </aside>
+          </div>
         </>
       )}
       {footNote && <footer className="foot-note report-frame-foot">{footNote}</footer>}

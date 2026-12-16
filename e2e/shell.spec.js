@@ -272,10 +272,13 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   const library = page.getByRole('region', { name: 'Reports library' });
   await expect(page.getByRole('heading', { name: 'Reports', exact: true, level: 1 })).toBeVisible();
   await expect(library.locator('.library-area-card')).toHaveCount(5);
+  // Library buttons have no aria-label (UI-20D axe fix): the accessible name
+  // is the visible title + definition, so anchor on the title. The lookahead
+  // keeps "Invoiced" distinct from "Invoiced by company" in the count below.
   await expect(library.getByRole('article', { name: 'Payables', exact: true })
-    .getByRole('button', { name: 'Open Invoiced report' })).toBeVisible();
-  await expect(library.getByRole('button', { name: 'Open Invoiced report' })).toHaveCount(1);
-  await expect(library.getByRole('button', { name: 'Open Fiscal Trend report' })).toBeVisible();
+    .getByRole('button', { name: /^Invoiced(?=$|\s)/ })).toBeVisible();
+  await expect(library.getByRole('button', { name: /^Invoiced(?!\sby company\s|$)(?=$|\s)/ })).toHaveCount(1);
+  await expect(library.getByRole('button', { name: 'Fiscal Trend' })).toBeVisible();
   await expect(page).toHaveURL(/#\/reports$/);
 
   // The retired Business areas page is no longer registered: its old route is
@@ -497,6 +500,17 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
 
   // Dark theme: shell chrome, upcoming page and open palette all pass axe.
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  // Theme colours animate for 150ms (.nav-link/.button transitions in
+  // styles.css); audit only once the dark values have settled, or axe
+  // reports the mid-transition blend as a contrast failure.
+  await page.waitForFunction(() => {
+    const label = globalThis.document.querySelector('.nav-link:nth-child(2) > .nav-label');
+    const search = globalThis.document.querySelector('.search-button');
+    return globalThis.document.documentElement.dataset.theme === 'dark'
+      && label !== null && search !== null
+      && globalThis.getComputedStyle(label).color === 'rgb(161, 163, 184)'
+      && globalThis.getComputedStyle(search).backgroundColor === 'rgb(21, 23, 38)';
+  });
   expect(await violations(shell)).toEqual([]);
   expect(await violations(upcoming)).toEqual([]);
   await searchButton.click();

@@ -106,8 +106,9 @@ export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNaviga
                     const definition = REPORT_DEFINITIONS[page.id];
                     return (
                       <li key={page.id}>
+                        {/* No aria-label: the accessible name is the visible title + definition, as axe label-content-name-mismatch requires (UI-20D fix). */}
                         <button type="button" className="report-card library-report"
-                          aria-label={`Open ${page.title} report`} onClick={() => onNavigate?.(page.id, { focusReportHeading: true })}>
+                          onClick={() => onNavigate?.(page.id, { focusReportHeading: true })}>
                           <span className="library-report-copy">
                             <strong>{page.title}</strong>
                             {definition && <small>{definition}</small>}

@@ -1,7 +1,7 @@
 import cds from '@sap/cds';
 import { configuredControls } from '../load/controls.ts';
 import { runProgress } from '../load/progress.ts';
-import { executeRun, startRun, type RunConfig } from '../load/run-now.ts';
+import { executeRun, JOBS, startRun, type RunConfig } from '../load/run-now.ts';
 import { recordAdminChange } from './audit.ts';
 
 // What a run loads and checks against is a deployment setting (`jod.load`), so the caller cannot widen it.
@@ -42,11 +42,20 @@ export default class RunService extends (cds as any).ApplicationService {
       // A canary only narrows a run (one company, first month of EKBE, nothing built or kept), so any admin may ask for it.
       const canary = req.data?.canary ? String(req.data.canary).toUpperCase() : undefined;
       if (canary && !/^[A-Z0-9]{1,4}$/.test(canary)) return req.reject(400, 'canary is one company code');
-      const config = { ...base, load: { ...base.load, canaryCompany: canary }, resume: req.data?.resume === true && !canary };
+      const rebuild = req.data?.rebuild === true;
+      if (rebuild && (canary || req.data?.resume === true)) return req.reject(400, 'A rebuild reads nothing from the source, so it cannot be a canary or a resume');
+      const asked = String(req.data?.measures ?? '').split(',').map((m) => m.trim()).filter(Boolean);
+      const known = JOBS.map((j) => j.measure);
+      const unknown = asked.filter((m) => !known.includes(m));
+      if (unknown.length) return req.reject(400, `Unknown measure: ${unknown.join(', ').slice(0, 80)}`);
+      // The deployment's measure list is the limit: a caller can narrow it, never widen it.
+      if (base.measures?.length && asked.some((m) => !base.measures!.includes(m))) return req.reject(400, 'That measure is not enabled for runs in this deployment');
+      const measures = asked.length ? asked : base.measures;
+      const config = { ...base, measures, load: { ...base.load, canaryCompany: canary }, resume: req.data?.resume === true && !canary && !rebuild, rebuild };
       const queue = executionMode() === 'task';
       if (canary && queue) return req.reject(400, 'A canary run needs inline execution');
-      const run_id = await startRun(db, req.user.id, config.load.year!, { queue, resume: config.resume });
-      await recordAdminChange(db, req.user.id, `run:${run_id}`, { action: 'run-now', year: config.load.year, canary: canary ?? null, execution: queue ? 'task' : 'inline' });
+      const run_id = await startRun(db, req.user.id, config.load.year!, { queue, resume: config.resume, rebuild, measures: asked });
+      await recordAdminChange(db, req.user.id, `run:${run_id}`, { action: 'run-now', year: config.load.year, canary: canary ?? null, rebuild, measures: asked.join(',') || null, execution: queue ? 'task' : 'inline' });
       if (queue) return run_id; // a task claims it; nothing runs in this process
       // Only after this request has committed, so the run never finishes before its own lock row exists. Not cds.spawn:
       // that wraps the whole job in ONE transaction, but a run commits slice by slice and must show its progress.

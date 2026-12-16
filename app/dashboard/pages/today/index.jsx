@@ -207,4 +207,4 @@ function Page({ view }) {
   </>;
 }
 
-export default { id: 'today', title: 'Today', order: 5, Page };
+export default { id: 'today', title: 'Today', order: 5, area: null, kind: 'reference', Page };

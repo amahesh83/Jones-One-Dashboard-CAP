@@ -368,4 +368,4 @@ function Page({ view }) {
   );
 }
 
-export default { id: 'invoiced', title: 'Invoiced', order: 10, Page };
+export default { id: 'invoiced', title: 'Invoiced', order: 10, area: 'payables', kind: 'report', Page };

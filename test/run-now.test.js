@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { configuredControls, controlsFromRelation } from '../load/controls.ts';
-import { AGEING_SETTINGS, claimRun, discardOrphanLoads, executeRun, expireUnclaimed, failInterruptedRuns, runNow, startRun, startSweeper } from '../load/run-now.ts';
+import { AGEING_SETTINGS, JOBS, claimRun, discardOrphanLoads, executeRun, expireUnclaimed, failInterruptedRuns, runNow, startRun, startSweeper } from '../load/run-now.ts';
 import { runTask } from '../load/task.ts';
 import { runProgress } from '../load/progress.ts';
 import { crashLine, memoryMb, runContext, sink } from '../load/events.ts';
@@ -316,6 +316,17 @@ test('runNow takes an optional canary company code and refuses anything else', a
   const bad = await call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: "S001' OR 1=1" }) });
   assert.equal(bad.status, 400);
   assert.equal((await call('viewer', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: 'S001' }) })).status, 403);
+});
+
+test('runNow refuses a rebuild that is also a canary or a resume, an unknown measure, and a measure the deployment has not enabled', async () => {
+  const ask = (body) => call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify(body) });
+  assert.equal((await ask({ rebuild: true, canary: 'S001' })).status, 400);
+  assert.equal((await ask({ rebuild: true, resume: true })).status, 400);
+  assert.equal((await ask({ rebuild: true, measures: 'nonsense' })).status, 400);
+  const enabled = cds.env.jod.load.measures;
+  cds.env.jod.load.measures = ['invoiced'];
+  try { assert.equal((await ask({ rebuild: true, measures: 'invoiced,paid' })).status, 400, 'the deployment list is a limit, not a default'); }
+  finally { if (enabled === undefined) delete cds.env.jod.load.measures; else cds.env.jod.load.measures = enabled; }
 });
 
 test('only an admin starts a run; it runs in the background and runs() shows the result', async () => {
@@ -1474,4 +1485,90 @@ test('the cleanup reads the live runs before the finished loads, so a run that e
   try { removed = await discardOrphanLoads(db); } finally { db.run = original; }
   assert.deepEqual(removed, [], 'the load that just finished is not removed');
   assert.equal(await t001Rows(db, ending), 1);
+});
+
+test('a rebuild builds again a measure whose version failed, on the kept load and without reading the source', async () => {
+  const wrong = TOTALS.map((r) => (r[0] === 'S002' && r[2] === 'DOCUMENT' ? [...r.slice(0, 5), 101] : r));
+  const db = await fresh(wrong);
+  const first = await runNow(db, 'admin1', config());
+  assert.equal(first.measures[0].status, 'not-published');
+  // The source can no longer be read: a rebuild that touched it would fail. The outside totals are now right (the code or the control was fixed).
+  for (const table of rawTables) await db.run(`DROP TABLE SRC_${table}`);
+  await db.run('DELETE FROM EXP_INV');
+  for (const row of TOTALS) await db.run(`INSERT INTO EXP_INV VALUES (${row.map((v) => (typeof v === 'string' ? `'${v}'` : v)).join(', ')})`);
+  const rawBefore = (await db.run(SELECT.from('jod.raw.EKBE'))).length;
+  const second = await runNow(db, 'admin2', { ...config(), rebuild: true });
+  assert.deepEqual([second.status, second.problem, second.load_id], ['published', '', first.load_id], 'same load, no new one');
+  assert.deepEqual(second.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published']]);
+  assert.equal(await activeVersion(db, 'invoiced'), 1, 'the failed version was removed, so the first good one is version 1');
+  assert.deepEqual((await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced' }))).map((v) => [v.version, v.status, v.load_id]), [[1, 'checked', first.load_id]]);
+  assert.equal((await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: first.load_id }))).length, 5, 'built once, not twice');
+  assert.equal((await db.run(SELECT.from('jod.raw.EKBE'))).length, rawBefore, 'RAW unchanged');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads'))).length, 1, 'no second load');
+  assert.deepEqual(await lock(db), []);
+});
+
+test('a rebuild leaves a measure that is live on the load alone, and says so', async () => {
+  const db = await fresh();
+  const first = await runNow(db, 'admin1', config());
+  assert.equal(first.status, 'published');
+  const second = await runNow(db, 'admin2', { ...config(), rebuild: true });
+  assert.deepEqual([second.status, second.measures.length, second.problem], ['published', 0, 'Not built again (live on this load): invoiced']);
+  assert.equal(await activeVersion(db, 'invoiced'), 1);
+  assert.equal((await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced' }))).length, 1);
+  assert.equal((await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: first.load_id }))).length, 5, 'its rows stay');
+});
+
+test('a measure that was live once, then rolled back, is not rebuilt either', async () => {
+  const { clearUnpublished } = await import('../load/rebuild.ts');
+  const db = await fresh();
+  const first = await runNow(db, 'admin1', config());
+  await db.run(cds.ql.DELETE.from('jod.mart.Active').where({ measure: 'invoiced' })); // pointer gone, history stays
+  assert.equal((await clearUnpublished(db, first.load_id, 'invoiced')).cleared, false);
+  assert.equal((await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: first.load_id }))).length, 5);
+});
+
+test('every CORE table belongs to the clean-up of one measure, so a rebuild cannot leave rows behind', async () => {
+  const { CORE_TABLES, SHARED_CORE_TABLES } = await import('../load/rebuild.ts');
+  const defined = Object.entries(model.definitions).filter(([n, d]) => n.startsWith('jod.core.') && d.kind === 'entity').map(([n]) => n.slice(9)).sort();
+  const listed = [...Object.values(CORE_TABLES).flat(), ...SHARED_CORE_TABLES].sort();
+  assert.deepEqual(listed, defined);
+  assert.equal(new Set(listed).size, listed.length, 'no table is listed twice');
+  assert.ok(JOBS.every((j) => CORE_TABLES[j.measure]), 'every wired measure has a clean-up list');
+});
+
+test('a rebuild with no complete load of that year stops with a clear problem and builds nothing', async () => {
+  const db = await fresh();
+  const result = await runNow(db, 'admin1', { ...config(), rebuild: true });
+  assert.deepEqual([result.status, result.measures.length], ['failed', 0]);
+  assert.match(result.problem, /^No complete load of this year, client and source to build on/);
+  // A load from another year is not used either.
+  await runNow(db, 'admin1', config());
+  const other = await runNow(db, 'admin1', { ...config({ load: { year: '2025', source: 'qas-extract', plans: partialPlans } }), rebuild: true });
+  assert.match(other.problem, /^No complete load/);
+});
+
+test('a rebuild never uses a cut-off load or one made by another planner version', async () => {
+  const db = await fresh();
+  const first = await runNow(db, 'admin1', config());
+  await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ plan: 'older-planner' }).where({ load_id: first.load_id }));
+  assert.match((await runNow(db, 'admin1', { ...config(), rebuild: true })).problem, /^No complete load/);
+  await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ plan: (await import('../load/loader.ts')).planSignature(partialPlans), state: 'loading' }).where({ load_id: first.load_id }));
+  assert.match((await runNow(db, 'admin1', { ...config(), rebuild: true })).problem, /^No complete load/);
+});
+
+test('a queued request keeps rebuild and the measure list until a task claims it', async () => {
+  const db = await fresh(TOTALS.map((r) => (r[0] === 'S002' && r[2] === 'DOCUMENT' ? [...r.slice(0, 5), 101] : r)));
+  const first = await runNow(db, 'admin1', config());
+  assert.equal(first.measures[0].status, 'not-published');
+  await db.run('DELETE FROM EXP_INV');
+  for (const row of TOTALS) await db.run(`INSERT INTO EXP_INV VALUES (${row.map((v) => (typeof v === 'string' ? `'${v}'` : v)).join(', ')})`);
+  const run_id = await startRun(db, 'admin1', '2026', { queue: true, rebuild: true, measures: ['invoiced'] });
+  const [row] = await db.run(SELECT.from('jod.load.Runs').where({ run_id }));
+  assert.deepEqual([row.status, row.rebuild, row.measures], ['queued', true, 'invoiced']);
+  const result = await runTask(db, ['--run', run_id], config({ measures: undefined }));
+  assert.equal(result.code, 0, result.message);
+  const [done] = await db.run(SELECT.from('jod.load.Runs').where({ run_id }));
+  assert.deepEqual([done.status, done.load_id], ['published', first.load_id]);
+  assert.deepEqual((await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id }))).map((m) => m.measure), ['invoiced'], 'only the asked measure was built');
 });

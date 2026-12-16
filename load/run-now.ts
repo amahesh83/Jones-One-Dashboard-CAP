@@ -22,7 +22,7 @@ import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitme
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { buildReceived } from '../srv/core-received.ts';
-import { publishReceived, stageReceived } from '../srv/received-publish.ts';
+import { publishReceived, recordReceivedExceptions, stageReceived } from '../srv/received-publish.ts';
 import { buildCommitted } from '../srv/core-committed.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildPaid } from '../srv/core-paid.ts';
@@ -100,9 +100,12 @@ export const JOBS: Job[] = [
     measure: 'received',
     publish: publishReceived,
     async run(db, load_id, controls, c) {
-      await buildReceived(db, load_id);
+      const built = await buildReceived(db, load_id);
+      // F4: the listed receipts are stored for this run (own transaction); the stage takes them out of
+      // the source totals. Without a run_id (a direct job call) nothing is recorded.
+      if (c.run_id) await recordReceivedExceptions(db, c.run_id, built.exceptions);
       // run_id threads the stage's key-diff diagnosis records to this run; absent (a direct job call) it records nothing.
-      return stageReceived(db, load_id, await controls.read('received', c) as any, { run_id: c.run_id });
+      return stageReceived(db, load_id, await controls.read('received', c) as any, { run_id: c.run_id, exceptions: built.exceptions });
     },
   },
   {

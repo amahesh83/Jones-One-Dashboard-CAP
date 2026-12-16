@@ -8,9 +8,10 @@ export default `
 .snapshots-table-wrap { max-width: 100%; min-width: 0; overscroll-behavior-inline: contain; border: 1px solid var(--border); border-radius: var(--r-card); }
 .snapshots-table { width: max-content; min-width: 100%; }
 .snapshots-table th { cursor: default; }
+.snapshots-table thead th { color: var(--muted); }
 .snapshots-table td { white-space: nowrap; }
 .snapshots-table tbody tr { cursor: default; }
-.snapshots-table tbody th { font-weight: 700; }
+.snapshots-table tbody th { color: var(--text); background: transparent; font-size: 12px; font-weight: 650; letter-spacing: 0; text-transform: none; }
 .snapshots-error { color: var(--error-text); font-size: 13px; line-height: 1.55; }
 @media (max-width: 520px) {
   .snapshots-section-heading { align-items: flex-start; flex-direction: column; }

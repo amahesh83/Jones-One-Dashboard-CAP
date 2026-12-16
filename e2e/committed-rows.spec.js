@@ -242,7 +242,7 @@ test('changing company scope aborts a pending Committed page request', async ({ 
 });
 
 test('a company chip slice re-queries Lines on the server and clearing it restores the snapshot rows', async ({ page }) => {
-  await mockCommitted(page); await openCommitted(page);
+  const mock = await mockCommitted(page); await openCommitted(page);
   const panel = page.getByRole('region', { name: 'Committed report' });
   await expect(panel.getByText('Data version 7')).toBeVisible();
   const sliceResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?') && response.url().includes('company_code'));
@@ -254,7 +254,9 @@ test('a company chip slice re-queries Lines on the server and clearing it restor
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
   await expect(panel.getByRole('row', { name: /4500000010/ })).toHaveCount(0);
+  const linesBeforeClear = mock.requests.filter(({ path }) => path.endsWith('/Lines')).length;
   await page.getByRole('button', { name: 'Clear slice filter' }).click();
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
   await expect(panel.getByRole('row', { name: `S001 2026-01-01 4500000010 00010 PO ${amount} BHD -410.000000 JOD` })).toBeVisible();
+  expect(mock.requests.filter(({ path }) => path.endsWith('/Lines'))).toHaveLength(linesBeforeClear);
 });

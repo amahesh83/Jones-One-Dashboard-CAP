@@ -27,8 +27,8 @@ async function mockAgeing(page, options = {}) {
   const coverage = options.coverage ?? [coverageRow('S001'), coverageRow('S002')];
   const groups = options.groups ?? [groupRow(0), groupRow(1), groupRow(2), groupRow(3)];
   const requests = [];
-  const initial = gate(); const later = gate(); const pendingExport = gate();
-  let currentVersion = VERSION; let heldExport = false;
+  const initial = gate(); const later = gate(); const pendingExport = gate(); const sliceGate = gate();
+  let currentVersion = VERSION; let heldExport = false; let heldSlice = false;
   let failedPage = false; let failedExport = false;
   await page.route(/\/odata\/v4\/commitment-ageing\//, async (route) => {
     const url = new URL(route.request().url());
@@ -48,6 +48,9 @@ async function mockAgeing(page, options = {}) {
       if (!failedPage && options.failPage === entity && skip && query.get('expected_version') === String(VERSION)) {
         failedPage = true;
         return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The published snapshot changed' } } });
+      }
+      if (!heldSlice && options.holdSliceContaining && groupsRead && (query.get('$filter') ?? '').includes(options.holdSliceContaining)) {
+        heldSlice = true; sliceGate.start(); await sliceGate.wait;
       }
       const selected = query.get('companies'); const source = coverageRead ? coverage : groups;
       let scoped = selected === 'all' ? source : source.filter((row) => selected.split(',').includes(row.company_code));
@@ -75,7 +78,7 @@ async function mockAgeing(page, options = {}) {
     }
     return route.continue();
   });
-  return { requests, initial, later, pendingExport };
+  return { requests, initial, later, pendingExport, sliceGate };
 }
 
 async function openAgeing(page, companies = ['S001', 'S002'], dates = true) {
@@ -312,7 +315,37 @@ test('a chart bar slice re-queries Groups on the server, keeps coverage, and cle
   await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(panel.getByRole('region', { name: 'Age bucket chart preview' }).getByRole('figure', { name: 'S001 · DOCUMENT · EUR · PO' })).toBeVisible();
   await page.getByRole('tab', { name: 'Rows' }).click();
+  const groupsBeforeClear = mock.requests.filter(({ path }) => path.endsWith('/Groups')).length;
   await page.getByRole('button', { name: 'Clear slice filter' }).click();
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
   await expect(panel.getByRole('row', { name: `S001 DOCUMENT EUR PO 0-30 ${LONG_AMOUNT} 2` })).toBeVisible();
+  expect(mock.requests.filter(({ path }) => path.endsWith('/Groups'))).toHaveLength(groupsBeforeClear);
+  expect(mock.requests.filter(({ path }) => path.endsWith('/Coverage'))).toHaveLength(coverageBefore);
+});
+
+test('switching directly to a second ageing chart slice clears the first slice rows while loading', async ({ page }) => {
+  const mock = await mockAgeing(page, { holdSliceContaining: "'GBP'" });
+  await openAgeing(page); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  await expect(panel.getByText('Data version 12')).toBeVisible();
+  const firstResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/commitment-ageing/Groups?') && response.url().includes('$filter=') && response.url().includes('EUR'));
+  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, EUR, PO category, 31-60 age bucket/ }).click();
+  await firstResponse;
+  await expect(panel.getByRole('row', { name: 'S001 DOCUMENT EUR PO 31-60 -12.340000 1' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(panel.getByRole('region', { name: 'Age bucket chart preview' }).getByRole('figure', { name: 'S001 · DOCUMENT · EUR · PO' })).toBeVisible();
+  const secondResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/commitment-ageing/Groups?') && response.url().includes('$filter=') && response.url().includes('GBP'));
+  await panel.getByRole('button', { name: /Filter rows: S001, LOCAL basis, GBP, NB category, 61-90 age bucket/ }).click();
+  await mock.sliceGate.started;
+  const sliceRequests = mock.requests.filter(({ path }) => path.endsWith('/Groups'));
+  expect(sliceRequests.at(-1).query.get('$filter')).toContain("currency eq 'GBP'");
+  await expect(page.locator('.report-frame-slice-chip')).toContainText('S001 · LOCAL · GBP · NB · 61-90');
+  await expect(panel.getByText('Loading filtered groups…')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /31-60 -12[.]340000/ })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: new RegExp(LONG_AMOUNT.replaceAll('.', '\\.')) })).toHaveCount(0);
+  mock.sliceGate.release();
+  const secondUrl = new URL((await secondResponse).url());
+  expect(secondUrl.searchParams.get('$filter')).toBe("company_code eq 'S001' and basis eq 'LOCAL' and currency eq 'GBP' and category eq 'NB' and bucket eq '61-90'");
+  expect(secondUrl.searchParams.get('expected_version')).toBe('12');
+  await expect(panel.getByRole('row', { name: 'S001 LOCAL GBP NB 61-90 0.000000 1' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /-12[.]340000/ })).toHaveCount(0);
 });

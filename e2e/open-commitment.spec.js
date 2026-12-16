@@ -35,10 +35,17 @@ function createGroups(count) {
   return Array.from({ length: count }, (_, index) => group(index));
 }
 
-async function mockOpenCommitment(page, { groups = createGroups(1), failNextPageOnce = false, failExportOnce = false } = {}) {
+const gate = () => {
+  let release, started;
+  return { wait: new Promise((resolve) => { release = resolve; }), started: new Promise((resolve) => { started = resolve; }), release: () => release(), start: () => started() };
+};
+
+async function mockOpenCommitment(page, { groups = createGroups(1), failNextPageOnce = false, failExportOnce = false, holdSliceContaining = null } = {}) {
   const requests = [];
+  const sliceGate = gate();
   let nextPageFailed = false;
   let exportFailed = false;
+  let heldSlice = false;
   await page.route(/\/odata\/v4\/open-commitment\//, async (route) => {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);
@@ -57,6 +64,11 @@ async function mockOpenCommitment(page, { groups = createGroups(1), failNextPage
         const value = match[2].replaceAll("''", "'");
         filtered = filtered.filter((row) => String(row[match[1]]) === value);
       }
+      if (!heldSlice && holdSliceContaining && (url.searchParams.get('$filter') ?? '').includes(holdSliceContaining)) {
+        heldSlice = true;
+        sliceGate.start();
+        await sliceGate.wait;
+      }
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: filtered.slice(skip, skip + top) }) });
       return;
     }
@@ -72,6 +84,7 @@ async function mockOpenCommitment(page, { groups = createGroups(1), failNextPage
     }
     await route.continue();
   });
+  requests.sliceGate = sliceGate;
   return requests;
 }
 
@@ -101,6 +114,28 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'View full rows table' })).toBeVisible();
+  // The Overview chart itself: capped at six series, with legend, incomplete and
+  // beyond-preview notes, and exact bar values (amount, currency, lines, category).
+  const chart = panel.getByRole('region', { name: 'Open commitment chart' });
+  await expect(chart.getByRole('figure')).toHaveCount(6);
+  await expect(chart.locator('[aria-label="Bar colours"]')).toBeVisible();
+  await expect(chart.getByText('Open commitment', { exact: true })).toBeVisible();
+  await expect(chart.getByText('Negative amount')).toBeVisible();
+  await expect(chart.getByText(/Showing up to six complete company, basis and currency series/)).toBeVisible();
+  await expect(chart.getByText(/The final loaded series is omitted while more Groups may exist/)).toBeVisible();
+  await expect(chart.getByText(/Additional complete loaded series are omitted from this compact preview/)).toBeVisible();
+  await expect(chart.getByRole('button', { name: 'Filter rows: S001, DOCUMENT basis, BHD, PO category, open commitment 90.125000 BHD, 9 lines. Filter rows by this company, basis, currency and category.' })).toBeVisible();
+  await expect(chart.getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, PO category, open commitment 12500[.]000000 JPY, 10 lines/ })).toBeVisible();
+  await expect(chart.getByText('90.125000 BHD')).toBeVisible();
+  await expect(chart.getByText('12500.000000 JPY')).toBeVisible();
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth), `Open Commitment Overview chart at ${width}px`).toBe(true);
+    await expect(chart.getByRole('figure')).toHaveCount(6);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByRole('tab', { name: 'Rows' }).click();
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'More groups' })).toBeVisible();
@@ -113,7 +148,6 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   expect(firstPage[0].search.has('$filter')).toBe(false);
   expect(firstPage[0].search.has('expected_version')).toBe(false);
 
-  await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
   await page.screenshot({ path: 'test-results/open-commitment-report-desktop.png' });
 
@@ -199,7 +233,7 @@ test('a version change during paging or export withholds prior Open Commitment g
 });
 
 test('a chart bar slice re-queries Groups on the server and clearing it restores the snapshot groups', async ({ page }) => {
-  await mockOpenCommitment(page, { groups: createGroups(3) });
+  const requests = await mockOpenCommitment(page, { groups: createGroups(3) });
   await openReport(page);
   const panel = page.getByRole('region', { name: 'Open Commitment report' });
   await expect(panel.getByText('Data version 8')).toBeVisible();
@@ -212,8 +246,38 @@ test('a chart bar slice re-queries Groups on the server and clearing it restores
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
   await expect(panel.getByRole('row', { name: /LOCAL JPY/ })).toHaveCount(0);
+  const groupsBeforeClear = requests.filter(({ path }) => path.endsWith('/Groups')).length;
   await page.getByRole('button', { name: 'Clear slice filter' }).click();
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
   await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  expect(requests.filter(({ path }) => path.endsWith('/Groups'))).toHaveLength(groupsBeforeClear);
+});
+
+test('switching directly to a second Open Commitment chart slice clears the first slice rows while loading', async ({ page }) => {
+  const requests = await mockOpenCommitment(page, { groups: createGroups(3), holdSliceContaining: "'JPY'" });
+  await openReport(page);
+  const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  await expect(panel.getByText('Data version 8')).toBeVisible();
+  const firstResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && response.url().includes('$filter=') && response.url().includes('BHD'));
+  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, PO category/ }).click();
+  await firstResponse;
+  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(panel.getByRole('region', { name: 'Open commitment chart' }).getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, PO category/ })).toBeVisible();
+  const secondResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && response.url().includes('$filter=') && response.url().includes('JPY'));
+  await panel.getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, PO category/ }).click();
+  await requests.sliceGate.started;
+  const sliceRequests = requests.filter(({ path }) => path.endsWith('/Groups'));
+  expect(sliceRequests.at(-1).search.get('$filter')).toContain("currency eq 'JPY'");
+  await expect(page.locator('.report-frame-slice-chip')).toContainText('S001 · LOCAL · JPY · PO');
+  await expect(panel.getByText('Loading filtered groups…')).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  requests.sliceGate.release();
+  const secondUrl = new URL((await secondResponse).url());
+  expect(secondUrl.searchParams.get('$filter')).toBe("company_code eq 'S001' and basis eq 'LOCAL' and currency eq 'JPY' and category eq 'PO'");
+  expect(secondUrl.searchParams.get('expected_version')).toBe('8');
+  await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /90[.]125000/ })).toHaveCount(0);
 });

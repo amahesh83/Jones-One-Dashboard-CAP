@@ -303,11 +303,16 @@ function Page({ view }) {
     if (!effectiveSlice) {
       setSliceRows(null);
       setSliceMore(false);
+      setSliceLoading(false);
       return undefined;
     }
     const controller = new AbortController();
     sliceControllerRef.current = controller;
     generationRef.current += 1;
+    // A new slice must never render the previous slice's rows under its chip:
+    // drop slice-scoped rows before the fetch starts so the loading state shows.
+    setSliceRows(null);
+    setSliceMore(false);
     setSliceLoading(true);
     setError(null);
     readPage('Groups', view.companies, 0, effectiveSlice.version, controller.signal, effectiveSlice).then((result) => {
@@ -378,6 +383,11 @@ function Page({ view }) {
 
   function applySlice(partial) {
     if (data?.version === null || data?.version === undefined) return;
+    // Clear the previous slice's rows synchronously with the new slice so the
+    // first render under the new chip is the loading state, never stale rows.
+    setSliceRows(null);
+    setSliceMore(false);
+    setSliceLoading(true);
     setSlice({ ...partial, version: data.version, companies: view.companies });
     setTab('rows');
   }
@@ -387,6 +397,7 @@ function Page({ view }) {
     if (!next) {
       setSliceRows(null);
       setSliceMore(false);
+      setSliceLoading(false);
     }
   }
 

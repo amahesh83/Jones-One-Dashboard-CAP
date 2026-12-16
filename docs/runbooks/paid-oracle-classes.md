@@ -53,3 +53,52 @@ its key-21 lines in the currency of that cash line. The event date is the cleari
 
 The older "What would let Paid publish" section in `oracle-as-control-source.md` (if present on your branch) is replaced
 by this page.
+
+## Decision needed: event-date FY vs source-document cohort
+
+**Status: OPEN for Mahesh/Finance. Nothing here is decided, and no rule, loader filter or control has been
+changed.** This section only records what the current code does on synthetic data, pinned by three tests in
+`test/paid-service.test.js` (`FY attribution (a)/(b)/(c)`), so the decision can be made on evidence.
+
+The question: for a fiscal-year report, does an event belong to the year of its **event date** (the clearing
+date `AUGDT`, the posting date `BUDAT`, or the reversal date — the dates `docs/measures/paid.md` P2/P4/P6 already
+use to place events in months), or to the year of its **source document** (`GJAHR` of the vendor item)? Today the
+two disagree. The loader supplies vendor items and headers for one year only (`load/plan.ts` `mandtYear`:
+`GJAHR = <year>` for BKPF, BSIK and BSAK), while `srv/core-paid.ts` places each event by its event date and keeps
+`source_year` from the item. So the current load is a source-document cohort whose events can land in months of
+another year.
+
+### Observed on synthetic data (current behaviour, pinned by test)
+
+Each case builds the two year-loads the current `GJAHR` loader would make and builds Paid from both, so
+"supplied exactly once" is measured across loads:
+
+| Case | Source item / event dates | Which load supplies it today | What the app emits today (once per basis, DOCUMENT and LOCAL) |
+|---|---|---|---|
+| (a) FY2025 payment cleared in FY2026 | ZP cash line, `GJAHR` 2025, cleared `AUGDT` 2026-02 | FY2025 load only (the 2026 clearing header is not in it; the FY2026 load does not hold the 2025 line) | `VENDOR_PAYMENT` in **2026-02**, `source_year` 2025, event key = the payment document. One event; the FY2026 load contributes nothing |
+| (b) FY2024 opening item cleared in FY2025 | KR item, `GJAHR` 2024, cleared 2025-03 | FY2024 load only (the FY2025 load filters the 2024 item out) | `UNCLASSIFIED` settlement in **2025-03**, `source_year` 2024, event key = the 2025 clearing document. One event — but a FY2025-only load would not supply it at all |
+| (c) Cross-year reversal | Original ZP posted 2025-11 (`GJAHR` 2025), reversed 2026-01 | FY2025 load only. The FY2026 load holds the reversal document, but its own line is not a payment line, so that load emits nothing for the pair | Posting event `VENDOR_PAYMENT` **+ in 2025-11** and reversal event `VENDOR_PAYMENT` **− in 2026-01** (event key = the reversal document, via the original line's `AUGDT` fallback), both `source_year` 2025. Each event once per basis, none duplicated, none lost across the two loads |
+
+Finding: under the current code no event above is duplicated or lost when both year-loads are built — every
+event is emitted exactly once. But it is emitted by its **source-year** load, in its **event-date** month. Case
+(b) is the sharp edge: measured against a FY2025 report alone, the event is absent, because the FY2025 loader
+never supplies a `GJAHR` 2024 item.
+
+### The two options, and what each would change
+
+| | Option 1: event-date FY reporting | Option 2: source-document cohort attribution |
+|---|---|---|
+| (a) 2025 item cleared in 2026 | Excluded from FY2025; reported in FY2026. The FY2026 load must newly supply the 2025 line (cleared in 2026), and the FY2025 load must stop contributing it to a FY2025 report | Included in the FY2025 cohort, shown in month 2026-02 — a month outside the report year |
+| (b) 2024 item cleared in 2025 | Included in FY2025. Requires a loader change (below); today it is **lost** to a FY2025 load | Excluded from FY2025; belongs to the FY2024 cohort, shown in month 2025-03 |
+| (c) Cross-year reversal | Posting in the FY2025 report, reversal in the FY2026 report. The FY2026 load must supply the original line and pair link for the reversal event exactly once, without re-emitting the posting — a cross-load exactly-once design | Both events in the FY2025 cohort (as today): +2025-11 and −2026-01 with `source_year` 2025 |
+| Loader filters (`load/plan.ts`) | **Must change**, bounded and keyed — not removed: also supply items cleared in the year whatever their `GJAHR` (`AUGDT` in year), their clearing headers by `AUGBL` key, and cross-year reversal pairs, with a stated exactly-once rule across year-loads | **No change.** `mandtYear` already supplies exactly the cohort. Reporting and controls must instead accept months outside the cohort year |
+| Oracle controls (`CTL_PAID`, `CTL_PAID_CLASSES`; `sql/65`, `sql/66`) | **Must change**: redefined/filtered by event month inside the FY, including prior-year-source events cleared in the year and excluding in-year-source events cleared later; the four-class population still applies | Population can stay source-year (as `sql/66` section B already reads "all vendor items of the year"), but the controls must carry the out-of-year months ((a) 2026-02, (b) 2025-03 in a 2024 cohort, (c) reversal month) instead of assuming period year = load year |
+
+### Suggested direction (for Finance to confirm — not a decision)
+
+`docs/measures/paid.md` already defines Paid as events "grouped by event month" with P2/P4/P6 event dates, which
+points to **Option 1 (event-date FY)** as the coherent reading — but only together with the bounded loader and
+control changes above and a fresh exactly-once proof per case. Option 2 is the cheaper honest alternative if
+Finance wants source-year cohorts: it keeps today's loader and only changes what a "FY2025 report" is allowed to
+contain. Either way, the year filter must not simply be removed, and app rows must not be dropped to match the old
+two-class oracle. **Decision OPEN: Mahesh/Finance to choose; no code change until they do.**

@@ -418,3 +418,116 @@ test('a rebuild writes each listed event once, not doubled', async (t) => {
   await stagePaid(app.db, load_id, blankCurrencyControls, blankCurrencyClasses, { exceptions: secondBuild.exceptions });
   assert.deepEqual(await notes(), before, 'written once each, not doubled');
 });
+
+// Fiscal-year attribution demonstrations for the OPEN decision in docs/runbooks/paid-oracle-classes.md
+// ("Decision needed: event-date FY vs source-document cohort"). No rule is changed here: each test pins
+// what the current buildPaid does when a load holds the rows the GJAHR-filtered loader (load/plan.ts:
+// mandtYear for BKPF/BSIK/BSAK) would supply for that source year. Each case builds the two year loads
+// the current loader would make, so "supplied exactly once" is measured across loads, not within one.
+
+const fyLoad = async (db) => {
+  const load_id = await loadSynthetic(db, 'paid');
+  for (const table of ['BSAK', 'BSIK', 'BKPF']) {
+    await db.run(cds.ql.DELETE.from(`jod.raw.${table}`).where({ load_id }));
+  }
+  return load_id;
+};
+const fyHeader = (load_id, BELNR, GJAHR, BLART, BUDAT, STBLG = '') => ({
+  load_id, source: 'synthetic', MANDT: '300', BUKRS: 'S001', BELNR, GJAHR, BLART, BUDAT,
+  WAERS: 'BHD', AWTYP: 'BKPF', AWKEY: '', STBLG,
+});
+const fyItem = (load_id, BELNR, GJAHR, BSCHL, SHKZG, AUGBL, AUGDT, WRBTR = '1100.00', DMBTR = '11.00') => ({
+  load_id, source: 'synthetic', MANDT: '300', BUKRS: 'S001', LIFNR: '0000900001', UMSKZ: '', AUGDT,
+  AUGBL, GJAHR, BELNR, BUZEI: '001', BSCHL, SHKZG, WAERS: 'BHD', WRBTR,
+  WMWST: '0', DMBTR, MWSTS: '0', EBELN: '', EBELP: '', MWSKZ: '', REBZG: '', WSKTO: '0',
+});
+const fyRows = async (db, load_ids, payment_keys) => {
+  const rows = [];
+  for (const load_id of load_ids) {
+    const built = await db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id }));
+    rows.push(...built.filter((row) => payment_keys.includes(row.payment_key)));
+  }
+  return rows.map((row) => [row.basis, row.currency, row.month, row.entry_class, row.source_year,
+    row.payment_key, row.line_key, row.event_key, row.amount])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+};
+
+test('FY attribution (a): a FY2025 payment cleared in FY2026 lands once, in its 2026 clearing month', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  // FY2025 load (what the GJAHR=2025 loader supplies): the ZP payment and its 2025 cash line, whose
+  // AUGBL/AUGDT point at a 2026 clearing document the 2025 load does not hold.
+  const fy2025 = await fyLoad(app.db);
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BKPF').entries(fyHeader(fy2025, '1600000101', '2025', 'ZP', '20251215')));
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BSAK').entries(
+    fyItem(fy2025, '1600000101', '2025', '25', 'S', '1600000102', '20260210')));
+  // FY2026 load: the clearing document and its own line only; the 2025 payment line is filtered out.
+  const fy2026 = await fyLoad(app.db);
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BKPF').entries(fyHeader(fy2026, '1600000102', '2026', 'AB', '20260210')));
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BSAK').entries(
+    fyItem(fy2026, '1600000102', '2026', '27', 'H', '', '', '550.00', '5.50')));
+  await buildPaid(app.db, fy2025);
+  await buildPaid(app.db, fy2026);
+  // Pinned truth: ordinary clearing uses AUGDT (paid.md P2/P4/P6), so the single event is VENDOR_PAYMENT
+  // in 2026-02 with source_year 2025, once per basis; the 2026 load contributes nothing and the clearing
+  // loop does not re-emit the owned line. Under event-date attribution it is emitted exactly once.
+  assert.deepEqual(await fyRows(app.db, [fy2025, fy2026], ['1600000101', '1600000102']), [
+    ['DOCUMENT', 'BHD', '2026-02', 'VENDOR_PAYMENT', '2025', '1600000101', '001', '1600000101', '110.000000'],
+    ['LOCAL', 'JPY', '2026-02', 'VENDOR_PAYMENT', '2025', '1600000101', '001', '1600000101', '1100.000000'],
+  ], 'one event in the clearing month, supplied by the FY2025 load only');
+});
+
+test('FY attribution (b): a FY2024 opening item cleared in FY2025 lands once, in its 2025 month, from the FY2024 load', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  // FY2024 load (what the GJAHR=2024 loader supplies): the opening KR item and its header; its
+  // AUGBL/AUGDT point at a 2025 clearing document the 2024 load does not hold.
+  const fy2024 = await fyLoad(app.db);
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BKPF').entries(fyHeader(fy2024, '5100000201', '2024', 'KR', '20241220')));
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BSAK').entries(
+    fyItem(fy2024, '5100000201', '2024', '31', 'H', '1600000301', '20250315', '2000.00', '20.00')));
+  // FY2025 load: the clearing document and its own line only; the 2024 item is filtered out by GJAHR.
+  const fy2025 = await fyLoad(app.db);
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BKPF').entries(fyHeader(fy2025, '1600000301', '2025', 'AB', '20250315')));
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BSAK').entries(
+    fyItem(fy2025, '1600000301', '2025', '27', 'H', '', '', '550.00', '5.50')));
+  await buildPaid(app.db, fy2024);
+  await buildPaid(app.db, fy2025);
+  // Finding, pinned as written: the settlement is emitted exactly once (UNCLASSIFIED, 2025-03,
+  // source_year 2024) but by the FY2024 load. A FY2025-only load would not supply the item at all, so
+  // event-date FY2025 reporting loses this event under the current loader filter (load/plan.ts mandtYear).
+  assert.deepEqual(await fyRows(app.db, [fy2024, fy2025], ['5100000201', '1600000301']), [
+    ['DOCUMENT', 'BHD', '2025-03', 'UNCLASSIFIED', '2024', '5100000201', '001', '1600000301', '200.000000'],
+    ['LOCAL', 'JPY', '2025-03', 'UNCLASSIFIED', '2024', '5100000201', '001', '1600000301', '2000.000000'],
+  ], 'one settlement in the clearing month, supplied by the FY2024 load only');
+});
+
+test('FY attribution (c): a cross-year reversal pair emits the posting and the reversal once each, both from the FY2025 load', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  // FY2025 load: the original ZP payment and its cash line. The line is cleared by the reversal
+  // document (AUGBL) on the reversal date (AUGDT), which is the fallback the pair uses when the
+  // linked reversal header is not in this load.
+  const fy2025 = await fyLoad(app.db);
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BKPF').entries(
+    fyHeader(fy2025, '1600000401', '2025', 'ZP', '20251110', '1600000402')));
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BSAK').entries(
+    fyItem(fy2025, '1600000401', '2025', '25', 'S', '1600000402', '20260120')));
+  // FY2026 load: the reversal document and its own (non-payment-key) line; the original is filtered out.
+  const fy2026 = await fyLoad(app.db);
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BKPF').entries(
+    fyHeader(fy2026, '1600000402', '2026', 'ZP', '20260120', '1600000401')));
+  await app.db.run(cds.ql.INSERT.into('jod.raw.BSAK').entries(
+    fyItem(fy2026, '1600000402', '2026', '35', 'H', '1600000402', '20260120')));
+  await buildPaid(app.db, fy2025);
+  await buildPaid(app.db, fy2026);
+  // Pinned truth: the original line contributes its posting event in 2025-11 and its negative reversal
+  // event in 2026-01, once each per basis, both from the FY2025 load; the FY2026 reversal-only load
+  // contributes nothing for this pair (its own line is not a payment line), so nothing is duplicated.
+  assert.deepEqual(await fyRows(app.db, [fy2025, fy2026], ['1600000401', '1600000402']), [
+    ['DOCUMENT', 'BHD', '2025-11', 'VENDOR_PAYMENT', '2025', '1600000401', '001', '1600000401', '110.000000'],
+    ['DOCUMENT', 'BHD', '2026-01', 'VENDOR_PAYMENT', '2025', '1600000401', '001', '1600000402', '-110.000000'],
+    ['LOCAL', 'JPY', '2025-11', 'VENDOR_PAYMENT', '2025', '1600000401', '001', '1600000401', '1100.000000'],
+    ['LOCAL', 'JPY', '2026-01', 'VENDOR_PAYMENT', '2025', '1600000401', '001', '1600000402', '-1100.000000'],
+  ], 'posting and reversal, once each, in their own months, from the original\'s load only');
+});

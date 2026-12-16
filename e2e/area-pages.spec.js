@@ -247,7 +247,7 @@ test('each other area shows its headline figures for a scope', async ({ page }) 
   await chooseScope(page);
   const poChart = page.getByRole('region', { name: 'PO count by supplier (first returned rows)' });
   await expect(poChart.getByText(/Not ranked by PO count/)).toBeVisible();
-  await expect(poChart.getByText(/first 200 returned rows/)).toBeVisible();
+  await expect(poChart.locator('.area-chart-note').getByText(/first 200 returned rows/)).toBeVisible();
 
   expect(record.committedUrl).toContain("companies='S001'");
   expect(record.supplierSpendUrl).toContain('expected_version=21');

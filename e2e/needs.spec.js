@@ -153,7 +153,7 @@ test('a published check with no groups is checked-empty, not unavailable', async
   await expect(panel.getByText('No incomplete-origin groups need attention')).toBeVisible();
   await expect(panel.getByText(/returned no incomplete-origin groups for this scope/)).toBeVisible();
   await expect(panel.getByText(/different from the check being unavailable/)).toBeVisible();
-  await expect(panel.getByText(`Data version ${VERSION}`)).toBeVisible();
+  await expect(panel.locator('.needs-version').getByText(`Data version ${VERSION}`)).toBeVisible();
   await expect(panel.getByText(/1 source row/)).toBeVisible();
   await expect(panel.getByText(/3 source rows/)).toBeVisible();
   await expect(panel.getByText(/0 incomplete-origin groups/)).toHaveCount(0);
@@ -180,7 +180,7 @@ test('a published check with groups counts returned rows and shows verbatim tota
 
   await expect(panel.getByText('2 incomplete-origin groups need attention')).toBeVisible();
   await expect(panel.getByText('Needs attention')).toBeVisible();
-  await expect(panel.getByText(`Data version ${VERSION}`)).toBeVisible();
+  await expect(panel.locator('.needs-version').getByText(`Data version ${VERSION}`)).toBeVisible();
   await expect(panel.getByText(/1 source row/)).toBeVisible();
   await expect(panel.getByText(/3 source rows/)).toBeVisible();
 

@@ -160,7 +160,7 @@ for (const theme of ['light', 'dark']) {
     await expect(donut.getByText(/amounts only, no shares are calculated here/i)).toBeVisible();
     // The second returned group is one group selection away, exact as returned.
     await donut.getByRole('button', { name: 'S001 · Local · JPY' }).click();
-    await expect(donut.getByText('-125.2500 JPY')).toBeVisible();
+    await expect(donut.getByText('-125.2500 JPY', { exact: true })).toBeVisible();
     await donut.getByRole('button', { name: 'S001 · Document · BHD' }).click();
 
     // Invoiced by company: one bar set per currency, exact table below.
@@ -180,7 +180,7 @@ for (const theme of ['light', 'dark']) {
     await expect(trend.getByRole('heading', { name: 'S001 · Document · BHD · PO' })).toBeVisible();
     await expect(trend.getByText('2026 / 02')).toBeVisible();
     await expect(trend.getByText('No row returned · unknown')).toBeVisible();
-    await expect(trend.getByRole('button', { name: /Open Fiscal Trend report:.*80\.000 BHD/ })).toBeVisible();
+    await expect(trend.getByRole('button', { name: /2026 \/ 01: 80\.000 BHD\. Open the Fiscal Trend report/ })).toBeVisible();
     const trendTable = trend.getByRole('region', { name: 'Exact invoice trend rows' });
     await expect(trendTable.getByRole('row', { name: 'S001 2026 1 DOCUMENT BHD PO 80.000 2' })).toBeVisible();
     await trend.getByRole('button', { name: 'Line', exact: true }).click();
@@ -191,16 +191,18 @@ for (const theme of ['light', 'dark']) {
     // Business areas use the five plan section 3.1 names; Needs you is absent.
     const areas = page.getByRole('region', { name: 'Business areas' });
     for (const name of ['Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance']) {
-      await expect(areas.getByRole('button', { name: `Open ${name} area overview` })).toBeVisible();
+      await expect(areas.getByRole('button', { name: new RegExp(`^${name} .*Open area overview$`) })).toBeVisible();
     }
     await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
 
-    // Customise hides a panel (layout only) and shows it again.
+    // Customise hides a panel (layout only) and shows it again. The checkboxes
+    // live in the closed Customise <details>, so open it first.
+    await page.locator('.home-customise summary').click();
     const customise = page.getByLabel('Show Invoice trend');
     await customise.uncheck();
     await expect(page.getByRole('region', { name: 'Invoice trend' })).toHaveCount(0);
     await customise.check();
-    await expect(page.getByRole('region', { name: 'Invoice trend' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Invoice trend', exact: true })).toBeVisible();
 
     await page.addScriptTag({ content: axe.source });
     const home = page.getByRole('region', { name: 'Financial overview' });
@@ -214,7 +216,7 @@ for (const theme of ['light', 'dark']) {
         await table.press('ArrowRight');
         expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
       }
-      const violations = await home.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
+      const violations = await home.evaluate(async (el) => (await axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target), failures: nodes.map((node) => node.failureSummary) })));
       expect(violations, `${theme} at ${width}px`).toEqual([]);
     }
   });
@@ -337,6 +339,6 @@ test('KPI cards and area cards navigate to their report and area', async ({ page
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Financial overview', exact: true })).toBeVisible();
   await page.getByRole('region', { name: 'Business areas' })
-    .getByRole('button', { name: 'Open Payables area overview' }).click();
+    .getByRole('button', { name: /^Payables .*Open area overview$/ }).click();
   await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
 });

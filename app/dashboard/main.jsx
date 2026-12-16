@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 import { AREAS, areaById, areaName } from './areas.js';
+import { ReportsLibrary } from './library.jsx';
 import { buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
@@ -126,12 +127,13 @@ function App({ pages }) {
     const reportIds = new Set(pages.filter((page) => page.kind === 'report').map((page) => page.id));
     return loadRecentIds().filter((id) => reportIds.has(id));
   });
-  const [areasReady, setAreasReady] = useState(false);
   const paletteRef = useRef(null);
   const paletteOpenerRef = useRef(null);
   const searchButtonRef = useRef(null);
   const mobileMenuButtonRef = useRef(null);
   const mainContentRef = useRef(null);
+  const reportHeadingRef = useRef(null);
+  const pendingReportHeadingFocusRef = useRef(false);
   const sidebarRef = useRef(null);
   const skipLinkRef = useRef(null);
 
@@ -176,10 +178,12 @@ function App({ pages }) {
     || (route.name === 'upcoming' && !selectedUpcoming);
   // Home, area and Needs you pages fetch scoped data themselves, so the
   // scope controls work there too; suppression stays for not-found,
-  // upcoming and scope-free pages. Admin pages are global (no company
-  // scope applies), so admin routes show no scope panel either: the hub
-  // and the page's own heading are the only headings there.
-  const showScope = !isNotFound && route.name !== 'admin' && !selectedPage?.scopeFree && !selectedUpcoming;
+  // upcoming, scope-free, admin and Reports library pages. Admin pages are
+  // global (no company scope applies), so admin routes show no scope panel
+  // either: the hub and the page's own heading are the only headings there.
+  // The Reports library is company-independent too (UI-6), so its route is
+  // likewise scope-free; suppressing the panel does not suppress the library.
+  const showScope = !isNotFound && route.name !== 'reports' && route.name !== 'admin' && !selectedPage?.scopeFree && !selectedUpcoming;
   const needsYouPublished = needsYou?.state === 'published' ? needsYou : null;
   const needsYouCount = needsYouPublished?.count;
   const areaReports = routeArea
@@ -294,32 +298,14 @@ function App({ pages }) {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // The area of the open area/report starts expanded; the interim areas page
-  // reads every registered title from the rail, so it starts fully expanded.
+  // The area of the open area/report starts expanded.
   useEffect(() => {
-    const targets = route.name === 'report' && route.id === 'areas'
-      ? orderedAreas.map((area) => area.id)
-      : currentAreaId ? [currentAreaId] : [];
+    const targets = currentAreaId ? [currentAreaId] : [];
     if (!targets.length) return;
     setExpandedAreas((previous) => (targets.every((id) => previous.has(id))
       ? previous
       : new Set([...previous, ...targets.filter((id) => areaById.has(id))])) );
   }, [route, currentAreaId]);
-
-  // The interim areas page (removed in UI-6) scans the rendered rail for
-  // registered titles during its first render, so mount it only once the
-  // expanded rail is in the document.
-  useEffect(() => {
-    // Mount latch for this visit: once the expanded rail is ready, the
-    // directory stays mounted even if the user collapses an area while on
-    // it. Leaving the route resets the latch so the next visit waits for
-    // the rail to expand again before its first render scans it.
-    if (!(route.name === 'report' && route.id === 'areas')) {
-      setAreasReady(false);
-      return;
-    }
-    if (orderedAreas.every((area) => expandedAreas.has(area.id))) setAreasReady(true);
-  }, [route, expandedAreas]);
 
   useEffect(() => {
     if (route.name !== 'report' || selectedPage?.kind !== 'report') return;
@@ -332,6 +318,16 @@ function App({ pages }) {
       }
       return next;
     });
+  }, [route, selectedPage]);
+
+  // A report opened from the library (navigateById with focusReportHeading)
+  // moves keyboard focus to the new page's heading once the route renders;
+  // other navigation keeps its existing focus rules.
+  useEffect(() => {
+    if (!pendingReportHeadingFocusRef.current || !selectedPage) return;
+    pendingReportHeadingFocusRef.current = false;
+    const frame = requestAnimationFrame(() => reportHeadingRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [route, selectedPage]);
 
   useEffect(() => {
@@ -423,15 +419,18 @@ function App({ pages }) {
 
   // Shim for existing onNavigate/upcoming/scope-apply/palette callers:
   // an id becomes its hash route (registered page, area, NAV item or upcoming).
-  const navigateById = (id) => {
+  const navigateById = (id, options) => {
+    const focusReportHeading = options?.focusReportHeading === true;
     const moveFocus = paletteOpen || menuOpen || route.name === 'upcoming';
     const destination = upcoming.find((entry) => entry.id === id);
     if (destination) {
-      const parent = destination.admin ? destination.parent : destination.parent === 'reports' ? 'reports' : 'areas';
+      // Non-admin upcoming entries go back to the Reports library: the old
+      // 'areas' page is retired, so it must never be a back target again.
+      const parent = destination.admin ? destination.parent : 'reports';
       const currentId = route.name === 'report' ? route.id
         : route.name === 'information' ? 'information'
           : route.name === 'admin' ? selectedPage?.id : route.name;
-      setUpcomingBack(['areas', 'reports', 'settings', 'home'].includes(currentId) ? currentId
+      setUpcomingBack(['reports', 'settings', 'home'].includes(currentId) ? currentId
         : currentId === destination.parent && destination.admin ? currentId : parent);
       navigateTo({ name: 'upcoming', id }, true);
       return;
@@ -446,7 +445,8 @@ function App({ pages }) {
     }
     const page = registered.find((candidate) => candidate.id === id);
     if (page) {
-      navigateTo(page.kind === 'admin' ? { name: 'admin', id } : { name: 'report', id }, moveFocus);
+      if (focusReportHeading) pendingReportHeadingFocusRef.current = true;
+      navigateTo(page.kind === 'admin' ? { name: 'admin', id } : { name: 'report', id }, focusReportHeading ? false : moveFocus);
       return;
     }
     if (id === 'home' || id === 'needs' || id === 'reports' || id === 'settings') {
@@ -610,16 +610,7 @@ function App({ pages }) {
             areas={orderedAreas.map((area) => ({ id: area.id, name: area.name, blurb: area.blurb }))}
             needsYouCount={needsYouCount} />}
 
-          {route.name === 'reports' && <section className="page-panel panel"><p className="eyebrow">REPORT LIBRARY</p><h1>Reports</h1>
-            <p className="muted">Open a registered report or explore upcoming destinations.</p>
-            <div className="report-cards">{reportPages.map((page) => <button key={page.id} type="button" className="report-card" onClick={() => navigateById(page.id)}>
-              <span className="report-card-icon" aria-hidden="true">▤</span><span><strong>{page.title}</strong><small>Available · opens with the current scope</small></span><span aria-hidden="true">→</span>
-            </button>)}</div>
-            <details className="upcoming-directory"><summary>Upcoming reports</summary>
-              <p className="muted">These destinations do not have published views yet.</p>
-              <UpcomingLinks entries={publicUpcoming} onNavigate={navigateById} />
-            </details>
-          </section>}
+          {route.name === 'reports' && <ReportsLibrary pages={registered} areas={AREAS} upcoming={upcoming} onNavigate={navigateById} />}
 
           {route.name === 'needs' && <NeedsYouPage view={view} onNavigate={navigateById} />}
 
@@ -636,15 +627,16 @@ function App({ pages }) {
             onRetryAccess={loadAccess} />}
 
           {/* Admin routes render the hub only: no shell report-page heading, so
-              the mounted admin page's own h1 is the only h1 on the screen. */}
+              the mounted admin page's own h1 is the only h1 on the screen.
+              Non-admin pages keep the focusable shell heading (tabIndex -1
+              plus reportHeadingRef) that library navigation focuses. */}
           {route.name === 'admin' && selectedPage ? (
             <AdminHub pageId={selectedPage.id} pagesById={pagesById} roles={roles}
               accessError={access.error} comingLater={adminUpcoming} onNavigate={navigateById} />
           ) : selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
-            <h1>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
+            <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
-              ? (selectedPage.id === 'areas' && !areasReady ? null
-                : <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById} />)
+              ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
                 <button type="button" className="button button-primary" onClick={() => setScopeOpen(true)}>Choose scope</button></div>}
           </div>}

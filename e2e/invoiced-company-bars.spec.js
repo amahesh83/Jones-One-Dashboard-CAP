@@ -101,7 +101,7 @@ test('company bars scale signed exact amounts without combining currencies or so
   await expect(chart.getByRole('heading', { name: 'Document · JPY' })).toBeVisible();
   await expect(chart.locator('.company-bar-row')).toHaveCount(3);
   const firstBar = chart.locator('button.company-bar-row').first();
-  await expect(firstBar).toHaveAttribute('aria-label', /total -9007199254740993\.125 BHD, 1 lines/);
+  await expect(firstBar).toHaveAttribute('aria-label', /^S001 · PO -9007199254740993\.125 BHD, Document basis, PO source, 1 lines$/);
   await firstBar.focus();
   await expect(firstBar).toBeFocused();
   const negative = chart.locator('.company-bar-row').filter({ hasText: 'S001 · PO' }).locator('.company-bar-fill');

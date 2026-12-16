@@ -1,7 +1,7 @@
 export default `
 .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 .open-commitment-chart { min-width: 0; margin: 10px 0 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); color: var(--text); }
-.open-commitment-chart h3 { margin: 0 0 6px; color: var(--text); font-size: 14px; }
+.open-commitment-chart-title { margin: 0 0 6px; color: var(--text); font-family: inherit; font-size: 14px; letter-spacing: normal; }
 .open-commitment-chart-note { margin: 5px 0 8px; color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
 .open-commitment-chart-legend { margin: 0 0 10px; }
 .open-commitment-chart-legend div:nth-child(1) .dot { background: var(--accent); }

@@ -124,7 +124,7 @@ function CompanyChart({ groups, more, version, onSlice }) {
   if (version === null) return null;
   if (!groups.length) {
     return <section className="open-commitment-chart" aria-label="Open commitment chart">
-      <h3>Open commitment by company</h3>
+      <h2 className="open-commitment-chart-title">Open commitment by company</h2>
       <p role="status">No groups were returned; no chart is drawn and no zero amount is inferred.</p>
     </section>;
   }
@@ -134,7 +134,7 @@ function CompanyChart({ groups, more, version, onSlice }) {
   const preview = allSeries.slice(0, 6);
   const beyondPreview = allSeries.length > preview.length;
   return <section className="open-commitment-chart" aria-label="Open commitment chart">
-    <h3>Open commitment by company</h3>
+    <h2 className="open-commitment-chart-title">Open commitment by company</h2>
     <div className="legend open-commitment-chart-legend" aria-label="Bar colours">
       <div><span className="dot" aria-hidden="true" />Open commitment</div>
       <div><span className="dot" aria-hidden="true" />Negative amount</div>

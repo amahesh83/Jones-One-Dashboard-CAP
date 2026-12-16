@@ -36,7 +36,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect.poll(() => summaryRequests).toBe(2);
 
   // Changing scope remounts the report; neither its card, rows nor export may keep S001.
-  await page.getByRole('button', { name: 'S001' }).click();
+  await page.getByRole('button', { name: 'S001' }).first().click();
   await page.getByRole('checkbox', { name: 'S001' }).uncheck();
   await page.getByRole('checkbox', { name: 'S002' }).check();
   await page.getByRole('button', { name: 'Show' }).click();
@@ -46,6 +46,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   let rows = page.getByRole('region', { name: 'Rows' });
   await expect(rows.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(rows.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Exports' }).click();
   let download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
   let csv = await readFile(await (await download).path(), 'utf8');
@@ -53,7 +54,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   expect(csv).not.toContain('S001');
 
   // Reapplying the same scope also starts a fresh report request.
-  await page.getByRole('button', { name: 'S002' }).click();
+  await page.getByRole('button', { name: 'S002' }).first().click();
   await expect(page.getByRole('checkbox', { name: 'S002' })).toBeChecked();
   await page.getByRole('button', { name: 'Show' }).click();
   await expect.poll(() => summaryRequests).toBe(4);
@@ -62,6 +63,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   rows = page.getByRole('region', { name: 'Rows' });
   await expect(rows.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(rows.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Exports' }).click();
   download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
   csv = await readFile(await (await download).path(), 'utf8');

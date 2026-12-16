@@ -170,7 +170,11 @@ function SupplierClasses({ view, version, onRefresh, onSlice }) {
 }
 
 function sliceMatchesTotal(slice, item) {
+  // A supplier-class (bucket) slice filters rows only by company and currency,
+  // never by origin or class, so it must not mark a company bar or headline
+  // figure for one origin as the active slice.
   return Boolean(slice)
+    && !slice.bucket
     && item.company_code === slice.company_code
     && item.basis === slice.basis
     && item.currency === slice.currency
@@ -184,7 +188,7 @@ function CompanyBars({ totals, slice, onSlice }) {
     <section className="company-bars" aria-label="Invoiced by company">
       <h2>Invoiced by company</h2>
       <p>Each bar is one invoice source. Company, basis, currency and source remain separate. Activate a bar to filter the rows to that company, currency and source.</p>
-      <div className="legend invoiced-chart-legend" aria-label="Bar colours">
+      <div className="legend invoiced-chart-legend" role="group" aria-label="Bar colours">
         <div><span className="dot" aria-hidden="true" />PO source</div>
         <div><span className="dot invoiced-legend-nonpo" aria-hidden="true" />No PO source</div>
         <div><span className="dot invoiced-legend-negative" aria-hidden="true" />Negative amount</div>
@@ -626,7 +630,7 @@ function Page({ view }) {
         onSliceChange={onSliceChange}
         sliceLabel={slice?.label}
         filterBar={slice?.bucket ? (
-          <span className="invoiced-slice-note">Rows are filtered on the server by company, currency and origin. Supplier class is not a Lines field, so rows are not filtered by class.</span>
+          <span className="invoiced-slice-note">Rows are filtered on the server by company and currency. Supplier class is not a Lines field, so rows are not filtered by class.</span>
         ) : null}
         overview={overview}
         rows={rowsPanel}

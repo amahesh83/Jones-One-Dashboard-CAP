@@ -131,6 +131,13 @@ function sliceMatchesChain(slice, row) {
   return Boolean(slice) && row.company_code === slice.company_code && row.currency === slice.currency;
 }
 
+// Same trimmed-empty rule as identityProblems above: a whitespace-only
+// company or currency is missing identity, so its bar must not slice the rows.
+function hasSliceIdentity(row) {
+  const blank = (value) => value === null || value === undefined || String(value).trim() === '';
+  return !blank(row.company_code) && !blank(row.currency);
+}
+
 function Headline({ data, failure }) {
   if (!data) {
     return (
@@ -178,8 +185,8 @@ function CertifiedChart({ rows, slice, onSlice }) {
       <p className="dpcl-hint">Each bar is one returned chain figure, labelled with its exact value. Activate a bar to filter the rows to that company and currency on the server.</p>
       <div role="group" aria-label="Certified this period bars by chain">
         {rows.map((row, index) => {
-          const hasSliceIdentity = Boolean(row.company_code) && Boolean(row.currency);
-          const ariaLabel = `Certified this period, chain ${valueText(row.chain_id)}, ${valueText(row.company_code)}, ${valueText(row.currency)}, amount ${valueText(row.certified_period)} ${valueText(row.currency)}.${hasSliceIdentity ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
+          const canSlice = hasSliceIdentity(row);
+          const ariaLabel = `Certified this period, chain ${valueText(row.chain_id)}, ${valueText(row.company_code)}, ${valueText(row.currency)}, amount ${valueText(row.certified_period)} ${valueText(row.currency)}.${canSlice ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
           return (
             <button
               type="button"
@@ -188,7 +195,7 @@ function CertifiedChart({ rows, slice, onSlice }) {
               aria-label={ariaLabel}
               aria-pressed={sliceMatchesChain(slice, row)}
               title={ariaLabel}
-              onClick={() => { if (hasSliceIdentity) onSlice({ company_code: row.company_code, currency: row.currency, label: `${row.company_code} · ${row.currency}` }); }}
+              onClick={() => { if (canSlice) onSlice({ company_code: row.company_code, currency: row.currency, label: `${row.company_code} · ${row.currency}` }); }}
             >
               <span>{valueText(row.company_code)} · {valueText(row.currency)} · {valueText(row.chain_id)}</span>
               <span className="dpcl-chart-track" aria-hidden="true">

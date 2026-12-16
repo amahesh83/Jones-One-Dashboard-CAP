@@ -1,8 +1,8 @@
 export default `
-.dpcl-page { min-width: 0; }
+.report-frame-headline { flex-wrap: wrap; align-items: flex-start; overflow-wrap: anywhere; }
+.report-frame-headline .txt { min-width: 0; overflow-wrap: anywhere; }
 .dpcl-intro { max-width: 960px; margin: 0 0 20px; }
-.dpcl-intro .eyebrow { margin: 0 0 6px; color: var(--text-muted-strong); }
-.dpcl-intro p:not(.eyebrow) { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
+.dpcl-intro p { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .dpcl-intro .dpcl-synthetic { color: var(--status-text); font-weight: 700; }
 .dpcl-intro strong { color: var(--text); }
 .dpcl-version { margin: 0 0 6px; color: var(--text-muted-strong); font-size: 11px; }
@@ -42,7 +42,7 @@ export default `
 .dpcl-chart-fill.negative { background: var(--error-text); }
 .dpcl-chart-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 680px) {
-  .dpcl-intro p:not(.eyebrow) { font-size: 11px; }
+  .dpcl-intro p { font-size: 11px; }
   .dpcl-table { min-width: 1500px; font-size: 10px; }
   .dpcl-table th, .dpcl-table td { padding: 7px; }
   .dpcl-exports { gap: 12px; }

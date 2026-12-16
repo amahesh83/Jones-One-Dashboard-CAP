@@ -261,3 +261,24 @@ test('Rows without a complete, unique chain identity are flagged and still shown
   await expect(panel.getByText(/missing\s+chain_id/)).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toHaveCount(2);
 });
+
+test('a chain with blank or whitespace-only company or currency does not slice rows', async ({ page }) => {
+  const mock = await mockChains(page, { firstRows: [
+    chain('S001', 'EUR', 'C100'),
+    chain('   ', 'EUR', 'CBLANKCOMPANY', { certified_period: '7.000000' }),
+    chain('S001', ' ', 'CBLANKCURRENCY', { certified_period: '9.000000' }),
+    chain('S001', '', 'CEMPTYCURRENCY', { certified_period: '11.000000' }),
+  ] });
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await expect(panel.getByText(/rows without a complete, unique chain identity/)).toBeVisible();
+  const blankBars = panel.getByRole('button', { name: /does not filter rows/ });
+  await expect(blankBars).toHaveCount(3);
+  await expect(panel.getByRole('button', { name: /Filter rows by this company and currency/ })).toHaveCount(1);
+  for (let index = 0; index < 3; index += 1) await blankBars.nth(index).click();
+  await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.locator('.report-frame-slice-chip')).toHaveCount(0);
+  await expect(blankBars.first()).toHaveAttribute('aria-pressed', 'false');
+  expect(mock.requests.filter(({ query }) => query.get('$filter'))).toHaveLength(0);
+  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
+});

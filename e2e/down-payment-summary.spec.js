@@ -245,3 +245,25 @@ test('changing company scope cancels a pending version-pinned Groups page', asyn
   await expect(panel.getByRole('row', { name: /S002 EUR/ })).toHaveCount(2);
   await expect(panel.getByRole('row', { name: /C000/ })).toHaveCount(0); mock.pendingPage.release();
 });
+
+test('a group with blank or whitespace-only company or currency does not slice rows', async ({ page }) => {
+  // companies=all so the mock returns the blank-identity groups (the company
+  // scope filter in the mock would otherwise drop a whitespace company).
+  const mock = await mockDpc(page, { groups: [
+    groupRow('S001', 'EUR'),
+    groupRow('   ', 'EUR', { certified_period: '7.000000', certified_running_total: '7.000000' }),
+    groupRow('S001', ' ', { certified_period: '9.000000', certified_running_total: '9.000000' }),
+    groupRow('S001', '', { certified_period: '11.000000', certified_running_total: '11.000000' }),
+  ] });
+  await openDpc(page, { companies: [], dates: false });
+  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+  const blankBars = panel.getByRole('button', { name: /does not filter rows/ });
+  await expect(blankBars).toHaveCount(3);
+  await expect(panel.getByRole('button', { name: /Filter rows by this company and currency/ })).toHaveCount(1);
+  for (let index = 0; index < 3; index += 1) await blankBars.nth(index).click();
+  await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.locator('.report-frame-slice-chip')).toHaveCount(0);
+  await expect(blankBars.first()).toHaveAttribute('aria-pressed', 'false');
+  expect(mock.requests.filter(({ query }) => query.get('$filter'))).toHaveLength(0);
+  await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' }).getByRole('row', { name: /S001 EUR/ })).toBeVisible();
+});

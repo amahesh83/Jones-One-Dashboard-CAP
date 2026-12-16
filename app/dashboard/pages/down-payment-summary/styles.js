@@ -1,8 +1,6 @@
 export default `
-.dpc-summary { min-width: 0; }
 .dpc-intro { max-width: 960px; margin: 0 0 20px; }
-.dpc-intro .eyebrow { margin: 0 0 6px; color: var(--text-muted-strong); }
-.dpc-intro p:not(.eyebrow) { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
+.dpc-intro p { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .dpc-intro .dpc-synthetic { color: var(--status-text); font-weight: 700; }
 .dpc-intro strong { color: var(--text); }
 .dpc-version { margin: 0 0 14px; color: var(--text-muted-strong); font-size: 11px; }
@@ -29,7 +27,9 @@ export default `
 .dpc-exports button, .dpc-error button, .dpc-more { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 600; }
 .dpc-exports button:hover, .dpc-error button:hover, .dpc-more:hover:not(:disabled) { border-color: var(--accent); }
 .dpc-more:disabled { cursor: not-allowed; opacity: 0.7; }
-.dpc-headline-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.report-frame-headline { flex-wrap: wrap; align-items: flex-start; overflow-wrap: anywhere; }
+.report-frame-headline .txt { min-width: 0; overflow-wrap: anywhere; }
+.dpc-headline-note { font-size: 12px; color: var(--muted); line-height: 1.5; max-width: 220px; overflow-wrap: anywhere; }
 .dpc-headline-active .big { color: var(--accent2); }
 .dpc-chart { margin: 0 0 20px; min-width: 0; }
 .dpc-chart h2 { margin: 0 0 6px; color: var(--text); font-size: 15px; }
@@ -41,7 +41,7 @@ export default `
 .dpc-chart-fill.negative { background: var(--error-text); }
 .dpc-chart-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 680px) {
-  .dpc-intro p:not(.eyebrow) { font-size: 11px; }
+  .dpc-intro p { font-size: 11px; }
   .dpc-heading { align-items: flex-start; }
   .dpc-table { min-width: 1100px; font-size: 10px; }
   .dpc-table th, .dpc-table td { padding: 7px; }

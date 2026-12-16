@@ -195,4 +195,4 @@ function Page({ view }) {
   );
 }
 
-export default { id: 'paid', title: 'Paid', order: 40, Page };
+export default { id: 'paid', title: 'Paid', order: 40, area: 'payables', kind: 'report', Page };

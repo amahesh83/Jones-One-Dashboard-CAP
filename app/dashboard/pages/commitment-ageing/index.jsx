@@ -319,4 +319,4 @@ function Page({ view }) {
   </section>;
 }
 
-export default { id: 'commitment-ageing', title: 'Commitment Ageing', order: 50, Page };
+export default { id: 'commitment-ageing', title: 'Commitment Ageing', order: 50, area: 'procurement', kind: 'report', Page };

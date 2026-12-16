@@ -193,4 +193,4 @@ function Page({ view }) {
   </section>;
 }
 
-export default { id: 'people', title: 'People', order: 85, Page };
+export default { id: 'people', title: 'People', order: 85, area: 'procurement', kind: 'report', Page };

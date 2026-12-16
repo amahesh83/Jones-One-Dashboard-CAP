@@ -26,8 +26,6 @@ export default `
 .area-coming-later .area-report-link { margin-top: var(--s2); }
 .area-headline-figures { display: grid; gap: 2px; }
 .area-headline-figures p { margin: 0; }
-.area-kpi-button { width: 100%; font: inherit; text-align: left; cursor: pointer; }
-.area-kpi-button:hover { border-color: var(--accent); }
 .area-state { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
 .area-state strong { color: var(--text); }
 .area-state-error { color: color-mix(in srgb, var(--bad) 70%, var(--text)); }

@@ -95,6 +95,11 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(searchButton).toBeFocused();
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Settings' }).click();
+  // Bare #/settings defaults to the Appearance section at #/settings/appearance.
+  await expect(page).toHaveURL(/#\/settings\/appearance$/);
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Appearance' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible();
   await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByLabel('Menu position').selectOption('top');

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 import { AREAS, areaById, areaName } from './areas.js';
 import { buildHash, hashForArea, parseHash } from './router.js';
+import { SettingsPage } from './settings.jsx';
 import { upcoming, UpcomingBadge, UpcomingLinks, UpcomingPage } from './upcoming.jsx';
 
 const NAV = [
@@ -508,13 +509,10 @@ function App({ pages }) {
               : <p className="muted">No reports are published in this area yet.</p>}
           </section>}
 
-          {route.name === 'settings' && <section className="page-panel panel"><p className="eyebrow">YOUR WORKSPACE</p><h1>Settings</h1>
-            <div className="settings-list"><label><span><strong>Theme</strong><small>Choose a light or dark appearance.</small></span><select aria-label="Theme" value={theme} onChange={(event) => setTheme(event.target.value)}><option value="light">Light</option><option value="dark">Dark</option></select></label>
-              <label><span><strong>Menu position</strong><small>Place navigation beside the page or above it.</small></span><select aria-label="Menu position" value={menuPosition} onChange={(event) => setMenuPosition(event.target.value)}><option value="left">Left</option><option value="top">Top</option></select></label>
-              <label><span><strong>Header size</strong><small>Choose a comfortable or compact workspace header.</small></span><select aria-label="Header size" value={compactHeader ? 'compact' : 'regular'} onChange={(event) => setCompactHeader(event.target.value === 'compact')}><option value="regular">Comfortable</option><option value="compact">Compact</option></select></label></div>
-            <h2>Upcoming workspace options</h2>
-            <UpcomingLinks entries={publicUpcoming.filter((entry) => entry.id === 'upcoming-layouts')} onNavigate={navigateById} />
-          </section>}
+          {route.name === 'settings' && <SettingsPage section={route.section} theme={theme}
+            menuPosition={menuPosition} compactHeader={compactHeader} onTheme={setTheme}
+            onMenuPosition={setMenuPosition} onCompactHeader={setCompactHeader}
+            onOpenScope={() => setScopeOpen(true)} />}
 
           {selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <h1>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>

@@ -1,0 +1,181 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+// Synthetic fixtures only, mirroring the neighbours' route mocks: the shell
+// picker and the Company codes section read the same myCompanies() shape
+// ({ value: [{ code, name }] }, name null when the role may not see names),
+// and myAccess() returns { roles: [...] } with full DASH_* names.
+
+const COMPANY_FIXTURE = [
+  { code: 'S001', name: 'Synthetic One' },
+  { code: 'S002', name: null },
+];
+
+async function mockCompanies(page, companies = COMPANY_FIXTURE) {
+  const requests = [];
+  await page.route(/\/odata\/v4\/companies\/myCompanies\(\)$/, async (route) => {
+    requests.push(route.request().url());
+    await route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify({ value: companies }),
+    });
+  });
+  return requests;
+}
+
+async function mockAccess(page, { roles = ['DASH_Viewer', 'DASH_Analyst'], failFirst = false } = {}) {
+  const requests = [];
+  let attempts = 0;
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)$/, async (route) => {
+    requests.push(route.request().url());
+    attempts += 1;
+    if (failFirst && attempts === 1) {
+      await route.fulfill({
+        status: 403, contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'Synthetic access refused' } }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify({ roles }),
+    });
+  });
+  return requests;
+}
+
+async function openSettings(page, section) {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate((hash) => { globalThis.location.hash = hash; }, `#/settings/${section}`);
+  await expect(page).toHaveURL(new RegExp(`#/settings/${section}$`));
+  const panel = page.getByRole('region', { name: 'Settings' });
+  await expect(panel.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  return panel;
+}
+
+async function violations(panel) {
+  return panel.evaluate(async (element) => {
+    const result = await element.ownerDocument.defaultView.axe.run(element);
+    return result.violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) }));
+  });
+}
+
+test('Access shows the returned DASH roles read-only with the signed-in and server-scope notes', async ({ page }) => {
+  const requests = await mockAccess(page);
+  await mockCompanies(page);
+  const panel = await openSettings(page, 'access');
+
+  await expect(panel.getByRole('link', { name: 'Access' })).toHaveAttribute('aria-current', 'page');
+  await expect(panel.getByRole('link', { name: 'Access' })).toHaveAttribute('href', '#/settings/access');
+  await expect(panel.getByRole('heading', { name: 'Access', exact: true })).toBeVisible();
+  await expect(panel.getByText('Signed in — roles from your access.')).toBeVisible();
+  await expect(panel.getByText(/Scope is enforced on cards, rows and exports on the server/)).toBeVisible();
+
+  const roles = panel.getByRole('list', { name: 'Your dashboard roles' });
+  await expect(roles.getByRole('listitem')).toHaveCount(2);
+  await expect(roles.getByText('DASH_Viewer', { exact: true })).toBeVisible();
+  await expect(roles.getByText('DASH_Analyst', { exact: true })).toBeVisible();
+
+  // Read-only: the Access card has no editor controls of its own.
+  const card = panel.getByRole('region', { name: 'Access' });
+  await expect(card.getByRole('textbox')).toHaveCount(0);
+  await expect(card.getByRole('combobox')).toHaveCount(0);
+  await expect(card.getByRole('checkbox')).toHaveCount(0);
+
+  expect(requests).toHaveLength(1);
+  expect(new URL(requests[0]).pathname).toBe('/odata/v4/companies/myAccess()');
+  expect(new URL(requests[0]).search).toBe('');
+});
+
+test('Access refusal is an honest error with a retry that refetches', async ({ page }) => {
+  const requests = await mockAccess(page, { failFirst: true });
+  await mockCompanies(page);
+  const panel = await openSettings(page, 'access');
+
+  const alert = panel.getByRole('alert');
+  await expect(alert).toContainText('Your access could not be loaded');
+  await expect(alert).toContainText('Synthetic access refused');
+  await expect(panel.getByRole('list', { name: 'Your dashboard roles' })).toHaveCount(0);
+
+  await panel.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(panel.getByRole('list', { name: 'Your dashboard roles' })).toBeVisible();
+  await expect(panel.getByText('DASH_Viewer', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+});
+
+test('Company codes list code and name as returned, and a row opens scope without applying it', async ({ page }) => {
+  await mockAccess(page);
+  await mockCompanies(page);
+  const panel = await openSettings(page, 'companies');
+
+  await expect(panel.getByRole('link', { name: 'Company codes' })).toHaveAttribute('aria-current', 'page');
+  await expect(panel.getByRole('heading', { name: 'Company codes', exact: true })).toBeVisible();
+  await expect(panel.getByText(/opens the scope controls; it does not apply a scope by itself/)).toBeVisible();
+
+  const first = panel.getByRole('button', { name: 'Open scope for S001 (Synthetic One)', exact: true });
+  await expect(first).toBeVisible();
+  await expect(first).toContainText('S001');
+  await expect(first).toContainText('Synthetic One');
+
+  // Name absent (null from the service): code only, never the word null.
+  const second = panel.getByRole('button', { name: 'Open scope for S002', exact: true });
+  await expect(second).toBeVisible();
+  await expect(second).toContainText('S002');
+  await expect(second).not.toContainText('null');
+
+  // Close the shell scope panel first so reopening it proves the row works.
+  await page.getByRole('button', { name: 'Close scope controls' }).click();
+  await expect(page.getByRole('heading', { name: 'Choose your scope' })).toHaveCount(0);
+  await first.click();
+
+  await expect(page.getByRole('heading', { name: 'Choose your scope' })).toBeVisible();
+  // Opening is not applying: nothing is chosen and Show stays disabled.
+  await expect(page.getByRole('checkbox', { name: /^S001(?:\s|$)/ })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /^S002(?:\s|$)/ })).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'Show' })).toBeDisabled();
+});
+
+test('Notifications is a single Coming later card with no controls', async ({ page }) => {
+  await mockAccess(page);
+  await mockCompanies(page);
+  const panel = await openSettings(page, 'notifications');
+
+  await expect(panel.getByRole('link', { name: 'Notifications' })).toHaveAttribute('aria-current', 'page');
+  await expect(panel.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
+
+  const card = panel.getByRole('region', { name: 'Notifications' });
+  await expect(card.getByText('Coming later', { exact: true })).toBeVisible();
+  await expect(card.getByText(/no notification controls to change/)).toBeVisible();
+  await expect(card.getByRole('button')).toHaveCount(0);
+  await expect(card.getByRole('textbox')).toHaveCount(0);
+  await expect(card.getByRole('combobox')).toHaveCount(0);
+  await expect(card.getByRole('checkbox')).toHaveCount(0);
+  await expect(card.getByRole('switch')).toHaveCount(0);
+});
+
+test('settings sections pass axe at a narrow width in both themes', async ({ page }) => {
+  await mockAccess(page);
+  await mockCompanies(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const panel = await openSettings(page, 'appearance');
+  await page.addScriptTag({ content: axe.source });
+
+  const sections = [
+    ['Appearance', 'Appearance'],
+    ['Access', 'Access'],
+    ['Company codes', 'Company codes'],
+    ['Notifications', 'Notifications'],
+  ];
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    }
+    for (const [linkName, headingName] of sections) {
+      await panel.getByRole('link', { name: linkName }).click();
+      await expect(panel.getByRole('heading', { name: headingName, exact: true })).toBeVisible();
+      await expect(panel.getByRole('link', { name: linkName })).toHaveAttribute('aria-current', 'page');
+      expect(await violations(panel)).toEqual([]);
+    }
+  }
+});

@@ -1,4 +1,4 @@
-# Blank and missing SAP source values: findings and fix spec
+# Bad, blank and missing SAP source values: findings and fix spec
 
 Written 16 Dec 2026 by Claude (Opus 5.5) at `main` c700c27, for the OpenCode handover. Analysis only: no code is
 changed by this document. Old repo references are to `amahesh83/Jones-Procurement-Dashboard` at `0446c82`.
@@ -122,3 +122,67 @@ If DQ-1's 4 ZB POs have goods receipts, Received will stop on the next rebuild b
 Synthetic data only in Git and tests; no SAP, BTP or credentials. Never weaken a test or a check: every STOP that
 becomes a LIST must gain a test that the row is counted. One PR per slice, merge commit, independent review.
 Screens are OpenCode's own lane; S8 follows the V2 design.
+
+## 9. Beyond blanks: the other data problems a build will meet
+
+Section 4 covers blanks. These are the other families seen in FY2025 or likely over 2012-2026. Most already have a
+check in the code; the problem is that the check stops the whole run with a technical sentence and no record.
+
+| ID | Family | Example | Today | Recommendation |
+|---|---|---|---|---|
+| DQ-16 | Malformed value (present but wrong shape) | Currency `eu`, date `20250230`, amount `1,2` | STOP, message without the record | STOP, but name table, field, document and value (section 10) |
+| DQ-17 | Unknown code not in config | New `BSART`, `BLART`, posting key, special G/L indicator, new company code | Mixed: some listed, some silently skipped (`BLART`), some STOP | LIST with reason `unknown code`, show the code; a new company code stops until it is added to T001/scope |
+| DQ-18 | Orphan (child with no parent) | PO item with no header; receipt with no PO (9,242 YA/DIDPC lines); vendor line with no BKPF; RBCO with no RBKP | STOP (`PO ledger item has no header`, `Vendor line without an accounting document header`) | Orphans caused by the load window (parent in an earlier year) LIST; orphans inside one document year STOP as a broken load. DIDPC waits for the Finance decision already open |
+| DQ-19 | Duplicate | Same key loaded twice (overlapping slices); item both in BSIK and BSAK (cleared while the load ran); `Duplicate Paid row key` | STOP | Loader: dedupe at RAW with a counted trim (already partly there). Open-and-cleared: keep the cleared copy, count it. A duplicate business key after that still STOPs with both records named |
+| DQ-20 | Negative or zero where not expected | Negative net on a non-return line; price unit 0; quantity 0 | Negative net LISTED; price unit 0 STOPs | Keep LIST; price unit 0 becomes LIST `invalid price unit` |
+| DQ-21 | Rates | Two TCURF rows valid on the same day; rate in the wrong direction | STOP (`ambiguous TCURF factors`) | Keep STOP (configuration), name currency pair and date |
+| DQ-22 | Dates outside the calendar | Posting date in a special period (13-16), in the future, clearing before posting, reversal before payment | STOP | Special periods: map by `MONAT`, not by date. Future date: LIST. Clearing before posting: LIST with both dates |
+| DQ-23 | Reversal without its original | Reversal in 2025 of a 2024 payment not loaded | Not handled explicitly | LIST `original outside load window` until history covers it |
+| DQ-24 | Changed during the load | A PO changed between two slices | Not detected | Delta design (CDHDR) covers it; count documents changed after the extract start |
+| DQ-25 | Control mismatch | App and SAP differ in lines or totals for a group | Measure not published, groups named (PR 192) | Keep. Show which side has more, and the first 20 documents that differ |
+
+**Is the list complete?** No list can be. The rule in section 3 is what makes it safe: any new case falls into STOP,
+LIST, BUCKET or SAP DEFAULT, and a test makes sure no row disappears without a note. Expect new cases when the
+2012-2026 history is loaded; add each as a DQ row and a fixture.
+
+## 10. Failure messages on Data Feeds and the run log
+
+### What exists today
+
+| Where | What it holds | Gap |
+|---|---|---|
+| `jod.load.Runs.problem`, `RunMeasures.problem` (`db/load-log.cds`) | One technical sentence, cut at 500 characters (`load/run-now.ts:390` stores `error.message`) | No plain English, no fix, no record, no count |
+| `LoadLog`, `LoadProgress` | Per table and slice: rows, seconds, memory | Good; keep |
+| Cloud Logging JSON events (`load/events.ts`) | `run.end` with counts and a 300-character problem | Not reachable by an admin from the app |
+| `LedgerNotes`, `InvoiceNotes` | Counts per company and reason | Not shown on Data Feeds |
+
+### What the old repo did (port it)
+
+- `backend/run_diagnostics.py`: every exclusion or refusal written as one JSON line with `kind`, `plain` (what
+  happened), `fix` (what to do), and table, company, document, item and values. A plain summary printed counts per kind.
+- Each exclusion reason had its own fix sentence (`backend/po_line_publish.py:190-197`).
+- The full log, with document numbers, stayed on the owner's machine outside Git; the console and pasted text got
+  only value-free lines (`docs/operations/dev-bootstrap-troubleshooting.md`, the `Hide-BusinessValues` rule).
+
+### Proposed design
+
+1. **One problem catalogue**, `srv/run-problems.ts`: a code per problem (`blank_po_currency`, `orphan_item`,
+   `control_mismatch`, ...) with a plain-English sentence, who fixes it (SAP data, configuration, the app), and the fix.
+   Builds throw `RunProblem(code, records)` instead of `new Error(text)`. A test fails if a build file throws a bare
+   `Error` for a data problem, and every code has a fix sentence.
+2. **Record details stored**, new `jod.load.RunProblems`: `run_id`, `measure`, `step` (load, build, stage, publish),
+   `code`, `outcome` (STOP, LIST, BUCKET), `company_code`, `table`, `field`, `document`, `item`, `value`, `count`.
+   Up to 1,000 records per code per run, plus the true total. These live in HANA next to the data they describe.
+3. **Data Feeds shows, per failed or partial measure**: the plain sentence, the fix, the count, and the first 20
+   records (company, PO or document number, item, field, value). Example, with made-up numbers:
+   > Purchase orders: 3 POs have no currency, so they cannot be valued. They are left out of the PO measures and
+   > listed below. **To fix:** open each PO in SAP (ME23N), set the currency, or confirm it is a test PO.
+   > IE01 4500000001 item 10 · IE01 4500000002 item 10 · IE02 4500000003 item 10
+4. **Download run log**: one file per run, built on demand from `Runs`, `RunMeasures`, `LoadLog`, `LoadProgress`,
+   `RunProblems` and the notes tables. CSV (opens in Excel) with a section per table, or a zip of CSVs. Admin and
+   technical roles only, each download written to the audit log, kept as long as the run is kept.
+5. **Value-free outside the app**: Cloud Logging events and `Runs.problem` carry the code, counts and companies only,
+   never document numbers or amounts (same rule as the old repo's console echo).
+
+Slices to add to section 5: **S9** catalogue + `RunProblem` + `RunProblems` table + tests (server); **S10** Data
+Feeds panel and the download (screen, OpenCode's lane). S9 should land before S3-S7 so each slice uses it.

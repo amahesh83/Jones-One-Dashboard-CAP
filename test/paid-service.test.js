@@ -194,15 +194,19 @@ test('a KZ payment reversed by a KA document is built exactly like a ZP payment 
   assert.ok(expected.some((line) => line.includes('1500000007')), 'the reversal event is there, so the check is not empty');
 });
 
-test('a KA document is the reversal even when its date is earlier: the payment stays the original', async (t) => {
+test('a KA reversal dated before its KZ payment is refused; on the same day it is accepted', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
-  const load_id = await loadSynthetic(app.db, 'paid');
-  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: 'KZ' }).where({ load_id, BELNR: '1500000001' }));
-  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: 'KA' }).where({ load_id, BELNR: '1500000007' }));
-  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '20260105' }).where({ load_id, BELNR: '1500000007' })); // the payment was posted 15 Jan
-  await buildPaid(app.db, load_id);
-  const lines = await paidLines(app.db, load_id);
+  const make = async (budat) => {
+    const load_id = await loadSynthetic(app.db, 'paid');
+    await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: 'KZ' }).where({ load_id, BELNR: '1500000001' }));
+    await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: 'KA', BUDAT: budat }).where({ load_id, BELNR: '1500000007' })); // the payment was posted 15 Jan
+    return load_id;
+  };
+  await assert.rejects(buildPaid(app.db, await make('20260105')), /dated before its payment/);
+  const same = await make('20260115');
+  await buildPaid(app.db, same);
+  const lines = await paidLines(app.db, same);
   assert.ok(lines.some((line) => line.includes('|1500000001|1500000001|')) && lines.some((line) => line.includes('|1500000001|1500000007|')), 'posted by the payment, reversed by the KA document');
 });
 
@@ -218,4 +222,17 @@ test('Paid still refuses a reversal by another document type, a ZP reversed by K
   await assert.rejects(buildPaid(app.db, await fresh(async (id) => { await set(id, '1500000001', { BLART: 'KZ' }); await set(id, '1500000007', { BLART: 'KR' }); })), /not a payment document/);
   await assert.rejects(buildPaid(app.db, await fresh(async (id) => { await set(id, '1500000007', { BLART: 'KA' }); })), /not a payment document/, 'ZP is reversed by ZP only');
   await assert.rejects(buildPaid(app.db, await fresh(async (id) => { await set(id, '1500000001', { BLART: 'KZ' }); await set(id, '1500000007', { BLART: 'KA', STBLG: '' }); })), /link back|contradictory|does not link/);
+});
+
+test('Paid treats a currency with no TCURX row as two places and ignores TCURX rows for currencies it does not use', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  // TCURX lists only the exceptions: EUR has no row. Here no used currency has a row, and QAS-style junk keys sit in the table.
+  await app.db.run(cds.ql.DELETE.from('jod.raw.TCURX').where({ load_id }));
+  await app.db.run(cds.ql.INSERT.into('jod.raw.TCURX').entries({ load_id, source: 'synthetic', CURRKEY: '11', CURRDEC: 11 }));
+  await buildPaid(app.db, load_id);
+  const lines = await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id, company_code: 'S002', basis: 'DOCUMENT' }));
+  assert.ok(lines.length > 0);
+  assert.deepEqual(lines.map((row) => row.amount).sort(), ['11.000000', '22.000000'], 'read as two places: the stored 11.00 and 22.00 stay 11 and 22');
 });

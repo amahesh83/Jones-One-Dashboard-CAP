@@ -6,6 +6,7 @@ import { addTo } from './group.ts';
 const PAYMENT_TYPES = new Set(['ZP', 'KZ']);
 // The document type that reverses a payment of each type, besides the payment types themselves. On QAS FY2025 every one of the 274 KZ payments
 // with a reversal points to a KA document that is not earlier and points back (reciprocal links), so KA is how KZ is reversed there.
+// A KA dated before its KZ is refused (it cannot be a reversal of it).
 // Read from the data, not from customizing (T003 is not loaded): Finance confirms. ZP payments are reversed by ZP (962 of 962).
 const REVERSAL_TYPES: Record<string, Set<string>> = { ZP: new Set(), KZ: new Set(['KA']) };
 const EXCLUDED_TYPES = new Set(['ZR']);
@@ -51,6 +52,8 @@ function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string
     const ownDate = sapDay(header.BUDAT);
     const targetDate = target ? sapDay(target.BUDAT) : undefined;
     const reciprocal = target && String(target.STBLG ?? '') === String(header.BELNR);
+    // A reversal cannot come before what it reverses: a KA dated earlier than its KZ is wrong data, not a payment reversing a document.
+    if (reversalOnly && ownDate && targetDate && targetDate < ownDate) throw new Error('Paid reversal document is dated before its payment');
     const isReversing = reversalOnly ? false : ownDate && targetDate
       ? targetDate < ownDate || (targetDate === ownDate && String(target.BELNR) < String(header.BELNR))
       : Boolean(reciprocal && !ownDate && targetDate);
@@ -192,7 +195,11 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     }
   }
 
-  const { items } = calculatePaidDetails(rows, decimals);
+  // TCURX lists only the currencies that are NOT two places (EUR has no row), so a currency used here without a row has 2 places.
+  // Junk rows for currencies nobody uses (QAS has keys like '11'..'14') are never looked at.
+  const usedPlaces: Record<string, number> = {};
+  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) usedPlaces[currency] = decimals[currency] ?? 2;
+  const { items } = calculatePaidDetails(rows, usedPlaces);
   const entries = items.map((item) => ({
     load_id, company_code: item.company_code, basis: item.basis, currency: item.currency, month: item.month,
     entry_class: item.entry_class, source_year: item.source_year, payment_key: item.payment_key, line_key: item.line_key,

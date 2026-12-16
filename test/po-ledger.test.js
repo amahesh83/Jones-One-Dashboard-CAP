@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
-import { poLedger } from '../srv/po-ledger.ts';
+import { currencyOffenders, poLedger } from '../srv/po-ledger.ts';
 
 const model = await cds.load(['db', 'srv']);
 const { INSERT, UPDATE } = cds.ql;
@@ -161,4 +161,25 @@ test('an item whose PO header is missing is refused wherever it sits in the load
   await db.run(INSERT.into('jod.raw.EKPO').entries({ ...item, EBELN: '4599999999' }));
   await assert.rejects(poLedger(db, load_id, '2026'), /item has no header/);
   await assert.rejects(poLedger(db, load_id, '2025'), /item has no header/);
+});
+
+test('a PO that cannot be valued stops the ledger with the company and currency codes that are unusable', async (t) => {
+  const { db, load_id } = await database(t);
+  await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: '' }).where({ load_id, EBELN: '4500000001' }));
+  await assert.rejects(poLedger(db, load_id, '2026'), /company or PO currency is missing: "S001": PO currency "" \(1 POs\)/);
+  const { db: other, load_id: otherLoad } = await database(t);
+  await other.run(UPDATE('jod.raw.EKKO').set({ BUKRS: 'ZZ99' }).where({ load_id: otherLoad, EBELN: '4500000001' }));
+  await assert.rejects(poLedger(other, otherLoad, '2026'), /missing: "ZZ99": company not in T001 \(1 POs\)/);
+});
+
+test('currencyOffenders lists distinct bad company and currency pairs with counts, most frequent first, capped', () => {
+  const companies = new Map([['A001', 'EUR'], ['B001', 'GBP'], ['C001', 'x']]);
+  const orders = [
+    { BUKRS: 'A001', WAERS: 'EUR' }, { BUKRS: 'A001', WAERS: 'EU' }, { BUKRS: 'A001', WAERS: 'EU' }, { BUKRS: 'Q', WAERS: 'GBP' },
+    { BUKRS: 'C001', WAERS: 'USD' }, { BUKRS: 'B001', WAERS: null },
+  ];
+  assert.equal(currencyOffenders(orders, companies),
+    '"A001": PO currency "EU" (2 POs); "B001": PO currency null (1 POs); "C001": company currency "x" (1 POs); "Q": company not in T001 (1 POs)');
+  assert.equal(currencyOffenders([{ BUKRS: 'A001', WAERS: 'EUR' }], companies), 'none found in the cohort');
+  assert.match(currencyOffenders(orders, companies, 2), /; and 2 more$/);
 });

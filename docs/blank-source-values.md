@@ -235,3 +235,31 @@ Not to build yet: a "publish Partial" rule (D2).
 | D5 | Owner | Who may see record-level problems (PO numbers) on Data Feeds and download the run log? | Admin and technical roles, scoped to their companies |
 | D6 | Owner | How long are run problems and run logs kept? | As long as the run record; propose 90 days |
 
+
+## 12. Owner decisions (mahesh, 16 Dec 2026 10:19 UTC) — these close 11.3
+
+| # | Decision | What it means for the build |
+|---|---|---|
+| D1 | A line with no document currency is **left out** for now | LIST, never counted on any basis |
+| D2 | **Publish without the listed rows**; the exception report shows them so anyone can reconcile by hand | No "hold" for listed rows alone. A measure still holds (last-good stays live) when the money of the **counted** rows does not reconcile to the control after the listed rows are taken out of the control too (11.1 #1 stays) |
+| D3 | **Yes: all valid lines count.** If one receipt of a PO line cannot be valued, the line's other valid receipts still count | Received keeps every receipt it can value; only the unvaluable receipt is listed. F3 (key diff) still runs to find the real cause of the 49-group difference, but D3 no longer waits for it |
+| D4 | The 4 ZB POs with no currency are treated as **test documents**: not counted, shown in the exception report for audit | LIST with reason `blank PO currency` |
+| D5 | Record-level problems (PO numbers) and the run-log download: **admins, super admins and technical roles** for now | A **setting** (admin settings registry) holding the allowed role collections, default those three; enforced on the server with company scope |
+| D6 | Run problems and run logs kept **30 days** | A **setting** (days, default 30) read by the retention clean-up |
+
+### New requirement: exception report
+
+Every row a build leaves out (LIST) or puts in a "not set" group (BUCKET) appears in one **exception report** per
+load and measure: company, table, document (PO, invoice or payment number), item, field, value, reason in plain
+English, and the amount and currency when known. Purpose: anyone can see what was excluded and why, and reconcile
+the published figure plus the exceptions to live SAP data by hand.
+
+- Source: `jod.load.RunProblems` (record level) plus `jod.core.DataNotes` (counts).
+- Shown on Data Feeds per measure ("Exceptions: 12 rows — view / download") and downloadable as CSV.
+- Same access rule (D5 setting) and retention (D6 setting) as the run log; downloads audited.
+- Test: for a synthetic load, published total + exception amounts per currency = source total, and every listed
+  fixture row appears in the report exactly once, also after a rebuild.
+
+This adds acceptance criteria to F2 (store every row, not only up to 1,000: the exception report must be complete),
+F4-F6 (each writes its exceptions) and F8 (report screen and CSV). The 1,000-row cap in section 10 applies to STOP
+offender lists only.

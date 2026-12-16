@@ -60,6 +60,7 @@ const EXPECTED_PAGES = {
   'down-payment-summary': { area: 'projects', kind: 'report' },
   'dpc-chain-list': { area: 'projects', kind: 'report' },
   'fiscal-trend': { area: 'group-finance', kind: 'report' },
+  'invoiced-by-company': { area: 'group-finance', kind: 'report' },
   information: { area: null, kind: 'reference' },
   today: { area: null, kind: 'reference' },
   areas: { area: null, kind: 'reference' },

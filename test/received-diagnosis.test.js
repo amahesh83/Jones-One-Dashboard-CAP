@@ -4,7 +4,7 @@ import { diffReceivedReceipts, formatReceivedDiagnosis } from '../srv/received-d
 
 // Synthetic fixtures only: invented companies (Z001/Z002), PO documents (4900000001...) and receipt
 // documents (5100000001...). No amounts are needed: the diff works on keys and groups, as receivedTotals
-// (srv/core-received.ts:206-219) groups by company_code, posting_date month, basis and currency.
+// (srv/core-received.ts:197-210) groups by company_code, posting_date month, basis and currency.
 const receipt = (patch = {}) => ({
   company_code: 'Z001', document_key: '4900000001', line_key: '00010', year_key: '2026',
   receipt_key: '5100000001', receipt_line: '0001', account_assignment: '00',
@@ -30,7 +30,7 @@ test('planted extra and missing receipts land in the right groups with exact key
   const controlOnlyZ002 = receipt({ company_code: 'Z002', receipt_key: '5100000005', posting_date: '2026-01-20' });
   const diff = diffReceivedReceipts([common, appOnlyJan, appOnlyFeb], [common, controlOnlyJan, controlOnlyZ002]);
 
-  // Every receipt counts in both bases (srv/core-received.ts:132-134), so each planted key appears twice.
+  // Every receipt counts in both bases (srv/core-received.ts:200-201), so each planted key appears twice.
   assert.deepEqual(diff.map((entry) => entry.group), [
     { company_code: 'Z001', period: '2026-01', basis: 'DOCUMENT', currency: 'EUR' },
     { company_code: 'Z001', period: '2026-01', basis: 'LOCAL', currency: 'USD' },
@@ -57,7 +57,7 @@ test('planted extra and missing receipts land in the right groups with exact key
 
 test('duplicate keys: row counts keep duplicates like receivedTotals, key lists stay distinct', () => {
   const row = receipt();
-  // receivedTotals counts every row (srv/core-received.ts:214) with no dedupe, so a duplicated app row is a
+  // receivedTotals counts every row (srv/core-received.ts:205) with no dedupe, so a duplicated app row is a
   // line-count difference with no key on either side only -- reported, not silently collapsed.
   const appDuplicated = diffReceivedReceipts([row, row], [row]);
   assert.equal(appDuplicated.length, 2); // DOCUMENT and LOCAL
@@ -113,7 +113,7 @@ test('receipt key includes account assignment, so the same receipt document unde
 
 test('group shape: period is the posting month (not year_key, not the full posting_date) and group has exactly four fields', () => {
   // year_key 2025 with posting_date in 2026-01: the group period must still be 2026-01
-  // (String(posting_date).slice(0, 7) at srv/core-received.ts:211).
+  // (String(posting_date).slice(0, 7) at srv/core-received.ts:202).
   const diff = diffReceivedReceipts([receipt({ year_key: '2025' })], []);
   assert.equal(diff.length, 2);
   assert.deepEqual(diff[0].group, { company_code: 'Z001', period: '2026-01', basis: 'DOCUMENT', currency: 'EUR' });

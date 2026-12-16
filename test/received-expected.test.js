@@ -91,6 +91,35 @@ test('expected and built receipt keys agree on category, EKPO item, identity key
   assert.ok(expectedKKeys.has(kKey) && builtKKeys.has(kKey), 'BSTYP K is selected by both when requested');
 });
 
+// Identity and posting-date refusals: HSWAE equals the local currency (T001-WAERS, JPY), so buildReceived
+// gets past its HSWAE-mismatch `continue` and actually reaches these checks. Both selections must refuse
+// the event: expected leaves it out (presentIdentity / date) and the build throws (requireIdentity / date),
+// writing no CORE row. requireIdentity rejects a non-string, a blank value and any untrimmed value; both
+// sides share exactly that predicate, so an untrimmed key is refused, not trimmed into shape.
+for (const [label, patch, message] of [
+  ['untrimmed BELNR', { BELNR: ' 5000000010 ' }, /receipt document key is missing or malformed/],
+  ['untrimmed BUZEI', { BUZEI: ' 0001 ' }, /receipt line key is missing or malformed/],
+  ['blank EBELN', { EBELN: '' }, /PO key is missing or malformed/],
+  ['blank EBELP', { EBELP: '' }, /PO line key is missing or malformed/],
+  ['blank GJAHR', { GJAHR: '  ' }, /fiscal year key is missing or malformed/],
+  ['blank BUZEI', { BUZEI: '   ' }, /receipt line key is missing or malformed/],
+  ['blank ZEKKN', { ZEKKN: '' }, /account-assignment key is missing or malformed/],
+  ['missing PO header', { EBELN: '4500009999' }, /no PO header/],
+  ['unusable BUDAT', { BUDAT: '20260230' }, /receipt posting date is invalid/],
+  ['blank BUDAT', { BUDAT: '' }, /receipt posting date is invalid/],
+]) {
+  test(`drift guard: ${label} is refused by both selections`, async () => {
+    const db = await emptyDb();
+    const load_id = `refused-${label.replace(/\W+/g, '-')}`;
+    await seed(db, load_id, {
+      events: [{ EBELN: '4500000001', BELNR: '5000000020', BUDAT: '20260120', HSWAE: 'JPY', ...patch }],
+    });
+    assert.deepEqual(await expectedReceivedReceipts(db, load_id), [], 'expected must not hold the refused event');
+    await assert.rejects(buildReceived(db, load_id), message);
+    assert.deepEqual(await db.run(SELECT.from('jod.core.ReceivedEvents')), [], 'the refusing build wrote nothing');
+  });
+}
+
 test('an event without its EKPO item is not expected, and the build refuses it leaving no CORE rows', async () => {
   const db = await emptyDb();
   const load_id = 'missing-item-load';

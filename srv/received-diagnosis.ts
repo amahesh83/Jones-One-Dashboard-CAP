@@ -76,9 +76,10 @@ export interface ReceivedGroupDiff {
 /**
  * One RunProblem-shaped record per differing receipt key. F2's RunProblem adopts this record shape verbatim
  * (its ProblemRecord fields: company_code, table_name, field_name, document, item, value, amount_document,
- * currency_document, count, outcome), so the stacked wiring passes these records to
- * `new RunProblem('control_mismatch', records, 'LIST')` without reshaping them; `code` here only names the
- * problem the records belong to, for readers of this unwired module.
+ * currency_document, count, outcome), so `stageReceived` passes these records to
+ * `new RunProblem('control_mismatch', records, 'LIST', 'stage')` without reshaping them and persists them
+ * via `persistRunProblems`; `code` here only names the problem the records belong to, for readers of the
+ * stored RunProblems.
  */
 export interface ReceivedDiagnosisRecord {
   code: 'control_mismatch';

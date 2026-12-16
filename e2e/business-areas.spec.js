@@ -1,64 +1,112 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
-async function openBusinessAreas(page) {
+// UI-6: the Business areas page is retired and this spec now covers the Reports
+// library (`#/reports`) that replaced it and the old flat Reports page. The
+// behaviour assertions are the old directory ones adapted to the library DOM:
+// areas present with their reports, coming-later items in the collapsed lists,
+// keyboard navigation into a report, axe contrast and small-screen fit.
+async function openReportsLibrary(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/areas'; });
-  return page.getByRole('region', { name: 'Business areas directory' });
+  await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
+  return page.getByRole('region', { name: 'Reports library' });
 }
 
-test('lists registered report routes and marks unimplemented coverage as planned', async ({ page }) => {
+async function openComingLater(card) {
+  await card.locator('details > summary').click();
+}
+
+test('lists each area with its published reports and collapsed coming-later lists', async ({ page }) => {
   const serviceRequests = [];
   page.on('request', (request) => {
     if (request.url().includes('/odata/')) serviceRequests.push(request.url());
   });
 
-  const directory = await openBusinessAreas(page);
-  await expect(page.getByRole('heading', { level: 1, name: 'Business areas' })).toBeVisible();
-  await expect(directory.locator('.business-area-card')).toHaveCount(6);
+  const library = await openReportsLibrary(page);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1, name: 'Reports' })).toBeVisible();
+  await expect(page.getByText('Report library', { exact: true })).toBeVisible();
+  await expect(library.locator('.library-area-card')).toHaveCount(5);
 
-  for (const name of ['Projects', 'Suppliers']) {
-    const card = directory.getByRole('article', { name });
-    await expect(card.locator('.business-area-status')).toHaveText('Upcoming');
-    await expect(card.getByRole('button').first()).toBeVisible();
-    await expect(card.locator('.upcoming-badge').first()).toHaveText('Upcoming');
+  // Membership follows the page registry (areas.js/page exports), not the old
+  // directory's hard-coded title matching: People and the down-payment reports
+  // sit in the areas their exports name, and Suppliers/Group finance publish.
+  const expectedReports = {
+    Procurement: ['PO Overview', 'PO counts', 'Committed', 'Open Commitment', 'Received', 'Commitment Ageing', 'People'],
+    Payables: ['Invoiced', 'Paid', 'Invoice Timing'],
+    'Projects & subcontracts': ['Down Payment Chains', 'Down Payment Chain List'],
+    Suppliers: ['Spend by supplier class', 'Suppliers by PO count'],
+    'Group finance': ['Fiscal Trend', 'Invoiced by company'],
+  };
+  for (const [name, titles] of Object.entries(expectedReports)) {
+    const card = library.getByRole('article', { name, exact: true });
+    await expect(card).toBeVisible();
+    for (const title of titles) {
+      await expect(card.getByRole('button', { name: `Open ${title} report` })).toBeVisible();
+    }
+    // No report is listed twice on this screen.
+    for (const title of titles) {
+      await expect(library.getByRole('button', { name: `Open ${title} report` })).toHaveCount(1);
+    }
+    // The card count is computed from the same registered list it renders.
+    const rendered = await card.locator('.library-reports button').count();
+    await expect(card.locator('.library-area-count'))
+      .toHaveText(`${rendered} report${rendered === 1 ? '' : 's'}`);
   }
 
-  const operations = directory.getByRole('article', { name: 'Operations' });
-  await expect(operations.locator('.business-area-status')).toHaveText('Reports available');
-  await expect(operations.getByRole('button', { name: 'Open People report' })).toBeVisible();
-  await expect(operations.locator('.upcoming-badge').first()).toHaveText('Upcoming');
-
-  const payables = directory.getByRole('article', { name: 'Payables' });
-  await expect(payables.getByRole('button', { name: 'Open Invoiced report' })).toBeVisible();
-  await expect(payables.getByRole('button', { name: 'Open Paid report' })).toBeVisible();
-  await expect(payables.getByRole('button', { name: 'Open Invoice Timing report' })).toBeVisible();
-
-  const procurement = directory.getByRole('article', { name: 'Procurement' });
-  for (const title of ['PO Overview', 'PO counts', 'Committed', 'Open Commitment', 'Received', 'Commitment Ageing', 'Down Payment Chains', 'Down Payment Chain List']) {
-    await expect(procurement.getByRole('button', { name: `Open ${title} report` })).toBeVisible();
-  }
+  // A report entry carries its one-line definition, not just its title.
+  const payables = library.getByRole('article', { name: 'Payables', exact: true });
+  await expect(payables.getByRole('button', { name: 'Open Invoiced report' }))
+    .toContainText('Supplier invoices signed and net of tax');
 
   const initialServiceRequests = serviceRequests.length;
-  await expect(directory.getByRole('button', { name: /Vendors 360.*Upcoming/ })).toBeVisible();
+
+  // Coming-later destinations stay collapsed until opened, per area.
+  const suppliers = library.getByRole('article', { name: 'Suppliers', exact: true });
+  const vendors = suppliers.getByRole('button', { name: /Vendors 360.*Upcoming/ });
+  await expect(vendors).toBeHidden();
+  await openComingLater(suppliers);
+  await expect(vendors).toBeVisible();
+  await expect(suppliers.locator('.upcoming-badge').first()).toHaveText('Upcoming');
+
+  const finance = library.getByRole('article', { name: 'Group finance', exact: true });
+  await openComingLater(finance);
+  await expect(finance.getByRole('button', { name: /EUR group view.*Upcoming/ })).toBeVisible();
+
+  const projects = library.getByRole('article', { name: 'Projects & subcontracts', exact: true });
+  await openComingLater(projects);
+  await expect(projects.getByRole('button', { name: /Project and WBS costs.*Upcoming/ })).toBeVisible();
+
+  // The operations and reports groups have no area card: they collect in the
+  // final collapsed section, and admin entries never appear in the library.
+  await library.locator('.library-more > details > summary').click();
+  await expect(library.getByRole('button', { name: /Process health.*Upcoming/ })).toBeVisible();
+  await expect(library.getByRole('button', { name: /Explore.*Upcoming/ })).toBeVisible();
+  for (const adminTitle of ['Alerts and runbook', 'Data Quality', 'Technical query access']) {
+    await expect(library.getByRole('button', { name: new RegExp(adminTitle) })).toHaveCount(0);
+  }
+
+  // The library is navigation only: browsing it calls no service.
   expect(serviceRequests.length).toBe(initialServiceRequests);
 });
 
-test('registered report actions work by keyboard and the directory fits small screens', async ({ page }) => {
-  const directory = await openBusinessAreas(page);
-  const invoiced = directory.getByRole('button', { name: 'Open Invoiced report' });
+test('registered report actions work by keyboard and the library fits small screens', async ({ page }) => {
+  const library = await openReportsLibrary(page);
+  const invoiced = library.getByRole('article', { name: 'Payables', exact: true })
+    .getByRole('button', { name: 'Open Invoiced report' });
   await invoiced.focus();
   await expect(invoiced).toBeFocused();
   await page.keyboard.press('Enter');
   const invoicedHeading = page.getByRole('heading', { level: 1, name: 'Invoiced' });
   await expect(invoicedHeading).toBeVisible();
   await expect(invoicedHeading).toBeFocused();
+  await expect(page).toHaveURL(/#\/report\/invoiced$/);
 
-  await page.evaluate(() => { globalThis.location.hash = '#/report/areas'; });
-  const reopenedDirectory = page.getByRole('region', { name: 'Business areas directory' });
+  await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
+  const reopenedLibrary = page.getByRole('region', { name: 'Reports library' });
   await page.addScriptTag({ content: axe.source });
-  const contrastViolations = await reopenedDirectory.evaluate(async (element) => {
+  const contrastViolations = await reopenedLibrary.evaluate(async (element) => {
     const results = await element.ownerDocument.defaultView.axe.run(element, { runOnly: ['color-contrast'] });
     return results.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }));
   });
@@ -66,19 +114,19 @@ test('registered report actions work by keyboard and the directory fits small sc
 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    expect(await reopenedDirectory.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await reopenedLibrary.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
     if (width === 320) {
-      const procurement = reopenedDirectory.getByRole('article', { name: 'Procurement' });
+      const procurement = reopenedLibrary.getByRole('article', { name: 'Procurement', exact: true });
       const geometry = await procurement.evaluate((card) => {
         const titleRange = globalThis.document.createRange();
         titleRange.selectNodeContents(card.querySelector('h2'));
         const textRects = [...titleRange.getClientRects()];
-        const status = card.querySelector('.business-area-status').getBoundingClientRect();
+        const count = card.querySelector('.library-area-count').getBoundingClientRect();
         return {
           hasRenderedTitle: textRects.length > 0,
-          overlaps: textRects.some((text) => text.left < status.right && text.right > status.left
-            && text.top < status.bottom && text.bottom > status.top),
+          overlaps: textRects.some((text) => text.left < count.right && text.right > count.left
+            && text.top < count.bottom && text.bottom > count.top),
         };
       });
       expect(geometry.hasRenderedTitle).toBe(true);

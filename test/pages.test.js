@@ -65,7 +65,6 @@ const EXPECTED_PAGES = {
   'invoiced-by-company': { area: 'group-finance', kind: 'report' },
   information: { area: null, kind: 'reference' },
   today: { area: null, kind: 'reference' },
-  areas: { area: null, kind: 'reference' },
   'data-feeds': { area: null, kind: 'admin' },
   snapshots: { area: null, kind: 'admin' },
   'admin-settings': { area: null, kind: 'admin' },

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
 
 const root = new URL('../load/synthetic/', import.meta.url);
 const folders = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
@@ -35,6 +37,10 @@ test('synthetic data holds every table with unique SAP keys', () => {
   }
 });
 
+// The blank-field pack is the only place a blank source value is planted; the identifier patterns
+// still apply to every non-blank value, in every folder.
+const plantedBlank = (folder, field, value) => folder === 'blank-fields' && ['WAERS', 'BEDAT', 'LIFNR'].includes(field) && value === '';
+
 test('synthetic data holds no business identifiers', () => {
   const allowed = {
     MANDT: /^(100|300)$/, BUKRS: /^S00[1-4]$/, LIFNR: /^00009000\d\d$/,
@@ -43,9 +49,34 @@ test('synthetic data holds no business identifiers', () => {
   for (const { folder, name, rows } of tables) {
     for (const row of rows) {
       for (const [field, pattern] of Object.entries(allowed)) {
-        if (field in row) assert.match(row[field], pattern, `${folder}/${name} ${field}`);
+        if (field in row && !plantedBlank(folder, field, row[field])) assert.match(row[field], pattern, `${folder}/${name} ${field}`);
       }
     }
+  }
+});
+
+test('only the blank-field pack holds a blank currency, PO date or vendor', () => {
+  const found = [];
+  for (const { folder, name, rows } of tables) {
+    for (const row of rows) {
+      for (const field of ['WAERS', 'BEDAT', 'LIFNR']) {
+        if (field in row && row[field] === '') found.push(`${folder}/${name} ${field}`);
+      }
+    }
+  }
+  assert.deepEqual(found.sort(), [
+    'blank-fields/BSIK WAERS',
+    'blank-fields/EKKO BEDAT',
+    'blank-fields/EKKO LIFNR',
+    'blank-fields/EKKO WAERS',
+  ]);
+});
+
+test('the blank-field pack carries the full column set of every table it holds', () => {
+  for (const { folder, name, columns } of tables.filter((t) => t.folder === 'blank-fields')) {
+    const fullest = tables.filter((t) => t.folder !== 'blank-fields' && t.name === name)
+      .sort((a, b) => b.columns.length - a.columns.length)[0];
+    assert.deepEqual(columns, fullest.columns, `${folder}/${name}`);
   }
 });
 
@@ -87,5 +118,41 @@ test('every parity pitfall has a row', () => {
   for (const [label, folder, name, matches] of cases) {
     const found = tables.find((t) => t.folder === folder && t.name === name)?.rows.some(matches);
     assert.ok(found, `no row for: ${label}`);
+  }
+});
+
+// The blank-field pack is shared infrastructure for the F4-F7 acceptance tests. This pins what the
+// loader actually stores: a blank in a String column stays '', and a blank amount (a Decimal column)
+// becomes null (load/synthetic.ts). A literal '' amount for the STOP tests is made later by direct
+// SQL mutation, not by this pack.
+test('the blank-field pack loads with its planted blanks', async () => {
+  const model = await cds.load('db');
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  const load_id = await loadSynthetic(db, 'blank-fields');
+  const read = (table) => db.run(cds.ql.SELECT.from(`jod.raw.${table}`).where({ load_id }));
+
+  const counts = {};
+  for (const table of ['EKKO', 'EKPO', 'EKBE', 'BKPF', 'BSIK', 'BSAK', 'TCURF']) counts[table] = (await read(table)).length;
+  assert.deepEqual(counts, { EKKO: 8, EKPO: 9, EKBE: 4, BKPF: 6, BSIK: 3, BSAK: 4, TCURF: 2 });
+
+  const po = async (EBELN) => (await read('EKKO')).find((row) => row.EBELN === EBELN);
+  assert.equal((await po('4500000020')).WAERS, 'BHD', 'the valid control PO');
+  assert.equal((await po('4500000021')).WAERS, '', 'blank PO currency (DQ-1)');
+  assert.equal((await po('4500000022')).LIFNR, '', 'blank PO vendor (DQ-6)');
+  assert.equal((await po('4500000023')).BEDAT, '00000000', 'SAP blank date (DQ-7)');
+  assert.equal((await po('4500000024')).BEDAT, '', 'blank PO date (DQ-7)');
+  assert.equal((await po('4500000025')).WAERS, 'SEK', 'a currency with no TCURX row (DQ-4)');
+
+  assert.deepEqual((await read('EKBE')).filter((r) => r.MANDT === '300').map((r) => r.HSWAE).sort(),
+    ['', 'BHD', 'JPY'], 'blank and mismatched history currency (DQ-3)');
+
+  const [amount] = (await read('EKPO')).filter((r) => r.EBELN === '4500000026');
+  assert.equal(amount.NETWR, null, "a blank amount is null after load, not 0 and not ''");
+
+  assert.equal((await read('BSIK')).find((r) => r.BELNR === '5100000041').WAERS, '', 'blank vendor-line currency (DQ-2)');
+  assert.equal((await read('BKPF')).find((r) => r.BELNR === '1500000041').BLART, '', 'blank payment document type (DQ-8)');
+  for (const table of ['EKKO', 'EKPO', 'EKBE', 'BKPF', 'BSIK', 'BSAK', 'TCURF']) {
+    assert.ok((await read(table)).some((row) => row.MANDT === '100'), `${table} holds a client 100 row`);
   }
 });

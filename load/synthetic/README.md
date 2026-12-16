@@ -18,6 +18,13 @@ the file `SAPPCE_TDPC01.csv`.
 | `down-payments` | 4: down-payment chains (`test_dpc_rules`) | Chain 10: certified 1000, payable 950, retention 50, paid 950. Chain 11: reversal pair cancels, parked document ignored, still to pay 950 |
 | `committed` | Committed RAW/CORE wiring | SAP-shaped EKKO/EKPO rows, same-currency EUR only; the load adapter refuses foreign-currency and deleted-line rows until the WKURS/TCURF and EKBE mapping is finished |
 | `refused` | Rows that must stop a run | Unknown `LOEKZ` on PO `4900000001`; posting date `00000000` on invoice `5900000001`. Stands alone: load it by itself |
+| `blank-fields` | F4-F7 blank-source acceptance | Shared pack: a valid control PO `4500000020`, receipt, vendor line and payment, then one planted blank each: PO `WAERS` (DQ-1), PO `LIFNR` (DQ-6), `BEDAT` `00000000` and `''` (DQ-7), `EKBE-HSWAE` blank and mismatched (DQ-3), vendor-line `WAERS` (DQ-2), payment `BLART` (DQ-8), currency `SEK` absent from TCURX (DQ-4), and a blank `EKPO-NETWR` amount (DQ-9) |
+
+In `blank-fields`, a blank in a SAP text column stays `''` after the load (`WAERS`, `BEDAT`, `LIFNR`,
+`HSWAE`, `BLART`), while a blank amount is a Decimal column and becomes `null` (`EKPO-NETWR` of
+`4500000026`). The loader is not changed: the literal `''` amount the STOP tests need is made later by
+direct SQL mutation. `SEK` is a valid 3-letter currency with a `TCURF` rate but no `TCURX` row (the
+masters hold only `BHD` and `JPY`), so PO `4500000025` is valid except for that missing row.
 
 Parity case 2's publish behaviour (versions, access, failed load) needs no extra rows: it uses
 `invoiced` with two companies.

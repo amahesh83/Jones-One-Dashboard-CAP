@@ -54,10 +54,14 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
   // An empty valued ledger is allowed only when the ledger listed every PO line of the population: the markers then
   // explain the emptiness. A genuinely empty source still refuses.
   const empty_explained = ledger.lines.length === 0 && ledger.excluded.length > 0;
+  // A currency is known from a valued line or from a listed one whose amount is exact: an all-listed
+  // population still has to declare the precision of the controls it is reconciled against.
+  const usedCurrencies = [...new Set(rows.flatMap((row) => [row.currency_document, row.currency_local])
+    .concat(ledger.excluded.flatMap((row) => [row.document?.currency, row.local?.currency])
+      .filter((currency): currency is string => currency !== undefined)))];
   const groups = calculateCommitted(rows, {
     settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code).concat(ledger.excluded.map((row) => row.company_code)))],
-    currency_decimals: Object.fromEntries([...new Set(rows.flatMap((row) => [row.currency_document, row.currency_local]))]
-      .map((currency) => [currency, decimals(currency)])),
+    currency_decimals: Object.fromEntries(usedCurrencies.map((currency) => [currency, decimals(currency)])),
     company_currencies: companyCurrency, controls,
     control_adjustments: adjustments, control_markers: buildMarkers, empty_explained,
   });
@@ -107,5 +111,5 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
   });
   // Record level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
   await persistLedgerProblems(db, options.run_id, 'committed', ledger.excluded);
-  return { excluded: ledger.excluded, adjustments, markers: ledgerMarkers(ledger.excluded, 'period') };
+  return { excluded: ledger.excluded, adjustments, markers: ledgerMarkers(ledger.excluded, 'period'), empty_explained };
 }

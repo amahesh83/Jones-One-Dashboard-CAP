@@ -155,6 +155,39 @@ const committedTotals = [
 ];
 const committedZeroTotals = committedTotals.map((control) => ({ ...control, lines: 0, total: '0' }));
 
+test('the drop guard ignores marker rows but still refuses a company or month that really leaves', async () => {
+  const db = await database();
+  // Version 1 carries count-only markers (UNVALUED/AGEING/COVERAGE) in months no valued group holds.
+  const markers = [
+    { company_code: 'S003', period: '2025-11', basis: 'UNVALUED', currency: 'XXX', lines: 1, total: '0' },
+    { company_code: 'S003', period: '2025-12', basis: 'AGEING', currency: 'XXX', lines: 1, total: '0' },
+    { company_code: 'S004', period: '2025-12', basis: 'COVERAGE', currency: 'XXX', lines: 1, total: '0' },
+  ];
+  const firstLoad = await loadSynthetic(db, 'committed');
+  await buildCommitted(db, firstLoad, committedRawControls);
+  const first = await stageCommitted(db, firstLoad, committedTotals, { markers });
+  assert.deepEqual([first.status, first.problem], ['checked', '']);
+  await publishMeasure(db, 'committed', first.version);
+
+  // The markers are gone from version 2: they are not company/month groups, so publishing is allowed.
+  const secondLoad = await loadSynthetic(db, 'committed');
+  await buildCommitted(db, secondLoad, committedRawControls);
+  const second = await stageCommitted(db, secondLoad, committedTotals);
+  assert.deepEqual([second.status, second.problem], ['checked', '']);
+  await publishMeasure(db, 'committed', second.version);
+  assert.equal(await activeVersion(db, 'committed'), second.version);
+
+  // A real month change (the PO dates move to February) is still refused, naming the dropped groups.
+  const thirdLoad = await loadSynthetic(db, 'committed');
+  await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BEDAT: '20260210' }).where({ load_id: thirdLoad }));
+  await buildCommitted(db, thirdLoad, committedRawControls);
+  const third = await stageCommitted(db, thirdLoad, committedTotals.map((row) => ({ ...row, period: '2026-02' })));
+  assert.equal(third.status, 'checked');
+  await assert.rejects(publishMeasure(db, 'committed', third.version),
+    /Version drops published company and month groups: S003 2026-01; S004 2026-01/);
+  assert.equal(await activeVersion(db, 'committed'), second.version, 'the last good version stays live');
+});
+
 test('a reconciled zero-eligible Committed load can replace live rows, while missing totals still fail', async () => {
   const db = await database();
   const firstLoad = await loadSynthetic(db, 'committed');

@@ -11,6 +11,12 @@ export interface ControlFields {
   counts: string[];
   amounts: string[];
   progress?: boolean;
+  /**
+   * Which listed-row contribution reconciles the amount named `total`: the unsigned net (default),
+   * the signed Committed amount, or the open amount. A listed row without that exact contribution
+   * cannot reconcile the group (the subtraction is never made with a different number).
+   */
+  contribution?: 'net' | 'committed' | 'open';
 }
 
 /** How a row set is grouped: by month, as one ALL group, or with no period at all. */
@@ -24,7 +30,12 @@ export interface ControlAdjustment {
   basis: string;
   currency: string;
   lines: number;
+  /** The unsigned net, for a control that counts net (the build and progress controls). */
   total: string;
+  /** The signed Committed amount: return items turned, deleted lines at consumed value. */
+  committed?: string;
+  /** The signed open amount, as the Open Commitment groups count it. */
+  open?: string;
   received?: string;
   invoiced?: string;
 }
@@ -68,8 +79,12 @@ export function reconcileRow(actual: Record<string, any> | undefined, expected: 
     adjusted[name] = Number(expected[name]) - listed.reduce((n, row) => n + row.lines, 0);
   }
   if (fields.amounts.includes('total')) {
+    const contribution = fields.contribution ?? 'net';
+    const values = listed.map((row) => (contribution === 'committed' ? row.committed : contribution === 'open' ? row.open : row.total));
+    // A listed row whose exact contribution is unknown cannot explain the group: refuse, never subtract a different number.
+    if (values.some((value) => value === undefined)) return 'none';
     let total = parseDecimal(decimalText(expected.total));
-    for (const row of listed) total = subtractDecimal(total, parseDecimal(row.total));
+    for (const value of values) total = subtractDecimal(total, parseDecimal(value!));
     adjusted.total = toFixedDecimal(total, total.scale);
   }
   if (fields.progress) {
@@ -83,9 +98,11 @@ export function reconcileRow(actual: Record<string, any> | undefined, expected: 
     adjusted.received = toFixedDecimal(received, received.scale);
     adjusted.invoiced = toFixedDecimal(invoiced, invoiced.scale);
   }
-  // A group that would go negative cannot be what the source had: the source did not hold the row.
+  // A counted group that would go negative cannot be what the source had: the source did not hold the row.
+  // An amount may go negative for a signed contribution (a return item, an open credit): the exact match below still decides.
   if (fields.counts.some((name) => Number(adjusted[name]) < 0)) return 'none';
-  if (fields.amounts.some((name) => parseDecimal(decimalText(adjusted[name])).coefficient < 0n)) return 'none';
+  if ((fields.contribution ?? 'net') === 'net' &&
+    fields.amounts.some((name) => parseDecimal(decimalText(adjusted[name])).coefficient < 0n)) return 'none';
   if (!actual) {
     // Taking the listed rows out can empty a group: a group with every field zero is the same as no group.
     const zero = [...fields.counts, ...fields.amounts].every((name) => equalAmount(adjusted[name], 0)) &&
@@ -101,3 +118,7 @@ export const PERIOD_FIELDS: ControlFields = { counts: ['lines'], amounts: ['tota
 export const BUILD_FIELDS: ControlFields = { counts: ['count'], amounts: ['total'] };
 /** The net/progress control: company, basis, currency, received and invoiced. */
 export const PROGRESS_FIELDS: ControlFields = { counts: [], amounts: [], progress: true };
+/** The staged Committed control: its rows are signed (returns turned, deleted lines at consumed value). */
+export const COMMITTED_FIELDS: ControlFields = { counts: ['lines'], amounts: ['total'], contribution: 'committed' };
+/** The staged Open Commitment control: its rows are the signed open amounts. */
+export const OPEN_FIELDS: ControlFields = { counts: ['lines'], amounts: ['total'], contribution: 'open' };

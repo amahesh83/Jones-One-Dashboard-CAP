@@ -1,6 +1,6 @@
 import cds from '@sap/cds';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
-import type { ControlAdjustment } from './measures/reconcile.ts';
+import { OPEN_FIELDS, type ControlAdjustment } from './measures/reconcile.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import type { ControlTotal } from './invoiced.ts';
 
@@ -9,6 +9,8 @@ const grouping = (row: any) => `${row.company_code}\0${row.basis}\0${row.currenc
 export interface OpenStageOptions {
   adjustments?: ControlAdjustment[];
   markers?: Record<string, any>[];
+  /** True when every PO line of the population was listed: an empty source control set is then explained. */
+  empty_explained?: boolean;
 }
 
 export function stageOpenCommitment(db: any, load_id: string, expected: ControlTotal[], listed: OpenStageOptions = {}): Promise<Staged> {
@@ -26,7 +28,7 @@ export function stageOpenCommitment(db: any, load_id: string, expected: ControlT
       totals.set(key, group);
     }
     return [...totals.values(), ...markers];
-  }, { adjustments: listed.adjustments, mode: 'all' });
+  }, { adjustments: listed.adjustments, mode: 'all', fields: OPEN_FIELDS, empty_explained: listed.empty_explained });
 }
 
 export const publishOpenCommitment = (db: any, version: number): Promise<void> =>

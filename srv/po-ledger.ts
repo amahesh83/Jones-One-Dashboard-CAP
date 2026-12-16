@@ -39,8 +39,21 @@ export interface LedgerLine {
   delivery_completed: 'Y' | 'N'; final_invoice: 'Y' | 'N'; invoice_expected: 'Y' | 'N';
   received_document: string; received_local: string; invoiced_document: string; invoiced_local: string;
 }
-/** One side (DOCUMENT or LOCAL) of a listed line's amount, when it is known without guessing. */
-export interface LedgerExclusionAmount { currency: string; net: string; received?: string; invoiced?: string }
+/**
+ * One side (DOCUMENT or LOCAL) of a listed line's amount, when it is known without guessing.
+ * `net` is the unsigned PO net; `committed` and `open` are the line's exact contributions to the
+ * controls that count it (return items turned, deleted lines at consumed value, open amounts
+ * limited as the measure limits them). A contribution that cannot be worked out is absent, never
+ * guessed: the control then refuses instead of reconciling with a wrong number.
+ */
+export interface LedgerExclusionAmount {
+  currency: string;
+  net: string;
+  committed?: string;
+  open?: string;
+  received?: string;
+  invoiced?: string;
+}
 export interface LedgerExclusion {
   company_code: string; document_key: string; line_key: string; reason: string;
   /** Month of the PO date (YYYY-MM). Absent when the PO date is blank: the period is unknown, never guessed. */
@@ -101,6 +114,11 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     addTo(byPair, key, factor);
   }
   const orders = new Map<string, any>(headers.map((row: any) => [row.EBELN, row]));
+  // Every header's date is validated before the year filter: a present but malformed mandatory date
+  // must refuse, never be silently skipped because its year prefix does not match the requested year
+  // (ruling 2). A blank date stays blank (no year, period unknown).
+  const poDates = new Map<string, string | null>();
+  for (const order of orders.values()) poDates.set(String(order.EBELN), sapDate(order.BEDAT));
 
   const lines: LedgerLine[] = [];
   const excluded: LedgerExclusion[] = [];
@@ -145,31 +163,63 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     const localPlaces = decimals(local);
     const fix = (value: Decimal, places: number) => toFixedDecimal(value, places);
     // A blank (or 00000000) PO date is listed, never forced into a year or a sentinel date: it belongs to no period.
-    const poDate = sapDate(order.BEDAT);
+    const poDate = poDates.get(item.EBELN)!;
     const period = poDate?.slice(0, 7) ?? undefined;
     const net = external(item.NETWR, order.WAERS);
-    // What the line would add to the DOCUMENT control: its net, when the PO currency is a usable code and the net is
-    // not negative. The LOCAL amount is exact only when the line needs no rate (same currency, or a zero net), or when
-    // the PO's rate is known; otherwise it stays unknown rather than guessed.
+    // What the line would add to the DOCUMENT control: its own net, whenever the PO currency is a
+    // usable code (a negative net is exact too: the controls need its signed value). The LOCAL amount
+    // is exact only when the line needs no rate (same currency, or a zero net), or when the PO's rate
+    // is known; otherwise it stays unknown rather than guessed.
     const documentAmount = (): Decimal | undefined =>
-      (!blankCurrency && /^[A-Z]{3}$/.test(order.WAERS) && net.coefficient >= 0n ? net : undefined);
+      (!blankCurrency && /^[A-Z]{3}$/.test(order.WAERS) ? net : undefined);
     const localAmount = (document: Decimal | undefined, knownRate: boolean): Decimal | undefined => {
       if (document === undefined) return undefined;
       if (document.coefficient === 0n) return ZERO;
       if (order.WAERS === local) return document;
       if (!knownRate) return undefined;
-      try { return parseDecimal(value(toFixedDecimal(document, Math.max(document.scale, documentPlaces)), '1', '1', 'S').amount_local); }
-      catch { return undefined; }
+      // The rate is applied to the magnitude and the sign kept: a negative net stays exact, never a guessed sign.
+      const negative = document.coefficient < 0n;
+      const magnitude = negative ? { coefficient: -document.coefficient, scale: document.scale } : document;
+      try {
+        const converted = parseDecimal(value(toFixedDecimal(magnitude, Math.max(magnitude.scale, documentPlaces)), '1', '1', 'S').amount_local);
+        return negative ? { coefficient: -converted.coefficient, scale: converted.scale } : converted;
+      } catch { return undefined; }
+    };
+    // The history of this line: with none its received and invoiced totals are exactly zero, so the
+    // progress and open controls can be reconciled. With history they are known only when the line
+    // was fully valued, and the listed path never claims a partial total.
+    const noHistory = (history.get(`${item.EBELN}\0${item.EBELP}`) ?? []).length === 0;
+    const turnSign = returned ? -1n : 1n;
+    // The open amount, by the measure's own rule (openCommitment.ts openFor): deleted, finally invoiced or
+    // not-expected lines are zero; otherwise what is not yet delivered/invoiced, never below zero.
+    const openAmount = (amount: Decimal): Decimal => {
+      if (state === 'DELETED' || item.EREKZ === 'X' || item.REPOS === 'N') return ZERO;
+      const limit = item.ELIKZ === 'X' ? ZERO : amount; // no history: received is exactly zero
+      return limit.coefficient < 0n ? ZERO : limit;
+    };
+    // One side of a listed line: the unsigned net, and the exact contributions to the controls that
+    // count it. A contribution that cannot be exact is absent; a group with any such row refuses.
+    const amountOf = (value: Decimal, currency: string, places: number): LedgerExclusionAmount => {
+      const signed = { coefficient: value.coefficient * turnSign, scale: value.scale };
+      // Committed counts a deleted line at consumed value (zero when it has no history), others signed.
+      const committed = state === 'DELETED' ? (noHistory ? '0' : undefined) : toFixedDecimal(signed, places);
+      // Open counts the open amount, and only when its limit and history are exact (no history here).
+      const openDec = openAmount(value);
+      const open = state === 'DELETED' || item.EREKZ === 'X' || item.REPOS === 'N'
+        ? '0'
+        : noHistory ? toFixedDecimal({ coefficient: openDec.coefficient * turnSign, scale: openDec.scale }, places) : undefined;
+      return { currency, net: fix(value, places),
+        ...(committed !== undefined ? { committed } : {}),
+        ...(open !== undefined ? { open } : {}),
+        ...(noHistory ? { received: '0', invoiced: '0' } : {}) };
     };
     // One listed line. `null` means "explicitly unknown"; `undefined` means "work it out from what is known".
     const list = (reason: string, document: Decimal | null | undefined = undefined, localKnown: Decimal | null | undefined = undefined, knownRate = true): void => {
       const doc = document === undefined ? documentAmount() : document;
       const loc = localKnown === undefined ? localAmount(doc ?? undefined, knownRate) : localKnown;
-      // No history for this line: its received and invoiced totals are exactly zero, so the progress controls can be reconciled.
-      const none = (history.get(`${item.EBELN}\0${item.EBELP}`) ?? []).length === 0 ? { received: '0', invoiced: '0' } : {};
       excluded.push({ ...identity, reason, ...(period ? { period } : {}), category, state, return_item: returned ? 'Y' : 'N',
-        ...(doc ? { document: { currency: order.WAERS, net: fix(doc, documentPlaces), ...none } } : {}),
-        ...(loc ? { local: { currency: local, net: fix(loc, localPlaces), ...none } } : {}) });
+        ...(doc !== null && doc !== undefined ? { document: amountOf(doc, order.WAERS, documentPlaces) } : {}),
+        ...(loc !== null && loc !== undefined ? { local: amountOf(loc, local, localPlaces) } : {}) });
     };
     if (poDate === null) {
       const document = documentAmount();

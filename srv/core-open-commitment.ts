@@ -38,7 +38,11 @@ export async function openLedgerInput(db: any, load_id: string, year: string) {
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const places = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
   const currency_decimals: Record<string, number> = {};
-  for (const line of ledger.lines) for (const currency of [line.currency_document, line.currency_local]) {
+  // A currency is known from a valued line or from a listed one whose amount is exact: an all-listed
+  // population still has to declare the precision of the controls it is reconciled against.
+  for (const currency of [...new Set(ledger.lines.flatMap((line) => [line.currency_document, line.currency_local])
+    .concat(ledger.excluded.flatMap((row) => [row.document?.currency, row.local?.currency])
+      .filter((code): code is string => code !== undefined)))]) {
     currency_decimals[currency] = currencyPlaces(currency, places, tcurxComplete);
   }
   const rows: OpenCommitmentRow[] = ledger.lines.map((line) => ({
@@ -72,7 +76,8 @@ export async function buildOpenCommitmentFromLoad(
     control_adjustments: adjustments,
     control_markers: ledgerMarkers(excluded, 'build') as ControlMarker[],
     progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, run_id);
-  return { excluded, adjustments, markers: ledgerMarkers(excluded, 'progress') };
+  // The stage control is one ALL group per company: markers come in that shape, never in the progress shape.
+  return { excluded, adjustments, markers: ledgerMarkers(excluded, 'all'), empty_explained: base.empty_explained };
 }
 
 async function writeOpenCommitment(
@@ -98,7 +103,9 @@ async function writeOpenCommitment(
       throw new Error('Open Commitment canonical company currency does not match this load');
     }
   }
-  const effectiveDecimals: Record<string, number> = {};
+  // Declared decimals are kept for currencies only listed rows name (an all-listed ledger has no valued
+  // row to declare them): each used currency is still checked against the load below.
+  const effectiveDecimals: Record<string, number> = { ...options.currency_decimals };
   for (const currency of usedCurrencies) {
     let actual: number;
     try {

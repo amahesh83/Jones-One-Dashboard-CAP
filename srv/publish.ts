@@ -18,7 +18,7 @@
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
-import { PERIOD_FIELDS, reconcileRow, type ControlAdjustment, type PeriodMode } from './measures/reconcile.ts';
+import { COMMITTED_FIELDS, PERIOD_FIELDS, reconcileRow, type ControlAdjustment, type ControlFields, type PeriodMode } from './measures/reconcile.ts';
 
 const VERSIONS = 'jod.mart.Versions';
 const ACTIVE = 'jod.mart.Active';
@@ -31,15 +31,28 @@ const group = (c: ControlTotal) => `${c.company_code} ${c.period} ${c.basis} ${c
 
 // Empty text means the totals match. The message names the groups, never the amounts.
 // A group may also match after the listed rows of that group are taken out (srv/measures/reconcile.ts).
-function differences(actual: ControlTotal[], expected: ControlTotal[], adjustments: ControlAdjustment[] = [], mode: PeriodMode = 'month'): string {
-  if (!expected.length) return 'No control totals from the source';
+// `emptyExplained` allows no source totals at all when the listed rows explain the emptiness
+// (every PO line of the population was listed): only marker rows may then be on the actual side.
+function differences(actual: ControlTotal[], expected: ControlTotal[], adjustments: ControlAdjustment[] = [], mode: PeriodMode = 'month',
+  emptyExplained = false, fields: ControlFields = PERIOD_FIELDS): string {
+  if (!expected.length) {
+    if (!emptyExplained) return 'No control totals from the source';
+    const real = actual.filter((c) => !isMarker(c));
+    return real.length ? `Control totals differ: ${real.map(group).sort().join('; ')}`.slice(0, 500) : '';
+  }
   const wanted = new Map(expected.map((c) => [group(c), c]));
   if (wanted.size !== expected.length) return 'The source repeats a control total';
   const found = new Map(actual.map((c) => [group(c), c]));
   const wrong = [...new Set([...found.keys(), ...wanted.keys()])].filter((key) =>
-    reconcileRow(found.get(key), wanted.get(key), adjustments, mode, PERIOD_FIELDS) === 'none');
+    reconcileRow(found.get(key), wanted.get(key), adjustments, mode, fields) === 'none');
   return wrong.length ? `Control totals differ: ${wrong.sort().join('; ')}`.slice(0, 500) : '';
 }
+
+// Marker rows are count-only controls exchanged on both sides (basis UNVALUED/AGEING/COVERAGE,
+// currency XXX): they describe listed lines, not measure groups, so they may appear and disappear
+// between versions without counting as a dropped company or month.
+const MARKER_BASES = new Set(['UNVALUED', 'AGEING', 'COVERAGE']);
+const isMarker = (c: { basis?: string }): boolean => MARKER_BASES.has(String(c.basis));
 
 // For the log, not for the screen: the stored problem text names the groups (and is cut at 500 characters), so it cannot say whether the
 // rows or only the amounts differ. This says it per group with line counts only, never amounts: "lines app/source", "amount only",
@@ -63,7 +76,9 @@ export function differenceHints(actual: ControlTotal[], expected: ControlTotal[]
 async function dropped(tx: any, measure: string, live: number, next: number): Promise<string[]> {
   const { SELECT } = (cds as any).ql;
   const groups = async (version: number): Promise<Set<string>> => new Set<string>((await tx.run(SELECT.from('jod.mart.ControlTotals')
-    .columns('company_code', 'period').where({ measure, version }))).map((c: any) => `${c.company_code} ${c.period}`));
+    .columns('company_code', 'period', 'basis').where({ measure, version })))
+    .filter((c: any) => !isMarker(c))
+    .map((c: any) => `${c.company_code} ${c.period}`));
   const [held, wanted] = [await groups(live), await groups(next)];
   return [...held].filter((key) => !wanted.has(key)).sort();
 }
@@ -73,6 +88,10 @@ export interface StageOptions {
   adjustments?: ControlAdjustment[];
   /** How the staged groups are keyed: by month, or one ALL group. */
   mode?: PeriodMode;
+  /** Which listed-row contribution reconciles the groups (default: the unsigned net). */
+  fields?: ControlFields;
+  /** True when the listed rows explain an empty valued ledger, so no source totals may legitimately be left. */
+  empty_explained?: boolean;
 }
 
 // `expected` is the source system's own totals for the load, never totals derived from the rows here.
@@ -89,7 +108,7 @@ export async function stageMeasure(
   const [alreadyStaged] = await db.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));
   if (alreadyStaged) throw new Error('Load has already been staged');
   const actual = await totals(load);
-  const problem = differences(actual, expected, options.adjustments, options.mode);
+  const problem = differences(actual, expected, options.adjustments, options.mode, options.empty_explained === true, options.fields);
   const status = problem ? 'failed' : 'checked';
   if (problem && expected.length) {
     const hints = differenceHints(actual, expected);
@@ -217,6 +236,8 @@ export interface ListedStageOptions {
   adjustments?: ControlAdjustment[];
   /** Marker rows of the period shape (UNVALUED/XXX, count only), exchanged on both sides. */
   markers?: Array<Record<string, any>>;
+  /** True when every PO line of the population was listed: an empty source control set is then explained. */
+  empty_explained?: boolean;
 }
 export async function stageCommitted(db: any, load_id: string, expected: ControlTotal[], listed: ListedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
@@ -245,5 +266,5 @@ export async function stageCommitted(db: any, load_id: string, expected: Control
       if (!totals.has(key)) totals.set(key, marker);
     }
     return [...totals.values()];
-  }, { adjustments: listed.adjustments, mode: 'month' });
+  }, { adjustments: listed.adjustments, mode: 'month', fields: COMMITTED_FIELDS, empty_explained: listed.empty_explained });
 }

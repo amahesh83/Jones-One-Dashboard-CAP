@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { buildOpenCommitment } from '../srv/core-open-commitment.ts';
+import { ledgerMarkers } from '../srv/po-reconciliation.ts';
 import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitment-publish.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
@@ -100,10 +101,11 @@ test('Open Commitment reconciles listed rows after subtraction (build, progress,
     { company_code: 'S001', period: 'ALL', basis: 'DOCUMENT', currency: 'BHD', lines: 2, total: '150.000' },
     { company_code: 'S001', period: 'ALL', basis: 'LOCAL', currency: 'JPY', lines: 2, total: '15000' },
   ];
-  // B is listed: it leaves the canonical rows but the source controls still hold it.
+  // B is listed: it leaves the canonical rows but the source controls still hold it. Its net (build and
+  // progress controls) and its open amount (the stage control) are both exact.
   const adjustments = [
-    { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', lines: 1, total: '50.000', received: '50.000', invoiced: '0' },
-    { company_code: 'S001', basis: 'LOCAL', currency: 'JPY', lines: 1, total: '5000', received: '5000', invoiced: '0' },
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', lines: 1, total: '50.000', open: '50.000', received: '50.000', invoiced: '0' },
+    { company_code: 'S001', basis: 'LOCAL', currency: 'JPY', lines: 1, total: '5000', open: '5000', received: '5000', invoiced: '0' },
   ];
   const load = await seedLoad(app.db);
   await buildOpenCommitment(app.db, load, [line('1', '100.000', '10000')], { ...options, control_adjustments: adjustments });
@@ -144,6 +146,53 @@ test('Open Commitment reconciles listed rows after subtraction (build, progress,
   const controlRows = await app.db.run(cds.ql.SELECT.from('jod.mart.ControlTotals').where({ measure: 'open-commitment', version: markerStaged.version }));
   assert.deepEqual(controlRows.filter((row) => row.basis === 'UNVALUED').map((row) => [row.company_code, row.period, row.currency, row.lines, row.total]),
     [['S001', 'ALL', 'XXX', 1, '0.000000']]);
+});
+
+test('Open Commitment exchanges its stage markers in the ALL shape, one row per company, not one per month', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const line = (document_key, netDocument, netLocal) => ({
+    company_code: 'S001', document_key, line_key: '00010', document_date: '2026-01-10', document_category: 'PO', item_state: 'ACTIVE',
+    return_item: 'N', net_document: netDocument, currency_document: 'BHD', net_local: netLocal, currency_local: 'JPY',
+    delivery_completed: 'N', final_invoice: 'N', invoice_expected: 'Y',
+    received_document: netDocument, received_local: netLocal, invoiced_document: '0', invoiced_local: '0',
+    consumed_document: '', consumed_local: '' });
+  const options = {
+    currency_decimals: { BHD: 3, JPY: 0 }, company_currencies: { S001: 'JPY' },
+    controls: [
+      { basis: 'DOCUMENT', company_code: 'S001', currency: 'BHD', count: 1, total: '100.000' },
+      { basis: 'LOCAL', company_code: 'S001', currency: 'JPY', count: 1, total: '10000' },
+    ],
+    progress_controls: [
+      { basis: 'DOCUMENT', company_code: 'S001', currency: 'BHD', received: '100.000', invoiced: '0' },
+      { basis: 'LOCAL', company_code: 'S001', currency: 'JPY', received: '10000', invoiced: '0' },
+    ],
+    settings: { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] }, companies: ['S001'],
+  };
+  const openControls = [
+    { company_code: 'S001', period: 'ALL', basis: 'DOCUMENT', currency: 'BHD', lines: 1, total: '100.000' },
+    { company_code: 'S001', period: 'ALL', basis: 'LOCAL', currency: 'JPY', lines: 1, total: '10000' },
+  ];
+  // Two listed lines in two different PO months: the ALL stage shape aggregates them into one counted row.
+  const exclusions = [
+    { company_code: 'S001', document_key: '9', line_key: '00010', reason: 'blank PO currency', period: '2026-01' },
+    { company_code: 'S001', document_key: '8', line_key: '00010', reason: 'blank PO currency', period: '2026-02' },
+  ];
+  const markers = ledgerMarkers(exclusions, 'all');
+  assert.deepEqual(markers.map((m) => [m.company_code, m.period, m.basis, m.currency, m.lines, m.total]),
+    [['S001', 'ALL', 'UNVALUED', 'XXX', 2, '0']]);
+
+  const load = await seedLoad(app.db);
+  await buildOpenCommitment(app.db, load, [line('1', '100.000', '10000')], options);
+  const staged = await stageOpenCommitment(app.db, load, openControls, { markers });
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  const controlRows = await app.db.run(cds.ql.SELECT.from('jod.mart.ControlTotals').where({ measure: 'open-commitment', version: staged.version }));
+  assert.deepEqual(controlRows.filter((row) => row.basis === 'UNVALUED').map((row) => [row.company_code, row.period, row.currency, row.lines, row.total]),
+    [['S001', 'ALL', 'XXX', 2, '0.000000']], 'one ALL marker for the company, its two months counted together');
+
+  // The month shape keeps the two months apart: it is not what an ALL stage exchanges.
+  assert.deepEqual(ledgerMarkers(exclusions, 'period').map((m) => [m.period, m.lines]),
+    [['2026-01', 1], ['2026-02', 1]], 'only the ALL shape counts the months together');
 });
 
 test('Open Commitment refuses a non-synthetic load without writing groups', async (t) => {

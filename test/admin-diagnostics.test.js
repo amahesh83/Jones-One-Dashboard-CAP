@@ -5,9 +5,10 @@
 // a byte leaves, and retention removes only aged, unreferenced diagnostics. Synthetic data only.
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import cds from '@sap/cds';
 import { resetSetting, setSetting } from '../srv/admin-settings.ts';
-import { cleanupDiagnostics } from '../srv/diagnostics-retention.ts';
+import { cleanupDiagnostics, startRetentionSweeper } from '../srv/diagnostics-retention.ts';
 import { RunProblem, problemDef, persistRunProblems } from '../srv/run-problems.ts';
 import { addUser, grant, publishSynthetic, startServer } from './server.js';
 
@@ -86,6 +87,13 @@ const reportCsvCall = (user, load_id, measure, companies) => call(user, withComp
 const runLogCall = (user, run_id, companies) =>
   call(user, withCompanies(`diagnostics/runLogCsv(run_id='${run_id}')`, companies));
 const occurrences = (haystack, needle) => haystack.split(needle).length - 1;
+const waitFor = async (check, label) => {
+  for (let i = 0; i < 300; i++) {
+    if (await check()) return;
+    await sleep(10);
+  }
+  assert.fail(`timed out waiting: ${label}`);
+};
 
 test('the D5 default: technical and admin may use every diagnostics route, viewer and analyst may not', async () => {
   for (const user of ['root', 'tech', 'boss']) {
@@ -133,6 +141,19 @@ test('narrowing the D5 setting to admins only refuses a technical user', async (
   assert.equal((await problemsCall('tech', RUN1, 'received')).status, 200, 'default restored');
 });
 
+test('the D5 setting can name any app role: a configured viewer or analyst gets in', async () => {
+  for (const [role, other] of [['viewer', 'analyst'], ['analyst', 'viewer']]) {
+    await setSetting(db, 'root', 'diagnostics.record_detail_roles', JSON.stringify([role]));
+    try {
+      assert.equal((await summaryCall(role)).status, 200, `${role} configured: ${role} gets in`);
+      assert.equal((await summaryCall(other)).status, 403, `${role} configured: ${other} stays out`);
+    } finally {
+      await resetSetting(db, 'root', 'diagnostics.record_detail_roles');
+    }
+  }
+  assert.equal((await summaryCall('viewer')).status, 403, 'default restored');
+});
+
 test('companies is validated inside the held set, and omitted means all held companies', async () => {
   assert.equal((await problemsCall('tech', RUN1, 'received', 'S002')).status, 403, 'tech asking for S002');
   assert.equal((await summaryCall('tech', 'NOPE')).status, 403, 'an unheld code');
@@ -167,6 +188,32 @@ test('the summary names each failed measure of the latest run with its groups an
   assert.equal(received.total, 5, '3 LIST + 1 BUCKET + 1 STOP for root (both companies)');
   assert.ok(received.groups.some((g) => g.code === 'blank_po_currency' && g.count === 3 && g.outcome === 'LIST' && g.records.length === 0));
   assert.ok(body.measures.some((m) => m.measure === 'committed' && m.groups.some((g) => g.code === 'no_po_rate' && g.count === 25)));
+
+  // The stored RunMeasures summary says "4 row(s) in companies S001, S002"; the count is the
+  // caller's own rows, never the stored unscoped one.
+  const asTech = (await summaryCall('tech')).body;
+  const techReceived = asTech.measures.find((m) => m.measure === 'received');
+  assert.equal(techReceived.total, 4, '2 LIST + 1 BUCKET + 1 STOP for S001 only');
+  assert.equal(techReceived.problem, 'blank_po_currency: 2 row(s) in companies S001');
+  const asS002 = (await summaryCall('root', 'S002')).body;
+  assert.equal(asS002.measures.find((m) => m.measure === 'received').problem, 'blank_po_currency: 1 row(s) in companies S002');
+});
+
+test('a bare error problem never names another company or document in the summary or run log', async () => {
+  // F2 stores a bare Error's message unchanged (recordBoundaryProblem); core-fiscal names a company
+  // and a document in it. Company scope on the records does not sanitise free text, so it is never
+  // returned to a scoped caller.
+  await insertMeasure(RUN1, 'fiscal', 'build-failed', 'No configured fiscal period for S002 4500000003/10');
+  const asTech = (await summaryCall('tech')).body;
+  assert.equal(asTech.measures.find((m) => m.measure === 'fiscal').problem, null);
+  assert.ok(!JSON.stringify(asTech).includes('S002'), 'no S002 anywhere in the S001 summary');
+  assert.ok(!JSON.stringify(asTech).includes('4500000003'), 'no S002 document in the S001 summary');
+  assert.equal((await summaryCall('root')).body.measures.find((m) => m.measure === 'fiscal').problem, null,
+    'free text is dropped even for an all-company caller: it is never returned raw');
+  const log = (await runLogCall('tech', RUN1)).body;
+  assert.ok(!log.includes('S002'), 'no S002 in the S001 run log');
+  assert.ok(!log.includes('4500000003'), 'no S002 document in the S001 run log');
+  assert.ok(!log.includes('No configured fiscal period'), 'no raw error text in the run log');
 });
 
 test('the exception report lists every LIST/BUCKET row exactly once, with DataNotes counts, scoped', async () => {
@@ -268,6 +315,9 @@ test('the run-log CSV holds all six sections for the run, scoped and audited', a
   // the caller's, and any other free text (slice labels, load notes) cannot name S002 either.
   assert.ok(!asTech.body.includes('S002'), 'S001 only: no other company named anywhere in the file');
   assert.ok(asTech.body.includes('in companies S001'), 'the summary still names S001');
+  assert.ok(asTech.body.includes('blank_po_currency: 2 row(s) in companies S001'),
+    'the count is the S001 rows, not the stored unscoped 3 or 4');
+  assert.ok(!/blank_po_currency: [34] row\(s\)/.test(asTech.body), 'no unscoped count survives');
 
   assert.equal((await runLogCall('root', '99999999-0000-4000-8000-000000000009')).status, 404, 'no such run');
 });
@@ -283,6 +333,98 @@ test('if the run-log CSV cannot be audited, no file leaves', async () => {
     await db.run('DROP TRIGGER diag_runlog_audit_down');
   }
   assert.equal((await runLogCall('root', RUN1)).status, 200, 'works again afterwards');
+});
+
+test('the exception report and its CSV have no 5,000-row cap', { timeout: 180_000 }, async () => {
+  const BULK_RUN = '20000000-0000-4000-8000-000000000003';
+  await insertRun(BULK_RUN, LOAD, '2026-12-03T09:00:00.000Z', '2026-12-03T10:00:00.000Z');
+  await insertMeasure(BULK_RUN, 'bulk', 'build-failed');
+  const created_at = new Date().toISOString();
+  const rows = Array.from({ length: 5001 }, (_, i) => ({
+    run_id: BULK_RUN, seq: i + 1, measure: 'bulk', step: 'build', code: 'orphan_item', outcome: 'LIST',
+    company_code: 'S001', table_name: 'EKPO', field_name: 'EBELN', document: `BULK-${String(i).padStart(4, '0')}`,
+    item: '10', value: 'x', count: 1, created_at,
+  }));
+  for (let start = 0; start < rows.length; start += 200) {
+    await db.run(INSERT.into('jod.load.RunProblems').entries(rows.slice(start, start + 200)));
+  }
+  const body = (await reportCall('root', LOAD, 'bulk')).body;
+  assert.equal(body.total_rows, 5001, 'every row is in the report');
+  assert.equal(body.rows.length, 5001);
+  assert.equal(body.rows[0].document, 'BULK-0000');
+  assert.equal(body.rows.at(-1).document, 'BULK-5000');
+  const csv = await reportCsvCall('root', LOAD, 'bulk');
+  assert.equal(csv.status, 200);
+  assert.equal(occurrences(csv.body, 'BULK-'), 5001, 'every row is in the CSV once');
+  assert.ok(csv.body.includes('BULK-5000'));
+});
+
+test('the retention sweeper unrefs its timer, re-reads the setting each sweep and survives a failure', async () => {
+  const realInterval = globalThis.setInterval;
+  const originalLog = cds.log;
+  const originalTx = db.tx;
+  const lines = [];
+  const agedProblem = (seq) => ({
+    run_id: RUN1, seq, measure: 'received', step: 'build', code: 'orphan_item', outcome: 'STOP', company_code: 'S001',
+    table_name: 'EKPO', field_name: 'EBELN', document: `SWEEP-${seq}`, item: '10', value: 'x', count: 1,
+    created_at: new Date(Date.now() - 40 * 86_400_000).toISOString(),
+  });
+  const left = async (document) => (await db.run(SELECT.from('jod.load.RunProblems').where({ document }))).length;
+  let timer;
+  let stop;
+  await setSetting(db, 'root', 'diagnostics.retention_days', '365');
+  await db.run(INSERT.into('jod.load.RunProblems').entries([agedProblem(9101)]));
+  try {
+    cds.log = () => ({ info: (message) => lines.push(['info', message]), warn: () => {}, error: (message) => lines.push(['error', message]) });
+    globalThis.setInterval = (fn, ms, ...rest) => (timer = realInterval(fn, ms, ...rest));
+    stop = startRetentionSweeper(db, 10);
+    globalThis.setInterval = realInterval;
+    assert.equal(timer.hasRef(), false, 'the sweep timer never holds the process open');
+    await sleep(50);
+    assert.equal(await left('SWEEP-9101'), 1, 'a 40-day-old problem is kept while the setting says 365 days');
+
+    await setSetting(db, 'root', 'diagnostics.retention_days', '30');
+    await waitFor(async () => (await left('SWEEP-9101')) === 0, 'the sweep reads the new setting and removes the aged problem');
+    assert.ok(lines.some(([level]) => level === 'info'), 'the removal is logged');
+
+    // A failing sweep is logged, and the next sweep still runs.
+    db.tx = () => { throw new Error('sweep down'); };
+    await waitFor(() => lines.some(([level]) => level === 'error'), 'the failure is logged');
+    db.tx = originalTx;
+    await db.run(INSERT.into('jod.load.RunProblems').entries([agedProblem(9102)]));
+    await waitFor(async () => (await left('SWEEP-9102')) === 0, 'the sweep keeps going after a failure');
+  } finally {
+    stop?.();
+    globalThis.setInterval = realInterval;
+    db.tx = originalTx;
+    cds.log = originalLog;
+    await resetSetting(db, 'root', 'diagnostics.retention_days');
+  }
+});
+
+test('the retention sweeper never overlaps its own sweeps', async () => {
+  const originalTx = db.tx;
+  const releases = [];
+  let calls = 0;
+  db.tx = (work) => new Promise((resolve, reject) => {
+    calls += 1;
+    releases.push(() => originalTx.call(db, work).then(resolve, reject));
+  });
+  const stop = startRetentionSweeper(db, 10);
+  try {
+    await waitFor(() => calls === 1, 'the first sweep starts');
+    await sleep(60); // several intervals pass while the first sweep is still running
+    assert.equal(calls, 1, 'a sweep in flight is not started again');
+    releases.shift()();
+    await waitFor(() => calls === 2, 'the next sweep runs once the first finished');
+    releases.shift()();
+    await sleep(30);
+  } finally {
+    stop();
+    db.tx = originalTx;
+  }
+  for (const release of releases.splice(0)) release();
+  await sleep(30);
 });
 
 test('retention removes aged unreferenced diagnostics and keeps referenced and fresh ones', async () => {

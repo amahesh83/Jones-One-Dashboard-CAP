@@ -57,17 +57,23 @@ async function scopedCompanies(db: any, user_id: string, choice: unknown): Promi
 const catalogueOf = (code: string) => problemDef(code) ?? PROBLEM_CATALOGUE.unclassified_fallback;
 
 /**
- * A stored problem summary (F2 `problemSummary`: "code: n row(s) in companies A, B") with only the
- * companies the caller holds named. The summary is value-free, but the company list is still scope:
- * a user of S001 must not learn S002 from it. A text without the clause is returned as it is.
+ * A stored problem summary (F2 `problemSummary`: "code: n row(s) in companies A, B") rewritten for
+ * the caller: only companies the caller holds are named, and the count is recomputed from the
+ * caller's own RunProblems rows, never kept from the stored (unscoped) text. Any other stored text
+ * is free text - a bare error can name a company and a document, e.g. "No configured fiscal period
+ * for S002 4500000003/10" - and company scope on the records does not sanitise it, so it is dropped
+ * rather than returned. A caller never gets another company's code, document or count.
  */
-function scopedProblem(value: unknown, scoped: string[]): string {
-  const text = textOf(value);
-  const match = /^(.*?) in companies ([\s\S]*)$/.exec(text);
-  if (!match) return text;
+function scopedProblem(value: unknown, scoped: string[], rows: any[]): string | null {
+  const match = /^([A-Za-z0-9_]+): (\d+) row\(s\)(?: in companies ([\s\S]*))?$/.exec(textOf(value));
+  if (!match) return null;
+  const code = match[1];
   const allowed = new Set(scoped);
-  const named = match[2].split(',').map((code) => code.trim()).filter((code) => allowed.has(code));
-  return named.length ? `${match[1]} in companies ${named.join(', ')}` : match[1];
+  const named = match[3] === undefined ? [] : match[3].split(',').map((entry) => entry.trim()).filter((entry) => allowed.has(entry));
+  if (match[3] !== undefined && !named.length) return null;
+  const count = rows.reduce((sum, row) => (String(row.code ?? '') === code ? sum + (Number(row.count ?? 1) || 0) : sum), 0);
+  if (!count) return null;
+  return `${code}: ${count} row(s)${named.length ? ` in companies ${named.join(', ')}` : ''}`;
 }
 
 // A company code as a whole word: not part of a longer number or word (a document number never
@@ -145,10 +151,6 @@ async function latestRunDiagnostics(db: any, scoped: string[]) {
   const problems: any[] = await db.run(
     SELECT.from('jod.load.RunProblems').where({ run_id: run.run_id, company_code: { in: scoped } }).orderBy('seq'));
   const measures: any[] = await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id: run.run_id }));
-  const byMeasure = new Map<string, any>();
-  for (const m of measures) {
-    byMeasure.set(m.measure, { measure: m.measure, status: m.status ?? null, problem: scopedProblem(m.problem, scoped), total: 0, groups: [] });
-  }
   const rowsByMeasure = new Map<string, any[]>();
   for (const row of problems) {
     if (!row.measure) continue;
@@ -156,7 +158,14 @@ async function latestRunDiagnostics(db: any, scoped: string[]) {
     list.push(row);
     rowsByMeasure.set(row.measure, list);
   }
-  for (const [measure, rows] of rowsByMeasure) {
+  const byMeasure = new Map<string, any>();
+  for (const m of measures) {
+    byMeasure.set(m.measure, {
+      measure: m.measure, status: m.status ?? null,
+      problem: scopedProblem(m.problem, scoped, rowsByMeasure.get(m.measure) ?? []), total: 0, groups: [],
+    });
+  }
+  for (const [measure] of rowsByMeasure) {
     if (!byMeasure.has(measure)) byMeasure.set(measure, { measure, status: null, problem: null, total: 0, groups: [] });
   }
   const out = [...byMeasure.values()].sort((a, b) => String(a.measure).localeCompare(String(b.measure)));
@@ -321,10 +330,13 @@ async function runLogCsvData(db: any, user: any, data: any) {
     .where({ load_id, company_code: { in: scoped } })
     .orderBy('measure', 'company_code', 'table_name', 'field_name', 'reason', 'outcome', 'currency_document')) : [];
   const hidden = await otherCompanyCodes(db, scoped, run_id, load_id);
-  // The run's stored summary and each measure's are narrowed to the caller's companies; every
-  // other free text cell (a slice label, a load note) has any other known company code replaced.
-  const runRow = { ...run, problem: scopedProblem(run.problem, scoped) };
-  const measureRows = runMeasures.map((row: any) => ({ ...row, problem: scopedProblem(row.problem, scoped) }));
+  // The run's stored summary and each measure's are narrowed to the caller's companies and
+  // recounted from the caller's own rows; every other free text cell (a slice label, a load note)
+  // has any other known company code replaced.
+  const runRow = { ...run, problem: scopedProblem(run.problem, scoped, problems) };
+  const measureRows = runMeasures.map((row: any) => ({
+    ...row, problem: scopedProblem(row.problem, scoped, problems.filter((p) => p.measure === row.measure)),
+  }));
 
   const problemRows: any[] = problems.map((p) => ({
     ...problemRecord(p), reason: catalogueOf(String(p.code ?? '')).plain, created_at: textOf(p.created_at),

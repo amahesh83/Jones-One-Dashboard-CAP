@@ -260,8 +260,8 @@ export default function DiagnosticsPanel({ onAvailability }) {
             </p>
             <div className="diag-actions">
               <button type="button" disabled={busy !== ''} onClick={() => download('run-log')}>Download run log</button>
-              <button type="button" disabled={busy !== ''} onClick={() => viewExceptions(null)}>View all exceptions for this load</button>
-              <button type="button" disabled={busy !== ''} onClick={() => download('exceptions', null)}>Download exception report for this load</button>
+              <button type="button" disabled={busy !== '' || !run.load_id} onClick={() => viewExceptions(null)}>View all exceptions for this load</button>
+              <button type="button" disabled={busy !== '' || !run.load_id} onClick={() => download('exceptions', null)}>Download exception report for this load</button>
             </div>
             {measures.length === 0 && <p role="status">No problems were recorded for the latest run.</p>}
             {measures.map((measure) => {

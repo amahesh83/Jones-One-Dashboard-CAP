@@ -13,7 +13,9 @@
 //     owns the scope UI (decision D3).
 //   - onNavigate(target): ONE convention. `target` is either a registered
 //     report page id ('invoiced', 'paid', 'committed', 'open-commitment',
-//     'fiscal-trend') or an area target 'area:<areaId>' (for example
+//     'fiscal-trend'), the shell route target 'needs' (the Needs you
+//     panel's "View Needs you" button; the shell maps it to its Needs you
+//     route), or an area target 'area:<areaId>' (for example
 //     'area:payables'), which the shell maps to the #/area/<areaId> route.
 //     Hash strings such as '#/area/payables' are NOT passed.
 //   - areas: optional [{ id, name (or title), blurb (or description) }]. When
@@ -406,7 +408,7 @@ function TrendPanel({ state, onOpen, onRefresh, onLoadMore }) {
       )}
       {state.data && rows.length > 0 && <>
         <CurrencyChips label="Invoice trend currency" currencies={currencies} selected={currency} onSelect={setCurrencyChoice} />
-        <p className="home-series-legend" aria-label="Trend series">
+        <p className="home-series-legend">
           {series.map((group, index) => (
             <span key={group.key}>
               <span className="home-dot" aria-hidden="true" style={{ background: SERIES_COLOURS[index % SERIES_COLOURS.length] }} />

@@ -1,3 +1,5 @@
+import { currencyPlaces as sharedCurrencyPlaces, ReferenceTableIncompleteError } from './source-values.ts';
+
 export type Origin = 'PO' | 'NON_PO';
 export type Basis = 'DOCUMENT' | 'LOCAL';
 
@@ -31,6 +33,12 @@ export interface Calculation {
 
 export interface InvoiceOptions {
   currency_decimals: Record<string, number>;
+  /**
+   * Whether the load's TCURX extract is known complete (srv/source-values.ts), threaded by the
+   * DB build that read the map (srv/core-invoiced.ts). Pure/caller-supplied uses omit it, where
+   * the shared helper's two-decimal default for a missing currency is preserved exactly as before.
+   */
+  tcurx_complete?: boolean;
   company_currencies: Record<string, string>;
   max_rows?: number;
   date_from?: string;
@@ -151,9 +159,12 @@ function date(value: unknown, sap = false): string {
 }
 
 function currencyPlaces(currency: string, options: InvoiceOptions): number {
-  const places = options.currency_decimals[currency] ?? 2;
-  if (!Number.isInteger(places) || places < 0 || places > 6) return fail(`Unsupported TCURX decimals for ${currency}`);
-  return places;
+  try {
+    return sharedCurrencyPlaces(currency, options.currency_decimals, options.tcurx_complete ?? true);
+  } catch (error) {
+    if (error instanceof ReferenceTableIncompleteError) throw error;
+    return fail(`Unsupported TCURX decimals for ${currency}`);
+  }
 }
 
 function external(value: string, currency: string, options: InvoiceOptions): Decimal {

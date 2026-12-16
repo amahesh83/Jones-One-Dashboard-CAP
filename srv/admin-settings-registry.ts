@@ -3,6 +3,7 @@
 //
 // Each default is the value the measure uses today, so a deployment that never changes a setting behaves as before.
 // A check accepts exactly what the measure accepts: a stored value the measure would refuse must never get in.
+import { ROLES } from './access.ts';
 export interface SettingDef {
   name: string;
   group: string;
@@ -48,6 +49,23 @@ export const REGISTRY: SettingDef[] = [
     help: 'Active lines always count. Blocked and not yet released lines can be added.',
     default: ['ACTIVE'],
     check: oneOf(['ACTIVE', 'BLOCKED', 'UNRELEASED'], 'Committed states', 'ACTIVE'),
+  },
+  {
+    // D5 (§12): who may see record-level run problems (PO/document numbers) and download the run log; enforced
+    // in F8, settings only here. Values are the app roles of srv/access.ts (ROLES): the super admins are included
+    // through `admin`, because a super admin must hold the admin role (access.ts isSuperAdmin).
+    name: 'diagnostics.record_detail_roles', group: 'Diagnostics', label: 'Roles that may see record-level run problems and download the run log',
+    help: 'App roles (viewer, analyst, technical, admin) allowed to see document-level run problems and download the run log. The admin role includes the super admins, who must also hold the admin role.',
+    default: ['technical', 'admin'],
+    check: oneOf(ROLES, 'Record-detail roles'),
+  },
+  {
+    // D6 (§12): how long run problems and run logs are kept; read by the retention clean-up in F8.
+    name: 'diagnostics.retention_days', group: 'Diagnostics', label: 'Days to keep run problems and run logs',
+    help: 'Run problems and run logs older than this many days are removed by the retention clean-up. 1 to 365.',
+    default: 30,
+    check: (value) => (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 365
+      ? value : bad('The retention must be a whole number of days from 1 to 365')),
   },
   {
     name: 'snapshots.rollback_steps', group: 'Snapshots', label: 'How many earlier versions an admin can go back to',

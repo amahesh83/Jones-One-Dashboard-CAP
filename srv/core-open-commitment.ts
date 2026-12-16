@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
 import { ledgerNotes, poLedger, type LedgerExclusion } from './po-ledger.ts';
 import { calculateOpenCommitment, type OpenCommitmentOptions, type OpenCommitmentRow } from './measures/openCommitment.ts';
+import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
 
 /** Rows supplied by the caller: accepted for a synthetic load only, because nothing here proves where they came from. */
 export async function buildOpenCommitment(
@@ -30,10 +31,11 @@ export async function openLedgerInput(db: any, load_id: string, year: string) {
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
   ]);
   const company_currencies = Object.fromEntries(companies.map((row: any) => [row.BUKRS, row.WAERS]));
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
+  const places = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
   const currency_decimals: Record<string, number> = {};
   for (const line of ledger.lines) for (const currency of [line.currency_document, line.currency_local]) {
-    const found = currencies.find((row: any) => row.CURRKEY === currency);
-    currency_decimals[currency] = found ? Number(found.CURRDEC) : 2;
+    currency_decimals[currency] = currencyPlaces(currency, places, tcurxComplete);
   }
   const rows: OpenCommitmentRow[] = ledger.lines.map((line) => ({
     company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
@@ -74,7 +76,8 @@ async function writeOpenCommitment(
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
   ]);
   const localCurrencies = new Map(companies.map((row: any) => [row.BUKRS, row.WAERS]));
-  const currencyPlaces = new Map(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
+  const placesMap = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
   const usedCurrencies = new Set(rows.flatMap((row) => [row.currency_document, row.currency_local]));
   for (const row of rows) {
     const actualLocal = localCurrencies.get(row.company_code);
@@ -84,10 +87,14 @@ async function writeOpenCommitment(
   }
   const effectiveDecimals: Record<string, number> = {};
   for (const currency of usedCurrencies) {
-    const raw = currencyPlaces.get(currency);
-    const validRaw = raw === undefined || typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw));
-    const actual = raw === undefined ? 2 : validRaw ? Number(raw) : Number.NaN;
-    if (!Number.isInteger(actual) || actual < 0 || actual > 6 || options.currency_decimals[currency] !== actual) {
+    let actual: number;
+    try {
+      actual = currencyPlaces(currency, placesMap, tcurxComplete);
+    } catch (error) {
+      if (error instanceof ReferenceTableIncompleteError) throw error;
+      throw new Error('Open Commitment currency precision does not match this load');
+    }
+    if (options.currency_decimals[currency] !== actual) {
       throw new Error('Open Commitment currency precision does not match this load');
     }
     effectiveDecimals[currency] = actual;

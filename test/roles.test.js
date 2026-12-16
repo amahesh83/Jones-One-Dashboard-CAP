@@ -70,6 +70,10 @@ const ROUTES = [
   ['the audit trail', 'audit/Events', 'admin'],
   ['the list of users', 'access-admin/Users', 'admin'], // the two actions are tried in access-admin.test.js
   ['the list of company access', 'access-admin/Companies', 'admin'],
+  // Record-level diagnostics (F8): the service floor is DASH_Viewer, but the runtime D5 setting
+  // (default technical + admin) is what refuses viewer and analyst with 403 in the handler.
+  ['the diagnostics summary', "diagnostics/diagnosticsSummary(companies='S001')", 'technical'],
+  ['the measure problems', "diagnostics/measureProblems(run_id='run-1',measure='received',companies='S001')", 'technical'],
 ];
 const rank = (role) => ROLES.indexOf(role);
 

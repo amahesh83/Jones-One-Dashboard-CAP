@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import RunPanel from './run-panel.jsx';
+import DiagnosticsPanel from './diagnostics-panel.jsx';
 import styles from './styles.js';
 
 const FEEDS_URL = 'odata/v4/feeds/feeds()';
@@ -7,7 +8,7 @@ const SEARCH_FIELDS = [
   'table', 'sap_name', 'status', 'loads', 'last_load_id', 'last_source',
   'last_loaded_at', 'rows_in_last_load', 'last_good_at',
 ];
-const TABS = [
+const BASE_TABS = [
   { id: 'run', label: 'Run & publish' },
   { id: 'catalogue', label: 'Data catalogue' },
 ];
@@ -80,7 +81,17 @@ function Page() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('run');
+  // The Exceptions tab exists only when the diagnostics service answers 200 for this user (D5);
+  // the panel reports that, and a 403 removes the tab rather than leaving a dead one.
+  const [diagnosticsVisible, setDiagnosticsVisible] = useState(true);
   const tabRefs = useRef([]);
+  const tabs = diagnosticsVisible
+    ? [...BASE_TABS, { id: 'exceptions', label: 'Exceptions' }]
+    : BASE_TABS;
+
+  useEffect(() => {
+    if (!diagnosticsVisible && activeTab === 'exceptions') setActiveTab('run');
+  }, [diagnosticsVisible, activeTab]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -111,12 +122,12 @@ function Page() {
   function onTabKeyDown(event) {
     if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const current = TABS.findIndex((tab) => tab.id === activeTab);
+    const current = tabs.findIndex((tab) => tab.id === activeTab);
     let next = current;
-    if (event.key === 'ArrowRight') next = (current + 1) % TABS.length;
-    if (event.key === 'ArrowLeft') next = (current - 1 + TABS.length) % TABS.length;
+    if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+    if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
     if (event.key === 'Home') next = 0;
-    if (event.key === 'End') next = TABS.length - 1;
+    if (event.key === 'End') next = tabs.length - 1;
     setActiveTab(TABS[next].id);
     tabRefs.current[next]?.focus();
   }
@@ -133,7 +144,7 @@ function Page() {
           </div>
         </header>
         <div className="tabs" role="tablist" aria-label="Data Feeds sections" onKeyDown={onTabKeyDown}>
-          {TABS.map((tab, index) => (
+          {tabs.map((tab, index) => (
             <button
               key={tab.id}
               ref={(element) => { tabRefs.current[index] = element; }}
@@ -204,6 +215,17 @@ function Page() {
         {feeds && visibleFeeds.length > 0 && <FeedTable feeds={visibleFeeds} />}
       </section>
         </div>
+        {diagnosticsVisible && (
+          <div
+            className="data-feeds-tabpanel"
+            role="tabpanel"
+            id="data-feeds-panel-exceptions"
+            aria-labelledby="data-feeds-tab-exceptions"
+            hidden={activeTab !== 'exceptions'}
+          >
+            <DiagnosticsPanel onAvailability={setDiagnosticsVisible} />
+          </div>
+        )}
       </div>
     </>
   );

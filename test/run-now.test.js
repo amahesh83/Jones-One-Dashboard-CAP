@@ -910,6 +910,17 @@ test('PO counts are built from the ledger and checked against the source\'s line
   assert.match(stopped.measures[0].problem, /F07 source row count does not match canonical input/);
 });
 
+test('the run id reaches every ledger build, so each measure\'s exception rows are stored under the run', async () => {
+  const { withFactor, figures, set } = await purchasingSetup();
+  const db = await withFactor();
+  const measures = ['po-counts', 'commitment-ageing', 'lifecycle', 'allocation'];
+  const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures, controls: await set(db, figures) });
+  assert.deepEqual([result.status, result.measures.map((m) => [m.measure, m.status]).sort()], ['published', measures.map((m) => [m, 'published']).sort()]);
+  // The listed EUR PO line is in every measure's ledger: each build must write its record-level rows under this run.
+  const problems = await db.run(SELECT.from('jod.load.RunProblems').where({ run_id: result.run_id }));
+  for (const measure of measures) assert.ok(problems.some((p) => p.measure === measure), `${measure} wrote its listed-line rows under the run id`);
+});
+
 // ---- A run that is cut off (the 15 Dec 2026 first run died with the app 5 minutes in and left the lock and half a load) ----
 
 test('a finished load leaves one progress row per slice and one log row per table, and the run remembers its load', async () => {

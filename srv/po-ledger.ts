@@ -159,6 +159,9 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     if (!['', 'L', 'S'].includes(deletion)) throw new Error('Unknown LOEKZ deletion indicator');
     const state = deletion === 'L' ? 'DELETED' : order.MEMORY === 'X' ? 'HELD' : deletion === 'S' ? 'BLOCKED' : order.FRGRL === 'X' ? 'UNRELEASED' : 'ACTIVE';
     const returned = item.RETPO === 'X';
+    // The measure's own invoice-expected flag (openCommitment.ts openFor): 'Y' only for REPOS X, so a blank
+    // REPOS is 'N' (not expected) exactly as in the measure, never read as "not N".
+    const invoiceExpected = flag(item.REPOS);
     const documentPlaces = decimals(order.WAERS);
     const localPlaces = decimals(local);
     const fix = (value: Decimal, places: number) => toFixedDecimal(value, places);
@@ -193,7 +196,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     // The open amount, by the measure's own rule (openCommitment.ts openFor): deleted, finally invoiced or
     // not-expected lines are zero; otherwise what is not yet delivered/invoiced, never below zero.
     const openAmount = (amount: Decimal): Decimal => {
-      if (state === 'DELETED' || item.EREKZ === 'X' || item.REPOS === 'N') return ZERO;
+      if (state === 'DELETED' || item.EREKZ === 'X' || invoiceExpected === 'N') return ZERO;
       const limit = item.ELIKZ === 'X' ? ZERO : amount; // no history: received is exactly zero
       return limit.coefficient < 0n ? ZERO : limit;
     };
@@ -205,8 +208,9 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
       const committed = state === 'DELETED' ? (noHistory ? '0' : undefined) : toFixedDecimal(signed, places);
       // Open counts the open amount, and only when its limit and history are exact (no history here).
       const openDec = openAmount(value);
-      const open = state === 'DELETED' || item.EREKZ === 'X' || item.REPOS === 'N'
-        ? '0'
+      // A zero contribution is written at the currency's places, exactly as the measure fixes its totals.
+      const open = state === 'DELETED' || item.EREKZ === 'X' || invoiceExpected === 'N'
+        ? toFixedDecimal(ZERO, places)
         : noHistory ? toFixedDecimal({ coefficient: openDec.coefficient * turnSign, scale: openDec.scale }, places) : undefined;
       return { currency, net: fix(value, places),
         ...(committed !== undefined ? { committed } : {}),
@@ -299,7 +303,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
       vendor: sapBlank(order.LIFNR) ? NO_SUPPLIER : String(order.LIFNR), loekz: deletion,
       net_document: fix(netDocument, documentPlaces), currency_document: order.WAERS, net_local: fix(netLocal, localPlaces), currency_local: local,
       consumed_document: state === 'DELETED' ? fix(consumedDocument, documentPlaces) : '', consumed_local: state === 'DELETED' ? fix(consumedLocal, localPlaces) : '',
-      delivery_completed: flag(item.ELIKZ), final_invoice: flag(item.EREKZ), invoice_expected: flag(item.REPOS),
+      delivery_completed: flag(item.ELIKZ), final_invoice: flag(item.EREKZ), invoice_expected: invoiceExpected,
       received_document: fix(received, documentPlaces), received_local: fix(receivedLoc, localPlaces),
       invoiced_document: fix(invoiced, documentPlaces), invoiced_local: fix(invoicedLoc, localPlaces),
     });

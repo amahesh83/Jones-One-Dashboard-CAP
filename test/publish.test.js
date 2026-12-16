@@ -158,7 +158,8 @@ const committedZeroTotals = committedTotals.map((control) => ({ ...control, line
 test('the drop guard ignores the listed-line marker but still refuses a company or month that really leaves', async () => {
   const db = await database();
   // Version 1 carries a count-only UNVALUED marker in a month no valued group holds. (AGEING and
-  // COVERAGE are not discounted: see the next test.)
+  // COVERAGE are not discounted either: their refusal tests are in test/commitment-ageing-service.test.js
+  // and test/po-counts-service.test.js.)
   const markers = [
     { company_code: 'S003', period: '2025-11', basis: 'UNVALUED', currency: 'XXX', lines: 1, total: '0' },
   ];

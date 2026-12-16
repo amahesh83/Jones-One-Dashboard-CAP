@@ -5,6 +5,8 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { parseCsv } from '../srv/measures/csv.ts';
 import { buildLifecycle, buildLifecycleFromLoad } from '../srv/core-lifecycle.ts';
+import { openLedgerInput } from '../srv/core-open-commitment.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
 import { publishLifecycle, stageLifecycle } from '../srv/lifecycle-publish.ts';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { grant, startServer } from './server.js';
@@ -139,6 +141,37 @@ test('an all-listed lifecycle population stages and publishes; an unexplained em
   const other = await loadSynthetic(app.db, 'committed');
   const refused = await stageLifecycle(app.db, other, { po_line_statuses: [], payment_statuses: [], down_payments: [] });
   assert.deepEqual([refused.status, refused.problem], ['failed', 'No control totals from the source']);
+});
+
+test('a valued ledger with no selected status refuses at the build, not only at the stage', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'committed');
+  // Valued lines, but all of them contracts: no selected PO line, so the status set is empty and no listing explains it.
+  await app.db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BSTYP: 'K' }).where({ load_id }));
+  const { rows, base } = await openLedgerInput(app.db, load_id, '2026');
+  assert.ok(rows.length > 0, 'the ledger is not empty');
+  // The net and progress controls are worked out from those rows, so only the empty status set is under test.
+  const sums = new Map();
+  const add = (basis, row, currency, net, received, invoiced) => {
+    const key = [basis, row.company_code, currency].join('\0');
+    const group = sums.get(key) ?? { basis, company_code: row.company_code, currency, count: 0,
+      total: parseDecimal('0'), received: parseDecimal('0'), invoiced: parseDecimal('0') };
+    group.count += 1; group.total = addDecimal(group.total, parseDecimal(net));
+    group.received = addDecimal(group.received, parseDecimal(received)); group.invoiced = addDecimal(group.invoiced, parseDecimal(invoiced));
+    sums.set(key, group);
+  };
+  for (const row of rows) {
+    add('DOCUMENT', row, row.currency_document, row.net_document, row.received_document, row.invoiced_document);
+    add('LOCAL', row, row.currency_local, row.net_local, row.received_local, row.invoiced_local);
+  }
+  const fixed = (value, currency) => toFixedDecimal(value, base.currency_decimals[currency]);
+  const controls = [...sums.values()].map((group) => ({ basis: group.basis, company_code: group.company_code,
+    currency: group.currency, count: group.count, total: fixed(group.total, group.currency) }));
+  const progress_controls = [...sums.values()].map((group) => ({ basis: group.basis, company_code: group.company_code,
+    currency: group.currency, received: fixed(group.received, group.currency), invoiced: fixed(group.invoiced, group.currency) }));
+  await assert.rejects(buildLifecycleFromLoad(app.db, load_id, '2026', { controls, progress_controls }, []),
+    /No lifecycle statuses from the source/);
 });
 
 test('lifecycle staging rejects status groups that differ from the calculated result', async (t) => {

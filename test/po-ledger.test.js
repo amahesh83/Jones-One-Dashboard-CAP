@@ -7,9 +7,10 @@ import { loadSynthetic } from '../load/synthetic.ts';
 import { currencyOffenders, poLedger } from '../srv/po-ledger.ts';
 import { ledgerAdjustments, ledgerMarkers } from '../srv/po-reconciliation.ts';
 import { reconcileRow, COMMITTED_FIELDS } from '../srv/measures/reconcile.ts';
+import { calculateOpenCommitment } from '../srv/measures/openCommitment.ts';
 
 const model = await cds.load(['db', 'srv']);
-const { INSERT, UPDATE } = cds.ql;
+const { DELETE, INSERT, UPDATE } = cds.ql;
 
 async function database(t, { withFactor = true } = {}) {
   const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
@@ -241,6 +242,62 @@ test('a listed return with a negative net keeps its exact signed contributions a
   assert.equal(reconcileRow(actual, expected, [adjustment], 'none', COMMITTED_FIELDS), 'adjusted');
   assert.equal(reconcileRow(actual, expected, [{ ...adjustment, committed: undefined }], 'none', COMMITTED_FIELDS), 'none',
     'without the exact signed contribution the group never reconciles');
+});
+
+test('a listed line contributes the measure\'s own open amount, by the canonical invoice_expected flag', async (t) => {
+  const { db, load_id } = await database(t);
+  const v2 = (row) => ({
+    company_code: row.company_code, document_key: row.document_key, line_key: row.line_key,
+    document_date: row.document_date, document_category: row.document_category, item_state: row.item_state,
+    return_item: row.return_item, net_document: row.net_document, currency_document: row.currency_document,
+    net_local: row.net_local, currency_local: row.currency_local, consumed_document: row.consumed_document,
+    consumed_local: row.consumed_local, delivery_completed: row.delivery_completed, final_invoice: row.final_invoice,
+    invoice_expected: row.invoice_expected, received_document: row.received_document, received_local: row.received_local,
+    invoiced_document: row.invoiced_document, invoiced_local: row.invoiced_local,
+  });
+  // The measure's own open total for one line, with its net and progress controls read from that line.
+  const measureOpen = (row) => Object.fromEntries(calculateOpenCommitment([row], {
+    currency_decimals: { BHD: 3, JPY: 0 },
+    company_currencies: { [row.company_code]: row.currency_local },
+    controls: [
+      { basis: 'DOCUMENT', company_code: row.company_code, currency: row.currency_document, count: 1, total: row.net_document },
+      { basis: 'LOCAL', company_code: row.company_code, currency: row.currency_local, count: 1, total: row.net_local },
+    ],
+    progress_controls: [
+      { basis: 'DOCUMENT', company_code: row.company_code, currency: row.currency_document, received: row.received_document, invoiced: row.invoiced_document },
+      { basis: 'LOCAL', company_code: row.company_code, currency: row.currency_local, received: row.received_local, invoiced: row.invoiced_local },
+    ],
+    settings: { metric_revision: 'committed-v1', categories: ['PO', 'SCHEDULING_AGREEMENT'], included_states: ['ACTIVE'] },
+    companies: [row.company_code],
+  }).map((group) => [group.basis, group.total]));
+  // 4500000011 is invoice-expected (REPOS X) but delivered complete with no history: its open limit is received = 0.
+  await db.run(UPDATE('jod.raw.EKPO').set({ ELIKZ: 'X' }).where({ load_id, EBELN: '4500000011' }));
+  const valued = await poLedger(db, load_id, '2026');
+  const rows = { '4500000009': v2(line(valued, '4500000009')), '4500000011': v2(line(valued, '4500000011')) };
+  // Listed without changing their values: an unknown PO category keeps every amount exact.
+  await db.run(UPDATE('jod.raw.EKKO').set({ BSTYP: 'Z' }).where({ load_id, EBELN: { in: ['4500000009', '4500000011'] } }));
+  const listed = (ledger, document) => ledger.excluded.find((row) => row.document_key === document);
+  const open = (row) => ({ DOCUMENT: row.document.open, LOCAL: row.local.open });
+
+  // 4500000009 has REPOS blank and history: not expected, so its open is zero whatever the history says.
+  const withHistory = listed(await poLedger(db, load_id, '2026'), '4500000009');
+  assert.deepEqual([withHistory.document.net, withHistory.local.net], ['8.000', '80']);
+  assert.deepEqual(open(withHistory), measureOpen(rows['4500000009']));
+  assert.deepEqual([withHistory.document.received, withHistory.document.invoiced], [undefined, undefined], 'a partial history total is never claimed');
+
+  // No history: the open limit is the net, but a blank REPOS line is still not expected, so its open is zero, not net.
+  await db.run(DELETE.from('jod.raw.EKBE').where({ load_id, EBELN: '4500000009' }));
+  const noHistory = listed(await poLedger(db, load_id, '2026'), '4500000009');
+  assert.deepEqual([noHistory.document.net, noHistory.local.net], ['8.000', '80']);
+  assert.deepEqual([noHistory.document.open, noHistory.local.open], ['0.000', '0']);
+  assert.deepEqual([noHistory.document.received, noHistory.document.invoiced], ['0', '0']);
+  assert.deepEqual(open(noHistory), measureOpen(rows['4500000009']));
+  assert.equal(ledgerAdjustments([noHistory]).find((row) => row.basis === 'DOCUMENT').open, '0.000', 'the adjustment carries the measure\'s open, not the net');
+
+  // 4500000011 is REPOS X: the flag never zeroes it; delivered complete with no history, its limit is zero.
+  const delivered = listed(await poLedger(db, load_id, '2026'), '4500000011');
+  assert.deepEqual([delivered.document.net, delivered.local.net], ['400', '0.100']);
+  assert.deepEqual(open(delivered), measureOpen(rows['4500000011']));
 });
 
 test('listed-row adjustments sum each contribution exactly and never claim a partial progress total, in any order', () => {

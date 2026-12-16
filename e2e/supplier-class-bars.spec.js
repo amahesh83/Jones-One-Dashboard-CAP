@@ -14,6 +14,14 @@ async function auditSupplierPanel(page) {
   });
 }
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function openInvoiced(page) {
   await page.goto('/');
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
@@ -48,6 +56,7 @@ for (const theme of ['light', 'dark']) {
       }
       await openInvoiced(page);
       if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+      await openScope(page);
       await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
       if (state === 'not-published') await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
       await page.getByRole('button', { name: 'Show' }).click();
@@ -78,6 +87,7 @@ test('supplier class chart uses the applied company scope and reloads on reapply
   });
   await openInvoiced(page);
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-01-31');
@@ -126,6 +136,7 @@ test('supplier class panel reports an unavailable service response without inven
     body: JSON.stringify({ error: { message: 'Service temporarily unavailable', code: 'Unavailable' } }),
   }));
   await openInvoiced(page);
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 

@@ -88,9 +88,18 @@ async function mockOpenCommitment(page, { groups = createGroups(1), failNextPage
   return requests;
 }
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function openReport(page, { dates = true } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   if (dates) {
     await page.getByLabel('Posted from').fill('2025-01-01');

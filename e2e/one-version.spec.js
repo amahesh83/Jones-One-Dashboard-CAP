@@ -1,8 +1,17 @@
 // A publish while a view is open: the old view cannot export the new data, and Refresh brings it up to date.
 import { expect, test } from '@playwright/test';
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 test('a newer version asks for a refresh, and Refresh shows it', async ({ page, request }) => {
   await page.goto('/');
+  await openScope(page);
   await page.getByLabel('All companies I can access').check();
   await page.getByRole('button', { name: 'Show' }).click();
   const card = page.getByRole('region', { name: 'Invoiced' });

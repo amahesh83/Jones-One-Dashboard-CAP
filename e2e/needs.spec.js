@@ -58,10 +58,19 @@ async function mockIncompleteOrigin(page, options = {}) {
   return { requests };
 }
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function openNeeds(page, { scope = true } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   if (scope) {
+    await openScope(page);
     await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
     await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
     await page.getByRole('button', { name: 'Show' }).click();

@@ -22,6 +22,14 @@ async function panelViolations(page, panel) {
   });
 }
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function openReport(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
@@ -60,6 +68,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Expand Group finance reports' }).click();
     await page.getByRole('navigation', { name: 'Registered reports' })
       .getByRole('button', { name: 'Invoiced by company', exact: true }).click();
+    await openScope(page);
     await page.getByLabel('All companies I can access').check();
     await page.getByLabel('Posted from').fill('2026-01-01');
     await page.getByLabel('Posted to').fill('2026-01-31');
@@ -148,6 +157,7 @@ test('currency chips isolate each basis and currency, with no combined total', a
     not_published: [], totals,
   });
   const panel = await openReport(page);
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
@@ -260,6 +270,7 @@ test('partial coverage and not_published companies are stated beside the returne
     ],
   });
   const panel = await openReport(page);
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
@@ -289,6 +300,7 @@ for (const [readiness, message] of [
       not_published: [], totals: [],
     });
     const panel = await openReport(page);
+    await openScope(page);
     await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
     await page.getByRole('button', { name: 'Show' }).click();
 
@@ -303,6 +315,7 @@ test('an unpublished summary says Not loaded yet and offers no bars or rows', as
     error: { code: 'SourceNotPublished', message: 'Not published for this selection' },
   }, 424);
   const panel = await openReport(page);
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 
@@ -318,6 +331,7 @@ test('ready with no totals says amounts are unknown, not zero', async ({ page })
     not_published: [], totals: [],
   });
   const panel = await openReport(page);
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 
@@ -350,6 +364,7 @@ test('a generic failure shows an alert with Refresh report and retrying loads th
     });
   });
   const panel = await openReport(page);
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 

@@ -19,6 +19,17 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
 
+  // The scope lives in the top-bar popover, closed until opened.
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await expect(scopeButton).toContainText('No scope selected');
+  await expect(scopePopover).toHaveCount(0);
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  await expect(scopeButton).toHaveAttribute('aria-expanded', 'true');
+  await expect(scopeButton).toHaveAttribute('aria-controls', 'scope-popover');
+
   // No company or date is assumed, and "all" remains an explicit opt-in.
   const allCompanies = page.getByRole('checkbox', { name: 'All companies I can access' });
   await expect(allCompanies).not.toBeChecked();
@@ -26,6 +37,21 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.getByLabel('Posted to')).toHaveValue('');
   await expect(page.getByRole('button', { name: 'Show' })).toBeDisabled();
 
+  // Esc closes the popover and returns focus to the scope button.
+  await page.keyboard.press('Escape');
+  await expect(scopePopover).toHaveCount(0);
+  await expect(scopeButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(scopeButton).toBeFocused();
+
+  // Clicking outside also closes it, leaving focus with the clicked content.
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await page.getByText('Unaudited management information').click();
+  await expect(scopePopover).toHaveCount(0);
+
+  await scopeButton.click();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  await expect(allCompanies).not.toBeChecked();
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await expect(page.getByRole('button', { name: 'Show' })).toBeEnabled();
   await page.getByLabel('Posted from').fill('2025-01-01');
@@ -38,6 +64,9 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   // Show applies in place on Home (Home renders the scoped view itself), so
   // Home's summary read is request 1 and the Invoiced report's is request 2.
   await page.getByRole('button', { name: 'Show' }).click();
+  // Apply closes the popover and returns focus to the scope button.
+  await expect(scopePopover).toHaveCount(0);
+  await expect(scopeButton).toBeFocused();
   await page.getByRole('button', { name: 'Expand Payables reports' }).click();
   await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
   const card = page.getByRole('region', { name: 'Invoiced' });
@@ -49,9 +78,13 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
 
   // Changing scope remounts the report; neither its card, rows nor export may keep S001.
   await page.getByRole('button', { name: 'S001' }).first().click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
   await page.getByRole('checkbox', { name: 'S001' }).uncheck();
   await page.getByRole('checkbox', { name: 'S002' }).check();
   await page.getByRole('button', { name: 'Show' }).click();
+  await expect(scopePopover).toHaveCount(0);
+  await expect(scopeButton).toBeFocused();
   await expect.poll(() => summaryRequests).toBe(3);
   await expect(card.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(card.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
@@ -67,8 +100,11 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
 
   // Reapplying the same scope also starts a fresh report request.
   await page.getByRole('button', { name: 'S002' }).first().click();
+  await expect(scopePopover).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'S002' })).toBeChecked();
   await page.getByRole('button', { name: 'Show' }).click();
+  await expect(scopePopover).toHaveCount(0);
+  await expect(scopeButton).toBeFocused();
   await expect.poll(() => summaryRequests).toBe(4);
   await expect(card.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(card.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
@@ -104,6 +140,18 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(searchField).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(searchButton).toBeFocused();
+
+  // The palette's Choose-scope action opens the same popover, first control focused.
+  await searchButton.click();
+  const scopeDialog = page.getByRole('dialog', { name: 'Search pages and actions' });
+  await scopeDialog.getByLabel('Search pages and actions').fill('Choose report scope');
+  await scopeDialog.getByRole('button', { name: /Choose report scope/ }).click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  await expect(page.getByRole('checkbox', { name: 'All companies I can access' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(scopePopover).toHaveCount(0);
+  await expect(scopeButton).toBeFocused();
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Settings' }).click();
   // Bare #/settings defaults to the Appearance section at #/settings/appearance.
@@ -169,6 +217,18 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page).toHaveURL(/#\/report\/invoiced$/);
   expect(page.url()).not.toContain('companies');
 
+  // Without a scope, the report empty state opens the popover itself.
+  const emptyScopeButton = page.getByRole('button', { name: 'Choose scope', exact: true });
+  await expect(emptyScopeButton).toBeVisible();
+  await emptyScopeButton.click();
+  const emptyStatePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await expect(emptyStatePopover).toBeVisible();
+  await expect(emptyStatePopover.locator('.scope-form')).toHaveCount(1);
+  await expect(page.getByRole('checkbox', { name: 'All companies I can access' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(emptyStatePopover).toHaveCount(0);
+  await expect(page.locator('.scope-summary')).toBeFocused();
+
   // The breadcrumb names the area and links to its overview.
   await expect(page.getByRole('link', { name: 'Payables' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Pinned and recent reports' })
@@ -178,9 +238,11 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/area\/payables$/);
   // The area overview fetches scoped data, so the scope controls are present
-  // on the area route (the panel starts open).
+  // on the area route; the popover starts closed, so open it to reach the form.
   await expect(page.locator('.scope-summary')).toBeVisible();
-  await expect(page.locator('.scope-form')).toBeVisible();
+  await page.locator('.scope-summary').click();
+  await expect(page.getByRole('dialog', { name: 'Report scope' }).locator('.scope-form')).toBeVisible();
+  await page.keyboard.press('Escape');
 
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
@@ -371,7 +433,9 @@ test('admin gate: a companies failure settles the gate denied instead of checkin
   await mockMyAccess(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  // The companies error stays visible in the scope panel, as before.
+  // The companies error stays in the scope controls, as before; UI-4's
+  // top-bar popover starts closed, so open it to reach the alert.
+  await page.locator('.scope-summary').click();
   await expect(page.getByRole('alert')).toContainText('Synthetic companies service unavailable');
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' })).toHaveCount(0);
 

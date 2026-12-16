@@ -9,12 +9,21 @@ const fixtureRows = [
   { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 3, basis: 'DOCUMENT', currency: 'BHD', origin: 'NON_PO', total: '25.000', lines: 1 },
 ];
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function setScope(page, all = false, company = 'S001') {
   await page.goto('/');
   const reports = page.getByRole('navigation', { name: 'Registered reports' });
   if (!await reports.isVisible()) await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('button', { name: 'Expand Group finance reports' }).click();
   await reports.getByRole('button', { name: 'Fiscal Trend', exact: true }).click();
+  await openScope(page);
   if (all) await page.getByLabel('All companies I can access').check();
   else await page.getByRole('checkbox', { name: new RegExp(`^${company}(?:\\s|$)`) }).check();
   await page.getByLabel('Posted from').fill('2025-01-01');

@@ -1,8 +1,8 @@
 // Area overview pages (revamp plan 4.3), driven by the AreaPage component in
 // app/dashboard/area-page.jsx through the area sources in areas.js, wired by
-// the shell at #/area/<id>. The scope step uses the current in-page scope
-// panel (UI-4's top-bar popover is not merged yet); applying the scope stays
-// on the area route, as the area page renders the scoped view itself.
+// the shell at #/area/<id>. The scope step uses UI-4's top-bar scope
+// popover; applying the scope stays on the area route, as the area page
+// renders the scoped view itself.
 
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
@@ -112,16 +112,24 @@ async function routes(page, { onInvoiced } = {}) {
   return record;
 }
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function chooseScope(page) {
-  // Current-shell scope panel; UI-4 replaces it with the top-bar popover. The
-  // panel starts open on a fresh page and is closed by Show, so reopen it via
-  // the scope summary when a later hash visit needs it again. Distinguish a
-  // closed panel (no checkbox, no loading note: click the summary) from the
-  // first load still in flight (loading note shown: check() simply waits).
+  // UI-4's top-bar scope popover starts closed and Show closes it, so
+  // reopen it via the scope summary when a later hash visit needs it again.
+  // Distinguish a closed popover (no checkbox, no loading note: open it)
+  // from the first load still in flight with the popover open (loading
+  // note shown: check() simply waits).
   const checkbox = page.getByRole('checkbox', { name: 'S001' });
   if (!await checkbox.isVisible()
     && !await page.getByText('Loading company codes…').isVisible()) {
-    await page.locator('.scope-summary').click();
+    await openScope(page);
   }
   await checkbox.check();
   await page.getByLabel('Posted from').fill('2026-01-01');

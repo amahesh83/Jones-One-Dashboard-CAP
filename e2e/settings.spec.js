@@ -157,8 +157,8 @@ test('Company codes list code and name as returned, and a row opens scope withou
   await expect(second).toContainText('S002');
   await expect(second).not.toContainText('null');
 
-  // Close the shell scope panel first so reopening it proves the row works.
-  await page.getByRole('button', { name: 'Close scope controls' }).click();
+  // The top-bar scope popover starts closed (UI-4), so proving the heading
+  // is absent first shows the row click below is what opens it.
   await expect(page.getByRole('heading', { name: 'Choose your scope' })).toHaveCount(0);
   await first.click();
 

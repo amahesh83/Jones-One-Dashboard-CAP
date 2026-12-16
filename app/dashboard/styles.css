@@ -142,7 +142,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .scope-dot.selected { background: var(--teal); }
 .workspace { min-height: 100vh; margin-left: 244px; }
 .topbar { position: sticky; z-index: 4; top: 0; display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: 18px; padding: 0 30px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(14px); }
-.breadcrumbs, .topbar-actions { display: flex; align-items: center; gap: 10px; }
+.breadcrumbs, .topbar-actions { display: flex; min-width: 0; align-items: center; gap: 10px; }
 .breadcrumbs { color: var(--muted); font-size: 11px; }
 .breadcrumbs strong { color: var(--text); font-weight: 600; }
 .topbar-actions { gap: 8px; }
@@ -150,7 +150,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .button { padding: 0 12px; }
 .icon-button { width: 36px; padding: 0; font-size: 17px; }
 .button:hover, .icon-button:hover { border-color: var(--accent); }
-.scope-summary { max-width: min(42vw, 380px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.scope-control { min-width: 0; }
+.scope-summary { max-width: min(42vw, 380px, 100%); justify-content: flex-start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .scope-summary > span:nth-last-child(1) { margin-left: 6px; color: var(--muted); }
 .search-button { color: var(--muted); }
 kbd { padding: 3px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-soft); color: var(--muted); font: 9px 'DM Sans', sans-serif; }

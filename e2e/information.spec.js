@@ -70,13 +70,24 @@ test('Information is global, uses only the three service responses, and preserve
 
   await page.keyboard.press('Control+k');
   let dialog = page.getByRole('dialog', { name: 'Search pages and actions' });
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('button', { name: /Choose report scope/ })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: /Information/ })).toHaveCount(1);
   await page.keyboard.press('Escape');
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Reports' }).click();
+  // Wait for the navigation itself to settle: the hashchange handler closes
+  // the palette, so reopening it before the Reports library renders races
+  // that pending handler and the dialog is torn down mid-fill/click.
+  await expect(page.getByRole('region', { name: 'Reports library' })).toBeVisible();
   await expect(page.locator('.report-cards').getByRole('button', { name: 'Information', exact: true })).toHaveCount(0);
   await page.keyboard.press('Control+k');
+  // The palette mounts on Ctrl+K and can re-render before it settles; wait for
+  // the dialog and its search input to be visible and unique, then re-resolve
+  // the input locator before filling so the fill cannot race a detached node.
   dialog = page.getByRole('dialog', { name: 'Search pages and actions' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('Search pages and actions')).toHaveCount(1);
+  await expect(dialog.getByLabel('Search pages and actions')).toBeVisible();
   await dialog.getByLabel('Search pages and actions').fill('information');
   await expect(dialog.getByRole('button', { name: /Information/ })).toHaveCount(1);
   await dialog.getByRole('button', { name: /Information/ }).click();

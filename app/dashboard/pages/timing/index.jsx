@@ -197,7 +197,7 @@ function SliceOptions({ rows, slice, onSlice }) {
       <p className="invoice-timing-slice-note">Choose a company. Coverage and results are re-queried on the server with a $filter; they are never filtered in the browser.</p>
       <div className="invoice-timing-slice-options">
         {rows.map((row) => {
-          const ariaLabel = `Filter rows: company ${row.company_code}, source invoices ${valueText(row.source_invoice_count)}, date-pair rows ${valueText(row.pair_rows)}, ambiguous multi-receipt invoices ${valueText(row.ambiguous_invoices)}`;
+          const ariaLabel = `${row.company_code} — Filter rows: company ${row.company_code}, source invoices ${valueText(row.source_invoice_count)}, date-pair rows ${valueText(row.pair_rows)}, ambiguous multi-receipt invoices ${valueText(row.ambiguous_invoices)}`;
           const active = Boolean(slice) && slice.company_code === row.company_code;
           return (
             <button

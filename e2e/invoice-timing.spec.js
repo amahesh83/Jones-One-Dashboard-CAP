@@ -136,7 +136,7 @@ test('empty unversioned results remain unknown while no_data and zero remain dis
   await mockTiming(page, { coverage: [], groups: [] }); await openTiming(page, { companies: ['S001'], dates: false });
   const panel = page.getByRole('region', { name: 'Invoice Timing report' });
   await expect(panel.getByText(/No row version was returned.*status and versioned exports are unknown/)).toBeVisible();
-  await expect(panel.getByText(/coverage is unknown, not zero/)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Coverage' }).getByText(/coverage is unknown, not zero/)).toBeVisible();
   await expect(panel.getByText(/empty results do not establish a zero lag or count/)).toBeVisible();
   await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
   await expect(panel.getByRole('row', { name: /no_data/ })).toHaveCount(0);

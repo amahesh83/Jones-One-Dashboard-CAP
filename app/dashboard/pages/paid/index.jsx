@@ -169,7 +169,7 @@ function SliceOptions({ rows, slice, onSlice }) {
       <p className="paid-slice-note">Choose a company, basis, currency and entry class. The rows are re-queried on the server with a $filter; they are never filtered in the browser.</p>
       <div className="paid-slice-options">
         {options.map((row) => {
-          const ariaLabel = `Filter rows: company ${row.company_code}, basis ${row.basis}, currency ${row.currency}, entry class ${row.entry_class}`;
+          const ariaLabel = `${row.company_code} · ${row.basis} · ${row.currency} · ${row.entry_class} — Filter rows: company ${row.company_code}, basis ${row.basis}, currency ${row.currency}, entry class ${row.entry_class}`;
           return (
             <button
               type="button"

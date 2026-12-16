@@ -6,6 +6,27 @@ using { jod.mart } from '../db/mart';
 service OpenCommitmentService {
   @readonly entity Groups as projection on mart.OpenCommitmentGroups;
 
+  type Total {
+    company_code : String(4);
+    basis        : String(8); // DOCUMENT or LOCAL currency
+    currency     : String(3);
+    total        : String;    // exact decimal text in the currency's own places
+    lines        : Integer;   // PO lines contributing to the open commitment total
+  }
+
+  // Open commitment has no date dimension: covered_from and covered_to are always null, and
+  // readiness is only 'ready' or 'no-data' (never partial or wrong-period, which need a range).
+  type Summary {
+    readiness     : String; // ready or no-data
+    version       : Integer;
+    covered_from  : Date;   // always null: no date dimension
+    covered_to    : Date;   // always null: no date dimension
+    not_published : many String; // chosen companies the live version does not hold
+    totals        : many Total;
+  }
+
+  function summary(companies : String) returns Summary;
+
   function exportGroups(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }

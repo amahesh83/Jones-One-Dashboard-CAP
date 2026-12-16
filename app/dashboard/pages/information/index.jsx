@@ -122,4 +122,4 @@ function Page() {
   </>;
 }
 
-export default { id: 'information', title: 'Information', order: 0, scopeFree: true, Page };
+export default { id: 'information', title: 'Information', order: 0, scopeFree: true, area: null, kind: 'reference', Page };

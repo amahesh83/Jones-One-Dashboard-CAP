@@ -11,7 +11,7 @@ export default `
 .information-index-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
 .information-index-list button { min-height: 32px; padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-soft); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; font-weight: 650; white-space: nowrap; }
 .information-index-list button:hover { border-color: var(--accent); }
-.information-example summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.information-example summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
 .information-measure { scroll-margin-top: 180px; }
 .information-measure h3:focus { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; }
 .information-section { margin: 14px 0; padding: 18px; }

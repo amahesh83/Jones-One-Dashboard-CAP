@@ -104,8 +104,12 @@ test('loading, empty and endpoint error states stay clear without invented publi
 test('reference remains keyboard usable and contained at mobile widths in both themes', async ({ page }) => {
   await mockInformation(page);
   const panel = await openInformation(page);
-  await panel.locator('.information-example summary').click();
+  const summary = panel.locator('.information-example summary');
+  await summary.focus();
+  await expect(summary).toBeFocused();
+  await page.keyboard.press('Enter');
   const inputTable = panel.getByRole('region', { name: 'Invoice credits input lines' });
+  await expect(inputTable).toBeVisible();
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
     for (const width of [320, 390]) {

@@ -4,6 +4,7 @@ import cds from '@sap/cds';
 import { calculateInvoiced, normalizeSourceRows, type InvoiceOptions, type SourceRow } from './invoiced.ts';
 import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
 import { calculateSupplierClasses } from './measures/supplier-classes.ts';
+import { tcurxCompleteForLoad } from './source-values.ts';
 
 // The reference app's default purchasing document categories: purchase orders only.
 const PO_CATEGORIES = ['F'];
@@ -25,9 +26,12 @@ export async function buildInvoiced(db: any, load_id: string): Promise<void> {
   ]);
 
   const currencies = Object.fromEntries(t001.map((r) => [r.BUKRS, r.WAERS]));
+  // Raw CURRDEC values (null kept null, not Number(null) = 0) so the shared helper in invoiced.ts
+  // can refuse a present-but-unusable row; completeness is threaded from this load's LoadLog row.
   const options: InvoiceOptions = {
     company_currencies: currencies,
-    currency_decimals: Object.fromEntries(tcurx.map((r) => [r.CURRKEY, Number(r.CURRDEC)])),
+    currency_decimals: Object.fromEntries(tcurx.map((r) => [r.CURRKEY, r.CURRDEC == null ? null : Number(r.CURRDEC)])) as Record<string, number>,
+    tcurx_complete: await tcurxCompleteForLoad(db, load_id),
   };
   const skipped = new Map<string, { company_code: string; reason: string; count: number }>();
   const skip = (company_code: string, reason: string) => {

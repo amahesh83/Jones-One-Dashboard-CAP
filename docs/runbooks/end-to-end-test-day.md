@@ -5,7 +5,8 @@ Paper only, written 15 Dec 2026. Built from `loader-3-2.md`, `jod-dev-redeploy-p
 Nothing here was run on HANA. **Unverified** marks anything recalled. No ids, hosts or secrets in this file.
 
 **The owner starts every step.** Claude does not redeploy, does not run the SQL and never sees a passcode.
-Deploy only after Codex V2 posts READY FOR REDEPLOY on issue #58 for the head you deploy.
+**No redeploy or rerun without Mahesh's explicit go** (issue #58 Claude→OpenCode handover, 16 Dec 2026, §4; Codex
+is paused, so there is no other release gate).
 
 ## The order of the day
 
@@ -122,7 +123,7 @@ Controls are mapped in `oracle-as-control-source.md` (one row per measure). The 
 | `received` | `controls.received` maps `EXP_RECEIVED_EV` | Differences in amount are known for the older `EXP_RECEIVED`; use the event-basis table |
 | `down-payment-chains` | `dpc_counts` and `dpc_fi` exist; a zero row for every company with nothing open | "No FI totals for down-payment chains": `dpc_fi` is required |
 | `paid` | Cannot pass yet | The oracle lacks the classes `NON_CASH_21` and `UNCLASSIFIED` (see "What would let Paid publish" in the Fiscal periods runbook note, next PR adds the SQL). Expected: `not-published` |
-| `fiscal-periods`, `invoice-timing`, `lifecycle` | After their PRs are on the head you deploy | Fiscal: "not a calendar-month variant (K4) for ..." names the company and variant; that is a decision for the owner, not a bug. Lifecycle: statuses differ for the group named |
+| `fiscal-periods`, `invoice-timing`, `lifecycle` | Built on `main` and part of a normal run once `origin/main` at go time is deployed (all three are wired measures on `main`) | Fiscal: "not a calendar-month variant (K4) for ..." names the company and variant; that is a decision for the owner, not a bug. Lifecycle: statuses differ for the group named |
 
 Not wired, so they never appear in a run: payables ageing, People, Descriptions. **Lifecycle** shows PO-line statuses (delivery, invoice) only: payment statuses and down-payment counts stay empty on purpose in the first test. Payment status compares settled net with invoice net, but Invoiced is net of tax and SAP clearing amounts are gross; the owner and Finance choose how to split them (apportion by net/gross ratio, or compare gross to gross) before it is built.
 
@@ -154,6 +155,12 @@ currency) are fine. If a refusal needs a figure to understand, say so and give t
 single aggregate to read.
 
 ## Canary run before the full load
+
+> **Canary under the go-day config (`execution=task`): skip the canary.** A canary requires inline execution:
+> `srv/run-service.ts` (line 56) rejects it in task mode with 400 "A canary run needs inline execution". The
+> instructions below stay valid for inline mode; under `execution=task` do not attempt them. The rebuild path
+> is unaffected — `{"rebuild":true}` is queued and claimed by a CF task as usual (`srv/run-service.ts` lines
+> 45–46, 55–57; a rebuild cannot be a canary).
 
 The first run on HANA found two bugs that only appear at real volume or on HANA (column-name case, memory). A canary runs the same load code for one company, then throws the rows away. EKBE has no company, so it loads the first 31 days of EKBE for every company, plus the older POs those lines name (EKKO, EKPO, EKKN, EKET) and their suppliers. It does not show full-volume memory (the first crash came at about 66,000 POs), full-year timing, or any build, publish or control-view SQL on HANA: it is a smoke test of the load only. It builds and publishes nothing and registers no load, so it cannot spoil anything. It takes a few minutes.
 

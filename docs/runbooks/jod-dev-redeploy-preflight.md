@@ -1,29 +1,29 @@
 # Redeploy to `jod-dev`: pre-flight checklist
 
-Paper only, written 14 Dec 2026 on `main` `c037248`. Built from `docs/runbooks/jod-dev-deploy-2026-12-14.md` (what
-happened last time), `deploy/test.mtaext.example`, `srv/bootstrap.ts` and the merged PRs below. Nothing was run.
+Paper only, written 14 Dec 2026 on `main` `c037248`; state pointer updated 16 Dec 2026 (section 1). Built from
+`docs/runbooks/jod-dev-deploy-2026-12-14.md` (what happened last time), `deploy/test.mtaext.example`,
+`srv/bootstrap.ts` and the issue #58 handover. Nothing was run.
 **Unverified** marks anything recalled. No ids, hosts or secrets here; the real values stay in the git-ignored
 `deploy/test.mtaext` on the owner's machine.
 
-**The owner redeploys.** Claude does not. Go only after Codex V2 posts READY FOR REDEPLOY on issue #58 for the
-head you will deploy. Deploying production is a separate owner-only runbook (`production-deploy-and-rollback.md`).
+**The owner redeploys.** Claude does not. **No redeploy or rerun without Mahesh's explicit go** (issue #58
+Claude→OpenCode handover, 16 Dec 2026, §4: ask the owner for go before any redeploy or run; Codex is paused, so
+there is no other release gate). Deploying production is a separate owner-only runbook
+(`production-deploy-and-rollback.md`).
 
-## 1. What this deploy brings (merged since the 14 Dec 16:00 deploy at `3a5c9c6`)
+## 1. Current state (dated pointer, 16 Dec 2026)
 
-| Change | PR | What you will see |
-|---|---|---|
-| Dashboard served at `/` (App Router root) | #112 | `/` shows the dashboard instead of `Cannot GET /` |
-| Role collections renamed `JOD_Viewer`, `JOD_Analyst`, `JOD_Technical`, `JOD_Admin`; scopes keep `DASH_*` | #111 | New collections appear in the cockpit; old `DASH_*` ones may stay (delete by hand). In production the app's own access table, not these, decides roles |
-| First-admin bootstrap and super-admin scope | #118 | At start-up the ids in `jod.admins` become enabled admins, once and audited |
-| Admin pages and services (settings, snapshots, feeds, information) | #93 to #110 | New admin screens; empty data until a load exists |
-
-Open and not part of this deploy: PR #122 (settings change/reset UI, draft).
+This section used to list the PRs merged since the 14 Dec deploy. That snapshot is stale and is not kept up to
+date here. **Current state lives in issue #58, Claude→OpenCode handover §1 table (16 Dec 2026), plus this runbook
+set** (`cf-task-run.md`, `end-to-end-test-day.md`, `pre-run-checklist.md`, `oracle-as-control-source.md`).
+**Redeploy target = `origin/main` at go time**: the exact head SHA current when Mahesh gives the go; record that
+SHA in section 7. The 14 Dec deploy record itself stays a dated historical record and is not rewritten here.
 
 ## 2. Before you start
 
 | # | Check | Pass when |
 |---|---|---|
-| 1 | Codex V2's READY FOR REDEPLOY comment names the head SHA | You deploy that exact SHA, not "latest main" |
+| 1 | Mahesh's explicit go names the head SHA to deploy (no redeploy or rerun without it) | You deploy that exact SHA — `origin/main` at go time — not a later "latest main" |
 | 2 | Required `verify` is green on that SHA | On GitHub |
 | 3 | You have the previous archive kept (`jod_1.0.0.first-deploy.mtar` and the 14 Dec one) | Both files exist in `mta_archives/` in BAS |
 | 4 | `cf` login is current for the right org and space | `cf target` shows `jod-dev`. Passcode is pasted by you |
@@ -33,7 +33,10 @@ Open and not part of this deploy: PR #122 (settings change/reset UI, draft).
 
 ## 3. Fill `deploy/test.mtaext`
 
-Start from `deploy/test.mtaext.example`. For the test subaccount:
+**Go day: reuse the real, git-ignored file. Never overwrite it from `deploy/test.mtaext.example`** (a fresh copy
+from the template would lose the live admins, `jod.load` and `execution` settings the file already holds — issue
+#58 handover §4). Start from the example only when creating the file for the first time. For the test subaccount,
+a first-time fill is:
 
 | Setting | Value | Notes |
 |---|---|---|
@@ -47,6 +50,24 @@ Do not paste the filled file into chat, a PR or a ticket.
 Also for the first end-to-end data test: add the `jod.load` setting from `oracle-as-control-source.md` to the same
 `CDS_CONFIG` object (one JSON object holding `jod.admins`, `jod.super_admins` and `jod.load`). Without it a run
 loads and builds but publishes nothing, because there are no outside totals to check against.
+
+### Go-day verification of the real `deploy/test.mtaext` (do this before deploying)
+
+Verify the real git-ignored file on your machine. **Never paste its contents** into chat, a PR or a ticket, and
+never overwrite it from the `.example` to "fix" it — edit the real file in place if a check fails.
+
+- [ ] The file exists and is git-ignored: `git status` does not list `deploy/test.mtaext`.
+- [ ] `CDS_CONFIG` is **one JSON object** holding `jod.admins` and `jod.super_admins` (every `super_admins` id
+  also in `admins`), `jod.load.controls`, and `"execution": "task"` inside `jod.load` (the go-day setting, issue
+  #58 handover §4).
+- [ ] `jod.load.measures` is **absent** (no restrictive subset), **or** lists every measure you intend the run or
+  rebuild to build. The deployment list is a hard limit, not a default: a caller can narrow it, never widen it,
+  and `srv/run-service.ts` (lines 51–53) rejects any asked measure that is not in it with "That measure is not
+  enabled for runs in this deployment".
+- [ ] Safe way to inspect the deployed settings without exposing secrets: run
+  `bash scripts/bas/25-check-config.sh`. It prints `jod.load`, whether `controls` is present and the `execution`
+  mode, with admin ids replaced by a count; it never prints `cf env` output (which holds the database password).
+  Use it instead of pasting `cf env` output anywhere.
 
 ## 4. Build and deploy (BAS terminal, same commands as the 14 Dec record)
 

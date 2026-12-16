@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { calculatePaidDetails } from './measures/paid.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
+import { currencyPlaces, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
 
 const PAYMENT_TYPES = new Set(['ZP', 'KZ']);
 // The document type that reverses a payment of each type, besides the payment types themselves. On QAS FY2025 every one of the 274 KZ payments
@@ -72,9 +73,8 @@ function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string
   return pairs;
 }
 
-function externalAmount(value: unknown, currency: string, decimals: Record<string, number>): string {
-  const places = decimals[currency] ?? 2;
-  if (!Number.isInteger(places) || places < 0 || places > 6) throw new Error(`Unsupported Paid currency precision: ${currency}`);
+function externalAmount(value: unknown, currency: string, decimals: TcurxPlaces, tcurxComplete: boolean): string {
+  const places = currencyPlaces(currency, decimals, tcurxComplete);
   return toFixedDecimal(shiftDecimal(parseDecimal(String(value)), 2 - places), places);
 }
 
@@ -98,7 +98,8 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
   const pairs = reversalPairs(headers, byNumber);
   const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
   const localCurrency = Object.fromEntries(companies.map((row: any) => [row.BUKRS, row.WAERS]));
-  const decimals = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, Number(row.CURRDEC)]));
+  const decimals: Record<string, unknown> = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const paymentKey = new Map(postingKeys.map((row: any) => [String(row.BSCHL), row.XZAHL === 'X']));
   const source = [...open, ...cleared];
   const itemsByDocument = new Map<string, any[]>();
@@ -124,8 +125,8 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     rows.push({
       company_code: item.BUKRS, payment_key: item.BELNR, line_key: item.BUZEI, source_year: String(item.GJAHR), event_key: eventKey,
       payment_date: eventDate, document_type: String(header?.BLART ?? ''), posting_key: String(item.BSCHL), debit_credit: item.SHKZG,
-      entry_type, reversal: reversal ? 'Y' : 'N', gross_document: externalAmount(item.WRBTR, documentCurrency, decimals),
-      currency_document: documentCurrency, gross_local: externalAmount(item.DMBTR, local, decimals), currency_local: local,
+      entry_type, reversal: reversal ? 'Y' : 'N', gross_document: externalAmount(item.WRBTR, documentCurrency, decimals, tcurxComplete),
+      currency_document: documentCurrency, gross_local: externalAmount(item.DMBTR, local, decimals, tcurxComplete), currency_local: local,
     });
   };
 
@@ -198,7 +199,7 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
   // TCURX lists only the currencies that are NOT two places (EUR has no row), so a currency used here without a row has 2 places.
   // Junk rows for currencies nobody uses (QAS has keys like '11'..'14') are never looked at.
   const usedPlaces: Record<string, number> = {};
-  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) usedPlaces[currency] = decimals[currency] ?? 2;
+  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) usedPlaces[currency] = currencyPlaces(currency, decimals, tcurxComplete);
   const { items } = calculatePaidDetails(rows, usedPlaces);
   const entries = items.map((item) => ({
     load_id, company_code: item.company_code, basis: item.basis, currency: item.currency, month: item.month,

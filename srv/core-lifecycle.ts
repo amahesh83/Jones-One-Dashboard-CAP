@@ -4,6 +4,7 @@ import type { OpenCommitmentOptions, OpenCommitmentRow } from './measures/openCo
 import { sameAmount, type InvoiceOptions, type InvoiceRow } from './invoiced.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes } from './po-ledger.ts';
+import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
 
 export async function buildLifecycle(
   db: any, load_id: string, poRows: OpenCommitmentRow[], poOptions: OpenCommitmentOptions,
@@ -23,14 +24,19 @@ export async function buildLifecycle(
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id, source: load.source })),
   ]);
   const localCurrencies = new Map(companies.map((row: any) => [row.BUKRS, row.WAERS]));
-  const placesByCurrency = new Map(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
+  const placesByCurrency = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
   const requiredPrecision = new Map<string, number>();
   const checkPrecision = (currency: string, options: Record<string, number>): void => {
     const declared = options[currency] ?? 2;
-    const raw = placesByCurrency.get(currency);
-    const validRaw = raw === undefined || typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw));
-    const actual = raw === undefined ? 2 : validRaw ? Number(raw) : Number.NaN;
-    if (!Number.isInteger(actual) || actual < 0 || actual > 6 || declared !== actual ||
+    let actual: number;
+    try {
+      actual = currencyPlaces(currency, placesByCurrency, tcurxComplete);
+    } catch (error) {
+      if (error instanceof ReferenceTableIncompleteError) throw error;
+      throw new Error('Lifecycle currency precision does not match this load');
+    }
+    if (declared !== actual ||
       requiredPrecision.has(currency) && requiredPrecision.get(currency) !== actual) {
       throw new Error('Lifecycle currency precision does not match this load');
     }

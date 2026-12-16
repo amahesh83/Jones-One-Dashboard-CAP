@@ -49,7 +49,8 @@ export async function loadSynthetic(db: any, scenario: Scenario, root: URL = ROO
   const { INSERT } = (cds as any).ql;
   await db.tx(async (tx: any) => {
     await tx.run(INSERT.into('jod.raw.Loads').entries({ load_id, source, client: '300', loaded_at: new Date().toISOString() }));
-    for (const [table, { columns, rows }] of tables(scenario, base)) {
+    const fixture = tables(scenario, base);
+    for (const [table, { columns, rows }] of fixture) {
       const elements = db.model.definitions[`jod.raw.${table}`]?.elements;
       const unknown = elements ? columns.filter((column) => !elements[column]) : columns;
       if (unknown.length) throw new Error(`RAW has no ${table} column ${unknown.join(', ')}`);
@@ -61,6 +62,19 @@ export async function loadSynthetic(db: any, scenario: Scenario, root: URL = ROO
         source,
       }));
       await tx.run(INSERT.into(`jod.raw.${table}`).entries(entries));
+    }
+    // Record the TCURX extract as complete, as the real loader does (load/loader.ts): the synthetic
+    // fixture is written whole in this transaction, so source and loaded rows are the fixture's
+    // TCURX count. Builds judge the two-decimal default for a currency with no TCURX row from
+    // this row (srv/source-values.ts, §11.1 #3), so synthetic loads must carry it too.
+    if (db.model.definitions['jod.load.LoadLog']) {
+      const now = new Date().toISOString();
+      const tcurxRows = fixture.get('TCURX')?.rows.length ?? 0;
+      await tx.run(INSERT.into('jod.load.LoadLog').entries({
+        load_id, table_name: 'TCURX', started_at: now, finished_at: now, seconds: 0, slices: 1,
+        retries: 0, source_rows: tcurxRows, loaded_rows: tcurxRows, trimmed_rows: 0,
+        status: 'ok', note: 'synthetic load', complete: true,
+      }));
     }
   });
   return load_id;

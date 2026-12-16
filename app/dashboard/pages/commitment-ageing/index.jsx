@@ -1,25 +1,48 @@
+import { ReportFrame } from '../../report-frame.jsx';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import styles from './styles.js';
 
+// Commitment Ageing inside ReportFrame: snapshot coverage, the age-bucket
+// chart and the first loaded groups on Overview; the full coverage and groups
+// tables on Rows; coverage and group exports on the Exports tab. The Coverage
+// and Groups reads, their shared snapshot version pinning and 200-row paging
+// are unchanged. A chart bar is the slice: Groups rows are re-queried on the
+// server with a $filter over company_code, basis, currency, category and
+// bucket, pinned to the snapshot version, while the snapshot groups stay
+// untouched so clearing the slice returns to them. No figure is summed or
+// converted in the browser, and currencies are never combined.
 const SERVICE = 'odata/v4/commitment-ageing/';
 const PAGE_SIZE = 200;
+const PREVIEW_ROWS = 10;
 const COVERAGE_COLUMNS = ['version', 'company_code', 'business_date', 'time_zone', 'metric_revision', 'max_lookback_days', 'categories', 'included_states', 'included_lines', 'lines_outside_window', 'lines_truncated'];
 const GROUP_COLUMNS = ['version', 'company_code', 'basis', 'currency', 'category', 'bucket', 'open_commitment', 'lines'];
 const COVERAGE_ORDER = ['company_code'];
 const GROUP_ORDER = ['company_code', 'basis', 'currency', 'category', 'bucket'];
 
-function listUrl(entity, companies, skip, version) {
+function groupsSliceFilter(slice) {
+  const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
+  return [
+    `company_code eq ${literal(slice.company_code)}`,
+    `basis eq ${literal(slice.basis)}`,
+    `currency eq ${literal(slice.currency)}`,
+    `category eq ${literal(slice.category)}`,
+    `bucket eq ${literal(slice.bucket)}`,
+  ].join(' and ');
+}
+
+function listUrl(entity, companies, skip, version, slice = null) {
   const expected = version === null ? '' : `&expected_version=${version}`;
   const columns = entity === 'Coverage' ? COVERAGE_COLUMNS : GROUP_COLUMNS;
   const order = entity === 'Coverage' ? COVERAGE_ORDER : GROUP_ORDER;
+  const filter = slice && entity === 'Groups' ? `&$filter=${encodeURIComponent(groupsSliceFilter(slice))}` : '';
   return `${SERVICE}${entity}?companies=${encodeURIComponent(companies)}${expected}`
-    + `&$select=${columns.join(',')}&$orderby=${order.join(',')}&$top=${PAGE_SIZE}&$skip=${skip}`;
+    + `&$select=${columns.join(',')}&$orderby=${order.join(',')}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
 }
 
-async function readPage(entity, companies, skip, version, signal) {
-  const response = await fetch(listUrl(entity, companies, skip, version), { signal });
+async function readPage(entity, companies, skip, version, signal, slice = null) {
+  const response = await fetch(listUrl(entity, companies, skip, version, slice), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
@@ -136,28 +159,44 @@ function bucketSeries(rows) {
   }
   return grouped;
 }
-function ChartBar({ row, units, maximum }) {
+function ChartBar({ row, units, maximum, onSlice }) {
   const zero = units === 0n;
   const side = zero ? 'zero' : units < 0n ? 'negative' : 'positive';
   const style = { width: percentWidth(units, maximum), minWidth: zero ? '0px' : '1px' };
+  const ariaLabel = `Filter rows: ${row.company_code}, ${row.basis} basis, ${row.currency}, ${row.category} category, ${row.bucket} age bucket, open commitment ${row.open_commitment} ${row.currency}, ${row.lines} lines. Filter age-bucket rows by this company, basis, currency, category and bucket.`;
   return (
     <li className="commitment-ageing-chart-row">
       <span className="commitment-ageing-chart-bucket">{row.bucket}</span>
-      <span className="commitment-ageing-chart-track" aria-hidden="true">
-        <span className="commitment-ageing-chart-slot commitment-ageing-chart-negative">
-          {side === 'negative' && <span className="commitment-ageing-chart-bar" style={style} />}
+      <button
+        type="button"
+        className="commitment-ageing-chart-bar-button"
+        aria-label={ariaLabel}
+        title={ariaLabel}
+        onClick={() => onSlice({
+          company_code: row.company_code,
+          basis: row.basis,
+          currency: row.currency,
+          category: row.category,
+          bucket: row.bucket,
+          label: `${row.company_code} · ${row.basis} · ${row.currency} · ${row.category} · ${row.bucket}`,
+        })}
+      >
+        <span className="commitment-ageing-chart-track" aria-hidden="true">
+          <span className="commitment-ageing-chart-slot commitment-ageing-chart-negative">
+            {side === 'negative' && <span className="commitment-ageing-chart-bar" style={style} />}
+          </span>
+          <span className="commitment-ageing-chart-axis" />
+          <span className="commitment-ageing-chart-slot commitment-ageing-chart-positive">
+            {side === 'positive' && <span className="commitment-ageing-chart-bar" style={style} />}
+          </span>
         </span>
-        <span className="commitment-ageing-chart-axis" />
-        <span className="commitment-ageing-chart-slot commitment-ageing-chart-positive">
-          {side === 'positive' && <span className="commitment-ageing-chart-bar" style={style} />}
-        </span>
-      </span>
+      </button>
       <span className="commitment-ageing-chart-amount">{String(row.open_commitment)} {row.currency}</span>
     </li>
   );
 }
 
-function AgeBucketChart({ rows, more, version }) {
+function AgeBucketChart({ rows, more, version, onSlice }) {
   if (version === null) return null;
   if (!rows.length) {
     return <section className="commitment-ageing-chart" aria-label="Age bucket chart preview">
@@ -172,7 +211,7 @@ function AgeBucketChart({ rows, more, version }) {
   const beyondPreview = allSeries.length > preview.length;
   return <section className="commitment-ageing-chart" aria-label="Age bucket chart preview">
     <h3>Age-bucket chart preview</h3>
-    <p className="commitment-ageing-chart-note">Version {version}. Showing up to six complete company, basis, currency and category series from the currently loaded Groups rows. Exact values for every loaded group are in the table below; unrequested rows are not represented. Each series uses its own relative scale. Negative amounts extend left and positive amounts extend right; exact signed strings appear beside each bucket.</p>
+    <p className="commitment-ageing-chart-note">Version {version}. Showing up to six complete company, basis, currency and category series from the currently loaded Groups rows. Exact values for every loaded group are in the table below; unrequested rows are not represented. Each series uses its own relative scale. Negative amounts extend left and positive amounts extend right; exact signed strings appear beside each bucket. Activate a bar to filter the age-bucket rows to that company, basis, currency, category and bucket.</p>
     {incomplete && <p className="commitment-ageing-chart-note">The final loaded series is omitted while more Groups may exist, because it could continue on the next page.</p>}
     {beyondPreview && <p className="commitment-ageing-chart-note">Additional complete loaded series are omitted from this compact preview and remain in the exact table.</p>}
     {!preview.length && <p role="status">No complete series is shown yet. Load more Groups to determine the final series boundary.</p>}
@@ -186,7 +225,7 @@ function AgeBucketChart({ rows, more, version }) {
         const label = [series.company_code, series.basis, series.currency, series.category].join(' · ');
         return <figure className="commitment-ageing-chart-series" key={JSON.stringify([series.company_code, series.basis, series.currency, series.category])}>
           <figcaption>{label}</figcaption>
-          <ul>{series.rows.map((row, index) => <ChartBar key={row.bucket} row={row} units={values[index]} maximum={maximum} />)}</ul>
+          <ul>{series.rows.map((row, index) => <ChartBar key={row.bucket} row={row} units={values[index]} maximum={maximum} onSlice={onSlice} />)}</ul>
 
         </figure>;
       })}
@@ -218,8 +257,15 @@ function Page({ view }) {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(null);
   const [reload, setReload] = useState(0);
+  const [tab, setTab] = useState('overview');
+  const [slice, setSlice] = useState(null);
+  const [sliceRows, setSliceRows] = useState(null);
+  const [sliceMore, setSliceMore] = useState(false);
+  const [sliceLoading, setSliceLoading] = useState(false);
   const controllerRef = useRef(null);
+  const sliceControllerRef = useRef(null);
   const generationRef = useRef(0);
+  const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -250,8 +296,69 @@ function Page({ view }) {
     }
   }
 
+  // A chart slice re-queries Groups on the server with a $filter, pinned to
+  // the snapshot version. Coverage and the snapshot groups stay untouched, so
+  // clearing the slice returns to the full snapshot groups without a re-read.
+  useEffect(() => {
+    if (!effectiveSlice) {
+      setSliceRows(null);
+      setSliceMore(false);
+      setSliceLoading(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    sliceControllerRef.current = controller;
+    generationRef.current += 1;
+    // A new slice must never render the previous slice's rows under its chip:
+    // drop slice-scoped rows before the fetch starts so the loading state shows.
+    setSliceRows(null);
+    setSliceMore(false);
+    setSliceLoading(true);
+    setError(null);
+    readPage('Groups', view.companies, 0, effectiveSlice.version, controller.signal, effectiveSlice).then((result) => {
+      if (!controller.signal.aborted) {
+        setSliceRows(result.rows);
+        setSliceMore(result.more);
+      }
+    }).catch((failure) => {
+      if (!controller.signal.aborted) {
+        setSlice(null);
+        setSliceRows(null);
+        handleFailure(failure);
+      }
+    }).finally(() => {
+      if (!controller.signal.aborted) setSliceLoading(false);
+    });
+    return () => {
+      controller.abort();
+      if (sliceControllerRef.current === controller) sliceControllerRef.current = null;
+    };
+  }, [effectiveSlice]);
+
   async function loadMore(entity) {
     const controller = controllerRef.current;
+    if (entity === 'Groups' && effectiveSlice) {
+      if (!data || data.version === null || sliceLoading || sliceRows === null || loading || !controller || controller.signal.aborted) return;
+      if (!sliceMore) return;
+      setSliceLoading(true);
+      setError(null);
+      try {
+        const next = await readPage('Groups', view.companies, sliceRows.length, effectiveSlice.version, controller.signal, effectiveSlice);
+        if (!controller.signal.aborted) {
+          setSliceRows((current) => (current && current !== null ? [...current, ...next.rows] : current));
+          setSliceMore(next.more);
+        }
+      } catch (failure) {
+        if (!controller.signal.aborted) {
+          setSlice(null);
+          setSliceRows(null);
+          handleFailure(failure);
+        }
+      } finally {
+        if (!controller.signal.aborted) setSliceLoading(false);
+      }
+      return;
+    }
     if (!data || data.version === null || loading || !controller || controller.signal.aborted) return;
     const isCoverage = entity === 'Coverage';
     const rows = isCoverage ? data.coverage : data.groups;
@@ -274,49 +381,135 @@ function Page({ view }) {
     }
   }
 
+  function applySlice(partial) {
+    if (data?.version === null || data?.version === undefined) return;
+    // Clear the previous slice's rows synchronously with the new slice so the
+    // first render under the new chip is the loading state, never stale rows.
+    setSliceRows(null);
+    setSliceMore(false);
+    setSliceLoading(true);
+    setSlice({ ...partial, version: data.version, companies: view.companies });
+    setTab('rows');
+  }
+
+  function onSliceChange(next) {
+    setSlice(next);
+    if (!next) {
+      setSliceRows(null);
+      setSliceMore(false);
+      setSliceLoading(false);
+    }
+  }
+
   const versionChanged = isVersionConflict(error);
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
-  return <section className="commitment-ageing" aria-label="Commitment Ageing report">
-    <style>{styles}</style>
-    <div className="commitment-ageing-intro">
-      <p className="eyebrow">PURCHASE ORDERS</p>
+  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="commitment-ageing-error">
+    {versionChanged ? 'The snapshot version changed while this report was loading, paging, or exporting. Previous values and export actions are withheld. '
+      : `Commitment Ageing could not be loaded or exported: ${error.message}. `}
+    {versionChanged && <button type="button" onClick={() => { generationRef.current += 1; setSlice(null); setSliceRows(null); setReload((value) => value + 1); }}>Refresh report</button>}
+  </p>;
+  const scopeBar = (
+    <section className="commitment-ageing-intro" aria-label="Applied scope">
       <p className="commitment-ageing-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
-      <p>Age is whole calendar days since the PO document date, as of the returned workspace business date and time zone. Returns remain negative; document and local bases and currencies stay separate.</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this age snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <details className="commitment-ageing-details">
         <summary>Age buckets and look-back</summary>
         <p>Buckets are inclusive: 0–30, 31–60, 61–90, and 91+ days. The 730-day look-back reports outside-window lines separately; that count can include future-dated lines as well as older lines.</p>
       </details>
-    </div>
-    {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="commitment-ageing-error">
-      {versionChanged ? 'The snapshot version changed while this report was loading, paging, or exporting. Previous values and export actions are withheld. '
-        : `Commitment Ageing could not be loaded or exported: ${error.message}. `}
-      {versionChanged && <button type="button" onClick={() => { generationRef.current += 1; setReload((value) => value + 1); }}>Refresh report</button>}
-    </p>}
-    {!data && !error && <p role="status" className="commitment-ageing-status">Loading Commitment Ageing snapshot…</p>}
-    {data && <>
-      <p className="commitment-ageing-version">{data.version === null ? 'No row version was returned for this empty scope; values and exports requiring a snapshot version are unavailable.' : `Data version ${data.version}`}</p>
-      <section className="commitment-ageing-section" aria-labelledby="commitment-ageing-coverage-heading">
-        <div className="commitment-ageing-section-heading"><h2 id="commitment-ageing-coverage-heading">Snapshot coverage</h2>
-          {data.version !== null && <button className="commitment-ageing-more" type="button" onClick={() => loadMore('Coverage')}
-            disabled={!data.coverageMore || !!loading}>{loading === 'Coverage' ? 'Loading coverage…' : 'More coverage'}</button>}
-        </div>
-        <CoverageTable rows={data.coverage} />
-      </section>
-      <section className="commitment-ageing-section" aria-labelledby="commitment-ageing-groups-heading">
-        <div className="commitment-ageing-section-heading"><h2 id="commitment-ageing-groups-heading">Open commitment by age bucket</h2>
-          {data.version !== null && <button className="commitment-ageing-more" type="button" onClick={() => loadMore('Groups')}
-            disabled={!data.groupsMore || !!loading}>{loading === 'Groups' ? 'Loading groups…' : 'More groups'}</button>}
-        </div>
-        <AgeBucketChart rows={data.groups} more={data.groupsMore} version={data.version} />
-        <GroupsTable rows={data.groups} />
-      </section>
-      {loading && <p role="status" className="commitment-ageing-status">Loading more {loading.toLowerCase()} rows…</p>}
-      {data.version !== null && <Exports companies={view.companies} version={data.version} generation={generationRef.current} onError={handleFailure} />}
-    </>}
-  </section>;
+      {data && <p className="commitment-ageing-version">{data.version === null ? 'No row version was returned for this empty scope; values and exports requiring a snapshot version are unavailable.' : `Data version ${data.version}`}</p>}
+    </section>
+  );
+  const overview = (
+    <>
+      {status}
+      {!data && !error && <p role="status" className="commitment-ageing-status">Loading Commitment Ageing snapshot…</p>}
+      {data && <>
+        <section className="commitment-ageing-section" aria-labelledby="commitment-ageing-coverage-heading">
+          <div className="commitment-ageing-section-heading"><h2 id="commitment-ageing-coverage-heading">Snapshot coverage</h2></div>
+          <p className="commitment-ageing-table-hint">Showing the first {PREVIEW_ROWS} loaded coverage rows; the Rows tab shows every loaded coverage row.</p>
+          <CoverageTable rows={data.coverage.slice(0, PREVIEW_ROWS)} />
+        </section>
+        <section className="commitment-ageing-section" aria-labelledby="commitment-ageing-groups-heading">
+          <div className="commitment-ageing-section-heading"><h2 id="commitment-ageing-groups-heading">Open commitment by age bucket</h2></div>
+          <AgeBucketChart rows={data.groups} more={data.groupsMore} version={data.version}
+            onSlice={(partial) => applySlice(partial)} />
+          <p className="commitment-ageing-table-hint">Showing the first {PREVIEW_ROWS} loaded groups; the Rows tab shows every loaded group.</p>
+          <GroupsTable rows={data.groups.slice(0, PREVIEW_ROWS)} />
+          <button className="commitment-ageing-more" type="button" onClick={() => setTab('rows')}>View full rows table</button>
+        </section>
+      </>}
+    </>
+  );
+  const rowsPanel = (
+    <>
+      {status}
+      {!data && !error && <p role="status" className="commitment-ageing-status">Loading Commitment Ageing snapshot…</p>}
+      {data && <>
+        <section className="commitment-ageing-section" aria-labelledby="commitment-ageing-coverage-heading">
+          <div className="commitment-ageing-section-heading"><h2 id="commitment-ageing-coverage-heading">Snapshot coverage</h2>
+            {data.version !== null && <button className="commitment-ageing-more" type="button" onClick={() => loadMore('Coverage')}
+              disabled={!data.coverageMore || !!loading}>{loading === 'Coverage' ? 'Loading coverage…' : 'More coverage'}</button>}
+          </div>
+          <CoverageTable rows={data.coverage} />
+        </section>
+        <section className="commitment-ageing-section" aria-labelledby="commitment-ageing-groups-heading">
+          <div className="commitment-ageing-section-heading"><h2 id="commitment-ageing-groups-heading">Open commitment by age bucket</h2>
+            {data.version !== null && <button className="commitment-ageing-more" type="button" onClick={() => loadMore('Groups')}
+              disabled={!(effectiveSlice ? sliceMore : data.groupsMore) || !!loading || sliceLoading}>{sliceLoading ? 'Loading groups…' : loading === 'Groups' ? 'Loading groups…' : 'More groups'}</button>}
+          </div>
+          {effectiveSlice && sliceLoading && sliceRows === null
+            ? <p role="status" className="commitment-ageing-status">Loading filtered groups…</p>
+            : <GroupsTable rows={effectiveSlice ? (sliceRows ?? []) : data.groups} />}
+          {sliceLoading && sliceRows !== null && <p role="status" className="commitment-ageing-status">Loading more filtered groups…</p>}
+          {loading && <p role="status" className="commitment-ageing-status">Loading more {loading.toLowerCase()} rows…</p>}
+        </section>
+      </>}
+    </>
+  );
+  const exportsPanel = (
+    <>
+      {status}
+      {!data && !error && <p role="status" className="commitment-ageing-status">Loading Commitment Ageing snapshot…</p>}
+      {data?.version !== null && data?.version !== undefined && <>
+        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope above. A Rows slice does not change the export.</p>
+        <Exports companies={view.companies} version={data.version} generation={generationRef.current} onError={handleFailure} />
+      </>}
+      {data && data.version === null && <p role="status" className="commitment-ageing-status">Exports are unavailable without a snapshot version for this scope.</p>}
+    </>
+  );
+
+  return <div className="commitment-ageing">
+    <style>{styles}</style>
+    <ReportFrame
+      ariaLabel="Commitment Ageing report"
+      eyebrow="Procurement / report"
+      definition="Age is whole calendar days since the PO document date, as of the returned workspace business date and time zone. Returns remain negative; document and local bases and currencies stay separate."
+      scopeBar={scopeBar}
+      headline={(
+        <span className="txt">
+          <span className="cap">Open commitment by age bucket</span>
+          <span className="big">—</span>
+          <span className="cap">Amounts stay separate by company, basis, currency, category and bucket; no combined total is calculated.</span>
+        </span>
+      )}
+      tab={tab}
+      onTabChange={setTab}
+      slice={effectiveSlice}
+      onSliceChange={onSliceChange}
+      sliceLabel={effectiveSlice?.label}
+      filterBar={effectiveSlice ? (
+        <span className="commitment-ageing-slice-note">Age-bucket rows are filtered on the server by company, basis, currency, category and bucket. Snapshot coverage is unchanged.</span>
+      ) : null}
+      overview={overview}
+      rows={rowsPanel}
+      exports={exportsPanel}
+      footNote={data && data.version !== null
+        ? <>Source: CommitmentAgeingService · Coverage: snapshot coverage by company, as of the returned business date · Version {data.version} · Read only · subject to reconciliation</>
+        : 'Source: CommitmentAgeingService · Coverage: snapshot coverage by company, as of the returned business date · Read only · subject to reconciliation'}
+    />
+  </div>;
 }
 
 export default { id: 'commitment-ageing', title: 'Commitment Ageing', order: 50, area: 'procurement', kind: 'report', Page };

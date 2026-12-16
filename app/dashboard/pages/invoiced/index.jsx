@@ -183,6 +183,14 @@ function sliceMatchesTotal(slice, item) {
     && (!slice.origin || item.origin === slice.origin);
 }
 
+function scrollTableWithKeyboard(event) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  event.currentTarget.scrollLeft += event.key === 'ArrowRight'
+    ? Math.round(event.currentTarget.clientWidth * 0.8)
+    : -Math.round(event.currentTarget.clientWidth * 0.8);
+}
+
 function CompanyBars({ totals, slice, onSlice }) {
   const groups = Map.groupBy(totals, (item) => `${item.basis}|${item.currency}`);
 
@@ -240,7 +248,7 @@ function CompanyBars({ totals, slice, onSlice }) {
         })}
       </div>
       <p className="company-bars-table-hint">On narrow screens, scroll the exact totals table horizontally to read every amount.</p>
-      <div className="company-bars-table-wrap" role="region" aria-label="Exact company totals table" tabIndex="0">
+      <div className="company-bars-table-wrap" role="region" aria-label="Exact company totals table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
         <table className="company-bars-table">
           <caption className="visually-hidden">Exact Invoiced amounts and line counts by company, basis, currency and source</caption>
           <thead><tr><th>Company</th><th>Basis</th><th>Currency</th><th>Source</th><th>Total</th><th>Lines</th></tr></thead>
@@ -374,7 +382,8 @@ function Rows({ view, version, slice, paged, onError, onOpenRow, onShowAllRows }
   return (
     <section aria-label="Rows">
       <h2>Rows</h2>
-      <div className="table-wrap">
+      <p className="invoiced-rows-foot">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
+      <div className="table-wrap" role="region" aria-label="Invoiced rows table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
         <table className="plain-table invoiced-rows-table">
           <thead><tr>{COLUMNS.map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead>
           <tbody>
@@ -437,7 +446,7 @@ function RowDrawer({ row, onClose }) {
         <button type="button" className="btn ghost sm" onClick={onClose} aria-label="Close row details">Close</button>
       </div>
       <div className="drawer-body">
-        <h4>Line facts</h4>
+        <h3>Line facts</h3>
         <div className="facts">
           {facts.map(([label, value]) => (
             <div key={label}><span>{label}</span><b>{value}</b></div>

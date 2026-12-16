@@ -29,7 +29,8 @@ const FRAME_STYLES = `
 .report-frame-chips { align-items: center; }
 .report-frame-slice-chip { display: inline-flex; align-items: center; gap: 8px; }
 .report-frame-slice-chip button { color: var(--accent2); }
-.report-frame-drawer:focus { outline: none; }
+.report-frame-drawer .drawer-body h3 { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--sub); margin: var(--s5) 0 var(--s3); }
+.report-frame-drawer .drawer-body h3:first-child { margin-top: 0; }
 .report-frame-foot { margin-top: var(--s6); }
 `;
 
@@ -101,9 +102,27 @@ export function ReportFrame({
   useEffect(() => {
     if (!drawerOpen) return undefined;
     const onKeyDown = (event) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onCloseDrawer?.();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseDrawer?.();
+        return;
+      }
+      // The drawer is aria-modal: keep Tab inside it, cycling at the ends.
+      // Same focusable pattern as the palette trap in main.jsx, scoped here.
+      if (event.key !== 'Tab') return;
+      const controls = [...(drawerRef.current?.querySelectorAll('input:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])') || [])];
+      const first = controls[0];
+      const last = controls.at(-1);
+      if (!first || !last) {
+        event.preventDefault();
+        return;
+      }
+      if (!drawerRef.current?.contains(document.activeElement)
+        || (event.shiftKey && document.activeElement === first)
+        || (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -138,7 +157,7 @@ export function ReportFrame({
             role="tab"
             id={`${base}-tab-${id}`}
             aria-selected={activeTab === id}
-            aria-controls={`${base}-panel-${id}`}
+            aria-controls={activeTab === id ? `${base}-panel-${id}` : undefined}
             tabIndex={activeTab === id ? 0 : -1}
             className={`tab${activeTab === id ? ' active' : ''}`}
             onClick={() => selectTab(id)}

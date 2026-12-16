@@ -352,7 +352,7 @@ function App({ pages }) {
         }
       }
       if (paletteOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-        const options = [...document.querySelectorAll('.palette-results button')];
+        const options = [...(paletteRef.current?.querySelectorAll('.palette-results button') || [])];
         if (options.length) {
           event.preventDefault();
           const current = options.indexOf(document.activeElement);

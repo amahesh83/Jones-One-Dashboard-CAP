@@ -112,7 +112,14 @@ test('registered report actions work by keyboard and the library fits small scre
   });
   expect(contrastViolations).toEqual([]);
 
-  for (const width of [390, 320]) {
+  // The library also passes the full axe run (not contrast alone) in both themes.
+  const libraryViolations = async () => reopenedLibrary.evaluate(async (element) => {
+    const { violations: found } = await element.ownerDocument.defaultView.axe.run(element);
+    return found.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) }));
+  });
+  expect(await libraryViolations()).toEqual([]);
+
+  for (const width of [680, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await reopenedLibrary.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
@@ -133,4 +140,7 @@ test('registered report actions work by keyboard and the library fits small scre
       expect(geometry.overlaps).toBe(false);
     }
   }
+
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  expect(await libraryViolations()).toEqual([]);
 });

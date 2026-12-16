@@ -1,5 +1,15 @@
 // Smoke test: choose companies, see the card, its explanation and the rows, and export them.
 import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+async function violations(panel) {
+  return panel.evaluate(async (element) => {
+    const result = await element.ownerDocument.defaultView.axe.run(element);
+    return result.violations.map(({ id, impact, help, nodes }) => ({
+      id, impact, help, targets: nodes.map((node) => node.target),
+    }));
+  });
+}
 
 async function openScope(page) {
   const scopeButton = page.locator('.scope-summary');
@@ -30,6 +40,26 @@ test('card, explanation, rows and export', async ({ page }) => {
   const rows = page.getByRole('region', { name: 'Rows' });
   await expect(rows.getByRole('row')).toHaveCount(6); // the heading and five lines
 
+  // The rows wrapper is a keyboard-focusable scroll region at narrow widths.
+  const rowsTable = page.getByRole('region', { name: 'Invoiced rows table' });
+  for (const width of [680, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await rowsTable.evaluate((element) => { element.scrollLeft = 0; });
+    await rowsTable.focus();
+    await expect(rowsTable).toBeFocused();
+    await rowsTable.press('ArrowRight');
+    const dimensions = await rowsTable.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      scrollLeft: element.scrollLeft,
+    }));
+    if (width === 320) expect(dimensions.scrollWidth).toBeGreaterThan(dimensions.clientWidth);
+    if (dimensions.scrollWidth > dimensions.clientWidth) {
+      expect(dimensions.scrollLeft, `invoiced rows scroll at ${width}px`).toBeGreaterThan(0);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+
   // Exports live only on the Exports tab, not on Overview.
   await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Exports' }).click();
@@ -51,6 +81,14 @@ test('tabs switch panels, a bar slice filters rows on the server, and the drawer
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
 
+  // Only the mounted (active) panel is referenced by its tab.
+  const overviewPanelId = await page.getByRole('tab', { name: 'Overview' }).getAttribute('aria-controls');
+  expect(overviewPanelId).toBeTruthy();
+  await expect(page.locator(`#${overviewPanelId}`)).toBeVisible();
+  for (const name of ['Rows', 'Exports']) {
+    await expect(page.getByRole('tab', { name })).not.toHaveAttribute('aria-controls', /.+/);
+  }
+
   // A company bar sets a slice and re-queries Lines on the server with $filter.
   // Predicate on the sliced $filter (GET, company + currency + origin) so the
   // still-in-flight initial unfiltered Overview Lines response cannot satisfy it.
@@ -67,15 +105,37 @@ test('tabs switch panels, a bar slice filters rows on the server, and the drawer
   expect(filter).toMatch(/currency_(document|local) eq '[A-Z]{3}'/);
   expect(filter).toContain('origin eq');
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-controls', /-panel-rows$/);
+  await expect(page.getByRole('tab', { name: 'Overview' })).not.toHaveAttribute('aria-controls', /.+/);
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Rows' }).getByRole('row').first()).toBeVisible();
 
-  // Keyboard: a row button opens the drawer; Esc closes it and returns focus.
+  // Keyboard: a row button opens the drawer; Tab cycles inside it (never
+  // behind the backdrop), Esc closes it and returns focus to the row.
   const rowButton = page.getByRole('region', { name: 'Rows' })
     .getByRole('button', { name: /Details for document/ }).first();
   await rowButton.click();
   const dialog = page.getByRole('dialog', { name: 'Invoice line details' });
   await expect(dialog).toBeVisible();
+  await expect(dialog).toBeFocused();
+  const closeButton = dialog.getByRole('button', { name: 'Close row details' });
+  await page.keyboard.press('Tab');
+  await expect(closeButton).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(closeButton).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(closeButton).toBeFocused();
+
+  // The open drawer passes axe in both themes.
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(dialog)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(rowButton).toBeFocused();
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await rowButton.click();
+  await expect(dialog).toBeVisible();
+  expect(await violations(dialog)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(rowButton).toBeFocused();

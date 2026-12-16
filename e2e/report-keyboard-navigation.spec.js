@@ -122,4 +122,16 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   const palette = page.getByRole('dialog', { name: 'Search pages and actions' });
   await palette.getByLabel('Search pages and actions').press('Escape');
   await expect(page.getByRole('button', { name: /Search/ })).toBeFocused();
+
+  // Exactly 680px is still the mobile width: the menu button shows, Escape
+  // closes the opened menu and returns focus to it.
+  await page.setViewportSize({ width: 680, height: 844 });
+  const boundaryMenuButton = page.locator('.mobile-menu-button');
+  await expect(boundaryMenuButton).toBeVisible();
+  await boundaryMenuButton.focus();
+  await boundaryMenuButton.press('Enter');
+  await expect(boundaryMenuButton).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(boundaryMenuButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(boundaryMenuButton).toBeFocused();
 });

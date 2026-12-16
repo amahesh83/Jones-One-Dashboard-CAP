@@ -1,5 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import axe from 'axe-core';
+
+async function violations(panel) {
+  return panel.evaluate(async (element) => {
+    const result = await element.ownerDocument.defaultView.axe.run(element);
+    return result.violations.map(({ id, impact, help, nodes }) => ({
+      id, impact, help, targets: nodes.map((node) => node.target),
+    }));
+  });
+}
 
 const ADMIN_ROLES = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin'];
 
@@ -444,4 +454,55 @@ test('admin gate: a companies failure settles the gate denied instead of checkin
   await expect(page.getByText('Checking admin access…')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Admin sections' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toHaveCount(0);
+});
+
+test('shell chrome, open palette and upcoming page pass axe in both themes and fit 680px and 320px', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.addScriptTag({ content: axe.source });
+  const shell = page.locator('.app-shell');
+  expect(await violations(shell)).toEqual([]);
+
+  const searchButton = page.getByRole('button', { name: /Search/ });
+  await searchButton.click();
+  const palette = page.getByRole('dialog', { name: 'Search pages and actions' });
+  await expect(palette).toBeVisible();
+  expect(await violations(palette)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(searchButton).toBeFocused();
+
+  // 680px is the mobile breakpoint and 320px the narrowest supported width:
+  // the shell fits without page-level horizontal scrolling at both.
+  for (const width of [680, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth), `shell at ${width}px`).toBe(true);
+    const menuButton = page.getByRole('button', { name: 'Open navigation' });
+    await expect(menuButton).toBeVisible();
+    await menuButton.click();
+    await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.sidebar')).not.toHaveClass(/menu-open/);
+    await expect(menuButton).toBeFocused();
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // The upcoming page passes axe in the light theme.
+  await searchButton.click();
+  const upcomingPalette = page.getByRole('dialog', { name: 'Search pages and actions' });
+  await upcomingPalette.getByLabel('Search pages and actions').fill('Vendors 360');
+  await upcomingPalette.getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();
+  await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
+  const upcoming = page.locator('.upcoming-page');
+  expect(await violations(upcoming)).toEqual([]);
+
+  // Dark theme: shell chrome, upcoming page and open palette all pass axe.
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  expect(await violations(shell)).toEqual([]);
+  expect(await violations(upcoming)).toEqual([]);
+  await searchButton.click();
+  const darkPalette = page.getByRole('dialog', { name: 'Search pages and actions' });
+  await expect(darkPalette).toBeVisible();
+  expect(await violations(darkPalette)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(searchButton).toBeFocused();
 });

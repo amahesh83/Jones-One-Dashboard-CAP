@@ -74,6 +74,29 @@ entity RunMeasures {
       peak_rss_mb : Integer;   // highest resident set since the process started, MB
 }
 
+// Record-level run diagnostics (docs/blank-source-values.md §10 item 2, §11.1 #4, §12): one row per offending
+// record, written in its own transaction after a build rolls back, so a failed build still leaves its records.
+// Every record is stored (no cap here; a STOP offender-list cap is the caller's choice). Keyed by run_id plus a
+// per-run sequence assigned by the writer, so a rebuild (a new run) never doubles the first run's rows.
+entity RunProblems {
+  key run_id            : String(36);
+  key seq               : Integer;
+      measure           : String(32);
+      step              : String(10) not null;   // load | build | stage | publish
+      code              : String(50) not null;   // catalogue code in srv/run-problems.ts
+      outcome           : String(6) not null;    // STOP | LIST | BUCKET
+      company_code      : String(4);
+      table_name        : String(30);
+      field_name        : String(30);
+      document          : String(40);
+      item              : String(20);
+      value             : String(500);
+      amount_document   : Decimal(28, 6);
+      currency_document : String(3);
+      count             : Integer;
+      created_at        : Timestamp not null;
+}
+
 // One row at most: the primary key is the lock. Whether its holder is alive is `Runs.heartbeat_at` of the run behind it (a lock
 // whose run has not beaten for five minutes belongs to a dead process and may be taken over, load/lock.ts). The beat is on the
 // Runs row, not here, because the load's slice transactions touch this row (the fence) and would block a beat on it.

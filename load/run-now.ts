@@ -29,6 +29,7 @@ import { buildPaid } from '../srv/core-paid.ts';
 import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
 import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
 import { refuse } from '../srv/scope.ts';
+import { recordBoundaryProblem } from '../srv/run-problems.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
 import { selectRows } from './sql.ts';
 import { clearUnpublished, planRebuild } from './rebuild.ts';
@@ -387,7 +388,11 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
             done.problem = staged.problem;
           }
         } catch (error) {
-          done.problem = text(error);
+          // Diagnostics boundary (srv/run-problems.ts): a RunProblem keeps its records in RunProblems (written
+          // after any build transaction rolled back) and a value-free summary here; a bare Error is recorded
+          // under unclassified_fallback and its message is kept truncated exactly as before. The step is the
+          // job's build step in F2; a RunProblem from a later slice may carry its own stage/publish step.
+          done.problem = await recordBoundaryProblem(db, run_id, job.measure, 'build', error);
         }
         const mem = memoryMb();
         done.seconds = Math.round((Date.now() - measureStarted) / 100) / 10; done.rss_mb = mem.rss_mb; done.peak_rss_mb = mem.peak_rss_mb;

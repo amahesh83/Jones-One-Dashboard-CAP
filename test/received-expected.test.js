@@ -3,6 +3,7 @@
 // is deliberately duplicated in the two functions (the expected set must never read the app's own CORE
 // rows), so this pins them together: a change to either selection fails here instead of silently diverging.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { buildReceived, expectedReceivedReceipts } from '../srv/core-received.ts';
@@ -31,7 +32,7 @@ async function seed(db, load_id, { headers = [['4500000001', 'F']], items = [['4
   await db.run(INSERT.into('jod.raw.EKKO').entries(headers.map(([EBELN, BSTYP]) => ({
     ...base, load_id, EBELN, BSTYP, BUKRS: 'S001', WAERS: 'BHD', BEDAT: '20260110', WKURS: '2.00000',
   }))));
-  if (items.length) await db.run(INSERT.into('jod.raw.EKPO').entries(items.map(([EBELN, EBELP]) => ({ ...base, load_id, EBELN, EBELP, NETPR: '10.00', PEINH: 1 }))));
+  if (items.length) await db.run(INSERT.into('jod.raw.EKPO').entries(items.map(([EBELN, EBELP]) => ({ ...base, load_id, EBELN, EBELP, NETWR: '100.00', NETPR: '10.00', PEINH: 1 }))));
   await db.run(INSERT.into('jod.raw.EKBE').entries(events.map((row) => ({
     ...base, load_id, VGABE: '1', EBELP: '00010', ZEKKN: '00', GJAHR: '2026', BUZEI: '0001', SHKZG: 'S',
     WAERS: 'BHD', WRBTR: '0.00', DMBTR: '0.00', HSWAE: 'JPY', BPMNG: '1.000', MENGE: '1.000', ...row,
@@ -43,16 +44,14 @@ const keyOf = (row) => KEY_FIELDS.map((field) => String(row[field])).join('\0');
 
 test('expected and built receipt keys agree on category, EKPO item, identity keys and BUDAT', async () => {
   const db = await emptyDb();
-  const load_id = 'parity-load';
+  const load_id = randomUUID();
   await seed(db, load_id, {
     headers: [['4500000001', 'F'], ['4500000002', 'K']],
     items: [['4500000001', '00010'], ['4500000002', '00010']],
     events: [
       { EBELN: '4500000001', BELNR: '5000000001', BUDAT: '20260120' },                   // valid control event: both
-      { EBELN: '4500000001', BELNR: '5000000002', BUDAT: '20260121', HSWAE: 'EUR' },     // selected, unvaluable: expected only
+      { EBELN: '4500000001', BELNR: '5000000002', BUDAT: '20260121', HSWAE: 'EUR' },     // selected, listed: expected only
       { EBELN: '4500000002', BELNR: '5000000003', BUDAT: '20260122' },                   // non-F category: neither
-      { EBELN: '4500000001', BELNR: '', BUDAT: '20260124', HSWAE: 'EUR' },               // blank identity key: neither
-      { EBELN: '4500000001', BELNR: '5000000005', BUDAT: '20261340', HSWAE: 'EUR' },     // unusable BUDAT: neither
     ],
   });
   const expected = await expectedReceivedReceipts(db, load_id);
@@ -68,19 +67,21 @@ test('expected and built receipt keys agree on category, EKPO item, identity key
   assert.deepEqual(KEY_FIELDS.map((field) => validBuilt[field]), KEY_FIELDS.map((field) => validExpected[field]));
   // Every event the build valued is expected (build is a subset of expected).
   for (const key of builtKeys) assert.ok(expectedKeys.has(key), `built receipt ${key} is missing from the expected set`);
-  // The only expected event the build lacks is the HSWAE-mismatch one: expected keeps events the build skips
-  // for a LIST reason later (valuation), which is exactly the difference the diagnosis reports.
+  // The only expected event the build lacks is the HSWAE-mismatch one: expected keeps events the build
+  // lists for a currency reason (valuation), which is exactly the difference the diagnosis reports.
   const mismatchKey = keyOf(expected.find((row) => row.receipt_key === '5000000002'));
   assert.deepEqual([...expectedKeys].filter((key) => !builtKeys.has(key)), [mismatchKey]);
   assert.deepEqual([builtKeys.size, expectedKeys.size], [1, 2]);
-  // Non-F category, blank BELNR and unusable BUDAT: in NEITHER set.
-  for (const receipt_key of ['5000000003', '', '5000000005']) {
-    assert.ok(!expected.some((row) => row.receipt_key === receipt_key), `expected must not hold ${receipt_key || '(blank)'}`);
-    assert.ok(!built.some((row) => row.receipt_key === receipt_key), `built must not hold ${receipt_key || '(blank)'}`);
+  // Non-F category: in NEITHER set. (A blank identity key or an unusable BUDAT on a mismatched-currency
+  // event is no longer a skip: identity and dates are validated first and STOP -- see the refusal table.)
+  for (const receipt_key of ['5000000003']) {
+    assert.ok(!expected.some((row) => row.receipt_key === receipt_key), `expected must not hold ${receipt_key}`);
+    assert.ok(!built.some((row) => row.receipt_key === receipt_key), `built must not hold ${receipt_key}`);
   }
 
   // With category K requested, both select the K event as well.
   await db.run(DELETE.from('jod.core.ReceivedEvents').where({ load_id }));
+  await db.run(DELETE.from('jod.core.DataNotes').where({ load_id }));
   const expectedK = await expectedReceivedReceipts(db, load_id, ['F', 'K']);
   await buildReceived(db, load_id, ['F', 'K']);
   const builtK = await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
@@ -91,11 +92,12 @@ test('expected and built receipt keys agree on category, EKPO item, identity key
   assert.ok(expectedKKeys.has(kKey) && builtKKeys.has(kKey), 'BSTYP K is selected by both when requested');
 });
 
-// Identity and posting-date refusals: HSWAE equals the local currency (T001-WAERS, JPY), so buildReceived
-// gets past its HSWAE-mismatch `continue` and actually reaches these checks. Both selections must refuse
-// the event: expected leaves it out (presentIdentity / date) and the build throws (requireIdentity / date),
-// writing no CORE row. requireIdentity rejects a non-string, a blank value and any untrimmed value; both
-// sides share exactly that predicate, so an untrimmed key is refused, not trimmed into shape.
+// Identity and posting-date refusals: HSWAE equals the local currency (T001-WAERS, JPY), so the receipts
+// are otherwise valuable. Both selections must refuse the event: expected leaves it out (presentIdentity /
+// date) and the build throws (requireIdentity / date), writing no CORE row. requireIdentity rejects a
+// non-string, a blank value and any untrimmed value; both sides share exactly that predicate, so an
+// untrimmed key is refused, not trimmed into shape. Since F4 the build validates identity before its
+// currency classification, so a mismatched HSWAE no longer skips these checks (it is listed instead).
 for (const [label, patch, message] of [
   ['untrimmed BELNR', { BELNR: ' 5000000010 ' }, /receipt document key is missing or malformed/],
   ['untrimmed BUZEI', { BUZEI: ' 0001 ' }, /receipt line key is missing or malformed/],
@@ -110,7 +112,7 @@ for (const [label, patch, message] of [
 ]) {
   test(`drift guard: ${label} is refused by both selections`, async () => {
     const db = await emptyDb();
-    const load_id = `refused-${label.replace(/\W+/g, '-')}`;
+    const load_id = randomUUID();
     await seed(db, load_id, {
       events: [{ EBELN: '4500000001', BELNR: '5000000020', BUDAT: '20260120', HSWAE: 'JPY', ...patch }],
     });
@@ -122,7 +124,7 @@ for (const [label, patch, message] of [
 
 test('an event without its EKPO item is not expected, and the build refuses it leaving no CORE rows', async () => {
   const db = await emptyDb();
-  const load_id = 'missing-item-load';
+  const load_id = randomUUID();
   await seed(db, load_id, { items: [], events: [{ EBELN: '4500000001', BELNR: '5000000009', BUDAT: '20260120' }] });
   assert.deepEqual(await expectedReceivedReceipts(db, load_id), []);
   await assert.rejects(buildReceived(db, load_id), /no PO item/);

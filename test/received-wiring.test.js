@@ -32,7 +32,7 @@ async function seed(db, { mismatch = false } = {}) {
     { load_id, source: 'synthetic', MANDT: '300', EBELN: '4500000001', BUKRS: 'S001', BSTYP: 'F', WAERS: 'BHD', BEDAT: '20260110', WKURS: '2.00000' },
   ]);
   await insert('jod.raw.EKPO', [
-    { load_id, source: 'synthetic', MANDT: '300', EBELN: '4500000001', EBELP: '00010', NETPR: '10.00', PEINH: 1 },
+    { load_id, source: 'synthetic', MANDT: '300', EBELN: '4500000001', EBELP: '00010', NETWR: '100.00', NETPR: '10.00', PEINH: 1 },
   ]);
   const event = (BELNR, BUZEI, BUDAT, BPMNG, HSWAE = 'JPY') => ({
     load_id, source: 'synthetic', MANDT: '300', EBELN: '4500000001', EBELP: '00010', ZEKKN: '00', VGABE: '1',

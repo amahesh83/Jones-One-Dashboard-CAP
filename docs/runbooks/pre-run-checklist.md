@@ -9,8 +9,8 @@ anywhere except on `jod-dev` itself. Do the rows in order; stop at the first one
 | 2 | Redeployed from that head; apps started | `cf apps` shows `jod-srv` and `jod-approuter` started | `end-to-end-test-day.md` |
 | 3 | `jod.load` and `jod.load.controls` are in jod-srv's `CDS_CONFIG` | both appear | `cf env jod-srv` (and `deploy/test.mtaext` in step) |
 | 4 | The JOD_TESTREF read grant exists for the current runtime users | one control view can be read by the app | re-run the GRANT script if a redeploy rotated the users |
-| 5 | DP Agent connected | the remote source answers | DBX: `SELECT COUNT(*) FROM <container>.SRC_T001` is 25 (run as the app's runtime user via the first canary, not as DBADMIN) |
-| 6 | **Canary run** passes: `POST /odata/v4/run/runNow` with `{"canary":"<company>"}` | status `canary`, no table failed, peak memory well under 512 MB, only expected tables empty | `end-to-end-test-day.md`, section "Canary run" |
+| 5 | DP Agent connected | the remote source answers | DBX: `SELECT COUNT(*) FROM <container>.SRC_T001` is 25 (run as the app's runtime user via the first canary in inline mode, not as DBADMIN; under `execution=task` there is no canary — see row 6) |
+| 6 | **Canary run** passes **(inline mode only)**: `POST /odata/v4/run/runNow` with `{"canary":"<company>"}` — **under the go-day config (`execution=task`) skip the canary**: `srv/run-service.ts` (line 56) rejects a canary in task mode with 400 "A canary run needs inline execution". The rebuild path (`{"rebuild":true}`, queued then claimed by a CF task) is unaffected | status `canary`, no table failed, peak memory well under 512 MB, only expected tables empty — or, in task mode, an explicit note that the canary was skipped for this reason | `end-to-end-test-day.md`, section "Canary run" |
 | 7 | Four quick facts proven on `jod-dev` (below) | each answered and written down | DBX / the canary log |
 | 8 | Memory for the full run: the run is started as a CF task with 4 GB | `cf run-task ... -m 4G -k 2G` | `cf-task-run.md` |
 | 9 | `cf logs jod-srv > file` is streaming | the file grows | BAS terminal, started before the run |

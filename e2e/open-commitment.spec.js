@@ -150,8 +150,9 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await expect(panel.getByRole('button', { name: 'More groups' })).toBeVisible();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
 
-  // Today also reads Groups ($top=50) after Show; count only the report's own
-  // $top=200 reads so the pinning assertions below stay on the report read.
+  // Home also reads open-commitment/summary after Show (Show stays on Home);
+  // count only the report's own Groups $top=200 reads so the pinning
+  // assertions below stay on the report read.
   const firstPage = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$top') === '200' && search.get('$skip') === '0');
   expect(firstPage).toHaveLength(1);
   expect(firstPage[0].search.get('companies')).toBe('S001');

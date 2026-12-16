@@ -25,9 +25,10 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
 
   // Opening the menu focuses the first visible tree control: the first
-  // area toggle. Expand Procurement first (Show auto-navigated to Today, a
-  // reference page, so Procurement starts collapsed and renders no report
-  // buttons); only then does Tab reach PO Overview after the area name.
+  // area toggle. Expand Procurement first (Show stays on Home, which is
+  // neither a report nor an area route, so no area auto-expands, Procurement
+  // starts collapsed and renders no report buttons); only then does Tab
+  // reach PO Overview after the area name.
   const firstTreeControl = page.getByRole('button', { name: /Procurement reports/ });
   await expect(firstTreeControl).toBeFocused();
   await expect(firstTreeControl).toHaveAccessibleName('Expand Procurement reports');

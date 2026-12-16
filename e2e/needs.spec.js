@@ -1,21 +1,13 @@
-// ACTIVATES ON WIRING — read this first.
-//
-// NeedsYouPage (app/dashboard/needs.jsx) is a finished component that the shell does not mount
-// yet: main.jsx still renders its placeholder section for the 'needs' nav item, and the nav
-// badge does not exist. These tests are written against the post-wiring shell and FAIL until
-// the wiring lands, by design (the same activates-on-wiring pattern as the Home/area specs built
-// ahead of their shells). The wiring change must:
-//   1. mount <NeedsYouPage view={view} onNavigate={navigate} /> for the Needs you nav item
-//      (route #/needs under UI-3), replacing the placeholder section, so the component's own
-//      <h1>Needs you</h1> is the only h1 on that screen; and
-//   2. show the nav badge (and later Home/area panel counts) only from
-//      fetchNeedsYou(view)?.count — a published count, never a design number and never a zero.
-// Until then every test below fails at the panel assertions. Do not "fix" them by weakening
-// assertions: wire the component, then adjust only selectors if the shell's labels move.
+// NeedsYouPage (app/dashboard/needs.jsx) is wired in the shell at #/needs:
+// the component's own <h1>Needs you</h1> is the page heading, and the nav
+// badge shows only a published fetchNeedsYou(view) count — never a design
+// number and never a zero. The badge number is aria-hidden; the nav button's
+// accessible name carries the count words, so the helpers below match the
+// button by a /^Needs you/ name.
 //
 // Helper states are asserted here at component level (panel text + nav-button badge text +
 // network shape), because fetchNeedsYou is a module export, not a browser global. The requests
-// assertions pin the helper contract the badge will rely on: Coverage read first with the
+// assertions pin the helper contract the badge relies on: Coverage read first with the
 // chosen companies and no expected_version, Groups pinned to the Coverage version, 200-row
 // paging, and verbatim amount text with nulls shown as —. Route mocks follow people.spec.js.
 
@@ -83,7 +75,7 @@ async function openNeeds(page, { scope = true } = {}) {
     await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
     await page.getByRole('button', { name: 'Show' }).click();
   }
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Needs you', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^Needs you\b/ }).click();
   const panel = page.getByRole('region', { name: 'Needs you' });
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('heading', { level: 1, name: 'Needs you' })).toBeVisible();
@@ -92,7 +84,7 @@ async function openNeeds(page, { scope = true } = {}) {
 }
 
 async function navButtonText(page) {
-  return page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Needs you', exact: true }).innerText();
+  return page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^Needs you\b/ }).innerText();
 }
 
 test('without a scope, Needs you asks for a scope and checks nothing', async ({ page }) => {
@@ -170,7 +162,7 @@ test('a published check with no groups is checked-empty, not unavailable', async
   await expect(panel.getByText('No incomplete-origin groups need attention')).toBeVisible();
   await expect(panel.getByText(/returned no incomplete-origin groups for this scope/)).toBeVisible();
   await expect(panel.getByText(/different from the check being unavailable/)).toBeVisible();
-  await expect(panel.getByText(`Data version ${VERSION}`)).toBeVisible();
+  await expect(panel.locator('.needs-version').getByText(`Data version ${VERSION}`)).toBeVisible();
   await expect(panel.getByText(/1 source row/)).toBeVisible();
   await expect(panel.getByText(/3 source rows/)).toBeVisible();
   await expect(panel.getByText(/0 incomplete-origin groups/)).toHaveCount(0);
@@ -197,7 +189,7 @@ test('a published check with groups counts returned rows and shows verbatim tota
 
   await expect(panel.getByText('2 incomplete-origin groups need attention')).toBeVisible();
   await expect(panel.getByText('Needs attention')).toBeVisible();
-  await expect(panel.getByText(`Data version ${VERSION}`)).toBeVisible();
+  await expect(panel.locator('.needs-version').getByText(`Data version ${VERSION}`)).toBeVisible();
   await expect(panel.getByText(/1 source row/)).toBeVisible();
   await expect(panel.getByText(/3 source rows/)).toBeVisible();
 
@@ -211,8 +203,11 @@ test('a published check with groups counts returned rows and shows verbatim tota
   await expect(table.locator('tfoot')).toHaveCount(0);
   await expect(panel.getByText('incomplete-origin-v1')).toHaveCount(0);
 
-  // The badge shows this published count only, from fetchNeedsYou's returned-row count.
+  // The badge shows this published count only, from fetchNeedsYou's returned-row count:
+  // the visible number is aria-hidden and the button's accessible name carries the words.
   expect(await navButtonText(page)).toMatch(/\b2\b/);
+  await expect(page.getByRole('navigation', { name: 'Primary' })
+    .getByRole('button', { name: 'Needs you, 2 incomplete-origin groups' })).toBeVisible();
 
   const coverageReads = mock.requests.filter(({ path }) => path.endsWith('/Coverage'));
   const groupReads = mock.requests.filter(({ path }) => path.endsWith('/Groups'));

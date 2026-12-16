@@ -33,21 +33,19 @@ async function mockFeeds(page, { response = { value: feeds }, failOnce = false }
   return requests;
 }
 
-async function openScope(page) {
-  const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+const ADMIN_ROLES = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin'];
+
+async function mockMyAccess(page, roles = ADMIN_ROLES) {
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ roles }),
+  }));
 }
 
 async function openFeeds(page) {
+  await mockMyAccess(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await openScope(page);
-  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
-  await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
   await page.getByRole('tab', { name: 'Data catalogue' }).click();
   await expect(page.getByRole('tab', { name: 'Data catalogue' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toBeVisible();
@@ -63,6 +61,10 @@ async function violations(panel) {
 test('catalogue shows metadata only, truthful statuses, searchable fields, and keyboard access', async ({ page }) => {
   const requests = await mockFeeds(page);
   await openFeeds(page);
+  await expect(page.getByRole('heading', { name: 'Data Feeds', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  const adminSections = page.getByRole('navigation', { name: 'Admin sections' });
+  await expect(adminSections.getByRole('button', { name: 'Data Feeds', exact: true })).toHaveAttribute('aria-current', 'page');
   const panel = page.getByRole('region', { name: 'Data Feeds catalogue' });
   await expect(panel.getByRole('columnheader', { name: 'Stored table' })).toBeVisible();
   await expect(panel.getByRole('row', { name: /SAPPCE_TDPC01 \/SAPPCE\/TDPC01 Synthetic only/ })).toBeVisible();
@@ -141,12 +143,10 @@ test('loading and empty catalogue states do not fabricate table availability or 
     await waiting;
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }) });
   });
+  await mockMyAccess(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await openScope(page);
-  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
-  await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
   await page.getByRole('tab', { name: 'Data catalogue' }).click();
   const panel = page.getByRole('region', { name: 'Data Feeds catalogue' });
   await expect(panel.getByRole('status')).toHaveText('Loading feed catalogue…');

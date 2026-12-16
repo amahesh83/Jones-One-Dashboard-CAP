@@ -69,8 +69,7 @@ const summaryUrl = (service, view) => `odata/v4/${service}/summary(companies=${t
 
 // One fetcher per `call` key in areas.js. Each returns { payload, meta } where payload is the
 // service result object for summary calls or the rows array for entity reads. Dependent reads
-// mirror their report pages: supplierSpend is pinned to the Invoiced summary version it follows,
-// as on the Today page.
+// mirror their report pages: supplierSpend is pinned to the Invoiced summary version it follows.
 const FETCHERS = {
   'invoiced-summary': async (view, signal) => summaryPayload(await readJson(summaryUrl('invoiced', view), signal)),
   'paid-summary': async (view, signal) => summaryPayload(await readJson(summaryUrl('paid', view), signal)),
@@ -401,7 +400,7 @@ function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, 
         </div>
         <span className="spacer" />
         <button type="button" className="linkish" onClick={() => onNavigate(descriptor.reportId)}
-          aria-label={`Open the ${reportTitle} report`}>
+          aria-label={`Open report — the ${reportTitle} report`}>
           Open report <span aria-hidden="true">→</span>
         </button>
       </div>
@@ -430,7 +429,7 @@ function KpiCard({ descriptor, result, hasScope, reportTitle, onNavigate, onRetr
           <p className="kpi-exact" title={exact}>{exact}</p>
           <p className="kpi-status">
             <button type="button" className="linkish" onClick={() => onNavigate(descriptor.reportId)}
-              aria-label={`Open the ${reportTitle} report`}>
+              aria-label={`Open report — the ${reportTitle} report`}>
               Open report <span aria-hidden="true">→</span>
             </button>
           </p>
@@ -468,7 +467,7 @@ function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onR
                 <span className={`area-bar-fill${String(bar.value).startsWith('-') && bar.value !== '0' ? ' negative' : ''}`}
                   style={{ width: `${widths[index]}%` }} />
               </span>
-              <span className="area-bar-value">{bar.value}{bar.currency ? ` ${bar.currency}` : ''}</span>
+              <span className="area-bar-value">{' '}{bar.value}{bar.currency ? ` ${bar.currency}` : ''}</span>
             </button>
           ))}
         </div>
@@ -484,15 +483,17 @@ function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onR
 function SidePanels({ reports, comingLater, needsYou, onNavigate }) {
   return (
     <aside className="area-side" aria-label="Area links and actions">
+      {/* needsYou.count is the shell's whole-scope published count, not a per-area count;
+          the panel copy says "across all companies in scope" so it never claims this area. */}
       {needsYou !== undefined && needsYou !== null && (
         <section className="card" aria-label="Needs you">
           <h2>Needs you</h2>
           {needsYou.count > 0 ? (
-            <p><span className="area-needs-count">{needsYou.count}</span>{needsYou.label ?? 'items need attention in this area'}</p>
+            <p><span className="area-needs-count">{needsYou.count}</span>{needsYou.label ?? 'items need attention across all companies in scope'}</p>
           ) : needsYou.count === 0 ? (
-            <p>No items need you in this area for this scope.</p>
+            <p>No items need you across all companies in scope.</p>
           ) : (
-            <p>{needsYou.label ?? 'Needs attention in this area'}</p>
+            <p>{needsYou.label ?? 'Needs attention across all companies in scope'}</p>
           )}
         </section>
       )}

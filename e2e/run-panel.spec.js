@@ -37,21 +37,19 @@ async function mockRuns(page, { status = 200, rows = [finished] } = {}) {
   return state;
 }
 
-async function openScope(page) {
-  const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+const ADMIN_ROLES = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin'];
+
+async function mockMyAccess(page, roles = ADMIN_ROLES) {
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ roles }),
+  }));
 }
 
-async function open(page) {
+async function open(page, roles = ADMIN_ROLES) {
+  await mockMyAccess(page, roles);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await openScope(page);
-  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
-  await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
   await page.getByRole('tab', { name: 'Run & publish' }).click();
   await expect(page.getByRole('tab', { name: 'Run & publish' })).toHaveAttribute('aria-selected', 'true');
 }
@@ -179,7 +177,7 @@ test('a refused start (a run is already going) says so in plain words', async ({
 
 test('someone who is not an admin sees no run panel and no error', async ({ page }) => {
   await mockRuns(page, { status: 403 });
-  await open(page);
+  await open(page, ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical']);
   await page.getByRole('tab', { name: 'Data catalogue' }).click();
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Run now and progress' })).toHaveCount(0);
@@ -209,16 +207,18 @@ test('a queued run (waiting for a task) says so, blocks a second start, keeps po
 
 test('the run panel opens with no company scope chosen, so the very first run can be started and followed', async ({ page }) => {
   await mockRuns(page, { rows: [] });
+  await mockMyAccess(page);
   await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }) }));
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
   await page.getByRole('tab', { name: 'Run & publish' }).click();
   const panel = page.getByRole('region', { name: 'Run now and progress' });
   await expect(panel.getByText('No run has been started yet.')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Start run now' })).toBeEnabled();
   await expect(page.getByText('Choose a scope to continue')).toHaveCount(0);
   await expect(page.getByText(/Works without a company scope/)).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 });
 
 test('other report pages still ask for a company scope', async ({ page }) => {

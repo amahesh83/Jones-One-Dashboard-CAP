@@ -1,11 +1,13 @@
 import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
 import { distinctNumbers, inBlocks, PO_BLOCK } from './raw-blocks.ts';
-import { calculateReceivedEvent } from './measures/received.ts';
+import { calculateReceivedDocument, calculateReceivedEvent } from './measures/received.ts';
 import { addDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { poLedger } from './po-ledger.ts';
 import { addTo } from './group.ts';
 import type { ReceivedReceiptRow } from './received-diagnosis.ts';
-import { currencyPlaces, tcurxCompleteForLoad } from './source-values.ts';
+import { receivedExceptionNotes, type ReceivedException } from './received-exceptions.ts';
+import { currencyCode, currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
 
 const date = (value: string, label: string): string => {
   if (!/^\d{8}$/.test(value) || value === '00000000') throw new Error(`Received ${label} is invalid`);
@@ -34,8 +36,35 @@ export interface ReceivedControl {
   company_code: string; period: string; basis: string; currency: string; lines: number; total: string;
 }
 
-/** Build Received CORE from the RAW rows of one load (synthetic or a real extract); foreign conversion has no missing-factor fallback. */
-export async function buildReceived(db: any, load_id: string, categories: string[] = ['F'], options: { block?: number } = {}): Promise<void> {
+export interface ReceivedBuild {
+  /**
+   * The receipts left out (LIST), one per receipt: blank PO currency, no PO rate, or a receipt history
+   * currency that is blank or not the company currency. Counted receipts are the ReceivedEvents rows.
+   */
+  exceptions: ReceivedException[];
+}
+
+/**
+ * Build Received CORE from the RAW rows of one load (synthetic or a real extract).
+ *
+ * PO-line eligibility comes from the PO ledger (poLedger, no year: every PO of the load), and only its
+ * eligibility decision is read -- never its received/invoiced/valuation figures. The ledger's STOPs
+ * propagate. Its exclusions are applied per the F4 rulings:
+ * - 'unknown category': the line is out of the PO measures, so its receipts are out of Received too.
+ * - 'negative net': IGNORED. Received values a receipt from NETPR x BPMNG, never from the line net, so a
+ *   receipt on a negative-net line still counts (documented here and in the PR).
+ * - 'history currency': IGNORED for receipt eligibility (D3, per receipt): a bad VGABE=2 invoice currency
+ *   on the line never drops a good goods receipt.
+ * - 'no PO rate': re-classified per receipt below -- blank PO currency first, then no rate.
+ *
+ * Per VGABE=1 receipt, structural, format and amount inputs are checked FIRST (identity keys, SHKZG,
+ * TCURX places, BPMNG/NETPR/PEINH, PO and posting dates): any failure STOPs the whole build atomically
+ * (nothing of the block, or its list, is left behind). Only then is the receipt classified, in this
+ * precedence: blank PO currency, no PO rate, receipt history currency, counted.
+ */
+export async function buildReceived(
+  db: any, load_id: string, categories: string[] = ['F'], options: { block?: number } = {},
+): Promise<ReceivedBuild> {
   const { SELECT, INSERT } = (cds as any).ql;
   if (!categories.length || categories.some((category) => !['F', 'K', 'L'].includes(category))) {
     throw new Error('Received categories must be a nonempty subset of F, K and L');
@@ -57,9 +86,16 @@ export async function buildReceived(db: any, load_id: string, categories: string
     const key = `${factor.KURST}\0${factor.FCURR}\0${factor.TCURR}`;
     addTo(byPair, key, factor);
   }
+  // Eligibility from the ledger only (see the header): its lines are in the PO measures, its exclusions are
+  // what it could not value. Anything else it raises (a malformed currency, an ambiguous rate, a missing
+  // company currency, a broken deletion indicator) is a STOP for Received too.
+  const ledger = await poLedger(db, load_id);
+  const ledgerReason = new Map<string, string>();
+  for (const line of ledger.excluded) ledgerReason.set(`${line.document_key}\0${line.line_key}`, line.reason);
   // Receipts (goods-receipt history) and the items they belong to are read per block of PO numbers and written per block inside one
   // transaction: a rule that fails anywhere still leaves nothing behind, and memory holds one block of raw rows.
   const numbers = await distinctNumbers(db, 'EKBE', { load_id, source: load.source, MANDT: load.client, VGABE: '1' });
+  const exceptions: ReceivedException[] = [];
   await db.tx(async (tx: any) => {
     for (const block of inBlocks(numbers, options.block ?? PO_BLOCK)) {
       const [items, events] = await Promise.all([
@@ -76,47 +112,79 @@ export async function buildReceived(db: any, load_id: string, categories: string
         const lineKey = requireIdentity(event.EBELP, 'PO line key');
         const item = poItems.get(`${orderKey}\0${lineKey}`) as any;
         if (!item) throw new Error('Received event has no PO item');
-        const localCurrency = companyCurrency.get(order.BUKRS) as string | undefined;
-        if (!localCurrency || !/^[A-Z]{3}$/.test(localCurrency) || !/^[A-Z]{3}$/.test(order.WAERS)) {
-          throw new Error('Received company or PO currency is missing');
-        }
-        if (!event.HSWAE || !/^[A-Z]{3}$/.test(event.HSWAE)) throw new Error('Received local event currency is missing');
-        // The reference collector excludes explicit company-currency mismatches before valuation.
-        if (event.HSWAE !== localCurrency) continue;
+        // The ledger's eligibility decision, with the F4 rulings on its exclusion reasons (header above).
+        if (ledgerReason.get(`${orderKey}\0${lineKey}`) === 'unknown category') continue;
+        // Structural, format and amount inputs first: a failure here is a STOP, never a listed row.
+        const companyCurrencyCode = companyCurrency.get(order.BUKRS) as string | undefined;
+        if (!companyCurrencyCode) throw new Error('Received company is missing from T001');
+        const localCurrency = currencyCode(companyCurrencyCode);
+        if (!localCurrency) throw new Error('Received company currency is blank');
+        const poCurrency = sapBlank(order.WAERS) ? null : currencyCode(order.WAERS);
+        const documentPlaces = poCurrency === null ? null : currencyPlaces(poCurrency, places, tcurxComplete);
+        const localPlaces = currencyPlaces(localCurrency, places, tcurxComplete);
         const yearKey = requireIdentity(event.GJAHR, 'fiscal year key');
         const receiptKey = requireIdentity(event.BELNR, 'receipt document key');
         const receiptLine = requireIdentity(event.BUZEI, 'receipt line key');
         const accountAssignment = requireIdentity(event.ZEKKN, 'account-assignment key');
         if (!['S', 'H'].includes(event.SHKZG)) throw new Error('Received debit/credit indicator is invalid');
-        const documentPlaces = currencyPlaces(order.WAERS, places, tcurxComplete);
-        const localPlaces = currencyPlaces(localCurrency, places, tcurxComplete);
-        const price = shiftDecimal(parseDecimal(String(item.NETPR)), 2 - documentPlaces);
-        const documentDate = date(String(order.BEDAT), 'PO date');
-        const input: any = {
-          quantity: String(event.BPMNG), net_price: toFixedDecimal(price, Math.max(price.scale, documentPlaces)),
-          price_unit: String(item.PEINH), currency_document: order.WAERS, currency_local: localCurrency,
-          currency_decimals: { [order.WAERS]: documentPlaces, [localCurrency]: localPlaces }, shkzg: event.SHKZG,
-        };
-        if (order.WAERS !== localCurrency) {
-          const matching = (byPair.get(`M\0${order.WAERS}\0${localCurrency}`) ?? []).map((factor: any) => ({
+        const poDate = date(String(order.BEDAT), 'PO date');
+        const postingDate = date(String(event.BUDAT), 'receipt posting date');
+        // NETPR is in external PO currency units (TCURX shift happens before the pure calculation); the
+        // parse itself also STOPs a blank or malformed price, even when there is no PO currency.
+        const storedPrice = parseDecimal(String(item.NETPR));
+        const price = documentPlaces === null ? storedPrice : shiftDecimal(storedPrice, 2 - documentPlaces);
+        const priceText = toFixedDecimal(price, Math.max(price.scale, documentPlaces ?? 2));
+        // The document leg is the same rounding as the valuation (never a second copy of the rule). It is
+        // null for a blank PO currency, but the inputs are validated first all the same.
+        const documentAmount = calculateReceivedDocument({
+          quantity: String(event.BPMNG), net_price: priceText, price_unit: String(item.PEINH),
+          currency_document: poCurrency,
+          currency_decimals: { ...(poCurrency === null ? {} : { [poCurrency]: documentPlaces as number }), [localCurrency]: localPlaces },
+          shkzg: event.SHKZG,
+        });
+        // Classification, in precedence order.
+        let code: ReceivedException['code'] | null = null;
+        let rate: { exchange_rate: string; from_factor: string; to_factor: string } | null = null;
+        if (poCurrency === null) code = 'blank_po_currency';
+        else if (poCurrency !== localCurrency) {
+          const matching = (byPair.get(`M\0${poCurrency}\0${localCurrency}`) ?? []).map((factor: any) => ({
             factor, valid: factorDate(String(factor.GDATU)),
-          })).filter(({ valid }) => valid <= documentDate).sort((a, b) => b.valid.localeCompare(a.valid));
-          if (!matching.length) throw new Error('Received PO has no rate-type-M factors valid on its PO date');
+          })).filter(({ valid }) => valid <= poDate).sort((a, b) => b.valid.localeCompare(a.valid));
           if (matching.length > 1 && matching[0].valid === matching[1].valid) throw new Error('Received PO has ambiguous TCURF factors');
-          const found = matching[0].factor;
-          input.exchange_rate = String(order.WKURS);
-          input.from_factor = String(found.FFACT);
-          input.to_factor = String(found.TFACT);
+          if (!matching.length || order.WKURS == null || sapBlank(order.WKURS) || Number(order.WKURS) === 0) code = 'no_po_rate';
+          else rate = { exchange_rate: String(order.WKURS), from_factor: String(matching[0].factor.FFACT), to_factor: String(matching[0].factor.TFACT) };
         }
-        const valued = calculateReceivedEvent(input);
+        if (!code && (sapBlank(event.HSWAE) || event.HSWAE !== localCurrency)) code = 'history_currency_mismatch';
+        if (code) {
+          exceptions.push({
+            code, company_code: String(order.BUKRS), document_key: orderKey, line_key: lineKey,
+            year_key: yearKey, receipt_key: receiptKey, receipt_line: receiptLine, account_assignment: accountAssignment,
+            posting_date: postingDate,
+            field_value: code === 'blank_po_currency' ? '' : code === 'no_po_rate' ? String(order.WKURS ?? '') : String(event.HSWAE ?? ''),
+            ...(poCurrency === null ? {} : { currency_document: poCurrency }),
+            ...(documentAmount === null ? {} : { amount_document: documentAmount }),
+            currency_local: localCurrency,
+          });
+          continue;
+        }
+        const valued = calculateReceivedEvent({
+          quantity: String(event.BPMNG), net_price: priceText, price_unit: String(item.PEINH),
+          currency_document: poCurrency as string, currency_local: localCurrency,
+          currency_decimals: { [poCurrency as string]: documentPlaces as number, [localCurrency]: localPlaces },
+          shkzg: event.SHKZG, ...(rate ?? {}),
+        });
         rows.push({ load_id, company_code: order.BUKRS, document_key: orderKey, line_key: lineKey,
           year_key: yearKey, receipt_key: receiptKey, receipt_line: receiptLine,
-          account_assignment: accountAssignment, posting_date: date(String(event.BUDAT), 'receipt posting date'),
-          ...valued });
+          account_assignment: accountAssignment, posting_date: postingDate, ...valued });
       }
       if (rows.length) await tx.run(INSERT.into('jod.core.ReceivedEvents').entries(rows));
     }
+    // The listed receipts' counts and amounts, in the same transaction as the CORE rows: a STOP anywhere
+    // rolls all of it back, so there is never a partial CORE, DataNotes or list.
+    const notes = receivedExceptionNotes(load_id, exceptions);
+    if (notes.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(notes));
   });
+  return { exceptions };
 }
 
 /** The same non-throwing identity predicate `requireIdentity` enforces, for rows the diagnosis simply cannot key. */
@@ -130,16 +198,16 @@ const presentIdentity = (value: unknown): value is string =>
  * `buildReceived` applies before valuation: the PO header exists, its BSTYP is one of `categories`
  * (default F, as the run job builds), the PO item exists, and every identity key buildReceived requires
  * (EBELN, EBELP, GJAHR, BELNR, BUZEI, ZEKKN) is present. Everything after that in buildReceived is
- * valuation and is deliberately NOT applied: an event buildReceived skips on its HSWAE/local-currency
- * mismatch `continue`, or would refuse on blank/invalid currency or with no rate, is still expected here
- * (those are F4's LIST reasons; the F3 diagnosis only compares which receipt keys each side holds).
- * Amounts are never fabricated: the engine groups on keys and currencies only, so they stay absent.
- * Currencies pass through as loaded (EKKO-WAERS for DOCUMENT, T001-WAERS for LOCAL), validity unchecked.
- * An event that cannot be shaped at all -- no header or item to take company/currencies from, a missing
- * identity key, or a BUDAT that is not a usable receipt posting date, so no period group exists -- is left
- * out. (buildReceived refuses the header/item/identity cases for every event it values; a mismatched
- * event missing an identity key is skipped by buildReceived too and cannot be keyed here either.) Big tables are read
- * in PO blocks exactly like buildReceived, so only one block of RAW rows is held at a time.
+ * valuation and is deliberately NOT applied: a receipt buildReceived lists (blank PO currency, no rate,
+ * history currency) is still expected here (those are the F4 LIST reasons; the F3 diagnosis only compares
+ * which receipt keys each side holds). Amounts are never fabricated: the engine groups on keys and
+ * currencies only, so they stay absent. Currencies pass through as loaded (EKKO-WAERS for DOCUMENT,
+ * T001-WAERS for LOCAL), validity unchecked. An event that cannot be shaped at all -- no header or item to
+ * take company/currencies from, a missing identity key, or a BUDAT that is not a usable receipt posting
+ * date, so no period group exists -- is left out. (buildReceived refuses the header/item/identity cases for
+ * every event it reaches; a listed event missing an identity key is refused too, since validation comes
+ * first.) Big tables are read in PO blocks exactly like buildReceived, so only one block of RAW rows is
+ * held at a time.
  */
 export async function expectedReceivedReceipts(
   db: any, load_id: string, categories: string[] = ['F'], options: { block?: number } = {},

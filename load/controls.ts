@@ -9,8 +9,8 @@ export interface ControlContext {
   db: any; load_id: string; year: string; client: string;
   /**
    * The run driving this job, when there is one (load/run-now.ts executeRun); jobs thread it to
-   * their stage call for diagnosis records. The run that records diagnostics (F5): optional, so a
-   * direct test or script call needs no run.
+   * their stage call for diagnosis records.
+   * The run that records diagnostics (F5): optional, so a direct test or script call needs no run.
    */
   run_id?: string;
 }

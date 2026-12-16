@@ -19,6 +19,8 @@ import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { COMMITTED_FIELDS, PERIOD_FIELDS, reconcileRow, type ControlAdjustment, type ControlFields, type PeriodMode } from './measures/reconcile.ts';
+import { sapBlank, tcurxCompleteForLoad } from './source-values.ts';
+import { adjustExpected, persistMeasureExceptions, withMarkers, type MeasureException } from './measure-exceptions.ts';
 
 const VERSIONS = 'jod.mart.Versions';
 const ACTIVE = 'jod.mart.Active';
@@ -78,17 +80,22 @@ export function differenceHints(actual: ControlTotal[], expected: ControlTotal[]
 
 // Companies and months the live version holds that the new one lacks. Names only, never amounts.
 // A company or month that really leaves the scope is a reviewed code change, not a flag (design note 4, R1).
-// Only the UNVALUED listed-line marker is discounted: it annotates a group and never claims one.
-// AGEING and COVERAGE are left in, because for commitment ageing / PO counts they can be the only
-// ControlTotals row a company has: ignoring them would switch this guard off for those measures.
+// On the live side the UNVALUED listed-line marker is discounted: it annotates a group and never claims one,
+// so a leftover marker must not force a later version to keep its company/month (test/publish.test.js).
+// On the new side it is kept: when every line of a company/month is listed, the marker is the only
+// ControlTotals row that still stands for the group, and dropping it would refuse an all-listed
+// publish (test/received-blank.test.js); a marker beside a valued group is harmless there.
+// AGEING and COVERAGE are never discounted, because for commitment ageing / PO counts they can be the
+// only ControlTotals row a company has: ignoring them would switch this guard off for those measures.
 async function dropped(tx: any, measure: string, live: number, next: number): Promise<string[]> {
   const { SELECT } = (cds as any).ql;
-  const groups = async (version: number): Promise<Set<string>> => new Set<string>((await tx.run(SELECT.from('jod.mart.ControlTotals')
-    .columns('company_code', 'period', 'basis', 'currency', 'total').where({ measure, version })))
-    .filter((c: any) => !(isMarker(c) && String(c.basis) === 'UNVALUED'))
-    .map((c: any) => `${c.company_code} ${c.period}`));
-  const [held, wanted] = [await groups(live), await groups(next)];
-  return [...held].filter((key) => !wanted.has(key)).sort();
+  const rows = async (version: number): Promise<any[]> => tx.run(SELECT.from('jod.mart.ControlTotals')
+    .columns('company_code', 'period', 'basis', 'currency', 'total').where({ measure, version }));
+  const key = (c: any): string => `${c.company_code} ${c.period}`;
+  const listedOnly = (c: any): boolean => isMarker(c) && String(c.basis) === 'UNVALUED';
+  const held = new Set<string>((await rows(live)).filter((c) => !listedOnly(c)).map(key));
+  const wanted = new Set<string>((await rows(next)).map(key));
+  return [...held].filter((group) => !wanted.has(group)).sort();
 }
 
 export interface StageOptions {
@@ -216,9 +223,16 @@ export async function rollbackChain(db: any, measure: string): Promise<number[]>
 }
 
 // Invoiced: the totals come from its CORE lines, in each company's own currency decimals.
-export function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+export interface InvoicedStageOptions {
+  run_id?: string;
+  exceptions?: MeasureException[];
+}
+export async function stageInvoiced(db: any, load_id: string, expected: ControlTotal[], options: InvoicedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
-  return stageMeasure(db, 'invoiced', load_id, expected, async (load) => {
+  const exceptions = options.exceptions ?? [];
+  const adjusted = withMarkers(adjustExpected(expected, exceptions, 'total'), exceptions, 'total');
+  await persistMeasureExceptions(db, { run_id: options.run_id, load_id, measure: 'invoiced' }, exceptions);
+  return stageMeasure(db, 'invoiced', load_id, adjusted, async (load) => {
     const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
     const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {
       const row = { ...line };
@@ -228,10 +242,15 @@ export function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]
     });
     const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
     const decimals = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
-    return controlTotals(rows, {
-      company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, r.WAERS])),
-      currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)])),
+    // The same raw CURRDEC and completeness the build read: a null stays null (never Number(null) = 0),
+    // and a missing TCURX row is only defaulted when this load's extract is known complete.
+    const totals = controlTotals(rows, {
+      // Same rule as the build: a SAP blank (all spaces too) is an absent company currency, never a code.
+      company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, sapBlank(r.WAERS) ? '' : String(r.WAERS).trim()])),
+      currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, r.CURRDEC == null ? null : Number(r.CURRDEC)])),
+      tcurx_complete: await tcurxCompleteForLoad(db, load_id),
     });
+    return withMarkers(totals, exceptions, 'total');
   });
 }
 export const publishInvoiced = (db: any, version: number): Promise<void> => publishMeasure(db, 'invoiced', version);

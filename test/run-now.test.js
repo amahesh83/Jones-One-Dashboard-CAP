@@ -398,8 +398,8 @@ test('Received is built from the loaded receipts and checked against the source 
   assert.equal(await activeVersion(wrong, 'received'), null);
 });
 
-test('the Received key-diff is recorded under the run id runNow returns', async () => {
-  // The same reference totals as the test above (a synthetic build of the same files), so the stage still checks out.
+test('the Received key-diff and the listed receipt are recorded under the run id runNow returns, and the money hold keeps the last-good result', async () => {
+  // The same reference totals as the test above (a synthetic build of the same files).
   const ref = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
   ref.model = cds.compile.for.nodejs(model);
   const refLoad = await loadSynthetic(ref, 'purchasing');
@@ -410,21 +410,31 @@ test('the Received key-diff is recorded under the run id runNow returns', async 
 
   const db = await fresh(null, 'purchasing');
   await db.run("INSERT INTO SRC_TCURF (MANDT, KURST, FCURR, TCURR, GDATU, FFACT, TFACT) VALUES ('300','M','BHD','JPY','79739898',1,1)");
-  // One fully keyed receipt buildReceived skips on its HSWAE/local-currency mismatch: the expected set keeps it,
-  // so the key-diff must record it as only_in_control under the run id executeRun threads to the stage.
+  // One fully keyed receipt whose history currency is not the company currency: F4 lists it
+  // (history_currency_mismatch). Its local money cannot be taken out of the source total, so the
+  // version must be held -- never published with a fabricated local amount.
   await db.run("INSERT INTO SRC_EKBE (MANDT, EBELN, EBELP, ZEKKN, VGABE, GJAHR, BELNR, BUZEI, BUDAT, SHKZG, WAERS, WRBTR, DMBTR, HSWAE, BPMNG, MENGE) VALUES ('300','4500000001','00010','00','1','2026','5000000199','0001','20260127','S','BHD','0.00','0.00','EUR','9.000','9.000')");
   await addRelation(db, 'EXP_REC', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], totals.map(toRow));
   const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['received'], controls: configuredControls({ received: { relation: 'EXP_REC', columns } }) });
-  assert.deepEqual([result.status, result.measures.map((m) => [m.measure, m.status])], ['published', [['received', 'published']]], 'diagnosis changes no run outcome');
+  assert.deepEqual([result.status, result.measures.map((m) => [m.measure, m.status])], ['failed', [['received', 'not-published']]], 'the unexplained local money holds the version');
+  assert.match(result.measures[0].problem, /Control totals differ/);
+  assert.equal(await activeVersion(db, 'received'), null, 'nothing goes live');
 
-  // The diagnosis rows are stored in the database under the run id the run returned (executeRun's ControlContext
-  // run_id reaches load/run-now.ts's stageReceived call), not under a random id and not only in memory.
+  // The problem rows are stored in the database under the run id the run returned (executeRun's
+  // ControlContext run_id reaches load/run-now.ts's received job and stage), not under a random id and
+  // not only in memory: the F4 exception first, then the F3 key-diff of the same receipt.
   const problems = await db.run(SELECT.from('jod.load.RunProblems').where({ run_id: result.run_id }).orderBy('seq'));
-  assert.deepEqual(problems.map((r) => [r.measure, r.step, r.code, r.outcome, r.value.split('|').slice(1, 5)]), [
-    ['received', 'stage', 'control_mismatch', 'LIST', ['only_in_control', '2026-01', 'DOCUMENT', 'BHD']],
-    ['received', 'stage', 'control_mismatch', 'LIST', ['only_in_control', '2026-01', 'LOCAL', 'JPY']],
+  assert.deepEqual(problems.map((r) => [r.measure, r.step, r.code, r.outcome]), [
+    ['received', 'build', 'history_currency_mismatch', 'LIST'],
+    ['received', 'stage', 'control_mismatch', 'LIST'],
+    ['received', 'stage', 'control_mismatch', 'LIST'],
   ]);
-  for (const problem of problems) assert.match(problem.value, /\|5000000199\|0001\|/);
+  assert.match(problems[0].value, /^v1\|EUR\|2026\|5000000199\|0001\|00\|2026-01-27\|JPY$/);
+  assert.deepEqual(problems.slice(1).map((r) => r.value.split('|').slice(1, 5)), [
+    ['only_in_control', '2026-01', 'DOCUMENT', 'BHD'],
+    ['only_in_control', '2026-01', 'LOCAL', 'JPY'],
+  ]);
+  for (const problem of problems.slice(1)) assert.match(problem.value, /\|5000000199\|0001\|/);
 });
 
 test('older POs that the year\'s events point to are loaded but do not enter Committed', async () => {
@@ -1563,6 +1573,33 @@ test('a rebuild builds again a measure whose version failed, on the kept load an
   assert.equal((await db.run(SELECT.from('jod.raw.EKBE'))).length, rawBefore, 'RAW unchanged');
   assert.equal((await db.run(SELECT.from('jod.raw.Loads'))).length, 1, 'no second load');
   assert.deepEqual(await lock(db), []);
+});
+
+test('a rebuild through the run clears a measure\'s report and writes each listed row once', async () => {
+  const db = await fresh(TOTALS.map((r) => (r[0] === 'S002' && r[2] === 'DOCUMENT' ? [...r.slice(0, 5), 101] : r)));
+  // One blank local currency: the build lists it, so the failed attempt writes DataNotes.
+  await db.run("UPDATE SRC_EKBE SET HSWAE = '' WHERE BELNR = '5100000002' AND BUZEI = '000001'");
+  const first = await runNow(db, 'admin1', config());
+  assert.equal(first.measures[0].status, 'not-published');
+  const notes = () => db.run(SELECT.from('jod.core.DataNotes').where({ load_id: first.load_id, measure: 'invoiced' }).orderBy('reason'));
+  const before = await notes();
+  assert.equal(before.length > 0, true);
+  // The outside totals are now right; the source is no longer read, so only a rebuild can build it again.
+  await db.run('DELETE FROM EXP_INV');
+  for (const row of TOTALS) await db.run(`INSERT INTO EXP_INV VALUES (${row.map((v) => (typeof v === 'string' ? `'${v}'` : v)).join(', ')})`);
+  const second = await runNow(db, 'admin2', { ...config(), rebuild: true });
+  const outcome = (measure) => second.measures.find((m) => m.measure === measure);
+  assert.deepEqual([outcome('invoiced').status, second.load_id], ['published', first.load_id], 'the same kept load, no new one');
+  assert.equal(await activeVersion(db, 'invoiced'), 2);
+  assert.deepEqual(await notes(), before, 'the report is cleared and written once, never doubled');
+  // Invoiced is a dependent's input, so the rebuild plans fiscal periods too. The listed row is left out of the
+  // invoice lines, and only Invoiced's own check counts the listed rows in (the adjusted control); fiscal periods
+  // are checked against the source's unadjusted totals, so they differ and it is honestly not published. The run
+  // is partial: that is the expected outcome of this synthetic setup, not a silent success.
+  assert.deepEqual(second.measures.map((m) => m.measure), ['invoiced', 'fiscal-periods'], 'the dependent is planned with it');
+  assert.equal(outcome('fiscal-periods').status, 'not-published');
+  assert.match(outcome('fiscal-periods').problem, /^Control totals differ: S001 2026-01 DOCUMENT BHD; S001 2026-01 LOCAL JPY/);
+  assert.equal(second.status, 'partial');
 });
 
 test('a rebuild leaves a measure that is live on the load alone, and says so', async () => {

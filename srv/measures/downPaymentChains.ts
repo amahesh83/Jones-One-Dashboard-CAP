@@ -5,6 +5,44 @@ type Amounts = { certified: Decimal; awaiting_release: Decimal; payable: Decimal
 type Chain = { BUKRS: string; DPCNR: string; KOART: string; DPCTP: string; EBELN: string; EBELP: string; LIFNR: string; WAERS: string };
 type Window = { from: string; through: string };
 
+/** A segment's measure, or undefined when the DPCPT/indicator rule counts nothing (listed as segment_rule_excluded). */
+export type DpcSegmentMeasure = keyof Amounts | undefined;
+/** How a down-payment document's status is treated: counted (1, 3, 4), parked (2, never counted), or no rule. */
+export type DpcCountingStatus = 'counted' | 'parked' | 'no_rule';
+
+/** The chain scope rule (vendor, subcontract chains of 8-series POs or no PO), shared with the CORE preflight. */
+export function chainInScope(chain: { KOART?: string; DPCTP?: string; EBELN?: string }): boolean {
+  if (chain.KOART !== 'K' || chain.DPCTP !== 'SUBC') return false;
+  const order = String(chain.EBELN ?? '').trim();
+  return !order.replace(/[0 ]/g, '') || order.startsWith('8');
+}
+
+/** Status 2 is parked and skipped before any date or amount is parsed; only 1, 3 and 4 count. */
+export function countingStatus(status: unknown): DpcCountingStatus {
+  const text = String(status ?? '').trim();
+  if (text === '2') return 'parked';
+  return ['1', '3', '4'].includes(text) ? 'counted' : 'no_rule';
+}
+
+/** The measure a segment contributes to under the DPC rules, or undefined when no measure counts it. */
+export function segmentMeasure(row: Row, doc: Row): DpcSegmentMeasure {
+  const code = String(row.DPCPT ?? '').trim();
+  const indicator = row.SP_GL_IND?.trim() ?? '';
+  if (code === '1') return 'certified';
+  if (code === 'G' && indicator === 'K') return 'awaiting_release';
+  if (code === 'B') return 'payable';
+  if (code === 'F' && indicator === 'J') return 'retention_held';
+  if (code === 'D' && doc.DPCDT === 'PA' && !(doc.OBJ_KEY ?? '').startsWith('0100')) return 'paid';
+  return undefined;
+}
+
+/** A SAP DATS day, or null when blank/all-zero (a DATS field's all-zero value is blank, §11.1 #3). */
+export function postingDay(value: unknown): string | null {
+  const text = String(value ?? '').trim();
+  if (!text || /^0+$/.test(text)) return null;
+  return isoDay(text);
+}
+
 const ZERO = parseDecimal('0');
 const CARD_TEXT = `**Title:** Subcontract certificates
 
@@ -58,8 +96,13 @@ function required(row: Row, field: string): string {
 function isoDay(value: string): string {
   const match = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(value);
   if (!match) throw new Error(`Invalid posting date ${value}`);
+  // A present date in year 0000 is malformed, never a real day: only the all-zero DATS value is blank (§11.1 #3).
+  // JavaScript's Date would accept 0000-01-01 and the segment would silently leave every window.
+  if (match[1] === '0000') throw new Error(`Invalid posting date ${value}`);
   const day = `${match[1]}-${match[2]}-${match[3]}`;
-  if (new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day) throw new Error(`Invalid posting date ${value}`);
+  const parsed = new Date(`${day}T00:00:00Z`);
+  // An invalid date has no ISO text: check it first, so 00000000 is a plain Error, never a RangeError.
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== day) throw new Error(`Invalid posting date ${value}`);
   return day;
 }
 function add(target: Amounts, key: keyof Amounts, value: Decimal): void { target[key] = addDecimal(target[key], value); }
@@ -88,39 +131,45 @@ function indexDocuments(documents: Row[]): Map<string, Row> {
   return index;
 }
 
-type Run = { amounts: Map<string, Amounts>; keys: Map<string, Set<string>>; flags: Map<string, Set<string>>; breaks: Set<string>; skipped: { company: string; row_key: string; reason: string; code?: string }[] };
+type Counted = { row_key: string; company: string; currency: string; measure: keyof Amounts; amount: string; day: string };
+type Run = {
+  amounts: Map<string, Amounts>; keys: Map<string, Set<string>>; flags: Map<string, Set<string>>; breaks: Set<string>;
+  counted: Map<string, Counted[]>; skipped: { company: string; row_key: string; reason: string; code?: string }[];
+};
 function deriveRun(chains: Chain[], documents: Row[], segments: Row[], window: Window): Run {
   const chainIndex = new Map<string, Chain>();
   for (const chain of chains) {
-    if (chain.KOART !== 'K' || chain.DPCTP !== 'SUBC') continue;
-    const order = chain.EBELN.trim();
-    if (order.replace(/[0 ]/g, '') && !order.startsWith('8')) continue;
+    if (!chainInScope(chain)) continue;
     chainIndex.set(`${chain.BUKRS}/${chain.DPCNR}`, chain);
   }
   const docIndex = indexDocuments(documents);
   const buckets = new Map<string, Amounts>(); const keys = new Map<string, Set<string>>(); const flags = new Map<string, Set<string>>();
+  const counted = new Map<string, Counted[]>();
   const skipped: Run['skipped'] = [];
   for (const row of segments) {
     const key = rowKey(row); const company = required(row, 'BUKRS'); const chain = chainIndex.get(`${company}/${required(row, 'DPCNR')}`);
     const doc = docIndex.get(documentKey(row));
     if (!doc || !chain) { skipped.push({ company, row_key: key, reason: !doc ? 'missing document' : 'chain outside scope' }); continue; }
-    if (doc.DOC_STAT === '2') { skipped.push({ company, row_key: key, reason: 'status 2 excluded' }); continue; }
-    if (!['1', '3', '4'].includes(required(doc, 'DOC_STAT'))) { skipped.push({ company, row_key: key, reason: 'no counting rule for status' }); continue; }
-    const date = isoDay(required(doc, 'PSTNG_DATE'));
+    const status = countingStatus(doc.DOC_STAT);
+    if (status === 'parked') { skipped.push({ company, row_key: key, reason: 'status 2 excluded' }); continue; }
+    if (status === 'no_rule') { skipped.push({ company, row_key: key, reason: 'no counting rule for status' }); continue; }
+    const date = postingDay(doc.PSTNG_DATE);
+    if (!date) { skipped.push({ company, row_key: key, reason: 'blank mandatory date' }); continue; }
     if (!windowContains(date, window)) continue;
-    const currency = required(row, 'CURRENCY');
+    const measure = segmentMeasure(row, doc);
+    if (!measure) { skipped.push({ company, row_key: key, reason: 'segment excluded by DPC rule' }); continue; }
+    // A blank currency is listed by the CORE preflight: it never reaches valuation (no places, no group).
+    const currency = String(row.CURRENCY ?? '').trim();
+    if (!currency) { skipped.push({ company, row_key: key, reason: 'blank document currency' }); continue; }
     const bucketKey = `${company}/${currency}/${chain.DPCNR}`;
     if (!buckets.has(bucketKey)) { buckets.set(bucketKey, zeroes()); keys.set(bucketKey, new Set()); flags.set(bucketKey, new Set()); }
-    const bucket = buckets.get(bucketKey)!; const code = required(row, 'DPCPT'); const indicator = row.SP_GL_IND?.trim() ?? '';
-    const amount = signed(row); let measure: keyof Amounts | undefined; let delta = amount;
-    if (code === '1') measure = 'certified';
-    else if (code === 'G' && indicator === 'K') measure = 'awaiting_release';
-    else if (code === 'B') measure = 'payable';
-    else if (code === 'F' && indicator === 'J') measure = 'retention_held';
-    else if (code === 'D' && doc.DPCDT === 'PA' && !(doc.OBJ_KEY ?? '').startsWith('0100')) { measure = 'paid'; delta = subtractDecimal(ZERO, amount); }
-    else { skipped.push({ company, row_key: key, reason: 'segment excluded by DPC rule' }); continue; }
+    const bucket = buckets.get(bucketKey)!;
+    const amount = signed(row); const delta = measure === 'paid' ? subtractDecimal(ZERO, amount) : amount;
     add(bucket, measure, delta); keys.get(bucketKey)!.add(key);
-    if (code === '1' && compareDecimal(delta, ZERO) < 0) flags.get(bucketKey)!.add('certificate debit line (a reversal); netted, never dropped');
+    const events = counted.get(bucketKey) ?? [];
+    events.push({ row_key: key, company, currency, measure, amount: fmt(delta), day: date });
+    counted.set(bucketKey, events);
+    if (measure === 'certified' && compareDecimal(delta, ZERO) < 0) flags.get(bucketKey)!.add('certificate debit line (a reversal); netted, never dropped');
     if (currency !== chain.WAERS) flags.get(bucketKey)!.add('segment currency differs from the chain currency; kept in its own currency');
   }
   const breaks = new Set<string>();
@@ -132,7 +181,7 @@ function deriveRun(chains: Chain[], documents: Row[], segments: Row[], window: W
         reason: `DPC: ${key} certified ${fmt(value.certified)} is not awaiting release ${fmt(value.awaiting_release)} plus released ${fmt(released)}`, code: 'identity-1' });
     }
   }
-  return { amounts: buckets, keys, flags, breaks, skipped };
+  return { amounts: buckets, keys, flags, breaks, counted, skipped };
 }
 
 function measures(amounts: Amounts, running?: Decimal): Record<string, string> {
@@ -142,18 +191,53 @@ function measures(amounts: Amounts, running?: Decimal): Record<string, string> {
     still_to_pay: fmt(subtractDecimal(amounts.payable, amounts.paid)) };
 }
 
+/** A counted segment of a zeroed chain, for the identity_break exception report (plain data: this module stays free of cds). */
+export type DpcIdentityRow = Counted & { period_run: boolean };
+/** What zeroing a broken chain took out of the FI 39 K/J expectation, so the reconciliation compares like with like. */
+export type DpcFiAdjustment = { company: string; currency: string; account: 'awaiting_release' | 'retention_held'; amount: string };
+/**
+ * The FI control line after the listed segments of zeroed chains are taken out of it, with the verdict judged
+ * on it. The group's `reconciliation` keeps the raw FI figures (the published report shows control and
+ * adjustment separately); this is the adjusted view the verdict comes from.
+ */
+export type DpcAdjustedControl = {
+  company: string; currency: string; account: 'awaiting_release' | 'retention_held';
+  ledger: string; control: string | null; adjustment: string; adjusted_control: string | null;
+  adjusted_difference: string | null; verdict: 'reconciled' | 'mismatch' | 'not_available';
+};
+
 export function calculateDownPaymentChains(chains: Chain[], documents: Row[], segments: Row[], windows: DpcWindow, fiControls: Row[] = []) {
   if (!chains.length || !documents.length || !segments.length) throw new Error('Down-payment inputs are unavailable, not zero');
   const period = deriveRun(chains, documents, segments, windows.period);
   const cumulative = deriveRun(chains, documents, segments, windows.running_total);
   const identity = new Set([...period.breaks, ...cumulative.breaks]);
+  // Identity Option A: the chain stays zeroed (the identity is kept), and every counted segment of it is reported
+  // once as identity_break. The FI K/J expectation drops those segments' amounts, since the zeroed ledger no longer holds them.
+  const identityRows: DpcIdentityRow[] = [];
+  const listed = new Set<string>();
+  const noteIdentity = (run: Run, broken: Set<string>, periodRun: boolean) => {
+    for (const bucketKey of [...broken].sort()) for (const event of run.counted.get(bucketKey) ?? []) {
+      if (listed.has(event.row_key)) continue;
+      listed.add(event.row_key);
+      identityRows.push({ ...event, period_run: periodRun });
+    }
+  };
+  noteIdentity(period, period.breaks, true);
+  noteIdentity(cumulative, cumulative.breaks, false);
+  const fiAdjustments: DpcFiAdjustment[] = identityRows
+    .filter((row) => row.period_run && (row.measure === 'awaiting_release' || row.measure === 'retention_held'))
+    .map((row) => ({ company: row.company, currency: row.currency, account: row.measure as 'awaiting_release' | 'retention_held', amount: row.amount }));
   const docIndex = indexDocuments(documents);
   const selectedGroups = new Set<string>();
   for (const row of segments) {
     const chain = chainIndexFor(chains, row); const doc = docIndex.get(documentKey(row));
-    if (!chain || !doc || required(doc, 'DOC_STAT') === '2') continue;
-    if (windowContains(isoDay(required(doc, 'PSTNG_DATE')), windows.period)) {
-      selectedGroups.add(`${row.BUKRS}/${required(row, 'CURRENCY')}`);
+    if (!chain || !doc || countingStatus(doc.DOC_STAT) === 'parked') continue;
+    const day = postingDay(doc.PSTNG_DATE);
+    if (!day) continue;
+    const currency = String(row.CURRENCY ?? '').trim();
+    if (!currency) continue;
+    if (windowContains(day, windows.period)) {
+      selectedGroups.add(`${row.BUKRS}/${currency}`);
     }
   }
   const rows = new Map<string, { chain: Chain; currency: string }>();
@@ -161,11 +245,14 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
     const chain = chainIndexFor(chains, row);
     const doc = docIndex.get(documentKey(row));
     if (!chain || !doc) continue;
-    if (required(doc, 'DOC_STAT') === '2') continue;
-    const date = isoDay(required(doc, 'PSTNG_DATE'));
+    if (countingStatus(doc.DOC_STAT) === 'parked') continue;
+    const date = postingDay(doc.PSTNG_DATE);
+    if (!date) continue;
     if (!windowContains(date, windows.period) && !windowContains(date, windows.running_total)) continue;
-    if (!selectedGroups.has(`${row.BUKRS}/${row.CURRENCY}`)) continue;
-    rows.set(`${row.BUKRS}/${row.CURRENCY}/${chain.DPCNR}`, { chain, currency: required(row, 'CURRENCY') });
+    const currency = String(row.CURRENCY ?? '').trim();
+    if (!currency) continue;
+    if (!selectedGroups.has(`${row.BUKRS}/${currency}`)) continue;
+    rows.set(`${row.BUKRS}/${currency}/${chain.DPCNR}`, { chain, currency });
   }
   const chainResults: DpcChainAmount[] = [...rows.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => {
     const p = period.amounts.get(key); const c = cumulative.amounts.get(key); const broken = identity.has(key);
@@ -187,6 +274,22 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
   }).sort((a, b) => a.company.localeCompare(b.company) || a.chain.localeCompare(b.chain) || a.currency.localeCompare(b.currency));
   const groupKeys = [...selectedGroups].sort();
   const controls = controlTotals(fiControls);
+  // The FI 39 K/J expectation still holds the segments of a zeroed chain that the ledger no longer does.
+  // Take exactly those listed amounts out of the control side before judging a verdict; a listed segment
+  // with no known amount is not adjustable, so its mismatch stays visible instead of passing.
+  const adjustmentFor = (company: string, currency: string, account: 'awaiting_release' | 'retention_held'): Decimal =>
+    fiAdjustments.filter((row) => row.company === company && row.currency === currency && row.account === account)
+      .reduce((sum, row) => addDecimal(sum, parseDecimal(row.amount)), ZERO);
+  const adjustedControls: DpcAdjustedControl[] = [];
+  const adjustedLine = (company: string, currency: string, account: 'awaiting_release' | 'retention_held',
+    ledger: Decimal, control: Decimal | undefined): DpcAdjustedControl => {
+    const adjustment = adjustmentFor(company, currency, account);
+    const check = reconciliationLine(ledger, control === undefined ? undefined : subtractDecimal(control, adjustment));
+    const row = { company, currency, account, ledger: check.ledger, control: control === undefined ? null : fmt(control),
+      adjustment: fmt(adjustment), adjusted_control: check.control, adjusted_difference: check.difference, verdict: check.verdict };
+    adjustedControls.push(row);
+    return row;
+  };
   const groups: DpcGroup[] = groupKeys.map((groupKey) => {
     const [company, currency] = groupKey.split('/'); const groupRows = chainResults.filter((row) => row.company === company && row.currency === currency);
     const sum = (field: keyof DpcChainAmount) => groupRows.reduce((total, row) => addDecimal(total, parseDecimal(row[field] as string)), ZERO);
@@ -194,14 +297,17 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
     const ledgerAwaiting = sum('awaiting_release'); const ledgerRetention = sum('retention_held');
     const awaitingControl = reconciliationLine(ledgerAwaiting, controls.get(`${company}/${currency}/awaiting_release`));
     const retentionControl = reconciliationLine(ledgerRetention, controls.get(`${company}/${currency}/retention_held`));
-    const verdict = [awaitingControl.verdict, retentionControl.verdict].includes('mismatch') ? 'mismatch'
-      : [awaitingControl.verdict, retentionControl.verdict].includes('not_available') ? 'not_available' : 'reconciled';
+    const awaitingAdjusted = adjustedLine(company, currency, 'awaiting_release', ledgerAwaiting, controls.get(`${company}/${currency}/awaiting_release`));
+    const retentionAdjusted = adjustedLine(company, currency, 'retention_held', ledgerRetention, controls.get(`${company}/${currency}/retention_held`));
+    const verdict = [awaitingAdjusted.verdict, retentionAdjusted.verdict].includes('mismatch') ? 'mismatch'
+      : [awaitingAdjusted.verdict, retentionAdjusted.verdict].includes('not_available') ? 'not_available' : 'reconciled';
     return { basis: 'DOCUMENT' as const, company, currency, certified_period: fmt(sum('certified_period')), certified_running_total: fmt(sum('certified_running_total')),
       awaiting_release: fmt(ledgerAwaiting), released: fmt(sum('released')), payable: fmt(sum('payable')), retention_held: fmt(ledgerRetention),
       paid: fmt(sum('paid')), still_to_pay: fmt(sum('still_to_pay')), contributing_row_keys: rowKeys,
       reconciliation: { verdict, awaiting_release: awaitingControl, retention_held: retentionControl } };
   });
-  return { groups, chains: chainResults, skipped: [...period.skipped, ...cumulative.skipped], card_text: DPC_CARD_TEXT };
+  return { groups, chains: chainResults, skipped: [...period.skipped, ...cumulative.skipped],
+    identity_rows: identityRows, fi_adjustments: fiAdjustments, adjusted_controls: adjustedControls, card_text: DPC_CARD_TEXT };
 }
 
 function controlTotals(rows: Row[]): Map<string, Decimal> {

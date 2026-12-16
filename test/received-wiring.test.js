@@ -16,6 +16,8 @@ const CONTROLS = [
   { company_code: 'S001', period: '2026-01', basis: 'DOCUMENT', currency: 'BHD', lines: 2, total: '3.000' },
   { company_code: 'S001', period: '2026-01', basis: 'LOCAL', currency: 'JPY', lines: 2, total: '6' },
 ];
+// The valued receipts' own totals (post-exclusion): this test pins the key-diff diagnosis, not the
+// pre-exclusion reconciliation (test/received-service.test.js and received-blank.test.js cover that).
 
 async function seed(db, { mismatch = false } = {}) {
   const load_id = randomUUID();
@@ -32,7 +34,7 @@ async function seed(db, { mismatch = false } = {}) {
     { load_id, source: 'synthetic', MANDT: '300', EBELN: '4500000001', BUKRS: 'S001', BSTYP: 'F', WAERS: 'BHD', BEDAT: '20260110', WKURS: '2.00000' },
   ]);
   await insert('jod.raw.EKPO', [
-    { load_id, source: 'synthetic', MANDT: '300', EBELN: '4500000001', EBELP: '00010', NETPR: '10.00', PEINH: 1 },
+    { load_id, source: 'synthetic', MANDT: '300', EBELN: '4500000001', EBELP: '00010', NETWR: '100.00', NETPR: '10.00', PEINH: 1 },
   ]);
   const event = (BELNR, BUZEI, BUDAT, BPMNG, HSWAE = 'JPY') => ({
     load_id, source: 'synthetic', MANDT: '300', EBELN: '4500000001', EBELP: '00010', ZEKKN: '00', VGABE: '1',
@@ -43,8 +45,9 @@ async function seed(db, { mismatch = false } = {}) {
     event('5000000001', '0001', '20260120', '2.000'),
     event('5000000002', '0001', '20260125', '1.000'),
   ];
-  // A fully keyed receipt buildReceived `continue`s on its HSWAE/local-currency mismatch
-  // (srv/core-received.ts) before valuation: the planted skip the diagnosis must surface.
+  // A fully keyed receipt whose HSWAE is not the company currency: since F4 buildReceived LISTS it
+  // (history_currency_mismatch, srv/core-received.ts) instead of skipping it -- the planted gap between
+  // the valued receipts and the expected set that the diagnosis must surface.
   if (mismatch) events.push(event('5000000099', '0009', '20260127', '9.000', 'EUR'));
   await insert('jod.raw.EKBE', events);
   await insert('jod.raw.TCURF', [
@@ -55,14 +58,14 @@ async function seed(db, { mismatch = false } = {}) {
 
 const problemsFor = (db, run_id) => db.run(cds.ql.SELECT.from('jod.load.RunProblems').where({ run_id }).orderBy('seq'));
 
-test('a receipt buildReceived skips on HSWAE mismatch is recorded once per basis as only_in_control for the threading run', async (t) => {
+test('a receipt buildReceived lists on HSWAE mismatch is recorded once per basis as only_in_control for the threading run', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   const load_id = await seed(app.db, { mismatch: true });
   await buildReceived(app.db, load_id);
   const built = await app.db.run(cds.ql.SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
   assert.equal(built.length, 2);
-  assert.ok(!built.some((row) => row.receipt_key === '5000000099'), 'the mismatch receipt is not built');
+  assert.ok(!built.some((row) => row.receipt_key === '5000000099'), 'the listed receipt is not valued');
 
   const run_id = randomUUID();
   const staged = await stageReceived(app.db, load_id, CONTROLS, { run_id });
@@ -70,7 +73,7 @@ test('a receipt buildReceived skips on HSWAE mismatch is recorded once per basis
   await publishMeasure(app.db, 'received', staged.version);
 
   const problems = await problemsFor(app.db, run_id);
-  // The engine groups every receipt by DOCUMENT and by LOCAL, so the one skipped key is recorded exactly
+  // The engine groups every receipt by DOCUMENT and by LOCAL, so the one listed key is recorded exactly
   // once per basis -- never twice for the same group, and never as only_in_app.
   assert.equal(problems.length, 2);
   assert.deepEqual(problems.map((r) => r.value.split('|').slice(1, 5)), [

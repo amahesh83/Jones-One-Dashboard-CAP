@@ -22,7 +22,7 @@ import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitme
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { buildReceived } from '../srv/core-received.ts';
-import { publishReceived, stageReceived } from '../srv/received-publish.ts';
+import { publishReceived, recordReceivedExceptions, stageReceived } from '../srv/received-publish.ts';
 import { buildCommitted } from '../srv/core-committed.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildPaid } from '../srv/core-paid.ts';
@@ -70,8 +70,8 @@ export const JOBS: Job[] = [
     measure: 'invoiced',
     publish: publishInvoiced,
     async run(db, load_id, controls, c) {
-      await buildInvoiced(db, load_id);
-      return stageInvoiced(db, load_id, await controls.read('invoiced', c) as any);
+      const { exceptions } = await buildInvoiced(db, load_id);
+      return stageInvoiced(db, load_id, await controls.read('invoiced', c) as any, { run_id: c.run_id, exceptions });
     },
   },
   {
@@ -100,9 +100,12 @@ export const JOBS: Job[] = [
     measure: 'received',
     publish: publishReceived,
     async run(db, load_id, controls, c) {
-      await buildReceived(db, load_id);
+      const built = await buildReceived(db, load_id);
+      // F4: the listed receipts are stored for this run (own transaction); the stage takes them out of
+      // the source totals. Without a run_id (a direct job call) nothing is recorded.
+      if (c.run_id) await recordReceivedExceptions(db, c.run_id, built.exceptions);
       // run_id threads the stage's key-diff diagnosis records to this run; absent (a direct job call) it records nothing.
-      return stageReceived(db, load_id, await controls.read('received', c) as any, { run_id: c.run_id });
+      return stageReceived(db, load_id, await controls.read('received', c) as any, { run_id: c.run_id, exceptions: built.exceptions });
     },
   },
   {
@@ -213,7 +216,7 @@ export const JOBS: Job[] = [
       const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));
       const differing = calculated.groups.filter((g) => g.reconciliation.verdict === 'mismatch').map((g) => `${g.company}/${g.currency}`);
       if (load?.source !== 'synthetic' && differing.length) throw new Error(`DPC FI totals differ for: ${differing.join(', ')}`);
-      return stageDpc(db, load_id, { ...calculated, windows, source_counts });
+      return stageDpc(db, load_id, { ...calculated, windows, source_counts }, { run_id: c.run_id });
     },
   },
   {
@@ -221,8 +224,8 @@ export const JOBS: Job[] = [
     measure: 'paid',
     publish: publishPaid,
     async run(db, load_id, controls, c) {
-      await buildPaid(db, load_id);
-      return stagePaid(db, load_id, await controls.read('paid', c) as any, await controls.read('paid_classes', c) as any);
+      const { exceptions } = await buildPaid(db, load_id);
+      return stagePaid(db, load_id, await controls.read('paid', c) as any, await controls.read('paid_classes', c) as any, { run_id: c.run_id, exceptions });
     },
   },
 ];

@@ -54,21 +54,23 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
       throw new Error(`DPC source coverage does not match for ${expected.company_code}`);
     }
   }
-  const places = new Map<string, number>();
-  for (const row of placesRaw) {
-    const valid = typeof row.CURRDEC === 'number' || typeof row.CURRDEC === 'string' && /^\d+$/.test(row.CURRDEC);
-    const precision = valid ? Number(row.CURRDEC) : Number.NaN;
+  // Checked when a currency is looked up, not for the whole table: QAS TCURX holds rows for keys that are no currency in use (11 to 14 with 11 to 14 places).
+  const rawPlaces = new Map<string, unknown>(placesRaw.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
+  const placesOf = (currency: string): number => {
+    if (!rawPlaces.has(currency)) return 2;
+    const raw = rawPlaces.get(currency);
+    const valid = typeof raw === 'number' || typeof raw === 'string' && /^\d+$/.test(raw);
+    const precision = valid ? Number(raw) : Number.NaN;
     if (!Number.isInteger(precision) || precision < 0 || precision > 6) throw new Error('DPC currency precision is invalid');
-    places.set(String(row.CURRKEY), precision);
-  }
+    return precision;
+  };
   for (const row of segments) {
     if (!/^[A-Z]{3,5}$/.test(row.CURRENCY)) throw new Error('DPC currency is missing or invalid');
-    const precision = places.get(row.CURRENCY) ?? 2;
-    if (!Number.isInteger(precision) || precision < 0 || precision > 6) throw new Error('DPC currency precision is invalid');
+    placesOf(row.CURRENCY);
   }
   const canonicalSegments = segments.map((row) => {
     if (row.AMT_DOCCUR_NET == null || row.AMT_DOCCUR_NET === '') return row;
-    const precision = places.get(row.CURRENCY) ?? 2;
+    const precision = placesOf(row.CURRENCY);
     const amount = shiftDecimal(parseDecimal(String(row.AMT_DOCCUR_NET)), 2 - precision);
     return { ...row, AMT_DOCCUR_NET: toFixedDecimal(amount, precision) };
   });
@@ -77,7 +79,7 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
     'retention_ledger', 'retention_control', 'retention_difference'] as const;
   const validateAmount = (currency: string, value: string | null, field: string): void => {
     if (value === null) return;
-    const precision = places.get(currency) ?? 2;
+    const precision = placesOf(currency);
     if (compareDecimal(parseDecimal(value), parseDecimal(toFixedDecimal(parseDecimal(value), precision))) !== 0) {
       throw new Error(`DPC ${field} exceeds currency precision`);
     }

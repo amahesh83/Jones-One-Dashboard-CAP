@@ -4,7 +4,7 @@ import type { OpenCommitmentOptions, OpenCommitmentRow } from './measures/openCo
 import { sameAmount, type InvoiceOptions, type InvoiceRow } from './invoiced.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes } from './po-ledger.ts';
-import { ledgerAdjustments, ledgerMarkers } from './po-reconciliation.ts';
+import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems } from './po-reconciliation.ts';
 import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
 
 export async function buildLifecycle(
@@ -92,6 +92,7 @@ export interface LifecycleStatusExpected {
 export async function buildLifecycleFromLoad(
   db: any, load_id: string, year: string,
   controls: Pick<OpenCommitmentOptions, 'controls' | 'progress_controls'>, expected: LifecycleStatusExpected[],
+  run_id?: string,
 ): Promise<LifecycleResult> {
   const { INSERT } = (cds as any).ql;
   const { rows, excluded, base } = await openLedgerInput(db, load_id, year);
@@ -122,6 +123,11 @@ export async function buildLifecycleFromLoad(
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.LifecycleStatusGroups').entries(entries));
     if (excluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'lifecycle', excluded)));
+    // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
+    const data = ledgerDataNotes(load_id, 'lifecycle', excluded);
+    if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
+  // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
+  await persistLedgerProblems(db, run_id, 'lifecycle', excluded);
   return { po_line_statuses: groups, payment_statuses: [], down_payments: [] };
 }

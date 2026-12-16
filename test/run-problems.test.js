@@ -17,6 +17,7 @@ import { ROLES } from '../srv/access.ts';
 import { REGISTRY, settingDef } from '../srv/admin-settings-registry.ts';
 import { setSetting, settingValue } from '../srv/admin-settings.ts';
 import { PROBLEM_CATALOGUE, PROBLEM_CODES, RunProblem, dataNotes, persistRunProblems, problemDef, problemSummary, recordBoundaryProblem } from '../srv/run-problems.ts';
+import { ledgerDataNotes, persistLedgerProblems } from '../srv/po-reconciliation.ts';
 import { clearUnpublished } from '../load/rebuild.ts';
 
 const { SELECT, INSERT } = cds.ql;
@@ -156,6 +157,52 @@ test('a rebuild clean-up clears a measure\'s DataNotes for the load and leaves o
   await db.run(INSERT.into('jod.core.DataNotes').entries([...rowsFor('invoiced'), ...rowsFor('received')]));
   assert.equal((await clearUnpublished(db, load_id, 'invoiced')).cleared, true);
   assert.deepEqual((await db.run(SELECT.from('jod.core.DataNotes').where({ load_id }))).map((r) => r.measure), ['received']);
+});
+
+test('a rebuild clears each ledger measure\'s DataNotes once, and a run keeps one problem per code', async () => {
+  const load_id = randomUUID();
+  const measures = ['po-counts', 'commitment-ageing', 'lifecycle', 'allocation'];
+  const listed = (document_key, reason) => ({ company_code: 'S001', document_key, line_key: '00010', reason,
+    period: '2026-01', document: { currency: 'EUR', net: '10.00' } });
+  const exclusions = [listed('1', 'unknown category'), listed('2', 'negative net'), listed('3', 'unknown category')];
+
+  // The build writes the counts with the rows it lists: two unknown-category lines and one negative net, per measure.
+  await db.run(INSERT.into('jod.core.DataNotes').entries([
+    ...measures.flatMap((measure) => ledgerDataNotes(load_id, measure, exclusions)),
+    ...dataNotes(load_id, 'invoiced', 'blank_po_currency', 'LIST', [{ company_code: 'S001', table_name: 'EKKO', field_name: 'WAERS' }]),
+  ]));
+  const notes = () => db.run(SELECT.from('jod.core.DataNotes').where({ load_id }));
+  const items = (rows, measure, reason) => rows.filter((row) => row.measure === measure && row.reason === reason)
+    .reduce((n, row) => n + row.items, 0);
+  const before = await notes();
+  assert.deepEqual(measures.map((measure) => [items(before, measure, 'unknown_category'), items(before, measure, 'negative_net')]),
+    measures.map(() => [2, 1]), 'each measure counts its own listed lines');
+
+  // A rebuild clears only the measure it rebuilds: the other measures' notes (and a non-ledger measure's) stay.
+  for (const measure of measures) {
+    assert.equal((await clearUnpublished(db, load_id, measure)).cleared, true, measure);
+    const left = new Set((await notes()).map((row) => row.measure));
+    assert.ok(!left.has(measure), `${measure} is cleared`);
+    assert.ok(left.has('invoiced'), 'another measure is left alone');
+    assert.deepEqual([...left].filter((name) => measures.includes(name)).sort(), measures.slice(measures.indexOf(measure) + 1).sort(),
+      'only the measures not rebuilt yet remain');
+  }
+
+  // One run, each measure written twice (a retried step): one problem row set per run id, never doubled.
+  const run_id = randomUUID();
+  for (const measure of measures) {
+    await persistLedgerProblems(db, run_id, measure, exclusions);
+    await persistLedgerProblems(db, run_id, measure, exclusions);
+  }
+  const problems = await db.run(SELECT.from('jod.load.RunProblems').where({ run_id }));
+  assert.deepEqual(measures.map((measure) => problems.filter((row) => row.measure === measure).length), [3, 3, 3, 3]);
+  assert.deepEqual(problems.filter((row) => row.measure === 'po-counts' && row.code === 'unknown_category').map((row) => row.document).sort(),
+    ['1', '3'], 'one record per listed line, under its catalogue code');
+  // A second run has its own rows; the first run's are untouched.
+  const next = randomUUID();
+  await persistLedgerProblems(db, next, 'po-counts', exclusions);
+  assert.equal((await db.run(SELECT.from('jod.load.RunProblems').where({ run_id }))).length, 12);
+  assert.equal((await db.run(SELECT.from('jod.load.RunProblems').where({ run_id: next }))).length, 3);
 });
 
 test('D5/D6 settings carry the §12 defaults, in the repo\'s own role names', async () => {

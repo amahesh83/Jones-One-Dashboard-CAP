@@ -130,7 +130,7 @@ export const JOBS: Job[] = [
       const calculated = await buildCommitmentAgeingFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, {
         business_date: `${c.year}-12-31`, time_zone: 'Europe/London',
         ageing: AGEING_SETTINGS,
-      }, open);
+      }, open, c.run_id);
       return stageCommitmentAgeing(db, load_id, calculated);
     },
   },
@@ -146,7 +146,7 @@ export const JOBS: Job[] = [
         rows: net.filter((row) => row.company_code === company_code).reduce((sum, row) => sum + Number(row.count), 0) }));
       const expected = await controls.read('po_counts', c) as any[];
       if (!expected.length) throw new Error('No PO counts from the source');
-      const result = await buildPoCountsFromLoad(db, load_id, c.year, sourceRows, expected);
+      const result = await buildPoCountsFromLoad(db, load_id, c.year, sourceRows, expected, c.run_id);
       return stagePoCounts(db, load_id, result);
     },
   },
@@ -159,7 +159,7 @@ export const JOBS: Job[] = [
       const committed = await controls.read('committed', c) as any[];
       const accounts = await controls.read('allocation_accounts', c) as any[];
       if (!committed.length || !accounts.length) throw new Error('No Committed totals or account-row counts from the source');
-      const result = await buildAllocationFromLoad(db, load_id, c.year, committed, accounts);
+      const result = await buildAllocationFromLoad(db, load_id, c.year, committed, accounts, c.run_id);
       return stageAllocation(db, load_id, result);
     },
   },
@@ -173,7 +173,7 @@ export const JOBS: Job[] = [
       const progress = await controls.read('open_progress', c) as any[];
       const statuses = await controls.read('lifecycle_statuses', c) as any[];
       if (!statuses.length) throw new Error('No lifecycle statuses from the source');
-      const result = await buildLifecycleFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, statuses);
+      const result = await buildLifecycleFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, statuses, c.run_id);
       return stageLifecycle(db, load_id, result);
     },
   },

@@ -1,6 +1,7 @@
 import cds from '@sap/cds';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
+import { ledgerDataNotes, persistLedgerProblems } from './po-reconciliation.ts';
 import { calculatePoCounts, calculateVendorPoCounts, NO_SUPPLIER, type PoCountOptions, type VendorPoCountOptions, type PoLine, type VendorPoLine } from './measures/po-counts.ts';
 
 export interface PoCountResult {
@@ -127,6 +128,7 @@ export interface PoCountExpected { company_code: string; po_headers: number; po_
  */
 export async function buildPoCountsFromLoad(
   db: any, load_id: string, year: string, sourceRows: Array<{ company_code: string; rows: number }>, expected: PoCountExpected[],
+  run_id?: string,
 ): Promise<PoCountResult> {
   const { load, ledgerLines, excluded, base } = await openLedgerInput(db, load_id, year);
   const lines: PoLine[] = ledgerLines.map((row) => ({ company_code: row.company_code, document_key: row.document_key,
@@ -138,7 +140,7 @@ export async function buildPoCountsFromLoad(
   const control = (company_code: string) => ({ company_code, date_from: options.date_from, date_to: options.date_to, complete: true,
     row_count: sourceRows.find((row) => row.company_code === company_code)?.rows ?? -1 });
   const controls = { f07: options.companies.map(control), vendors: options.companies.map(control) };
-  const result = await writePoCounts(db, load, lines, vendorRows, options, vendorOptions, controls, excluded, expected, true);
+  const result = await writePoCounts(db, load, lines, vendorRows, options, vendorOptions, controls, excluded, expected, true, run_id);
   return result;
 }
 
@@ -174,7 +176,7 @@ async function writePoCounts(
   vendorOptions: VendorPoCountOptions, controls: PoCountSourceControls,
   ledgerExcluded: LedgerExclusion[] = [], expected?: PoCountExpected[],
   // true when the F07 and vendor lines come from one ledger (a load); the parity fixtures give the two their own inputs
-  sameLedger = false,
+  sameLedger = false, run_id?: string,
 ): Promise<PoCountResult> {
   const { SELECT, INSERT } = (cds as any).ql;
   const load_id: string = load.load_id;
@@ -224,6 +226,11 @@ async function writePoCounts(
     if (result.groups.length) await tx.run(INSERT.into('jod.core.PoCountGroups').entries(result.groups.map((row) => ({ load_id, ...row }))));
     if (result.vendor_po_counts.length) await tx.run(INSERT.into('jod.core.VendorPoCountGroups').entries(
       result.vendor_po_counts.map((row) => ({ load_id, ...row }))));
+    // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
+    const data = ledgerDataNotes(load_id, 'po-counts', ledgerExcluded);
+    if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
+  // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
+  await persistLedgerProblems(db, run_id, 'po-counts', ledgerExcluded);
   return result;
 }

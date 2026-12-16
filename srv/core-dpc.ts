@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
 import { calculateDownPaymentChains, type DpcWindow } from './measures/downPaymentChains.ts';
 import { compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { currencyPlaces, tcurxCompleteForLoad } from './source-values.ts';
 
 type Counts = { company_code: string; chain_rows: number; document_rows: number; segment_rows: number };
 type Inputs = { windows: DpcWindow; source_counts: Counts[]; fi_controls?: Record<string, string | undefined>[] };
@@ -55,15 +56,10 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
     }
   }
   // Checked when a currency is looked up, not for the whole table: QAS TCURX holds rows for keys that are no currency in use (11 to 14 with 11 to 14 places).
+  // The shared helper (srv/source-values.ts) owns the lookup and the missing-currency default.
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const rawPlaces = new Map<string, unknown>(placesRaw.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
-  const placesOf = (currency: string): number => {
-    if (!rawPlaces.has(currency)) return 2;
-    const raw = rawPlaces.get(currency);
-    const valid = typeof raw === 'number' || typeof raw === 'string' && /^\d+$/.test(raw);
-    const precision = valid ? Number(raw) : Number.NaN;
-    if (!Number.isInteger(precision) || precision < 0 || precision > 6) throw new Error('DPC currency precision is invalid');
-    return precision;
-  };
+  const placesOf = (currency: string): number => currencyPlaces(currency, rawPlaces, tcurxComplete);
   for (const row of segments) {
     if (!/^[A-Z]{3,5}$/.test(row.CURRENCY)) throw new Error('DPC currency is missing or invalid');
     placesOf(row.CURRENCY);

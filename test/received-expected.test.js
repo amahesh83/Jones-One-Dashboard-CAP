@@ -1,0 +1,101 @@
+// Drift guard for the F3 expected-receipt set: expectedReceivedReceipts (RAW only, the control side of the
+// Received key-diff) must select exactly the events buildReceived selects, up to valuation. The selection
+// is deliberately duplicated in the two functions (the expected set must never read the app's own CORE
+// rows), so this pins them together: a change to either selection fails here instead of silently diverging.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import cds from '@sap/cds';
+import { buildReceived, expectedReceivedReceipts } from '../srv/core-received.ts';
+
+const model = await cds.load('db');
+const { SELECT, INSERT, DELETE } = cds.ql;
+
+const KEY_FIELDS = ['company_code', 'document_key', 'line_key', 'year_key', 'receipt_key', 'receipt_line', 'account_assignment'];
+
+const base = { source: 'synthetic', MANDT: '300' };
+
+async function emptyDb() {
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  return db;
+}
+
+async function seed(db, load_id, { headers = [['4500000001', 'F']], items = [['4500000001', '00010']], events }) {
+  await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source: 'synthetic', client: '300', loaded_at: new Date().toISOString() }));
+  await db.run(INSERT.into('jod.raw.T001').entries({ ...base, load_id, BUKRS: 'S001', WAERS: 'JPY', BUTXT: 'Synthetic' }));
+  await db.run(INSERT.into('jod.raw.TCURX').entries([
+    { ...base, load_id, CURRKEY: 'JPY', CURRDEC: 0 },
+    { ...base, load_id, CURRKEY: 'BHD', CURRDEC: 3 },
+  ]));
+  await db.run(INSERT.into('jod.raw.TCURF').entries({ ...base, load_id, KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+  await db.run(INSERT.into('jod.raw.EKKO').entries(headers.map(([EBELN, BSTYP]) => ({
+    ...base, load_id, EBELN, BSTYP, BUKRS: 'S001', WAERS: 'BHD', BEDAT: '20260110', WKURS: '2.00000',
+  }))));
+  if (items.length) await db.run(INSERT.into('jod.raw.EKPO').entries(items.map(([EBELN, EBELP]) => ({ ...base, load_id, EBELN, EBELP, NETPR: '10.00', PEINH: 1 }))));
+  await db.run(INSERT.into('jod.raw.EKBE').entries(events.map((row) => ({
+    ...base, load_id, VGABE: '1', EBELP: '00010', ZEKKN: '00', GJAHR: '2026', BUZEI: '0001', SHKZG: 'S',
+    WAERS: 'BHD', WRBTR: '0.00', DMBTR: '0.00', HSWAE: 'JPY', BPMNG: '1.000', MENGE: '1.000', ...row,
+  }))));
+}
+
+// The receipt key both sides are compared on: ReceivedEvents' `key` fields (db/core-received.cds), load_id aside.
+const keyOf = (row) => KEY_FIELDS.map((field) => String(row[field])).join('\0');
+
+test('expected and built receipt keys agree on category, EKPO item, identity keys and BUDAT', async () => {
+  const db = await emptyDb();
+  const load_id = 'parity-load';
+  await seed(db, load_id, {
+    headers: [['4500000001', 'F'], ['4500000002', 'K']],
+    items: [['4500000001', '00010'], ['4500000002', '00010']],
+    events: [
+      { EBELN: '4500000001', BELNR: '5000000001', BUDAT: '20260120' },                   // valid control event: both
+      { EBELN: '4500000001', BELNR: '5000000002', BUDAT: '20260121', HSWAE: 'EUR' },     // selected, unvaluable: expected only
+      { EBELN: '4500000002', BELNR: '5000000003', BUDAT: '20260122' },                   // non-F category: neither
+      { EBELN: '4500000001', BELNR: '', BUDAT: '20260124', HSWAE: 'EUR' },               // blank identity key: neither
+      { EBELN: '4500000001', BELNR: '5000000005', BUDAT: '20261340', HSWAE: 'EUR' },     // unusable BUDAT: neither
+    ],
+  });
+  const expected = await expectedReceivedReceipts(db, load_id);
+  await buildReceived(db, load_id);
+  const built = await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
+  const expectedKeys = new Set(expected.map(keyOf));
+  const builtKeys = new Set(built.map(keyOf));
+
+  // The valid event is in BOTH, with an identical key tuple, field for field.
+  const validExpected = expected.find((row) => row.receipt_key === '5000000001');
+  const validBuilt = built.find((row) => row.receipt_key === '5000000001');
+  assert.ok(validExpected && validBuilt, 'the valid event is selected by both');
+  assert.deepEqual(KEY_FIELDS.map((field) => validBuilt[field]), KEY_FIELDS.map((field) => validExpected[field]));
+  // Every event the build valued is expected (build is a subset of expected).
+  for (const key of builtKeys) assert.ok(expectedKeys.has(key), `built receipt ${key} is missing from the expected set`);
+  // The only expected event the build lacks is the HSWAE-mismatch one: expected keeps events the build skips
+  // for a LIST reason later (valuation), which is exactly the difference the diagnosis reports.
+  const mismatchKey = keyOf(expected.find((row) => row.receipt_key === '5000000002'));
+  assert.deepEqual([...expectedKeys].filter((key) => !builtKeys.has(key)), [mismatchKey]);
+  assert.deepEqual([builtKeys.size, expectedKeys.size], [1, 2]);
+  // Non-F category, blank BELNR and unusable BUDAT: in NEITHER set.
+  for (const receipt_key of ['5000000003', '', '5000000005']) {
+    assert.ok(!expected.some((row) => row.receipt_key === receipt_key), `expected must not hold ${receipt_key || '(blank)'}`);
+    assert.ok(!built.some((row) => row.receipt_key === receipt_key), `built must not hold ${receipt_key || '(blank)'}`);
+  }
+
+  // With category K requested, both select the K event as well.
+  await db.run(DELETE.from('jod.core.ReceivedEvents').where({ load_id }));
+  const expectedK = await expectedReceivedReceipts(db, load_id, ['F', 'K']);
+  await buildReceived(db, load_id, ['F', 'K']);
+  const builtK = await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
+  const expectedKKeys = new Set(expectedK.map(keyOf));
+  const builtKKeys = new Set(builtK.map(keyOf));
+  for (const key of builtKKeys) assert.ok(expectedKKeys.has(key), `built receipt ${key} is missing from the expected set`);
+  const kKey = keyOf(expectedK.find((row) => row.receipt_key === '5000000003'));
+  assert.ok(expectedKKeys.has(kKey) && builtKKeys.has(kKey), 'BSTYP K is selected by both when requested');
+});
+
+test('an event without its EKPO item is not expected, and the build refuses it leaving no CORE rows', async () => {
+  const db = await emptyDb();
+  const load_id = 'missing-item-load';
+  await seed(db, load_id, { items: [], events: [{ EBELN: '4500000001', BELNR: '5000000009', BUDAT: '20260120' }] });
+  assert.deepEqual(await expectedReceivedReceipts(db, load_id), []);
+  await assert.rejects(buildReceived(db, load_id), /no PO item/);
+  assert.deepEqual(await db.run(SELECT.from('jod.core.ReceivedEvents')), []);
+});

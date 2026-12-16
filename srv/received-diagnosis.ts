@@ -4,25 +4,25 @@
 // transaction after staging, diagnosis only (staged status and publishing are untouched).
 //
 // Group key (what "per group" means): company_code / period / basis / currency. Evidence:
-// - srv/core-received.ts:206-219 `receivedTotals` builds exactly this key at :212
-//   (`[row.company_code, period, basis, currency].join('\0')`), with period at :211 as
-//   `String(row.posting_date).slice(0, 7)` (YYYY-MM) and the two basis rows at :208-209 -- DOCUMENT with
+// - srv/core-received.ts:197-210 `receivedTotals` builds exactly this key at :203
+//   (`[row.company_code, period, basis, currency].join('\0')`), with period at :202 as
+//   `String(row.posting_date).slice(0, 7)` (YYYY-MM) and the two basis rows at :200-201 -- DOCUMENT with
 //   currency_document, LOCAL with currency_local. So every receipt row belongs to two groups, one per basis.
 // - The control side expects the same shape: load/controls.ts:21 PERIOD_SHAPE and :25 `received: PERIOD_SHAPE`;
 //   srv/publish.ts:29 joins the same four fields for its group names.
 // Receipt key (which receipt a row is): company_code / document_key / line_key / year_key / receipt_key /
 // receipt_line / account_assignment -- every `key` field of jod.core.ReceivedEvents except load_id (the load
-// scope). Evidence: db/core-received.cds:4-11 and srv/core-received.ts:121-124, where document_key is the PO
+// scope). Evidence: db/core-received.cds:4-11 and srv/core-received.ts:112-115, where document_key is the PO
 // (EBELN), line_key the PO line (EBELP), year_key GJAHR, receipt_key BELNR, receipt_line BUZEI and
-// account_assignment ZEKKN (all required at srv/core-received.ts:80-98). posting_date is NOT part of the
+// account_assignment ZEKKN (all required at srv/core-received.ts:86-89). posting_date is NOT part of the
 // receipt key: it only decides the period group. Amounts and currencies are not part of the key either: the
 // currency fields decide the group currency for their basis. db/mart-received.cds:13-20 carries the same tuple.
 //
 // Duplicate handling, matching current code: `receivedTotals` counts every row (`found.lines += 1` at
-// srv/core-received.ts:214) and never dedupes, so this diff counts rows with duplicates in appLines /
+// srv/core-received.ts:205) and never dedupes, so this diff counts rows with duplicates in appLines /
 // controlLines while onlyInApp / onlyInControl list each distinct key once; the excess is reported as
 // duplicateAppLines / duplicateControlLines. (The ReceivedEvents primary key at db/core-received.cds:4-11 would
-// refuse a second identical app row on INSERT at srv/core-received.ts:126, so app duplicates can only reach
+// refuse a second identical app row on INSERT at srv/core-received.ts:117, so app duplicates can only reach
 // this pure function pre-insert or from a control-side list; they are reported, never silently collapsed.)
 
 export interface ReceivedReceiptRow {
@@ -33,7 +33,7 @@ export interface ReceivedReceiptRow {
   receipt_key: string;
   receipt_line: string;
   account_assignment: string;
-  posting_date: string; // YYYY-MM-DD, as built at srv/core-received.ts:122; the period is its first 7 characters
+  posting_date: string; // YYYY-MM-DD, as built at srv/core-received.ts:114; the period is its first 7 characters
   currency_document: string;
   currency_local: string;
   amount_document?: string;
@@ -196,7 +196,7 @@ const escapeValueField = (field: string): string => field.replaceAll('\\', '\\\\
  * Turns a diff into RunProblem-shaped records (code control_mismatch, outcome LIST): one record per differing
  * receipt key, app-only keys first per group. document is the PO (document_key/EBELN) and item the PO line
  * (line_key/EBELP); table/field name the SAP receipt source (EKBE/BELNR, read as VGABE=1 history at
- * srv/core-received.ts:71-76 and mapped at :96,121). `value` is `v1|`-prefixed and carries the side, the group
+ * srv/core-received.ts:62-67 and mapped at :87,112). `value` is `v1|`-prefixed and carries the side, the group
  * and every receipt-key field pipe-separated (with `\` and `|` inside a field escaped), so the exact key
  * survives even though a record has only document and item columns. Fixed-width SAP fields cannot contain
  * either character, so the escaping is belt-and-braces that keeps the encoding unambiguous anyway.

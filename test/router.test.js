@@ -61,10 +61,9 @@ test('report routes carry id, optional tab and optional slice', () => {
   }
 });
 
-test('an unknown report tab suffix still parses as that report', () => {
-  assert.deepEqual(parseHash('#/report/invoiced/bananas'), {
-    name: 'report', id: 'invoiced', tab: 'bananas', slice: null,
-  });
+test('an unknown report tab suffix is not found (only rows/exports are tabs)', () => {
+  assert.equal(parseHash('#/report/invoiced/bananas').name, 'notFound');
+  assert.equal(parseHash('#/report/invoiced/overview').name, 'notFound');
 });
 
 test('extra segments after a report tab are not found', () => {

@@ -86,7 +86,8 @@ test('protected App Router entry loads every tree report from approuter resource
   for (const report of await reports.all()) {
     const title = (await report.innerText()).trim();
     await report.click();
-    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    // Level 1 is the page heading: Invoiced also renders an h2 section heading.
+    await expect(page.getByRole('heading', { name: title, exact: true, level: 1 })).toBeVisible();
   }
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Information' }).click();
@@ -102,7 +103,8 @@ test('protected App Router entry loads every tree report from approuter resource
     ['#/admin', 'Data Feeds'],
   ]) {
     await page.evaluate((nextHash) => { globalThis.location.hash = nextHash; }, hash);
-    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    // Assert the shell page heading: Data Feeds renders its own h1 as well.
+    await expect(page.locator('.report-page-heading h1', { hasText: title })).toBeVisible();
   }
 
   const entry = await readFile(`${resources}index.html`, 'utf8');

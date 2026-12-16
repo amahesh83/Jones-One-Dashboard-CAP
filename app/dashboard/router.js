@@ -64,9 +64,11 @@ export function parseHash(hash) {
       return tail && segments.length === 2 ? { name: 'area', id: tail } : { name: 'notFound' };
     case 'report': {
       if (!tail || segments.length > 3) return { name: 'notFound' };
-      // Report tabs are rows/exports today, but a single unknown suffix still
-      // belongs to the report; the tab is carried through for later tasks.
-      // Extra segments after the tab are not a report route.
+      // Section 3.3 lists only the rows/exports report tabs; any other
+      // suffix is not a report route. Extra segments are not either.
+      if (extra !== undefined && extra !== 'rows' && extra !== 'exports') {
+        return { name: 'notFound' };
+      }
       return {
         name: 'report',
         id: tail,

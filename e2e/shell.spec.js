@@ -129,14 +129,17 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(reportsNav.getByRole('button', { name: 'Data Feeds', exact: true })).toHaveCount(0);
   await expect(reportsNav.getByRole('button', { name: 'Snapshots', exact: true })).toHaveCount(0);
 
-  // An area with no published reports still renders and expands. Clicking
-  // flips the accessible name from Expand… to Collapse…, so assert via the
-  // new name / expanded state rather than the stale Expand locator.
+  // Expanding an area flips the accessible name from Expand… to Collapse…,
+  // so assert via the new name / expanded state rather than the stale
+  // Expand locator. Suppliers now publishes its two reports.
   const suppliersToggle = page.getByRole('button', { name: 'Expand Suppliers reports' });
   await suppliersToggle.click();
   await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' }))
     .toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#area-reports-suppliers')).toHaveCount(0);
+  await expect(page.locator('#area-reports-suppliers')
+    .getByRole('button', { name: 'Spend by supplier class', exact: true })).toBeVisible();
+  await expect(page.locator('#area-reports-suppliers')
+    .getByRole('button', { name: 'Suppliers by PO count', exact: true })).toBeVisible();
 
   const payablesToggle = page.getByRole('button', { name: 'Expand Payables reports' });
   await payablesToggle.click();
@@ -172,8 +175,9 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page).toHaveURL(/#\/home$/);
 
   // Bare #/admin opens the first admin page by order (Data Feeds, order 90).
+  // The page renders its own h1 too, so assert the shell page heading.
   await page.evaluate(() => { globalThis.location.hash = '#/admin'; });
-  await expect(page.getByRole('heading', { name: 'Data Feeds', exact: true })).toBeVisible();
+  await expect(page.locator('.report-page-heading h1', { hasText: 'Data Feeds' })).toBeVisible();
 
   // Route ids are kind-checked: a report id under #/admin and an admin id
   // under #/report are both not found.

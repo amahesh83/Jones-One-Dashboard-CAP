@@ -88,16 +88,23 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
 
-  for (const title of ['Invoiced', 'Paid', 'Invoice Timing', 'Down Payment Chains']) {
+  // Palette accessible names are "<title> <area>", so anchor each locator to
+  // the full name: searching "Invoiced" also lists "Invoiced by company".
+  for (const [query, paletteName] of [
+    ['Invoiced', /^Invoiced Payables/],
+    ['Paid', /^Paid Payables/],
+    ['Invoice Timing', /^Invoice Timing Payables/],
+    ['Down Payment Chains', /^Down Payment Chains/],
+  ]) {
     await page.keyboard.press('Control+k');
     const palette = page.getByRole('dialog', { name: 'Search pages and actions' });
     const search = palette.getByLabel('Search pages and actions');
-    await search.fill(title);
+    await search.fill(query);
     await search.press('ArrowDown');
-    const result = palette.getByRole('button', { name: new RegExp(title) });
+    const result = palette.getByRole('button', { name: paletteName });
     await expect(result).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(page.locator('.report-page-heading h1', { hasText: title })).toBeVisible();
+    await expect(page.locator('.report-page-heading h1', { hasText: query })).toBeVisible();
     await expect(page.locator('#main-content')).toBeFocused();
   }
 

@@ -216,8 +216,11 @@ WHERE MANDT = '300'
 GROUP BY BUKRS, WAERS;
 ```
 
-Note the SQL logic, not a mistake: `WAERS <> 'EUR'` is not true for a NULL/blank currency, so
-blank-currency POs are counted in Q1 and never double-counted here.
+Note the SQL logic, not a mistake: `WAERS <> 'EUR'` is UNKNOWN for a NULL currency, so
+NULL-currency POs are counted in Q1 only. An empty-string or space currency (`''`, `' '`) does
+satisfy `<> 'EUR'`, so a PO whose currency is `''`/`' '` with `WKURS` NULL or 0 is counted in both
+Q1 and Q7. The query is section 6 verbatim; add `LENGTH(TRIM(WAERS)) > 0` if strict
+foreign-currency-only is wanted.
 
 Q7b is the second half of DQ-5 (an extension, not a section 6 statement): the header rate exists,
 but no type-M `TCURF` factor is valid on the PO date. Valid-from is the inverted `GDATU`
@@ -238,6 +241,10 @@ WHERE k.MANDT = '300'
       AND f.FCURR = k.WAERS AND f.TCURR = t.WAERS
       AND (99999999 - TO_INTEGER(f.GDATU)) <= TO_INTEGER(k.BEDAT));
 ```
+
+Note: `TO_INTEGER(k.BEDAT)` has no numeric guard; a blank or space `BEDAT` (`''`, `' '`) can convert
+unexpectedly or error in HANA (`'00000000'` is a valid 0). Treat a Q7b error on such a PO as
+not-found and record it, rather than approximating the factor check.
 
 Reading: Q7 + Q7b together size DQ-5. A Q7b count above zero means the ledger's `no PO rate` reason
 must cover the missing-factor cause as well as the blank-header cause in F4/F5.
@@ -331,10 +338,16 @@ when the name is blank, never an empty label), so these counts size a scope/disp
 nothing else. No grouping (one count each). Note the populations: `LFA1` holds only the vendors
 appearing in the FY2025 data, `T001` is whole client 300 (expected 25 rows, section 3).
 
+`LFA1` first:
+
 ```sql
 SELECT COUNT(*) AS N FROM JOD_PILOT.LFA1
 WHERE MANDT = '300' AND (NAME1 IS NULL OR LENGTH(TRIM(NAME1)) = 0);
+```
 
+then `T001`:
+
+```sql
 SELECT COUNT(*) AS N FROM JOD_PILOT.T001
 WHERE MANDT = '300' AND (BUTXT IS NULL OR LENGTH(TRIM(BUTXT)) = 0);
 ```
@@ -396,14 +409,17 @@ numbers, vendor names or amounts, and never a screenshot of row values.
    then add the predicate in a follow-up — do not edit Q2 mid-session.
 2. **Pilot table spelling for TDPC21:** `db/raw.cds` entity is `SAPPCE_TDPC21` and the source
    virtual table is `SRC_SAPPCE_TDPC21`; the Dec-14 load record
-   (`docs/qas-fy2025-source-counts-2026-12-14.md` section 6) lists the SAP table with its
-   namespace prefix. Check 0 confirms which spelling the pilot copy holds before S2 is run.
+   (`docs/qas-fy2025-source-counts-2026-12-14.md` sections 1 and 3) lists the SAP table with its
+   namespace prefix, while its section 6 lists the loaded name `SAPPCE_TDPC21` without one. Check 0
+   matches the exact name, so no row means either the table is absent or the pilot spells it
+   differently; a `TABLE_NAME LIKE '%TDPC21%'` probe tells the two apart before S2 is run.
 3. **Pilot `EKKO` columns:** `docs/runbooks/pilot-reconciliation/30-sap-side-checks.sql` notes the
    Dec-14 pilot `EKKO` had no `BEDAT` column, while `docs/test-evidence/sql/*.sql` read
    `BEDAT`/`WKURS`/`BSART` from the same schema after the reload described in
    `docs/test-evidence/README.md`. Check 0 settles which columns the current copy holds; if
-   `BEDAT` is absent, Q1/Q2/Q3/Q7/Q7b/Q8 cannot run on the copy and must be recorded as not-found
-   for this session, not silently approximated.
+   `BEDAT` is absent, Q3 and Q7b cannot run on the copy and must be recorded as not-found for this
+   session, not silently approximated (Q1/Q2/Q7/Q8 use other `EKKO` columns and still run once
+   Check 0 confirms those).
 4. **Which EKBE copy was read:** the Dec-14 copy loaded `EKBE` via 2025-dated POs and was then
    reloaded by its own posting year (PR 119, `load/plan.ts`, `docs/test-evidence/README.md`).
    Q4/Q8 carry `MANDT` only, so they are reproducible on either copy; record which copy was read

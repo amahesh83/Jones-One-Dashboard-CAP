@@ -12,10 +12,12 @@ test('a newer version asks for a refresh, and Refresh shows it', async ({ page, 
 
   await request.post('http://localhost:4322/');
 
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await page.getByRole('button', { name: 'Export CSV' }).click();
   const alert = page.getByRole('alert');
   await expect(alert).toContainText('The data has changed since this view was loaded');
   await alert.getByRole('button', { name: 'Refresh' }).click();
+  await page.getByRole('tab', { name: 'Overview' }).click();
   await page.getByRole('region', { name: 'Invoiced' }).getByText('How is this calculated?').click();
   await expect(page.getByText(`Data version ${shown + 1},`)).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);

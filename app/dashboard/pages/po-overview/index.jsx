@@ -340,4 +340,4 @@ function Page({ view }) {
   </section>;
 }
 
-export default { id: 'po-overview', title: 'PO Overview', order: 15, Page };
+export default { id: 'po-overview', title: 'PO Overview', order: 15, area: 'procurement', kind: 'report', Page };

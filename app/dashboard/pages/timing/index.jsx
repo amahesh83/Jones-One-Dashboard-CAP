@@ -483,4 +483,4 @@ function Page({ view }) {
   </>;
 }
 
-export default { id: 'invoice-timing', title: 'Invoice Timing', order: 70, Page };
+export default { id: 'invoice-timing', title: 'Invoice Timing', order: 70, area: 'payables', kind: 'report', Page };

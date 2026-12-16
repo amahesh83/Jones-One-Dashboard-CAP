@@ -25,6 +25,30 @@ function sameRows(actual: any[], expected: any[], numeric: string[], amounts: st
   }));
 }
 
+const COVERAGE_FIELDS = ['source_invoice_count', 'pair_rows', 'ambiguous_invoices'] as const;
+
+// Names the companies whose stored coverage differs from the calculated one (stored/calculated counts, never amounts),
+// so a failed publish says where to look. When no company differs by value the rows themselves are the problem.
+export function coverageHints(stored: any[], calculated: any[], limit = 8): string {
+  const find = (rows: any[]): Map<string, any> => new Map(rows.map((row) => [String(row.company_code), row]));
+  const left = find(stored);
+  const right = find(calculated);
+  const hints: string[] = [];
+  for (const company of [...new Set([...left.keys(), ...right.keys()])].sort()) {
+    const a = left.get(company);
+    const b = right.get(company);
+    if (!a) hints.push(`${company} only calculated`);
+    else if (!b) hints.push(`${company} only stored`);
+    else {
+      const differing = COVERAGE_FIELDS.filter((field) => Number(a[field]) !== Number(b[field]))
+        .map((field) => `${field} ${Number(a[field])}/${Number(b[field])}`);
+      if (differing.length) hints.push(`${company} ${differing.join(' ')}`);
+    }
+  }
+  if (!hints.length) return `no company differs by value (${left.size} stored, ${right.size} calculated rows)`;
+  return `${hints.slice(0, limit).join('; ')}${hints.length > limit ? `; and ${hints.length - limit} more` : ''} (stored/calculated)`;
+}
+
 function controls(coverage: TimingPublication['coverage']): TimingControl[] {
   return coverage.map((row) => ({ company_code: row.company_code, period: 'ALL', basis: 'INVOICE', currency: 'XXX',
     lines: row.source_invoice_count, total: '0' }));
@@ -38,7 +62,7 @@ export function stageTiming(db: any, load_id: string, expected: TimingPublicatio
       db.run(SELECT.from('jod.core.TimingGroups').where({ load_id })),
     ]);
     if (!sameRows(coverage, expected.coverage, ['source_invoice_count', 'pair_rows', 'ambiguous_invoices'])) {
-      throw new Error('Timing CORE coverage differs from the calculated results');
+      throw new Error(`Timing CORE coverage differs from the calculated results: ${coverageHints(coverage, expected.coverage)}`);
     }
     if (!sameRows(groups, expected.groups, ['measured', 'unknown', 'ambiguous_invoices', 'exception_count',
       'earliest_exception_days', 'latest_exception_days'], ['median_days'])) {

@@ -17,9 +17,21 @@ const DOWN_PAYMENTS = new Set(['A']);
 const DOWN_PAYMENT_REQUESTS = new Set(['F']);
 const CREDIT_MEMO_KEYS = new Set(['21']);
 
-const sapDay = (value: unknown): string | undefined => {
+interface DaySource { table_name: string; row: any; field_name: string }
+
+const sapDay = (value: unknown, source?: DaySource): string | undefined => {
   const text = String(value ?? '');
   if (!/^\d{8}$/.test(text) || text === '00000000') return undefined;
+  // A present date in year 0000 is malformed, never a real day: only 00000000 is blank (§11.1 #3).
+  // JavaScript's Date accepts 0000-01-01, so without this it would be counted as a month that never was.
+  if (text.startsWith('0000')) {
+    throw new RunProblem('malformed_value', [{
+      company_code: source?.row?.BUKRS ? String(source.row.BUKRS) : undefined,
+      table_name: source?.table_name ?? 'BKPF', field_name: source?.field_name ?? 'BUDAT',
+      document: source?.row?.BELNR ? String(source.row.BELNR) : undefined,
+      item: source?.row?.BUZEI ? String(source.row.BUZEI) : undefined, value: text,
+    }]);
+  }
   const day = `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
   const date = new Date(`${day}T00:00:00Z`);
   if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== day) throw new Error('Paid source date is invalid');
@@ -42,9 +54,12 @@ function reversalTarget(byNumber: Map<string, any[]>, company: string, document:
 
 interface ReversalPair { header?: any; document: string; identity: string }
 
-function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string, ReversalPair> {
+function reversalPairs(headers: any[], byNumber: Map<string, any[]>, itemsByDocument: Map<string, any[]>): Map<string, ReversalPair> {
   const pairs = new Map<string, ReversalPair>();
   const reversalOwners = new Map<string, string>();
+  // The original's items are cleared by its reversal (AUGBL), so a clearing link says who is who even when a date is blank.
+  const clearedBy = (owner: any, other: any): boolean =>
+    (itemsByDocument.get(headerKey(owner)) ?? []).some((item) => String(item.AUGBL ?? '') === String(other.BELNR));
   for (const header of headers) {
     if (!header.STBLG || !PAYMENT_TYPES.has(String(header.BLART ?? ''))) continue;
     const target = reversalTarget(byNumber, String(header.BUKRS), String(header.STBLG), String(header.GJAHR));
@@ -54,14 +69,30 @@ function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string
     if (target && !PAYMENT_TYPES.has(targetType) && !reversalOnly) throw new Error('Paid reversal target is not a payment document');
     if (target?.STBLG && String(target.STBLG) !== String(header.BELNR)) throw new Error('Paid reversal links are contradictory');
     if (reversalOnly && String(target.STBLG ?? '') !== String(header.BELNR)) throw new Error('Paid reversal document does not link back to the payment');
-    const ownDate = sapDay(header.BUDAT);
-    const targetDate = target ? sapDay(target.BUDAT) : undefined;
-    const reciprocal = target && String(target.STBLG ?? '') === String(header.BELNR);
+    const ownDate = sapDay(header.BUDAT, { table_name: 'BKPF', row: header, field_name: 'BUDAT' });
+    const targetDate = target ? sapDay(target.BUDAT, { table_name: 'BKPF', row: target, field_name: 'BUDAT' }) : undefined;
     // A reversal cannot come before what it reverses: a KA dated earlier than its KZ is wrong data, not a payment reversing a document.
     if (reversalOnly && ownDate && targetDate && targetDate < ownDate) throw new Error('Paid reversal document is dated before its payment');
-    const isReversing = reversalOnly ? false : ownDate && targetDate
-      ? targetDate < ownDate || (targetDate === ownDate && String(target.BELNR) < String(header.BELNR))
-      : Boolean(reciprocal && !ownDate && targetDate);
+    // Who is the original comes from the links first (the reversal-only type, then the clearing link), never from
+    // one date alone: a blank date must not flip the pair. The dates decide only when the links cannot.
+    let isReversing: boolean;
+    if (reversalOnly) isReversing = false;
+    else if (!target) isReversing = false;
+    else {
+      const headerClearedByTarget = clearedBy(header, target);
+      const targetClearedByHeader = clearedBy(target, header);
+      if (headerClearedByTarget && targetClearedByHeader) throw new Error('Paid reversal clearing links are contradictory');
+      if (headerClearedByTarget) isReversing = false;
+      else if (targetClearedByHeader) isReversing = true;
+      else if (ownDate && targetDate) isReversing = targetDate < ownDate || (targetDate === ownDate && String(target.BELNR) < String(header.BELNR));
+      else {
+        // Neither link nor date can tell the payment from its reversal: refuse rather than guess (a blank date never decides).
+        throw new RunProblem('blank_mandatory_date', [
+          { company_code: String(header.BUKRS), table_name: 'BKPF', field_name: 'BUDAT', document: String(header.BELNR), value: '(blank)' },
+          { company_code: String(target.BUKRS), table_name: 'BKPF', field_name: 'BUDAT', document: String(target.BELNR), value: '(blank)' },
+        ]);
+      }
+    }
     const original = isReversing ? target : header;
     const reversal = isReversing ? header : target;
     const key = headerKey(original);
@@ -102,8 +133,6 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     headerByKey.set(headerKey(header), header);
     addTo(byNumber, documentKey(header), header);
   }
-  const pairs = reversalPairs(headers, byNumber);
-  const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
   const localCurrency: Record<string, string> = Object.fromEntries(companies.map((row: any) => [row.BUKRS, sourceText(row.WAERS)]));
   const decimals: Record<string, unknown> = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
@@ -129,13 +158,15 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     seen.add(itemKey(item));
     if (!headerByKey.has(headerKey(item))) throw new Error('Paid vendor item has no accounting document header');
     addTo(itemsByDocument, headerKey(item), item);
-    const when = sapDay(item.AUGDT);
+    const when = sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' });
     if (item.AUGBL && when) {
       const year = when.slice(0, 4);
       const key = `${item.BUKRS}\0${year}\0${item.AUGBL}`;
       addTo(clearedBy, key, item);
     }
   }
+  const pairs = reversalPairs(headers, byNumber, itemsByDocument);
+  const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
 
   const rows: any[] = [];
   const exceptions: MeasureException[] = [];
@@ -158,13 +189,19 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   const listEvent = (code: string, item: any, header: any, entryType: string, eventDate: string | undefined, reversal: boolean, eventKey: string) => {
     owned.add(itemKey(item));
     const company = String(item.BUKRS);
+    const debitCredit = String(item.SHKZG ?? '');
+    // A listed row is never valued from an indicator the counted path would refuse: an unknown code is a STOP.
+    if (!['S', 'H'].includes(debitCredit)) {
+      throw new RunProblem('malformed_value', [{ company_code: company, table_name: 'BSIK/BSAK', field_name: 'SHKZG',
+        document: String(item.BELNR), item: String(item.BUZEI), value: debitCredit || '(blank)' }]);
+    }
     const documentCurrency = sourceText(item.WAERS);
     const local = localCurrency[company];
     const period = eventDate ? eventDate.slice(0, 7) : undefined;
     const probe: PaymentRow = {
       company_code: company, payment_key: String(item.BELNR), line_key: String(item.BUZEI), source_year: String(item.GJAHR ?? ''),
       event_key: eventKey, payment_date: eventDate ?? '', document_type: String(header?.BLART ?? ''), posting_key: String(item.BSCHL),
-      debit_credit: String(item.SHKZG), entry_type: entryType, reversal: reversal ? 'Y' : 'N', gross_document: '0',
+      debit_credit: debitCredit, entry_type: entryType, reversal: reversal ? 'Y' : 'N', gross_document: '0',
       currency_document: documentCurrency || 'XXX', gross_local: '0', currency_local: local,
     };
     const entryClass: PaidClass | undefined = classifyPaidRow(probe);
@@ -243,18 +280,20 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   // linked reversal date. The reversal document's own amount and line key never replace the source.
   for (const [originalKey, pair] of pairs) {
     const original = headerByKey.get(originalKey)!;
-    const posted = sapDay(original.BUDAT);
-    const reversed = pair.header ? sapDay(pair.header.BUDAT) : undefined;
+    const posted = sapDay(original.BUDAT, { table_name: 'BKPF', row: original, field_name: 'BUDAT' });
+    const reversed = pair.header ? sapDay(pair.header.BUDAT, { table_name: 'BKPF', row: pair.header, field_name: 'BUDAT' }) : undefined;
     const originalItems = (itemsByDocument.get(originalKey) ?? []).filter((item) => {
       const special = String(item.UMSKZ ?? '');
       return (paymentKey.get(String(item.BSCHL)) === true && !special) || (DOWN_PAYMENTS.has(special) && item.SHKZG === 'S');
     });
-    const fallback = originalItems.map((item) => sapDay(item.AUGDT)).find(Boolean);
+    const fallback = originalItems.map((item) => sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' })).find(Boolean);
     const undo = reversed ?? fallback;
     for (const item of originalItems) {
       const downPayment = DOWN_PAYMENTS.has(String(item.UMSKZ ?? ''));
       const entry = downPayment ? 'DOWN_PAYMENT' : 'CASH_PAYMENT';
-      if (emit(item, original, entry, posted, false, String(original.BELNR)) === 'listed') continue;
+      // Both events of a reversed pair go to the report: the source control holds the posting line and the
+      // reversal line, so listing only the first would leave the reversal month's contribution unexplained.
+      emit(item, original, entry, posted, false, String(original.BELNR));
       if (undo) emit(item, original, entry, undo, true, pair.document);
       else listEvent('blank_mandatory_date', item, original, entry, undefined, true, pair.document);
     }
@@ -273,7 +312,7 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
       continue;
     }
     if (pairs.has(key) || reversalHeaders.has(key)) continue;
-    const posted = sapDay(header.BUDAT);
+    const posted = sapDay(header.BUDAT, { table_name: 'BKPF', row: header, field_name: 'BUDAT' });
     for (const item of itemsByDocument.get(key) ?? []) {
       const posting = String(item.BSCHL);
       const special = String(item.UMSKZ ?? '');
@@ -285,7 +324,7 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
       if (special || paymentKey.get(posting) !== true) continue;
       // Open payments on account have neither clearing nor explicit invoice evidence (P8).
       if (!item.AUGBL && !item.REBZG) continue;
-      const when = item.REBZG ? posted : sapDay(item.AUGDT) ?? posted;
+      const when = item.REBZG ? posted : sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' }) ?? posted;
       emit(item, header, 'CASH_PAYMENT', when, false, String(header.BELNR));
     }
   }
@@ -301,7 +340,7 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     const ownPayment = (clearingHeader ? itemsByDocument.get(headerKey(clearingHeader)) ?? [] : [])
       .filter((item) => paymentKey.get(String(item.BSCHL)) === true && !item.UMSKZ);
     const ownCurrencies = new Set(ownPayment.map((item) => String(item.WAERS)));
-    const when = sapDay(items[0].AUGDT);
+    const when = sapDay(items[0].AUGDT, { table_name: 'BSIK/BSAK', row: items[0], field_name: 'AUGDT' });
     if (!when) continue;
     // A present clearing header with a blank document type: its would-be CLEARING rows are listed, not guessed.
     // A header absent, or from another year, keeps the pinned UNCLASSIFIED behaviour.

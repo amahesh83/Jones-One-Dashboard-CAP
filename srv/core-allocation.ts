@@ -261,6 +261,10 @@ export async function buildAllocationFromLoad(
   if (unusable) throw new Error(`Allocation: ${unusable} account lines have no G/L account or neither cost centre nor WBS element (other account assignment types are not loaded)`);
 
   // Source controls: the Committed totals with the months added (lines with nothing selected are left out), and the account rows.
+  // Listed PO lines are not reconciled here: their account assignment (EKKN rows) is not read, since only valued lines
+  // are allocated. A source control that still holds a listed line refuses with "Allocation source totals do not
+  // reconcile", "Allocation source line or account row controls do not reconcile" or "Allocation: lines with account
+  // assignment differ from the source for: <companies>". The exception report names the listed lines.
   const totals = new Map<string, ControlTotal>();
   for (const row of committed) {
     if (Number(row.lines) === 0 && compareDecimal(parseDecimal(String(row.total)), zero) === 0) continue;

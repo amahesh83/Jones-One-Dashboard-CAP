@@ -18,6 +18,7 @@
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { PERIOD_FIELDS, reconcileRow, type ControlAdjustment, type PeriodMode } from './measures/reconcile.ts';
 
 const VERSIONS = 'jod.mart.Versions';
 const ACTIVE = 'jod.mart.Active';
@@ -29,16 +30,14 @@ export type PublishGuard = (tx: any, batch: Record<string, any>, active: Record<
 const group = (c: ControlTotal) => `${c.company_code} ${c.period} ${c.basis} ${c.currency}`;
 
 // Empty text means the totals match. The message names the groups, never the amounts.
-function differences(actual: ControlTotal[], expected: ControlTotal[]): string {
+// A group may also match after the listed rows of that group are taken out (srv/measures/reconcile.ts).
+function differences(actual: ControlTotal[], expected: ControlTotal[], adjustments: ControlAdjustment[] = [], mode: PeriodMode = 'month'): string {
   if (!expected.length) return 'No control totals from the source';
   const wanted = new Map(expected.map((c) => [group(c), c]));
   if (wanted.size !== expected.length) return 'The source repeats a control total';
   const found = new Map(actual.map((c) => [group(c), c]));
-  const wrong = [...new Set([...found.keys(), ...wanted.keys()])].filter((key) => {
-    const a = found.get(key);
-    const b = wanted.get(key);
-    return !a || !b || a.lines !== b.lines || !sameAmount(a.total, b.total);
-  });
+  const wrong = [...new Set([...found.keys(), ...wanted.keys()])].filter((key) =>
+    reconcileRow(found.get(key), wanted.get(key), adjustments, mode, PERIOD_FIELDS) === 'none');
   return wrong.length ? `Control totals differ: ${wrong.sort().join('; ')}`.slice(0, 500) : '';
 }
 
@@ -69,10 +68,18 @@ async function dropped(tx: any, measure: string, live: number, next: number): Pr
   return [...held].filter((key) => !wanted.has(key)).sort();
 }
 
+export interface StageOptions {
+  /** Listed rows taken out of the source groups when the direct total does not match (§12 D2). */
+  adjustments?: ControlAdjustment[];
+  /** How the staged groups are keyed: by month, or one ALL group. */
+  mode?: PeriodMode;
+}
+
 // `expected` is the source system's own totals for the load, never totals derived from the rows here.
 export async function stageMeasure(
   db: any, measure: string, load_id: string, expected: ControlTotal[],
   totals: (load: Record<string, any>) => Promise<ControlTotal[]>,
+  options: StageOptions = {},
 ): Promise<Staged> {
   const { SELECT, INSERT } = (cds as any).ql;
   // HANA would reject a longer name than the column holds; SQLite would not notice.
@@ -82,7 +89,7 @@ export async function stageMeasure(
   const [alreadyStaged] = await db.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));
   if (alreadyStaged) throw new Error('Load has already been staged');
   const actual = await totals(load);
-  const problem = differences(actual, expected);
+  const problem = differences(actual, expected, options.adjustments, options.mode);
   const status = problem ? 'failed' : 'checked';
   if (problem && expected.length) {
     const hints = differenceHints(actual, expected);
@@ -204,9 +211,17 @@ export const publishInvoiced = (db: any, version: number): Promise<void> => publ
 export const rollbackInvoiced = (db: any): Promise<number> => rollbackMeasure(db, 'invoiced');
 
 // Committed uses the shared publication pointer and checks its CORE rows by document month and currency.
-export async function stageCommitted(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+// `listed` carries the rows the ledger left out (F5): their exact contributions let a source group that still
+// holds them match after they are taken out, and count-only markers are exchanged on both sides.
+export interface ListedStageOptions {
+  adjustments?: ControlAdjustment[];
+  /** Marker rows of the period shape (UNVALUED/XXX, count only), exchanged on both sides. */
+  markers?: Array<Record<string, any>>;
+}
+export async function stageCommitted(db: any, load_id: string, expected: ControlTotal[], listed: ListedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
-  return stageMeasure(db, 'committed', load_id, expected, async () => {
+  const markers = (listed.markers ?? []) as ControlTotal[];
+  return stageMeasure(db, 'committed', load_id, [...expected, ...markers], async () => {
     const rows = await db.run(SELECT.from('jod.core.CommittedLines').where({ load_id }));
     const coverage = await db.run(SELECT.from('jod.core.CommittedCoverage').where({ load_id }));
     const totals = new Map<string, any>();
@@ -225,6 +240,10 @@ export async function stageCommitted(db: any, load_id: string, expected: Control
       if (!totals.has(key)) totals.set(key, { company_code: group.company_code, period: group.period,
         basis: group.basis, currency: group.currency, lines: 0, total: '0' });
     }
+    for (const marker of markers) {
+      const key = [marker.company_code, marker.period, marker.basis, marker.currency].join('\0');
+      if (!totals.has(key)) totals.set(key, marker);
+    }
     return [...totals.values()];
-  });
+  }, { adjustments: listed.adjustments, mode: 'month' });
 }

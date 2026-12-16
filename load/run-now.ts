@@ -91,8 +91,8 @@ export const JOBS: Job[] = [
     measure: 'committed',
     publish: (db, version) => publishMeasure(db, 'committed', version),
     async run(db, load_id, controls, c) {
-      await buildCommitted(db, load_id, await controls.read('committed_build', c) as any, { year: c.year });
-      return stageCommitted(db, load_id, await controls.read('committed', c) as any);
+      const listed = await buildCommitted(db, load_id, await controls.read('committed_build', c) as any, { year: c.year, run_id: c.run_id });
+      return stageCommitted(db, load_id, await controls.read('committed', c) as any, listed);
     },
   },
   {
@@ -112,9 +112,9 @@ export const JOBS: Job[] = [
     async run(db, load_id, controls, c) {
       const net = await controls.read('open_build', c) as any[];
       const progress = await controls.read('open_progress', c) as any[];
-      await buildOpenCommitmentFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any });
+      const listed = await buildOpenCommitmentFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, c.run_id);
       const expected = (await controls.read('open', c) as any[]).map((row) => ({ ...row, period: 'ALL' }));
-      return stageOpenCommitment(db, load_id, expected);
+      return stageOpenCommitment(db, load_id, expected, listed);
     },
   },
   {
@@ -375,7 +375,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
         try {
           // What the earlier attempt left is cleared so the measure can be staged again (the plan already left live ones out).
           if (plan && !(await clearUnpublished(db, load.load_id, job.measure)).cleared) throw new Error('Version became live meanwhile: not rebuilt');
-          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300' });
+          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id });
           done.version = staged.version;
           if (staged.status === 'checked') {
             done.status = 'publish-refused';

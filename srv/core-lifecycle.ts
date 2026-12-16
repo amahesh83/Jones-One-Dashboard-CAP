@@ -4,6 +4,7 @@ import type { OpenCommitmentOptions, OpenCommitmentRow } from './measures/openCo
 import { sameAmount, type InvoiceOptions, type InvoiceRow } from './invoiced.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes } from './po-ledger.ts';
+import { ledgerAdjustments, ledgerMarkers } from './po-reconciliation.ts';
 import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
 
 export async function buildLifecycle(
@@ -94,7 +95,13 @@ export async function buildLifecycleFromLoad(
 ): Promise<LifecycleResult> {
   const { INSERT } = (cds as any).ql;
   const { rows, excluded, base } = await openLedgerInput(db, load_id, year);
-  const groups = calculatePoLineStatuses(rows, { ...controls, ...base });
+  // The net/progress controls take the listed rows out on both sides (§12 D2). The status groups stay a strict check:
+  // an exclusion carries no delivery/invoice status, so a source status group that still holds a listed line refuses
+  // with "Lifecycle statuses differ from the source for: <company> <category> <dimension> <status> <currency>".
+  const groups = calculatePoLineStatuses(rows, { ...controls, ...base,
+    control_adjustments: ledgerAdjustments(excluded),
+    control_markers: ledgerMarkers(excluded, 'build') as OpenCommitmentOptions['control_markers'],
+    progress_markers: ledgerMarkers(excluded, 'progress') as OpenCommitmentOptions['progress_markers'] });
   const key = (g: { company_code: string; category: string; dimension: string; status: string; currency: string }) =>
     JSON.stringify([g.company_code, g.category, g.dimension, g.status, g.currency]);
   const ours = new Map(groups.map((g) => [key(g), g]));

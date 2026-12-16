@@ -1,13 +1,20 @@
 import cds from '@sap/cds';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import type { ControlAdjustment } from './measures/reconcile.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import type { ControlTotal } from './invoiced.ts';
 
 const grouping = (row: any) => `${row.company_code}\0${row.basis}\0${row.currency}`;
 
-export function stageOpenCommitment(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+export interface OpenStageOptions {
+  adjustments?: ControlAdjustment[];
+  markers?: Record<string, any>[];
+}
+
+export function stageOpenCommitment(db: any, load_id: string, expected: ControlTotal[], listed: OpenStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
-  return stageMeasure(db, 'open-commitment', load_id, expected, async () => {
+  const markers = listed.markers ?? [];
+  return stageMeasure(db, 'open-commitment', load_id, [...expected, ...markers] as ControlTotal[], async () => {
     const rows = await db.run(SELECT.from('jod.core.OpenCommitmentGroups').where({ load_id }));
     const totals = new Map<string, any>();
     for (const row of rows) {
@@ -18,8 +25,8 @@ export function stageOpenCommitment(db: any, load_id: string, expected: ControlT
       group.total = toFixedDecimal(addDecimal(parseDecimal(group.total), parseDecimal(String(row.open_commitment))), 6);
       totals.set(key, group);
     }
-    return [...totals.values()];
-  });
+    return [...totals.values(), ...markers];
+  }, { adjustments: listed.adjustments, mode: 'all' });
 }
 
 export const publishOpenCommitment = (db: any, version: number): Promise<void> =>

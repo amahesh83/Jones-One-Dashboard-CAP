@@ -1,6 +1,7 @@
 import cds from '@sap/cds';
 import { ledgerNotes, poLedger } from './po-ledger.ts';
-import { calculateCommitted, type CommittedControl, type CommittedRow } from './measures/committed.ts';
+import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems, type LedgerReconciliation } from './po-reconciliation.ts';
+import { calculateCommitted, type CommittedControl, type CommittedRow, type ControlMarker } from './measures/committed.ts';
 import { parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { currencyPlaces, tcurxCompleteForLoad } from './source-values.ts';
 
@@ -22,8 +23,11 @@ export function committedState(item: SapItem, order: SapOrder): CommittedRow['it
 /**
  * `year` limits the build to the PO cohort of that year (PO date in the year). A real load also holds older POs that
  * the year's invoice and receipt events point to; they belong to the receipts and invoices, not to Committed.
+ * Returns what the ledger listed (F5): the exact control adjustments, the count-only markers exchanged with the
+ * staged controls, and the exclusions themselves (DataNotes written in the build transaction, RunProblems after it).
  */
-export async function buildCommitted(db: any, load_id: string, controls: CommittedControl[], options: { year?: string } = {}): Promise<void> {
+export async function buildCommitted(db: any, load_id: string, controls: CommittedControl[],
+  options: { year?: string; run_id?: string } = {}): Promise<LedgerReconciliation> {
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
@@ -45,11 +49,17 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
     net_local: line.net_local, currency_local: line.currency_local,
     consumed_document: line.consumed_document, consumed_local: line.consumed_local, loekz: line.loekz,
   }));
+  const adjustments = ledgerAdjustments(ledger.excluded);
+  const buildMarkers = ledgerMarkers(ledger.excluded, 'build') as ControlMarker[];
+  // An empty valued ledger is allowed only when the ledger listed every PO line of the population: the markers then
+  // explain the emptiness. A genuinely empty source still refuses.
+  const empty_explained = ledger.lines.length === 0 && ledger.excluded.length > 0;
   const groups = calculateCommitted(rows, {
-    settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code))],
+    settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code).concat(ledger.excluded.map((row) => row.company_code)))],
     currency_decimals: Object.fromEntries([...new Set(rows.flatMap((row) => [row.currency_document, row.currency_local]))]
       .map((currency) => [currency, decimals(currency)])),
     company_currencies: companyCurrency, controls,
+    control_adjustments: adjustments, control_markers: buildMarkers, empty_explained,
   });
   const included = new Map<string, string>();
   for (const group of groups) for (const [document, line] of group.row_keys) {
@@ -92,5 +102,10 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
     // Lines the ledger could not value: kept as counts per company and reason, never dropped silently.
     const notes = ledgerNotes(load_id, 'committed', ledger.excluded);
     if (notes.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(notes));
+    const data = ledgerDataNotes(load_id, 'committed', ledger.excluded);
+    if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
+  // Record level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
+  await persistLedgerProblems(db, options.run_id, 'committed', ledger.excluded);
+  return { excluded: ledger.excluded, adjustments, markers: ledgerMarkers(ledger.excluded, 'period') };
 }

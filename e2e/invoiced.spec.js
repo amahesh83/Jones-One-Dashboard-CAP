@@ -1,12 +1,21 @@
 // Smoke test: choose companies, see the card, its explanation and the rows, and export them.
 import { expect, test } from '@playwright/test';
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 test('card, explanation, rows and export', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
 
   // Nothing is chosen until the user chooses.
+  await openScope(page);
   await expect(page.getByRole('button', { name: 'Show' })).toBeDisabled();
   await page.getByLabel('All companies I can access').check();
   await page.getByRole('button', { name: 'Show' }).click();
@@ -33,6 +42,7 @@ test('card, explanation, rows and export', async ({ page }) => {
 test('tabs switch panels, a bar slice filters rows on the server, and the drawer closes with Esc', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await openScope(page);
   await page.getByLabel('All companies I can access').check();
   await page.getByRole('button', { name: 'Show' }).click();
 

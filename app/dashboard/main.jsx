@@ -67,6 +67,7 @@ function App({ pages }) {
   const scopeButtonRef = useRef(null);
   const scopeControlRef = useRef(null);
   const scopePopoverRef = useRef(null);
+  const scopeWasLoadingRef = useRef(false);
   const searchButtonRef = useRef(null);
   const mobileMenuButtonRef = useRef(null);
   const mainContentRef = useRef(null);
@@ -205,6 +206,21 @@ function App({ pages }) {
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [scopeOpen]);
+
+  // If the popover opened while company codes were still loading, the
+  // opening effect above can only focus the close button. Track the
+  // loading state so the loading-to-loaded transition (companies arrived
+  // or the load failed) moves focus to the first form control — or the
+  // close button on error — without stealing focus on later updates.
+  useEffect(() => {
+    const loading = companies === null && !error;
+    const wasLoading = scopeWasLoadingRef.current;
+    scopeWasLoadingRef.current = loading;
+    if (!scopeOpen || !wasLoading || loading) return;
+    const firstControl = scopePopoverRef.current?.querySelector('.scope-form input:not([disabled]), .scope-form button:not([disabled])')
+      ?? scopePopoverRef.current?.querySelector('button:not([disabled])');
+    firstControl?.focus();
+  }, [scopeOpen, companies, error]);
 
   useEffect(() => {
     const onKeyDown = (event) => {

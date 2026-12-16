@@ -1,9 +1,18 @@
 import { expect, test } from '@playwright/test';
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 test('mobile report rail and palette keep keyboard focus on close and navigation', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 

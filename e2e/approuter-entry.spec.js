@@ -61,6 +61,14 @@ test.afterAll(async () => new Promise((resolve, reject) => {
   approuter.close((error) => error ? reject(error) : resolve());
 }));
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 test('protected App Router entry loads every tree report from approuter resources', async ({ page }) => {
   const unauthenticatedPage = await globalThis.fetch(`${origin}/`);
   const unauthenticatedOdata = await globalThis.fetch(`${origin}/odata/v4/companies/myCompanies()`);
@@ -73,6 +81,7 @@ test('protected App Router entry loads every tree report from approuter resource
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
   expect(page.url()).toBe(`${origin}/`);
 
+  await openScope(page);
   const companies = page.getByRole('checkbox', { name: 'S001' });
   await expect(companies).toBeVisible();
   await companies.check();
@@ -139,6 +148,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
 
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.evaluate(() => { globalThis.location.hash = '#/admin/snapshots'; });
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   await expect(page.getByText(/Rollback.*Unavailable until/)).toBeVisible();

@@ -81,8 +81,17 @@ async function mockAgeing(page, options = {}) {
   return { requests, initial, later, pendingExport, sliceGate };
 }
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function openAgeing(page, companies = ['S001', 'S002'], dates = true) {
   await page.goto('/'); await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await openScope(page);
   if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
   else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
   if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-03-31'); }

@@ -33,9 +33,18 @@ async function mockFeeds(page, { response = { value: feeds }, failOnce = false }
   return requests;
 }
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function openFeeds(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
@@ -134,6 +143,7 @@ test('loading and empty catalogue states do not fabricate table availability or 
   });
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });

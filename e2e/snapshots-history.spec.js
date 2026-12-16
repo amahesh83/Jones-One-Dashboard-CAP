@@ -11,9 +11,18 @@ const versions = [
   { measure: 'invoiced', version: 6, status: 'failed', problem: 'Invoiced, Paid', staged_at: '2026-12-09T08:10:00Z', loaded_at: '2026-12-09T07:50:00Z', is_live: false, is_previous: true, is_rollback_target: true },
 ];
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function openSnapshots(page, dates = false) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   if (dates) {
     await page.getByLabel('Posted from').fill('2026-01-01');

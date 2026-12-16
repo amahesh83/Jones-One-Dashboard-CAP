@@ -103,12 +103,21 @@ async function routes(page, {
   return record;
 }
 
-// Mirrors today-overview's scope flow. The wiring slice updates this helper
-// only if UI-4's scope popover changed the labels (checkbox / Posted from /
-// Posted to / Show), and navigates to #/home explicitly.
+// Mirrors today-overview's scope flow. UI-4's scope popover kept the labels
+// (checkbox / Posted from / Posted to / Show) but the form is closed until
+// the top-bar scope button opens it, so open the popover first.
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function openHome(page, { to = '2026-03-31' } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill(to);

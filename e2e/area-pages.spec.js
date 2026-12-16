@@ -116,8 +116,17 @@ async function routes(page, { onInvoiced } = {}) {
   return record;
 }
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function chooseScope(page) {
-  // Current-shell scope picker; UI-4 replaces it with the top-bar popover (see header note).
+  // UI-4's top-bar scope popover (see header note); open it before choosing.
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-03-31');

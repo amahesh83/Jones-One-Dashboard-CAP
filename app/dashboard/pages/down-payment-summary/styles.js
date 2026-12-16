@@ -29,6 +29,17 @@ export default `
 .dpc-exports button, .dpc-error button, .dpc-more { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 600; }
 .dpc-exports button:hover, .dpc-error button:hover, .dpc-more:hover:not(:disabled) { border-color: var(--accent); }
 .dpc-more:disabled { cursor: not-allowed; opacity: 0.7; }
+.dpc-headline-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.dpc-headline-active .big { color: var(--accent2); }
+.dpc-chart { margin: 0 0 20px; min-width: 0; }
+.dpc-chart h2 { margin: 0 0 6px; color: var(--text); font-size: 15px; }
+.dpc-chart-bar { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 100%; min-width: 0; min-height: 34px; padding: 4px 0; border: 0; background: none; color: var(--text); cursor: pointer; font: inherit; font-size: 11px; text-align: left; }
+.dpc-chart-bar > span:first-child { white-space: nowrap; }
+.dpc-chart-bar:hover > span:first-child, .dpc-chart-bar[aria-pressed="true"] > span:first-child { color: var(--accent2); font-weight: 700; }
+.dpc-chart-track { flex: 1 1 auto; min-width: 24px; height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.dpc-chart-fill { display: block; height: 100%; background: var(--accent); }
+.dpc-chart-fill.negative { background: var(--error-text); }
+.dpc-chart-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 680px) {
   .dpc-intro p:not(.eyebrow) { font-size: 11px; }
   .dpc-heading { align-items: flex-start; }

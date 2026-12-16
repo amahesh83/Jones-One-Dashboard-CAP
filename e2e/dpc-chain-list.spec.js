@@ -42,6 +42,14 @@ async function mockChains(page, options = {}) {
       if (expected && expected !== String(version)) {
         return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic chain snapshot changed' } } });
       }
+      // A Rows slice is a server $filter on company_code and currency.
+      const filter = query.get('$filter');
+      if (filter) {
+        const company = /company_code eq '((?:[^']|'')*)'/.exec(filter)?.[1]?.replaceAll("''", "'");
+        const currency = /currency eq '((?:[^']|'')*)'/.exec(filter)?.[1]?.replaceAll("''", "'");
+        const filtered = [...first, ...second].filter((row) => (!company || row.company_code === company) && (!currency || row.currency === currency));
+        return route.fulfill({ json: { value: filtered.slice(skip, skip + Number(query.get('$top') ?? 200)).map((row) => ({ ...row, version })) } });
+      }
       const source = skip === 0 ? first : second;
       return route.fulfill({ json: { value: source.map((row) => ({ ...row, version })) } });
     }
@@ -107,6 +115,11 @@ test('Chain rows keep their identity, separate measures, version and version-pin
   expect(reads[0].query.has('date_from')).toBe(false);
   expect(reads[0].query.has('date_to')).toBe(false);
 
+  // ReportFrame tabs: exports live only on the Exports tab.
+  await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('group', { name: 'Export Down Payment Chain List' })).toHaveCount(0);
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
   for (const format of ['csv', 'xlsx']) {
     const download = page.waitForEvent('download');
     await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: format === 'csv' ? 'CSV' : 'Excel' }).click();
@@ -121,6 +134,7 @@ test('Chain rows keep their identity, separate measures, version and version-pin
     expect(path).not.toMatch(/date_from|date_to/);
   }
 
+  await panel.getByRole('tab', { name: 'Overview' }).click();
   await page.addScriptTag({ content: axe.source });
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
@@ -135,6 +149,24 @@ test('Chain rows keep their identity, separate measures, version and version-pin
     }
     expect(await violations(panel)).toEqual([]);
   }
+
+  // A chart bar sets a slice and re-queries Chains on the server with $filter;
+  // clearing the slice restores the unfiltered read. (Back on Overview after axe.)
+  await panel.getByRole('button', { name: /Certified this period, chain C100, S001, EUR, amount 100\.000000 EUR\. Filter rows/ }).click();
+  await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.locator('.report-frame-slice-chip')).toContainText('S001 · EUR');
+  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002 JPY C200/ })).toHaveCount(0);
+  await expect(panel.getByText('2 chains currently loaded; not a total.')).toBeVisible();
+  await expect.poll(() => mock.requests.filter(({ query }) => query.get('$filter')).length).toBeGreaterThan(0);
+  const sliced = mock.requests.filter(({ query }) => query.get('$filter')).at(-1);
+  expect(sliced.path.endsWith('/Chains')).toBe(true);
+  expect(sliced.query.get('$filter')).toContain("company_code eq 'S001'");
+  expect(sliced.query.get('$filter')).toContain("currency eq 'EUR'");
+  await panel.getByRole('button', { name: 'Clear slice filter' }).click();
+  await expect(panel.getByText('3 chains currently loaded; not a total.')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002 JPY C200/ })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
 });
 
 test('More chains asks for the next page on the version already on screen', async ({ page }) => {
@@ -144,6 +176,7 @@ test('More chains asks for the next page on the version already on screen', asyn
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await expect(panel.getByText('200 chains currently loaded; not a total.')).toBeVisible();
+  await panel.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('button', { name: 'More chains' }).click();
   await expect(panel.getByText('201 chains currently loaded; not a total.')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'More chains' })).toHaveCount(0);
@@ -159,6 +192,7 @@ test('A failed next page keeps the loaded rows and offers a retry', async ({ pag
   await mockChains(page, { firstRows: first, secondRows: [chain('S001', 'EUR', 'C2000')], failSecondPage: true });
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('button', { name: 'More chains' }).click();
   await expect(panel.getByRole('alert')).toContainText('The next page of chains could not be loaded');
   await expect(panel.getByText('200 chains currently loaded; not a total.')).toBeVisible();
@@ -182,6 +216,7 @@ test('A version change on the next page withholds the rows and offers a refresh'
   await mockChains(page, { firstRows: first, secondRows: [chain('S001', 'EUR', 'C9000')], conflictOnSecondPage: true });
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('button', { name: 'More chains' }).click();
   await expect(panel.getByRole('alert')).toContainText('The publication version changed');
   await expect(panel.getByRole('table')).toHaveCount(0);
@@ -195,6 +230,7 @@ test('An unpublished export withdraws the rows rather than showing a stale list'
   await mockChains(page, { exportUnpublished: true });
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: 'CSV' }).click();
   await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
@@ -205,12 +241,15 @@ test('A failed export keeps the loaded rows visible', async ({ page }) => {
   await mockChains(page, { exportFails: true });
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: 'Excel' }).click();
   await expect(panel.getByRole('alert')).toContainText('The export failed: Synthetic export failure');
-  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
-  await expect(panel.getByText('3 chains currently loaded; not a total.')).toBeVisible();
   await panel.getByRole('button', { name: 'Dismiss' }).click();
   await expect(panel.getByRole('alert')).toHaveCount(0);
+  // The loaded rows remain behind the Exports tab; show them on Rows.
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
+  await expect(panel.getByText('3 chains currently loaded; not a total.')).toBeVisible();
 });
 
 test('Rows without a complete, unique chain identity are flagged and still shown', async ({ page }) => {

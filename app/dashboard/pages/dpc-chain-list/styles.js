@@ -31,6 +31,16 @@ export default `
 .dpcl-exports > span { margin-right: 2px; color: var(--text-muted-strong); font-size: 11px; font-weight: 600; }
 .dpcl-exports button { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 600; }
 .dpcl-exports button:hover { border-color: var(--accent); }
+.dpcl-hint { margin: 0 0 8px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
+.dpcl-chart { margin: 0 0 20px; min-width: 0; }
+.dpcl-chart h2 { margin: 0 0 6px; color: var(--text); font-size: 15px; }
+.dpcl-chart-bar { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 100%; min-width: 0; min-height: 34px; padding: 4px 0; border: 0; background: none; color: var(--text); cursor: pointer; font: inherit; font-size: 11px; text-align: left; }
+.dpcl-chart-bar > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.dpcl-chart-bar:hover > span:first-child, .dpcl-chart-bar[aria-pressed="true"] > span:first-child { color: var(--accent2); font-weight: 700; }
+.dpcl-chart-track { flex: 1 1 auto; min-width: 24px; height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.dpcl-chart-fill { display: block; height: 100%; background: var(--accent); }
+.dpcl-chart-fill.negative { background: var(--error-text); }
+.dpcl-chart-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 680px) {
   .dpcl-intro p:not(.eyebrow) { font-size: 11px; }
   .dpcl-table { min-width: 1500px; font-size: 10px; }

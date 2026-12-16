@@ -195,7 +195,11 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     }
   }
 
-  const { items } = calculatePaidDetails(rows, decimals);
+  // TCURX lists only the currencies that are NOT two places (EUR has no row), so a currency used here without a row has 2 places.
+  // Junk rows for currencies nobody uses (QAS has keys like '11'..'14') are never looked at.
+  const usedPlaces: Record<string, number> = {};
+  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) usedPlaces[currency] = decimals[currency] ?? 2;
+  const { items } = calculatePaidDetails(rows, usedPlaces);
   const entries = items.map((item) => ({
     load_id, company_code: item.company_code, basis: item.basis, currency: item.currency, month: item.month,
     entry_class: item.entry_class, source_year: item.source_year, payment_key: item.payment_key, line_key: item.line_key,

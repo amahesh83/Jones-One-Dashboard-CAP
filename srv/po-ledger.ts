@@ -110,7 +110,9 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     const order = orders.get(item.EBELN)!;
     const identity = { company_code: order.BUKRS, document_key: item.EBELN, line_key: item.EBELP };
     const local = companyCurrency.get(order.BUKRS);
-    if (!local || !/^[A-Z]{3}$/.test(local) || !/^[A-Z]{3}$/.test(order.WAERS)) throw new Error('PO ledger company or PO currency is missing');
+    if (!local || !/^[A-Z]{3}$/.test(local) || !/^[A-Z]{3}$/.test(order.WAERS)) {
+      throw new Error(`PO ledger company or PO currency is missing: ${currencyOffenders(cohort.map((number) => orders.get(number)), companyCurrency)}`);
+    }
     const category = CATEGORIES[order.BSTYP] ?? 'UNKNOWN';
     const deletion = item.LOEKZ ?? '';
     if (!['', 'L', 'S'].includes(deletion)) throw new Error('Unknown LOEKZ deletion indicator');
@@ -205,4 +207,24 @@ export function ledgerNotes(load_id: string, measure: string, excluded: LedgerEx
     counts.set(key, found);
   }
   return [...counts.values()].map((note) => ({ load_id, measure, ...note }));
+}
+
+// Diagnosis for the refusal above: the distinct company / currency pairs that are unusable among the cohort's POs, with PO counts.
+// Codes only (company code, currency key, how it fails), never a PO number or an amount.
+export function currencyOffenders(orders: any[], companyCurrency: Map<string, string>, limit = 8): string {
+  const found = new Map<string, number>();
+  for (const order of orders) {
+    const local = companyCurrency.get(order.BUKRS);
+    const problems = [
+      ...(local === undefined ? ['company not in T001'] : /^[A-Z]{3}$/.test(local) ? [] : [`company currency ${JSON.stringify(local)}`]),
+      ...(/^[A-Z]{3}$/.test(String(order.WAERS)) ? [] : [`PO currency ${JSON.stringify(order.WAERS ?? null)}`]),
+    ];
+    if (problems.length) {
+      const key = `${JSON.stringify(String(order.BUKRS ?? ''))}: ${problems.join(', ')}`;
+      found.set(key, (found.get(key) ?? 0) + 1);
+    }
+  }
+  const list = [...found].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (!list.length) return 'none found in the cohort';
+  return `${list.slice(0, limit).map(([key, count]) => `${key} (${count} POs)`).join('; ')}${list.length > limit ? `; and ${list.length - limit} more` : ''}`;
 }

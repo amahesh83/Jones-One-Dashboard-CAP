@@ -163,11 +163,12 @@ test('an item whose PO header is missing is refused wherever it sits in the load
   await assert.rejects(poLedger(db, load_id, '2025'), /item has no header/);
 });
 
-test('a PO with no currency is listed as not valued, never stops the ledger; a malformed currency or an unknown company still does, naming the codes', async (t) => {
+test('a PO with no currency is listed as blank PO currency, never stops the ledger; a malformed currency or an unknown company still does, naming the codes', async (t) => {
   const { db, load_id } = await database(t);
   await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: '' }).where({ load_id, EBELN: '4500000001' }));
   const ledger = await poLedger(db, load_id, '2026');
-  assert.ok(ledger.excluded.some((row) => row.document_key === '4500000001' && row.reason === 'no PO rate'), 'listed with a reason');
+  assert.deepEqual(ledger.excluded.filter((row) => row.document_key === '4500000001').map((row) => row.reason),
+    ['blank PO currency', 'blank PO currency'], 'listed with the specific reason, not no PO rate');
   assert.equal(line(ledger, '4500000001'), undefined, 'and not valued');
   assert.ok(line(ledger, '4500000006'), 'the other POs are still valued');
   const { db: bad, load_id: badLoad } = await database(t);
@@ -176,6 +177,32 @@ test('a PO with no currency is listed as not valued, never stops the ledger; a m
   const { db: other, load_id: otherLoad } = await database(t);
   await other.run(UPDATE('jod.raw.EKKO').set({ BUKRS: 'ZZ99' }).where({ load_id: otherLoad, EBELN: '4500000001' }));
   await assert.rejects(poLedger(other, otherLoad, '2026'), /missing: "ZZ99": company not in T001 \(1 POs\)/);
+});
+
+test('a PO with a blank or 00000000 date is listed as blank mandatory date in every year, never forced into one', async (t) => {
+  const { db, load_id } = await database(t);
+  await db.run(UPDATE('jod.raw.EKKO').set({ BEDAT: '00000000' }).where({ load_id, EBELN: '4500000001' }));
+  const listed = async (year) => (await poLedger(db, load_id, year)).excluded.filter((row) => row.document_key === '4500000001');
+  const rows2026 = await listed('2026');
+  assert.equal(rows2026.length, 2, 'both PO items of the blank-date PO are listed');
+  assert.ok(rows2026.every((row) => row.reason === 'blank mandatory date' && row.period === undefined), 'period unknown, never a sentinel month');
+  assert.ok(rows2026.every((row) => row.document?.currency === 'BHD' && row.local === undefined), 'the document net is known; the local one is not guessed');
+  assert.equal((await listed('2025')).length, 2, 'a blank date belongs to no year, so the year filter never drops it');
+  const ledger = await poLedger(db, load_id, '2026');
+  assert.equal(line(ledger, '4500000001'), undefined, 'and it is not valued');
+  assert.ok(ledger.lines.every((row) => row.document_date.startsWith('2026')), 'no line gets a fake period');
+  // A date that is present but malformed is still a refusal, not a listing.
+  await db.run(UPDATE('jod.raw.EKKO').set({ BEDAT: '20261340' }).where({ load_id, EBELN: '4500000001' }));
+  await assert.rejects(poLedger(db, load_id, '2026'), /Invalid SAP date/);
+});
+
+test('a PO with a blank vendor keeps its line under the NO_SUPPLIER bucket', async (t) => {
+  const { db, load_id } = await database(t);
+  await db.run(UPDATE('jod.raw.EKKO').set({ LIFNR: '' }).where({ load_id, EBELN: '4500000001' }));
+  const ledger = await poLedger(db, load_id, '2026');
+  assert.deepEqual(ledger.lines.filter((row) => row.document_key === '4500000001').map((row) => row.vendor),
+    ['NO_SUPPLIER', 'NO_SUPPLIER']);
+  assert.ok(ledger.lines.filter((row) => row.document_key !== '4500000001').every((row) => row.vendor !== 'NO_SUPPLIER'));
 });
 
 test('currencyOffenders lists distinct bad company and currency pairs with counts, most frequent first, capped', () => {

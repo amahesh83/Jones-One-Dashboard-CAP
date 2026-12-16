@@ -117,6 +117,20 @@ test('vendor document identity must not drift across lines', () => {
     ? { ...row, currency: 'eur' } : row), vendorOptions), /ordered PO currency/i);
 });
 
+test('a blank vendor is the NO_SUPPLIER bucket, in the scope list and the groups, and the counts still add up', () => {
+  const options = { companies: ['S001'], date_from: '2026-01-01', date_to: '2026-12-31',
+    settings: { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] } };
+  const line = (document_key, vendor_code) =>
+    ({ company_code: 'S001', document_key, line_key: '10', document_date: '2026-03-01', document_category: 'PO', item_state: 'ACTIVE', vendor_code, currency: 'EUR' });
+  const lines = [line('1', ''), line('2', 'A')];
+  // F07 counts both PO headers and lines: it never looks at the vendor.
+  assert.deepEqual(calculatePoCounts(lines, options), [{ company_code: 'S001', po_headers: 2, po_lines: 2 }]);
+  // A blank in the vendor scope is the same bucket as a blank on a row, so it is accepted and counted once.
+  const vendors = calculateVendorPoCounts(lines, { ...options, vendors: ['', 'A'] });
+  assert.deepEqual(vendors.map((v) => [v.vendor_code, v.po_count]), [['A', 1], ['NO_SUPPLIER', 1]]);
+  assert.deepEqual(vendorCountsDiffer(lines, options, calculatePoCounts(lines, options), vendors), []);
+});
+
 test('vendor counts add up to the checked PO headers, with a PO that has only deleted lines as the one difference', () => {
   const options = { companies: ['S001'], date_from: '2026-01-01', date_to: '2026-12-31',
     settings: { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] } };

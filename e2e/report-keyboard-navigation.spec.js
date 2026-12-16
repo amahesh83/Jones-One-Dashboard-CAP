@@ -16,10 +16,16 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
 
   // Opening the menu focuses the first visible tree control: the first
-  // area toggle. Tab walks the named controls in visual order.
+  // area toggle. Expand Procurement first (Show auto-navigated to Today, a
+  // reference page, so Procurement starts collapsed and renders no report
+  // buttons); only then does Tab reach PO Overview after the area name.
   const firstTreeControl = page.getByRole('button', { name: /Procurement reports/ });
   await expect(firstTreeControl).toBeFocused();
   await expect(firstTreeControl).toHaveAccessibleName('Expand Procurement reports');
+  await page.keyboard.press('Enter');
+  await expect(firstTreeControl).toHaveAccessibleName('Collapse Procurement reports');
+  await expect(firstTreeControl).toHaveAttribute('aria-expanded', 'true');
+  await expect(firstTreeControl).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(reports.getByRole('button', { name: 'Procurement', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
@@ -49,6 +55,7 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
 
   // Enter on a named report closes the menu and focuses the main content.
+  // Procurement is still expanded from above, so Tab reaches PO Overview.
   await menuButton.focus();
   await menuButton.press('Enter');
   await expect(firstTreeControl).toBeFocused();

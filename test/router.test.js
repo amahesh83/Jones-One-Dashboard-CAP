@@ -67,6 +67,26 @@ test('an unknown report tab suffix still parses as that report', () => {
   });
 });
 
+test('extra segments after a report tab are not found', () => {
+  assert.equal(parseHash('#/report/invoiced/rows/extra').name, 'notFound');
+  assert.equal(parseHash('#/report//rows').name, 'notFound');
+  assert.equal(parseHash('#/report/invoiced/').name, 'notFound');
+});
+
+test('an unknown settings section is not found', () => {
+  assert.equal(parseHash('#/settings/bananas').name, 'notFound');
+});
+
+test('an empty slice parses as no slice so the round trip is stable', () => {
+  assert.deepEqual(parseHash('#/report/invoiced?slice='), {
+    name: 'report', id: 'invoiced', tab: null, slice: null,
+  });
+  assert.equal(buildHash(parseHash('#/report/invoiced?slice=')), '#/report/invoiced');
+  assert.deepEqual(parseHash('#/report/invoiced/rows?slice=S001'), {
+    name: 'report', id: 'invoiced', tab: 'rows', slice: 'S001',
+  });
+});
+
 test('admin routes parse with and without a page id', () => {
   assert.deepEqual(parseHash('#/admin'), { name: 'admin', id: null });
   assert.equal(buildHash({ name: 'admin', id: null }), '#/admin');

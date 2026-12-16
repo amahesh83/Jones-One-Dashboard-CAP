@@ -118,19 +118,30 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   for (const area of ['Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance']) {
     await expect(reportsNav.getByRole('button', { name: area, exact: true })).toBeVisible();
   }
-  await expect(page.locator('.reports-count')).toHaveText('13');
+  // The rail total is the sum of the per-area counts, computed here rather
+  // than hard-coded so adding a report cannot stale this assertion.
+  const perAreaCounts = await reportsNav.locator('.area-count').evaluateAll(
+    (elements) => elements.map((element) => Number(element.textContent.trim())),
+  );
+  const expectedReportCount = perAreaCounts.reduce((total, count) => total + count, 0);
+  expect(expectedReportCount).toBeGreaterThan(0);
+  await expect(page.locator('.reports-count')).toHaveText(String(expectedReportCount));
   await expect(reportsNav.getByRole('button', { name: 'Data Feeds', exact: true })).toHaveCount(0);
   await expect(reportsNav.getByRole('button', { name: 'Snapshots', exact: true })).toHaveCount(0);
 
-  // An area with no published reports still renders and expands.
+  // An area with no published reports still renders and expands. Clicking
+  // flips the accessible name from Expand… to Collapse…, so assert via the
+  // new name / expanded state rather than the stale Expand locator.
   const suppliersToggle = page.getByRole('button', { name: 'Expand Suppliers reports' });
   await suppliersToggle.click();
-  await expect(suppliersToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' }))
+    .toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#area-reports-suppliers')).toHaveCount(0);
 
   const payablesToggle = page.getByRole('button', { name: 'Expand Payables reports' });
   await payablesToggle.click();
-  await expect(payablesToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Collapse Payables reports' }))
+    .toHaveAttribute('aria-expanded', 'true');
   await reportsNav.getByRole('button', { name: 'Invoiced', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/report\/invoiced$/);
@@ -144,6 +155,9 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await page.getByRole('link', { name: 'Payables' }).click();
   await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/area\/payables$/);
+  // The interim area stub is scope-free by design (it reads no scoped data);
+  // UI-14's area overview is where a scope control will be added.
+  await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
 
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
@@ -156,4 +170,15 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await page.locator('.not-found-panel').getByRole('button', { name: 'Home' }).click();
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
   await expect(page).toHaveURL(/#\/home$/);
+
+  // Bare #/admin opens the first admin page by order (Data Feeds, order 90).
+  await page.evaluate(() => { globalThis.location.hash = '#/admin'; });
+  await expect(page.getByRole('heading', { name: 'Data Feeds', exact: true })).toBeVisible();
+
+  // Route ids are kind-checked: a report id under #/admin and an admin id
+  // under #/report are both not found.
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/invoiced'; });
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/data-feeds'; });
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
 });

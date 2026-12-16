@@ -22,8 +22,22 @@ export function parseHash(hash) {
   const path = queryAt === -1 ? raw : raw.slice(0, queryAt);
   const queryText = queryAt === -1 ? '' : raw.slice(queryAt + 1);
   const slicePair = queryText.split('&').find((pair) => pair.startsWith('slice='));
-  const slice = slicePair ? decode(slicePair.slice('slice='.length)) : null;
-  const segments = path.replace(/^#/, '').split('/').filter(Boolean).map(decode);
+  const sliceText = slicePair ? slicePair.slice('slice='.length) : '';
+  // An empty ?slice= is the same as no slice: buildHash drops an empty slice,
+  // so parsing it back as '' would lose the round trip.
+  const slice = sliceText ? decode(sliceText) : null;
+  const withoutHash = path.replace(/^#/, '');
+  let segments;
+  if (withoutHash === '' || withoutHash === '/') {
+    segments = [];
+  } else {
+    const parts = withoutHash.split('/');
+    // Drop only the empty segment from the leading slash. Any other empty
+    // segment (#/report//rows, a trailing slash) is a malformed route.
+    if (parts[0] === '') parts.shift();
+    if (parts.some((part) => part === '')) return { name: 'notFound' };
+    segments = parts.map(decode);
+  }
 
   if (!segments.length) return { name: 'home' };
 
@@ -37,15 +51,22 @@ export function parseHash(hash) {
       return segments.length === 1 ? { name: 'reports' } : { name: 'notFound' };
     case 'information':
       return segments.length === 1 ? { name: 'information' } : { name: 'notFound' };
-    case 'settings':
-      if (segments.length > 2) return { name: 'notFound' };
+    case 'settings': {
+      // Section 3.3 names exactly these four settings sections; anything
+      // else is not a settings route.
+      const sections = ['appearance', 'access', 'companies', 'notifications'];
+      if (segments.length > 2 || (tail !== undefined && !sections.includes(tail))) {
+        return { name: 'notFound' };
+      }
       return { name: 'settings', section: tail ?? null };
+    }
     case 'area':
       return tail && segments.length === 2 ? { name: 'area', id: tail } : { name: 'notFound' };
     case 'report': {
-      if (!tail) return { name: 'notFound' };
-      // Report tabs are rows/exports today, but an unknown suffix still
+      if (!tail || segments.length > 3) return { name: 'notFound' };
+      // Report tabs are rows/exports today, but a single unknown suffix still
       // belongs to the report; the tab is carried through for later tasks.
+      // Extra segments after the tab are not a report route.
       return {
         name: 'report',
         id: tail,

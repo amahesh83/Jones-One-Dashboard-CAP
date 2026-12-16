@@ -20,7 +20,19 @@ const RECENT_KEY = 'jod-recent-reports';
 function loadRecentIds() {
   try {
     const parsed = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
-    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+    if (!Array.isArray(parsed)) return [];
+    // Enforce the write-path invariants on load too: strings only, deduped,
+    // at most four. A legacy or tampered value must not render extra buttons
+    // or duplicate React keys.
+    const seen = new Set();
+    const ids = [];
+    for (const id of parsed) {
+      if (typeof id !== 'string' || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+      if (ids.length === 4) break;
+    }
+    return ids;
   } catch {
     return [];
   }
@@ -87,7 +99,10 @@ function App({ pages }) {
   const [scopeOpen, setScopeOpen] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [expandedAreas, setExpandedAreas] = useState(() => new Set());
-  const [recentIds, setRecentIds] = useState(loadRecentIds);
+  const [recentIds, setRecentIds] = useState(() => {
+    const reportIds = new Set(pages.filter((page) => page.kind === 'report').map((page) => page.id));
+    return loadRecentIds().filter((id) => reportIds.has(id));
+  });
   const [areasReady, setAreasReady] = useState(false);
   const paletteRef = useRef(null);
   const paletteOpenerRef = useRef(null);
@@ -104,7 +119,14 @@ function App({ pages }) {
   const routePageId = route.name === 'report' ? route.id
     : route.name === 'information' ? 'information'
       : route.name === 'admin' ? (route.id ?? firstAdmin?.id ?? null) : null;
-  const selectedPage = routePageId ? registered.find((page) => page.id === routePageId) : undefined;
+  const foundPage = routePageId ? registered.find((page) => page.id === routePageId) : undefined;
+  // Route ids are kind-checked: #/report/<admin-id> and #/admin/<report-id>
+  // are not found, rather than rendering the page under the wrong route.
+  const selectedPage = foundPage && (
+    (route.name === 'report' && foundPage.kind !== 'admin')
+    || (route.name === 'admin' && foundPage.kind === 'admin')
+    || (route.name === 'information' && foundPage.id === 'information')
+  ) ? foundPage : undefined;
   const routeArea = route.name === 'area' ? areaById.get(route.id) ?? null : null;
   const selectedUpcoming = route.name === 'upcoming' ? upcoming.find((entry) => entry.id === route.id) : undefined;
   const publicUpcoming = upcoming.filter((entry) => !entry.admin);
@@ -173,8 +195,15 @@ function App({ pages }) {
   // registered titles during its first render, so mount it only once the
   // expanded rail is in the document.
   useEffect(() => {
-    setAreasReady(route.name === 'report' && route.id === 'areas'
-      && orderedAreas.every((area) => expandedAreas.has(area.id)));
+    // Mount latch for this visit: once the expanded rail is ready, the
+    // directory stays mounted even if the user collapses an area while on
+    // it. Leaving the route resets the latch so the next visit waits for
+    // the rail to expand again before its first render scans it.
+    if (!(route.name === 'report' && route.id === 'areas')) {
+      setAreasReady(false);
+      return;
+    }
+    if (orderedAreas.every((area) => expandedAreas.has(area.id))) setAreasReady(true);
   }, [route, expandedAreas]);
 
   useEffect(() => {

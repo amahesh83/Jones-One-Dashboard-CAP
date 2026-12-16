@@ -369,10 +369,36 @@ test('a present Paid date in year 0000 stops as malformed instead of counting a 
   await assert.rejects(buildPaid(app.db, budat), (error) =>
     error.code === 'malformed_value' && error.records[0].field_name === 'BUDAT' && error.records[0].value === '00000101'
     && error.records[0].document === '1500000001');
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id: budat })), [],
+    'a stopped build writes no Paid lines');
   const augdt = await loadSynthetic(app.db, 'paid');
   await app.db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ AUGDT: '00000101' }).where({ load_id: augdt, BELNR: '1500000001' }));
   await assert.rejects(buildPaid(app.db, augdt), (error) =>
     error.code === 'malformed_value' && error.records[0].field_name === 'AUGDT' && error.records[0].value === '00000101');
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id: augdt })), [],
+    'a stopped build writes no Paid lines');
+});
+
+test('an undecidable reversed pair stops with each header\'s own date state, and writes nothing', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  // No clearing link (the source line's AUGBL/AUGDT are cleared) and one header date blank: neither link nor date can tell
+  // the payment from its reversal, so the pair must stop instead of guessing.
+  await app.db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ AUGBL: '', AUGDT: '' }).where({ load_id, BELNR: '1500000001', BUZEI: '001' }));
+  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000000' }).where({ load_id, BELNR: '1500000007' }));
+  let problem;
+  await assert.rejects(buildPaid(app.db, load_id), (error) => {
+    problem = error;
+    return error.code === 'blank_mandatory_date';
+  });
+  // Each header is reported with its own date: the dated one is never marked blank because its partner is.
+  assert.deepEqual(Object.fromEntries(problem.records.map((record) => [record.document, record.value])), {
+    '1500000001': '2026-01-15',
+    '1500000007': '(blank)',
+  });
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id })), [],
+    'a stopped pair writes no Paid lines');
 });
 
 test('a rebuild writes each listed event once, not doubled', async (t) => {

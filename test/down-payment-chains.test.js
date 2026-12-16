@@ -80,6 +80,8 @@ test('a listed J segment is taken out of the FI retention control: a raw pass ne
   const result = calculate(expected.windows, controls, data);
   const eur = result.groups.find((group) => group.currency === 'EUR');
   assert.deepEqual(eur.reconciliation.retention_held, { ledger: '5.00', control: '5.00', difference: '0.00', verdict: 'reconciled' });
+  // The raw line passes, but the group verdict is judged on the adjusted view: the published pair must say mismatch.
+  assert.equal(eur.reconciliation.verdict, 'mismatch');
   assert.deepEqual(result.adjusted_controls.find((row) => row.account === 'retention_held'), {
     company: 'C1', currency: 'EUR', account: 'retention_held', ledger: '5.00', control: '5.00',
     adjustment: '5.00', adjusted_control: '0.00', adjusted_difference: '5.00', verdict: 'mismatch',

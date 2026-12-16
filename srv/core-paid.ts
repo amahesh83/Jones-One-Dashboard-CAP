@@ -87,9 +87,10 @@ function reversalPairs(headers: any[], byNumber: Map<string, any[]>, itemsByDocu
       else if (ownDate && targetDate) isReversing = targetDate < ownDate || (targetDate === ownDate && String(target.BELNR) < String(header.BELNR));
       else {
         // Neither link nor date can tell the payment from its reversal: refuse rather than guess (a blank date never decides).
+        // Each header keeps its own date state: a dated header is never reported as blank just because its partner is.
         throw new RunProblem('blank_mandatory_date', [
-          { company_code: String(header.BUKRS), table_name: 'BKPF', field_name: 'BUDAT', document: String(header.BELNR), value: '(blank)' },
-          { company_code: String(target.BUKRS), table_name: 'BKPF', field_name: 'BUDAT', document: String(target.BELNR), value: '(blank)' },
+          { company_code: String(header.BUKRS), table_name: 'BKPF', field_name: 'BUDAT', document: String(header.BELNR), value: ownDate ?? '(blank)' },
+          { company_code: String(target.BUKRS), table_name: 'BKPF', field_name: 'BUDAT', document: String(target.BELNR), value: targetDate ?? '(blank)' },
         ]);
       }
     }

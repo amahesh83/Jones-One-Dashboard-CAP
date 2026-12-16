@@ -30,7 +30,8 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
     db.run(SELECT.from('jod.raw.EKBE').where({ load_id, MANDT: load.client, VGABE: '2' })) as Promise<Raw[]>,
   ]);
 
-  const currencies = Object.fromEntries(t001.map((r) => [r.BUKRS, r.WAERS]));
+  // T001 is configuration and SAP blank includes all spaces (§3): a blank company currency is missing, never a currency code.
+  const currencies: Record<string, string> = Object.fromEntries(t001.map((r) => [r.BUKRS, sapBlank(r.WAERS) ? '' : String(r.WAERS).trim()]));
   // Raw CURRDEC values (null kept null, not Number(null) = 0) so the shared helper in invoiced.ts
   // can refuse a present-but-unusable row; completeness is threaded from this load's LoadLog row.
   const options: InvoiceOptions = {
@@ -105,8 +106,12 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
     if (!header) throw new Error('RBCO line without an invoice header');
     const company = header.BUKRS;
     // T001 is configuration: name it as a RunProblem, never a bare message (the other builds already do).
+    // A blank (including all spaces) is missing; a present but unusable code stays malformed, never missing.
     if (!currencies[company]) {
       throw new RunProblem('company_currency_missing', [{ company_code: String(company), table_name: 'T001', field_name: 'WAERS' }]);
+    }
+    if (!/^[A-Z]{3}$/.test(currencies[company])) {
+      throw new RunProblem('malformed_value', [{ company_code: String(company), table_name: 'T001', field_name: 'WAERS', value: currencies[company] }]);
     }
     const documentKey = `MM-${invoice(r)}`;
     const itemKey = `${r.BUZEI}-${r.COBL_NR}`;

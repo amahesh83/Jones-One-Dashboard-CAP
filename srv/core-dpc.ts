@@ -168,21 +168,41 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
   for (const row of result.groups) for (const field of diagnostics) validateAmount(row.currency, row.reconciliation[
     field.startsWith('awaiting') ? 'awaiting_release' : 'retention_held'][field.endsWith('ledger') ? 'ledger'
       : field.endsWith('control') ? 'control' : 'difference'], field);
+  // The adjusted view is exported beside the raw one: it must fit the currency too.
+  for (const row of result.adjusted_controls) for (const field of ['control', 'adjustment', 'adjusted_control', 'adjusted_difference'] as const) {
+    validateAmount(row.currency, row[field], field);
+  }
   for (const row of [...result.groups, ...result.chains]) for (const field of AMOUNTS) {
     validateAmount(row.currency, row[field], field);
   }
   const coverage = inputs.source_counts.map((row) => ({ load_id, ...row,
     period_from: inputs.windows.period.from, period_through: inputs.windows.period.through,
     running_from: inputs.windows.running_total.from, running_through: inputs.windows.running_total.through }));
-  const groupRows = result.groups.map((row) => ({ load_id, company_code: row.company, currency: row.currency,
-    certified_period: row.certified_period, certified_running_total: row.certified_running_total,
-    awaiting_release: row.awaiting_release, released: row.released, payable: row.payable, retention_held: row.retention_held,
-    paid: row.paid, still_to_pay: row.still_to_pay, reconciliation_verdict: row.reconciliation.verdict,
-    awaiting_ledger: row.reconciliation.awaiting_release.ledger, awaiting_control: row.reconciliation.awaiting_release.control,
-    awaiting_difference: row.reconciliation.awaiting_release.difference, awaiting_verdict: row.reconciliation.awaiting_release.verdict,
-    retention_ledger: row.reconciliation.retention_held.ledger, retention_control: row.reconciliation.retention_held.control,
-    retention_difference: row.reconciliation.retention_held.difference, retention_verdict: row.reconciliation.retention_held.verdict,
-    contributing_row_keys: json(row.contributing_row_keys, 5000, 'group row keys') }));
+  // The adjusted view the group verdict is judged on, persisted beside the raw FI line so a mismatch is never
+  // published without the adjustment that explains it (a listed K/J segment of a zeroed chain).
+  const adjustedByKey = new Map(result.adjusted_controls.map((row) => [`${row.company}/${row.currency}/${row.account}`, row]));
+  const adjustedOf = (company: string, currency: string, account: 'awaiting_release' | 'retention_held') => {
+    const row = adjustedByKey.get(`${company}/${currency}/${account}`);
+    if (!row) throw new Error(`DPC adjusted control missing for ${company}/${currency}/${account}`);
+    return row;
+  };
+  const groupRows = result.groups.map((row) => {
+    const awaiting = adjustedOf(row.company, row.currency, 'awaiting_release');
+    const retention = adjustedOf(row.company, row.currency, 'retention_held');
+    return { load_id, company_code: row.company, currency: row.currency,
+      certified_period: row.certified_period, certified_running_total: row.certified_running_total,
+      awaiting_release: row.awaiting_release, released: row.released, payable: row.payable, retention_held: row.retention_held,
+      paid: row.paid, still_to_pay: row.still_to_pay, reconciliation_verdict: row.reconciliation.verdict,
+      awaiting_ledger: row.reconciliation.awaiting_release.ledger, awaiting_control: row.reconciliation.awaiting_release.control,
+      awaiting_difference: row.reconciliation.awaiting_release.difference, awaiting_verdict: row.reconciliation.awaiting_release.verdict,
+      awaiting_adjustment: awaiting.adjustment, awaiting_adjusted_control: awaiting.adjusted_control,
+      awaiting_adjusted_difference: awaiting.adjusted_difference, awaiting_adjusted_verdict: awaiting.verdict,
+      retention_ledger: row.reconciliation.retention_held.ledger, retention_control: row.reconciliation.retention_held.control,
+      retention_difference: row.reconciliation.retention_held.difference, retention_verdict: row.reconciliation.retention_held.verdict,
+      retention_adjustment: retention.adjustment, retention_adjusted_control: retention.adjusted_control,
+      retention_adjusted_difference: retention.adjusted_difference, retention_adjusted_verdict: retention.verdict,
+      contributing_row_keys: json(row.contributing_row_keys, 5000, 'group row keys') };
+  });
   const chainRows = result.chains.map((row) => ({ load_id, company_code: row.company, currency: row.currency, chain_id: row.chain,
     purchase_order: row.purchase_order, purchase_order_item: row.purchase_order_item, vendor_code: row.vendor,
     flags: json(row.flags, 4000, 'flags'), ...Object.fromEntries(AMOUNTS.map((field) => [field, row[field]])),

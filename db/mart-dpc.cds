@@ -45,10 +45,18 @@ view DpcGroups as select from core.DpcGroups as group
       group.awaiting_control,
       group.awaiting_difference,
       group.awaiting_verdict,
+      group.awaiting_adjustment,
+      group.awaiting_adjusted_control,
+      group.awaiting_adjusted_difference,
+      group.awaiting_adjusted_verdict,
       group.retention_ledger,
       group.retention_control,
       group.retention_difference,
       group.retention_verdict,
+      group.retention_adjustment,
+      group.retention_adjusted_control,
+      group.retention_adjusted_difference,
+      group.retention_adjusted_verdict,
       group.contributing_row_keys
 };
 

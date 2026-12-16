@@ -18,7 +18,7 @@
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
-import { tcurxCompleteForLoad } from './source-values.ts';
+import { sapBlank, tcurxCompleteForLoad } from './source-values.ts';
 import { adjustExpected, persistMeasureExceptions, withMarkers, type MeasureException } from './measure-exceptions.ts';
 
 const VERSIONS = 'jod.mart.Versions';
@@ -206,7 +206,8 @@ export async function stageInvoiced(db: any, load_id: string, expected: ControlT
     // The same raw CURRDEC and completeness the build read: a null stays null (never Number(null) = 0),
     // and a missing TCURX row is only defaulted when this load's extract is known complete.
     const totals = controlTotals(rows, {
-      company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, r.WAERS])),
+      // Same rule as the build: a SAP blank (all spaces too) is an absent company currency, never a code.
+      company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, sapBlank(r.WAERS) ? '' : String(r.WAERS).trim()])),
       currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, r.CURRDEC == null ? null : Number(r.CURRDEC)])),
       tcurx_complete: await tcurxCompleteForLoad(db, load_id),
     });

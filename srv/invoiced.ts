@@ -452,9 +452,15 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
     if (documentCurrency && !/^[A-Z]{3}$/.test(documentCurrency)) malformed(source, 'WAERS', source.currency_document);
     const localCurrency = sapBlank(source.currency_local) ? null : String(source.currency_local).trim();
     if (localCurrency && !/^[A-Z]{3}$/.test(localCurrency)) malformed(source, 'HSWAE', source.currency_local);
-    const companyCurrency = options.company_currencies[company];
+    // T001 is configuration: a blank (SAP blank includes all spaces, §3) is missing, and every company is named;
+    // a present but unusable code is malformed, never reported as missing.
+    const declaredCurrency = options.company_currencies[company];
+    const companyCurrency = sapBlank(declaredCurrency) ? '' : String(declaredCurrency).trim();
     if (!companyCurrency) {
       throw new RunProblem('company_currency_missing', [{ company_code: company, table_name: 'T001', field_name: 'WAERS' }]);
+    }
+    if (!/^[A-Z]{3}$/.test(companyCurrency)) {
+      throw new RunProblem('malformed_value', [{ company_code: company, table_name: 'T001', field_name: 'WAERS', value: companyCurrency }]);
     }
     if (!documentCurrency) {
       list('blank_document_currency', source, 'WAERS', source.currency_document, knownDay(source.posting_date), null, localCurrency, companyCurrency);

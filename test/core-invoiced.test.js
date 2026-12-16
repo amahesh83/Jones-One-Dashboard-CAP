@@ -169,6 +169,19 @@ test('a G/L invoice of a company without a currency in T001 is refused with the 
   ), (error) => error.code === 'company_currency_missing' && error.records[0].company_code === 'S003' && error.records[0].field_name === 'WAERS');
 });
 
+test('an all-spaces company currency in T001 is the named missing problem, not a bare TCURX error', async () => {
+  await assert.rejects(built('non-po', (load_id) =>
+    db.run(cds.ql.UPDATE('jod.raw.T001').set({ WAERS: '   ' }).where({ load_id, BUKRS: 'S003' }))
+  ), (error) => error.code === 'company_currency_missing' && error.records[0].company_code === 'S003' && error.records[0].field_name === 'WAERS');
+});
+
+test('a present but unusable company currency in T001 is malformed, never reported as missing', async () => {
+  await assert.rejects(built('non-po', (load_id) =>
+    db.run(cds.ql.UPDATE('jod.raw.T001').set({ WAERS: 'EU' }).where({ load_id, BUKRS: 'S003' }))
+  ), (error) => error.code === 'malformed_value' && error.records[0].company_code === 'S003'
+    && error.records[0].field_name === 'WAERS' && error.records[0].value === 'EU');
+});
+
 test('an item that is both open and cleared is refused', async () => {
   await assert.rejects(built('invoiced', async (load_id) => {
     const [open] = await db.run(SELECT.from('jod.raw.BSIK').where({ load_id, MANDT: '300', BELNR: '1900000002' }));

@@ -51,6 +51,37 @@ test('synthetic DPC build stages and publishes separate groups and chains', asyn
   assert.equal(JSON.parse(chains[0].contributing_row_keys).length > 0, true);
 });
 
+test('a listed J segment persists the adjusted retention view: a raw reconciled line cannot publish a bare mismatch', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  // One certified segment short: chain 11 no longer balances, so it is zeroed and its 50 J segment is listed.
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '900.00' }).where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DCPNR: '0000000001', DPNRS: '0001',
+  }));
+  // The FI J control holds what the zeroed ledger still shows (chain 10's 50), so the raw line passes on its own.
+  const controls = [
+    { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '1.00' },
+    { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'S', AMT_DOCCUR_NET: '0.25' },
+    { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '50.00' },
+  ];
+  const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls: controls });
+  const staged = await stageDpc(db, load_id, { ...calculated, windows, source_counts });
+  assert.equal(staged.status, 'checked');
+  await publishDpc(db, staged.version);
+  const [group] = await db.run(cds.ql.SELECT.from('jod.mart.DpcGroups'));
+  // The raw FI line is reconciled, but the verdict is judged on the adjusted view: the zeroed chain's 50 J segment is listed.
+  assert.deepEqual([String(group.retention_control), String(group.retention_difference), group.retention_verdict],
+    ['50.000000', '0.000000', 'reconciled']);
+  assert.deepEqual([String(group.retention_adjustment), String(group.retention_adjusted_control),
+    String(group.retention_adjusted_difference), group.retention_adjusted_verdict],
+  ['50.000000', '0.000000', '50.000000', 'mismatch']);
+  assert.equal(group.reconciliation_verdict, 'mismatch');
+  const adjusted = calculated.adjusted_controls.find((row) => row.account === 'retention_held');
+  assert.equal(Number(group.retention_adjusted_control), Number(adjusted.adjusted_control),
+    'the published figure is the one the verdict came from');
+  assert.equal(Number(group.retention_adjustment), Number(adjusted.adjustment));
+});
+
 test('verified source coverage can publish an empty selected period without inventing zero groups', async (t) => {
   const db = await database(t);
   const load_id = await loadSynthetic(db, 'down-payments');
@@ -169,7 +200,7 @@ test('DPC preflight lists blank counted fields, keeps parked rows out, and stops
   await assert.rejects(buildDpc(db, yearZero, { windows, source_counts, fi_controls: [] }), (error) =>
     error.code === 'malformed_value' && error.records[0].table_name === 'SAPPCE_TDPC20'
     && error.records[0].field_name === 'PSTNG_DATE' && error.records[0].value === '00000101'
-    && error.records[0].document === '0000000001');
+    && error.records[0].document === '0000000001' && error.records[0].item === '0001');
   assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id: yearZero }))).length, 0);
 
   const parked = await loadSynthetic(db, 'down-payments');

@@ -154,6 +154,13 @@ test('I9a: a blank document currency is listed whole-line; the local basis stays
   assert.deepEqual(blank.exceptions[0].contributions.map((c) => [c.basis, c.currency]), [['UNVALUED', 'XXX'], ['LOCAL', 'EUR']]);
 });
 
+test('I9b: an all-spaces company currency is missing (named); a present but unusable one is malformed', () => {
+  assert.throws(() => calculate([raw()], { currency_decimals: {}, company_currencies: { C1: '   ' } }), (error) =>
+    error.code === 'company_currency_missing' && error.records[0].company_code === 'C1' && error.records[0].field_name === 'WAERS');
+  assert.throws(() => calculate([raw()], { currency_decimals: {}, company_currencies: { C1: 'EU' } }), (error) =>
+    error.code === 'malformed_value' && error.records[0].company_code === 'C1' && error.records[0].value === 'EU');
+});
+
 test('I10: PO invoice receipts without a same-company header are excluded with controls', () => {
   const { result, exclusions } = calculate([
     raw({ document_key: 'NOHDR', status: undefined, header_company_code: null }),

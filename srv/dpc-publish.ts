@@ -30,15 +30,29 @@ function totals(source: DpcPublication['source_counts'], period: string): Contro
     currency: 'XXX', lines: row.chain_rows + row.document_rows + row.segment_rows, total: '0' })) as unknown as ControlTotal[];
 }
 
-function expectedGroups(load_id: string, groups: DpcPublication['groups']) {
+function expectedGroups(load_id: string, groups: DpcPublication['groups'], adjustedControls: DpcPublication['adjusted_controls']) {
+  const adjustedByKey = new Map(adjustedControls.map((row) => [`${row.company}/${row.currency}/${row.account}`, row]));
+  const adjusted = (company: string, currency: string, account: 'awaiting_release' | 'retention_held') => {
+    const row = adjustedByKey.get(`${company}/${currency}/${account}`);
+    if (!row) throw new Error(`DPC adjusted control missing for ${company}/${currency}/${account}`);
+    return row;
+  };
   return groups.map((row) => ({ load_id, company_code: row.company, currency: row.currency,
     certified_period: row.certified_period, certified_running_total: row.certified_running_total,
     awaiting_release: row.awaiting_release, released: row.released, payable: row.payable, retention_held: row.retention_held,
     paid: row.paid, still_to_pay: row.still_to_pay, reconciliation_verdict: row.reconciliation.verdict,
     awaiting_ledger: row.reconciliation.awaiting_release.ledger, awaiting_control: row.reconciliation.awaiting_release.control,
     awaiting_difference: row.reconciliation.awaiting_release.difference, awaiting_verdict: row.reconciliation.awaiting_release.verdict,
+    awaiting_adjustment: adjusted(row.company, row.currency, 'awaiting_release').adjustment,
+    awaiting_adjusted_control: adjusted(row.company, row.currency, 'awaiting_release').adjusted_control,
+    awaiting_adjusted_difference: adjusted(row.company, row.currency, 'awaiting_release').adjusted_difference,
+    awaiting_adjusted_verdict: adjusted(row.company, row.currency, 'awaiting_release').verdict,
     retention_ledger: row.reconciliation.retention_held.ledger, retention_control: row.reconciliation.retention_held.control,
     retention_difference: row.reconciliation.retention_held.difference, retention_verdict: row.reconciliation.retention_held.verdict,
+    retention_adjustment: adjusted(row.company, row.currency, 'retention_held').adjustment,
+    retention_adjusted_control: adjusted(row.company, row.currency, 'retention_held').adjusted_control,
+    retention_adjusted_difference: adjusted(row.company, row.currency, 'retention_held').adjusted_difference,
+    retention_adjusted_verdict: adjusted(row.company, row.currency, 'retention_held').verdict,
     contributing_row_keys: JSON.stringify(row.contributing_row_keys) }));
 }
 function expectedChains(load_id: string, chains: DpcPublication['chains']) {
@@ -72,9 +86,11 @@ export async function stageDpc(db: any, load_id: string, expected: DpcPublicatio
         running_from: String(row.running_from).slice(0, 10), running_through: String(row.running_through).slice(0, 10),
         chain_rows: Number(row.chain_rows), document_rows: Number(row.document_rows), segment_rows: Number(row.segment_rows) }));
       if (!equalRows(actualCoverage, expectedCoverage, [])) throw new Error('DPC source coverage or windows do not match');
-      if (!equalRows(groups, expectedGroups(load_id, expected.groups), ['certified_period', 'certified_running_total',
+      if (!equalRows(groups, expectedGroups(load_id, expected.groups, expected.adjusted_controls), ['certified_period', 'certified_running_total',
         'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay', 'awaiting_ledger',
-        'awaiting_control', 'awaiting_difference', 'retention_ledger', 'retention_control', 'retention_difference'])) {
+        'awaiting_control', 'awaiting_difference', 'awaiting_adjustment', 'awaiting_adjusted_control', 'awaiting_adjusted_difference',
+        'retention_ledger', 'retention_control', 'retention_difference', 'retention_adjustment', 'retention_adjusted_control',
+        'retention_adjusted_difference'])) {
         throw new Error('DPC groups or reconciliation diagnostics do not match the calculated result');
       }
       if (!equalRows(chains, expectedChains(load_id, expected.chains), ['certified_period', 'certified_running_total',

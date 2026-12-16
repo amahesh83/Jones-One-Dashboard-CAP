@@ -4,10 +4,10 @@ import cds from '@sap/cds';
 import { calculateInvoiced, normalizeSourceRows, type InvoiceOptions, type SourceRow } from './invoiced.ts';
 import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
 import { calculateSupplierClasses } from './measures/supplier-classes.ts';
-import { currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
+import { sapBlank, tcurxCompleteForLoad } from './source-values.ts';
 import { contribution, type MeasureException } from './measure-exceptions.ts';
 import { RunProblem } from './run-problems.ts';
-import { compositeValue, loadYearFor, orphanClassByGjahr, stopped } from './problem-values.ts';
+import { assertIndicator, compositeValue, loadYearFor, orphanClassByGjahr, parseRawAmount, stopped, type RawContext } from './problem-values.ts';
 
 // The reference app's default purchasing document categories: purchase orders only.
 const PO_CATEGORIES = ['F'];
@@ -65,6 +65,11 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
   const orphanRecord = (base: Record<string, string>, gjahr: unknown) => ({
     ...base, value: compositeValue({ gjahr: gjahr == null ? null : String(gjahr) }),
   });
+  // Raw amounts are prevalidated before any valuation (DQ-9/16): a blank is `blank_amount_text`,
+  // a malformed value `malformed_value`, both naming table, field and document. A null tax keeps
+  // its SAP default of 0 (the one null-only default §11.1 #3 keeps); '' is a blank and STOPs.
+  const rawAmount = (value: unknown, ctx: RawContext): string => { parseRawAmount(value, ctx); return String(value); };
+  const rawTax = (value: unknown, ctx: RawContext): string => (value == null ? '0' : rawAmount(value, ctx));
 
   // PO-based: invoice receipts in PO history, checked against their invoice header.
   const receipts: Array<{ vendor: string; row: SourceRow }> = [];
@@ -88,12 +93,20 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
       continue;
     }
     const header = headers.get(invoice(r));
+    const lineKey = [r.EBELN, r.EBELP, r.ZEKKN, r.VGABE, r.BUZEI].join('-');
+    const documentKey = `MM-${invoice(r)}`;
+    assertIndicator(r.SHKZG, ['S', 'H'], { company_code: String(order.BUKRS), table_name: 'EKBE', field_name: 'SHKZG',
+      document: documentKey, item: lineKey });
     receipts.push({ vendor: order.LIFNR, row: {
       source: 'PO', company_code: order.BUKRS, header_company_code: header?.BUKRS ?? null, status: header?.RBSTAT,
-      document_key: `MM-${invoice(r)}`, line_key: [r.EBELN, r.EBELP, r.ZEKKN, r.VGABE, r.BUZEI].join('-'),
+      document_key: documentKey, line_key: lineKey,
       posting_date: r.BUDAT, purchase_order: r.EBELN, debit_credit: r.SHKZG,
-      document_amount: r.WRBTR, currency_document: r.WAERS,
-      local_amount: r.DMBTR, currency_local: r.HSWAE, company_currency: currencies[order.BUKRS],
+      document_amount: rawAmount(r.WRBTR, { company_code: String(order.BUKRS), table_name: 'EKBE', field_name: 'WRBTR',
+        document: documentKey, item: lineKey, currency_document: r.WAERS }),
+      currency_document: r.WAERS,
+      local_amount: rawAmount(r.DMBTR, { company_code: String(order.BUKRS), table_name: 'EKBE', field_name: 'DMBTR',
+        document: documentKey, item: lineKey, currency_document: r.HSWAE }),
+      currency_local: r.HSWAE, company_currency: currencies[order.BUKRS],
     } });
   }
   // As the reference does: a document whose countable lines disagree on vendor, currency or date is left out whole.
@@ -165,13 +178,11 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
     // docs/field-evidence.md) and there is no evidence it is the company currency: with no header currency
     // the document currency is unknown, so nothing is valued - not even a LOCAL amount.
     if (!has_po_lines && header.RBSTAT === '5' && sapBlank(header.WAERS)) {
+      assertIndicator(r.SHKZG, ['S', 'H'], { company_code: String(company), table_name: 'RBCO/RBKP', field_name: 'SHKZG',
+        document: documentKey, item: itemKey });
       if (sapBlank(r.WRBTR)) {
         throw new RunProblem('blank_amount_text', [{ company_code: String(company), table_name: 'RBCO/RBKP', field_name: 'WRBTR',
           document: documentKey, item: itemKey }]);
-      }
-      if (!['S', 'H'].includes(String(r.SHKZG ?? ''))) {
-        throw new RunProblem('malformed_value', [{ company_code: String(company), table_name: 'RBCO/RBKP', field_name: 'SHKZG',
-          document: documentKey, item: itemKey, value: String(r.SHKZG ?? '(blank)') }]);
       }
       const period = monthOf(header.BUDAT);
       extraExceptions.push({
@@ -217,12 +228,24 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
       orphanExceptions.push({ code: 'orphan_item', record, contributions: [] });
       continue;
     }
+    const documentKey = `FI-${invoice(r)}`;
+    const localCurrency = currencies[r.BUKRS];
+    assertIndicator(r.SHKZG, ['S', 'H'], { company_code: String(r.BUKRS), table_name: 'BSIK/BSAK', field_name: 'SHKZG',
+      document: documentKey, item: String(r.BUZEI) });
     sources.push({
-      source: 'VENDOR', company_code: r.BUKRS, document_key: `FI-${invoice(r)}`, line_key: r.BUZEI,
+      source: 'VENDOR', company_code: r.BUKRS, document_key: documentKey, line_key: r.BUZEI,
       posting_date: header.BUDAT, debit_credit: r.SHKZG, posting_key: r.BSCHL, special_gl: r.UMSKZ,
-      accounting_type: header.AWTYP, document_amount: r.WRBTR, tax_document: r.WMWST ?? '0',
-      local_amount: r.DMBTR, tax_local: r.MWSTS ?? '0', tax_code: r.MWSKZ,
-      currency_document: r.WAERS, currency_local: currencies[r.BUKRS], company_currency: currencies[r.BUKRS],
+      accounting_type: header.AWTYP,
+      document_amount: rawAmount(r.WRBTR, { company_code: String(r.BUKRS), table_name: 'BSIK/BSAK', field_name: 'WRBTR',
+        document: documentKey, item: String(r.BUZEI), currency_document: r.WAERS }),
+      tax_document: rawTax(r.WMWST, { company_code: String(r.BUKRS), table_name: 'BSIK/BSAK', field_name: 'WMWST',
+        document: documentKey, item: String(r.BUZEI), currency_document: r.WAERS }),
+      local_amount: rawAmount(r.DMBTR, { company_code: String(r.BUKRS), table_name: 'BSIK/BSAK', field_name: 'DMBTR',
+        document: documentKey, item: String(r.BUZEI), currency_document: localCurrency }),
+      tax_local: rawTax(r.MWSTS, { company_code: String(r.BUKRS), table_name: 'BSIK/BSAK', field_name: 'MWSTS',
+        document: documentKey, item: String(r.BUZEI), currency_document: localCurrency }),
+      tax_code: r.MWSKZ,
+      currency_document: r.WAERS, currency_local: localCurrency, company_currency: localCurrency,
     });
     supplierByLine.set(sourceKey({ company_code: r.BUKRS, document_key: `FI-${invoice(r)}`, line_key: r.BUZEI }), r.LIFNR || null);
   }

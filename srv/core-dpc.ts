@@ -1,9 +1,10 @@
 import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
-import { calculateDownPaymentChains, chainInScope, countingStatus, postingDay, segmentMeasure, type DpcWindow } from './measures/downPaymentChains.ts';
+import { calculateDownPaymentChains, chainInScope, countingStatus, DpcUnknownCodeError, postingDay, segmentMeasure, type DpcWindow } from './measures/downPaymentChains.ts';
 import { compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
-import { currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
-import { RunProblem } from './run-problems.ts';
+import { sapBlank, tcurxCompleteForLoad } from './source-values.ts';
+import { parseRawAmount, rawCurrencyPlaces } from './problem-values.ts';
+import { RunProblem, type ProblemRecord } from './run-problems.ts';
 import { contribution, type MeasureException } from './measure-exceptions.ts';
 
 type Counts = { company_code: string; chain_rows: number; document_rows: number; segment_rows: number };
@@ -72,7 +73,10 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
   // The shared helper (srv/source-values.ts) owns the lookup and the missing-currency default.
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const rawPlaces = new Map<string, unknown>(placesRaw.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
-  const placesOf = (currency: string): number => currencyPlaces(currency, rawPlaces, tcurxComplete);
+  // TCURX split (F7): an incomplete extract is reference_table_incomplete, an unusable CURRDEC
+  // malformed_value -- both named, never the shared helper's bare sentence.
+  const placesOf = (currency: string, ctx: { company_code?: string; document?: string; item?: string } = {}): number =>
+    rawCurrencyPlaces(currency, rawPlaces, tcurxComplete, { ...ctx, table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
 
   // Eligibility-aware preflight: only a segment SAP would count is checked for a currency, a date or an amount.
   // Parked documents are skipped before any parse; every other skipped segment is listed for its own reason.
@@ -89,6 +93,8 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
     (day >= inputs.windows.running_total.from && day <= inputs.windows.running_total.through);
   const exceptions: MeasureException[] = [];
   const countedRows = new Set<string>();
+  const segmentCtx = (row: any, field_name: string) => ({ company_code: String(row.BUKRS), table_name: 'SAPPCE_TDPC21',
+    field_name, document: String(row.DCPNR ?? row.DPCNR ?? ''), item: String(row.DPNRS ?? row.DPNRB ?? '') });
   const listed = (code: string, row: any, table_name: string, field_name: string, value: string | undefined,
     contributions: MeasureException['contributions'] = []) => {
     exceptions.push({ code, record: { company_code: String(row.BUKRS), table_name, field_name,
@@ -128,20 +134,32 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
       throw new RunProblem('malformed_value', [{ company_code: company, table_name: 'SAPPCE_TDPC21', field_name: 'CURRENCY',
         document: String(row.DCPNR ?? ''), item: String(row.DPNRS ?? ''), value: currency }]);
     }
-    placesOf(currency);
-    if (sapBlank(row.AMT_DOCCUR_NET)) {
-      throw new RunProblem('blank_amount_text', [{ company_code: company, table_name: 'SAPPCE_TDPC21', field_name: 'AMT_DOCCUR_NET',
-        document: String(row.DCPNR ?? ''), item: String(row.DPNRS ?? '') }]);
-    }
+    placesOf(currency, segmentCtx(row, 'CURRENCY'));
+    // A blank or malformed amount on a selected (counted) segment is a named STOP; a parked or
+    // otherwise excluded segment is never parsed (§12 D1: parked stays excluded).
+    parseRawAmount(row.AMT_DOCCUR_NET, { ...segmentCtx(row, 'AMT_DOCCUR_NET'), currency_document: currency });
     countedRows.add(segmentKey(row));
   }
   const canonicalSegments = segments.map((row) => {
     if (!countedRows.has(segmentKey(row))) return row;
-    const precision = placesOf(String(row.CURRENCY).trim());
-    const amount = shiftDecimal(parseDecimal(String(row.AMT_DOCCUR_NET)), 2 - precision);
+    const precision = placesOf(String(row.CURRENCY).trim(), segmentCtx(row, 'CURRENCY'));
+    const amount = shiftDecimal(parseRawAmount(row.AMT_DOCCUR_NET, segmentCtx(row, 'AMT_DOCCUR_NET')), 2 - precision);
     return { ...row, AMT_DOCCUR_NET: toFixedDecimal(amount, precision) };
   });
-  const result = calculateDownPaymentChains(chains, documents, canonicalSegments, inputs.windows, inputs.fi_controls ?? []);
+  let result: ReturnType<typeof calculateDownPaymentChains>;
+  try {
+    result = calculateDownPaymentChains(chains, documents, canonicalSegments, inputs.windows, inputs.fi_controls ?? []);
+  } catch (error) {
+    if (!(error instanceof DpcUnknownCodeError)) throw error;
+    const raw = error.row[error.field];
+    const record: ProblemRecord = {
+      company_code: error.row.BUKRS ? String(error.row.BUKRS) : undefined,
+      table_name: error.row.DCPNR ? 'SAPPCE_TDPC21' : 'FI-CONTROL', field_name: error.field,
+      document: String(error.row.DCPNR ?? error.row.DPCNR ?? ''), item: String(error.row.DPNRS ?? error.row.DPNRB ?? ''),
+      value: error.value || '(blank)',
+    };
+    throw new RunProblem(raw != null && typeof raw !== 'string' ? 'malformed_value' : 'unknown_code', [record]);
+  }
   // Identity Option A lists each counted segment of a zeroed chain once; the valued K/J contributions show what the
   // FI control would need to drop for a hand reconciliation (the published verdict stays the pinned ledger - control).
   const identityExceptions: MeasureException[] = result.identity_rows.map((row) => {

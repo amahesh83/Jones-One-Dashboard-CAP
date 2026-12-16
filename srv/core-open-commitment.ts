@@ -3,7 +3,8 @@ import { knownSource } from './load-source.ts';
 import { ledgerNotes, poLedger, type LedgerExclusion } from './po-ledger.ts';
 import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems, type LedgerReconciliation } from './po-reconciliation.ts';
 import { calculateOpenCommitment, type ControlMarker, type OpenCommitmentOptions, type OpenCommitmentRow } from './measures/openCommitment.ts';
-import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
+import { tcurxCompleteForLoad } from './source-values.ts';
+import { rawCurrencyPlaces } from './problem-values.ts';
 
 /** Rows supplied by the caller: accepted for a synthetic load only, because nothing here proves where they came from. */
 export async function buildOpenCommitment(
@@ -40,10 +41,17 @@ export async function openLedgerInput(db: any, load_id: string, year: string) {
   const currency_decimals: Record<string, number> = {};
   // A currency is known from a valued line or from a listed one whose amount is exact: an all-listed
   // population still has to declare the precision of the controls it is reconciled against.
+  // One company per currency, for the named record of a TCURX STOP (first line that uses it).
+  const currencyCompany = new Map<string, string>();
+  for (const line of ledger.lines) for (const currency of [line.currency_document, line.currency_local]) {
+    if (!currencyCompany.has(currency)) currencyCompany.set(currency, line.company_code);
+  }
   for (const currency of [...new Set(ledger.lines.flatMap((line) => [line.currency_document, line.currency_local])
     .concat(ledger.excluded.flatMap((row) => [row.document?.currency, row.local?.currency])
       .filter((code): code is string => code !== undefined)))]) {
-    currency_decimals[currency] = currencyPlaces(currency, places, tcurxComplete);
+    // TCURX split (F7): incomplete -> reference_table_incomplete, unusable CURRDEC -> malformed_value.
+    currency_decimals[currency] = rawCurrencyPlaces(currency, places, tcurxComplete,
+      { company_code: currencyCompany.get(currency), table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
   }
   const rows: OpenCommitmentRow[] = ledger.lines.map((line) => ({
     company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
@@ -106,14 +114,15 @@ async function writeOpenCommitment(
   // Declared decimals are kept for currencies only listed rows name (an all-listed ledger has no valued
   // row to declare them): each used currency is still checked against the load below.
   const effectiveDecimals: Record<string, number> = { ...options.currency_decimals };
+  const usedByCompany = new Map<string, string>();
+  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) {
+    if (!usedByCompany.has(currency)) usedByCompany.set(currency, row.company_code);
+  }
   for (const currency of usedCurrencies) {
-    let actual: number;
-    try {
-      actual = currencyPlaces(currency, placesMap, tcurxComplete);
-    } catch (error) {
-      if (error instanceof ReferenceTableIncompleteError) throw error;
-      throw new Error('Open Commitment currency precision does not match this load');
-    }
+    // TCURX split (F7): the reference and malformed failures are named RunProblems; only a declared
+    // precision that disagrees with the load stays this measure's own error.
+    const actual = rawCurrencyPlaces(currency, placesMap, tcurxComplete,
+      { company_code: usedByCompany.get(currency), table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
     if (options.currency_decimals[currency] !== actual) {
       throw new Error('Open Commitment currency precision does not match this load');
     }

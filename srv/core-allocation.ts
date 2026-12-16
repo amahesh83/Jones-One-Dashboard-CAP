@@ -7,7 +7,8 @@ import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
 import { ledgerDataNotes, persistLedgerProblems } from './po-reconciliation.ts';
 import { allocatePlanned, type AllocatedShare, type AllocationOptions, type PlannedLine } from './measures/allocation.ts';
 import { addTo } from './group.ts';
-import { blankAccountKey } from './source-values.ts';
+import { blankAccountKey, sapBlank } from './source-values.ts';
+import { parseRawAmount } from './problem-values.ts';
 
 export const MAX_ALLOCATION_ROWS = 100_000;
 /** PO numbers per block of account-line reads. */
@@ -252,14 +253,25 @@ export async function buildAllocationFromLoad(
   const zero = parseDecimal('0');
   for (const [key, rows] of byLine) {
     const [document_key, line_key] = key.split('\0');
-    const sum = (field: string) => rows.reduce((total, row) => addDecimal(total, parseDecimal(String(row[field] ?? 0))), zero);
+    const ctx = (row: any, field_name: string) => ({ company_code: companyOf.get(key)!, table_name: 'EKKN', field_name,
+      document: document_key, item: `${line_key}-${String(row.ZEKKN ?? '')}` });
+    // A blank share candidate is absent, never 0 (no `?? 0`): an all-blank column adds nothing to its
+    // sum. A present value goes through the shared raw-amount rule (blank -> blank_amount_text,
+    // malformed -> malformed_value), so a malformed candidate is never silently skipped.
+    const sum = (field: string) => rows.reduce((total, row) =>
+      sapBlank(row[field]) ? total : addDecimal(total, parseRawAmount(row[field], ctx(row, field))), zero);
     const distribution = rows.length === 1 ? 'SINGLE' : compareDecimal(sum('VPROZ'), parseDecimal('100')) === 0 ? 'PERCENT'
       : compareDecimal(sum('MENGE'), zero) > 0 ? 'QUANTITY' : 'VALUE';
     const field = { PERCENT: 'VPROZ', QUANTITY: 'MENGE', VALUE: 'NETWR' } as Record<string, string>;
     for (const row of rows) {
-      const share = distribution === 'SINGLE' ? '1' : String(row[field[distribution]]);
-      if (distribution !== 'SINGLE' && compareDecimal(parseDecimal(share), zero) <= 0) throw new Error(
-        `Allocation: ${document_key}/${line_key} has an account line with no positive ${distribution.toLowerCase()} share`);
+      let share = '1';
+      if (distribution !== 'SINGLE') {
+        // The chosen field's share: a blank is a named STOP (never a zero share), malformed is named too.
+        const parsed = parseRawAmount(row[field[distribution]], ctx(row, field[distribution]));
+        if (compareDecimal(parsed, zero) <= 0) throw new Error(
+          `Allocation: ${document_key}/${line_key} has an account line with no positive ${distribution.toLowerCase()} share`);
+        share = toFixedDecimal(parsed, parsed.scale);
+      }
       const account = { company_code: companyOf.get(key)!, document_key, line_key, account_line: String(row.ZEKKN), distribution: distribution as AccountShares[number]['distribution'],
         share, cost_center: blank(row.KOSTL), wbs_element: blank(row.PS_PSP_PNR), gl_account: blank(row.SAKTO) };
       if (!account.gl_account || !(account.cost_center || account.wbs_element)) unusable += 1;

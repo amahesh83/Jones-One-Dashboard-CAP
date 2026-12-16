@@ -7,6 +7,24 @@ type Window = { from: string; through: string };
 
 /** A segment's measure, or undefined when the DPCPT/indicator rule counts nothing (listed as segment_rule_excluded). */
 export type DpcSegmentMeasure = keyof Amounts | undefined;
+
+/**
+ * A row code the chain rules do not know (SHKZG outside S/H, a blank included): typed here because
+ * this module stays free of the RunProblem catalogue, and turned into the named `unknown_code`
+ * STOP by the CORE build (srv/core-dpc.ts). The row is carried so the record can name it.
+ */
+export class DpcUnknownCodeError extends Error {
+  readonly field: string;
+  readonly value: string;
+  readonly row: Row;
+  constructor(field: string, value: string, row: Row) {
+    super(`Down-payment row has an unknown ${field}: ${value || '(blank)'}`);
+    this.name = 'DpcUnknownCodeError';
+    this.field = field;
+    this.value = value;
+    this.row = row;
+  }
+}
 /** How a down-payment document's status is treated: counted (1, 3, 4), parked (2, never counted), or no rule. */
 export type DpcCountingStatus = 'counted' | 'parked' | 'no_rule';
 
@@ -109,10 +127,11 @@ function add(target: Amounts, key: keyof Amounts, value: Decimal): void { target
 function fmt(value: Decimal): string { return toFixedDecimal(value, value.scale); }
 function signed(row: Row): Decimal {
   const amount = parseDecimal(required(row, 'AMT_DOCCUR_NET'));
-  const key = required(row, 'SHKZG');
+  const key = row.SHKZG?.trim() ?? '';
   if (key === 'H') return amount;
   if (key === 'S') return subtractDecimal(ZERO, amount);
-  throw new Error(`Invalid posting key ${key}`);
+  // Blank included: a broken extract is an unknown code, never a silent zero (§9 DQ-13).
+  throw new DpcUnknownCodeError('SHKZG', key, row);
 }
 function windowContains(date: string, window: Window): boolean {
   const from = isoDay(window.from); const through = isoDay(window.through);

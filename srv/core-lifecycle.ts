@@ -5,7 +5,8 @@ import { sameAmount, type InvoiceOptions, type InvoiceRow } from './invoiced.ts'
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes } from './po-ledger.ts';
 import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems } from './po-reconciliation.ts';
-import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
+import { tcurxCompleteForLoad } from './source-values.ts';
+import { rawCurrencyPlaces } from './problem-values.ts';
 
 export async function buildLifecycle(
   db: any, load_id: string, poRows: OpenCommitmentRow[], poOptions: OpenCommitmentOptions,
@@ -28,15 +29,12 @@ export async function buildLifecycle(
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const placesByCurrency = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
   const requiredPrecision = new Map<string, number>();
-  const checkPrecision = (currency: string, options: Record<string, number>): void => {
+  const checkPrecision = (currency: string, options: Record<string, number>, ctx: { company_code?: string; document?: string; item?: string } = {}): void => {
     const declared = options[currency] ?? 2;
-    let actual: number;
-    try {
-      actual = currencyPlaces(currency, placesByCurrency, tcurxComplete);
-    } catch (error) {
-      if (error instanceof ReferenceTableIncompleteError) throw error;
-      throw new Error('Lifecycle currency precision does not match this load');
-    }
+    // TCURX split (F7): the reference and malformed failures are named RunProblems; only a declared
+    // precision that disagrees with the load stays this measure's own error.
+    const actual = rawCurrencyPlaces(currency, placesByCurrency, tcurxComplete,
+      { ...ctx, table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
     if (declared !== actual ||
       requiredPrecision.has(currency) && requiredPrecision.get(currency) !== actual) {
       throw new Error('Lifecycle currency precision does not match this load');
@@ -51,15 +49,18 @@ export async function buildLifecycle(
   };
   for (const row of poRows) {
     checkCompany(row.company_code, row.currency_local, poOptions.company_currencies);
-    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, poOptions.currency_decimals);
+    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, poOptions.currency_decimals,
+      { company_code: row.company_code, document: row.document_key, item: row.line_key });
   }
   for (const row of invoiceRows) {
     checkCompany(row.company_code, row.currency_local, invoiceOptions.company_currencies);
-    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, invoiceOptions.currency_decimals);
+    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, invoiceOptions.currency_decimals,
+      { company_code: row.company_code, document: row.document_key, item: row.line_key });
   }
   for (const row of paymentRows) {
     checkCompany(row.company_code, row.currency_local, paymentOptions.company_currencies);
-    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, paymentOptions.currency_decimals);
+    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, paymentOptions.currency_decimals,
+      { company_code: row.company_code, document: row.payment_key, item: row.line_key });
   }
 
   const result = calculateLifecycle(poRows, poOptions, invoiceRows, invoiceOptions, paymentRows, paymentOptions);

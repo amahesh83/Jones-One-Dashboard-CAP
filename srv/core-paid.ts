@@ -2,9 +2,9 @@ import cds from '@sap/cds';
 import { calculatePaidDetails, classifyPaidRow, paidRowSign, type PaidClass, type PaymentRow } from './measures/paid.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
-import { currencyPlaces, sapBlank, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
+import { sapBlank, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
 import { RunProblem } from './run-problems.ts';
-import { compositeValue, loadYearFor, orphanClassByGjahr, stopped } from './problem-values.ts';
+import { assertIndicator, compositeValue, loadYearFor, orphanClassByGjahr, parseRawAmount, rawCurrencyPlaces, stopped, type RawContext } from './problem-values.ts';
 import { contribution, type ExceptionContribution, type MeasureException } from './measure-exceptions.ts';
 
 const PAYMENT_TYPES = new Set(['ZP', 'KZ']);
@@ -110,9 +110,11 @@ function reversalPairs(headers: any[], byNumber: Map<string, any[]>, itemsByDocu
   return pairs;
 }
 
-function externalAmount(value: unknown, currency: string, decimals: TcurxPlaces, tcurxComplete: boolean): string {
-  const places = currencyPlaces(currency, decimals, tcurxComplete);
-  return toFixedDecimal(shiftDecimal(parseDecimal(String(value)), 2 - places), places);
+function externalAmount(value: unknown, currency: string, decimals: TcurxPlaces, tcurxComplete: boolean, ctx: RawContext): string {
+  // TCURX split (F7): an incomplete extract or an unusable CURRDEC is a named STOP, never a bare sentence.
+  const places = rawCurrencyPlaces(currency, decimals, tcurxComplete, { ...ctx, table_name: 'TCURX', field_name: 'CURRDEC' });
+  // A blank or malformed stored amount is a named STOP too (DQ-9/16), never a zero.
+  return toFixedDecimal(shiftDecimal(parseRawAmount(value, ctx), 2 - places), places);
 }
 
 /** What a Paid build lists and leaves out: exception-only, no CORE row. */
@@ -195,28 +197,28 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   // Items a payment or reversal rule has already emitted: the clearing loop never emits them again (it would be
   // the same source line twice under two rules). Genuine duplicates between clearing groups still stop in measures/paid.
   const owned = new Set<string>();
-  const placeOf = (currency: string) => currencyPlaces(currency, decimals, tcurxComplete);
+  const placeOf = (currency: string, ctx: RawContext) => rawCurrencyPlaces(currency, decimals, tcurxComplete,
+    { ...ctx, table_name: 'TCURX', field_name: 'CURRDEC' });
   const signedText = (gross: string, sign: number, places: number): string => {
     const amount = parseDecimal(gross);
     return toFixedDecimal(sign < 0 ? { ...amount, coefficient: -amount.coefficient } : amount, places);
   };
+  const amountCtx = (item: any, field_name: string, currency: string): RawContext => ({
+    company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name,
+    document: String(item.BELNR), item: String(item.BUZEI), currency_document: currency,
+  });
   const amountOf = (item: any, basis: 'DOCUMENT' | 'LOCAL', currency: string): string => {
-    const raw = basis === 'DOCUMENT' ? item.WRBTR : item.DMBTR;
-    if (sapBlank(raw)) {
-      throw new RunProblem('blank_amount_text', [{ company_code: String(item.BUKRS), table_name: 'BSIK/BSAK',
-        field_name: basis === 'DOCUMENT' ? 'WRBTR' : 'DMBTR', document: String(item.BELNR), item: String(item.BUZEI) }]);
-    }
-    return externalAmount(raw, currency, decimals, tcurxComplete);
+    const field = basis === 'DOCUMENT' ? 'WRBTR' : 'DMBTR';
+    return externalAmount(basis === 'DOCUMENT' ? item.WRBTR : item.DMBTR, currency, decimals, tcurxComplete, amountCtx(item, field, currency));
   };
   const listEvent = (code: string, item: any, header: any, entryType: string, eventDate: string | undefined, reversal: boolean, eventKey: string) => {
     owned.add(itemKey(item));
     const company = String(item.BUKRS);
     const debitCredit = String(item.SHKZG ?? '');
-    // A listed row is never valued from an indicator the counted path would refuse: an unknown code is a STOP.
-    if (!['S', 'H'].includes(debitCredit)) {
-      throw new RunProblem('malformed_value', [{ company_code: company, table_name: 'BSIK/BSAK', field_name: 'SHKZG',
-        document: String(item.BELNR), item: String(item.BUZEI), value: debitCredit || '(blank)' }]);
-    }
+    // A listed row is never valued from an indicator the counted path would refuse: an unknown code
+    // (a blank included) is `unknown_code`, a malformed shape `malformed_value`.
+    assertIndicator(item.SHKZG, ['S', 'H'], { company_code: company, table_name: 'BSIK/BSAK', field_name: 'SHKZG',
+      document: String(item.BELNR), item: String(item.BUZEI) });
     const documentCurrency = sourceText(item.WAERS);
     const local = localCurrency[company];
     const period = eventDate ? eventDate.slice(0, 7) : undefined;
@@ -244,7 +246,7 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
             contributions.push(contribution({ set: 'class', company_code: company, basis: 'UNVALUED', period, currency: 'XXX', entry_class: entryClass }));
             continue;
           }
-          const places = placeOf(currency);
+          const places = placeOf(currency, amountCtx(item, basis === 'DOCUMENT' ? 'WRBTR' : 'DMBTR', currency));
           const signed = signedText(amountOf(item, basis, currency), sign, places);
           if (basis === 'DOCUMENT') amountDocument = signed; else amountCurrency = currency;
           contributions.push(contribution({ set: 'total', company_code: company, basis, period, currency,
@@ -270,6 +272,9 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     owned.add(itemKey(item));
     const documentCurrency = sourceText(item.WAERS);
     const local = localCurrency[item.BUKRS];
+    // The valued path refuses exactly what the listed path refuses: an indicator outside S/H is a STOP.
+    assertIndicator(item.SHKZG, ['S', 'H'], { company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name: 'SHKZG',
+      document: String(item.BELNR), item: String(item.BUZEI) });
     if (!documentCurrency) throw new Error('Paid row with a blank currency reached valuation');
     if (!/^[A-Z]{3}$/.test(documentCurrency)) {
       throw new RunProblem('malformed_value', [{ company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name: 'WAERS',
@@ -281,8 +286,8 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     rows.push({
       company_code: item.BUKRS, payment_key: item.BELNR, line_key: item.BUZEI, source_year: String(item.GJAHR), event_key: eventKey,
       payment_date: eventDate, document_type: String(header?.BLART ?? ''), posting_key: String(item.BSCHL), debit_credit: item.SHKZG,
-      entry_type, reversal: reversal ? 'Y' : 'N', gross_document: externalAmount(item.WRBTR, documentCurrency, decimals, tcurxComplete),
-      currency_document: documentCurrency, gross_local: externalAmount(item.DMBTR, local, decimals, tcurxComplete), currency_local: local,
+      entry_type, reversal: reversal ? 'Y' : 'N', gross_document: externalAmount(item.WRBTR, documentCurrency, decimals, tcurxComplete, amountCtx(item, 'WRBTR', documentCurrency)),
+      currency_document: documentCurrency, gross_local: externalAmount(item.DMBTR, local, decimals, tcurxComplete, amountCtx(item, 'DMBTR', local)), currency_local: local,
     });
   };
   // One place for the blank rules: a malformed present currency stops, a blank currency or an undatable event is listed.
@@ -380,7 +385,10 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   // TCURX lists only the currencies that are NOT two places (EUR has no row), so a currency used here without a row has 2 places.
   // Junk rows for currencies nobody uses (QAS has keys like '11'..'14') are never looked at.
   const usedPlaces: Record<string, number> = {};
-  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) usedPlaces[currency] = currencyPlaces(currency, decimals, tcurxComplete);
+  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) {
+    usedPlaces[currency] = rawCurrencyPlaces(currency, decimals, tcurxComplete, { company_code: row.company_code,
+      table_name: 'TCURX', field_name: 'CURRDEC', document: row.payment_key, item: row.line_key, currency_document: currency });
+  }
   const { items } = calculatePaidDetails(rows, usedPlaces);
   const entries = items.map((item) => ({
     load_id, company_code: item.company_code, basis: item.basis, currency: item.currency, month: item.month,

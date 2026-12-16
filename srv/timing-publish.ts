@@ -5,6 +5,10 @@ import type { TimingPublication } from './core-timing.ts';
 
 type TimingControl = Omit<ControlTotal, 'basis'> & { basis: string };
 
+// Column order of a row read back from the database is not the order it was built in, so rows are put in order by company and then
+// by their columns sorted by name, never by a serialisation that depends on column order.
+const stable = (row: any): string => JSON.stringify(Object.keys(row).sort().map((key) => [key, row[key]]));
+
 const normalize = (rows: any[], numeric: string[], amounts: string[] = []): any[] => rows.map((row) => {
   const { load_id: _load, ...fields } = row;
   const result = { ...fields };
@@ -13,16 +17,36 @@ const normalize = (rows: any[], numeric: string[], amounts: string[] = []): any[
     if (result[name] !== null && result[name] !== undefined) result[name] = String(result[name]);
   }
   return result;
-}).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+}).sort((left, right) => String(left.company_code).localeCompare(String(right.company_code)) || stable(left).localeCompare(stable(right)));
 
+// Equal means: same rows, and every column of either side equal (a missing column and null are the same).
 function sameRows(actual: any[], expected: any[], numeric: string[], amounts: string[] = []): boolean {
   const left = normalize(actual, numeric, amounts);
   const right = normalize(expected, numeric, amounts);
   if (left.length !== right.length) return false;
-  return left.every((row, index) => Object.keys(row).every((key) => {
-    if (amounts.includes(key) && row[key] !== null && right[index][key] !== null) return sameAmount(row[key], right[index][key]);
-    return row[key] === right[index][key];
+  return left.every((row, index) => [...new Set([...Object.keys(row), ...Object.keys(right[index])])].every((key) => {
+    const a = row[key] ?? null;
+    const b = right[index][key] ?? null;
+    if (amounts.includes(key) && a !== null && b !== null) return sameAmount(a, b);
+    return a === b;
   }));
+}
+
+// The first row (in check order) whose columns differ, with the columns and both values: company codes, counts and day figures only.
+export function firstDifference(actual: any[], expected: any[], numeric: string[], amounts: string[] = []): string {
+  const left = normalize(actual, numeric, amounts);
+  const right = normalize(expected, numeric, amounts);
+  if (left.length !== right.length) return `${left.length} stored rows, ${right.length} calculated rows`;
+  for (let at = 0; at < left.length; at += 1) {
+    const keys = [...new Set([...Object.keys(left[at]), ...Object.keys(right[at])])].sort();
+    const differing = keys.filter((key) => {
+      const a = left[at][key] ?? null;
+      const b = right[at][key] ?? null;
+      return !(amounts.includes(key) && a !== null && b !== null ? sameAmount(a, b) : a === b);
+    }).map((key) => `${key} ${JSON.stringify(left[at][key] ?? null)}/${JSON.stringify(right[at][key] ?? null)}`);
+    if (differing.length) return `${String(left[at].company_code)}: ${differing.join(' ')} (stored/calculated)`.slice(0, 300);
+  }
+  return 'no row differs';
 }
 
 const COVERAGE_FIELDS = ['source_invoice_count', 'pair_rows', 'ambiguous_invoices'] as const;
@@ -45,7 +69,16 @@ export function coverageHints(stored: any[], calculated: any[], limit = 8): stri
       if (differing.length) hints.push(`${company} ${differing.join(' ')}`);
     }
   }
-  if (!hints.length) return `no company differs by value (${left.size} stored, ${right.size} calculated rows)`;
+  if (!hints.length) {
+    const columns = (rows: any[]): string => Object.keys(rows[0] ?? {}).filter((key) => key !== 'load_id').join(',');
+    // Counts and company codes only. Show the first pair of rows (in the same order the check uses) that the check calls different.
+    const fields = ['source_invoice_count', 'pair_rows', 'ambiguous_invoices'];
+    const a = normalize(stored, [...fields]);
+    const b = normalize(calculated, [...fields]);
+    const at = a.findIndex((row, index) => !b[index] || stable(row) !== stable(b[index]));
+    const first = at < 0 ? 'rows equal after ordering' : `row ${at}: stored ${stable(a[at])} / calculated ${b[at] ? stable(b[at]) : 'none'}`;
+    return `no company differs by value (${left.size} stored, ${right.size} calculated rows; columns stored ${columns(stored)} / calculated ${columns(calculated)}; ${first})`.slice(0, 420);
+  }
   return `${hints.slice(0, limit).join('; ')}${hints.length > limit ? `; and ${hints.length - limit} more` : ''} (stored/calculated)`;
 }
 
@@ -66,7 +99,8 @@ export function stageTiming(db: any, load_id: string, expected: TimingPublicatio
     }
     if (!sameRows(groups, expected.groups, ['measured', 'unknown', 'ambiguous_invoices', 'exception_count',
       'earliest_exception_days', 'latest_exception_days'], ['median_days'])) {
-      throw new Error('Timing CORE groups differ from the calculated results');
+      throw new Error(`Timing CORE groups differ from the calculated results: ${firstDifference(groups, expected.groups,
+        ['measured', 'unknown', 'ambiguous_invoices', 'exception_count', 'earliest_exception_days', 'latest_exception_days'], ['median_days'])}`);
     }
     return controls(coverage.map(({ load_id: _load, ...row }: any) => row)) as unknown as ControlTotal[];
   });

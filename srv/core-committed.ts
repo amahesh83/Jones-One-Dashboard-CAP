@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { ledgerNotes, poLedger } from './po-ledger.ts';
 import { calculateCommitted, type CommittedControl, type CommittedRow } from './measures/committed.ts';
 import { parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { currencyPlaces, tcurxCompleteForLoad } from './source-values.ts';
 
 const SETTINGS = { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] };
 
@@ -34,12 +35,9 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
   ]);
   const companyCurrency = Object.fromEntries(companies.map((row: any) => [row.BUKRS, row.WAERS]));
-  const places = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, Number(row.CURRDEC)]));
-  const decimals = (currency: string) => {
-    const value = places[currency] ?? 2;
-    if (!Number.isInteger(value) || value < 0 || value > 6) throw new Error('Unsupported Committed currency precision');
-    return value;
-  };
+  const places = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
+  const decimals = (currency: string): number => currencyPlaces(currency, places, tcurxComplete);
   const rows: CommittedRow[] = ledger.lines.map((line) => ({
     company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
     document_date: line.document_date, document_category: line.document_category, item_state: line.item_state,

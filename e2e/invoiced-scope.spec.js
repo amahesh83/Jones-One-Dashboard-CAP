@@ -16,12 +16,23 @@ const supplierSpend = (company_code, version) => ({
 async function openInvoiced(page, company, dates = null) {
   await page.goto('/');
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  // The picker now lives in the closed top-bar popover; open it first.
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await expect(scopePopover).toHaveCount(0);
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
   await page.getByRole('checkbox', { name: company, exact: true }).check();
   if (dates) {
     await page.getByLabel('Posted from').fill(dates.from);
     await page.getByLabel('Posted to').fill(dates.to);
   }
   await page.getByRole('button', { name: 'Show' }).click();
+  // Apply closes the popover and returns focus to the scope button.
+  await expect(scopePopover).toHaveCount(0);
+  await expect(scopeButton).toBeFocused();
   await expect(page.getByRole('region', { name: 'Invoiced', exact: true })).toBeVisible();
 }
 
@@ -183,14 +194,19 @@ test('a held summary for the old company is aborted and cannot replace the newly
 
   await page.goto('/');
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await page.locator('.scope-summary').click();
+  await expect(page.getByRole('dialog', { name: 'Report scope' }).locator('.scope-form')).toHaveCount(1);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   await oldStarted;
 
   await page.locator('.scope-summary').click();
+  await expect(page.getByRole('dialog', { name: 'Report scope' }).locator('.scope-form')).toHaveCount(1);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
+  await expect(page.locator('.scope-popover')).toHaveCount(0);
   const panel = page.getByRole('region', { name: 'Invoiced', exact: true });
   await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S002/ })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
@@ -254,9 +270,11 @@ test('an export from the old date scope is aborted and cannot download after the
   expect(oldExportUrl).toContain('date_to=2026-01-31');
 
   await page.locator('.scope-summary').click();
+  await expect(page.getByRole('dialog', { name: 'Report scope' }).locator('.scope-form')).toHaveCount(1);
   await page.getByLabel('Posted from').fill('2026-02-01');
   await page.getByLabel('Posted to').fill('2026-02-28');
   await page.getByRole('button', { name: 'Show' }).click();
+  await expect(page.locator('.scope-popover')).toHaveCount(0);
   const panel = page.getByRole('region', { name: 'Invoiced', exact: true });
   const scope = page.getByRole('region', { name: 'Applied scope' });
   await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');

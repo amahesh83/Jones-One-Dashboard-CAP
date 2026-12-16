@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 import { AREAS, areaById, areaName } from './areas.js';
 import { buildHash, hashForArea, parseHash } from './router.js';
+import { CompanyPicker } from './scope.jsx';
 import { upcoming, UpcomingBadge, UpcomingLinks, UpcomingPage } from './upcoming.jsx';
 
 const NAV = [
@@ -38,49 +39,6 @@ function loadRecentIds() {
   }
 }
 
-function CompanyPicker({ companies, view, onApply }) {
-  const [chosen, setChosen] = useState(view?.companies && view.companies !== 'all' ? view.companies.split(',') : []);
-  const [all, setAll] = useState(view?.companies === 'all');
-  const [from, setFrom] = useState(view?.from ?? '');
-  const [to, setTo] = useState(view?.to ?? '');
-  const toggle = (code) => setChosen((now) => (now.includes(code) ? now.filter((c) => c !== code) : [...now, code]));
-  const submit = (event) => {
-    event.preventDefault();
-    onApply({ companies: all ? 'all' : chosen.join(','), from, to });
-  };
-
-  return (
-    <form className="scope-form" onSubmit={submit} aria-label="Report scope">
-      <fieldset className="company-options">
-        <legend>Company codes</legend>
-        <label className="scope-option all-option">
-          <input type="checkbox" checked={all} onChange={(event) => setAll(event.target.checked)} />
-          <span>All companies I can access</span>
-        </label>
-        <div className="company-list">
-          {companies.map((company) => (
-            <label className="scope-option" key={company.code}>
-              <input type="checkbox" disabled={all} checked={all || chosen.includes(company.code)}
-                onChange={() => toggle(company.code)} />
-              <span>{company.code}{company.name ? ` · ${company.name}` : ''}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset className="date-options">
-        <legend>Posting date</legend>
-        <label>From <input aria-label="Posted from" type="date" value={from}
-          required={!!to} onChange={(event) => setFrom(event.target.value)} /></label>
-        <label>To <input aria-label="Posted to" type="date" value={to}
-          required={!!from} onChange={(event) => setTo(event.target.value)} /></label>
-      </fieldset>
-      <button className="button button-primary apply-scope" type="submit" disabled={!all && !chosen.length}>
-        Show <span aria-hidden="true">→</span>
-      </button>
-    </form>
-  );
-}
-
 function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
@@ -96,7 +54,7 @@ function App({ pages }) {
   const [compactHeader, setCompactHeader] = useState(() => localStorage.getItem('jod-header') === 'compact');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [scopeOpen, setScopeOpen] = useState(true);
+  const [scopeOpen, setScopeOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [expandedAreas, setExpandedAreas] = useState(() => new Set());
   const [recentIds, setRecentIds] = useState(() => {
@@ -106,6 +64,9 @@ function App({ pages }) {
   const [areasReady, setAreasReady] = useState(false);
   const paletteRef = useRef(null);
   const paletteOpenerRef = useRef(null);
+  const scopeButtonRef = useRef(null);
+  const scopeControlRef = useRef(null);
+  const scopePopoverRef = useRef(null);
   const searchButtonRef = useRef(null);
   const mobileMenuButtonRef = useRef(null);
   const mainContentRef = useRef(null);
@@ -174,6 +135,7 @@ function App({ pages }) {
       setPaletteOpen(false);
       setSearch('');
       setMenuOpen(false);
+      setScopeOpen(false);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -228,6 +190,22 @@ function App({ pages }) {
     return () => cancelAnimationFrame(frame);
   }, [menuOpen]);
 
+  // Opening the scope popover (top-bar button, scope prompt, empty-state
+  // button or palette action) moves focus to its first control; a pointer
+  // press outside the scope control closes it without moving focus, so the
+  // clicked control keeps focus.
+  useEffect(() => {
+    if (!scopeOpen) return undefined;
+    const firstControl = scopePopoverRef.current?.querySelector('.scope-form input:not([disabled]), .scope-form button:not([disabled])')
+      ?? scopePopoverRef.current?.querySelector('button:not([disabled])');
+    firstControl?.focus();
+    const onPointerDown = (event) => {
+      if (!scopeControlRef.current?.contains(event.target)) setScopeOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [scopeOpen]);
+
   useEffect(() => {
     const onKeyDown = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -276,6 +254,9 @@ function App({ pages }) {
           setPaletteOpen(false);
           setMenuOpen(false);
           requestAnimationFrame(() => paletteOpenerRef.current?.focus());
+        } else if (scopeOpen) {
+          setScopeOpen(false);
+          requestAnimationFrame(() => scopeButtonRef.current?.focus());
         } else if (menuOpen) {
           setMenuOpen(false);
           requestAnimationFrame(() => {
@@ -288,7 +269,7 @@ function App({ pages }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [menuOpen, paletteOpen]);
+  }, [menuOpen, paletteOpen, scopeOpen]);
 
   const navigateToHash = (hash, moveFocus) => {
     setPaletteOpen(false);
@@ -339,6 +320,23 @@ function App({ pages }) {
       return;
     }
     navigateTo({ name: 'notFound' }, moveFocus);
+  };
+
+  // One opener for the top-bar button, the scope prompt, the report
+  // empty-state button and the palette action; the focus effect moves focus
+  // into the popover. Applying or Esc closes it and returns focus to the
+  // scope button.
+  const openScopePopover = () => setScopeOpen(true);
+  const closeScopePopover = (returnFocus = false) => {
+    setScopeOpen(false);
+    if (returnFocus) requestAnimationFrame(() => scopeButtonRef.current?.focus());
+  };
+  const applyScope = (next) => {
+    setView(next);
+    setScopeRun((run) => run + 1);
+    setScopeOpen(false);
+    if (!selectedPage && reportPages[0]) navigateById(reportPages[0].id);
+    requestAnimationFrame(() => scopeButtonRef.current?.focus());
   };
 
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
@@ -435,10 +433,20 @@ function App({ pages }) {
             <span aria-hidden="true">/</span><strong>{crumbTitle}</strong>
           </div>
           <div className="topbar-actions">
-            {showScope && <button className="button scope-summary" type="button" aria-expanded={scopeOpen}
-              aria-controls="scope-panel" onClick={() => setScopeOpen(!scopeOpen)}>
-              <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
-            </button>}
+            {showScope && <div className="scope-control" ref={scopeControlRef}>
+              <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
+                aria-controls="scope-popover" onClick={() => setScopeOpen(!scopeOpen)}>
+                <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
+              </button>
+              {scopeOpen && <div ref={scopePopoverRef} className="scope-popover panel" id="scope-popover" role="dialog" aria-label="Report scope" tabIndex={-1}>
+                <div className="scope-popover-head"><div><p className="eyebrow">REPORT CONTROLS</p><h2>Choose your scope</h2>
+                  <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
+                  <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => closeScopePopover(true)}>×</button></div>
+                {error && <p role="alert" className="inline-error">{error.message}</p>}
+                {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope} />
+                  : !error && <p role="status" className="muted">Loading company codes…</p>}
+              </div>}
+            </div>}
             <button ref={searchButtonRef} className="button search-button" type="button" onClick={(event) => { paletteOpenerRef.current = event.currentTarget; setPaletteOpen(true); }}>
               <span aria-hidden="true">⌕</span> Search <kbd>Ctrl K</kbd>
             </button>
@@ -456,16 +464,7 @@ function App({ pages }) {
             <span className="banner-tag">DEVELOPMENT</span>
           </div>
 
-          {scopeOpen && showScope && <section className="scope-panel panel" id="scope-panel" aria-labelledby="scope-heading">
-            <div className="section-heading"><div><p className="eyebrow">REPORT CONTROLS</p><h1 id="scope-heading">Choose your scope</h1>
-              <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
-              <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => setScopeOpen(false)}>×</button></div>
-            {error && <p role="alert" className="inline-error">{error.message}</p>}
-            {companies ? <CompanyPicker companies={companies} view={view} onApply={(next) => { setView(next); setScopeRun((run) => run + 1); setScopeOpen(false); if (!selectedPage && reportPages[0]) navigateById(reportPages[0].id); }} />
-              : !error && <p role="status" className="muted">Loading company codes…</p>}
-          </section>}
-
-          {showScope && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={() => setScopeOpen(true)}>
+          {showScope && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={openScopePopover}>
             <span className="scope-prompt-icon" aria-hidden="true">⌖</span><span><strong>Set a company and date range</strong><small>Choose what each report will show. No scope is selected by default.</small></span>
             <span className="prompt-action">Choose scope →</span>
           </button>}
@@ -522,7 +521,7 @@ function App({ pages }) {
               ? (selectedPage.id === 'areas' && !areasReady ? null
                 : <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById} />)
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
-                <button type="button" className="button button-primary" onClick={() => setScopeOpen(true)}>Choose scope</button></div>}
+                <button type="button" className="button button-primary" onClick={openScopePopover}>Choose scope</button></div>}
           </div>}
 
           {selectedPage && view && route.name === 'admin' && ['admin-settings', 'data-feeds'].includes(selectedPage.id) && <section className="page-panel panel">
@@ -566,7 +565,7 @@ function App({ pages }) {
             ...registered.filter((page) => page.kind === 'admin').map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
             ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
             { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
-            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => { setScopeOpen(true); setPaletteOpen(false); } }] : []),
+            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => { openScopePopover(); setPaletteOpen(false); } }] : []),
           ].filter((item) => item.label.toLowerCase().includes(search.toLowerCase())).map((item) => <button key={`${item.detail}-${item.label}`} type="button" onClick={item.action}>
             <span>{item.label}</span><small>{item.detail}</small><span aria-hidden="true">↵</span></button>)}</div>
           <div className="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> to navigate <kbd>Esc</kbd> to close</div>

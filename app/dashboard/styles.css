@@ -596,6 +596,24 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
 .not-found-panel h1, .not-found-panel p { margin-bottom: 0; }
 .area-overview .report-cards { margin-top: var(--s4); }
 
+/* Top-bar scope popover (UI-4): anchored under the top bar (the sticky
+   topbar is the positioned ancestor; the scope control itself stays static),
+   scrolling internally so Apply stays reachable. */
+.scope-popover { position: absolute; z-index: 6; top: calc(var(--top) + 12px); right: 16px; width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - var(--top) - 24px); overflow-y: auto; padding: var(--s5); border-radius: var(--r-pop); background: var(--panel-solid); box-shadow: var(--shadow); color: var(--text); text-align: left; }
+.scope-popover-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
+.scope-popover-head h2 { margin: 0 0 var(--s1); font-size: 16px; }
+.scope-popover-head .muted { margin-bottom: 0; }
+.scope-popover-head .eyebrow { color: var(--accent); }
+.scope-popover .inline-error { margin: var(--s3) 0 0; }
+.scope-popover .scope-form { grid-template-columns: 1fr; gap: var(--s4); margin-top: var(--s4); }
+.scope-popover .company-list { max-height: 160px; }
+.scope-popover .date-options input { max-width: none; }
+.scope-popover .apply-scope { justify-self: stretch; }
+@media (max-width: 680px) {
+  .scope-popover { top: calc(var(--top) + 6px); right: 8px; width: calc(100vw - 16px); max-height: calc(100dvh - var(--top) - 18px); padding: var(--s4); }
+  .scope-popover .company-list { max-height: 110px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }

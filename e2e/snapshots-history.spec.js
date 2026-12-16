@@ -62,7 +62,7 @@ test('shows global publication summary and only loads history for the selected m
   expect(requests).toHaveLength(2);
   expect(requests[1]).toContain("measure='invoiced'");
   expect(requests[1]).not.toMatch(/[?&](?:companies|date_from|date_to|\$filter)=/);
-  await expect(panel.getByText(/rollback/i)).toHaveCount(0);
+  await expect(panel.getByText(/Unavailable until the service supports a version-pair confirmation/)).toBeVisible();
   await expect(panel.getByRole('button', { name: /rollback/i })).toHaveCount(0);
   await expect(panel.getByText(/\$\s?\d|\b(?:USD|EUR|GBP)\s?\d/i)).toHaveCount(0);
 

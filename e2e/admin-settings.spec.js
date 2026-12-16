@@ -63,7 +63,7 @@ async function violations(panel) {
 test('catalogue shows returned setting groups, exact values and scoped editors', async ({ page }) => {
   const requests = await mockSettings(page);
   const panel = await openAdminSettings(page, true);
-  await expect(panel.getByText('Admin-only settings', { exact: true })).toBeVisible();
+  await expect(panel.getByText('The registered settings catalogue, exactly as the service returns it.', { exact: true })).toBeVisible();
   await expect(panel.getByText(/Dashboard company and posting-date selections do not filter/)).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Delivery timing' })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Delivery timing' })).toBeVisible();

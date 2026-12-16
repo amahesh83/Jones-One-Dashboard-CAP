@@ -186,4 +186,4 @@ function Page() {
   );
 }
 
-export default { id: 'snapshots', title: 'Snapshots', order: 100, Page };
+export default { id: 'snapshots', title: 'Snapshots', order: 100, area: null, kind: 'admin', Page };

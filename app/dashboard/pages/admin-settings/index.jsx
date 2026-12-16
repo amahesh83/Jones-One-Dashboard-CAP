@@ -224,4 +224,4 @@ function Page() {
   );
 }
 
-export default { id: 'admin-settings', title: 'Admin Settings', order: 100, area: 'Administration', Page };
+export default { id: 'admin-settings', title: 'Admin Settings', order: 100, area: null, kind: 'admin', Page };

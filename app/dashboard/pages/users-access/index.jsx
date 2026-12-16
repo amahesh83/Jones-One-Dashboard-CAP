@@ -350,4 +350,4 @@ function Page() {
   </section></>;
 }
 
-export default { id: 'users-access', title: 'Users & Access', order: 110, area: 'Administration', Page };
+export default { id: 'users-access', title: 'Users & Access', order: 110, area: null, kind: 'admin', Page };

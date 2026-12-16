@@ -1,5 +1,7 @@
 export default `
-.data-feeds { min-width: 0; color: var(--text); }
+.data-feeds-page { min-width: 0; }
+.data-feeds-tabpanel[hidden] { display: none; }
+.data-feeds { min-width: 0; color: var(--text); padding: var(--s5); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .data-feeds-intro { margin: 0 0 18px; max-width: 900px; }
 .data-feeds-intro p, .data-feeds-status, .data-feeds-hint { color: var(--text-muted-strong); font-size: 13px; line-height: 1.55; }
 .data-feeds-intro .data-feeds-eyebrow { margin-bottom: 5px; color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .1em; }

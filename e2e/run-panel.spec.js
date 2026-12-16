@@ -43,6 +43,8 @@ async function open(page) {
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
+  await page.getByRole('tab', { name: 'Run & publish' }).click();
+  await expect(page.getByRole('tab', { name: 'Run & publish' })).toHaveAttribute('aria-selected', 'true');
 }
 
 // Moves the page's fake clock in one-second steps, giving each answer time to arrive, so chained timers can run.
@@ -169,6 +171,7 @@ test('a refused start (a run is already going) says so in plain words', async ({
 test('someone who is not an admin sees no run panel and no error', async ({ page }) => {
   await mockRuns(page, { status: 403 });
   await open(page);
+  await page.getByRole('tab', { name: 'Data catalogue' }).click();
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Run now and progress' })).toHaveCount(0);
   await expect(page.getByText(/Run status could not be read/)).toHaveCount(0);
@@ -201,6 +204,7 @@ test('the run panel opens with no company scope chosen, so the very first run ca
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
+  await page.getByRole('tab', { name: 'Run & publish' }).click();
   const panel = page.getByRole('region', { name: 'Run now and progress' });
   await expect(panel.getByText('No run has been started yet.')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Start run now' })).toBeEnabled();

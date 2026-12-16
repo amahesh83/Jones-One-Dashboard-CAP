@@ -2,7 +2,8 @@
 //
 // Wiring contract (main.jsx owns it):
 //   <SettingsPage section theme menuPosition compactHeader
-//     onTheme onMenuPosition onCompactHeader onOpenScope />
+//     onTheme onMenuPosition onCompactHeader onOpenScope
+//     accessRoles accessLoading accessError onRetryAccess />
 //   - section: the router-validated settings section ('appearance', 'access',
 //     'companies' or 'notifications') or null for bare #/settings. Null
 //     renders Appearance and replaces the hash with #/settings/appearance
@@ -19,6 +20,14 @@
 //     the UI-4 scope popover will consume this same prop. Choosing a company
 //     here never applies a scope by itself: it only opens that UI, and the
 //     user still applies (or cancels) there.
+//   - accessRoles / accessLoading / accessError / onRetryAccess: the shell's
+//     single companies/myAccess() fetch (the UI-5 admin gate in main.jsx),
+//     shared into the Access section. accessRoles is the settled roles array
+//     (null while unchecked; [] for a 401/403-settled denial, which carries
+//     no error), accessLoading is true while that fetch is in flight,
+//     accessError is its failure message or null, and onRetryAccess refetches
+//     through the shell. This page must not fetch myAccess() itself: the
+//     shell already called it once at startup.
 //
 // The page owns the single <h1>Settings</h1>: the shell settings branch no
 // longer renders its own heading, and on settings routes the shell scope
@@ -33,13 +42,6 @@ const SECTIONS = [
   { id: 'companies', label: 'Company codes' },
   { id: 'notifications', label: 'Notifications' },
 ];
-
-function rolesFrom(result) {
-  if (!result || !Array.isArray(result.roles)) {
-    throw new Error('The service returned an invalid access response.');
-  }
-  return result.roles.map((role) => String(role));
-}
 
 function companiesFrom(result) {
   if (!result || !Array.isArray(result.value)) {
@@ -108,22 +110,41 @@ function AppearanceSection({ theme, menuPosition, compactHeader, onTheme, onMenu
   </section>;
 }
 
-function AccessSection() {
-  const access = useServiceData('odata/v4/companies/myAccess()', rolesFrom);
+function AccessSection({ accessRoles = null, accessLoading = true, accessError = null, onRetryAccess }) {
+  // Rendered from the shell's single myAccess() fetch; no fetch of our own.
+  // accessError normally arrives as the failure message string (main.jsx
+  // passes access.error.message); an error object is tolerated for
+  // standalone callers, mirroring the Admin hub's accessError prop.
+  const errorMessage = accessError ? String(accessError.message ?? accessError) : null;
+  const roles = Array.isArray(accessRoles) ? accessRoles : null;
+  // roles null means the shell fetch has not settled; an error settles it
+  // too, so the alert (not the checking text) shows in that case.
+  const loading = (Boolean(accessLoading) || roles === null) && !errorMessage;
+  // Single period, as the UI-5 hub formats its alert: messages from the
+  // service and the shell's malformed-roles error arrive without one, so
+  // add it only when the message does not already end with one.
+  const errorSentence = errorMessage && !errorMessage.endsWith('.') ? `${errorMessage}.` : errorMessage;
+  const retry = () => { if (typeof onRetryAccess === 'function') onRetryAccess(); };
   return <section className="card settings-card" aria-labelledby="settings-access-heading">
     <h2 id="settings-access-heading">Access</h2>
     <p className="settings-note">Scope is enforced on cards, rows and exports on the server, for the
       companies and dates you select. These roles are read-only here.</p>
-    {access.loading && <p role="status" className="settings-status">Loading your access…</p>}
-    {access.error && <LoadError label="Your access" error={access.error} onRetry={access.retry} />}
-    {!access.loading && !access.error && <>
-      <p className="settings-note"><strong>Signed in — roles from your access.</strong></p>
-      {access.data.length === 0
-        ? <p role="status" className="settings-status">No dashboard roles were returned for your sign-in.</p>
-        : <ul className="settings-role-list" aria-label="Your dashboard roles">
-          {access.data.map((role, index) => <li key={`${role}-${index}`} className="settings-role">{role}</li>)}
-        </ul>}
-    </>}
+    {loading && <p role="status" className="settings-status">Checking your access…</p>}
+    {errorMessage && <div className="settings-error" role="alert">
+      <p>Your access could not be loaded: {errorSentence}</p>
+      <button type="button" className="btn" onClick={retry}>Retry</button>
+    </div>}
+    {!loading && !errorMessage && roles !== null && (roles.length === 0
+      ? // Settled with no roles: an empty 200 and a 401/403-settled denial
+        // look identical here ([] and no error), so make no signed-in claim
+        // and show no fake error alert or retry prompt.
+        <p role="status" className="settings-status">No dashboard roles were returned for your sign-in.</p>
+      : <>
+        <p className="settings-note"><strong>Signed in — roles from your access.</strong></p>
+        <ul className="settings-role-list" aria-label="Your dashboard roles">
+          {roles.map((role, index) => <li key={`${role}-${index}`} className="settings-role">{String(role)}</li>)}
+        </ul>
+      </>)}
   </section>;
 }
 
@@ -177,6 +198,10 @@ export function SettingsPage({
   onMenuPosition,
   onCompactHeader,
   onOpenScope,
+  accessRoles = null,
+  accessLoading = true,
+  accessError = null,
+  onRetryAccess,
 }) {
   const active = SECTIONS.some((item) => item.id === section) ? section : 'appearance';
 
@@ -215,7 +240,8 @@ export function SettingsPage({
           {active === 'appearance' && <AppearanceSection theme={theme} menuPosition={menuPosition}
             compactHeader={compactHeader} onTheme={onTheme} onMenuPosition={onMenuPosition}
             onCompactHeader={onCompactHeader} />}
-          {active === 'access' && <AccessSection />}
+          {active === 'access' && <AccessSection accessRoles={accessRoles} accessLoading={accessLoading}
+            accessError={accessError} onRetryAccess={onRetryAccess} />}
           {active === 'companies' && <CompaniesSection onOpenScope={onOpenScope} />}
           {active === 'notifications' && <NotificationsSection />}
         </div>

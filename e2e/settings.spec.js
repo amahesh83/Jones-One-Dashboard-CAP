@@ -5,6 +5,13 @@ import axe from 'axe-core';
 // picker and the Company codes section read the same myCompanies() shape
 // ({ value: [{ code, name }] }, name null when the role may not see names),
 // and myAccess() returns { roles: [...] } with full DASH_* names.
+//
+// Since UI-5 merged, the shell owns the one myAccess() call (its admin gate,
+// made at startup after myCompanies()); the Settings Access section renders
+// that shared result and must not fetch again. mockAccess therefore counts
+// requests across startup plus the Access visit, and failFirst now fails the
+// shell gate's call — the first request — which is where the request-count
+// and retry assertions below anchor.
 
 const COMPANY_FIXTURE = [
   { code: 'S001', name: 'Synthetic One' },
@@ -22,15 +29,18 @@ async function mockCompanies(page, companies = COMPANY_FIXTURE) {
   return requests;
 }
 
-async function mockAccess(page, { roles = ['DASH_Viewer', 'DASH_Analyst'], failFirst = false } = {}) {
+// failFirstStatus is the status of the first (shell-gate) response when
+// failFirst is set; status, when given, fails every response with it.
+async function mockAccess(page, { roles = ['DASH_Viewer', 'DASH_Analyst'], failFirst = false, failFirstStatus = 500, status = null } = {}) {
   const requests = [];
   let attempts = 0;
   await page.route(/\/odata\/v4\/companies\/myAccess\(\)$/, async (route) => {
     requests.push(route.request().url());
     attempts += 1;
-    if (failFirst && attempts === 1) {
+    const failStatus = status ?? (failFirst && attempts === 1 ? failFirstStatus : null);
+    if (failStatus !== null) {
       await route.fulfill({
-        status: 403, contentType: 'application/json',
+        status: failStatus, contentType: 'application/json',
         body: JSON.stringify({ error: { message: 'Synthetic access refused' } }),
       });
       return;
@@ -81,13 +91,18 @@ test('Access shows the returned DASH roles read-only with the signed-in and serv
   await expect(card.getByRole('combobox')).toHaveCount(0);
   await expect(card.getByRole('checkbox')).toHaveCount(0);
 
+  // Exactly one myAccess() request in total: the shell gate's at startup.
+  // Visiting Access above added none — the section renders the shared result.
   expect(requests).toHaveLength(1);
   expect(new URL(requests[0]).pathname).toBe('/odata/v4/companies/myAccess()');
   expect(new URL(requests[0]).search).toBe('');
 });
 
-test('Access refusal is an honest error with a retry that refetches', async ({ page }) => {
-  const requests = await mockAccess(page, { failFirst: true });
+// The first myAccess() is now the shell gate's, so the failure that produces
+// the Access alert + Retry is a non-403 one (500): a 403 settles denied with
+// no error (see the next test). Retry goes back through the shell fetch.
+test('Access failure is an honest error with a retry that refetches', async ({ page }) => {
+  const requests = await mockAccess(page, { failFirst: true, failFirstStatus: 500 });
   await mockCompanies(page);
   const panel = await openSettings(page, 'access');
 
@@ -99,8 +114,27 @@ test('Access refusal is an honest error with a retry that refetches', async ({ p
   await panel.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(panel.getByRole('list', { name: 'Your dashboard roles' })).toBeVisible();
   await expect(panel.getByText('DASH_Viewer', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Signed in — roles from your access.')).toBeVisible();
   await expect(panel.getByRole('alert')).toHaveCount(0);
+  // Two requests in total: the failed gate call, then the successful retry.
   expect(requests).toHaveLength(2);
+});
+
+// A 403 from the gate settles denied (UI-5 semantics): no roles, no error
+// state to retry from, and no second request — just the honest no-roles
+// text. This replaces the old failFirst-403 retry expectation, which assumed
+// the first myAccess() was the Access section's own call.
+test('Access 403 settles denied with honest no-roles text, no alert and no retry loop', async ({ page }) => {
+  const requests = await mockAccess(page, { status: 403 });
+  await mockCompanies(page);
+  const panel = await openSettings(page, 'access');
+
+  await expect(panel.getByText('No dashboard roles were returned for your sign-in.')).toBeVisible();
+  await expect(panel.getByRole('list', { name: 'Your dashboard roles' })).toHaveCount(0);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
+  await expect(panel.getByText('Signed in — roles from your access.')).toHaveCount(0);
+  expect(requests).toHaveLength(1);
 });
 
 test('Company codes list code and name as returned, and a row opens scope without applying it', async ({ page }) => {

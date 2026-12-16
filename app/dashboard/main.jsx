@@ -1,5 +1,5 @@
 // The shared shell discovers registered pages and keeps the user's selected scope on each page.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 import { AREAS, areaById, areaName } from './areas.js';
@@ -91,7 +91,9 @@ function App({ pages }) {
   // Admin gate (UI-5): roles from companies/myAccess(), fetched once after the
   // companies fetch succeeds. roles null is "not checked yet"; a 401/403 denial
   // resolves to no roles and no error state; any other failure keeps the Admin
-  // entry with the hub's error state and no page usable.
+  // entry with the hub's error state and no page usable. The shell owns this
+  // single fetch (loadAccess below) and shares its settled state with the
+  // Settings Access section, so visiting Settings never refetches myAccess().
   const [access, setAccess] = useState({ roles: null, error: null });
   const [route, setRoute] = useState(() => {
     const parsed = parseHash(window.location.hash);
@@ -182,20 +184,32 @@ function App({ pages }) {
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Admin'
     : selectedPage?.kind === 'report' ? areaName(selectedPage.area) ?? 'REPORT' : 'REFERENCE';
 
+  // The one myAccess() fetch, owned by the shell. Stable across renders so
+  // it can be the companies effect's dependency and Settings' retry callback
+  // (onRetryAccess) without refetching on ordinary re-renders. A retry first
+  // returns the gate to its checking state (roles null, no error), then
+  // settles exactly as the first fetch does: 401/403 settle denied with no
+  // error, any other failure (including a malformed roles payload) keeps
+  // roles [] with the error object the Admin hub displays.
+  const loadAccess = useCallback(async () => {
+    setAccess({ roles: null, error: null });
+    try {
+      const mine = await json('odata/v4/companies/myAccess()');
+      // No trailing period: the hub alert adds its own sentence break.
+      if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
+      setAccess({ roles: mine.roles, error: null });
+    } catch (failure) {
+      setAccess(failure.status === 401 || failure.status === 403
+        ? { roles: [], error: null }
+        : { roles: [], error: failure });
+    }
+  }, []);
+
   useEffect(() => {
     json('odata/v4/companies/myCompanies()').then(async (result) => {
       setCompanies(result.value);
       // The admin gate, once, after the companies fetch has succeeded.
-      try {
-        const mine = await json('odata/v4/companies/myAccess()');
-        // No trailing period: the hub alert adds its own sentence break.
-        if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
-        setAccess({ roles: mine.roles, error: null });
-      } catch (failure) {
-        setAccess(failure.status === 401 || failure.status === 403
-          ? { roles: [], error: null }
-          : { roles: [], error: failure });
-      }
+      await loadAccess();
     }, (failure) => {
       // A companies failure never reaches myAccess(), so settle the gate
       // denied (no Admin entry; admin routes resolve to not-found) instead
@@ -204,7 +218,7 @@ function App({ pages }) {
       setError(failure);
       setAccess({ roles: [], error: null });
     });
-  }, []);
+  }, [loadAccess]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -565,7 +579,10 @@ function App({ pages }) {
           {route.name === 'settings' && <SettingsPage section={route.section} theme={theme}
             menuPosition={menuPosition} compactHeader={compactHeader} onTheme={setTheme}
             onMenuPosition={setMenuPosition} onCompactHeader={setCompactHeader}
-            onOpenScope={() => setScopeOpen(true)} />}
+            onOpenScope={() => setScopeOpen(true)}
+            accessRoles={roles} accessLoading={gateLoading}
+            accessError={access.error ? access.error.message : null}
+            onRetryAccess={loadAccess} />}
 
           {/* Admin routes render the hub only: no shell report-page heading, so
               the mounted admin page's own h1 is the only h1 on the screen. */}

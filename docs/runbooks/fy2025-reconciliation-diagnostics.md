@@ -10,8 +10,8 @@ Source of this pack: the owner handover "OpenCode execution handover: FY2025 QAS
 (16 December 2026), sections 0-2 (evidence and agreed order), section 4 P0-P5, section 5 (reporting),
 and appendix Q1-Q5; plus `docs/runbooks/oracle-as-control-source.md`,
 `docs/runbooks/oracle-control-views.sql`, `docs/test-evidence/sql/30-ledger.sql`,
-`50-expected-po-side.sql`, `62-event-basis.sql`, `65-paid.sql`, `66-paid-clearing.sql`,
-`80-allocation-fiscal-payables.sql`, `docs/test-evidence/README.md`, the conventions in
+`50-expected-po-side.sql`, `60-invoiced-nonpo.sql`, `62-event-basis.sql`, `65-paid.sql`,
+`66-paid-clearing.sql`, `80-allocation-fiscal-payables.sql`, `docs/test-evidence/README.md`, the conventions in
 `docs/field-evidence.md`, and `db/raw.cds` / `db/core-paid.cds` / `load/controls.ts` in this repository.
 
 ## Safety rules (binding for every query below)
@@ -42,7 +42,7 @@ documented grain; anything Q1 cannot confirm is `TODO - NOT VERIFIED` and the af
 | `EXP_PAID`, `TR_PAID_EVT` | `65-paid.sql` - two classes only (`VENDOR_PAYMENT`, `DOWN_PAYMENT`) | TODO - confirm present |
 | `CTL_PAID`, `CTL_PAID_CLASSES`, `TR_PAID_CLR`, `TR_PAID_ALL` | `66-paid-clearing.sql` - four classes; that file is marked NOT RUN on HANA | TODO - confirm actually created (do not assume) |
 | `CTL_NET`, `CTL_PROGRESS`, `CTL_OPEN`, `CTL_COMMITTED`, `CTL_PO_COUNTS`, `CTL_ALLOC`, `CTL_LIFECYCLE` | `docs/runbooks/oracle-control-views.sql` - marked NOT RUN, example names only | TODO - confirm actually created and mapped |
-| `EXP_INVOICED`, `EXP_COMMITTED`, `EXP_OPEN_COMMITMENT`, `EXP_PO_COUNTS`, `EXP_LIFECYCLE`, `EXP_ALLOCATION`, `TR_ALLOC` | `50-expected-po-side.sql`, `80-allocation-fiscal-payables.sql` | TODO - confirm present |
+| `EXP_INVOICED`, `EXP_COMMITTED`, `EXP_OPEN_COMMITMENT`, `EXP_PO_COUNTS`, `EXP_LIFECYCLE`, `EXP_ALLOCATION`, `TR_ALLOC` | `docs/test-evidence/sql/60-invoiced-nonpo.sql:76` for `EXP_INVOICED`; `50-expected-po-side.sql` for `EXP_COMMITTED`/`EXP_OPEN_COMMITMENT`/`EXP_PO_COUNTS`/`EXP_LIFECYCLE`; `80-allocation-fiscal-payables.sql` for `EXP_ALLOCATION`/`TR_ALLOC` | TODO - confirm present |
 | App RAW relations for the kept load | `db/raw.cds`: `jod.raw.Loads` (`load_id`, `source`, `client`, `loaded_at`), `EKKO` (incl. `BUKRS`, `BEDAT`, `WAERS`, `BSTYP=L/F/K/A` history note in 62), `EKPO`, `EKBE` (composite key `MANDT, EBELN, EBELP, ZEKKN, VGABE, GJAHR, BELNR, BUZEI`, plus `BUDAT`, `WAERS`, `HSWAE`, `BPMNG`, `MENGE`), `EKKN` (incl. `VPROZ`, `MENGE`, `NETWR`), TDPC tables (`SAPPCE_TDPC01/20/21`) | TODO - confirm **physical** table names and case in the deployed schema before running Q3/Q4 (the logical CDS names above are verified; physical names are not) |
 | App CORE Paid lines | `db/core-paid.cds`, entity `PaidLines`: `load_id`, `company_code`, `basis`, `currency`, `month`, `entry_class`, `source_year`, `payment_key`, `line_key`, `event_key`, `amount` | TODO - confirm physical name and the stored `month` format (`YYYY-MM` in the CDS `String(7)` is a shape, not proof of values) |
 | Configured control mappings | `load/controls.ts`: control names and required logical columns are fixed in code (`committed_build`/`open_build`: `company_code, basis, currency, count, total`; `paid_classes`: period shape + `entry_class`; `dpc_counts`: `company_code, chain_rows, document_rows, segment_rows`; `dpc_fi`: `BUKRS, CURRENCY, POSTING_KEY, SP_GL_IND, SHKZG, AMT_DOCCUR_NET`; `allocation_accounts`: `company_code, account_rows, assigned_lines`) | TODO - record, per control name, the actually configured relation and column mapping from the private deployment configuration. Never put the configuration itself in git or #58 |
@@ -208,7 +208,7 @@ on counted money is allowed; an unexplained counted-money residual is not, even 
 ## Section C - Shared PO net (Q3): A/B/C/D/E on the same FY2025 PO lines
 
 The build-net failure (Committed first, then Open/Ageing/Lifecycle/PO Counts downstream of the same
-net) is triaged with four named populations. Do not infer a code defect by elimination: equal counts
+net) is triaged with five named populations. Do not infer a code defect by elimination: equal counts
 can hide different keys, and unequal counts can be grain, coverage, year, status, or mapping.
 
 Definitions (fill the snapshot of each before comparing anything):
@@ -274,11 +274,14 @@ Then inside the session, per company and per basis (DOCUMENT, LOCAL), for each p
   and date edges - refresh line numbers on current main). Keep unknown periods separate; never insert
   them into FY2025. Same PO headers do not prove same history.
 
-History split (same in-cohort PO lines, old history vs event history; counts only):
+History split (`TR_PO_HIST_EV` as written below — all history events, whole-table and **not**
+cohort-restricted: there is no cohort, company or PO join in Q3c, so its output is not the
+matched-cohort split. Compare it in-session against the kept cohort from Q3a and export only the
+compared counts):
 
 ```sql
--- Q3c: history shape for matched cohort lines. Adapt the history relation per side in Q1;
--- columns VGABE, GJAHR, BUDAT, HSWAE, WAERS are as used in 30-ledger.sql / 62-event-basis.sql.
+-- Q3c: whole-table history shape of TR_PO_HIST_EV (all history events as written; no cohort join).
+-- Columns VGABE, GJAHR, BUDAT, HSWAE, WAERS are as used in 30-ledger.sql / 62-event-basis.sql.
 SELECT VGABE,
        SUM(CASE WHEN SUBSTRING(GJAHR,1,4) = SUBSTRING(BUDAT,1,4) THEN 1 ELSE 0 END) AS FISCAL_YEAR_EQ_POSTING_YEAR,
        SUM(CASE WHEN SUBSTRING(GJAHR,1,4) <> SUBSTRING(BUDAT,1,4) THEN 1 ELSE 0 END) AS FISCAL_YEAR_NE_POSTING_YEAR,
@@ -438,7 +441,7 @@ publication and keeps the last-good version live.
 |---|---|---|
 | Counts equal **and** counted money equal (independent side) | No defect on this group. Agreement, not proof of the business rule (an oracle restating the app's own rules passes by construction) | None for this group. Record the pass (counts/booleans) in section G; keep the independent benchmark for production layers |
 | Counts equal, counted money differs | **Counted-money mismatch.** Membership is proven; valuation/sign/precision is not. Do not publish, do not round away, do not broaden tolerance, do not change a sign or refill a currency | Money slice only, after membership is proven: valuation basis (incl. any LOCAL rule - Finance decision if a PO-rate-derived subtraction is proposed), sign, currency handling, precision evidence. Synthetic mismatch tests that hold last-good |
-| Counts differ **only by the listed keys** (each listed key present once in pre, removed once; expected-counted = pre - listed; no other key differences, no duplicates) | Control-population defect, not an app over-subtraction: the control was post-exclusion (or wrong grain/category), so the app subtracted listed rows a second time. For Received this means the pre-exclusion control contract (section B) | Received control slice: independent pre-exclusion control at company/posting-month/basis/currency after selecting sanctioned categories only; keep DOCUMENT subtract-once, LOCAL count-only until Finance decides; NULL/blank-document-currency rows keep count markers with no guessed amounts |
+| Counts differ **only by the listed keys** (each listed key present once in pre, removed once; expected-counted = pre - listed; no other key differences, no duplicates) | Control-population defect, not an app over-subtraction: the control was post-exclusion (or wrong grain/category), so the app subtracted listed rows a second time. For Received this means the pre-exclusion control contract (section B) | Received control slice: independent pre-exclusion control at company/posting-month/basis/currency after selecting sanctioned categories only; keep DOCUMENT subtract-once, LOCAL count-only until Finance decides; NULL/blank-document-currency rows keep count markers with no guessed amounts. Include the P1.3 synthetic reproduction without any actual documents, and the P1.5 tests: category contamination cannot leak; pre-exclusion control reconciles exactly once (post-exclusion control fails on double subtraction); repeated key cannot increase counts; missing key is not passed off as zero; blank marker carries no amount; LOCAL residual holds; positive case without residual passes; last-good unchanged on failure |
 | Counts differ **otherwise** (keys only on one side, duplicates, missing listed keys, absent groups, wrong category/status/grain, snapshot/coverage mismatch) | Split by the cross-tabs: **missing key** when a listed/expected key is absent from the pre set; **wrong population** when the selection, cohort, category, year, client/source, or snapshot differs (sections A/C); **count mismatch** when keys agree in kind but counts/duplicates differ; **missing control** when the relation/group is absent and zero is not independently verified | Fix the named cause in its own slice: mapping/snapshot verification (A), key/coverage repair in the control definition (B/C), dedup at the correct composite key - never blind dedup of a source with a composite key - a missing control built independently (DPC/Paid classes), or a cohort/population correction proven on one pilot company before all companies. Never fabricate a zero |
 | Relation absent / not verified (catalog privilege, uncreated view, unmapped alias) | **Missing control.** Absence proves nothing about the expected value | `HOLD` that control (section G). Build/provision it as its own owner-controlled step if still needed; do not substitute a near-miss relation and do not publish against a guessed mapping |
 

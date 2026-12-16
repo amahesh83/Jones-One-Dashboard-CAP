@@ -99,13 +99,21 @@ test('protected App Router entry loads every tree report from approuter resource
   // for the tree loop alone.
   for (const [hash, title] of [
     ['#/report/today', 'Today'],
-    ['#/report/areas', 'Business areas'],
     ['#/admin', 'Data Feeds'],
   ]) {
     await page.evaluate((nextHash) => { globalThis.location.hash = nextHash; }, hash);
     // Assert the shell page heading: Data Feeds renders its own h1 as well.
     await expect(page.locator('.report-page-heading h1', { hasText: title })).toBeVisible();
   }
+
+  // UI-6 retired the Business areas page: its old route is not found, and the
+  // Reports library (grouped by area) is served from the packaged entry.
+  await page.evaluate(() => { globalThis.location.hash = '#/report/areas'; });
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
+  await expect(page.getByRole('heading', { name: 'Reports', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Reports library' })
+    .locator('.library-area-card')).toHaveCount(5);
 
   const entry = await readFile(`${resources}index.html`, 'utf8');
   expect(entry).toContain('href="styles.css"');
@@ -121,8 +129,9 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await page.goto(origin);
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/areas'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
   const suppliers = page.getByRole('article', { name: 'Suppliers' });
+  await suppliers.locator('details > summary').click();
   const vendors = suppliers.getByRole('button', { name: /Vendors 360.*Upcoming/ });
   await expect(vendors).toBeVisible();
   await vendors.focus();
@@ -130,8 +139,8 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
   await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
   await expect(page.getByText(/PO counts alone do not provide it/)).toBeVisible();
-  await page.getByRole('button', { name: 'Back to Business areas' }).click();
-  await expect(page.getByRole('region', { name: 'Business areas directory' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Reports' }).click();
+  await expect(page.getByRole('region', { name: 'Reports library' })).toBeVisible();
   await page.getByRole('button', { name: /Search/ }).click();
   await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Vendors 360');
   await page.getByRole('dialog').getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();

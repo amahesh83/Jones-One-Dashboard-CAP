@@ -36,6 +36,32 @@ test('the no-receipt destination is searchable as Upcoming', async ({ page }) =>
   await expect(page.getByRole('heading', { name: 'PO lines with no receipt' })).toBeVisible();
   await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
 });
+test('coming later lives in the library collapsed lists and the palette, never the tree', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
+  const library = page.getByRole('region', { name: 'Reports library' });
+  await expect(page.getByRole('heading', { level: 1, name: 'Reports' })).toBeVisible();
+
+  // Collapsed in the library until the area list is opened.
+  const procurement = library.getByRole('article', { name: 'Procurement', exact: true });
+  const noReceipt = procurement.getByRole('button', { name: /PO lines with no receipt.*Upcoming/ });
+  await expect(noReceipt).toBeHidden();
+  await procurement.locator('details > summary').click();
+  await expect(noReceipt).toBeVisible();
+
+  // The rail tree lists published reports only, however it is expanded.
+  const tree = page.getByRole('navigation', { name: 'Registered reports' });
+  await page.getByRole('button', { name: 'Expand Procurement reports' }).click();
+  await expect(tree.getByRole('button', { name: /PO lines with no receipt/ })).toHaveCount(0);
+  await expect(tree.getByRole('button', { name: 'PO Overview', exact: true })).toBeVisible();
+
+  // Admin coming-later entries are not in the library at all.
+  await expect(library.getByRole('button', { name: /Alerts and runbook/ })).toHaveCount(0);
+  await library.locator('.library-more > details > summary').click();
+  await expect(library.getByRole('button', { name: /Process health.*Upcoming/ })).toBeVisible();
+  await expect(library.getByRole('button', { name: /Alerts and runbook/ })).toHaveCount(0);
+});
 test('PO Overview shows unpublished count coverage as not loaded', async ({ page }) => {
   await page.route(/\/odata\/v4\/po-counts\/Companies/, (route) => route.fulfill({
     status: 424, contentType: 'application/json',

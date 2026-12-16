@@ -176,6 +176,24 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
   await expect(page).toHaveURL(/#\/home$/);
 
+  // The Reports route is the grouped library (UI-6): one heading, the five
+  // area cards computed from the registry, each report listed once there.
+  await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
+  const library = page.getByRole('region', { name: 'Reports library' });
+  await expect(page.getByRole('heading', { name: 'Reports', exact: true, level: 1 })).toBeVisible();
+  await expect(library.locator('.library-area-card')).toHaveCount(5);
+  await expect(library.getByRole('article', { name: 'Payables', exact: true })
+    .getByRole('button', { name: 'Open Invoiced report' })).toBeVisible();
+  await expect(library.getByRole('button', { name: 'Open Invoiced report' })).toHaveCount(1);
+  await expect(library.getByRole('button', { name: 'Open Fiscal Trend report' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/reports$/);
+
+  // The retired Business areas page is no longer registered: its old route is
+  // a clean not-found, not a crash and not a duplicate directory.
+  await page.evaluate(() => { globalThis.location.hash = '#/report/areas'; });
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
+
   // Bare #/admin opens the first admin page by order (Data Feeds, order 90).
   // The page renders its own h1 too, so assert the shell page heading.
   await page.evaluate(() => { globalThis.location.hash = '#/admin'; });

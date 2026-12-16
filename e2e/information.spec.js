@@ -37,6 +37,7 @@ async function violations(page, region) {
 test('Information is global, uses only the three service responses, and preserves exact supplied values', async ({ page }) => {
   const requests = await mockInformation(page);
   const panel = await openInformation(page);
+  await expect(panel.getByRole('heading', { level: 1, name: 'Information' })).toHaveCount(1);
   await expect(panel.getByText('This page is global. Dashboard company and date selections do not apply.')).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Measure definitions' })).toBeVisible();
   await expect(panel.getByText('Synthetic only · not reconciled to SAP')).toBeVisible();
@@ -45,6 +46,15 @@ test('Information is global, uses only the three service responses, and preserve
   const people = panel.locator('.information-measure').filter({ hasText: 'people' });
   await expect(people.getByText('Not available')).toHaveCount(3);
   await expect(panel.getByText('null', { exact: true })).toHaveCount(0);
+  const search = panel.getByLabel('Search measures');
+  await search.fill('people');
+  await expect(panel.locator('.information-measure')).toHaveCount(1);
+  await expect(panel.getByText('PO-based invoiced plus non-PO invoiced.')).toHaveCount(0);
+  await panel.getByRole('navigation', { name: 'Measure index' }).getByRole('button', { name: 'People' }).click();
+  await expect(panel.locator('#information-measure-people h3')).toBeFocused();
+  await search.fill('');
+  await expect(panel.locator('.information-measure')).toHaveCount(2);
+  await panel.locator('.information-example summary').click();
   await expect(panel.getByText('Invented company X901 · synthetic example')).toBeVisible();
   await expect(panel.getByRole('cell', { name: '-20.125', exact: true })).toBeVisible();
   await expect(panel.getByRole('cell', { name: '80.000', exact: true })).toBeVisible();
@@ -94,6 +104,7 @@ test('loading, empty and endpoint error states stay clear without invented publi
 test('reference remains keyboard usable and contained at mobile widths in both themes', async ({ page }) => {
   await mockInformation(page);
   const panel = await openInformation(page);
+  await panel.locator('.information-example summary').click();
   const inputTable = panel.getByRole('region', { name: 'Invoice credits input lines' });
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();

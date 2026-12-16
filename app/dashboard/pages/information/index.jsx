@@ -54,10 +54,14 @@ function ServiceSection({ service, children, empty }) {
   );
 }
 
+function measureAnchor(row) {
+  return `information-measure-${String(row.sheet ?? 'measure').replace(/[^a-zA-Z0-9_-]+/g, '-')}`;
+}
+
 function MeasureList({ rows }) {
   return <div className="information-measures">{rows.map((row) => (
-    <article className="information-measure" key={row.sheet}>
-      <div className="information-measure-title"><h3>{row.title}</h3><code>{row.sheet}</code></div>
+    <article className="information-measure" id={measureAnchor(row)} key={row.sheet}>
+      <div className="information-measure-title"><h3 tabIndex={-1}>{row.title}</h3><code>{row.sheet}</code></div>
       <p className="information-status">{row.status}</p>
       <p>{row.definition}</p>
       {row.tooltip && <p className="information-tooltip"><strong>In brief:</strong> {row.tooltip}</p>}
@@ -70,10 +74,50 @@ function MeasureList({ rows }) {
   ))}</div>;
 }
 
+function MeasuresSection({ empty }) {
+  const service = SERVICES[0];
+  const result = useService(service.url, true);
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLocaleLowerCase();
+  const rows = result.value ?? [];
+  const visible = rows.filter((row) => !needle || [row.title, row.sheet, row.status, row.definition, row.tooltip]
+    .some((field) => typeof field === 'string' && field.toLocaleLowerCase().includes(needle)));
+  function jumpToMeasure(row) {
+    const card = document.getElementById(measureAnchor(row));
+    if (!card) return;
+    card.scrollIntoView({ block: 'start' });
+    card.querySelector('h3')?.focus({ preventScroll: true });
+  }
+  return (
+    <section className="information-section panel" aria-labelledby={`information-${service.key}`}>
+      <h2 id={`information-${service.key}`}>{service.title}</h2>
+      {result.loading && <p role="status">Loading {service.title.toLocaleLowerCase()}…</p>}
+      {result.error && <p className="information-error" role="alert">{service.title} could not be loaded: {result.error.message}. <button type="button" onClick={result.retry}>Retry</button></p>}
+      {!result.loading && !result.error && rows.length === 0 && <p role="status">{empty}</p>}
+      {!result.loading && !result.error && rows.length > 0 && <>
+        <div className="information-index">
+          <div className="information-search">
+            <label htmlFor="information-measure-search">Search measures</label>
+            <input id="information-measure-search" type="search" value={query} placeholder="Search by title or definition" onChange={(event) => setQuery(event.target.value)} />
+          </div>
+          {visible.length > 0 && (
+            <nav aria-label="Measure index"><ul className="information-index-list">{visible.map((row) => (
+              <li key={row.sheet}><button type="button" onClick={() => jumpToMeasure(row)}>{row.title}</button></li>
+            ))}</ul></nav>
+          )}
+        </div>
+        {visible.length === 0 && <p role="status">No measures match that search.</p>}
+        <MeasureList rows={visible} />
+      </>}
+    </section>
+  );
+}
+
 function ExampleList({ rows }) {
   return <div className="information-examples">{rows.map((example) => (
-    <article className="information-example" key={example.id}>
-      <h3>{example.title}</h3><p>{example.intro}</p>
+    <details className="information-example" key={example.id}>
+      <summary><h3>{example.title}</h3></summary>
+      <p>{example.intro}</p>
       <p className="information-synthetic">Invented company {example.company} · synthetic example</p>
       <div className="information-table-wrap" role="region" aria-label={`${example.title} input lines`} tabIndex="0" onKeyDown={scrollTable}>
         <table><caption>Input lines returned by the Information service</caption><thead><tr>
@@ -90,7 +134,7 @@ function ExampleList({ rows }) {
         </tr>)}</tbody></table>
       </div>
       <p className="information-example-note">{example.note}</p>
-    </article>
+    </details>
   ))}</div>;
 }
 
@@ -106,17 +150,17 @@ function Page() {
   return <>
     <style>{styles}</style>
     <section className="information-page" aria-label="Information reference">
-      <p className="information-eyebrow">HOW THINGS ARE COUNTED</p>
-      <p className="information-synthetic">Reference information · measure status is not SAP or Finance certification</p>
+      <p className="information-eyebrow">Reference</p>
+      <h1>Information</h1>
+      <p className="information-intro">Measure definitions, worked examples and the currency policy — how every figure is counted.</p>
       <p className="information-scope">This page is global. Dashboard company and date selections do not apply.</p>
-      <ServiceSection service={SERVICES[0]} empty="No measure definitions were returned. Definitions, publication versions and data times are unknown.">
-        {(rows) => <MeasureList rows={rows} />}
-      </ServiceSection>
-      <ServiceSection service={SERVICES[1]} empty="No worked examples were returned. No examples have been invented in the page.">
-        {(rows) => <ExampleList rows={rows} />}
-      </ServiceSection>
+      <p className="information-synthetic">Reference information · measure status is not SAP or Finance certification</p>
       <ServiceSection service={SERVICES[2]} empty="">
         {(policy) => <CurrencyPolicy policy={policy} />}
+      </ServiceSection>
+      <MeasuresSection empty="No measure definitions were returned. Definitions, publication versions and data times are unknown." />
+      <ServiceSection service={SERVICES[1]} empty="No worked examples were returned. No examples have been invented in the page.">
+        {(rows) => <ExampleList rows={rows} />}
       </ServiceSection>
     </section>
   </>;

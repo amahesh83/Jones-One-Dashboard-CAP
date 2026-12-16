@@ -100,6 +100,86 @@ test('with no source totals nothing is adjusted, not even a marker: the stage mu
   assert.deepEqual(reconciled.actual.map(byKey), ['S001 2026-01 DOCUMENT BHD']);
 });
 
+// Handover §4 P1.5: a source that is already POST-exclusion has no listed line left to take out. The
+// reconciliation must refuse it by name rather than subtract a second time and pass silently.
+test('a post-exclusion source refuses the listed subtraction instead of double-subtracting silently', () => {
+  const actual = [total({ lines: 1, total: '9.000' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })];
+  assert.throws(() => reconcileReceived(
+    [total({ lines: 0, total: '0' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })], actual, [exception()]),
+  /refused: no_po_rate receipt 5000000001\/0001 on PO 4500000001\/00010 over-subtracts source group S001 2026-01 DOCUMENT BHD: it holds 0 line\(s\)/,
+  'an already-emptied group is an explicit over-subtraction, not a zero to pass off');
+  // A group missing altogether refuses too: absence is never read as a zero control.
+  assert.throws(() => reconcileReceived(
+    [total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })], actual, [exception()]),
+  /refused: no_po_rate receipt 5000000001\/0001 on PO 4500000001\/00010 has no source group S001 2026-01 DOCUMENT BHD/);
+});
+
+// Handover §4 P1.5: the pre-exclusion source holds each listed receipt once, so one subtraction per
+// basis leaves exactly the counted rows; a repeated listed record can never take a second line.
+test('a pre-exclusion source reconciles each listed receipt exactly once; a repeated listed key cannot increase the reconciled counts', () => {
+  const listed = exception({ amount_document: '9.000' });
+  const reconciled = reconcileReceived(
+    [total({ lines: 2, total: '10.500' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 2, total: '6' })],
+    [total({ lines: 1, total: '1.500' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })],
+    [listed],
+  );
+  assert.deepEqual(reconciled.expected.map((row) => [byKey(row), row.lines, row.total]), [
+    ['S001 2026-01 DOCUMENT BHD', 1, '1.500000'],
+    ['S001 2026-01 LOCAL JPY', 1, '6'],
+  ], 'each basis removed exactly once: DOCUMENT line and amount, LOCAL line only');
+  assert.deepEqual(reconciled.actual.map((row) => [byKey(row), row.lines, row.total]), [
+    ['S001 2026-01 DOCUMENT BHD', 1, '1.500'],
+    ['S001 2026-01 LOCAL JPY', 1, '6'],
+  ], 'the counted rows reconcile: expected is 6-decimal formatted, actual keeps the source text');
+  // With only the listed line left, a duplicate record refuses: it cannot consume a line twice.
+  assert.throws(() => reconcileReceived(
+    [total({ lines: 1, total: '9.000' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })],
+    [total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })],
+    [listed, listed]),
+  /over-subtracts source group S001 2026-01 DOCUMENT BHD/);
+  // Even where a second line exists, the duplicate can never make the two sides match.
+  const twice = reconcileReceived(
+    [total({ lines: 2, total: '10.500' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 2, total: '6' })],
+    [total({ lines: 1, total: '1.500' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })],
+    [listed, listed],
+  );
+  assert.notDeepEqual(twice.expected, twice.actual, 'a duplicate listed record leaves a mismatch, never a pass');
+});
+
+// Handover §4 P1.5: absent and present-with-zero are different facts. An absent group refuses; a
+// present zero group is kept untouched and reported as only in source, never treated as missing.
+test('a missing source key is not passed off as a zero: absent refuses, present zero is kept', () => {
+  const actual = [total({ lines: 1, total: '1.500' })];
+  assert.throws(() => reconcileReceived([total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })], actual, [exception()]),
+    /has no source group/);
+  assert.throws(() => reconcileReceived([total({ lines: 0, total: '0' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })], actual, [exception()]),
+    /over-subtracts source group S001 2026-01 DOCUMENT BHD: it holds 0 line\(s\)/,
+    'a present zero group is distinguished from an absent one by its over-subtraction message');
+  const zero = total({ period: '2026-02', basis: 'LOCAL', currency: 'JPY', lines: 0, total: '0' });
+  const kept = reconcileReceived(
+    [total({ lines: 1, total: '9.000' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '0' }), zero],
+    actual, [exception({ amount_document: '9.000' })]);
+  assert.deepEqual(kept.expected.map(byKey), ['S001 2026-02 LOCAL JPY'], 'the untouched present-zero group stays');
+});
+
+// Handover §4 P1.5: a blank-currency receipt has no currency group, so its marker is count-only. It
+// must carry no amount and must not touch any currency group.
+test('a blank-currency marker is count-only: total 0, no amount, no currency group touched', () => {
+  const reconciled = reconcileReceived(
+    [total()], [total({ lines: 1, total: '1.500' })],
+    [exception({ code: 'blank_po_currency', currency_document: undefined, amount_document: undefined, field_value: '' }),
+      exception({ code: 'blank_po_currency', receipt_key: '5000000002', posting_date: '2026-01-21', currency_document: undefined, amount_document: undefined, field_value: '' })],
+  );
+  const marker = { company_code: 'S001', period: '2026-01', basis: UNVALUED_BASIS, currency: UNVALUED_CURRENCY, lines: 2, total: '0' };
+  for (const side of [reconciled.expected, reconciled.actual]) {
+    const found = side.find((row) => row.basis === UNVALUED_BASIS);
+    assert.deepEqual(found, marker, 'the marker is exchanged with a line count and no amount');
+    assert.ok(!Object.hasOwn(found, 'amount'), 'no amount field exists on a marker');
+  }
+  assert.deepEqual(reconciled.expected.find((row) => row.basis === 'DOCUMENT'), total(),
+    'the DOCUMENT group is untouched by blank-currency markers');
+});
+
 test('exception records carry the receipt key in value and group by code for storage', () => {
   const first = exception();
   const second = exception({ receipt_key: '5000000002' });

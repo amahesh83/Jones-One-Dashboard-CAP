@@ -1,9 +1,10 @@
 // The shared shell discovers registered pages and keeps the user's selected scope on each page.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 import { AREAS, areaById, areaName } from './areas.js';
 import { buildHash, hashForArea, parseHash } from './router.js';
+import { SettingsPage } from './settings.jsx';
 import { upcoming, UpcomingBadge, UpcomingLinks, UpcomingPage } from './upcoming.jsx';
 import AdminHub, { adminPageAllowed } from './admin.jsx';
 
@@ -90,7 +91,9 @@ function App({ pages }) {
   // Admin gate (UI-5): roles from companies/myAccess(), fetched once after the
   // companies fetch succeeds. roles null is "not checked yet"; a 401/403 denial
   // resolves to no roles and no error state; any other failure keeps the Admin
-  // entry with the hub's error state and no page usable.
+  // entry with the hub's error state and no page usable. The shell owns this
+  // single fetch (loadAccess below) and shares its settled state with the
+  // Settings Access section, so visiting Settings never refetches myAccess().
   const [access, setAccess] = useState({ roles: null, error: null });
   const [route, setRoute] = useState(() => {
     const parsed = parseHash(window.location.hash);
@@ -181,20 +184,32 @@ function App({ pages }) {
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Admin'
     : selectedPage?.kind === 'report' ? areaName(selectedPage.area) ?? 'REPORT' : 'REFERENCE';
 
+  // The one myAccess() fetch, owned by the shell. Stable across renders so
+  // it can be the companies effect's dependency and Settings' retry callback
+  // (onRetryAccess) without refetching on ordinary re-renders. A retry first
+  // returns the gate to its checking state (roles null, no error), then
+  // settles exactly as the first fetch does: 401/403 settle denied with no
+  // error, any other failure (including a malformed roles payload) keeps
+  // roles [] with the error object the Admin hub displays.
+  const loadAccess = useCallback(async () => {
+    setAccess({ roles: null, error: null });
+    try {
+      const mine = await json('odata/v4/companies/myAccess()');
+      // No trailing period: the hub alert adds its own sentence break.
+      if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
+      setAccess({ roles: mine.roles, error: null });
+    } catch (failure) {
+      setAccess(failure.status === 401 || failure.status === 403
+        ? { roles: [], error: null }
+        : { roles: [], error: failure });
+    }
+  }, []);
+
   useEffect(() => {
     json('odata/v4/companies/myCompanies()').then(async (result) => {
       setCompanies(result.value);
       // The admin gate, once, after the companies fetch has succeeded.
-      try {
-        const mine = await json('odata/v4/companies/myAccess()');
-        // No trailing period: the hub alert adds its own sentence break.
-        if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
-        setAccess({ roles: mine.roles, error: null });
-      } catch (failure) {
-        setAccess(failure.status === 401 || failure.status === 403
-          ? { roles: [], error: null }
-          : { roles: [], error: failure });
-      }
+      await loadAccess();
     }, (failure) => {
       // A companies failure never reaches myAccess(), so settle the gate
       // denied (no Admin entry; admin routes resolve to not-found) instead
@@ -203,7 +218,7 @@ function App({ pages }) {
       setError(failure);
       setAccess({ roles: [], error: null });
     });
-  }, []);
+  }, [loadAccess]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -507,8 +522,10 @@ function App({ pages }) {
             <span className="banner-tag">DEVELOPMENT</span>
           </div>
 
+          {/* On Settings, SettingsPage owns the page h1, so the scope panel
+              heading is an h2 there and Settings keeps the only page h1. */}
           {scopeOpen && showScope && <section className="scope-panel panel" id="scope-panel" aria-labelledby="scope-heading">
-            <div className="section-heading"><div><p className="eyebrow">REPORT CONTROLS</p><h1 id="scope-heading">Choose your scope</h1>
+            <div className="section-heading"><div><p className="eyebrow">REPORT CONTROLS</p>{route.name === 'settings' ? <h2 id="scope-heading">Choose your scope</h2> : <h1 id="scope-heading">Choose your scope</h1>}
               <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
               <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => setScopeOpen(false)}>×</button></div>
             {error && <p role="alert" className="inline-error">{error.message}</p>}
@@ -559,13 +576,13 @@ function App({ pages }) {
               : <p className="muted">No reports are published in this area yet.</p>}
           </section>}
 
-          {route.name === 'settings' && <section className="page-panel panel"><p className="eyebrow">YOUR WORKSPACE</p><h1>Settings</h1>
-            <div className="settings-list"><label><span><strong>Theme</strong><small>Choose a light or dark appearance.</small></span><select aria-label="Theme" value={theme} onChange={(event) => setTheme(event.target.value)}><option value="light">Light</option><option value="dark">Dark</option></select></label>
-              <label><span><strong>Menu position</strong><small>Place navigation beside the page or above it.</small></span><select aria-label="Menu position" value={menuPosition} onChange={(event) => setMenuPosition(event.target.value)}><option value="left">Left</option><option value="top">Top</option></select></label>
-              <label><span><strong>Header size</strong><small>Choose a comfortable or compact workspace header.</small></span><select aria-label="Header size" value={compactHeader ? 'compact' : 'regular'} onChange={(event) => setCompactHeader(event.target.value === 'compact')}><option value="regular">Comfortable</option><option value="compact">Compact</option></select></label></div>
-            <h2>Upcoming workspace options</h2>
-            <UpcomingLinks entries={publicUpcoming.filter((entry) => entry.id === 'upcoming-layouts')} onNavigate={navigateById} />
-          </section>}
+          {route.name === 'settings' && <SettingsPage section={route.section} theme={theme}
+            menuPosition={menuPosition} compactHeader={compactHeader} onTheme={setTheme}
+            onMenuPosition={setMenuPosition} onCompactHeader={setCompactHeader}
+            onOpenScope={() => setScopeOpen(true)}
+            accessRoles={roles} accessLoading={gateLoading}
+            accessError={access.error ? access.error.message : null}
+            onRetryAccess={loadAccess} />}
 
           {/* Admin routes render the hub only: no shell report-page heading, so
               the mounted admin page's own h1 is the only h1 on the screen. */}

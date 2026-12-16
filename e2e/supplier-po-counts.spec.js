@@ -38,6 +38,14 @@ async function serveRows(rows) {
   };
 }
 
+async function expandSuppliers(page) {
+  // The rail starts collapsed, so expand Suppliers before its reports
+  // (including Suppliers by PO count) are rendered.
+  await page.getByRole('button', { name: 'Expand Suppliers reports' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' }))
+    .toHaveAttribute('aria-expanded', 'true');
+}
+
 async function openSupplierPoCounts(page, requests) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
@@ -55,6 +63,7 @@ async function openSupplierPoCounts(page, requests) {
     await expect.poll(() => requests.some(({ path }) => path.endsWith('/Companies'))).toBeTruthy();
     requests.length = 0;
   }
+  await expandSuppliers(page);
   await page.getByRole('navigation', { name: 'Registered reports' })
     .getByRole('button', { name: 'Suppliers by PO count', exact: true }).click();
   return page.getByRole('region', { name: 'Suppliers by PO count' });
@@ -73,6 +82,7 @@ test('Suppliers by PO count shows the not-loaded state without a scope and sends
   const requests = await mockVendors(page, await serveRows(vendorRows));
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await expandSuppliers(page);
   await page.getByRole('navigation', { name: 'Registered reports' })
     .getByRole('button', { name: 'Suppliers by PO count', exact: true }).click();
   await expect(page.getByText('Choose a scope to continue')).toBeVisible();

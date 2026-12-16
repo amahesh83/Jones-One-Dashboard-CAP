@@ -7,6 +7,7 @@
 //
 // Every problem keeps the raw value in its record (`value`) and never in the message: `RunProblem`'s
 // message is the catalogue's plain sentence, so a log line stays value-free (§10 item 5).
+import cds from '@sap/cds';
 import { RunProblem, type ProblemRecord } from './run-problems.ts';
 import { ReferenceTableIncompleteError, currencyPlaces, sapBlank, sapDate, type TcurxPlaces } from './source-values.ts';
 import { parseDecimal, type Decimal } from './measures/decimal.ts';
@@ -163,6 +164,94 @@ export type DateProblem =
   | { kind: 'blank' }
   | { kind: 'invalid'; problem: RunProblem }
   | { kind: 'ok'; iso: string };
+
+/**
+ * The load's window year from its `jod.load.LoadHeader` row (§11.2 F7 orphan rule): the year the
+ * load was taken for. `null` when there is no header row or its year is not four digits -- the
+ * caller then cannot prove any orphan is outside the window and must STOP. The row is written by
+ * the real loader and by the synthetic loader (load/synthetic.ts, default `2026`).
+ */
+export async function loadYearFor(db: any, load_id: string): Promise<string | null> {
+  if (!db?.model?.definitions?.['jod.load.LoadHeader']) return null;
+  const { SELECT } = (cds as any).ql;
+  const [row] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id }));
+  const year = row?.year == null ? '' : String(row.year);
+  return /^\d{4}$/.test(year) ? year : null;
+}
+
+/**
+ * How a child row whose parent is not in the load is treated, by the child's own fiscal year
+ * (`GJAHR`): in the load year the parent should have been loaded, so the load is broken (STOP);
+ * a valid year outside the load year means the parent sits in another year's slice (LIST);
+ * a blank or malformed year is itself a broken value (STOP `malformed_value`, reported by the
+ * caller). With no load year to judge by, every well-formed orphan STOPs.
+ */
+export type OrphanClass = 'list' | 'stop' | 'malformed';
+
+export function orphanClassByGjahr(gjahr: unknown, loadYear: string | null): OrphanClass {
+  const text = gjahr == null ? '' : String(gjahr);
+  if (!/^\d{4}$/.test(text)) return 'malformed';
+  if (loadYear === null) return 'stop';
+  return text === loadYear ? 'stop' : 'list';
+}
+
+/** The same classification with the load year read from `LoadHeader` (see `loadYearFor`). */
+export async function orphanClassForGjahr(db: any, load_id: string, gjahr: unknown): Promise<OrphanClass> {
+  return orphanClassByGjahr(gjahr, await loadYearFor(db, load_id));
+}
+
+/**
+ * How a child with no fiscal year of its own (EKPO item, EKKN account line, EKET schedule line)
+ * whose parent is not in the load is treated, by the EKBE evidence for the same PO (`EBELN`) in
+ * the load: any history row in the load year means the PO belongs to this window (STOP); only
+ * other-year history means the PO sits in another year's slice (LIST); no history at all proves
+ * nothing, so it STOPs.
+ */
+export function orphanClassByEkbe(inLoadYear: boolean, anyEkbe: boolean): 'list' | 'stop' {
+  return inLoadYear || !anyEkbe ? 'stop' : 'list';
+}
+
+export interface TcurfColliding {
+  FFACT: unknown;
+  TFACT: unknown;
+  GDATU: unknown;
+}
+
+/**
+ * One offender record for an ambiguous TCURF rate (DQ-21): the currency pair and the valid date
+ * both colliding rates claim, and each colliding row's FFACT/TFACT/GDATU, as a composite value.
+ * Callers collect one record per affected line and throw them through `stopped` (cap 20 + total).
+ */
+export function ambiguousTcurfRecord(ctx: RawContext, pair: string, validDate: string, colliding: readonly TcurfColliding[]): ProblemRecord {
+  const [first, second] = colliding;
+  const fields: Record<string, string | number | null> = {
+    pair, valid_date: validDate,
+    ffact: first ? String(first.FFACT) : null, tfact: first ? String(first.TFACT) : null, gdatu: first ? String(first.GDATU) : null,
+  };
+  if (second) {
+    fields.ffact2 = String(second.FFACT);
+    fields.tfact2 = String(second.TFACT);
+    fields.gdatu2 = String(second.GDATU);
+  }
+  return recordOf({ ...ctx, table_name: 'TCURF', field_name: 'GDATU' }, { value: compositeValue(fields) });
+}
+
+/**
+ * An indicator code (LOEKZ, SHKZG) checked against its allowed set (DQ-13, DQ-16/17 in §9): a string
+ * outside the set -- a blank SHKZG included -- is `unknown_code`; the blank LOEKZ is in the allowed set
+ * (SAP default: active), so it passes. A value of the wrong shape (not a string at all) stays
+ * `malformed_value`. The raw value is kept in the record, never in the message.
+ */
+export function assertIndicator(value: unknown, allowed: readonly string[], ctx: RawContext): void {
+  if (typeof value === 'string' || value == null) {
+    const text = value == null ? '' : value;
+    if (!allowed.includes(text)) {
+      throw new RunProblem('unknown_code', [recordOf(ctx, { value: text || '(blank)' })], 'STOP', 'build');
+    }
+    return;
+  }
+  throw new RunProblem('malformed_value', [recordOf(ctx, { value: String(value) })], 'STOP', 'build');
+}
 
 /** See `DateProblem`: blank -> `{kind:'blank'}`, non-blank invalid -> `{kind:'invalid'}`, else `{kind:'ok'}`. */
 export function dateProblem(value: unknown, ctx: RawContext): DateProblem {

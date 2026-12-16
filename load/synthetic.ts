@@ -40,9 +40,15 @@ function tables(scenario: Scenario, base: URL): Map<string, { columns: string[];
   return found;
 }
 
-// Returns the new load id. Source and client are set here and nowhere else.
-export async function loadSynthetic(db: any, scenario: Scenario, root: URL = ROOT): Promise<string> {
+/**
+ * Returns the new load id. Source and client are set here and nowhere else. `year` is the load's
+ * window year written to its LoadHeader (default 2026) -- the F7 orphan rule judges a missing
+ * parent by it, as a real load's loader-written header does.
+ */
+export async function loadSynthetic(db: any, scenario: Scenario, root: URL = ROOT, options: { year?: string } = {}): Promise<string> {
   const base = folder(root);
+  const year = options.year ?? '2026';
+  if (!/^\d{4}$/.test(year)) throw new Error('Synthetic load year must be four digits');
   if (!listed(base).includes(scenario)) throw new Error('Unknown synthetic scenario');
   const load_id = randomUUID();
   const source = 'synthetic';
@@ -74,6 +80,14 @@ export async function loadSynthetic(db: any, scenario: Scenario, root: URL = ROO
         load_id, table_name: 'TCURX', started_at: now, finished_at: now, seconds: 0, slices: 1,
         retries: 0, source_rows: tcurxRows, loaded_rows: tcurxRows, trimmed_rows: 0,
         status: 'ok', note: 'synthetic load', complete: true,
+      }));
+    }
+    // The window-orphan rule (F7) judges a missing parent by this load's year, as a real load's
+    // loader-written header does; a synthetic load carries the year it was asked for (2026 by default).
+    if (db.model.definitions['jod.load.LoadHeader']) {
+      await tx.run(INSERT.into('jod.load.LoadHeader').entries({
+        load_id, year, client: '300', source, plan: 'synthetic',
+        started_at: new Date().toISOString(), state: 'complete',
       }));
     }
   });

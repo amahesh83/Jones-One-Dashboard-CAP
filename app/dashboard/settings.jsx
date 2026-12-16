@@ -15,11 +15,11 @@
 //     in main.jsx with its localStorage persistence (jod-theme, jod-menu,
 //     jod-header). onTheme(value), onMenuPosition(value) and
 //     onCompactHeader(boolean) update it through the shell setters.
-//   - onOpenScope(companyCode?): opens the shell scope UI. Today main.jsx
-//     passes () => setScopeOpen(true) for the existing in-page scope panel;
-//     the UI-4 scope popover will consume this same prop. Choosing a company
-//     here never applies a scope by itself: it only opens that UI, and the
-//     user still applies (or cancels) there.
+//   - onOpenScope(companyCode?): opens the shell scope UI. main.jsx passes
+//     () => setScopeOpen(true), which opens the shell scope popover (UI-4);
+//     this page consumes that settled prop. Choosing a company here never
+//     applies a scope by itself: it only opens that UI, and the user still
+//     applies (or cancels) there.
 //   - accessRoles / accessLoading / accessError / onRetryAccess: the shell's
 //     single companies/myAccess() fetch (the UI-5 admin gate in main.jsx),
 //     shared into the Access section. accessRoles is the settled roles array

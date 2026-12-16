@@ -2,8 +2,8 @@
 // incomplete-invoice-origin publication (IncompleteOriginService Groups/Coverage). Amounts are
 // shown as the exact returned text and never parsed, rounded, summed or converted here; the
 // queue count is the number of returned Group rows, and an unpublished check is shown as
-// unavailable, never as zero. The shell wires this component (nav badge, route) later; until
-// then fetchNeedsYou is the shared helper those surfaces consume.
+// unavailable, never as zero. The shell wires this component (nav badge, route, Home and area
+// panels); fetchNeedsYou is the shared helper those surfaces consume.
 import { useEffect, useState } from 'react';
 import styles from './needs-styles.js';
 

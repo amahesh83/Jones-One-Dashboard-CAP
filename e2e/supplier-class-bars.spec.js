@@ -91,6 +91,10 @@ test('supplier class chart uses the applied company scope and reloads on reapply
   await expect(panel.getByText('Supplier-key mapping is not certified or reconciled to SAP. Amounts stay separate by company, basis and currency.')).toBeVisible();
   await expect(panel.getByRole('table').first().getByRole('row')).toHaveCount(7);
   await expect(panel.getByRole('row', { name: 'Unclassified 80.000000' })).toBeVisible();
+  const unclassifiedBar = panel.getByRole('button', { name: /^Unclassified 80\.000000 BHD, supplier class, S001, Document basis\. Filter rows by this company and currency\.$/ });
+  await expect(unclassifiedBar).toBeVisible();
+  await unclassifiedBar.focus();
+  await expect(unclassifiedBar).toBeFocused();
   await expect.poll(() => requests.length).toBe(1);
   expect(requests[0]).toContain("companies='S001'");
   expect(requests[0]).toContain('date_from=2026-01-01');

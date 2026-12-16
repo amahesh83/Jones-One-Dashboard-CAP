@@ -69,6 +69,8 @@ test('selected posting dates stay aligned across summary, rows, supplier classes
   expectDates(requests.supplier[0], '2026-02-01', '2026-02-28');
   expect(requests.supplier[0]).toContain('expected_version=41');
 
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Exports' }).click();
   for (const [name, button] of [['csv', 'Export CSV'], ['xlsx', 'Export Excel']]) {
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: button }).click();
@@ -138,6 +140,7 @@ test('without dates Invoiced explicitly covers all posting dates and sends no da
   expect(requests.supplier[0]).not.toContain('date_to=');
 
   const download = page.waitForEvent('download');
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await page.getByRole('button', { name: 'Export CSV' }).click();
   expect((await download).suggestedFilename()).toBe('jod_invoiced_v42.csv');
   expect(requests.exports).toHaveLength(1);
@@ -244,6 +247,7 @@ test('an export from the old date scope is aborted and cannot download after the
   });
 
   await openInvoiced(page, 'S001', { from: '2026-01-01', to: '2026-01-31' });
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await page.getByRole('button', { name: 'Export CSV' }).click();
   await oldStarted;
   expect(oldExportUrl).toContain('expected_version=43');

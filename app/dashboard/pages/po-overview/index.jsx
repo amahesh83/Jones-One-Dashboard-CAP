@@ -1,4 +1,16 @@
+import { ReportFrame } from '../../report-frame.jsx';
 import { UnpublishedStatus } from '../../report-status.jsx';
+// The PO Overview page inside ReportFrame. It combines four services, and
+// each keeps its own card, its own version and its own loading/error state:
+// no card implies a shared snapshot with another service. Overview shows the
+// cards as before (chart, tables behind each card's details), Rows shows the
+// same tables in full, and Exports holds every service's export buttons on
+// the Exports tab only, each pinned to the version its card shows.
+//
+// Slice drill-down: activating a company in the PO counts chart sets a slice
+// of company_code, a field on every service's rows, so every service
+// re-queries the server with a $filter. Clearing the slice restores the
+// unfiltered reads. Exports always cover the full company scope.
 import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
@@ -36,15 +48,18 @@ async function fetchRows(url, signal) {
   return value;
 }
 
-function listUrl(source, companies, skip, version) {
+function listUrl(source, companies, skip, version, slice) {
   const expected = version === null ? '' : `&expected_version=${version}`;
+  const filter = slice?.company_code
+    ? `&$filter=${encodeURIComponent(`company_code eq '${String(slice.company_code).replaceAll("'", "''")}'`)}`
+    : '';
   return `${source.service}${source.entity}?companies=${encodeURIComponent(companies)}${expected}`
-    + `&$select=${source.fields}&$orderby=${source.order}&$top=${PAGE_SIZE}&$skip=${skip}`;
+    + `&$select=${source.fields}&$orderby=${source.order}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
 }
 
-async function readList(key, companies, skip, version, signal, entity) {
+async function readList(key, companies, skip, version, signal, entity, slice = null) {
   const source = key === 'ageing' ? { service: AGEING.service, entity, ...AGEING[entity] } : LISTS[key];
-  const rows = await fetchRows(listUrl(source, companies, skip, version), signal);
+  const rows = await fetchRows(listUrl(source, companies, skip, version, slice), signal);
   const foundVersion = version ?? rows[0]?.version ?? null;
   if ((rows.length && foundVersion === null) || rows.some((row) => row.version !== foundVersion)) {
     throw Object.assign(new Error(`${source.entity} rows did not come from one known version.`), { code: 'VersionChanged' });
@@ -52,15 +67,15 @@ async function readList(key, companies, skip, version, signal, entity) {
   return { rows, version: foundVersion, more: rows.length === PAGE_SIZE && foundVersion !== null };
 }
 
-async function readAgeing(companies, signal) {
-  let coverage = await readList('ageing', companies, 0, null, signal, 'Coverage');
+async function readAgeing(companies, signal, slice = null) {
+  let coverage = await readList('ageing', companies, 0, null, signal, 'Coverage', slice);
   let version = coverage.version;
   let groups;
-  if (version !== null) groups = await readList('ageing', companies, 0, version, signal, 'Groups');
+  if (version !== null) groups = await readList('ageing', companies, 0, version, signal, 'Groups', slice);
   else {
-    groups = await readList('ageing', companies, 0, null, signal, 'Groups');
+    groups = await readList('ageing', companies, 0, null, signal, 'Groups', slice);
     version = groups.version;
-    if (version !== null) coverage = await readList('ageing', companies, 0, version, signal, 'Coverage');
+    if (version !== null) coverage = await readList('ageing', companies, 0, version, signal, 'Coverage', slice);
   }
   if ((coverage.version !== null && coverage.version !== version) || (groups.version !== null && groups.version !== version)) {
     throw Object.assign(new Error('Commitment Ageing coverage and groups did not share one version.'), { code: 'VersionChanged' });
@@ -110,7 +125,7 @@ function countBarStyle(value, max) {
   return { width: `${width}%`, minWidth: '1px' };
 }
 
-function CountBars({ rows, version, more, companies }) {
+function CountBars({ rows, version, more, companies, onSlice, sliceCompany }) {
   const chartRows = rows.slice(0, CHART_PREVIEW_SIZE);
   const measures = [
     { key: 'po_headers', label: 'Distinct eligible PO documents', singular: 'document', plural: 'documents' },
@@ -124,16 +139,25 @@ function CountBars({ rows, version, more, companies }) {
       ? `A full ${PAGE_SIZE}-row page was returned; whether another page exists is unknown until requested.`
       : 'The service has not indicated another page; values remain limited to rows returned.'} PO documents and PO lines are separate counts, not additive. Dashboard dates are not applied; service coverage dates remain in the exact table.</p>
     <p className="po-overview-hint">Each measure uses its own relative scale. A 1px minimum mark distinguishes positive counts from zero; exact values are shown beside the bars and in the table.</p>
+    {onSlice && <p className="po-overview-hint">Activate a company to filter every service on the server by that company on the Rows tab.</p>}
     {rows.length ? <div className="po-count-chart-grid">{measures.map(({ key, label, singular, plural }) => {
       const known = chartRows.map((row) => countInteger(row[key])).filter((value) => value !== null);
       const max = known.reduce((highest, value) => value > highest ? value : highest, 0n);
       return <section className="po-count-chart-measure" aria-label={`${label} chart`} key={key}>
         <h3>{label}</h3>
-        <ol>{chartRows.map((row) => <li key={row.company_code}>
-          <span className="po-count-chart-company">{row.company_code}</span>
-          <span className="po-count-chart-value">{row[key] === null || row[key] === undefined ? valueText(row[key]) : `${valueText(row[key])} ${valueText(row[key]) === '1' ? singular : plural}`}</span>
-          <span className="po-count-chart-track" aria-hidden="true"><span style={countBarStyle(row[key], max)} /></span>
-        </li>)}</ol>
+        <ol>{chartRows.map((row) => {
+          const shown = row[key] === null || row[key] === undefined ? valueText(row[key]) : `${valueText(row[key])} ${valueText(row[key]) === '1' ? singular : plural}`;
+          const company = <span className="po-count-chart-company">{row.company_code}</span>;
+          const value = <span className="po-count-chart-value">{shown}</span>;
+          const ariaLabel = `Filter rows by company ${row.company_code}: ${label} ${shown}`;
+          return <li key={row.company_code}>
+            {onSlice ? (
+              <button type="button" className="po-count-chart-slice" aria-label={ariaLabel} aria-pressed={sliceCompany === row.company_code} title={ariaLabel}
+                onClick={() => onSlice(row.company_code)}>{company}{value}</button>
+            ) : <>{company}{value}</>}
+            <span className="po-count-chart-track" aria-hidden="true"><span style={countBarStyle(row[key], max)} /></span>
+          </li>;
+        })}</ol>
       </section>;
     })}</div> : <p role="status" className="po-overview-status">No company rows returned. Chart values remain unknown; absence does not establish zero.</p>}
   </figure>;
@@ -199,9 +223,74 @@ function Export({ name, keyName, companies, version, generationRef, onFailure })
     version={version} generationRef={generationRef} onFailure={onFailure} />;
 }
 
+function CountsHeadline({ state, slice }) {
+  if (state.loading) {
+    return (
+      <span className="txt">
+        <span className="cap">PO counts</span>
+        <span className="big">—</span>
+        <span className="cap">Loading PO counts…</span>
+      </span>
+    );
+  }
+  if (state.error || !state.data) {
+    return (
+      <span className="txt">
+        <span className="cap">PO counts</span>
+        <span className="big">—</span>
+        <span className="cap">No PO count figures are shown until the counts service loads.</span>
+      </span>
+    );
+  }
+  const { data } = state;
+  if (data.rows.length === 0) {
+    return (
+      <span className="txt">
+        <span className="cap">PO count coverage</span>
+        <span className="big">—</span>
+        <span className="cap">No company rows were returned; values are unknown.</span>
+      </span>
+    );
+  }
+  return (
+    <>
+      <span className="txt">
+        <span className="cap">PO count coverage</span>
+        <span className="po-overview-headline-note">Exact counts as returned by company. The other services keep their own versions below; no shared snapshot.</span>
+      </span>
+      {data.rows.map((row) => (
+        <span
+          className={`txt po-overview-headline-figure${slice?.company_code === row.company_code ? ' active' : ''}`}
+          key={row.company_code}
+        >
+          <span className="big">{row.po_headers}</span>
+          <span className="cap">{row.company_code} · distinct eligible PO documents · service version {data.version}</span>
+          <span className="big">{row.po_lines}</span>
+          <span className="cap">{row.company_code} · eligible PO lines · service version {data.version}</span>
+        </span>
+      ))}
+    </>
+  );
+}
+
+function AppliedScope({ companies, dashboardDates, scopeText, states }) {
+  const version = (key) => states[key].data?.version ?? '—';
+  return (
+    <section className="po-overview-applied-scope panel" aria-label="Applied scope">
+      <p className="po-overview-synthetic">Synthetic service outputs · source mappings unverified · not reconciled or certified to SAP.</p>
+      <p>{scopeText} Selected dashboard dates: {dashboardDates}. Each service has its own independent version; versions are not compared as one shared snapshot.</p>
+      <p>Applied company scope: <strong>{companies}</strong></p>
+      <p>Service versions: PO counts {version('counts')} · Open Commitment {version('commitment')} · Commitment Ageing {version('ageing')} · Lifecycle {version('lifecycle')}</p>
+      <p>Activate a company in the PO counts chart to filter every service on the server by that company. Exports cover the full company scope above.</p>
+    </section>
+  );
+}
+
 function Page({ view }) {
   const [states, setStates] = useState(INITIAL);
   const [reload, setReload] = useState(0);
+  const [tab, setTab] = useState('overview');
+  const [slice, setSlice] = useState(null);
   const controllers = useRef({});
   const generations = useRef(Object.fromEntries(KEYS.map((key) => [key, 0])));
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
@@ -226,15 +315,15 @@ function Page({ view }) {
         if (active && !controller.signal.aborted) setOne(key, { loading: false, data: null, error: { error, kind: 'load' } });
       }
     };
-    load('counts', (signal) => readList('counts', view.companies, 0, null, signal));
-    load('commitment', (signal) => readList('commitment', view.companies, 0, null, signal));
-    load('ageing', (signal) => readAgeing(view.companies, signal));
-    load('lifecycle', (signal) => readList('lifecycle', view.companies, 0, null, signal));
+    load('counts', (signal) => readList('counts', view.companies, 0, null, signal, undefined, slice));
+    load('commitment', (signal) => readList('commitment', view.companies, 0, null, signal, undefined, slice));
+    load('ageing', (signal) => readAgeing(view.companies, signal, slice));
+    load('lifecycle', (signal) => readList('lifecycle', view.companies, 0, null, signal, undefined, slice));
     return () => {
       active = false;
       KEYS.forEach((key) => { generations.current[key] += 1; activeControllers[key].abort(); });
     };
-  }, [view, reload]);
+  }, [view, reload, slice]);
 
   function fail(key, error, started, kind) {
     if (started !== generations.current[key]) return;
@@ -254,7 +343,7 @@ function Page({ view }) {
     const started = generations.current[key];
     setOne(key, { loadingMore: entity, error: null });
     try {
-      const next = await readList(key, view.companies, rows.length, data.version, controller.signal, entity);
+      const next = await readList(key, view.companies, rows.length, data.version, controller.signal, entity, slice);
       if (!controller.signal.aborted && started === generations.current[key]) setOne(key, (current) => {
         if (!current.data || current.data.version !== next.version) return current;
         if (key !== 'ageing') return { ...current, data: { ...current.data, rows: [...current.data.rows, ...next.rows], more: next.more }, loadingMore: null };
@@ -270,6 +359,15 @@ function Page({ view }) {
     setReload((value) => value + 1);
   }
 
+  function applySlice(companyCode) {
+    setSlice({ company_code: companyCode, label: `Company ${companyCode}` });
+    setTab('rows');
+  }
+
+  function onSliceChange(next) {
+    setSlice(next);
+  }
+
   const ageColumns = {
     coverage: [['company_code', 'Company'], ['business_date', 'Business date'], ['time_zone', 'Time zone'], ['metric_revision', 'Revision'], ['max_lookback_days', 'Look-back days'], ['categories', 'Categories'], ['included_states', 'Included states'], ['included_lines', 'Included lines'], ['lines_outside_window', 'Outside-window lines'], ['lines_truncated', 'Line list truncated']],
     groups: [['company_code', 'Company'], ['basis', 'Basis'], ['currency', 'Currency'], ['category', 'Category'], ['bucket', 'Age bucket'], ['open_commitment', 'Exact open commitment'], ['lines', 'Lines']],
@@ -277,67 +375,130 @@ function Page({ view }) {
   const makeMore = (key, entity, data, slot) => data.version !== null && data[slot].more && <More name={entity} loading={states[key].loadingMore === entity} disabled={!!states[key].loadingMore} onClick={() => loadMore(key, entity)} />;
   const scopeText = 'The dashboard date range is not applied to these date-free services.';
 
-  return <section className="po-overview" aria-label="PO Overview">
-    <style>{styles}</style>
-    <header className="po-overview-intro">
-      <p className="eyebrow">PURCHASE ORDERS</p>
-      <p className="po-overview-synthetic">Synthetic service outputs · source mappings unverified · not reconciled or certified to SAP.</p>
-      <p>{scopeText} Selected dashboard dates: {dashboardDates}. Each service has its own independent version; versions are not compared as one shared snapshot.</p>
-      <p>Applied company scope: <strong>{companies}</strong></p>
-    </header>
+  const countsContent = (data) => <>
+    <CountBars rows={data.rows} version={data.version} more={data.more} companies={companies} onSlice={applySlice} sliceCompany={slice?.company_code} />
+    <Table label="PO count coverage by company" rows={data.rows} rowKey={(row) => row.company_code} columns={[
+      ['company_code', 'Company'], ['date_from', 'Service coverage from'], ['date_to', 'Service coverage through'], ['po_headers', 'Distinct eligible PO documents'], ['po_lines', 'Eligible PO lines'],
+    ]} />
+    {data.more && <More name="companies" loading={states.counts.loadingMore === 'Companies'} disabled={!!states.counts.loadingMore} onClick={() => loadMore('counts', 'Companies')} />}
+  </>;
+  const commitmentContent = (data) => <>
+    <Table label="Open Commitment groups by company and currency" rows={data.rows} rowKey={(row) => `${row.company_code}|${row.category}|${row.basis}|${row.currency}`} columns={[
+      ['company_code', 'Company'], ['category', 'Category'], ['basis', 'Basis'], ['currency', 'Currency'], ['open_commitment', 'Exact open commitment'], ['line_count', 'Lines'],
+    ]} />
+    {data.more && <More name="groups" loading={states.commitment.loadingMore === 'Groups'} disabled={!!states.commitment.loadingMore} onClick={() => loadMore('commitment', 'Groups')} />}
+  </>;
+  const ageingContent = (data) => <>
+    <p className="po-overview-hint">Outside-window lines may be older or future-dated. Amounts and counts remain separate by company, basis, currency, category, and bucket.</p>
+    <h3>Snapshot coverage</h3>
+    <Table label="Commitment Ageing coverage" rows={data.coverage.rows} rowKey={(row) => row.company_code} columns={ageColumns.coverage} />
+    {makeMore('ageing', 'Coverage', data, 'coverage')}
+    <h3>Open commitment by age bucket</h3>
+    <Table label="Commitment Ageing groups" rows={data.groups.rows} rowKey={(row) => `${row.company_code}|${row.basis}|${row.currency}|${row.category}|${row.bucket}`} columns={ageColumns.groups} />
+    {makeMore('ageing', 'Groups', data, 'groups')}
+  </>;
+  const lifecycleContent = (data) => <>
+    <Table label="Independent Lifecycle status groups" rows={data.rows} rowKey={(row) => `${row.company_code}|${row.group_kind}|${row.category}|${row.dimension}|${row.status}|${row.currency}`} columns={[
+      ['company_code', 'Company'], ['group_kind', 'Group'],
+      ['category', 'Origin / category', (row) => `${row.group_kind === 'PAYMENT' ? 'Origin' : 'Category'}: ${valueText(row.category)}`],
+      ['dimension', 'Dimension'], ['status', 'Status'], ['currency', 'Currency'],
+      ['line_count', 'Count and unit', (row) => `${valueText(row.line_count)} ${row.group_kind === 'PAYMENT' ? (Number(row.line_count) === 1 ? 'invoice' : 'invoices') : (Number(row.line_count) === 1 ? 'line' : 'lines')}`],
+      ['document_net', 'Exact document net'],
+    ]} />
+    {data.more && <More name="status groups" loading={states.lifecycle.loadingMore === 'Statuses'} disabled={!!states.lifecycle.loadingMore} onClick={() => loadMore('lifecycle', 'Statuses')} />}
+  </>;
+
+  const cards = (detailed) => (
     <div className="po-overview-grid">
       <Card name="PO count coverage" note="Distinct eligible PO documents and eligible lines from the same source population; not independent EKKO header rows." state={states.counts} retry={retry} preview={(data) => firstPage(data.rows, 'company row', 'company rows')}>
-        {(data) => <details className="po-overview-details"><summary>View company counts and service coverage</summary>
-          <CountBars rows={data.rows} version={data.version} more={data.more} companies={companies} />
-          <Table label="PO count coverage by company" rows={data.rows} rowKey={(row) => row.company_code} columns={[
-            ['company_code', 'Company'], ['date_from', 'Service coverage from'], ['date_to', 'Service coverage through'], ['po_headers', 'Distinct eligible PO documents'], ['po_lines', 'Eligible PO lines'],
-          ]} />
-          {data.more && <More name="companies" loading={states.counts.loadingMore === 'Companies'} disabled={!!states.counts.loadingMore} onClick={() => loadMore('counts', 'Companies')} />}
-          <Export name="PO count coverage" keyName="counts" companies={view.companies} version={data.version} generationRef={generations} onFailure={fail} />
-        </details>}
+        {(data) => (detailed ? <details className="po-overview-details"><summary>View company counts and service coverage</summary>{countsContent(data)}</details> : countsContent(data))}
       </Card>
       <Card name="Open Commitment" note="Exact obligations grouped by company, category, basis, and currency. No cross-currency or cross-basis totals." state={states.commitment} retry={retry} preview={(data) => firstPage(data.rows, 'commitment group', 'commitment groups')}>
-        {(data) => <details className="po-overview-details"><summary>View exact commitment groups</summary>
-          <Table label="Open Commitment groups by company and currency" rows={data.rows} rowKey={(row) => `${row.company_code}|${row.category}|${row.basis}|${row.currency}`} columns={[
-            ['company_code', 'Company'], ['category', 'Category'], ['basis', 'Basis'], ['currency', 'Currency'], ['open_commitment', 'Exact open commitment'], ['line_count', 'Lines'],
-          ]} />
-          {data.more && <More name="groups" loading={states.commitment.loadingMore === 'Groups'} disabled={!!states.commitment.loadingMore} onClick={() => loadMore('commitment', 'Groups')} />}
-          <Export name="Open Commitment groups" keyName="commitment" companies={view.companies} version={data.version} generationRef={generations} onFailure={fail} />
-        </details>}
+        {(data) => (detailed ? <details className="po-overview-details"><summary>View exact commitment groups</summary>{commitmentContent(data)}</details> : commitmentContent(data))}
       </Card>
       <Card name="Commitment Ageing" note="Age buckets as of each returned business date and time zone; returns remain negative." state={states.ageing} retry={retry} preview={(data) => `Coverage: ${firstPage(data.coverage.rows, 'company row', 'company rows')} Groups: ${firstPage(data.groups.rows, 'age group', 'age groups')}`}>
-        {(data) => <details className="po-overview-details"><summary>View snapshot coverage and exact age groups</summary>
-          <p className="po-overview-hint">Outside-window lines may be older or future-dated. Amounts and counts remain separate by company, basis, currency, category, and bucket.</p>
-          <h3>Snapshot coverage</h3>
-          <Table label="Commitment Ageing coverage" rows={data.coverage.rows} rowKey={(row) => row.company_code} columns={ageColumns.coverage} />
-          {makeMore('ageing', 'Coverage', data, 'coverage')}
-          <h3>Open commitment by age bucket</h3>
-          <Table label="Commitment Ageing groups" rows={data.groups.rows} rowKey={(row) => `${row.company_code}|${row.basis}|${row.currency}|${row.category}|${row.bucket}`} columns={ageColumns.groups} />
-          {makeMore('ageing', 'Groups', data, 'groups')}
-          <Export name="Commitment Ageing" keyName="ageing" companies={view.companies} version={data.version} generationRef={generations} onFailure={fail} />
-        </details>}
+        {(data) => (detailed ? <details className="po-overview-details"><summary>View snapshot coverage and exact age groups</summary>{ageingContent(data)}</details> : ageingContent(data))}
       </Card>
       <Card name="Lifecycle statuses" note="Delivery, invoice, and payment groups are independent statuses, not a stage funnel. Values remain in returned document currency." state={states.lifecycle} retry={retry} preview={(data) => firstPage(data.rows, 'status group', 'status groups')}>
-        {(data) => <details className="po-overview-details"><summary>View independent exact status groups</summary>
-          <Table label="Independent Lifecycle status groups" rows={data.rows} rowKey={(row) => `${row.company_code}|${row.group_kind}|${row.category}|${row.dimension}|${row.status}|${row.currency}`} columns={[
-            ['company_code', 'Company'], ['group_kind', 'Group'],
-            ['category', 'Origin / category', (row) => `${row.group_kind === 'PAYMENT' ? 'Origin' : 'Category'}: ${valueText(row.category)}`],
-            ['dimension', 'Dimension'], ['status', 'Status'], ['currency', 'Currency'],
-            ['line_count', 'Count and unit', (row) => `${valueText(row.line_count)} ${row.group_kind === 'PAYMENT' ? (Number(row.line_count) === 1 ? 'invoice' : 'invoices') : (Number(row.line_count) === 1 ? 'line' : 'lines')}`],
-            ['document_net', 'Exact document net'],
-          ]} />
-          {data.more && <More name="status groups" loading={states.lifecycle.loadingMore === 'Statuses'} disabled={!!states.lifecycle.loadingMore} onClick={() => loadMore('lifecycle', 'Statuses')} />}
-          <Export name="Lifecycle status groups" keyName="lifecycle" companies={view.companies} version={data.version} generationRef={generations} onFailure={fail} />
-        </details>}
+        {(data) => (detailed ? <details className="po-overview-details"><summary>View independent exact status groups</summary>{lifecycleContent(data)}</details> : lifecycleContent(data))}
       </Card>
     </div>
-    <section className="po-overview-unavailable" aria-label="Unavailable PO metrics">
-      <h2>Unavailable from current services</h2>
-      <p>These planned metrics are not provided and are not inferred from sampled rows:</p>
-      <p>Received events are available separately; only a Received / partial-delivery overview summary is unavailable here.</p>
-      <ul>{['Ordered summary', 'Received / partial-delivery overview summary', 'GR/IR', 'Invoice not paid', 'After-the-fact POs'].map((item) => <li key={item}>{item}</li>)}</ul>
+  );
+
+  function exportSection({ name, exportName, keyName }) {
+    const state = states[keyName];
+    const conflict = state.error && isConflict(state.error.error);
+    const unpublished = state.error?.error?.code === 'SourceNotPublished';
+    return (
+      <section className="po-overview-card po-overview-export-section" aria-label={`${name} exports`}>
+        <div className="po-overview-card-head"><h3>{name} exports</h3></div>
+        {state.loading && <p role="status" className="po-overview-status">Loading {name.toLowerCase()}…</p>}
+        {unpublished && state.error.kind === 'load' ? <UnpublishedStatus /> : state.error && <p role="alert" className="po-overview-error">
+          {unpublished ? 'The publication is no longer available. Previous values and exports are withheld. '
+            : conflict ? 'This service version changed. Its previous values and exports are withheld. '
+              : state.error.kind === 'export' ? `Export failed: ${state.error.error.message}. Current rows remain displayed. `
+              : `${name} could not be loaded: ${state.error.error.message}. `}
+          <button type="button" onClick={retry}>{conflict || unpublished ? 'Refresh report' : 'Retry report'}</button>
+        </p>}
+        {state.data && !state.loading && <>
+          <p className="po-overview-version">{state.data.version === null
+            ? 'No version was returned for this service, so no version-pinned export is available until rows are returned under a known version.'
+            : `Service version ${state.data.version}`}</p>
+          <Export name={exportName} keyName={keyName} companies={view.companies} version={state.data.version} generationRef={generations} onFailure={fail} />
+        </>}
+      </section>
+    );
+  }
+
+  const overview = (
+    <>
+      {cards(true)}
+      <section className="po-overview-unavailable" aria-label="Unavailable PO metrics">
+        <h2>Unavailable from current services</h2>
+        <p>These planned metrics are not provided and are not inferred from sampled rows:</p>
+        <p>Received events are available separately; only a Received / partial-delivery overview summary is unavailable here.</p>
+        <ul>{['Ordered summary', 'Received / partial-delivery overview summary', 'GR/IR', 'Invoice not paid', 'After-the-fact POs'].map((item) => <li key={item}>{item}</li>)}</ul>
+      </section>
+    </>
+  );
+  const rowsPanel = <>{cards(false)}</>;
+  const exportsPanel = (
+    <section aria-label="Exports">
+      <h2>Exports</h2>
+      <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. A Rows slice does not change any export.</p>
+      <div className="po-overview-grid">
+        {exportSection({ name: 'PO count coverage', exportName: 'PO count coverage', keyName: 'counts' })}
+        {exportSection({ name: 'Open Commitment groups', exportName: 'Open Commitment groups', keyName: 'commitment' })}
+        {exportSection({ name: 'Commitment Ageing', exportName: 'Commitment Ageing', keyName: 'ageing' })}
+        {exportSection({ name: 'Lifecycle status groups', exportName: 'Lifecycle status groups', keyName: 'lifecycle' })}
+      </div>
     </section>
-  </section>;
+  );
+
+  return (
+    <>
+      <style>{styles}</style>
+      <ReportFrame
+        ariaLabel="PO Overview"
+        eyebrow="Procurement / report"
+        definition="Purchase-order counts, open commitment, commitment ageing and lifecycle statuses, each from its own service at its own version."
+        scopeBar={<AppliedScope companies={companies} dashboardDates={dashboardDates} scopeText={scopeText} states={states} />}
+        headline={<CountsHeadline state={states.counts} slice={slice} />}
+        tab={tab}
+        onTabChange={setTab}
+        slice={slice}
+        onSliceChange={onSliceChange}
+        sliceLabel={slice?.label}
+        filterBar={slice ? (
+          <span className="po-overview-slice-note">Rows in every service are filtered on the server by company. Exports cover the full company scope at each service version.</span>
+        ) : null}
+        overview={overview}
+        rows={rowsPanel}
+        exports={exportsPanel}
+        footNote={<>Sources: PO counts · Open Commitment · Commitment Ageing · Lifecycle, each at its own version in the scope bar and its card · Synthetic outputs, not reconciled or certified to SAP · Read only · subject to reconciliation</>}
+      />
+    </>
+  );
 }
 
 export default { id: 'po-overview', title: 'PO Overview', order: 15, Page };

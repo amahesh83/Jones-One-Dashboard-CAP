@@ -227,6 +227,10 @@ test('bounded first pages load later only on demand and pin each service version
 test('all supported CSV and Excel exports use their selected scope and displayed service version', async ({ page }) => {
   const mock = await mockServices(page);
   await openOverview(page); await openDetails(page);
+  // Exports live only on the Exports tab, not in the Overview cards.
+  await expect(page.getByRole('button', { name: 'Export PO count coverage CSV' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
   const exports = [
     ['Export PO count coverage', 7],
     ['Export Open Commitment groups', 11],
@@ -270,6 +274,7 @@ test('a scope change while an export body is pending prevents a stale download',
   });
   await mockServices(page); await openOverview(page); await openDetails(page);
   let downloads = 0; page.on('download', () => { downloads += 1; });
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await page.getByRole('button', { name: 'Export PO count coverage CSV', exact: true }).click();
   await page.evaluate(() => globalThis.poExportBlobWait);
   await page.getByRole('button', { name: /S001/ }).first().click();
@@ -316,6 +321,10 @@ test('empty service responses keep publication and amounts unknown and disable e
   await expect(countsChart).toContainText('service version unknown');
   await expect(countsChart).not.toContainText('service version null');
   await expect(countsChart).toContainText('No company rows returned. Chart values remain unknown');
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Excel' })).toHaveCount(0);
+  await expect(panel.getByText(/no version-pinned export is available/)).toHaveCount(4);
 });
 
 test('409 on a later page withholds that service rows and export actions', async ({ page }) => {
@@ -365,4 +374,49 @@ test('changing company scope aborts a pending request and shows only the new sco
   expect(mock.reads.some((read) => read.key === 'commitment' && read.company === 'S001')).toBe(true);
   expect(mock.reads.some((read) => read.key === 'commitment' && read.company === 'S002')).toBe(true);
   pending.release();
+});
+
+test('tabs keep exports separate and a company slice filters every service on the server', async ({ page }) => {
+  const mock = await mockServices(page);
+  await openOverview(page); await openDetails(page);
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('button', { name: 'Export PO count coverage CSV' })).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'PO count coverage' }).getByText(/Service version 7/)).toBeVisible();
+
+  const slicedResponse = page.waitForResponse((response) => {
+    try {
+      return new URL(response.url()).searchParams.get('$filter')?.includes("company_code eq 'S001'");
+    } catch { return false; }
+  });
+  await panel.getByRole('region', { name: 'PO count coverage' })
+    .getByRole('button', { name: /Filter rows by company S001: Distinct eligible PO documents 2 documents/ }).click();
+  expect(new URL((await slicedResponse).url()).searchParams.get('$filter')).toContain("company_code eq 'S001'");
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
+  await expect.poll(() => mock.reads
+    .filter((read) => read.query.get('$filter')?.includes("company_code eq 'S001'"))
+    .map((read) => read.key)
+    .sort()).toEqual(['ageCoverage', 'ageGroups', 'commitment', 'counts', 'lifecycle']);
+  // On Rows the tables are in full without opening each card's details, and
+  // each service keeps its own version label.
+  for (const [cardName, version] of [['PO count coverage', 7], ['Open Commitment', 11], ['Commitment Ageing', 12], ['Lifecycle statuses', 17]]) {
+    await expect(panel.getByRole('region', { name: cardName }).getByText(new RegExp(`^Service version ${version}`))).toBeVisible();
+  }
+  await expect(panel.getByRole('cell', { name: '9007199254740993.125000', exact: true })).toBeVisible();
+
+  const clearedResponse = page.waitForResponse((response) => {
+    try {
+      const url = new URL(response.url());
+      return url.pathname.includes('/po-counts/Companies') && !url.searchParams.has('$filter');
+    } catch { return false; }
+  });
+  await page.getByRole('button', { name: 'Clear slice filter' }).click();
+  expect(new URL((await clearedResponse).url()).searchParams.has('$filter')).toBe(false);
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
+
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('button', { name: 'Export PO count coverage CSV' })).toBeVisible();
+  await expect(panel.getByText(/Service version 7/)).toBeVisible();
 });

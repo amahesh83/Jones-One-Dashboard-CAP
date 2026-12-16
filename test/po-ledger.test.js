@@ -85,6 +85,16 @@ test('lines that cannot be valued are listed with a reason, not dropped or guess
   assert.equal(line(mixed, '4500000009'), undefined);
 });
 
+test('TCURX rows for keys that are not in use never stop the ledger, but a used currency with unusable places does', async (t) => {
+  // QAS TCURX holds rows like key 14 with 14 places. The first full run on jod-dev refused every PO measure because the ledger checked the whole table.
+  const { db, load_id } = await database(t);
+  const before = await poLedger(db, load_id, '2026');
+  await db.run(INSERT.into('jod.raw.TCURX').entries([{ load_id, source: 'synthetic', CURRKEY: '14', CURRDEC: 14 }, { load_id, source: 'synthetic', CURRKEY: '11', CURRDEC: 11 }]));
+  assert.deepEqual(await poLedger(db, load_id, '2026'), before, 'unused junk keys change nothing');
+  await db.run(UPDATE('jod.raw.TCURX').set({ CURRDEC: 7 }).where({ load_id, CURRKEY: 'BHD' }));
+  await assert.rejects(poLedger(db, load_id, '2026'), /currency precision is unsupported/);
+});
+
 test('a load with an unknown source label is refused', async (t) => {
   const { db, load_id } = await database(t);
   await db.run(UPDATE('jod.raw.Loads').set({ source: 'Bad Label!' }).where({ load_id }));

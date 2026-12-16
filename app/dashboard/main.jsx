@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
+import { areaName } from './areas.js';
 import { upcoming, UpcomingBadge, UpcomingLinks, UpcomingPage } from './upcoming.jsx';
 
 const NAV = [
@@ -84,7 +85,7 @@ function App({ pages }) {
   const selectedUpcoming = upcoming.find((entry) => entry.id === selected);
   const publicUpcoming = upcoming.filter((entry) => !entry.admin);
   const pageGroups = reportPages.reduce((groups, page) => {
-    const group = page.area || 'Reports';
+    const group = areaName(page.area) ?? 'Reports';
     groups[group] = [...(groups[group] || []), page];
     return groups;
   }, {});

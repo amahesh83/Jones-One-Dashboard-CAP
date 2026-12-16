@@ -148,8 +148,14 @@ export const PROBLEM_CATALOGUE: Record<string, ProblemDef> = {
   },
   malformed_value: {
     code: 'malformed_value',
-    plain: 'A value is present but not in the expected format.',
+    plain: 'A value is missing, or is present but not in the expected format.',
     fix: 'Correct the value in SAP, or fix the extract if SAP holds a valid value.',
+    owner: 'SAP data',
+  },
+  unknown_code: {
+    code: 'unknown_code',
+    plain: 'A row carries a code the app does not know, so it cannot be classified.',
+    fix: 'Check the code in SAP. If it is a new business case, its rule must be added to the app before the row can count.',
     owner: 'SAP data',
   },
   ambiguous_rate: {

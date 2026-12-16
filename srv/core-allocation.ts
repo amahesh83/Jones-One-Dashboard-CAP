@@ -7,7 +7,8 @@ import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
 import { ledgerDataNotes, persistLedgerProblems } from './po-reconciliation.ts';
 import { allocatePlanned, type AllocatedShare, type AllocationOptions, type PlannedLine } from './measures/allocation.ts';
 import { addTo } from './group.ts';
-import { blankAccountKey } from './source-values.ts';
+import { blankAccountKey, sapBlank } from './source-values.ts';
+import { parseRawAmount } from './problem-values.ts';
 
 export const MAX_ALLOCATION_ROWS = 100_000;
 /** PO numbers per block of account-line reads. */
@@ -154,7 +155,8 @@ export async function buildAllocation(db: any, load_id: string, lines: Allocatio
 }
 
 async function writeAllocation(db: any, load_id: string, lines: AllocationSourceLine[], accounts: AllocationAccountRow[],
-  options: AllocationOptions, controls: AllocationControls, ledgerExcluded: LedgerExclusion[] = [], run_id?: string): Promise<AllocationPublication> {
+  options: AllocationOptions, controls: AllocationControls, ledgerExcluded: LedgerExclusion[] = [], run_id?: string,
+  orphanRecords: import('./run-problems.ts').ProblemRecord[] = []): Promise<AllocationPublication> {
   const { INSERT } = (cds as any).ql;
   validateControls(lines, accounts, controls);
   if (!options || options.rounding !== 'HALF_EVEN' || !options.currency_decimals) throw new Error('Allocation settings are required');
@@ -190,11 +192,11 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
     if (groups.length) await tx.run(INSERT.into('jod.core.AllocationGroups').entries(groups));
     if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'allocation', ledgerExcluded)));
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
-    const data = ledgerDataNotes(load_id, 'allocation', ledgerExcluded);
+    const data = ledgerDataNotes(load_id, 'allocation', ledgerExcluded, orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
   // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
-  await persistLedgerProblems(db, run_id, 'allocation', ledgerExcluded);
+  await persistLedgerProblems(db, run_id, 'allocation', ledgerExcluded, orphanRecords);
   return publication;
 }
 
@@ -212,7 +214,7 @@ export async function buildAllocationFromLoad(
   run_id?: string,
 ): Promise<AllocationPublication> {
   const { SELECT } = (cds as any).ql;
-  const { load, ledgerLines, excluded, base } = await openLedgerInput(db, load_id, year);
+  const { load, ledgerLines, excluded, orphanRecords, base } = await openLedgerInput(db, load_id, year);
   if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
   const selected = ledgerLines.filter((line) => line.document_category === 'PO' && ['ACTIVE', 'DELETED'].includes(line.item_state));
   if (!selected.length) throw new Error('No PO lines to allocate');
@@ -251,14 +253,25 @@ export async function buildAllocationFromLoad(
   const zero = parseDecimal('0');
   for (const [key, rows] of byLine) {
     const [document_key, line_key] = key.split('\0');
-    const sum = (field: string) => rows.reduce((total, row) => addDecimal(total, parseDecimal(String(row[field] ?? 0))), zero);
+    const ctx = (row: any, field_name: string) => ({ company_code: companyOf.get(key)!, table_name: 'EKKN', field_name,
+      document: document_key, item: `${line_key}-${String(row.ZEKKN ?? '')}` });
+    // A blank share candidate is absent, never 0 (no `?? 0`): an all-blank column adds nothing to its
+    // sum. A present value goes through the shared raw-amount rule (blank -> blank_amount_text,
+    // malformed -> malformed_value), so a malformed candidate is never silently skipped.
+    const sum = (field: string) => rows.reduce((total, row) =>
+      sapBlank(row[field]) ? total : addDecimal(total, parseRawAmount(row[field], ctx(row, field))), zero);
     const distribution = rows.length === 1 ? 'SINGLE' : compareDecimal(sum('VPROZ'), parseDecimal('100')) === 0 ? 'PERCENT'
       : compareDecimal(sum('MENGE'), zero) > 0 ? 'QUANTITY' : 'VALUE';
     const field = { PERCENT: 'VPROZ', QUANTITY: 'MENGE', VALUE: 'NETWR' } as Record<string, string>;
     for (const row of rows) {
-      const share = distribution === 'SINGLE' ? '1' : String(row[field[distribution]]);
-      if (distribution !== 'SINGLE' && compareDecimal(parseDecimal(share), zero) <= 0) throw new Error(
-        `Allocation: ${document_key}/${line_key} has an account line with no positive ${distribution.toLowerCase()} share`);
+      let share = '1';
+      if (distribution !== 'SINGLE') {
+        // The chosen field's share: a blank is a named STOP (never a zero share), malformed is named too.
+        const parsed = parseRawAmount(row[field[distribution]], ctx(row, field[distribution]));
+        if (compareDecimal(parsed, zero) <= 0) throw new Error(
+          `Allocation: ${document_key}/${line_key} has an account line with no positive ${distribution.toLowerCase()} share`);
+        share = toFixedDecimal(parsed, parsed.scale);
+      }
       const account = { company_code: companyOf.get(key)!, document_key, line_key, account_line: String(row.ZEKKN), distribution: distribution as AccountShares[number]['distribution'],
         share, cost_center: blank(row.KOSTL), wbs_element: blank(row.PS_PSP_PNR), gl_account: blank(row.SAKTO) };
       if (!account.gl_account || !(account.cost_center || account.wbs_element)) unusable += 1;
@@ -296,5 +309,5 @@ export async function buildAllocationFromLoad(
   const differ = companies.filter((company) => (assigned.get(company)?.size ?? 0) !== Number(accountControl.get(company)!.assigned_lines));
   if (differ.length) throw new Error(`Allocation: lines with account assignment differ from the source for: ${differ.join(', ')}`);
   const options: AllocationOptions = { rounding: 'HALF_EVEN', currency_decimals: base.currency_decimals };
-  return writeAllocation(db, load_id, lines, accounts, options, controls, excluded, run_id);
+  return writeAllocation(db, load_id, lines, accounts, options, controls, excluded, run_id, orphanRecords);
 }

@@ -5,7 +5,8 @@ import { sameAmount, type InvoiceOptions, type InvoiceRow } from './invoiced.ts'
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes } from './po-ledger.ts';
 import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems } from './po-reconciliation.ts';
-import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
+import { tcurxCompleteForLoad } from './source-values.ts';
+import { rawCurrencyPlaces } from './problem-values.ts';
 
 export async function buildLifecycle(
   db: any, load_id: string, poRows: OpenCommitmentRow[], poOptions: OpenCommitmentOptions,
@@ -28,15 +29,12 @@ export async function buildLifecycle(
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const placesByCurrency = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
   const requiredPrecision = new Map<string, number>();
-  const checkPrecision = (currency: string, options: Record<string, number>): void => {
+  const checkPrecision = (currency: string, options: Record<string, number>, ctx: { company_code?: string; document?: string; item?: string } = {}): void => {
     const declared = options[currency] ?? 2;
-    let actual: number;
-    try {
-      actual = currencyPlaces(currency, placesByCurrency, tcurxComplete);
-    } catch (error) {
-      if (error instanceof ReferenceTableIncompleteError) throw error;
-      throw new Error('Lifecycle currency precision does not match this load');
-    }
+    // TCURX split (F7): the reference and malformed failures are named RunProblems; only a declared
+    // precision that disagrees with the load stays this measure's own error.
+    const actual = rawCurrencyPlaces(currency, placesByCurrency, tcurxComplete,
+      { ...ctx, table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
     if (declared !== actual ||
       requiredPrecision.has(currency) && requiredPrecision.get(currency) !== actual) {
       throw new Error('Lifecycle currency precision does not match this load');
@@ -51,15 +49,18 @@ export async function buildLifecycle(
   };
   for (const row of poRows) {
     checkCompany(row.company_code, row.currency_local, poOptions.company_currencies);
-    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, poOptions.currency_decimals);
+    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, poOptions.currency_decimals,
+      { company_code: row.company_code, document: row.document_key, item: row.line_key });
   }
   for (const row of invoiceRows) {
     checkCompany(row.company_code, row.currency_local, invoiceOptions.company_currencies);
-    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, invoiceOptions.currency_decimals);
+    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, invoiceOptions.currency_decimals,
+      { company_code: row.company_code, document: row.document_key, item: row.line_key });
   }
   for (const row of paymentRows) {
     checkCompany(row.company_code, row.currency_local, paymentOptions.company_currencies);
-    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, paymentOptions.currency_decimals);
+    for (const currency of [row.currency_document, row.currency_local]) checkPrecision(currency, paymentOptions.currency_decimals,
+      { company_code: row.company_code, document: row.payment_key, item: row.line_key });
   }
 
   const result = calculateLifecycle(poRows, poOptions, invoiceRows, invoiceOptions, paymentRows, paymentOptions);
@@ -98,7 +99,7 @@ export async function buildLifecycleFromLoad(
   run_id?: string,
 ): Promise<LifecyclePublication> {
   const { INSERT } = (cds as any).ql;
-  const { rows, excluded, base } = await openLedgerInput(db, load_id, year);
+  const { rows, excluded, orphanRecords, base } = await openLedgerInput(db, load_id, year);
   // The net/progress controls take the listed rows out on both sides (§12 D2). The status groups stay a strict check:
   // an exclusion carries no delivery/invoice status, so a source status group that still holds a listed line refuses
   // with "Lifecycle statuses differ from the source for: <company> <category> <dimension> <status> <currency>".
@@ -131,10 +132,10 @@ export async function buildLifecycleFromLoad(
     if (entries.length) await tx.run(INSERT.into('jod.core.LifecycleStatusGroups').entries(entries));
     if (excluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'lifecycle', excluded)));
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
-    const data = ledgerDataNotes(load_id, 'lifecycle', excluded);
+    const data = ledgerDataNotes(load_id, 'lifecycle', excluded, orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
   // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
-  await persistLedgerProblems(db, run_id, 'lifecycle', excluded);
+  await persistLedgerProblems(db, run_id, 'lifecycle', excluded, orphanRecords);
   return { po_line_statuses: groups, payment_statuses: [], down_payments: [], empty_explained: base.empty_explained };
 }

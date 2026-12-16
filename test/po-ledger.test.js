@@ -95,7 +95,10 @@ test('TCURX rows for keys that are not in use never stop the ledger, but a used 
   await db.run(INSERT.into('jod.raw.TCURX').entries([{ load_id, source: 'synthetic', CURRKEY: '14', CURRDEC: 14 }, { load_id, source: 'synthetic', CURRKEY: '11', CURRDEC: 11 }]));
   assert.deepEqual(await poLedger(db, load_id, '2026'), before, 'unused junk keys change nothing');
   await db.run(UPDATE('jod.raw.TCURX').set({ CURRDEC: 7 }).where({ load_id, CURRKEY: 'BHD' }));
-  await assert.rejects(poLedger(db, load_id, '2026'), /currency precision is unsupported/);
+  // F7 (ruling 5): an unusable CURRDEC is a named malformed_value STOP, not the helper's bare sentence.
+  await assert.rejects(poLedger(db, load_id, '2026'), (error) => error.code === 'malformed_value'
+    && error.records[0].table_name === 'TCURX' && error.records[0].field_name === 'CURRDEC'
+    && error.records[0].value === 'BHD');
 });
 
 test('a load with an unknown source label is refused', async (t) => {
@@ -162,8 +165,14 @@ test('an item whose PO header is missing is refused wherever it sits in the load
   const { db, load_id } = await database(t);
   const [item] = await db.run(cds.ql.SELECT.from('jod.raw.EKPO').where({ load_id, MANDT: '300', EBELN: '4500000001', EBELP: '00010' }));
   await db.run(INSERT.into('jod.raw.EKPO').entries({ ...item, EBELN: '4599999999' }));
-  await assert.rejects(poLedger(db, load_id, '2026'), /item has no header/);
-  await assert.rejects(poLedger(db, load_id, '2025'), /item has no header/);
+  // F7 (ruling 2): with no EKBE evidence for the orphan PO, nothing proves it sits outside the load
+  // window, so both cohorts refuse with the named orphan_item STOP (the LIST branch is covered in
+  // test/f7-named-stops.test.js with other-year EKBE evidence).
+  const orphanStop = (error) => error.code === 'orphan_item' && error.outcome === 'STOP'
+    && error.records.some((record) => record.table_name === 'EKPO' && record.document === '4599999999'
+      && record.item === '00010' && record.field_name === 'EBELN');
+  await assert.rejects(poLedger(db, load_id, '2026'), orphanStop);
+  await assert.rejects(poLedger(db, load_id, '2025'), orphanStop);
 });
 
 test('a PO with no currency is listed as blank PO currency, never stops the ledger; a malformed currency or an unknown company still does, naming the codes', async (t) => {
@@ -176,10 +185,17 @@ test('a PO with no currency is listed as blank PO currency, never stops the ledg
   assert.ok(line(ledger, '4500000006'), 'the other POs are still valued');
   const { db: bad, load_id: badLoad } = await database(t);
   await bad.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'eu' }).where({ load_id: badLoad, EBELN: '4500000001' }));
-  await assert.rejects(poLedger(bad, badLoad, '2026'), /company or PO currency is missing: "S001": PO currency "eu" \(1 POs\)/);
+  // A present but malformed PO currency is the named malformed_value STOP (F7 review), raw code in the record.
+  await assert.rejects(poLedger(bad, badLoad, '2026'), (error) => error.code === 'malformed_value'
+    && error.records[0].company_code === 'S001' && error.records[0].table_name === 'EKKO'
+    && error.records[0].field_name === 'WAERS' && error.records[0].document === '4500000001'
+    && error.records[0].value === 'eu');
   const { db: other, load_id: otherLoad } = await database(t);
   await other.run(UPDATE('jod.raw.EKKO').set({ BUKRS: 'ZZ99' }).where({ load_id: otherLoad, EBELN: '4500000001' }));
-  await assert.rejects(poLedger(other, otherLoad, '2026'), /missing: "ZZ99": company not in T001 \(1 POs\)/);
+  // A company with no T001 row is the named company_currency_missing STOP, naming the company.
+  await assert.rejects(poLedger(other, otherLoad, '2026'), (error) => error.code === 'company_currency_missing'
+    && error.records[0].company_code === 'ZZ99' && error.records[0].table_name === 'T001'
+    && error.records[0].field_name === 'WAERS');
 });
 
 test('a PO with a blank or 00000000 date is listed as blank mandatory date in every year, never forced into one', async (t) => {
@@ -194,9 +210,12 @@ test('a PO with a blank or 00000000 date is listed as blank mandatory date in ev
   const ledger = await poLedger(db, load_id, '2026');
   assert.equal(line(ledger, '4500000001'), undefined, 'and it is not valued');
   assert.ok(ledger.lines.every((row) => row.document_date.startsWith('2026')), 'no line gets a fake period');
-  // A date that is present but malformed is still a refusal, not a listing.
+  // A date that is present but malformed is still a refusal, not a listing: the named
+  // malformed_value STOP naming EKKO/BEDAT (F7 review), never the bare sapDate sentence.
   await db.run(UPDATE('jod.raw.EKKO').set({ BEDAT: '20261340' }).where({ load_id, EBELN: '4500000001' }));
-  await assert.rejects(poLedger(db, load_id, '2026'), /Invalid SAP date/);
+  await assert.rejects(poLedger(db, load_id, '2026'), (error) => error.code === 'malformed_value'
+    && error.records[0].table_name === 'EKKO' && error.records[0].field_name === 'BEDAT'
+    && error.records[0].document === '4500000001' && error.records[0].value === '20261340');
 });
 
 test('a PO with a blank vendor keeps its line under the NO_SUPPLIER bucket', async (t) => {
@@ -212,8 +231,12 @@ test('a malformed mandatory PO date refuses even when its year is not the reques
   const { db, load_id } = await database(t);
   await db.run(UPDATE('jod.raw.EKKO').set({ BEDAT: '20261340' }).where({ load_id, EBELN: '4500000001' }));
   // The year filter runs after validation: a bad date of another year must not be silently skipped.
-  await assert.rejects(poLedger(db, load_id, '2025'), /Invalid SAP date/);
-  await assert.rejects(poLedger(db, load_id, '2026'), /Invalid SAP date/);
+  // Both cohorts refuse with the same named malformed_value STOP (F7 review).
+  const malformedBedat = (error) => error.code === 'malformed_value'
+    && error.records[0].table_name === 'EKKO' && error.records[0].field_name === 'BEDAT'
+    && error.records[0].value === '20261340';
+  await assert.rejects(poLedger(db, load_id, '2025'), malformedBedat);
+  await assert.rejects(poLedger(db, load_id, '2026'), malformedBedat);
 });
 
 test('a listed return with a negative net keeps its exact signed contributions and is never a marker', async (t) => {

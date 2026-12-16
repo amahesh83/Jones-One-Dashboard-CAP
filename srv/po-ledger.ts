@@ -5,29 +5,41 @@ import cds from '@sap/cds';
 import { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { calculateReceivedEvent } from './measures/received.ts';
 import { knownSource } from './load-source.ts';
-import { currencyPlaces, sapBlank, sapDate, SAP_DATS_BLANK, tcurxCompleteForLoad } from './source-values.ts';
+import { sapBlank, SAP_DATS_BLANK, tcurxCompleteForLoad } from './source-values.ts';
 import { addTo } from './group.ts';
 import { NO_SUPPLIER } from './measures/po-counts.ts';
-import { selectCount } from '../load/sql.ts';
+import { ambiguousTcurfRecord, assertIndicator, compositeValue, dateProblem, loadYearFor, orphanClassByEkbe, parseRawAmount, rawCurrencyCode, rawCurrencyPlaces, stopped, type RawContext } from './problem-values.ts';
+import { RunProblem, type ProblemRecord } from './run-problems.ts';
+import { selectQuoted } from '../load/sql.ts';
 
 const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
 const flag = (value: unknown): 'Y' | 'N' => (value === 'X' ? 'Y' : 'N');
 const ZERO: Decimal = { coefficient: 0n, scale: 0 };
-const iso = (value: string): string => `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
 /** SAP's blank DATS value, for the cohort test only: a PO with no date is never assigned to a year. */
 const blankDats = (value: unknown): boolean => sapBlank(value) || String(value).trim() === SAP_DATS_BLANK;
 /** PO numbers per block of item and history reads. */
 export const LEDGER_BLOCK = 2000;
 
-/** TCURF stores the validity date inverted (99999999 minus the date). */
+/**
+ * TCURF stores the validity date inverted (99999999 minus the date). The non-throwing form is
+ * what the ledger uses: an unreadable GDATU becomes the caller's named `malformed_value` STOP
+ * with the line's company and keys (the bare sentence this replaced was caught and relabelled
+ * at the one call site, invisible to the F7 guard). The exported throwing form stays for any
+ * other caller and now throws that same named problem (no company/document context available).
+ */
+function factorDateOrNull(value: unknown): string | null {
+  const text = String(value ?? '');
+  if (!/^\d{8}$/.test(text)) return null;
+  const checked = dateProblem(String(99_999_999 - Number(text)).padStart(8, '0'), { table_name: 'TCURF', field_name: 'GDATU' });
+  return checked.kind === 'ok' ? checked.iso : null;
+}
+
 export function factorDate(value: string): string {
-  if (!/^\d{8}$/.test(value)) throw new Error('TCURF date is invalid');
-  const inverted = String(99_999_999 - Number(value)).padStart(8, '0');
-  const result = iso(inverted);
-  if (Number.isNaN(Date.parse(`${result}T00:00:00Z`)) || new Date(`${result}T00:00:00Z`).toISOString().slice(0, 10) !== result) {
-    throw new Error('TCURF date is invalid');
+  const valid = factorDateOrNull(value);
+  if (valid === null) {
+    throw new RunProblem('malformed_value', [{ table_name: 'TCURF', field_name: 'GDATU', value: String(value ?? '') }]);
   }
-  return result;
+  return valid;
 }
 
 export interface LedgerLine {
@@ -65,7 +77,18 @@ export interface LedgerExclusion {
   document?: LedgerExclusionAmount;
   local?: LedgerExclusionAmount;
 }
-export interface Ledger { lines: LedgerLine[]; excluded: LedgerExclusion[] }
+export interface Ledger {
+  lines: LedgerLine[];
+  excluded: LedgerExclusion[];
+  /**
+   * Window orphans listed (F7, DQ-18): EKPO/EKKN/EKET children whose parent PO is not in this load
+   * but whose EKBE evidence is only in another year, so the parent sits outside the load window.
+   * Complete records (never capped), carried beside `excluded` because they have no company,
+   * currency or period and so no control contribution; the ledger-based builds persist them as
+   * `orphan_item` RunProblems (keyed by run) and DataNotes (keyed by load) like the exclusions.
+   */
+  orphanRecords: ProblemRecord[];
+}
 
 /**
  * Builds the ledger for the PO cohort of `year` (PO date in the year; every PO of the load when no year is given; a PO
@@ -88,12 +111,58 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     read('EKKO'), read('T001'), read('TCURF'),
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id, source: load.source })),
   ]);
-  // An item without a header anywhere in the load is a broken load, whatever its year: counted inside the database, not read.
+  // Window orphans (F7, DQ-18): an EKPO item, EKKN account line or EKET schedule line whose parent is nowhere in this
+  // load. The EKBE evidence for the same PO decides (§11.2 F7): history in the load's year (`LoadHeader`
+  // year) means the parent belongs to this window and the load is broken (STOP, capped 20 + total);
+  // only other-year history means the parent sits in an earlier slice (LIST, complete records in
+  // `orphanRecords`); no history proves nothing (STOP). Orphan keys are counted inside the database
+  // (NOT EXISTS), then only the orphan keys and their EKBE years are read.
   if (!/^[0-9a-f-]{36}$/.test(load_id) || !/^\d{3}$/.test(String(load.client)) || !knownSource(load.source)) throw new Error('PO ledger load key is not plain');
-  const orphans = await selectCount(db,
-    `SELECT COUNT(*) AS n FROM jod_raw_EKPO i WHERE i.load_id = '${load_id}' AND i.source = '${load.source}' AND i.MANDT = '${load.client}' ` +
-    `AND NOT EXISTS (SELECT 1 FROM jod_raw_EKKO h WHERE h.load_id = i.load_id AND h.source = i.source AND h.MANDT = i.MANDT AND h.EBELN = i.EBELN)`);
-  if (orphans) throw new Error('PO ledger item has no header');
+  const loadYear = await loadYearFor(db, load_id);
+  const orphanKeys = async (child: string, parent: string, aliases: string[] = []): Promise<Array<Record<string, string>>> => {
+    const extra = aliases.map((alias) => `, i.${alias} AS "${alias}"`).join('');
+    // EKPO (the parent of EKKN/EKET) is keyed by EBELN+EBELP; EKKO (EKPO's parent) by EBELN alone.
+    const parentKey = parent === 'EKPO' ? ' AND p.EBELP = i.EBELP' : '';
+    const rows = await selectQuoted(db,
+      `SELECT i.EBELN AS "EBELN", i.EBELP AS "EBELP"${extra} FROM jod_raw_${child} i ` +
+      `WHERE i.load_id = '${load_id}' AND i.source = '${load.source}' AND i.MANDT = '${load.client}' ` +
+      `AND NOT EXISTS (SELECT 1 FROM jod_raw_${parent} p WHERE p.load_id = i.load_id AND p.source = i.source AND p.MANDT = i.MANDT AND p.EBELN = i.EBELN${parentKey})`,
+      ['EBELN', 'EBELP', ...aliases]);
+    return rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, String(v ?? '')])));
+  };
+  const orphanRecords: ProblemRecord[] = [];
+  const orphanStops: ProblemRecord[] = [];
+  const classifyOrphans = async (table: string, rows: Array<Record<string, string>>): Promise<void> => {
+    if (!rows.length) return;
+    const yearsByPo = new Map<string, string[]>();
+    const poNumbers = [...new Set(rows.map((row) => row.EBELN))];
+    for (let at = 0; at < poNumbers.length; at += 500) {
+      const history = await db.run(SELECT.from('jod.raw.EKBE').columns('EBELN', 'GJAHR')
+        .where({ load_id, source: load.source, MANDT: load.client, EBELN: { in: poNumbers.slice(at, at + 500) } }));
+      for (const row of history) addTo(yearsByPo, String(row.EBELN), String(row.GJAHR));
+    }
+    for (const row of rows) {
+      // Only a well-formed year is EKBE evidence: a blank/malformed year proves no other-year slice.
+      const years = (yearsByPo.get(row.EBELN) ?? []).filter((year) => /^\d{4}$/.test(year));
+      const inLoadYear = loadYear !== null && years.includes(loadYear);
+      const evidence = compositeValue({
+        ...(table === 'EKET' ? { etenr: row.ETENR ?? '' } : {}),
+        ...(table === 'EKKN' ? { zekkn: row.ZEKKN ?? '' } : {}),
+        ekbe_in_load_year: inLoadYear && loadYear ? loadYear : null, ekbe_any: years.length ? 'yes' : 'no',
+      });
+      const record: ProblemRecord = {
+        table_name: table, field_name: 'EBELN', document: row.EBELN,
+        item: table === 'EKKN' ? `${row.EBELP}-${row.ZEKKN}` : row.EBELP, value: evidence,
+      };
+      // No load year to judge by (missing LoadHeader): every orphan STOPs, whatever the evidence.
+      if (loadYear === null || orphanClassByEkbe(inLoadYear, years.length > 0) === 'stop') orphanStops.push(record);
+      else orphanRecords.push(record);
+    }
+  };
+  await classifyOrphans('EKPO', await orphanKeys('EKPO', 'EKKO'));
+  await classifyOrphans('EKKN', await orphanKeys('EKKN', 'EKPO', ['ZEKKN']));
+  await classifyOrphans('EKET', await orphanKeys('EKET', 'EKPO', ['ETENR']));
+  if (orphanStops.length) throw stopped('orphan_item', orphanStops);
   // TCURX on QAS holds rows that are not currencies in use (keys like '11'..'14' with 11..14 places). Only a currency this ledger
   // really values has to have usable places, so the check runs when a currency is looked up, never on the whole table
   // (the first full run on jod-dev refused every PO measure because of those rows). The shared helper
@@ -103,10 +172,17 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   const places: Record<string, unknown> = {};
   for (const row of currencies) places[String(row.CURRKEY)] = row.CURRDEC;
   // A blank PO currency is listed as 'blank PO currency', never valued, so its places are never used;
-  // the 2 here only keeps that listing flow identical to the pre-F1 copy.
-  const decimals = (currency: string): number => sapBlank(currency) ? 2 : currencyPlaces(currency, places, tcurxComplete);
+  // the 2 here only keeps that listing flow identical to the pre-F1 copy. A used currency goes through
+  // rawCurrencyPlaces (F7): an incomplete TCURX extract is `reference_table_incomplete`, an unusable
+  // CURRDEC a `malformed_value` -- both named STOPs, never the helper's bare sentences.
+  const decimals = (currency: string, ctx: RawContext): number => sapBlank(currency) ? 2
+    : rawCurrencyPlaces(currency, places, tcurxComplete, { ...ctx, table_name: 'TCURX', field_name: 'CURRDEC' });
   // SAP stores amounts with two decimals; the external amount is the stored one shifted by the currency's places.
-  const external = (stored: unknown, currency: string): Decimal => shiftDecimal(parseDecimal(String(stored)), 2 - decimals(currency));
+  // A blank or malformed stored amount is a named STOP (DQ-9/16): parseRawAmount with the caller's context.
+  const external = (stored: unknown, currency: string, ctx: RawContext): Decimal =>
+    shiftDecimal(parseRawAmount(stored, ctx), 2 - decimals(currency, ctx));
+  const currencyCtx = (currency: unknown): { currency_document?: string } =>
+    (/^[A-Z]{3}$/.test(String(currency ?? '')) ? { currency_document: String(currency) } : {});
   const companyCurrency = new Map<string, string>(companies.map((row: any) => [row.BUKRS, row.WAERS]));
   const byPair = new Map<string, any[]>();
   for (const factor of factors) {
@@ -118,10 +194,23 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   // must refuse, never be silently skipped because its year prefix does not match the requested year
   // (ruling 2). A blank date stays blank (no year, period unknown).
   const poDates = new Map<string, string | null>();
-  for (const order of orders.values()) poDates.set(String(order.EBELN), sapDate(order.BEDAT));
+  for (const order of orders.values()) {
+    // Wired through dateProblem (F7 review): a present but malformed BEDAT is the named
+    // malformed_value STOP with the header's company and PO number, never the bare helper
+    // sentence the direct call used to escape with. Blank (incl. 00000000) stays null.
+    const checked = dateProblem(order.BEDAT, {
+      company_code: order.BUKRS ? String(order.BUKRS) : undefined,
+      table_name: 'EKKO', field_name: 'BEDAT',
+      document: order.EBELN ? String(order.EBELN) : undefined,
+    });
+    if (checked.kind === 'invalid') throw checked.problem;
+    poDates.set(String(order.EBELN), checked.kind === 'ok' ? checked.iso : null);
+  }
 
   const lines: LedgerLine[] = [];
   const excluded: LedgerExclusion[] = [];
+  // Ambiguous TCURF rates (DQ-21): collected per affected line, thrown capped (20 + total) after the cohort.
+  const ambiguousRecords: ProblemRecord[] = [];
   // The cohort: the POs dated in the year (every PO when no year is given). A PO with a blank (or 00000000) date is
   // always in the cohort: it is listed as 'blank mandatory date' once per pass, never assigned to a year, and never
   // duplicated (each PO header enters this map once). PO-number order, cut into blocks.
@@ -135,7 +224,8 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     ]);
     ledgerBlock(items, events);
   }
-  return { lines, excluded };
+  if (ambiguousRecords.length) throw stopped('ambiguous_rate', ambiguousRecords);
+  return { lines, excluded, orphanRecords };
 
   function ledgerBlock(items: any[], events: any[]): void {
   const history = new Map<string, any[]>();
@@ -151,24 +241,46 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     // which takes precedence over 'no PO rate' so the cause is not hidden. A currency that is present but malformed,
     // or a company without a usable currency, still stops the load.
     const blankCurrency = sapBlank(order.WAERS);
-    if (!local || !/^[A-Z]{3}$/.test(local) || (!blankCurrency && !/^[A-Z]{3}$/.test(order.WAERS))) {
-      throw new Error(`PO ledger company or PO currency is missing: ${currencyOffenders(cohort.map((number) => orders.get(number)), companyCurrency)}`);
+    // Company currency is configuration (F7 review): missing or blank is the named
+    // company_currency_missing STOP, a present but malformed code (company or PO) is
+    // malformed_value — both naming the company, table/field, PO and line and the raw code.
+    // A blank PO currency stays listed below ('blank PO currency'), never valued.
+    if (local == null || sapBlank(local)) {
+      throw new RunProblem('company_currency_missing', [{
+        company_code: String(order.BUKRS), table_name: 'T001', field_name: 'WAERS',
+        document: String(item.EBELN), item: String(item.EBELP),
+      }]);
+    }
+    // Validation only: the validated text is `local`/`order.WAERS` themselves below.
+    rawCurrencyCode(local, {
+      company_code: String(order.BUKRS), table_name: 'T001', field_name: 'WAERS',
+      document: String(item.EBELN), item: String(item.EBELP),
+    });
+    if (!blankCurrency) {
+      rawCurrencyCode(order.WAERS, {
+        company_code: String(order.BUKRS), table_name: 'EKKO', field_name: 'WAERS',
+        document: String(item.EBELN), item: String(item.EBELP),
+      });
     }
     const category = CATEGORIES[order.BSTYP] ?? 'UNKNOWN';
+    assertIndicator(item.LOEKZ, ['', 'L', 'S'], { company_code: String(order.BUKRS), table_name: 'EKPO',
+      field_name: 'LOEKZ', document: String(item.EBELN), item: String(item.EBELP) });
     const deletion = item.LOEKZ ?? '';
-    if (!['', 'L', 'S'].includes(deletion)) throw new Error('Unknown LOEKZ deletion indicator');
     const state = deletion === 'L' ? 'DELETED' : order.MEMORY === 'X' ? 'HELD' : deletion === 'S' ? 'BLOCKED' : order.FRGRL === 'X' ? 'UNRELEASED' : 'ACTIVE';
     const returned = item.RETPO === 'X';
     // The measure's own invoice-expected flag (openCommitment.ts openFor): 'Y' only for REPOS X, so a blank
     // REPOS is 'N' (not expected) exactly as in the measure, never read as "not N".
     const invoiceExpected = flag(item.REPOS);
-    const documentPlaces = decimals(order.WAERS);
-    const localPlaces = decimals(local);
+    const documentPlaces = decimals(order.WAERS, { company_code: String(order.BUKRS), table_name: 'EKKO',
+      field_name: 'WAERS', document: String(item.EBELN), item: String(item.EBELP) });
+    const localPlaces = decimals(local, { company_code: String(order.BUKRS), table_name: 'T001',
+      field_name: 'WAERS', document: String(item.EBELN), item: String(item.EBELP) });
     const fix = (value: Decimal, places: number) => toFixedDecimal(value, places);
     // A blank (or 00000000) PO date is listed, never forced into a year or a sentinel date: it belongs to no period.
     const poDate = poDates.get(item.EBELN)!;
     const period = poDate?.slice(0, 7) ?? undefined;
-    const net = external(item.NETWR, order.WAERS);
+    const net = external(item.NETWR, order.WAERS, { company_code: String(order.BUKRS), table_name: 'EKPO',
+      field_name: 'NETWR', document: String(item.EBELN), item: String(item.EBELP), ...currencyCtx(order.WAERS) });
     // What the line would add to the DOCUMENT control: its own net, whenever the PO currency is a
     // usable code (a negative net is exact too: the controls need its signed value). The LOCAL amount
     // is exact only when the line needs no rate (same currency, or a zero net), or when the PO's rate
@@ -236,11 +348,23 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     let rate: { exchange_rate: string; from_factor: string; to_factor: string } | null = null;
     if (order.WAERS !== local) {
       const matching = (byPair.get(`M\0${order.WAERS}\0${local}`) ?? [])
-        .map((factor: any) => ({ factor, valid: factorDate(String(factor.GDATU)) }))
+        .map((factor: any) => {
+          const valid = factorDateOrNull(factor.GDATU);
+          if (valid === null) {
+            throw new RunProblem('malformed_value', [{ company_code: String(order.BUKRS), table_name: 'TCURF',
+              field_name: 'GDATU', document: String(item.EBELN), item: String(item.EBELP), value: String(factor.GDATU ?? '') }]);
+          }
+          return { factor, valid };
+        })
         .filter(({ valid }) => valid <= poDate).sort((a, b) => b.valid.localeCompare(a.valid));
-      if (matching.length > 1 && matching[0].valid === matching[1].valid) throw new Error('PO ledger has ambiguous TCURF factors');
       const rateValue = Number(order.WKURS);
-      if (matching.length && order.WKURS != null && rateValue !== 0) {
+      if (matching.length > 1 && matching[0].valid === matching[1].valid) {
+        // Ambiguous rate (DQ-21): name every colliding line this build in the thrown STOP (capped 20 + total).
+        ambiguousRecords.push(ambiguousTcurfRecord({ company_code: String(order.BUKRS), table_name: 'TCURF',
+          field_name: 'GDATU', document: String(item.EBELN), item: String(item.EBELP) },
+          `${order.WAERS}/${local}`, matching[0].valid,
+          matching.filter((entry) => entry.valid === matching[0].valid).map((entry) => entry.factor)));
+      } else if (matching.length && order.WKURS != null && rateValue !== 0) {
         rate = { exchange_rate: String(order.WKURS), from_factor: String(matching[0].factor.FFACT), to_factor: String(matching[0].factor.TFACT) };
       }
     }
@@ -263,9 +387,11 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
 
     let receivedDocument = ZERO; let receivedLocal = ZERO; let invoicedDocument = ZERO; let invoicedLocal = ZERO;
     if (!reason) {
-      const price = shiftDecimal(parseDecimal(String(item.NETPR)), 2 - documentPlaces);
+      const price = shiftDecimal(parseRawAmount(item.NETPR, { company_code: String(order.BUKRS), table_name: 'EKPO',
+        field_name: 'NETPR', document: String(item.EBELN), item: String(item.EBELP), ...currencyCtx(order.WAERS) }), 2 - documentPlaces);
       for (const event of history.get(`${item.EBELN}\0${item.EBELP}`) ?? []) {
-        if (!['S', 'H'].includes(event.SHKZG)) throw new Error('PO ledger debit/credit indicator is invalid');
+        assertIndicator(event.SHKZG, ['S', 'H'], { company_code: String(order.BUKRS), table_name: 'EKBE',
+          field_name: 'SHKZG', document: String(item.EBELN), item: String(item.EBELP) });
         const sign = event.SHKZG === 'H' ? -1n : 1n;
         // History in another currency than the line's: the whole line is listed (oracle rule), not partly valued.
         if (event.HSWAE !== local || (event.VGABE === '2' && event.WAERS !== order.WAERS)) { reason = 'history currency'; break; }
@@ -274,7 +400,10 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
           receivedDocument = addDecimal(receivedDocument, parseDecimal(valued.amount_document));
           receivedLocal = addDecimal(receivedLocal, parseDecimal(valued.amount_local));
         } else {
-          const document = external(event.WRBTR, event.WAERS); const localAmount = external(event.DMBTR, event.HSWAE);
+          const document = external(event.WRBTR, event.WAERS, { company_code: String(order.BUKRS), table_name: 'EKBE',
+            field_name: 'WRBTR', document: String(item.EBELN), item: String(item.EBELP), ...currencyCtx(event.WAERS) });
+          const localAmount = external(event.DMBTR, event.HSWAE, { company_code: String(order.BUKRS), table_name: 'EKBE',
+            field_name: 'DMBTR', document: String(item.EBELN), item: String(item.EBELP), ...currencyCtx(event.HSWAE) });
           invoicedDocument = addDecimal(invoicedDocument, { coefficient: document.coefficient * sign, scale: document.scale });
           invoicedLocal = addDecimal(invoicedLocal, { coefficient: localAmount.coefficient * sign, scale: localAmount.scale });
         }
@@ -323,8 +452,9 @@ export function ledgerNotes(load_id: string, measure: string, excluded: LedgerEx
   return [...counts.values()].map((note) => ({ load_id, measure, ...note }));
 }
 
-// Diagnosis for the refusal above: the distinct company / currency pairs that are unusable among the cohort's POs, with PO counts.
-// Codes only (company code, currency key, how it fails), never a PO number or an amount.
+// Diagnosis over a cohort's POs: the distinct company / currency pairs that are unusable, with PO counts.
+// Codes only (company code, currency key, how it fails), never a PO number or an amount. Kept exported
+// for tests/diagnosis; the ledger refusal itself is the named STOP in ledgerBlock above (F7 review).
 export function currencyOffenders(orders: any[], companyCurrency: Map<string, string>, limit = 8): string {
   const found = new Map<string, number>();
   for (const order of orders) {

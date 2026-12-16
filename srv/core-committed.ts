@@ -3,7 +3,8 @@ import { ledgerNotes, poLedger } from './po-ledger.ts';
 import { ledgerDataNotes, ledgerMarkers, ledgerReconciliation, persistLedgerProblems, type LedgerReconciliation } from './po-reconciliation.ts';
 import { calculateCommitted, type CommittedControl, type CommittedRow, type ControlMarker } from './measures/committed.ts';
 import { parseDecimal, toFixedDecimal } from './measures/decimal.ts';
-import { currencyPlaces, tcurxCompleteForLoad } from './source-values.ts';
+import { tcurxCompleteForLoad } from './source-values.ts';
+import { rawCurrencyPlaces } from './problem-values.ts';
 
 const SETTINGS = { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] };
 
@@ -41,7 +42,13 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
   const companyCurrency = Object.fromEntries(companies.map((row: any) => [row.BUKRS, row.WAERS]));
   const places = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
-  const decimals = (currency: string): number => currencyPlaces(currency, places, tcurxComplete);
+  // One company per currency, for the named record of a TCURX STOP (first line that uses it).
+  const currencyCompany = new Map<string, string>();
+  for (const line of ledger.lines) for (const currency of [line.currency_document, line.currency_local]) {
+    if (!currencyCompany.has(currency)) currencyCompany.set(currency, line.company_code);
+  }
+  const decimals = (currency: string): number => rawCurrencyPlaces(currency, places, tcurxComplete,
+    { company_code: currencyCompany.get(currency), table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
   const rows: CommittedRow[] = ledger.lines.map((line) => ({
     company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
     document_date: line.document_date, document_category: line.document_category, item_state: line.item_state,
@@ -104,10 +111,10 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
     // Lines the ledger could not value: kept as counts per company and reason, never dropped silently.
     const notes = ledgerNotes(load_id, 'committed', ledger.excluded);
     if (notes.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(notes));
-    const data = ledgerDataNotes(load_id, 'committed', ledger.excluded);
+    const data = ledgerDataNotes(load_id, 'committed', ledger.excluded, ledger.orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
   // Record level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
-  await persistLedgerProblems(db, options.run_id, 'committed', ledger.excluded);
+  await persistLedgerProblems(db, options.run_id, 'committed', ledger.excluded, ledger.orphanRecords);
   return listed;
 }

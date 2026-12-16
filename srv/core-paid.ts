@@ -2,8 +2,9 @@ import cds from '@sap/cds';
 import { calculatePaidDetails, classifyPaidRow, paidRowSign, type PaidClass, type PaymentRow } from './measures/paid.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
-import { currencyPlaces, sapBlank, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
-import { RunProblem } from './run-problems.ts';
+import { sapBlank, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
+import { RunProblem, type ProblemRecord } from './run-problems.ts';
+import { assertIndicator, compositeValue, dateProblem, loadYearFor, orphanClassByGjahr, parseRawAmount, rawCurrencyPlaces, stopped, type RawContext } from './problem-values.ts';
 import { contribution, type ExceptionContribution, type MeasureException } from './measure-exceptions.ts';
 
 const PAYMENT_TYPES = new Set(['ZP', 'KZ']);
@@ -22,20 +23,38 @@ interface DaySource { table_name: string; row: any; field_name: string }
 const sapDay = (value: unknown, source?: DaySource): string | undefined => {
   const text = String(value ?? '');
   if (!/^\d{8}$/.test(text) || text === '00000000') return undefined;
+  const ctx: RawContext = {
+    company_code: source?.row?.BUKRS ? String(source.row.BUKRS) : undefined,
+    table_name: source?.table_name ?? 'BKPF', field_name: source?.field_name ?? 'BUDAT',
+    document: source?.row?.BELNR ? String(source.row.BELNR) : undefined,
+    item: source?.row?.BUZEI ? String(source.row.BUZEI) : undefined,
+  };
   // A present date in year 0000 is malformed, never a real day: only 00000000 is blank (§11.1 #3).
   // JavaScript's Date accepts 0000-01-01, so without this it would be counted as a month that never was.
   if (text.startsWith('0000')) {
-    throw new RunProblem('malformed_value', [{
-      company_code: source?.row?.BUKRS ? String(source.row.BUKRS) : undefined,
-      table_name: source?.table_name ?? 'BKPF', field_name: source?.field_name ?? 'BUDAT',
-      document: source?.row?.BELNR ? String(source.row.BELNR) : undefined,
-      item: source?.row?.BUZEI ? String(source.row.BUZEI) : undefined, value: text,
-    }]);
+    const record: ProblemRecord = {
+      company_code: ctx.company_code, table_name: ctx.table_name, field_name: ctx.field_name,
+      document: ctx.document, item: ctx.item, value: text,
+    };
+    for (const key of Object.keys(record) as (keyof ProblemRecord)[]) if (record[key] === undefined) delete record[key];
+    throw new RunProblem('malformed_value', [record]);
   }
-  const day = `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
-  const date = new Date(`${day}T00:00:00Z`);
-  if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== day) throw new Error('Paid source date is invalid');
-  return day;
+  // An unusable present date is the shared named malformed_value STOP (F7 review, DQ-16), with
+  // the source row's company/document/line: never the bare sentence this helper used to throw.
+  const checked = dateProblem(text, ctx);
+  if (checked.kind === 'invalid') throw checked.problem;
+  return checked.kind === 'ok' ? checked.iso : undefined;
+};
+
+/**
+ * A down-payment line's SHKZG selects whether the row is counted, so it is validated first:
+ * a blank or unknown indicator is a broken extract (unknown_code STOP naming the line), never
+ * a silent drop (F7 review, DQ-13). H stays allowed and keeps the existing selection rules.
+ */
+const assertDownPaymentIndicator = (item: any): void => {
+  if (!DOWN_PAYMENTS.has(String(item.UMSKZ ?? ''))) return;
+  assertIndicator(item.SHKZG, ['S', 'H'], { company_code: String(item.BUKRS), table_name: 'BSIK/BSAK',
+    field_name: 'SHKZG', document: String(item.BELNR), item: String(item.BUZEI) });
 };
 
 const headerKey = (row: any) => `${row.BUKRS}\0${row.GJAHR}\0${row.BELNR}`;
@@ -109,9 +128,11 @@ function reversalPairs(headers: any[], byNumber: Map<string, any[]>, itemsByDocu
   return pairs;
 }
 
-function externalAmount(value: unknown, currency: string, decimals: TcurxPlaces, tcurxComplete: boolean): string {
-  const places = currencyPlaces(currency, decimals, tcurxComplete);
-  return toFixedDecimal(shiftDecimal(parseDecimal(String(value)), 2 - places), places);
+function externalAmount(value: unknown, currency: string, decimals: TcurxPlaces, tcurxComplete: boolean, ctx: RawContext): string {
+  // TCURX split (F7): an incomplete extract or an unusable CURRDEC is a named STOP, never a bare sentence.
+  const places = rawCurrencyPlaces(currency, decimals, tcurxComplete, { ...ctx, table_name: 'TCURX', field_name: 'CURRDEC' });
+  // A blank or malformed stored amount is a named STOP too (DQ-9/16), never a zero.
+  return toFixedDecimal(shiftDecimal(parseRawAmount(value, ctx), 2 - places), places);
 }
 
 /** What a Paid build lists and leaves out: exception-only, no CORE row. */
@@ -154,10 +175,31 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   const itemsByDocument = new Map<string, any[]>();
   const clearedBy = new Map<string, any[]>();
   const seen = new Set<string>();
+  const exceptions: MeasureException[] = [];
+  // Window orphans (F7): a vendor line whose accounting header is not in this load is judged by
+  // its own GJAHR against the load year (read once, only when an orphan is actually met).
+  let paidLoadYear: string | null | undefined;
+  const paidOrphanClass = async (gjahr: unknown) => {
+    if (paidLoadYear === undefined) paidLoadYear = await loadYearFor(db, load_id);
+    return orphanClassByGjahr(gjahr, paidLoadYear);
+  };
   for (const item of source) {
     if (seen.has(itemKey(item))) throw new Error('A Paid vendor item is both open and cleared');
     seen.add(itemKey(item));
-    if (!headerByKey.has(headerKey(item))) throw new Error('Paid vendor item has no accounting document header');
+    if (!headerByKey.has(headerKey(item))) {
+      const cls = await paidOrphanClass(item.GJAHR);
+      const record = {
+        company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name: 'BELNR',
+        document: String(item.BELNR), item: String(item.BUZEI),
+        value: compositeValue({ gjahr: item.GJAHR == null ? null : String(item.GJAHR) }),
+      };
+      if (cls === 'malformed') {
+        throw new RunProblem('malformed_value', [{ ...record, field_name: 'GJAHR', value: String(item.GJAHR ?? 'blank') }]);
+      }
+      if (cls === 'stop') throw stopped('orphan_item', [record]);
+      exceptions.push({ code: 'orphan_item', record, contributions: [] });
+      continue;
+    }
     addTo(itemsByDocument, headerKey(item), item);
     const when = sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' });
     if (item.AUGBL && when) {
@@ -170,32 +212,31 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
 
   const rows: any[] = [];
-  const exceptions: MeasureException[] = [];
   // Items a payment or reversal rule has already emitted: the clearing loop never emits them again (it would be
   // the same source line twice under two rules). Genuine duplicates between clearing groups still stop in measures/paid.
   const owned = new Set<string>();
-  const placeOf = (currency: string) => currencyPlaces(currency, decimals, tcurxComplete);
+  const placeOf = (currency: string, ctx: RawContext) => rawCurrencyPlaces(currency, decimals, tcurxComplete,
+    { ...ctx, table_name: 'TCURX', field_name: 'CURRDEC' });
   const signedText = (gross: string, sign: number, places: number): string => {
     const amount = parseDecimal(gross);
     return toFixedDecimal(sign < 0 ? { ...amount, coefficient: -amount.coefficient } : amount, places);
   };
+  const amountCtx = (item: any, field_name: string, currency: string): RawContext => ({
+    company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name,
+    document: String(item.BELNR), item: String(item.BUZEI), currency_document: currency,
+  });
   const amountOf = (item: any, basis: 'DOCUMENT' | 'LOCAL', currency: string): string => {
-    const raw = basis === 'DOCUMENT' ? item.WRBTR : item.DMBTR;
-    if (sapBlank(raw)) {
-      throw new RunProblem('blank_amount_text', [{ company_code: String(item.BUKRS), table_name: 'BSIK/BSAK',
-        field_name: basis === 'DOCUMENT' ? 'WRBTR' : 'DMBTR', document: String(item.BELNR), item: String(item.BUZEI) }]);
-    }
-    return externalAmount(raw, currency, decimals, tcurxComplete);
+    const field = basis === 'DOCUMENT' ? 'WRBTR' : 'DMBTR';
+    return externalAmount(basis === 'DOCUMENT' ? item.WRBTR : item.DMBTR, currency, decimals, tcurxComplete, amountCtx(item, field, currency));
   };
   const listEvent = (code: string, item: any, header: any, entryType: string, eventDate: string | undefined, reversal: boolean, eventKey: string) => {
     owned.add(itemKey(item));
     const company = String(item.BUKRS);
     const debitCredit = String(item.SHKZG ?? '');
-    // A listed row is never valued from an indicator the counted path would refuse: an unknown code is a STOP.
-    if (!['S', 'H'].includes(debitCredit)) {
-      throw new RunProblem('malformed_value', [{ company_code: company, table_name: 'BSIK/BSAK', field_name: 'SHKZG',
-        document: String(item.BELNR), item: String(item.BUZEI), value: debitCredit || '(blank)' }]);
-    }
+    // A listed row is never valued from an indicator the counted path would refuse: an unknown code
+    // (a blank included) is `unknown_code`, a malformed shape `malformed_value`.
+    assertIndicator(item.SHKZG, ['S', 'H'], { company_code: company, table_name: 'BSIK/BSAK', field_name: 'SHKZG',
+      document: String(item.BELNR), item: String(item.BUZEI) });
     const documentCurrency = sourceText(item.WAERS);
     const local = localCurrency[company];
     const period = eventDate ? eventDate.slice(0, 7) : undefined;
@@ -223,7 +264,7 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
             contributions.push(contribution({ set: 'class', company_code: company, basis: 'UNVALUED', period, currency: 'XXX', entry_class: entryClass }));
             continue;
           }
-          const places = placeOf(currency);
+          const places = placeOf(currency, amountCtx(item, basis === 'DOCUMENT' ? 'WRBTR' : 'DMBTR', currency));
           const signed = signedText(amountOf(item, basis, currency), sign, places);
           if (basis === 'DOCUMENT') amountDocument = signed; else amountCurrency = currency;
           contributions.push(contribution({ set: 'total', company_code: company, basis, period, currency,
@@ -249,6 +290,9 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     owned.add(itemKey(item));
     const documentCurrency = sourceText(item.WAERS);
     const local = localCurrency[item.BUKRS];
+    // The valued path refuses exactly what the listed path refuses: an indicator outside S/H is a STOP.
+    assertIndicator(item.SHKZG, ['S', 'H'], { company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name: 'SHKZG',
+      document: String(item.BELNR), item: String(item.BUZEI) });
     if (!documentCurrency) throw new Error('Paid row with a blank currency reached valuation');
     if (!/^[A-Z]{3}$/.test(documentCurrency)) {
       throw new RunProblem('malformed_value', [{ company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name: 'WAERS',
@@ -260,8 +304,8 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     rows.push({
       company_code: item.BUKRS, payment_key: item.BELNR, line_key: item.BUZEI, source_year: String(item.GJAHR), event_key: eventKey,
       payment_date: eventDate, document_type: String(header?.BLART ?? ''), posting_key: String(item.BSCHL), debit_credit: item.SHKZG,
-      entry_type, reversal: reversal ? 'Y' : 'N', gross_document: externalAmount(item.WRBTR, documentCurrency, decimals, tcurxComplete),
-      currency_document: documentCurrency, gross_local: externalAmount(item.DMBTR, local, decimals, tcurxComplete), currency_local: local,
+      entry_type, reversal: reversal ? 'Y' : 'N', gross_document: externalAmount(item.WRBTR, documentCurrency, decimals, tcurxComplete, amountCtx(item, 'WRBTR', documentCurrency)),
+      currency_document: documentCurrency, gross_local: externalAmount(item.DMBTR, local, decimals, tcurxComplete, amountCtx(item, 'DMBTR', local)), currency_local: local,
     });
   };
   // One place for the blank rules: a malformed present currency stops, a blank currency or an undatable event is listed.
@@ -285,6 +329,8 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     const reversed = pair.header ? sapDay(pair.header.BUDAT, { table_name: 'BKPF', row: pair.header, field_name: 'BUDAT' }) : undefined;
     const originalItems = (itemsByDocument.get(originalKey) ?? []).filter((item) => {
       const special = String(item.UMSKZ ?? '');
+      // Validate before selecting: a down-payment row with a blank/unknown SHKZG must STOP, not vanish.
+      assertDownPaymentIndicator(item);
       return (paymentKey.get(String(item.BSCHL)) === true && !special) || (DOWN_PAYMENTS.has(special) && item.SHKZG === 'S');
     });
     const fallback = originalItems.map((item) => sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' })).find(Boolean);
@@ -318,9 +364,13 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
       const posting = String(item.BSCHL);
       const special = String(item.UMSKZ ?? '');
       if (DOWN_PAYMENT_REQUESTS.has(special)) continue;
-      if (DOWN_PAYMENTS.has(special) && item.SHKZG === 'S') {
-        emit(item, header, 'DOWN_PAYMENT', posted, false, String(header.BELNR));
-        continue;
+      if (DOWN_PAYMENTS.has(special)) {
+        // Validate before the S test: a blank/unknown SHKZG on a down-payment row is a STOP, never a silent drop.
+        assertDownPaymentIndicator(item);
+        if (item.SHKZG === 'S') {
+          emit(item, header, 'DOWN_PAYMENT', posted, false, String(header.BELNR));
+          continue;
+        }
       }
       if (special || paymentKey.get(posting) !== true) continue;
       // Open payments on account have neither clearing nor explicit invoice evidence (P8).
@@ -359,7 +409,10 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   // TCURX lists only the currencies that are NOT two places (EUR has no row), so a currency used here without a row has 2 places.
   // Junk rows for currencies nobody uses (QAS has keys like '11'..'14') are never looked at.
   const usedPlaces: Record<string, number> = {};
-  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) usedPlaces[currency] = currencyPlaces(currency, decimals, tcurxComplete);
+  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) {
+    usedPlaces[currency] = rawCurrencyPlaces(currency, decimals, tcurxComplete, { company_code: row.company_code,
+      table_name: 'TCURX', field_name: 'CURRDEC', document: row.payment_key, item: row.line_key, currency_document: currency });
+  }
   const { items } = calculatePaidDetails(rows, usedPlaces);
   const entries = items.map((item) => ({
     load_id, company_code: item.company_code, basis: item.basis, currency: item.currency, month: item.month,

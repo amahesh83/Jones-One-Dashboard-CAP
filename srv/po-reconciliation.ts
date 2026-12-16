@@ -118,9 +118,14 @@ const LEDGER_TABLE: Record<string, [string, string]> = {
 };
 export const ledgerProblemCode = (reason: string): string => LEDGER_CODE[reason] ?? 'unclassified_fallback';
 
-/** One record per listed line, for the exception report (jod.load.RunProblems, §12). */
-export function ledgerRecords(exclusions: LedgerExclusion[]): Array<ProblemRecord & { code: string }> {
-  return exclusions.map((row) => {
+/**
+ * One record per listed line, for the exception report (jod.load.RunProblems, §12), plus the
+ * window-orphan records the ledger found (F7: a child whose parent sits outside the load window,
+ * listed as `orphan_item`; they carry no control contribution, so they never enter the
+ * adjustments or markers above).
+ */
+export function ledgerRecords(exclusions: LedgerExclusion[], orphanRecords: ProblemRecord[] = []): Array<ProblemRecord & { code: string }> {
+  const listed = exclusions.map((row) => {
     const [table_name, field_name] = LEDGER_TABLE[row.reason] ?? ['EKKO', ''];
     const amount = row.document ?? row.local;
     return {
@@ -130,12 +135,13 @@ export function ledgerRecords(exclusions: LedgerExclusion[]): Array<ProblemRecor
       ...(amount ? { amount_document: amount.net, currency_document: amount.currency } : {}),
     };
   });
+  return [...listed, ...orphanRecords.map((record) => ({ ...record, code: 'orphan_item' }))];
 }
 
 /** The listed lines as DataNotes rows (counts per company, table, field, reason; §12). Written in the build transaction. */
-export function ledgerDataNotes(load_id: string, measure: string, exclusions: LedgerExclusion[]): Record<string, unknown>[] {
+export function ledgerDataNotes(load_id: string, measure: string, exclusions: LedgerExclusion[], orphanRecords: ProblemRecord[] = []): Record<string, unknown>[] {
   const byCode = new Map<string, ProblemRecord[]>();
-  for (const record of ledgerRecords(exclusions)) {
+  for (const record of ledgerRecords(exclusions, orphanRecords)) {
     const { code, ...fields } = record;
     const found = byCode.get(code) ?? [];
     found.push({ ...fields, outcome: 'LIST' });
@@ -149,10 +155,10 @@ export function ledgerDataNotes(load_id: string, measure: string, exclusions: Le
  * §11.1 #4, §12). One problem per catalogue code; repeating the same build in one run replaces rather than doubles.
  * Without a run id (a direct test or script call) nothing is written.
  */
-export async function persistLedgerProblems(db: any, run_id: string | undefined, measure: string, exclusions: LedgerExclusion[]): Promise<void> {
-  if (!run_id || !exclusions.length) return;
+export async function persistLedgerProblems(db: any, run_id: string | undefined, measure: string, exclusions: LedgerExclusion[], orphanRecords: ProblemRecord[] = []): Promise<void> {
+  if (!run_id || (!exclusions.length && !orphanRecords.length)) return;
   const byCode = new Map<string, ProblemRecord[]>();
-  for (const record of ledgerRecords(exclusions)) {
+  for (const record of ledgerRecords(exclusions, orphanRecords)) {
     const { code, ...fields } = record;
     const found = byCode.get(code) ?? [];
     found.push(fields);

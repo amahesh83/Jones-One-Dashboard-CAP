@@ -147,7 +147,7 @@ test('an RBCO line with a blank invoice currency is listed unvalued, never treat
 test('an RBCO blank amount or unknown debit/credit indicator on a blank-currency document stops with a named problem', async () => {
   for (const [label, values, check] of [
     ['WRBTR', { WRBTR: null }, (error) => error.code === 'blank_amount_text' && error.records[0].field_name === 'WRBTR'],
-    ['SHKZG', { SHKZG: '' }, (error) => error.code === 'malformed_value' && error.records[0].field_name === 'SHKZG'],
+    ['SHKZG', { SHKZG: '' }, (error) => error.code === 'unknown_code' && error.records[0].field_name === 'SHKZG'],
   ]) {
     const load_id = await loadSynthetic(db, 'non-po');
     await db.run(cds.ql.UPDATE('jod.raw.RBKP').set({ WAERS: '' }).where({ load_id, MANDT: '300', BELNR: '5100000009' }));

@@ -35,6 +35,9 @@ test('the RAW adapter refuses a seven-place currency even when its amount fits s
     load_id, MANDT: '300', EBELN: '4500000091', EBELP: '00010',
   }));
 
-  await assert.rejects(buildCommitted(db, load_id, controls), /precision/);
+  // F7 (ruling 5): an unusable CURRDEC is the named malformed_value STOP, not the helper's bare sentence
+  // (the same update the DPC TCURX tests carry). The refusal is unchanged; only its name is now asserted.
+  await assert.rejects(buildCommitted(db, load_id, controls), (error) =>
+    error.code === 'malformed_value' && error.records[0].table_name === 'TCURX' && error.records[0].field_name === 'CURRDEC');
   assert.equal((await db.run(cds.ql.SELECT.from('jod.core.CommittedLines').where({ load_id }))).length, 0);
 });

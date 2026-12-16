@@ -1,5 +1,6 @@
-import { currencyPlaces as sharedCurrencyPlaces, ReferenceTableIncompleteError, sapBlank, sapDate } from './source-values.ts';
+import { sapBlank, sapDate } from './source-values.ts';
 import { RunProblem } from './run-problems.ts';
+import { assertIndicator, rawCurrencyPlaces } from './problem-values.ts';
 import { contribution, type ExceptionContribution, type MeasureException } from './measure-exceptions.ts';
 
 export type Origin = 'PO' | 'NON_PO';
@@ -163,12 +164,10 @@ function date(value: unknown, sap = false): string {
 }
 
 function currencyPlaces(currency: string, options: InvoiceOptions): number {
-  try {
-    return sharedCurrencyPlaces(currency, options.currency_decimals, options.tcurx_complete ?? true);
-  } catch (error) {
-    if (error instanceof ReferenceTableIncompleteError) throw error;
-    return fail(`Unsupported TCURX decimals for ${currency}`);
-  }
+  // TCURX split (F7): an incomplete extract and an unusable CURRDEC are named STOPs (RunProblem),
+  // never a relabelled bare sentence; the two-decimal default is kept for a caller-supplied map.
+  return rawCurrencyPlaces(currency, options.currency_decimals, options.tcurx_complete ?? true,
+    { table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
 }
 
 function external(value: string, currency: string, options: InvoiceOptions): Decimal {
@@ -358,7 +357,9 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
   };
   const tableOf = (source: SourceRow) => source.source === 'PO' ? 'EKBE' : source.source === 'VENDOR' ? 'BSIK/BSAK' : 'RBCO/RBKP';
   const directionOf = (source: SourceRow): number => {
-    if (!['S', 'H'].includes(source.debit_credit)) return fail('Unexpected debit/credit indicator');
+    // An indicator outside S/H (a blank included) is `unknown_code`; a malformed shape `malformed_value`.
+    assertIndicator(source.debit_credit, ['S', 'H'], { company_code: source.company_code, table_name: tableOf(source),
+      field_name: 'SHKZG', document: source.document_key, item: source.line_key });
     return source.source === 'VENDOR' ? (source.debit_credit === 'H' ? 1 : -1) : (source.debit_credit === 'S' ? 1 : -1);
   };
   // The same valuation the counted path uses, for one basis: tax netted for vendor lines, then the source sign.
@@ -502,7 +503,6 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
         diagnose(company, 'Type A lines with a tax code but no tax amount; value may be gross');
       }
     }
-    if (!['S', 'H'].includes(source.debit_credit)) return fail('Unexpected debit/credit indicator');
     const direction = directionOf(source);
     if (direction < 0) {
       document = negate(document);

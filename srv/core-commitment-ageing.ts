@@ -5,7 +5,8 @@ import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblem
 import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
 import type { ControlMarker } from './measures/openCommitment.ts';
 import { calculateCommitmentAgeing, type CommitmentAgeingOptions, type CommitmentAgeingResult } from './measures/commitmentAgeing.ts';
-import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
+import { tcurxCompleteForLoad } from './source-values.ts';
+import { rawCurrencyPlaces } from './problem-values.ts';
 
 export interface CommitmentAgeingPublication {
   coverage: Array<{
@@ -41,7 +42,7 @@ export async function buildCommitmentAgeingFromLoad(
   open: Array<{ company_code: string; basis: string; currency: string; lines: number; total: string }>,
   run_id?: string,
 ): Promise<CommitmentAgeingPublication> {
-  const { load, rows, excluded, base } = await openLedgerInput(db, load_id, year);
+  const { load, rows, excluded, orphanRecords, base } = await openLedgerInput(db, load_id, year);
   // The net/progress controls are the same source sets Open Commitment checks, so the listed rows are taken out of
   // them here too (§12 D2). The source's open amounts stay a strict check: an exclusion carries its net, its
   // received/invoiced when it has no history, and its open amount only when that can be worked out exactly (the
@@ -51,14 +52,14 @@ export async function buildCommitmentAgeingFromLoad(
   const result = await writeCommitmentAgeing(db, load, rows, { ...controls, ...base, ...when,
     control_adjustments: ledgerAdjustments(excluded),
     control_markers: ledgerMarkers(excluded, 'build') as ControlMarker[],
-    progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, open, run_id);
+    progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, open, run_id, orphanRecords);
   return result;
 }
 
 async function writeCommitmentAgeing(
   db: any, load: any, rows: Parameters<typeof calculateCommitmentAgeing>[0], options: CommitmentAgeingOptions,
   ledgerExcluded: LedgerExclusion[] = [], sourceOpen?: Array<{ company_code: string; basis: string; currency: string; lines: number; total: string }>,
-  run_id?: string,
+  run_id?: string, orphanRecords: import('./run-problems.ts').ProblemRecord[] = [],
 ): Promise<CommitmentAgeingPublication> {
   const { SELECT, INSERT } = (cds as any).ql;
   const load_id: string = load.load_id;
@@ -93,14 +94,15 @@ async function writeCommitmentAgeing(
   // Declared decimals are kept for currencies only listed rows name (an all-listed ledger has no valued
   // row to declare them): each used currency is still checked against the load below.
   const effectiveDecimals: Record<string, number> = { ...options.currency_decimals };
+  const usedByCompany = new Map<string, string>();
+  for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) {
+    if (!usedByCompany.has(currency)) usedByCompany.set(currency, row.company_code);
+  }
   for (const currency of new Set(rows.flatMap((row) => [row.currency_document, row.currency_local]))) {
-    let actual: number;
-    try {
-      actual = currencyPlaces(currency, placesMap, tcurxComplete);
-    } catch (error) {
-      if (error instanceof ReferenceTableIncompleteError) throw error;
-      throw new Error('Commitment ageing currency precision does not match this load');
-    }
+    // TCURX split (F7): the reference and malformed failures are named RunProblems; only a declared
+    // precision that disagrees with the load stays this measure's own error.
+    const actual = rawCurrencyPlaces(currency, placesMap, tcurxComplete,
+      { company_code: usedByCompany.get(currency), table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
     if (options.currency_decimals[currency] !== actual) {
       throw new Error('Commitment ageing currency precision does not match this load');
     }
@@ -162,10 +164,10 @@ async function writeCommitmentAgeing(
     if (result.lines.length) await tx.run(INSERT.into('jod.core.CommitmentAgeingLines').entries(
       result.lines.map((row) => ({ load_id, ...row }))));
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
-    const data = ledgerDataNotes(load_id, 'commitment-ageing', ledgerExcluded);
+    const data = ledgerDataNotes(load_id, 'commitment-ageing', ledgerExcluded, orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
   // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
-  await persistLedgerProblems(db, run_id, 'commitment-ageing', ledgerExcluded);
+  await persistLedgerProblems(db, run_id, 'commitment-ageing', ledgerExcluded, orphanRecords);
   return result;
 }

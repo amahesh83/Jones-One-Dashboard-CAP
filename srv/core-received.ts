@@ -7,30 +7,38 @@ import { poLedger } from './po-ledger.ts';
 import { addTo } from './group.ts';
 import type { ReceivedReceiptRow } from './received-diagnosis.ts';
 import { receivedExceptionNotes, type ReceivedException } from './received-exceptions.ts';
-import { currencyCode, currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
+import { sapBlank, tcurxCompleteForLoad } from './source-values.ts';
+import { ambiguousTcurfRecord, assertIndicator, compositeValue, dateProblem, loadYearFor, orphanClassByGjahr, parseRawAmount, rawCurrencyCode, rawCurrencyPlaces, requiredIdentity, stopped, type RawContext } from './problem-values.ts';
+import { RunProblem, dataNotes, type ProblemRecord } from './run-problems.ts';
 
-const date = (value: string, label: string): string => {
-  if (!/^\d{8}$/.test(value) || value === '00000000') throw new Error(`Received ${label} is invalid`);
-  const result = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
-  if (Number.isNaN(Date.parse(`${result}T00:00:00Z`)) || new Date(`${result}T00:00:00Z`).toISOString().slice(0, 10) !== result) {
-    throw new Error(`Received ${label} is invalid`);
+/**
+ * A mandatory receipt date (PO date, posting date), wired through `dateProblem` (F7 review):
+ * Received has always refused a blank or invalid date here (never listed), so both stay a STOP —
+ * now the named `malformed_value` with table/field/company/PO/line and the raw value, instead of
+ * the bare sentence the local date helper threw. A blank keeps the `(blank)` marker (a literal
+ * `00000000` keeps its raw text), an invalid date its raw text verbatim.
+ */
+const requiredDate = (value: unknown, ctx: RawContext): string => {
+  const checked = dateProblem(value, ctx);
+  if (checked.kind === 'ok') return checked.iso;
+  if (checked.kind === 'invalid') throw checked.problem;
+  const record: ProblemRecord = {
+    company_code: ctx.company_code, table_name: ctx.table_name, field_name: ctx.field_name,
+    document: ctx.document, item: ctx.item, value: sapBlank(value) ? '(blank)' : String(value),
+  };
+  for (const key of Object.keys(record) as (keyof ProblemRecord)[]) {
+    if (record[key] === undefined) delete record[key];
   }
-  return result;
+  throw new RunProblem('malformed_value', [record]);
 };
 
-function factorDate(value: string): string {
-  if (!/^\d{8}$/.test(value)) throw new Error('Received TCURF date is invalid');
-  const inverted = 99_999_999 - Number(value);
-  if (!Number.isInteger(inverted)) throw new Error('Received TCURF date is invalid');
-  return date(String(inverted).padStart(8, '0'), 'TCURF date');
-}
-
-function requireIdentity(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !value.trim() || value !== value.trim()) {
-    throw new Error(`Received ${label} is missing or malformed`);
-  }
-  return value;
-}
+/** TCURF GDATU inverted, or null when unreadable (the caller throws the named STOP with its context). */
+const factorDateOrNull = (value: unknown): string | null => {
+  const text = String(value ?? '');
+  if (!/^\d{8}$/.test(text)) return null;
+  const checked = dateProblem(String(99_999_999 - Number(text)).padStart(8, '0'), { table_name: 'TCURF', field_name: 'GDATU' });
+  return checked.kind === 'ok' ? checked.iso : null;
+};
 
 export interface ReceivedControl {
   company_code: string; period: string; basis: string; currency: string; lines: number; total: string;
@@ -42,6 +50,13 @@ export interface ReceivedBuild {
    * currency that is blank or not the company currency. Counted receipts are the ReceivedEvents rows.
    */
   exceptions: ReceivedException[];
+  /**
+   * Window orphans listed (F7, DQ-18): receipt history whose PO header or item is not in this load
+   * but whose fiscal year is outside the load year, plus the ledger's EKPO/EKET window orphans.
+   * Complete records with no control contribution; run-now persists them as `orphan_item`
+   * RunProblems keyed by the run, and the build writes their DataNotes by load.
+   */
+  orphanRecords: ProblemRecord[];
 }
 
 /**
@@ -90,12 +105,30 @@ export async function buildReceived(
   // what it could not value. Anything else it raises (a malformed currency, an ambiguous rate, a missing
   // company currency, a broken deletion indicator) is a STOP for Received too.
   const ledger = await poLedger(db, load_id);
+  // Window orphans (F7): this build's own are decided per receipt below by its GJAHR against the
+  // load year (read once, only when an orphan is actually met); the ledger's EKPO/EKET orphans ride along.
+  const orphanRecords: ProblemRecord[] = [...ledger.orphanRecords];
+  let loadYear: string | null | undefined;
+  const orphanClass = async (gjahr: unknown) => {
+    if (loadYear === undefined) loadYear = await loadYearFor(db, load_id);
+    return orphanClassByGjahr(gjahr, loadYear);
+  };
+  const orphanRecord = (event: any, field_name: string): ProblemRecord => ({
+    table_name: 'EKBE', field_name,
+    document: String(event.BELNR ?? ''), item: String(event.BUZEI ?? ''),
+    value: compositeValue({
+      ebeln: String(event.EBELN ?? ''), ebelp: String(event.EBELP ?? ''),
+      gjahr: event.GJAHR == null ? null : String(event.GJAHR),
+    }),
+  });
   const ledgerReason = new Map<string, string>();
   for (const line of ledger.excluded) ledgerReason.set(`${line.document_key}\0${line.line_key}`, line.reason);
   // Receipts (goods-receipt history) and the items they belong to are read per block of PO numbers and written per block inside one
   // transaction: a rule that fails anywhere still leaves nothing behind, and memory holds one block of raw rows.
   const numbers = await distinctNumbers(db, 'EKBE', { load_id, source: load.source, MANDT: load.client, VGABE: '1' });
   const exceptions: ReceivedException[] = [];
+  // Ambiguous TCURF rates (DQ-21): collected per affected receipt, thrown capped (20 + total) before commit.
+  const ambiguousRecords: ProblemRecord[] = [];
   await db.tx(async (tx: any) => {
     for (const block of inBlocks(numbers, options.block ?? PO_BLOCK)) {
       const [items, events] = await Promise.all([
@@ -105,33 +138,72 @@ export async function buildReceived(
       const poItems = new Map(items.map((row: any) => [`${row.EBELN}\0${row.EBELP}`, row]));
       const rows: Record<string, unknown>[] = [];
       for (const event of events) {
-        const orderKey = requireIdentity(event.EBELN, 'PO key');
+        // Structural keys are named malformed_value STOPs now (F7 review), via requiredIdentity:
+        // EKBE/EBELN for the PO key (the event's own EBELP rides along as the attempted line).
+        const orderKey = requiredIdentity(event.EBELN, { table_name: 'EKBE', field_name: 'EBELN',
+          document: String(event.EBELN ?? ''), item: String(event.EBELP ?? '') });
         const order = orders.get(orderKey) as any;
-        if (!order) throw new Error('Received event has no PO header');
+        if (!order) {
+          // Window orphan (F7): no PO header in this load. In-year or unjudgeable STOPs named;
+          // another year LISTs the complete record and carries on; a blank/malformed year STOPs malformed.
+          const cls = await orphanClass(event.GJAHR);
+          if (cls === 'malformed') throw new RunProblem('malformed_value', [{ ...orphanRecord(event, 'GJAHR'), value: String(event.GJAHR ?? 'blank') }]);
+          if (cls === 'stop') throw stopped('orphan_item', [orphanRecord(event, 'EBELN')]);
+          orphanRecords.push(orphanRecord(event, 'EBELN'));
+          continue;
+        }
         if (!categories.includes(order.BSTYP)) continue;
-        const lineKey = requireIdentity(event.EBELP, 'PO line key');
+        const lineKey = requiredIdentity(event.EBELP, { company_code: String(order.BUKRS), table_name: 'EKBE',
+          field_name: 'EBELP', document: orderKey, item: String(event.EBELP ?? '') });
         const item = poItems.get(`${orderKey}\0${lineKey}`) as any;
-        if (!item) throw new Error('Received event has no PO item');
+        if (!item) {
+          const cls = await orphanClass(event.GJAHR);
+          if (cls === 'malformed') throw new RunProblem('malformed_value', [{ ...orphanRecord(event, 'GJAHR'), value: String(event.GJAHR ?? 'blank') }]);
+          if (cls === 'stop') throw stopped('orphan_item', [orphanRecord(event, 'EBELP')]);
+          orphanRecords.push(orphanRecord(event, 'EBELP'));
+          continue;
+        }
         // The ledger's eligibility decision, with the F4 rulings on its exclusion reasons (header above).
         if (ledgerReason.get(`${orderKey}\0${lineKey}`) === 'unknown category') continue;
         // Structural, format and amount inputs first: a failure here is a STOP, never a listed row.
+        // Company currency is configuration (F7 review): no T001 row or a blank currency is the named
+        // company_currency_missing STOP naming the company; a present but malformed company or PO
+        // currency is named malformed_value (via rawCurrencyCode, never the bare helper). A blank PO
+        // currency stays null here and is listed as blank_po_currency below, as before.
         const companyCurrencyCode = companyCurrency.get(order.BUKRS) as string | undefined;
-        if (!companyCurrencyCode) throw new Error('Received company is missing from T001');
-        const localCurrency = currencyCode(companyCurrencyCode);
-        if (!localCurrency) throw new Error('Received company currency is blank');
-        const poCurrency = sapBlank(order.WAERS) ? null : currencyCode(order.WAERS);
-        const documentPlaces = poCurrency === null ? null : currencyPlaces(poCurrency, places, tcurxComplete);
-        const localPlaces = currencyPlaces(localCurrency, places, tcurxComplete);
-        const yearKey = requireIdentity(event.GJAHR, 'fiscal year key');
-        const receiptKey = requireIdentity(event.BELNR, 'receipt document key');
-        const receiptLine = requireIdentity(event.BUZEI, 'receipt line key');
-        const accountAssignment = requireIdentity(event.ZEKKN, 'account-assignment key');
-        if (!['S', 'H'].includes(event.SHKZG)) throw new Error('Received debit/credit indicator is invalid');
-        const poDate = date(String(order.BEDAT), 'PO date');
-        const postingDate = date(String(event.BUDAT), 'receipt posting date');
+        if (companyCurrencyCode == null || sapBlank(companyCurrencyCode)) {
+          throw new RunProblem('company_currency_missing', [{
+            company_code: String(order.BUKRS), table_name: 'T001', field_name: 'WAERS',
+            document: orderKey, item: lineKey,
+          }]);
+        }
+        const localCurrency = rawCurrencyCode(companyCurrencyCode, {
+          company_code: String(order.BUKRS), table_name: 'T001', field_name: 'WAERS',
+          document: orderKey, item: lineKey,
+        }) as string;
+        const poCurrency = rawCurrencyCode(order.WAERS, {
+          company_code: String(order.BUKRS), table_name: 'EKKO', field_name: 'WAERS',
+          document: orderKey, item: lineKey,
+        });
+        const documentPlaces = poCurrency === null ? null : rawCurrencyPlaces(poCurrency, places, tcurxComplete,
+          { company_code: String(order.BUKRS), table_name: 'TCURX', field_name: 'CURRDEC', document: orderKey, item: lineKey });
+        const localPlaces = rawCurrencyPlaces(localCurrency, places, tcurxComplete,
+          { company_code: String(order.BUKRS), table_name: 'TCURX', field_name: 'CURRDEC', document: orderKey, item: lineKey });
+        const yearKey = requiredIdentity(event.GJAHR, { company_code: String(order.BUKRS), table_name: 'EKBE', field_name: 'GJAHR', document: orderKey, item: lineKey });
+        const receiptKey = requiredIdentity(event.BELNR, { company_code: String(order.BUKRS), table_name: 'EKBE', field_name: 'BELNR', document: orderKey, item: lineKey });
+        const receiptLine = requiredIdentity(event.BUZEI, { company_code: String(order.BUKRS), table_name: 'EKBE', field_name: 'BUZEI', document: orderKey, item: lineKey });
+        const accountAssignment = requiredIdentity(event.ZEKKN, { company_code: String(order.BUKRS), table_name: 'EKBE', field_name: 'ZEKKN', document: orderKey, item: lineKey });
+        assertIndicator(event.SHKZG, ['S', 'H'], { company_code: String(order.BUKRS), table_name: 'EKBE',
+          field_name: 'SHKZG', document: orderKey, item: lineKey });
+        // Mandatory receipt dates: blank or invalid stays a STOP, now named (requiredDate, F7 review).
+        const poDate = requiredDate(order.BEDAT, { company_code: String(order.BUKRS), table_name: 'EKKO',
+          field_name: 'BEDAT', document: orderKey, item: lineKey });
+        const postingDate = requiredDate(event.BUDAT, { company_code: String(order.BUKRS), table_name: 'EKBE',
+          field_name: 'BUDAT', document: orderKey, item: lineKey });
         // NETPR is in external PO currency units (TCURX shift happens before the pure calculation); the
-        // parse itself also STOPs a blank or malformed price, even when there is no PO currency.
-        const storedPrice = parseDecimal(String(item.NETPR));
+        // parse itself also STOPs a blank or malformed price, even when there is no PO currency (DQ-9/16).
+        const storedPrice = parseRawAmount(item.NETPR, { company_code: String(order.BUKRS), table_name: 'EKPO',
+          field_name: 'NETPR', document: orderKey, item: lineKey, currency_document: poCurrency ?? undefined });
         const price = documentPlaces === null ? storedPrice : shiftDecimal(storedPrice, 2 - documentPlaces);
         const priceText = toFixedDecimal(price, Math.max(price.scale, documentPlaces ?? 2));
         // The document leg is the same rounding as the valuation (never a second copy of the rule). It is
@@ -147,10 +219,20 @@ export async function buildReceived(
         let rate: { exchange_rate: string; from_factor: string; to_factor: string } | null = null;
         if (poCurrency === null) code = 'blank_po_currency';
         else if (poCurrency !== localCurrency) {
-          const matching = (byPair.get(`M\0${poCurrency}\0${localCurrency}`) ?? []).map((factor: any) => ({
-            factor, valid: factorDate(String(factor.GDATU)),
-          })).filter(({ valid }) => valid <= poDate).sort((a, b) => b.valid.localeCompare(a.valid));
-          if (matching.length > 1 && matching[0].valid === matching[1].valid) throw new Error('Received PO has ambiguous TCURF factors');
+          const matching = (byPair.get(`M\0${poCurrency}\0${localCurrency}`) ?? []).map((factor: any) => {
+            const valid = factorDateOrNull(factor.GDATU);
+            if (valid === null) {
+              throw new RunProblem('malformed_value', [{ company_code: String(order.BUKRS), table_name: 'TCURF',
+                field_name: 'GDATU', document: orderKey, item: lineKey, value: String(factor.GDATU ?? '') }]);
+            }
+            return { factor, valid };
+          }).filter(({ valid }) => valid <= poDate).sort((a, b) => b.valid.localeCompare(a.valid));
+          if (matching.length > 1 && matching[0].valid === matching[1].valid) {
+            ambiguousRecords.push(ambiguousTcurfRecord({ company_code: String(order.BUKRS), table_name: 'TCURF',
+              field_name: 'GDATU', document: orderKey, item: lineKey }, `${poCurrency}/${localCurrency}`,
+              matching[0].valid, matching.filter((entry) => entry.valid === matching[0].valid).map((entry) => entry.factor)));
+            continue;
+          }
           if (!matching.length || order.WKURS == null || sapBlank(order.WKURS) || Number(order.WKURS) === 0) code = 'no_po_rate';
           else rate = { exchange_rate: String(order.WKURS), from_factor: String(matching[0].factor.FFACT), to_factor: String(matching[0].factor.TFACT) };
         }
@@ -179,15 +261,20 @@ export async function buildReceived(
       }
       if (rows.length) await tx.run(INSERT.into('jod.core.ReceivedEvents').entries(rows));
     }
+    if (ambiguousRecords.length) throw stopped('ambiguous_rate', ambiguousRecords);
     // The listed receipts' counts and amounts, in the same transaction as the CORE rows: a STOP anywhere
     // rolls all of it back, so there is never a partial CORE, DataNotes or list.
     const notes = receivedExceptionNotes(load_id, exceptions);
     if (notes.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(notes));
+    if (orphanRecords.length) {
+      await tx.run(INSERT.into('jod.core.DataNotes').entries(
+        dataNotes(load_id, 'received', 'orphan_item', 'LIST', orphanRecords)));
+    }
   });
-  return { exceptions };
+  return { exceptions, orphanRecords };
 }
 
-/** The same non-throwing identity predicate `requireIdentity` enforces, for rows the diagnosis simply cannot key. */
+/** The same non-throwing identity predicate `requiredIdentity` enforces, for rows the diagnosis simply cannot key. */
 const presentIdentity = (value: unknown): value is string =>
   typeof value === 'string' && !!value.trim() && value === value.trim();
 
@@ -239,12 +326,11 @@ export async function expectedReceivedReceipts(
       if (!presentIdentity(event.EBELP) || !poItems.has(`${event.EBELN}\0${event.EBELP}`)) continue;
       if (!presentIdentity(event.GJAHR) || !presentIdentity(event.BELNR)
         || !presentIdentity(event.BUZEI) || !presentIdentity(event.ZEKKN)) continue;
-      let postingDate: string;
-      try {
-        postingDate = date(String(event.BUDAT), 'receipt posting date');
-      } catch {
-        continue; // no usable BUDAT, so no period group: the receipt cannot be placed for the diff
-      }
+      const checked = dateProblem(event.BUDAT, { company_code: order.BUKRS ? String(order.BUKRS) : undefined,
+        table_name: 'EKBE', field_name: 'BUDAT', document: event.EBELN ? String(event.EBELN) : undefined,
+        item: event.EBELP ? String(event.EBELP) : undefined });
+      if (checked.kind !== 'ok') continue; // no usable BUDAT, so no period group: the receipt cannot be placed for the diff
+      const postingDate = checked.iso;
       rows.push({
         company_code: String(order.BUKRS ?? ''),
         document_key: event.EBELN,

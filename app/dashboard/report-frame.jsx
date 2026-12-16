@@ -10,11 +10,11 @@
 // to `#/report/<id>/rows?slice=...`. The frame clears a slice by calling
 // `onSliceChange(null)`; re-querying is the report's job.
 //
-// `title`, when passed, is rendered as the page's single <h1>. Reports mounted
-// under the current shell pass no title, because the shell already renders the
-// report title as its <h1>; the eyebrow and definition below are never
-// headings. UI-3 removes the shell heading, at which point reports pass
-// `title` here instead.
+// `title`, when passed, is rendered as the page's single <h1>. Reports
+// mounted under the shell pass no title by design: the shell renders the
+// report title as its <h1>, and the eyebrow and definition below are never
+// headings. A report passes `title` here only when it owns the page heading
+// itself (standalone use), so a page never gets two <h1> elements.
 import { useEffect, useId, useRef, useState } from 'react';
 
 export const REPORT_TABS = [

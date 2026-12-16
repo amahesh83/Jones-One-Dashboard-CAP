@@ -1,5 +1,6 @@
 // The business areas that group the dashboard's reports. Pure data (no React) so Node tests can import it.
-// `today` and `areas` are classified as reference (area null) until UI-15 and UI-6 retire them.
+// The old `today` and `areas` pages are retired (UI-15 and UI-6): neither is registered, and
+// Home and the Reports library replace them.
 //
 // `sources` (UI-14) describes, per area, WHAT the area overview fetches and shows: the headline
 // descriptor, up to five KPI descriptors and up to three chart descriptors. Each descriptor names a
@@ -11,8 +12,10 @@
 // `fiscalPeriods`; every chart shows one currency only. No figure is ever summed in the browser:
 // descriptors only select rows and fields the service already returned.
 //
-// Procurement's committed summary (B2) and open-commitment summary (B3) are called as specified in
-// the revamp plan; until those services publish the function the page shows `—` with a reason.
+// Procurement's committed summary (B2) and open-commitment summary (B3) are published service
+// functions (CommittedService.summary and OpenCommitmentService.summary), called through the
+// committed-summary / open-commitment-summary fetchers; the page shows `—` with a reason only
+// for a not-ready or failed summary.
 //
 // Intentional approximations to the section 4.3 matrix wording, using only published reads/fields
 // (confirmed on review): Projects has no "DPC groups by status" read, so its charts show Groups
@@ -74,40 +77,40 @@ export const AREAS = [
     },
   },
   {
-    // Supplier figures link to the existing Invoiced report, where supplierSpend lives today;
-    // retarget these reportIds when UI-12 registers the supplier-class reports.
+    // Supplier figures link to the Spend by supplier class report (UI-12), which reads the same
+    // supplierSpend groups; the PO-count chart links to Suppliers by PO count (UI-12).
     id: 'suppliers', name: 'Suppliers', icon: '▧', blurb: 'Spend and purchase order activity grouped by supplier.', order: 4,
     sources: {
-      headline: { label: 'Invoiced by supplier class', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierSpend' },
+      headline: { label: 'Invoiced by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierSpend' },
       kpis: [
-        { label: 'Creditor', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'CREDITOR' },
-        { label: 'Subcontractor', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'SUBCONTRACTOR' },
-        { label: 'Internal employee', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'INTERNAL_EMPLOYEE' },
-        { label: 'Intercompany', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'INTERCOMPANY' },
-        { label: 'Unclassified', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'UNCLASSIFIED' },
+        { label: 'Creditor', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'CREDITOR' },
+        { label: 'Subcontractor', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'SUBCONTRACTOR' },
+        { label: 'Internal employee', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'INTERNAL_EMPLOYEE' },
+        { label: 'Intercompany', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'INTERCOMPANY' },
+        { label: 'Unclassified', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'UNCLASSIFIED' },
       ],
       charts: [
-        { title: 'Spend by supplier class', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierClasses', featured: true },
-        { title: 'Invoiced by company', reportId: 'invoiced', call: 'supplier-spend', kind: 'supplierCompany' },
-        { title: 'PO count by supplier (first returned rows)', reportId: 'po-counts', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count' },
+        { title: 'Spend by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierClasses', featured: true },
+        { title: 'Invoiced by company', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierCompany' },
+        { title: 'PO count by supplier (first returned rows)', reportId: 'supplier-po-counts', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count' },
       ],
     },
   },
   {
-    // Invoiced-by-company figures link to the existing Invoiced report until UI-13 registers
-    // its own report; the fiscal-trend chart links to the Fiscal Trend report.
+    // Invoiced-by-company figures link to the Invoiced by company report (UI-13), which reads the
+    // same invoiced summary; the fiscal-trend chart links to the Fiscal Trend report.
     id: 'group-finance', name: 'Group finance', icon: '▨', blurb: 'Company-level invoicing and fiscal period trends across the group.', order: 5,
     sources: {
-      headline: { label: 'Invoiced by company', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summary' },
+      headline: { label: 'Invoiced by company', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summary' },
       kpis: [
-        { label: 'Invoiced · Document', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summary', basis: 'DOCUMENT', field: 'total' },
-        { label: 'Invoiced · Local', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summary', basis: 'LOCAL', field: 'total' },
-        { label: 'Invoice lines · Document', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summary', basis: 'DOCUMENT', field: 'lines' },
+        { label: 'Invoiced · Document', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summary', basis: 'DOCUMENT', field: 'total' },
+        { label: 'Invoiced · Local', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summary', basis: 'LOCAL', field: 'total' },
+        { label: 'Invoice lines · Document', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summary', basis: 'DOCUMENT', field: 'lines' },
       ],
       charts: [
-        { title: 'Invoiced by company', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'DOCUMENT', featured: true },
+        { title: 'Invoiced by company', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'DOCUMENT', featured: true },
         { title: 'Fiscal periods', reportId: 'fiscal-trend', call: 'fiscal-periods', kind: 'fiscalPeriods' },
-        { title: 'Invoiced by company · Local', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'LOCAL' },
+        { title: 'Invoiced by company · Local', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'LOCAL' },
       ],
     },
   },

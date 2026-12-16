@@ -6,6 +6,7 @@ import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
 import { allocatePlanned, type AllocatedShare, type AllocationOptions, type PlannedLine } from './measures/allocation.ts';
 import { addTo } from './group.ts';
+import { blankAccountKey } from './source-values.ts';
 
 export const MAX_ALLOCATION_ROWS = 100_000;
 /** PO numbers per block of account-line reads. */
@@ -238,7 +239,8 @@ export async function buildAllocationFromLoad(
   const accounts: AllocationAccountRow[] = [];
   let unusable = 0;
   // An unused account field is blank or, for the numeric WBS key, all zeros ('00000000'); both mean "not set".
-  const blank = (value: unknown): string => { const text = String(value ?? '').trim(); return /^0*$/.test(text) ? '' : text; };
+  // The rule lives in srv/source-values.ts (`blankAccountKey`, DQ-10) so every build shares it.
+  const blank = blankAccountKey;
   const zero = parseDecimal('0');
   for (const [key, rows] of byLine) {
     const [document_key, line_key] = key.split('\0');

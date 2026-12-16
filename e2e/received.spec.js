@@ -77,7 +77,7 @@ async function openReceived(page, { dates = true } = {}) {
     await page.getByLabel('Posted to').fill('2025-01-31');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('button', { name: 'Received', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/received'; });
   await expect(page.getByRole('region', { name: 'Received report' })).toBeVisible();
 }
 

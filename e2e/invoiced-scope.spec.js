@@ -15,7 +15,7 @@ const supplierSpend = (company_code, version) => ({
 
 async function openInvoiced(page, company, dates = null) {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await page.getByRole('checkbox', { name: company, exact: true }).check();
   if (dates) {
     await page.getByLabel('Posted from').fill(dates.from);
@@ -182,7 +182,7 @@ test('a held summary for the old company is aborted and cannot replace the newly
   });
 
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   await oldStarted;

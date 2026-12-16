@@ -80,7 +80,8 @@ async function openOverview(page, { companies = ['S001'], dates = true } = {}) {
   await page.getByRole('button', { name: 'Show' }).click();
   const openNavigation = page.getByRole('button', { name: 'Open navigation' });
   if (await openNavigation.isVisible()) await openNavigation.click();
-  await page.getByRole('button', { name: 'PO Overview', exact: true }).click();
+  await page.getByRole('button', { name: 'Expand Procurement reports' }).click();
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'PO Overview', exact: true }).click();
   await expect(page.getByRole('region', { name: 'PO Overview' })).toBeVisible();
 }
 

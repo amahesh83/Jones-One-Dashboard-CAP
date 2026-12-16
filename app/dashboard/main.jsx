@@ -2,17 +2,41 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
-import { areaName } from './areas.js';
+import { AREAS, areaById, areaName } from './areas.js';
+import { buildHash, hashForArea, parseHash } from './router.js';
 import { upcoming, UpcomingBadge, UpcomingLinks, UpcomingPage } from './upcoming.jsx';
 
 const NAV = [
   { id: 'home', label: 'Home', icon: '⌂' },
-  { id: 'areas', label: 'Business areas', icon: '◈' },
   { id: 'needs', label: 'Needs you', icon: '◉' },
   { id: 'reports', label: 'Reports', icon: '▤' },
   { id: 'information', label: 'Information', icon: 'ⓘ' },
   { id: 'settings', label: 'Settings', icon: '⚙' },
 ];
+
+const orderedAreas = [...AREAS].sort((a, b) => a.order - b.order);
+const RECENT_KEY = 'jod-recent-reports';
+
+function loadRecentIds() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    // Enforce the write-path invariants on load too: strings only, deduped,
+    // at most four. A legacy or tampered value must not render extra buttons
+    // or duplicate React keys.
+    const seen = new Set();
+    const ids = [];
+    for (const id of parsed) {
+      if (typeof id !== 'string' || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+      if (ids.length === 4) break;
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
 
 function CompanyPicker({ companies, view, onApply }) {
   const [chosen, setChosen] = useState(view?.companies && view.companies !== 'all' ? view.companies.split(',') : []);
@@ -61,7 +85,10 @@ function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
   const [error, setError] = useState(null);
-  const [selected, setSelected] = useState('home');
+  const [route, setRoute] = useState(() => {
+    const parsed = parseHash(window.location.hash);
+    return parsed.name === 'skip' ? { name: 'home' } : parsed;
+  });
   const [upcomingBack, setUpcomingBack] = useState('reports');
   const [scopeRun, setScopeRun] = useState(0);
   const [theme, setTheme] = useState(() => localStorage.getItem('jod-theme') || 'light');
@@ -71,6 +98,12 @@ function App({ pages }) {
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [expandedAreas, setExpandedAreas] = useState(() => new Set());
+  const [recentIds, setRecentIds] = useState(() => {
+    const reportIds = new Set(pages.filter((page) => page.kind === 'report').map((page) => page.id));
+    return loadRecentIds().filter((id) => reportIds.has(id));
+  });
+  const [areasReady, setAreasReady] = useState(false);
   const paletteRef = useRef(null);
   const paletteOpenerRef = useRef(null);
   const searchButtonRef = useRef(null);
@@ -81,14 +114,45 @@ function App({ pages }) {
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const reportPages = registered.filter((page) => !page.scopeFree);
-  const selectedPage = registered.find((page) => page.id === selected);
-  const selectedUpcoming = upcoming.find((entry) => entry.id === selected);
+  const treePages = registered.filter((page) => page.kind === 'report');
+  const firstAdmin = registered.find((page) => page.kind === 'admin');
+  const routePageId = route.name === 'report' ? route.id
+    : route.name === 'information' ? 'information'
+      : route.name === 'admin' ? (route.id ?? firstAdmin?.id ?? null) : null;
+  const foundPage = routePageId ? registered.find((page) => page.id === routePageId) : undefined;
+  // Route ids are kind-checked: #/report/<admin-id> and #/admin/<report-id>
+  // are not found, rather than rendering the page under the wrong route.
+  const selectedPage = foundPage && (
+    (route.name === 'report' && foundPage.kind !== 'admin')
+    || (route.name === 'admin' && foundPage.kind === 'admin')
+    || (route.name === 'information' && foundPage.id === 'information')
+  ) ? foundPage : undefined;
+  const routeArea = route.name === 'area' ? areaById.get(route.id) ?? null : null;
+  const selectedUpcoming = route.name === 'upcoming' ? upcoming.find((entry) => entry.id === route.id) : undefined;
   const publicUpcoming = upcoming.filter((entry) => !entry.admin);
-  const pageGroups = reportPages.reduce((groups, page) => {
-    const group = areaName(page.area) ?? 'Reports';
-    groups[group] = [...(groups[group] || []), page];
-    return groups;
-  }, {});
+  const isNotFound = route.name === 'notFound'
+    || (route.name === 'area' && !routeArea)
+    || (route.name === 'report' && !selectedPage)
+    || (route.name === 'admin' && !selectedPage)
+    || (route.name === 'upcoming' && !selectedUpcoming);
+  const showScope = !isNotFound && route.name !== 'area' && !selectedPage?.scopeFree && !selectedUpcoming;
+  const currentAreaId = route.name === 'area' ? route.id
+    : selectedPage?.kind === 'report' ? selectedPage.area : null;
+  const pagesByArea = orderedAreas.map((area) => ({
+    area,
+    entries: treePages.filter((page) => page.area === area.id),
+  }));
+  const recentPages = recentIds
+    .map((id) => treePages.find((page) => page.id === id))
+    .filter(Boolean);
+  const breadcrumbArea = route.name === 'report' && selectedPage?.kind === 'report' && areaName(selectedPage.area)
+    ? { label: areaName(selectedPage.area), href: hashForArea(selectedPage.area) }
+    : route.name === 'admin' && selectedPage ? { label: 'Admin', href: '#/admin' } : null;
+  const crumbTitle = isNotFound ? 'Page not found'
+    : routeArea?.name || selectedUpcoming?.title || selectedPage?.title
+      || NAV.find((item) => item.id === route.name)?.label || 'Home';
+  const pageEyebrow = selectedPage?.kind === 'admin' ? 'Admin'
+    : selectedPage?.kind === 'report' ? areaName(selectedPage.area) ?? 'REPORT' : 'REFERENCE';
 
   useEffect(() => {
     json('odata/v4/companies/myCompanies()').then((result) => setCompanies(result.value), setError);
@@ -103,10 +167,63 @@ function App({ pages }) {
   useEffect(() => { localStorage.setItem('jod-header', compactHeader ? 'compact' : 'regular'); }, [compactHeader]);
 
   useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseHash(window.location.hash);
+      if (parsed.name === 'skip') return;
+      setRoute(parsed);
+      setPaletteOpen(false);
+      setSearch('');
+      setMenuOpen(false);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // The area of the open area/report starts expanded; the interim areas page
+  // reads every registered title from the rail, so it starts fully expanded.
+  useEffect(() => {
+    const targets = route.name === 'report' && route.id === 'areas'
+      ? orderedAreas.map((area) => area.id)
+      : currentAreaId ? [currentAreaId] : [];
+    if (!targets.length) return;
+    setExpandedAreas((previous) => (targets.every((id) => previous.has(id))
+      ? previous
+      : new Set([...previous, ...targets.filter((id) => areaById.has(id))])) );
+  }, [route, currentAreaId]);
+
+  // The interim areas page (removed in UI-6) scans the rendered rail for
+  // registered titles during its first render, so mount it only once the
+  // expanded rail is in the document.
+  useEffect(() => {
+    // Mount latch for this visit: once the expanded rail is ready, the
+    // directory stays mounted even if the user collapses an area while on
+    // it. Leaving the route resets the latch so the next visit waits for
+    // the rail to expand again before its first render scans it.
+    if (!(route.name === 'report' && route.id === 'areas')) {
+      setAreasReady(false);
+      return;
+    }
+    if (orderedAreas.every((area) => expandedAreas.has(area.id))) setAreasReady(true);
+  }, [route, expandedAreas]);
+
+  useEffect(() => {
+    if (route.name !== 'report' || selectedPage?.kind !== 'report') return;
+    setRecentIds((previous) => {
+      const next = [route.id, ...previous.filter((id) => id !== route.id)].slice(0, 4);
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+      } catch {
+        // Recent reports are a convenience only; storage may be unavailable.
+      }
+      return next;
+    });
+  }, [route, selectedPage]);
+
+  useEffect(() => {
     if (!menuOpen) return undefined;
     const frame = requestAnimationFrame(() => {
-      const firstReport = sidebarRef.current?.querySelector('.report-link');
-      (firstReport || sidebarRef.current?.querySelector('.primary-nav .nav-link'))?.focus();
+      const firstTreeControl = sidebarRef.current?.querySelector('.report-nav .area-toggle, .report-nav .area-name');
+      (firstTreeControl || sidebarRef.current?.querySelector('.primary-nav .nav-link'))?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [menuOpen]);
@@ -173,55 +290,137 @@ function App({ pages }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [menuOpen, paletteOpen]);
 
-  const navigate = (id) => {
-    const destination = upcoming.find((entry) => entry.id === id);
-    if (destination) {
-      const parent = destination.admin ? destination.parent : destination.parent === 'reports' ? 'reports' : 'areas';
-      setUpcomingBack(['areas', 'reports', 'settings', 'home'].includes(selected) ? selected
-        : selected === destination.parent && destination.admin ? selected : parent);
-    }
-    const moveFocus = paletteOpen || menuOpen || !!selectedUpcoming || upcoming.some((entry) => entry.id === id);
-    setSelected(id);
+  const navigateToHash = (hash, moveFocus) => {
     setPaletteOpen(false);
     setSearch('');
     setMenuOpen(false);
+    if (window.location.hash !== hash) window.location.hash = hash;
     if (moveFocus) requestAnimationFrame(() => mainContentRef.current?.focus());
   };
+  const navigateTo = (nextRoute, moveFocus = false) => navigateToHash(buildHash(nextRoute), moveFocus);
+
+  const toggleArea = (id) => setExpandedAreas((previous) => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+
+  // Shim for existing onNavigate/upcoming/scope-apply/palette callers:
+  // an id becomes its hash route (registered page, area, NAV item or upcoming).
+  const navigateById = (id) => {
+    const moveFocus = paletteOpen || menuOpen || route.name === 'upcoming';
+    const destination = upcoming.find((entry) => entry.id === id);
+    if (destination) {
+      const parent = destination.admin ? destination.parent : destination.parent === 'reports' ? 'reports' : 'areas';
+      const currentId = route.name === 'report' ? route.id
+        : route.name === 'information' ? 'information'
+          : route.name === 'admin' ? selectedPage?.id : route.name;
+      setUpcomingBack(['areas', 'reports', 'settings', 'home'].includes(currentId) ? currentId
+        : currentId === destination.parent && destination.admin ? currentId : parent);
+      navigateTo({ name: 'upcoming', id }, true);
+      return;
+    }
+    if (id === 'information') {
+      navigateTo({ name: 'information' }, moveFocus);
+      return;
+    }
+    const page = registered.find((candidate) => candidate.id === id);
+    if (page) {
+      navigateTo(page.kind === 'admin' ? { name: 'admin', id } : { name: 'report', id }, moveFocus);
+      return;
+    }
+    if (id === 'home' || id === 'needs' || id === 'reports' || id === 'settings') {
+      navigateTo({ name: id }, moveFocus);
+      return;
+    }
+    if (areaById.has(id)) {
+      navigateTo({ name: 'area', id }, moveFocus);
+      return;
+    }
+    navigateTo({ name: 'notFound' }, moveFocus);
+  };
+
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
 
   return (
     <div className={`app-shell menu-${menuPosition}${compactHeader ? ' compact-header' : ''}`}>
-      <a ref={skipLinkRef} className="skip-link" href="#main-content">Skip to content</a>
+      <a ref={skipLinkRef} className="skip-link" href="#main-content" onClick={(event) => {
+        event.preventDefault();
+        mainContentRef.current?.focus();
+      }}>Skip to content</a>
       <aside ref={sidebarRef} className={`sidebar${menuOpen ? ' menu-open' : ''}`} aria-label="Main navigation">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">J</span>
           <span className="brand-copy"><strong>Jones One</strong><small>DASHBOARD</small></span>
         </div>
         <nav className="primary-nav" aria-label="Primary">
-          {NAV.map((item) => (
-            <button key={item.id} className={`nav-link${selected === item.id ? ' active' : ''}`}
-              type="button" aria-label={item.label} onClick={() => navigate(item.id)} aria-current={selected === item.id ? 'page' : undefined}>
-              <span className="nav-icon" aria-hidden="true">{item.icon}</span><span className="nav-label">{item.label}</span>
-            </button>
-          ))}
+          {NAV.map((item) => {
+            const active = route.name === item.id
+              || (item.id === 'information' && selectedPage?.id === 'information');
+            return (
+              <button key={item.id} className={`nav-link${active ? ' active' : ''}`}
+                type="button" aria-label={item.label} onClick={() => navigateById(item.id)} aria-current={active ? 'page' : undefined}>
+                <span className="nav-icon" aria-hidden="true">{item.icon}</span><span className="nav-label">{item.label}</span>
+              </button>
+            );
+          })}
         </nav>
         <div className="sidebar-divider" />
-        <div className="reports-label">REPORTS BY AREA</div>
+        <div className="reports-label reports-by-area-label">
+          <span>REPORTS BY AREA</span><span className="reports-count">{treePages.length}</span>
+        </div>
         <nav className="report-nav" aria-label="Registered reports">
-          {Object.entries(pageGroups).map(([group, entries]) => (
-            <div className="report-group" key={group}>
-              <span className="report-group-name">{group}</span>
-              {entries.map((page) => (
-                <button className={`report-link${selected === page.id ? ' active' : ''}`} type="button"
-                  key={page.id} onClick={() => navigate(page.id)} aria-current={selected === page.id ? 'page' : undefined}>
+          {pagesByArea.map(({ area, entries }) => {
+            const expanded = expandedAreas.has(area.id);
+            const areaActive = (route.name === 'area' && route.id === area.id)
+              || (selectedPage?.kind === 'report' && selectedPage.area === area.id);
+            return (
+              <div className="report-group" key={area.id}>
+                <div className="area-row">
+                  <button type="button" className="area-toggle" aria-expanded={expanded}
+                    aria-controls={expanded && entries.length ? `area-reports-${area.id}` : undefined}
+                    aria-label={`${expanded ? 'Collapse' : 'Expand'} ${area.name} reports`}
+                    onClick={() => toggleArea(area.id)}>
+                    <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+                  </button>
+                  <button type="button" className={`area-name${areaActive ? ' active' : ''}`}
+                    aria-current={route.name === 'area' && route.id === area.id ? 'page' : undefined}
+                    onClick={() => navigateById(area.id)}>
+                    <span>{area.name}</span><span className="area-count" aria-hidden="true">{entries.length}</span>
+                  </button>
+                </div>
+                {expanded && entries.length > 0 && (
+                  <div className="area-reports" id={`area-reports-${area.id}`}>
+                    {entries.map((page) => (
+                      <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
+                        key={page.id} onClick={() => navigateById(page.id)}
+                        aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
+                        <span>{page.title}</span><span className="availability-dot" aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {registered.length === 0 && <p className="empty-nav">No reports are registered yet.</p>}
+        </nav>
+        {recentPages.length > 0 && (
+          <div className="pinned-recent">
+            <div className="reports-label pinned-recent-label">PINNED &amp; RECENT</div>
+            <nav className="pinned-nav" aria-label="Pinned and recent reports">
+              {recentPages.map((page) => (
+                <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
+                  key={page.id} onClick={() => navigateById(page.id)}
+                  aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
                   <span>{page.title}</span><span className="availability-dot" aria-hidden="true" />
                 </button>
               ))}
-            </div>
-          ))}
-          {registered.length === 0 && <p className="empty-nav">No reports are registered yet.</p>}
-        </nav>
+            </nav>
+          </div>
+        )}
         <div className="sidebar-foot"><span className="environment-dot" /> Development workspace<br />
           <small>Scope and data version appear on each report</small></div>
       </aside>
@@ -230,9 +429,13 @@ function App({ pages }) {
         <header className="topbar">
           <button ref={mobileMenuButtonRef} className="icon-button mobile-menu-button" type="button" aria-label="Open navigation"
             aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button>
-          <div className="breadcrumbs"><span>Jones One Dashboard</span><span aria-hidden="true">/</span><strong>{selectedPage?.title || selectedUpcoming?.title || NAV.find((item) => item.id === selected)?.label || 'Home'}</strong></div>
+          <div className="breadcrumbs">
+            <span>Jones One</span>
+            {breadcrumbArea && <><span aria-hidden="true">/</span><a className="breadcrumb-link" href={breadcrumbArea.href}>{breadcrumbArea.label}</a></>}
+            <span aria-hidden="true">/</span><strong>{crumbTitle}</strong>
+          </div>
           <div className="topbar-actions">
-            {!selectedPage?.scopeFree && !selectedUpcoming && <button className="button scope-summary" type="button" aria-expanded={scopeOpen}
+            {showScope && <button className="button scope-summary" type="button" aria-expanded={scopeOpen}
               aria-controls="scope-panel" onClick={() => setScopeOpen(!scopeOpen)}>
               <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
             </button>}
@@ -253,77 +456,91 @@ function App({ pages }) {
             <span className="banner-tag">DEVELOPMENT</span>
           </div>
 
-          {scopeOpen && !selectedPage?.scopeFree && !selectedUpcoming && <section className="scope-panel panel" id="scope-panel" aria-labelledby="scope-heading">
+          {scopeOpen && showScope && <section className="scope-panel panel" id="scope-panel" aria-labelledby="scope-heading">
             <div className="section-heading"><div><p className="eyebrow">REPORT CONTROLS</p><h1 id="scope-heading">Choose your scope</h1>
               <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
               <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => setScopeOpen(false)}>×</button></div>
             {error && <p role="alert" className="inline-error">{error.message}</p>}
-            {companies ? <CompanyPicker companies={companies} view={view} onApply={(next) => { setView(next); setScopeRun((run) => run + 1); setScopeOpen(false); if (!selectedPage && reportPages[0]) navigate(reportPages[0].id); }} />
+            {companies ? <CompanyPicker companies={companies} view={view} onApply={(next) => { setView(next); setScopeRun((run) => run + 1); setScopeOpen(false); if (!selectedPage && reportPages[0]) navigateById(reportPages[0].id); }} />
               : !error && <p role="status" className="muted">Loading company codes…</p>}
           </section>}
 
-          {!selectedPage?.scopeFree && !selectedUpcoming && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={() => setScopeOpen(true)}>
+          {showScope && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={() => setScopeOpen(true)}>
             <span className="scope-prompt-icon" aria-hidden="true">⌖</span><span><strong>Set a company and date range</strong><small>Choose what each report will show. No scope is selected by default.</small></span>
             <span className="prompt-action">Choose scope →</span>
           </button>}
 
-          {selected === 'home' && <section className="welcome-panel">
+          {route.name === 'home' && <section className="welcome-panel">
             <div className="welcome-heading"><div><p className="eyebrow">PROCUREMENT · FINANCE · OPERATIONS</p><h1>Good work starts with a clear view.</h1>
               <p className="lead">Use the reports to follow purchasing and spend across your selected company codes.</p></div><span className="welcome-art" aria-hidden="true"><span /><span /><span /></span></div>
             <div className="welcome-footer"><span><i className="availability-dot" />{reportPages.length} registered report{reportPages.length === 1 ? '' : 's'}</span>
-              <button className="button button-primary" type="button" onClick={() => navigate(reportPages[0]?.id || 'reports')}>
+              <button className="button button-primary" type="button" onClick={() => navigateById(reportPages[0]?.id || 'reports')}>
                 Open {reportPages[0]?.title || 'reports'} <span aria-hidden="true">→</span></button></div>
           </section>}
 
-          {selected === 'reports' && <section className="page-panel panel"><p className="eyebrow">REPORT LIBRARY</p><h1>Reports</h1>
+          {route.name === 'reports' && <section className="page-panel panel"><p className="eyebrow">REPORT LIBRARY</p><h1>Reports</h1>
             <p className="muted">Open a registered report or explore upcoming destinations.</p>
-            <div className="report-cards">{reportPages.map((page) => <button key={page.id} type="button" className="report-card" onClick={() => navigate(page.id)}>
+            <div className="report-cards">{reportPages.map((page) => <button key={page.id} type="button" className="report-card" onClick={() => navigateById(page.id)}>
               <span className="report-card-icon" aria-hidden="true">▤</span><span><strong>{page.title}</strong><small>Available · opens with the current scope</small></span><span aria-hidden="true">→</span>
             </button>)}</div>
             <details className="upcoming-directory"><summary>Upcoming reports</summary>
               <p className="muted">These destinations do not have published views yet.</p>
-              <UpcomingLinks entries={publicUpcoming} onNavigate={navigate} />
+              <UpcomingLinks entries={publicUpcoming} onNavigate={navigateById} />
             </details>
           </section>}
 
-          {selected === 'needs' && <section className="page-panel panel">
+          {route.name === 'needs' && <section className="page-panel panel">
             <p className="eyebrow">ACTION QUEUE</p><h1>Needs you</h1>
             <p><UpcomingBadge /></p><p>Scoped exception checks and their actions are not available yet. An empty queue cannot be confirmed.</p>
           </section>}
 
-          {!selectedPage && ['areas', 'information'].includes(selected) && <section className="page-panel panel">
-            <p className="eyebrow">WORKSPACE</p><h1>{NAV.find((item) => item.id === selected)?.label}</h1>
-            <p className="muted">This section will show its reports and actions when they are registered.</p>
+          {routeArea && <section className="page-panel panel area-overview">
+            <p className="eyebrow">Area</p><h1>{routeArea.name}</h1>
+            <p className="muted">{routeArea.blurb}</p>
+            {pagesByArea.find((group) => group.area.id === routeArea.id)?.entries.length
+              ? <div className="report-cards">
+                {pagesByArea.find((group) => group.area.id === routeArea.id)?.entries.map((page) => (
+                  <button key={page.id} type="button" className="report-card" onClick={() => navigateById(page.id)}>
+                    <span className="report-card-icon" aria-hidden="true">▤</span><span><strong>{page.title}</strong><small>Available · opens with the current scope</small></span><span aria-hidden="true">→</span>
+                  </button>
+                ))}
+              </div>
+              : <p className="muted">No reports are published in this area yet.</p>}
           </section>}
 
-          {selected === 'settings' && <section className="page-panel panel"><p className="eyebrow">YOUR WORKSPACE</p><h1>Settings</h1>
+          {route.name === 'settings' && <section className="page-panel panel"><p className="eyebrow">YOUR WORKSPACE</p><h1>Settings</h1>
             <div className="settings-list"><label><span><strong>Theme</strong><small>Choose a light or dark appearance.</small></span><select aria-label="Theme" value={theme} onChange={(event) => setTheme(event.target.value)}><option value="light">Light</option><option value="dark">Dark</option></select></label>
               <label><span><strong>Menu position</strong><small>Place navigation beside the page or above it.</small></span><select aria-label="Menu position" value={menuPosition} onChange={(event) => setMenuPosition(event.target.value)}><option value="left">Left</option><option value="top">Top</option></select></label>
               <label><span><strong>Header size</strong><small>Choose a comfortable or compact workspace header.</small></span><select aria-label="Header size" value={compactHeader ? 'compact' : 'regular'} onChange={(event) => setCompactHeader(event.target.value === 'compact')}><option value="regular">Comfortable</option><option value="compact">Compact</option></select></label></div>
             <h2>Upcoming workspace options</h2>
-            <UpcomingLinks entries={publicUpcoming.filter((entry) => entry.id === 'upcoming-layouts')} onNavigate={navigate} />
+            <UpcomingLinks entries={publicUpcoming.filter((entry) => entry.id === 'upcoming-layouts')} onNavigate={navigateById} />
           </section>}
 
-          {selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{selectedPage.scopeFree ? 'REFERENCE' : Object.keys(pageGroups).find((group) => pageGroups[group].some((page) => page.id === selectedPage.id)) || 'REPORT'}</p>
+          {selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <h1>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
-            {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view) ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigate} /> : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
-              <button type="button" className="button button-primary" onClick={() => setScopeOpen(true)}>Choose scope</button></div>}
+            {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
+              ? (selectedPage.id === 'areas' && !areasReady ? null
+                : <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById} />)
+              : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
+                <button type="button" className="button button-primary" onClick={() => setScopeOpen(true)}>Choose scope</button></div>}
           </div>}
 
-          {selectedPage && view && ['admin-settings', 'data-feeds'].includes(selectedPage.id) && <section className="page-panel panel">
+          {selectedPage && view && route.name === 'admin' && ['admin-settings', 'data-feeds'].includes(selectedPage.id) && <section className="page-panel panel">
             <h2>Upcoming administration</h2>
-            <UpcomingLinks entries={upcoming.filter((entry) => entry.parent === selectedPage.id)} onNavigate={navigate} />
+            <UpcomingLinks entries={upcoming.filter((entry) => entry.parent === selectedPage.id)} onNavigate={navigateById} />
           </section>}
 
           {selectedUpcoming && <UpcomingPage entry={selectedUpcoming}
             backLabel={registered.find((page) => page.id === upcomingBack)?.title || NAV.find((item) => item.id === upcomingBack)?.label || 'Reports'}
-            onBack={() => navigate(upcomingBack)} />}
+            onBack={() => navigateById(upcomingBack)} />}
 
-          {!NAV.some((item) => item.id === selected) && !selectedPage && !selectedUpcoming && <section className="page-panel panel">
-            <p className="eyebrow">WORKSPACE</p><h1>{selected}</h1><p className="muted">This page is not registered yet.</p>
+          {isNotFound && <section className="page-panel panel not-found-panel">
+            <p className="eyebrow">WORKSPACE</p><h1>Page not found</h1>
+            <p className="muted">This page is not registered. Use Home to return to the dashboard.</p>
+            <button type="button" className="button button-primary" onClick={() => navigateById('home')}>Home</button>
           </section>}
 
-          <footer className="page-footer"><span>Jones One Dashboard</span><span>Read only · subject to reconciliation</span><span>{selectedPage?.scopeFree ? 'Global reference · no company scope' : selectedUpcoming ? 'Upcoming destination' : view ? `Scope: ${scopeLabel}` : 'No company scope selected'}</span></footer>
+          <footer className="page-footer"><span>Jones One Dashboard</span><span>Read only · subject to reconciliation</span><span>{isNotFound ? 'Unknown page' : selectedPage?.scopeFree ? 'Global reference · no company scope' : selectedUpcoming ? 'Upcoming destination' : view ? `Scope: ${scopeLabel}` : 'No company scope selected'}</span></footer>
         </main>
       </div>
 
@@ -333,11 +550,23 @@ function App({ pages }) {
           <div className="palette-input"><span aria-hidden="true">⌕</span><input autoFocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search pages and actions…" aria-label="Search pages and actions" />
             <button className="icon-button" type="button" onClick={() => { setPaletteOpen(false); requestAnimationFrame(() => paletteOpenerRef.current?.focus()); }} aria-label="Close search">×</button></div>
           <div className="palette-results">{[
-            ...NAV.map((item) => ({ label: item.label, detail: 'Page', action: () => navigate(item.id) })),
-            ...reportPages.map((page) => ({ label: page.title, detail: 'Report', action: () => navigate(page.id) })),
-            ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigate(entry.id) })),
+            ...NAV.map((item) => ({
+              label: item.label,
+              detail: 'Page',
+              action: () => (item.id === 'settings'
+                ? navigateTo({ name: 'settings', section: 'appearance' }, true)
+                : navigateById(item.id)),
+            })),
+            ...orderedAreas.map((area) => ({
+              label: area.name,
+              detail: 'Area',
+              action: () => navigateTo({ name: 'area', id: area.id }, true),
+            })),
+            ...treePages.map((page) => ({ label: page.title, detail: areaName(page.area) ?? 'Report', action: () => navigateById(page.id) })),
+            ...registered.filter((page) => page.kind === 'admin').map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
+            ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
             { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
-            ...(!selectedPage?.scopeFree && !selectedUpcoming ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => { setScopeOpen(true); setPaletteOpen(false); } }] : []),
+            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => { setScopeOpen(true); setPaletteOpen(false); } }] : []),
           ].filter((item) => item.label.toLowerCase().includes(search.toLowerCase())).map((item) => <button key={`${item.detail}-${item.label}`} type="button" onClick={item.action}>
             <span>{item.label}</span><small>{item.detail}</small><span aria-hidden="true">↵</span></button>)}</div>
           <div className="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> to navigate <kbd>Esc</kbd> to close</div>

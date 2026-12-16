@@ -38,7 +38,7 @@ async function openFeeds(page) {
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('button', { name: 'Data Feeds', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
   await page.getByRole('tab', { name: 'Data catalogue' }).click();
   await expect(page.getByRole('tab', { name: 'Data catalogue' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toBeVisible();
@@ -136,7 +136,7 @@ test('loading and empty catalogue states do not fabricate table availability or 
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('button', { name: 'Data Feeds', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
   await page.getByRole('tab', { name: 'Data catalogue' }).click();
   const panel = page.getByRole('region', { name: 'Data Feeds catalogue' });
   await expect(panel.getByRole('status')).toHaveText('Loading feed catalogue…');

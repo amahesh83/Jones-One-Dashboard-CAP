@@ -61,7 +61,7 @@ test.afterAll(async () => new Promise((resolve, reject) => {
   approuter.close((error) => error ? reject(error) : resolve());
 }));
 
-test('protected App Router entry loads every registered page from approuter resources', async ({ page }) => {
+test('protected App Router entry loads every tree report from approuter resources', async ({ page }) => {
   const unauthenticatedPage = await globalThis.fetch(`${origin}/`);
   const unauthenticatedOdata = await globalThis.fetch(`${origin}/odata/v4/companies/myCompanies()`);
   expect(unauthenticatedPage.status).toBe(401);
@@ -78,15 +78,34 @@ test('protected App Router entry loads every registered page from approuter reso
   await companies.check();
   await page.getByRole('button', { name: 'Show' }).click();
 
-  const reports = page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button');
+  const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
+  for (const area of ['Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance']) {
+    await page.getByRole('button', { name: `Expand ${area} reports` }).click();
+  }
+  const reports = reportsNav.locator('.report-link');
   for (const report of await reports.all()) {
     const title = (await report.innerText()).trim();
     await report.click();
-    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    // Level 1 is the page heading: Invoiced also renders an h2 section heading.
+    await expect(page.getByRole('heading', { name: title, exact: true, level: 1 })).toBeVisible();
   }
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Information' }).click();
   await expect(page.getByRole('heading', { name: 'Information', exact: true })).toBeVisible();
+
+  // Non-tree pages are not in the rail by design: reference pages and the
+  // first admin page are reached by hash here (their remaining admin pages
+  // are covered by their own specs), so "every page" is no longer claimed
+  // for the tree loop alone.
+  for (const [hash, title] of [
+    ['#/report/today', 'Today'],
+    ['#/report/areas', 'Business areas'],
+    ['#/admin', 'Data Feeds'],
+  ]) {
+    await page.evaluate((nextHash) => { globalThis.location.hash = nextHash; }, hash);
+    // Assert the shell page heading: Data Feeds renders its own h1 as well.
+    await expect(page.locator('.report-page-heading h1', { hasText: title })).toBeVisible();
+  }
 
   const entry = await readFile(`${resources}index.html`, 'utf8');
   expect(entry).toContain('href="styles.css"');
@@ -102,7 +121,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await page.goto(origin);
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Business areas' }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/areas'; });
   const suppliers = page.getByRole('article', { name: 'Suppliers' });
   const vendors = suppliers.getByRole('button', { name: /Vendors 360.*Upcoming/ });
   await expect(vendors).toBeVisible();
@@ -119,7 +138,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Snapshots' }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/snapshots'; });
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   await expect(page.getByText(/Rollback.*Unavailable until/)).toBeVisible();

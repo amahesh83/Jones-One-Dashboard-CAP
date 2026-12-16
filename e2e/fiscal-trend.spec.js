@@ -13,7 +13,8 @@ async function setScope(page, all = false, company = 'S001') {
   await page.goto('/');
   const reports = page.getByRole('navigation', { name: 'Registered reports' });
   if (!await reports.isVisible()) await page.getByRole('button', { name: 'Open navigation' }).click();
-  await reports.getByRole('button', { name: 'Fiscal Trend' }).click();
+  await page.getByRole('button', { name: 'Expand Group finance reports' }).click();
+  await reports.getByRole('button', { name: 'Fiscal Trend', exact: true }).click();
   if (all) await page.getByLabel('All companies I can access').check();
   else await page.getByRole('checkbox', { name: new RegExp(`^${company}(?:\\s|$)`) }).check();
   await page.getByLabel('Posted from').fill('2025-01-01');

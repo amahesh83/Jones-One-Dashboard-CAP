@@ -76,7 +76,7 @@ async function openList(page) {
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-03-31');
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('button', { name: 'Down Payment Chain List', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/dpc-chain-list'; });
   await expect(page.getByRole('region', { name: 'Down Payment Chain List', exact: true })).toBeVisible();
 }
 

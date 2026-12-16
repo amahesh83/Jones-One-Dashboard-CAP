@@ -50,7 +50,7 @@ async function openPeople(page) {
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'People', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/people'; });
   await expect(page.getByRole('region', { name: 'People report' })).toBeVisible();
 }
 

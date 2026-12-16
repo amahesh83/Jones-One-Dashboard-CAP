@@ -224,6 +224,38 @@ test('Paid still refuses a reversal by another document type, a ZP reversed by K
   await assert.rejects(buildPaid(app.db, await fresh(async (id) => { await set(id, '1500000001', { BLART: 'KZ' }); await set(id, '1500000007', { BLART: 'KA', STBLG: '' }); })), /link back|contradictory|does not link/);
 });
 
+test('Paid lists a blank document currency, mandatory date or document type instead of guessing', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  await app.db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ WAERS: '' }).where({ load_id, BELNR: '1500000001', BUZEI: '001' }));
+  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000000' }).where({ load_id, BELNR: '1500000006' }));
+  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: '' }).where({ load_id, BELNR: '1500000004' }));
+  const { exceptions } = await buildPaid(app.db, load_id);
+  const codes = exceptions.map((exception) => exception.code);
+  for (const code of ['blank_document_currency', 'blank_mandatory_date', 'blank_document_type']) assert.ok(codes.includes(code), code);
+  // D1: a blank document currency is never counted on any basis, not even on its dated reversal event.
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id, payment_key: '1500000001', line_key: '001' }));
+  assert.deepEqual(rows, []);
+  // The local amount is still known and is reported so the local control can be taken down exactly.
+  const blank = exceptions.find((exception) => exception.code === 'blank_document_currency');
+  assert.equal(blank.contributions.some((item) => item.basis === 'LOCAL' && item.currency === 'JPY' && item.amount !== '0'), true);
+  assert.equal(blank.contributions.some((item) => item.basis === 'UNVALUED' && item.currency === 'XXX'), true);
+});
+
+test('a source line is emitted once per event even when its clearing group would repeat it', async (t) => {
+  // The fixture's payment 1500000001 is cleared by 1500000007, the same document that reverses it: Loop B emits the
+  // reversal event and Loop C would emit it again. Before the ownership set this was a duplicate row key.
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  await buildPaid(app.db, load_id);
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({
+    load_id, company_code: 'S001', basis: 'DOCUMENT', payment_key: '1500000001', line_key: '001',
+  }));
+  assert.deepEqual(rows.map((row) => row.event_key).sort(), ['1500000001', '1500000007'], 'posting and reversal, once each');
+});
+
 test('Paid treats a currency with no TCURX row as two places and ignores TCURX rows for currencies it does not use', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);

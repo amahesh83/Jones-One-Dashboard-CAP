@@ -47,6 +47,23 @@ test('Certified running total stays separate; identities, reversals and flags ar
   assert.notEqual(eur?.certified_period, eur?.certified_running_total);
 });
 
+test('identity Option A lists a zeroed chain segment once and keeps the pinned reconciliation', () => {
+  assert.deepEqual(actual.identity_rows.map((row) => [row.row_key, row.measure, row.amount, row.period_run]), [
+    ['C1/40/0000000001/0001/0001', 'awaiting_release', '40.00', true],
+  ]);
+  assert.deepEqual(actual.fi_adjustments, [{ company: 'C1', currency: 'EUR', account: 'awaiting_release', amount: '40.00' }]);
+  // The adjustment is report data for a hand reconciliation; the published ledger - control verdict and amounts stay pinned.
+  const eur = actual.groups.find((group) => group.currency === 'EUR');
+  assert.deepEqual(eur.reconciliation.awaiting_release, { ledger: '40.00', control: '39.75', difference: '0.25', verdict: 'mismatch' });
+});
+
+test('a blank posting date is skipped as period unknown, never a RangeError', () => {
+  const data = { ...inputs, documents: inputs.documents.map((doc) => doc.DPCNR === '10' && doc.DCPNR === '0000000001' ? { ...doc, PSTNG_DATE: '00000000' } : doc) };
+  const result = calculate(expected.windows, inputs.controls, data);
+  assert.equal(result.skipped.some((item) => item.reason === 'blank mandatory date'), true);
+  assert.equal(result.chains.some((chain) => chain.chain === '10'), true, 'the other documents still count');
+});
+
 test('owner card explanation text is copied exactly', () => {
   assert.equal(actual.card_text, expected.card_text);
   assert.equal(DPC_CARD_TEXT, expected.card_text);

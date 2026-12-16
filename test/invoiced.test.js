@@ -114,22 +114,44 @@ test('I8: TCURX scaling happens once and a missing entry defaults to two places'
   assert.equal(bhd.result.groups[0].total, '100.125');
 });
 
-test('I8a: invalid SAP dates, including 00000000, refuse calculation', () => {
-  for (const posting_date of ['00000000', '00000101', '20260230', '2026-02-01']) {
-    assert.throws(() => calculate([raw({ posting_date })]), /posting date/);
+test('I8a: invalid SAP dates stop as malformed; 00000000 is blank and listed as period unknown', () => {
+  for (const posting_date of ['00000101', '20260230', '2026-02-01']) {
+    assert.throws(() => calculate([raw({ posting_date })]), (error) =>
+      error.code === 'malformed_value' && error.records[0].field_name === 'BUDAT' && error.records[0].value === posting_date);
   }
+  const blank = calculate([raw({ posting_date: '00000000' })]);
+  assert.deepEqual(blank.result.groups, []);
+  assert.deepEqual(blank.exceptions.map((e) => [e.code, e.record.field_name]), [['blank_mandatory_date', 'BUDAT']]);
+  assert.deepEqual(blank.exceptions[0].contributions.map((c) => [c.basis, c.period ?? null]), [['UNVALUED', null], ['UNVALUED', null]],
+    'no date: count-only markers, never an invented month');
   assert.throws(() => calculateInvoiced([], { ...options, date_from: '0000-01-01', date_to: '0000-01-01' }), /posting date/);
-  assert.throws(() => calculate([vendor({ posting_date: '00000000', posting_key: '25' })]), /posting date/);
+  // The exclusion filters run first: an excluded line with a blank date is skipped for its own reason, not listed.
+  const excluded = calculate([vendor({ posting_date: '00000000', posting_key: '25' })]);
+  assert.equal(excluded.exceptions.length, 0);
+  assert.match(excluded.exclusions[0].reason, /posting key/);
 });
 
-test('I9: lines in another company\'s local currency are excluded and counted', () => {
+test('I9: lines in another company\'s local currency are excluded and counted; a blank local currency is listed', () => {
   const { result, exclusions } = calculate([
     raw({ document_key: 'CROSS', currency_local: 'JPY', company_currency: 'JPY' }),
     raw({ document_key: 'GOOD' }),
   ]);
   assert.equal(result.groups[0].row_keys.join(','), 'GOOD/001');
   assert.equal(exclusions[0].count, 1);
-  assert.throws(() => calculate([raw({ currency_local: '', company_currency: 'EUR' })]), /Invalid source currency/);
+  // Blank local currency with a valid T001: the line is left out and listed (never valued from the document currency alone).
+  const blank = calculate([raw({ currency_local: '', company_currency: 'EUR' })]);
+  assert.deepEqual(blank.result.groups, []);
+  assert.deepEqual(blank.exceptions.map((e) => [e.code, e.record.field_name]), [['blank_local_currency', 'HSWAE']]);
+  // DMBTR is always the company currency, so the local contribution is still known and can be taken out of the control.
+  assert.deepEqual(blank.exceptions[0].contributions.map((c) => [c.basis, c.currency, c.amount]), [['DOCUMENT', 'EUR', '10.00'], ['LOCAL', 'EUR', '10.00']]);
+});
+
+test('I9a: a blank document currency is listed whole-line; the local basis stays valued', () => {
+  const blank = calculate([raw({ currency_document: '' })]);
+  assert.deepEqual(blank.result.groups, []);
+  assert.deepEqual(blank.exceptions.map((e) => [e.code, e.record.field_name]), [['blank_document_currency', 'WAERS']]);
+  // D1: never counted on any basis, but the local amount is still known and is taken out of the local control.
+  assert.deepEqual(blank.exceptions[0].contributions.map((c) => [c.basis, c.currency]), [['UNVALUED', 'XXX'], ['LOCAL', 'EUR']]);
 });
 
 test('I10: PO invoice receipts without a same-company header are excluded with controls', () => {

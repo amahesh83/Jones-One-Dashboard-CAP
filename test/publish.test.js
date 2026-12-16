@@ -110,6 +110,13 @@ test('RAW BSIK amount survives CORE, staging and MART exactly', async () => {
   assert.equal(kept.total, '900719925474.003000');
 });
 
+test('staging reads raw CURRDEC: a null row is refused, never read as zero places', async () => {
+  const db = await database();
+  const load_id = await invoicedLoad(db);
+  await db.run(cds.ql.UPDATE('jod.raw.TCURX').set({ CURRDEC: null }).where({ load_id, CURRKEY: 'BHD' }));
+  await assert.rejects(stageInvoiced(db, load_id, controls), /Unsupported TCURX decimals/);
+});
+
 test('the switch is all or nothing', async () => {
   const db = await database();
   await stage(db);

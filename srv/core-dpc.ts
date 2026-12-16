@@ -1,12 +1,18 @@
 import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
-import { calculateDownPaymentChains, type DpcWindow } from './measures/downPaymentChains.ts';
+import { calculateDownPaymentChains, chainInScope, countingStatus, postingDay, segmentMeasure, type DpcWindow } from './measures/downPaymentChains.ts';
 import { compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
-import { currencyPlaces, tcurxCompleteForLoad } from './source-values.ts';
+import { currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
+import { RunProblem } from './run-problems.ts';
+import { contribution, type MeasureException } from './measure-exceptions.ts';
 
 type Counts = { company_code: string; chain_rows: number; document_rows: number; segment_rows: number };
 type Inputs = { windows: DpcWindow; source_counts: Counts[]; fi_controls?: Record<string, string | undefined>[] };
 type DpcResult = ReturnType<typeof calculateDownPaymentChains>;
+/** The calculated result plus every listed row: the preflight's, then the identity_break segments of zeroed chains. */
+export type DpcBuild = DpcResult & { exceptions: MeasureException[] };
+const segmentKey = (row: any): string => [row.BUKRS, row.DPCNR, row.DCPNR, row.DPNRB, row.DPNRS].map((part) => String(part ?? '')).join('/');
+const documentKey = (row: any): string => [row.BUKRS, row.DPCNR, row.DCPNR, row.DPNRB].map((part) => String(part ?? '')).join('/');
 const AMOUNTS = ['certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable',
   'retention_held', 'paid', 'still_to_pay'] as const;
 const validDay = (value: string): boolean => {
@@ -28,7 +34,7 @@ function validateWindows(windows: DpcWindow): void {
   }
 }
 
-export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promise<DpcResult> {
+export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promise<DpcBuild> {
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
@@ -47,6 +53,13 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
   ]);
   const companyRows = companiesRaw.filter((row: any) => companies.includes(row.BUKRS));
   if (new Set(companyRows.map((row: any) => row.BUKRS)).size !== companies.length) throw new Error('DPC source coverage names an unknown company');
+  // T001 is configuration: a company without a usable currency stops the build, and every company is named.
+  const companyCurrency = new Map<string, string>(companyRows.map((row: any): [string, string] =>
+    [String(row.BUKRS), sapBlank(row.WAERS) ? '' : String(row.WAERS).trim()]));
+  const noCurrency = companies.filter((company) => !companyCurrency.get(company));
+  if (noCurrency.length) throw new RunProblem('company_currency_missing', noCurrency.map((company) => ({ company_code: company, table_name: 'T001', field_name: 'WAERS' })));
+  const badCurrency = companies.filter((company) => !/^[A-Z]{3}$/.test(companyCurrency.get(company) ?? ''));
+  if (badCurrency.length) throw new RunProblem('malformed_value', badCurrency.map((company) => ({ company_code: company, table_name: 'T001', field_name: 'WAERS', value: companyCurrency.get(company) })));
   const selected = (rows: any[]) => rows.filter((row) => companies.includes(row.BUKRS));
   const chains = selected(chainsRaw); const documents = selected(documentsRaw); const segments = selected(segmentsRaw);
   for (const expected of inputs.source_counts) {
@@ -60,17 +73,89 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const rawPlaces = new Map<string, unknown>(placesRaw.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
   const placesOf = (currency: string): number => currencyPlaces(currency, rawPlaces, tcurxComplete);
+
+  // Eligibility-aware preflight: only a segment SAP would count is checked for a currency, a date or an amount.
+  // Parked documents are skipped before any parse; every other skipped segment is listed for its own reason.
+  const chainByKey = new Map<string, any>();
+  const chainAll = new Map<string, any>();
+  for (const chain of chains) {
+    chainAll.set(`${chain.BUKRS}/${chain.DPCNR}`, chain);
+    if (chainInScope(chain)) chainByKey.set(`${chain.BUKRS}/${chain.DPCNR}`, chain);
+  }
+  const documentByKey = new Map<string, any>();
+  for (const document of documents) if (!documentByKey.has(documentKey(document))) documentByKey.set(documentKey(document), document);
+  const windowHas = (day: string): boolean =>
+    (day >= inputs.windows.period.from && day <= inputs.windows.period.through) ||
+    (day >= inputs.windows.running_total.from && day <= inputs.windows.running_total.through);
+  const exceptions: MeasureException[] = [];
+  const countedRows = new Set<string>();
+  const listed = (code: string, row: any, table_name: string, field_name: string, value: string | undefined,
+    contributions: MeasureException['contributions'] = []) => {
+    exceptions.push({ code, record: { company_code: String(row.BUKRS), table_name, field_name,
+      document: String(row.DCPNR ?? row.DPCNR ?? ''), item: String(row.DPNRS ?? row.DPNRB ?? ''), value, count: 1 }, contributions });
+  };
   for (const row of segments) {
-    if (!/^[A-Z]{3,5}$/.test(row.CURRENCY)) throw new Error('DPC currency is missing or invalid');
-    placesOf(row.CURRENCY);
+    const company = String(row.BUKRS);
+    const doc = documentByKey.get(documentKey(row));
+    const chain = chainByKey.get(`${company}/${row.DPCNR}`);
+    if (!doc) { listed('missing_document', row, 'SAPPCE_TDPC21', 'DCPNR', String(row.DCPNR ?? '(blank)')); continue; }
+    const status = countingStatus(doc.DOC_STAT);
+    if (status === 'parked') { listed('status_2_excluded', row, 'SAPPCE_TDPC20', 'DOC_STAT', '2'); continue; }
+    if (status === 'no_rule') { listed('no_counting_rule', row, 'SAPPCE_TDPC20', 'DOC_STAT', String(doc.DOC_STAT ?? '(blank)')); continue; }
+    if (!chain) { listed('chain_outside_scope', row, 'SAPPCE_TDPC01', 'KOART', String(chainAll.get(`${company}/${row.DPCNR}`)?.KOART ?? '(no chain)')); continue; }
+    let day: string | null;
+    try {
+      day = postingDay(doc.PSTNG_DATE);
+    } catch {
+      throw new RunProblem('malformed_value', [{ company_code: company, table_name: 'SAPPCE_TDPC20', field_name: 'PSTNG_DATE',
+        document: String(row.DCPNR ?? ''), item: String(row.DPNRB ?? ''), value: String(doc.PSTNG_DATE) }]);
+    }
+    if (!day) {
+      listed('blank_mandatory_date', row, 'SAPPCE_TDPC20', 'PSTNG_DATE', '(blank)',
+        [contribution({ set: 'total', company_code: company, basis: 'UNVALUED', currency: 'XXX' })]);
+      continue;
+    }
+    if (!windowHas(day)) continue;
+    const measure = segmentMeasure(row, doc);
+    if (!measure) { listed('segment_rule_excluded', row, 'SAPPCE_TDPC21', 'DPCPT', String(row.DPCPT ?? '(blank)')); continue; }
+    const currency = sapBlank(row.CURRENCY) ? '' : String(row.CURRENCY).trim();
+    if (!currency) {
+      listed('blank_document_currency', row, 'SAPPCE_TDPC21', 'CURRENCY', '(blank)',
+        [contribution({ set: 'total', company_code: company, basis: 'UNVALUED', period: day.slice(0, 7), currency: 'XXX' })]);
+      continue;
+    }
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      throw new RunProblem('malformed_value', [{ company_code: company, table_name: 'SAPPCE_TDPC21', field_name: 'CURRENCY',
+        document: String(row.DCPNR ?? ''), item: String(row.DPNRS ?? ''), value: currency }]);
+    }
+    placesOf(currency);
+    if (sapBlank(row.AMT_DOCCUR_NET)) {
+      throw new RunProblem('blank_amount_text', [{ company_code: company, table_name: 'SAPPCE_TDPC21', field_name: 'AMT_DOCCUR_NET',
+        document: String(row.DCPNR ?? ''), item: String(row.DPNRS ?? '') }]);
+    }
+    countedRows.add(segmentKey(row));
   }
   const canonicalSegments = segments.map((row) => {
-    if (row.AMT_DOCCUR_NET == null || row.AMT_DOCCUR_NET === '') return row;
-    const precision = placesOf(row.CURRENCY);
+    if (!countedRows.has(segmentKey(row))) return row;
+    const precision = placesOf(String(row.CURRENCY).trim());
     const amount = shiftDecimal(parseDecimal(String(row.AMT_DOCCUR_NET)), 2 - precision);
     return { ...row, AMT_DOCCUR_NET: toFixedDecimal(amount, precision) };
   });
   const result = calculateDownPaymentChains(chains, documents, canonicalSegments, inputs.windows, inputs.fi_controls ?? []);
+  // Identity Option A lists each counted segment of a zeroed chain once; the valued K/J contributions show what the
+  // FI control would need to drop for a hand reconciliation (the published verdict stays the pinned ledger - control).
+  const identityExceptions: MeasureException[] = result.identity_rows.map((row) => {
+    const [, , document, documentLine, segmentLine] = row.row_key.split('/');
+    const contributions = row.period_run && (row.measure === 'awaiting_release' || row.measure === 'retention_held')
+      ? [contribution({ set: row.measure === 'awaiting_release' ? 'fi_awaiting' : 'fi_retention', company_code: row.company,
+        basis: 'DOCUMENT', period: row.day.slice(0, 7), currency: row.currency, amount: row.amount })]
+      : [];
+    return { code: 'identity_break',
+      record: { company_code: row.company, table_name: 'SAPPCE_TDPC21', field_name: 'DPCPT', document, item: segmentLine ?? documentLine,
+        value: row.measure, amount_document: row.amount, currency_document: row.currency, count: 1 },
+      contributions };
+  });
+  const allExceptions = [...exceptions, ...identityExceptions];
   const diagnostics = ['awaiting_ledger', 'awaiting_control', 'awaiting_difference',
     'retention_ledger', 'retention_control', 'retention_difference'] as const;
   const validateAmount = (currency: string, value: string | null, field: string): void => {
@@ -107,7 +192,7 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
     if (groupRows.length) await tx.run(INSERT.into('jod.core.DpcGroups').entries(groupRows));
     if (chainRows.length) await tx.run(INSERT.into('jod.core.DpcChains').entries(chainRows));
   });
-  return result;
+  return { ...result, exceptions: allExceptions };
 }
 
-export type DpcPublication = DpcResult & { source_counts: Counts[]; windows: DpcWindow };
+export type DpcPublication = DpcResult & { source_counts: Counts[]; windows: DpcWindow; exceptions?: MeasureException[] };

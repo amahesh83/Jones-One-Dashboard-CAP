@@ -1,7 +1,13 @@
 import cds from '@sap/cds';
 import { sameAmount, type ControlTotal } from './invoiced.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
+import { persistMeasureExceptions, withMarkers } from './measure-exceptions.ts';
 import type { DpcPublication } from './core-dpc.ts';
+
+export interface DpcStageOptions {
+  /** The run driving this job, when there is one: its LIST records go to jod.load.RunProblems. */
+  run_id?: string;
+}
 
 const equalRows = (actual: any[], expected: any[], decimalFields: string[]): boolean => {
   const sort = (a: any, b: any) => JSON.stringify(a).localeCompare(JSON.stringify(b));
@@ -43,10 +49,15 @@ function expectedChains(load_id: string, chains: DpcPublication['chains']) {
     paid: row.paid, still_to_pay: row.still_to_pay, contributing_row_keys: JSON.stringify(row.contributing_row_keys) }));
 }
 
-export function stageDpc(db: any, load_id: string, expected: DpcPublication): Promise<Staged> {
+export async function stageDpc(db: any, load_id: string, expected: DpcPublication, options: DpcStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
+  const exceptions = expected.exceptions ?? [];
+  await persistMeasureExceptions(db, { run_id: options.run_id, load_id, measure: 'down-payment-chains' }, exceptions);
+  // DpcCoverage and the source counts stay raw: the listed rows exchange a count-only marker on both sides
+  // (withMarkers), so the equation includes them without pretending a raw source row was not loaded.
+  const expectedTotals = withMarkers(totals(expected.source_counts, expected.windows.period.from.slice(0, 7)), exceptions, 'total');
   return stageMeasure(db, 'down-payment-chains', load_id,
-    totals(expected.source_counts, expected.windows.period.from.slice(0, 7)), async () => {
+    expectedTotals, async () => {
       const [coverage, groups, chains] = await Promise.all([
         db.run(SELECT.from('jod.core.DpcCoverage').where({ load_id })),
         db.run(SELECT.from('jod.core.DpcGroups').where({ load_id })),
@@ -70,9 +81,10 @@ export function stageDpc(db: any, load_id: string, expected: DpcPublication): Pr
         'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay'])) {
         throw new Error('DPC chain rows do not match the calculated result');
       }
-      return totals(coverage.map((row: any) => ({ company_code: row.company_code, chain_rows: Number(row.chain_rows),
+      const actualTotals = totals(coverage.map((row: any) => ({ company_code: row.company_code, chain_rows: Number(row.chain_rows),
         document_rows: Number(row.document_rows), segment_rows: Number(row.segment_rows) })),
       String(coverage[0]?.period_from ?? expected.windows.period.from).slice(0, 7));
+      return withMarkers(actualTotals, exceptions, 'total');
     });
 }
 

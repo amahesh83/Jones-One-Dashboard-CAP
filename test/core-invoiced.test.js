@@ -121,10 +121,22 @@ test('mixed-vendor documents, other PO categories and foreign-currency RBCO line
   }
 });
 
-test('a load with an empty posting date is refused and writes nothing', async () => {
+test('a load with an empty posting date is listed as period unknown, not refused', async () => {
   const load_id = await loadSynthetic(db, 'refused');
-  await assert.rejects(buildInvoiced(db, load_id), /posting date/);
+  const { exceptions } = await buildInvoiced(db, load_id);
+  assert.deepEqual(exceptions.map((e) => [e.code, e.record.field_name]), [['blank_mandatory_date', 'BUDAT']]);
   assert.deepEqual([await lines(load_id), await notes(load_id)], [[], []]);
+});
+
+test('an RBCO line with a blank invoice currency is listed, never treated as a foreign currency', async () => {
+  const load_id = await loadSynthetic(db, 'non-po');
+  await db.run(cds.ql.UPDATE('jod.raw.RBKP').set({ WAERS: '' }).where({ load_id, MANDT: '300', BELNR: '5100000009' }));
+  const { exceptions } = await buildInvoiced(db, load_id);
+  const listedRows = exceptions.filter((e) => e.code === 'blank_document_currency' && e.record.table_name === 'RBCO/RBKP');
+  assert.equal(listedRows.length, 2, 'one per RBCO line of the document');
+  assert.equal(listedRows[0].record.currency_document, 'EUR', 'the local amount is reported in the company currency');
+  assert.equal(listedRows[0].contributions.some((c) => c.basis === 'LOCAL' && c.amount === '30.00'), true);
+  assert.equal((await lines(load_id)).some((row) => row.document_key === 'MM-2025-5100000009'), false, 'never counted');
 });
 
 // 5100000001 has PO history receipts and an RBCO line. Without its RSEG rows it would count twice.

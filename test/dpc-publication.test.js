@@ -94,7 +94,8 @@ test('DPC keeps parked NULL amounts excluded and still refuses selected NULL amo
   await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: null }).where({
     load_id: selectedLoad, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRS: '0001',
   }));
-  await assert.rejects(buildDpc(db, selectedLoad, { windows, source_counts, fi_controls: [] }), /missing AMT_DOCCUR_NET/);
+  await assert.rejects(buildDpc(db, selectedLoad, { windows, source_counts, fi_controls: [] }), (error) =>
+    error.code === 'blank_amount_text' && error.records[0].field_name === 'AMT_DOCCUR_NET');
 });
 test('DPC refuses a malformed TCURX row instead of coercing it to zero decimals', async (t) => {
   const db = await database(t);
@@ -133,6 +134,52 @@ test('DPC refuses input counts that do not cover each source table exactly', asy
     windows, source_counts: [{ ...source_counts[0], segment_rows: 15 }], fi_controls: [],
   }), /source coverage/);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }))).length, 0);
+});
+
+test('DPC preflight lists blank counted fields, keeps parked rows out, and stops on malformed or missing configuration', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ CURRENCY: '' }).where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRS: '0001',
+  }));
+  const result = await buildDpc(db, load_id, { windows, source_counts, fi_controls: [] });
+  const blankCurrency = result.exceptions.find((exception) => exception.code === 'blank_document_currency');
+  assert.equal(blankCurrency?.record.field_name, 'CURRENCY');
+  assert.equal(blankCurrency?.contributions[0].basis, 'UNVALUED');
+  // Listed rows exchange a count-only marker on both sides; the raw source coverage is untouched and still stages.
+  const staged = await stageDpc(db, load_id, { ...result, windows, source_counts });
+  assert.equal(staged.status, 'checked');
+  const coverage = await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }));
+  assert.equal(Number(coverage[0].segment_rows), 16);
+  const markers = await db.run(cds.ql.SELECT.from('jod.mart.ControlTotals').where({ measure: 'down-payment-chains', version: staged.version, basis: 'UNVALUED' }));
+  assert.equal(markers.length > 0, true, 'the listed row is in the control equation as a marker');
+
+  const dated = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC20').set({ PSTNG_DATE: '00000000' }).where({
+    load_id: dated, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DCPNR: '0000000003',
+  }));
+  const blankDate = await buildDpc(db, dated, { windows, source_counts, fi_controls: [] });
+  assert.equal(blankDate.exceptions.some((exception) => exception.code === 'blank_mandatory_date'), true, 'no RangeError for 00000000');
+
+  const parked = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC20').set({ PSTNG_DATE: '00000000' }).where({
+    load_id: parked, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DCPNR: '0000000005',
+  }));
+  const parkedResult = await buildDpc(db, parked, { windows, source_counts, fi_controls: [] });
+  assert.equal(parkedResult.exceptions.some((exception) => exception.code === 'status_2_excluded'), true);
+  assert.equal(parkedResult.exceptions.some((exception) => exception.code === 'blank_mandatory_date'), false, 'status 2 is skipped before the date is parsed');
+
+  const malformed = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ CURRENCY: 'EU' }).where({
+    load_id: malformed, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRS: '0001',
+  }));
+  await assert.rejects(buildDpc(db, malformed, { windows, source_counts, fi_controls: [] }), (error) =>
+    error.code === 'malformed_value' && error.records[0].field_name === 'CURRENCY' && error.records[0].value === 'EU');
+
+  const noCurrency = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.T001').set({ WAERS: '' }).where({ load_id: noCurrency, BUKRS: 'S003' }));
+  await assert.rejects(buildDpc(db, noCurrency, { windows, source_counts, fi_controls: [] }), (error) =>
+    error.code === 'company_currency_missing' && error.records[0].company_code === 'S003');
 });
 
 test('DPC staging rejects altered persisted measures', async (t) => {

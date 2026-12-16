@@ -18,6 +18,8 @@
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { tcurxCompleteForLoad } from './source-values.ts';
+import { adjustExpected, persistMeasureExceptions, withMarkers, type MeasureException } from './measure-exceptions.ts';
 
 const VERSIONS = 'jod.mart.Versions';
 const ACTIVE = 'jod.mart.Active';
@@ -182,9 +184,16 @@ export async function rollbackChain(db: any, measure: string): Promise<number[]>
 }
 
 // Invoiced: the totals come from its CORE lines, in each company's own currency decimals.
-export function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+export interface InvoicedStageOptions {
+  run_id?: string;
+  exceptions?: MeasureException[];
+}
+export async function stageInvoiced(db: any, load_id: string, expected: ControlTotal[], options: InvoicedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
-  return stageMeasure(db, 'invoiced', load_id, expected, async (load) => {
+  const exceptions = options.exceptions ?? [];
+  const adjusted = withMarkers(adjustExpected(expected, exceptions, 'total'), exceptions, 'total');
+  await persistMeasureExceptions(db, { run_id: options.run_id, load_id, measure: 'invoiced' }, exceptions);
+  return stageMeasure(db, 'invoiced', load_id, adjusted, async (load) => {
     const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
     const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {
       const row = { ...line };
@@ -194,10 +203,14 @@ export function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]
     });
     const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
     const decimals = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
-    return controlTotals(rows, {
+    // The same raw CURRDEC and completeness the build read: a null stays null (never Number(null) = 0),
+    // and a missing TCURX row is only defaulted when this load's extract is known complete.
+    const totals = controlTotals(rows, {
       company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, r.WAERS])),
-      currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)])),
+      currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, r.CURRDEC == null ? null : Number(r.CURRDEC)])),
+      tcurx_complete: await tcurxCompleteForLoad(db, load_id),
     });
+    return withMarkers(totals, exceptions, 'total');
   });
 }
 export const publishInvoiced = (db: any, version: number): Promise<void> => publishMeasure(db, 'invoiced', version);

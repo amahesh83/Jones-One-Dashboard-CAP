@@ -141,7 +141,9 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await expect(panel.getByRole('button', { name: 'More groups' })).toBeVisible();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
 
-  const firstPage = requests.filter(({ path }) => path.endsWith('/Groups'));
+  // Today also reads Groups ($top=50) after Show; count only the report's own
+  // $top=200 reads so the pinning assertions below stay on the report read.
+  const firstPage = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$top') === '200' && search.get('$skip') === '0');
   expect(firstPage).toHaveLength(1);
   expect(firstPage[0].search.get('companies')).toBe('S001');
   expect(firstPage[0].search.get('$select')).not.toContain('company_name');
@@ -153,7 +155,7 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
 
   await panel.getByRole('button', { name: 'More groups' }).click();
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT AHQ 200.000000 1' })).toBeVisible();
-  const pages = requests.filter(({ path }) => path.endsWith('/Groups'));
+  const pages = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$top') === '200');
   expect(pages).toHaveLength(2);
   expect(pages[1].search.get('$skip')).toBe('200');
   expect(pages[1].search.get('expected_version')).toBe('8');
@@ -205,7 +207,7 @@ test('Open Commitment works without dashboard dates and does not imply an empty 
   await page.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByText('Exports are available when a group version is returned for this scope.')).toBeVisible();
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
-  const read = requests.find(({ path }) => path.endsWith('/Groups'));
+  const read = requests.find(({ path, search }) => path.endsWith('/Groups') && search.get('$top') === '200' && search.get('$skip') === '0');
   expect(read.search.get('companies')).toBe('S001');
   expect(read.search.has('$filter')).toBe(false);
 });

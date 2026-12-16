@@ -1,19 +1,16 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
-// UI-15 Home (Financial overview), component slice — ACTIVATES ON WIRING.
-// app/dashboard/home.jsx is not imported by the shell yet: shell wiring (after
-// UI-3 merges) replaces the welcome panel with Home at hash route #/home and
-// retires pages/today. Every test below is therefore skipped until that
-// wiring slice removes the skip. The fixtures and assertions are adapted
-// from e2e/today-overview.spec.js (kept unchanged) and e2e/fiscal-trend.spec.js
-// to the Home panels in plan section 4.2; they are the contract the wired
-// Home must satisfy. Do not weaken an assertion to make a failure pass
-// (plan section 2, rule 6) — the wiring slice updates selectors only. The
-// Needs-you panel is prop-gated (needsYouCount > 0) and no check is published
-// today (section 4.5), so this spec asserts its absence instead of inventing
-// a count. Run with: npm run e2e (not part of CI).
-const NOT_WIRED = 'Activates on wiring: Home is not bundled yet (UI-15 wiring slice replaces the welcome panel, retires pages/today and adds #/home after UI-3).';
+// UI-15 Home (Financial overview), wired in the shell at #/home; the Today
+// report is retired (decision D1), so the assertions adapted from the former
+// e2e/today-overview.spec.js and e2e/fiscal-trend.spec.js now run here
+// against the Home panels in plan section 4.2. The Today-only Groups/PO-count
+// tables have no Home equivalent (Home shows the summaries); their meaning —
+// exact values, per-measure versions, an unpublished/failed panel not hiding
+// the others, and a retry — is carried by the KPI, donut, company and trend
+// assertions below. The Needs-you panel is prop-gated (needsYouCount > 0)
+// and no check is published in the synthetic fixture, so this spec asserts
+// its absence instead of inventing a count. Run with: npm run e2e (not in CI).
 
 const invoice = {
   readiness: 'ready', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [],
@@ -63,7 +60,7 @@ async function serve(route, body) {
 
 async function routes(page, {
   summary = invoice, paidBody = paid, committedBody = committed, openBody = openSummary,
-  supplierSpend = supplier, periods = fiscalRows, onSupplier, record = {},
+  supplierSpend = supplier, periods = fiscalRows, onSupplier, onPaid, record = {},
 } = {}) {
   await page.route('**/odata/v4/invoiced/summary**', async (route) => {
     record.invoiceUrl = route.request().url();
@@ -71,7 +68,7 @@ async function routes(page, {
   });
   await page.route('**/odata/v4/paid/summary**', async (route) => {
     record.paidUrl = route.request().url();
-    await serve(route, paidBody);
+    await serve(route, onPaid ? await onPaid() : paidBody);
   });
   await page.route('**/odata/v4/committed/summary**', async (route) => {
     record.committedUrl = route.request().url();
@@ -103,9 +100,9 @@ async function routes(page, {
   return record;
 }
 
-// Mirrors today-overview's scope flow. The wiring slice updates this helper
-// only if UI-4's scope popover changed the labels (checkbox / Posted from /
-// Posted to / Show), and navigates to #/home explicitly.
+// Mirrors the former today-overview scope flow. Applying the scope stays on
+// #/home (Home renders the scoped view itself; the shell does not auto-nav
+// away from home/area/needs), so the Financial overview stays mounted.
 async function openHome(page, { to = '2026-03-31' } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
@@ -119,7 +116,6 @@ async function openHome(page, { to = '2026-03-31' } = {}) {
 
 for (const theme of ['light', 'dark']) {
   test(`Home shows scoped exact service values first and remains accessible in ${theme} theme`, async ({ page }) => {
-    test.skip(true, NOT_WIRED);
     const record = await routes(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await openHome(page);
@@ -162,6 +158,10 @@ for (const theme of ['light', 'dark']) {
     const donut = page.getByRole('region', { name: 'Spend by supplier class' });
     await expect(donut.getByText('777.123400 BHD')).toBeVisible();
     await expect(donut.getByText(/amounts only, no shares are calculated here/i)).toBeVisible();
+    // The second returned group is one group selection away, exact as returned.
+    await donut.getByRole('button', { name: 'S001 · Local · JPY' }).click();
+    await expect(donut.getByText('-125.2500 JPY')).toBeVisible();
+    await donut.getByRole('button', { name: 'S001 · Document · BHD' }).click();
 
     // Invoiced by company: one bar set per currency, exact table below.
     const company = page.getByRole('region', { name: 'Invoiced by company' });
@@ -221,7 +221,6 @@ for (const theme of ['light', 'dark']) {
 }
 
 test('empty service results stay unknown rather than displaying zero', async ({ page }) => {
-  test.skip(true, NOT_WIRED);
   const empty = (version) => ({
     readiness: 'no-data', version, covered_from: null, covered_to: null, not_published: [], totals: [],
   });
@@ -236,6 +235,10 @@ test('empty service results stay unknown rather than displaying zero', async ({ 
   await openHome(page);
   const kpis = page.getByRole('region', { name: 'Key figures' });
   await expect(kpis.getByText('No data returned for this selection')).toHaveCount(4);
+  // The dated cards say coverage is unavailable (never a null date range);
+  // Open Commitment is date-free instead.
+  await expect(kpis.getByText(/Coverage unavailable/)).toHaveCount(3);
+  await expect(kpis.getByText(/coverage: null|Coverage null/i)).toHaveCount(0);
   await expect(page.getByText('No supplier class amounts in this scope.')).toBeVisible();
   await expect(page.getByText(/No invoiced totals were returned for this selection\. An empty response does not establish a zero total\./)).toBeVisible();
   await expect(page.getByText('No fiscal-period rows were returned for this scope. Amounts are unknown, not zero.')).toBeVisible();
@@ -243,7 +246,6 @@ test('empty service results stay unknown rather than displaying zero', async ({ 
 });
 
 test('unpublished Paid, Committed and Open Commitment cards show a dash and Not published yet', async ({ page }) => {
-  test.skip(true, NOT_WIRED);
   const unpublished = { status: 424, json: { error: { code: 'SourceNotPublished', message: 'Not published' } } };
   await routes(page, { paidBody: unpublished, committedBody: unpublished, openBody: unpublished });
   await openHome(page);
@@ -254,7 +256,6 @@ test('unpublished Paid, Committed and Open Commitment cards show a dash and Not 
 });
 
 test('partial Invoiced coverage shows selected and published intervals', async ({ page }) => {
-  test.skip(true, NOT_WIRED);
   await routes(page, { summary: { ...invoice, readiness: 'partial', covered_from: '2026-03-01', covered_to: '2026-03-31' } });
   await openHome(page, { to: '2026-03-15' });
   const kpis = page.getByRole('region', { name: 'Key figures' });
@@ -263,7 +264,6 @@ test('partial Invoiced coverage shows selected and published intervals', async (
 });
 
 test('wrong-period Invoiced shows no figure for the selected dates', async ({ page }) => {
-  test.skip(true, NOT_WIRED);
   await routes(page, {
     summary: { ...invoice, readiness: 'wrong-period', totals: [] },
     supplierSpend: { version: 21, not_published: [], groups: [] },
@@ -275,7 +275,6 @@ test('wrong-period Invoiced shows no figure for the selected dates', async ({ pa
 });
 
 test('a supplier-class version conflict withholds the invoiced-derived panels only', async ({ page }) => {
-  test.skip(true, NOT_WIRED);
   await routes(page, { onSupplier: async () => ({ status: 409, json: { error: { code: 'VersionChanged', message: 'Changed' } } }) });
   await openHome(page);
   await expect(page.getByRole('region', { name: 'Key figures' }).getByRole('alert'))
@@ -288,7 +287,6 @@ test('a supplier-class version conflict withholds the invoiced-derived panels on
 });
 
 test('TooManyRows keeps the Invoiced summary and explains how to narrow supplier classes', async ({ page }) => {
-  test.skip(true, NOT_WIRED);
   await routes(page, { onSupplier: async () => ({ status: 422, json: { error: { code: 'TooManyRows', message: 'Supplier scope exceeds limit' } } }) });
   await openHome(page);
   const kpis = page.getByRole('region', { name: 'Key figures' });
@@ -303,7 +301,6 @@ test('TooManyRows keeps the Invoiced summary and explains how to narrow supplier
 });
 
 test('supplier breakdown 503 preserves the successful Invoiced summary', async ({ page }) => {
-  test.skip(true, NOT_WIRED);
   await routes(page, { onSupplier: async () => ({ status: 503, json: { error: { message: 'Temporarily unavailable' } } }) });
   await openHome(page);
   const donut = page.getByRole('region', { name: 'Spend by supplier class' });
@@ -312,8 +309,26 @@ test('supplier breakdown 503 preserves the successful Invoiced summary', async (
   await expect(page.getByRole('region', { name: 'Key figures' }).getByText('1200.00 BHD')).toBeVisible();
 });
 
-test('KPI cards and area cards navigate to their report and area (headings adapt on wiring)', async ({ page }) => {
-  test.skip(true, NOT_WIRED);
+test('a published-service error has a retry and does not hide the other cards', async ({ page }) => {
+  let calls = 0;
+  await routes(page, {
+    onPaid: async () => {
+      calls += 1;
+      return calls === 1
+        ? { status: 503, json: { error: { message: 'Temporarily unavailable' } } }
+        : paid;
+    },
+  });
+  await openHome(page);
+  const kpis = page.getByRole('region', { name: 'Key figures' });
+  const error = kpis.getByRole('alert').filter({ hasText: 'Could not be loaded' });
+  await expect(error).toBeVisible();
+  await expect(kpis.getByText('1200.00 BHD')).toBeVisible();
+  await error.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(kpis.getByText('640.500 BHD')).toBeVisible();
+});
+
+test('KPI cards and area cards navigate to their report and area', async ({ page }) => {
   await routes(page);
   await openHome(page);
   await page.getByRole('region', { name: 'Key figures' })

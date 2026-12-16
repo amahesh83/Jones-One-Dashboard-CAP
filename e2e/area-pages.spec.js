@@ -1,12 +1,8 @@
 // Area overview pages (revamp plan 4.3), driven by the AreaPage component in
-// app/dashboard/area-page.jsx through the area sources in areas.js.
-//
-// ACTIVATES ON UI-3 WIRING: this spec targets the eventual shell route #/area/<id>. On the
-// base this was written against, main.jsx has no hash routing and does not render AreaPage yet
-// (UI-3 owns that wiring, and UI-4 will move the scope control into the top bar, so the scope
-// step below follows the current shell's picker and will need its selectors refreshed then).
-// Until UI-3 merges, running this spec is expected to fail at the area heading — it is kept
-// honest rather than made to pass against a stub. Run it after the UI-3 integration.
+// app/dashboard/area-page.jsx through the area sources in areas.js, wired by
+// the shell at #/area/<id>. The scope step uses the current in-page scope
+// panel (UI-4's top-bar popover is not merged yet); applying the scope stays
+// on the area route, as the area page renders the scoped view itself.
 
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
@@ -117,8 +113,17 @@ async function routes(page, { onInvoiced } = {}) {
 }
 
 async function chooseScope(page) {
-  // Current-shell scope picker; UI-4 replaces it with the top-bar popover (see header note).
-  await page.getByRole('checkbox', { name: 'S001' }).check();
+  // Current-shell scope panel; UI-4 replaces it with the top-bar popover. The
+  // panel starts open on a fresh page and is closed by Show, so reopen it via
+  // the scope summary when a later hash visit needs it again. Distinguish a
+  // closed panel (no checkbox, no loading note: click the summary) from the
+  // first load still in flight (loading note shown: check() simply waits).
+  const checkbox = page.getByRole('checkbox', { name: 'S001' });
+  if (!await checkbox.isVisible()
+    && !await page.getByText('Loading company codes…').isVisible()) {
+    await page.locator('.scope-summary').click();
+  }
+  await checkbox.check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-03-31');
   await page.getByRole('button', { name: 'Show' }).click();
@@ -129,8 +134,11 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   await page.goto('/#/area/payables');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: 'Payables' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await chooseScope(page);
+  // With the scope panel closed by Show, the area page's own heading is the
+  // only h1 on the route (the open panel carries its own heading, as on
+  // report pages, until UI-4's popover lands).
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 
   const headline = page.getByRole('region', { name: 'Invoiced headline' });
   await expect(headline.getByText('1200.00')).toBeVisible();
@@ -175,7 +183,7 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   expect(record.periodsUrl).toContain('companies=S001');
 
   await page.goto('/#/area/payables');
-  // A fresh hash navigation may present a fresh scope, so re-apply it: the responsive/axe loop
+  // Re-apply the scope (chooseScope reopens the closed panel): the responsive/axe loop
   // below must audit loaded cards and bars, not the no-scope states.
   await chooseScope(page);
   await expect(page.getByRole('region', { name: 'Invoiced headline' }).getByText('1200.00')).toBeVisible();

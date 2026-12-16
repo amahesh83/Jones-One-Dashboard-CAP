@@ -8,7 +8,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   });
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
 
   // No company or date is assumed, and "all" remains an explicit opt-in.
   const allCompanies = page.getByRole('checkbox', { name: 'All companies I can access' });
@@ -26,6 +26,8 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.getByLabel('Posted from').fill('');
   await page.getByLabel('Posted to').fill('');
 
+  // Show applies in place on Home (Home renders the scoped view itself), so
+  // Home's summary read is request 1 and the Invoiced report's is request 2.
   await page.getByRole('button', { name: 'Show' }).click();
   await page.getByRole('button', { name: 'Expand Payables reports' }).click();
   await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
@@ -113,7 +115,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
 
 test('hash routes support Back, the area toggle, recent reports and not-found', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
   expect(page.url()).not.toContain('#/');
 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
@@ -160,9 +162,10 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await page.getByRole('link', { name: 'Payables' }).click();
   await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/area\/payables$/);
-  // The interim area stub is scope-free by design (it reads no scoped data);
-  // UI-14's area overview is where a scope control will be added.
-  await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
+  // The area overview fetches scoped data, so the scope controls are present
+  // on the area route (the panel starts open).
+  await expect(page.locator('.scope-summary')).toBeVisible();
+  await expect(page.locator('.scope-form')).toBeVisible();
 
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
@@ -173,7 +176,7 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
   await page.locator('.not-found-panel').getByRole('button', { name: 'Home' }).click();
-  await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
   await expect(page).toHaveURL(/#\/home$/);
 
   // Bare #/admin opens the first admin page by order (Data Feeds, order 90).

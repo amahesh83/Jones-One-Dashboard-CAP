@@ -295,3 +295,79 @@ test('an export from the old date scope is aborted and cannot download after the
   await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
   await expect(panel.getByText('stale,2026-01-01,2026-01-31')).toHaveCount(0);
 });
+
+test('company search filters by code and name and keeps a filtered selection on Apply', async ({ page }) => {
+  const summaryUrls = [];
+  const firstCode = (url) => decodeURIComponent(/companies='([^']+)'/.exec(url)?.[1] ?? '').split(',')[0] || 'S001';
+  await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, async (route) => {
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ value: [
+        { code: 'S001', name: 'Alpha Trading' },
+        { code: 'S002', name: 'Beta Holdings' },
+      ] }),
+    });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, async (route) => {
+    const url = route.request().url();
+    summaryUrls.push(url);
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(summary(firstCode(url), 51)) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, async (route) => {
+    const code = new URL(route.request().url()).searchParams.get('companies')?.split(',')[0] ?? 'S001';
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [row(code, 'SEARCH-ROW')] }) });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(supplierSpend(firstCode(route.request().url()), 51)) });
+  });
+
+  await page.goto('/');
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await page.locator('.scope-summary').click();
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await expect(scopePopover).toBeVisible();
+
+  // (a) The labelled search input is visible at the top of the company choices.
+  const search = page.getByLabel('Search companies');
+  await expect(search).toBeVisible();
+  await expect(scopePopover.getByText('Search companies', { exact: true })).toBeVisible();
+
+  const alpha = page.getByRole('checkbox', { name: 'S001 · Alpha Trading', exact: true });
+  const beta = page.getByRole('checkbox', { name: 'S002 · Beta Holdings', exact: true });
+  await expect(alpha).toBeVisible();
+  await expect(beta).toBeVisible();
+  await expect(alpha).not.toBeChecked();
+  await expect(beta).not.toBeChecked();
+
+  // (b) By name, case-insensitively: only Alpha matches, and it can be selected while filtered.
+  await search.fill('alpha');
+  await expect(alpha).toBeVisible();
+  await expect(beta).toHaveCount(0);
+  await alpha.check();
+
+  // (b) By code, case-insensitively: only S002 matches now.
+  await search.fill('s002');
+  await expect(beta).toBeVisible();
+  await expect(alpha).toHaveCount(0);
+  await beta.check();
+
+  // (e) No match shows the honest empty line instead of a blank list.
+  await search.fill('no-such-company');
+  await expect(page.getByText('No matching companies')).toBeVisible();
+  await expect(alpha).toHaveCount(0);
+  await expect(beta).toHaveCount(0);
+
+  // (c) + (d) Clearing restores the full list, and selections made while filtered survive.
+  await search.fill('');
+  await expect(alpha).toBeVisible();
+  await expect(beta).toBeVisible();
+  await expect(alpha).toBeChecked();
+  await expect(beta).toBeChecked();
+
+  await page.getByRole('button', { name: 'Show' }).click();
+  await expect(scopePopover).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('Applied company scope: S001, S002');
+  await expect.poll(() => summaryUrls.length).toBe(1);
+  expect(decodeURIComponent(summaryUrls[0])).toContain("companies='S001,S002'");
+});

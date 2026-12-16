@@ -8,6 +8,12 @@ export function CompanyPicker({ companies, view, onApply }) {
   const [all, setAll] = useState(view?.companies === 'all');
   const [from, setFrom] = useState(view?.from ?? '');
   const [to, setTo] = useState(view?.to ?? '');
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const visible = needle
+    ? companies.filter((company) =>
+        company.code.toLowerCase().includes(needle) || (company.name ?? '').toLowerCase().includes(needle))
+    : companies;
   const toggle = (code) => setChosen((now) => (now.includes(code) ? now.filter((c) => c !== code) : [...now, code]));
   const submit = (event) => {
     event.preventDefault();
@@ -22,8 +28,13 @@ export function CompanyPicker({ companies, view, onApply }) {
           <input type="checkbox" checked={all} onChange={(event) => setAll(event.target.checked)} />
           <span>All companies I can access</span>
         </label>
+        <label className="company-search">Search companies
+          <input aria-label="Search companies" type="search" value={query}
+            onChange={(event) => setQuery(event.target.value)} />
+        </label>
+        {visible.length ? (
         <div className="company-list">
-          {companies.map((company) => (
+          {visible.map((company) => (
             <label className="scope-option" key={company.code}>
               <input type="checkbox" disabled={all} checked={all || chosen.includes(company.code)}
                 onChange={() => toggle(company.code)} />
@@ -31,6 +42,7 @@ export function CompanyPicker({ companies, view, onApply }) {
             </label>
           ))}
         </div>
+        ) : <p className="company-search-empty">No matching companies</p>}
       </fieldset>
       <fieldset className="date-options">
         <legend>Posting date</legend>

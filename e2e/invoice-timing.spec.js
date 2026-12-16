@@ -241,13 +241,25 @@ test('Invoice Timing tabs, company slice on the server and row drawer', async ({
   await expect(panel.getByRole('row', { name: /S002/ })).toHaveCount(0);
 
   // Keyboard: a row button opens the drawer; Esc closes it and returns focus.
-  const rowButton = panel.getByRole('region', { name: 'Invoice Timing results table' }).getByRole('button', { name: 'S001', exact: true });
-  await rowButton.click();
+  // Each open drawer passes axe in both themes, with its facts heading at h3.
   const dialog = page.getByRole('dialog', { name: 'Invoice Timing company details' });
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await expect(rowButton).toBeFocused();
+  await page.addScriptTag({ content: axe.source });
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    for (const [label, heading] of [
+      ['Invoice Timing results table', 'Result facts'],
+      ['Invoice Timing coverage table', 'Coverage facts'],
+    ]) {
+      const rowButton = panel.getByRole('region', { name: label }).getByRole('button', { name: 'S001', exact: true });
+      await rowButton.click();
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('heading', { name: heading, level: 3 })).toBeVisible();
+      expect(await violations(dialog)).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(rowButton).toBeFocused();
+    }
+  }
 
   // Clearing the slice restores the unfiltered Coverage and Groups queries.
   const clearedResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoice-timing/Coverage?')

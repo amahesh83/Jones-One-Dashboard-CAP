@@ -296,10 +296,22 @@ test('Paid tabs, server slice and row drawer', async ({ page }) => {
   await expect(panel.getByRole('row', { name: /NON_CASH_21/ })).toHaveCount(0);
 
   // Keyboard: a row button opens the drawer; Esc closes it and returns focus.
+  // The open drawer passes axe in both themes, with its facts heading at h3.
   const rowButton = panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' }).getByRole('button', { name: '1500000001', exact: true });
   await rowButton.click();
   const dialog = page.getByRole('dialog', { name: 'Paid line details' });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Line facts', level: 3 })).toBeVisible();
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(dialog)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(rowButton).toBeFocused();
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await rowButton.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Line facts', level: 3 })).toBeVisible();
+  expect(await violations(dialog)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(rowButton).toBeFocused();

@@ -135,7 +135,7 @@ function RowDrawer({ row, onClose }) {
         <button type="button" className="btn ghost sm" onClick={onClose} aria-label="Close row details">Close</button>
       </div>
       <div className="drawer-body">
-        <h4>Line facts</h4>
+        <h3>Line facts</h3>
         <div className="facts">
           {facts.map(([label, value]) => (
             <div key={label}><span>{label}</span><b>{value}</b></div>

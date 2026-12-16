@@ -352,7 +352,7 @@ function App({ pages }) {
         }
       }
       if (paletteOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-        const options = [...document.querySelectorAll('.palette-results button')];
+        const options = [...(paletteRef.current?.querySelectorAll('.palette-results button') || [])];
         if (options.length) {
           event.preventDefault();
           const current = options.indexOf(document.activeElement);
@@ -510,10 +510,15 @@ function App({ pages }) {
             return (
               <button key={item.id} className={`nav-link${active ? ' active' : ''}`}
                 type="button"
-                aria-label={badgeCount ? `${item.label}, ${badgeCount} incomplete-origin group${badgeCount === 1 ? '' : 's'}` : item.label}
+                // No aria-label without a badge: the name then comes from the
+                // label text alone and axe label-content-name-mismatch passes
+                // (with aria-label present, axe counts even the aria-hidden
+                // ⓘ glyph as visible text the name must contain — UI-20D).
+                // The explicit spaces keep the badge state's visible text
+                // space-separated so its descriptive aria-label passes too.
+                aria-label={badgeCount ? `${item.label}, ${badgeCount} incomplete-origin group${badgeCount === 1 ? '' : 's'}` : undefined}
                 onClick={() => navigateById(item.id)} aria-current={active ? 'page' : undefined}>
-                <span className="nav-icon" aria-hidden="true">{item.icon}</span><span className="nav-label">{item.label}</span>
-                {badgeCount > 0 && <span className="badge illus" aria-hidden="true">{badgeCount}</span>}
+                <span className="nav-icon" aria-hidden="true">{item.icon}</span>{' '}<span className="nav-label">{item.label}</span>{badgeCount > 0 && <>{' '}<span className="badge illus" aria-hidden="true">{badgeCount}</span></>}
               </button>
             );
           })}

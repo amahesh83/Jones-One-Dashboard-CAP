@@ -6,6 +6,21 @@ import axe from 'axe-core';
 // behaviour assertions are the old directory ones adapted to the library DOM:
 // areas present with their reports, coming-later items in the collapsed lists,
 // keyboard navigation into a report, axe contrast and small-screen fit.
+const escapeRegExp = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Library report buttons have no aria-label (UI-20D axe fix): their accessible
+// name is the visible title followed by the definition text, so locators
+// anchor on the title at the start of the name. A title that prefixes another
+// (Invoiced / Invoiced by company) needs the guard so whole-library counts
+// stay exact.
+function reportName(title, titles = []) {
+  const longer = titles
+    .filter((other) => other.startsWith(`${title} `))
+    .map((other) => escapeRegExp(other.slice(title.length + 1)));
+  const guard = longer.length ? `(?!${longer.join('|')}(?:\\s|$))` : '';
+  return new RegExp(`^${escapeRegExp(title)}(?=$|\\s${guard})`);
+}
+
 async function openReportsLibrary(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
@@ -39,15 +54,16 @@ test('lists each area with its published reports and collapsed coming-later list
     Suppliers: ['Spend by supplier class', 'Suppliers by PO count'],
     'Group finance': ['Fiscal Trend', 'Invoiced by company'],
   };
+  const allTitles = Object.values(expectedReports).flat();
   for (const [name, titles] of Object.entries(expectedReports)) {
     const card = library.getByRole('article', { name, exact: true });
     await expect(card).toBeVisible();
     for (const title of titles) {
-      await expect(card.getByRole('button', { name: `Open ${title} report` })).toBeVisible();
+      await expect(card.getByRole('button', { name: reportName(title, allTitles) })).toBeVisible();
     }
     // No report is listed twice on this screen.
     for (const title of titles) {
-      await expect(library.getByRole('button', { name: `Open ${title} report` })).toHaveCount(1);
+      await expect(library.getByRole('button', { name: reportName(title, allTitles) })).toHaveCount(1);
     }
     // The card count is computed from the same registered list it renders.
     const rendered = await card.locator('.library-reports button').count();
@@ -57,7 +73,7 @@ test('lists each area with its published reports and collapsed coming-later list
 
   // A report entry carries its one-line definition, not just its title.
   const payables = library.getByRole('article', { name: 'Payables', exact: true });
-  await expect(payables.getByRole('button', { name: 'Open Invoiced report' }))
+  await expect(payables.getByRole('button', { name: reportName('Invoiced') }))
     .toContainText('Supplier invoices signed and net of tax');
 
   const initialServiceRequests = serviceRequests.length;
@@ -94,7 +110,7 @@ test('lists each area with its published reports and collapsed coming-later list
 test('registered report actions work by keyboard and the library fits small screens', async ({ page }) => {
   const library = await openReportsLibrary(page);
   const invoiced = library.getByRole('article', { name: 'Payables', exact: true })
-    .getByRole('button', { name: 'Open Invoiced report' });
+    .getByRole('button', { name: reportName('Invoiced') });
   await invoiced.focus();
   await expect(invoiced).toBeFocused();
   await page.keyboard.press('Enter');
@@ -112,7 +128,14 @@ test('registered report actions work by keyboard and the library fits small scre
   });
   expect(contrastViolations).toEqual([]);
 
-  for (const width of [390, 320]) {
+  // The library also passes the full axe run (not contrast alone) in both themes.
+  const libraryViolations = async () => reopenedLibrary.evaluate(async (element) => {
+    const { violations: found } = await element.ownerDocument.defaultView.axe.run(element);
+    return found.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) }));
+  });
+  expect(await libraryViolations()).toEqual([]);
+
+  for (const width of [680, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await reopenedLibrary.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
@@ -133,4 +156,7 @@ test('registered report actions work by keyboard and the library fits small scre
       expect(geometry.overlaps).toBe(false);
     }
   }
+
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  expect(await libraryViolations()).toEqual([]);
 });

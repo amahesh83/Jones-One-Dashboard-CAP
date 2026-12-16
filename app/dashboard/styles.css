@@ -470,7 +470,7 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
 .drawer-kicker { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--accent2); font-weight: 800; margin-bottom: 4px; }
 .drawer-head h2 { margin: 0; font-size: 17px; letter-spacing: -.01em; word-break: break-word; }
 .drawer-body { padding: var(--s5); overflow: auto; flex: 1; }
-.drawer-body h4 { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--sub); margin: var(--s5) 0 var(--s3); }
+.drawer-body h4 { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: var(--s5) 0 var(--s3); }
 .drawer-body h4:first-child { margin-top: 0; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
 .facts div { display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }

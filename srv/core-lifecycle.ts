@@ -98,7 +98,7 @@ export async function buildLifecycleFromLoad(
   run_id?: string,
 ): Promise<LifecyclePublication> {
   const { INSERT } = (cds as any).ql;
-  const { rows, excluded, base } = await openLedgerInput(db, load_id, year);
+  const { rows, excluded, orphanRecords, base } = await openLedgerInput(db, load_id, year);
   // The net/progress controls take the listed rows out on both sides (§12 D2). The status groups stay a strict check:
   // an exclusion carries no delivery/invoice status, so a source status group that still holds a listed line refuses
   // with "Lifecycle statuses differ from the source for: <company> <category> <dimension> <status> <currency>".
@@ -131,10 +131,10 @@ export async function buildLifecycleFromLoad(
     if (entries.length) await tx.run(INSERT.into('jod.core.LifecycleStatusGroups').entries(entries));
     if (excluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'lifecycle', excluded)));
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
-    const data = ledgerDataNotes(load_id, 'lifecycle', excluded);
+    const data = ledgerDataNotes(load_id, 'lifecycle', excluded, orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
   // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
-  await persistLedgerProblems(db, run_id, 'lifecycle', excluded);
+  await persistLedgerProblems(db, run_id, 'lifecycle', excluded, orphanRecords);
   return { po_line_statuses: groups, payment_statuses: [], down_payments: [], empty_explained: base.empty_explained };
 }

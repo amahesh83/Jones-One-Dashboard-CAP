@@ -7,6 +7,7 @@ import { calculateSupplierClasses } from './measures/supplier-classes.ts';
 import { currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
 import { contribution, type MeasureException } from './measure-exceptions.ts';
 import { RunProblem } from './run-problems.ts';
+import { compositeValue, loadYearFor, orphanClassByGjahr, stopped } from './problem-values.ts';
 
 // The reference app's default purchasing document categories: purchase orders only.
 const PO_CATEGORIES = ['F'];
@@ -50,11 +51,38 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
   const headers = new Map(rbkp.map((r) => [invoice(r), r]));
   const orders = new Map(ekko.map((r) => [r.EBELN, r]));
 
+  // Window orphans (F7): a child whose header is not in this load is judged by its own GJAHR
+  // against the load year (read once, only when an orphan is actually met); other-year orphans
+  // are listed complete with no control contribution, in-year or unjudgeable ones STOP named,
+  // and a blank/malformed year STOPs as malformed. `orphanExceptions` rides the stage's
+  // persistMeasureExceptions channel (RunProblems by run, DataNotes by load) like the F6 lists.
+  const orphanExceptions: MeasureException[] = [];
+  let invoicedLoadYear: string | null | undefined;
+  const invoicedOrphanClass = async (gjahr: unknown) => {
+    if (invoicedLoadYear === undefined) invoicedLoadYear = await loadYearFor(db, load_id);
+    return orphanClassByGjahr(gjahr, invoicedLoadYear);
+  };
+  const orphanRecord = (base: Record<string, string>, gjahr: unknown) => ({
+    ...base, value: compositeValue({ gjahr: gjahr == null ? null : String(gjahr) }),
+  });
+
   // PO-based: invoice receipts in PO history, checked against their invoice header.
   const receipts: Array<{ vendor: string; row: SourceRow }> = [];
   for (const r of ekbe.filter((e) => e.VGABE === '2')) {
     const order = orders.get(r.EBELN);
-    if (!order) throw new Error('PO history without a purchase order header');
+    if (!order) {
+      const cls = await invoicedOrphanClass(r.GJAHR);
+      const record = orphanRecord({
+        table_name: 'EKBE', field_name: 'EBELN', document: `MM-${invoice(r)}`,
+        item: [r.EBELN, r.EBELP, r.ZEKKN, r.VGABE, r.BUZEI].join('-'),
+      }, r.GJAHR);
+      if (cls === 'malformed') {
+        throw new RunProblem('malformed_value', [{ ...record, field_name: 'GJAHR', value: String(r.GJAHR ?? 'blank') }]);
+      }
+      if (cls === 'stop') throw stopped('orphan_item', [record]);
+      orphanExceptions.push({ code: 'orphan_item', record, contributions: [] });
+      continue;
+    }
     if (!PO_CATEGORIES.includes(order.BSTYP)) {
       skip(order.BUKRS, `Invoice receipts: purchasing document category ${order.BSTYP} not selected`);
       continue;
@@ -103,7 +131,19 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
   };
   for (const r of rbco) {
     const header = headers.get(invoice(r));
-    if (!header) throw new Error('RBCO line without an invoice header');
+    if (!header) {
+      const cls = await invoicedOrphanClass(r.GJAHR);
+      const record = orphanRecord({
+        table_name: 'RBCO/RBKP', field_name: 'BELNR', document: `MM-${invoice(r)}`,
+        item: `${r.BUZEI}-${r.COBL_NR}`,
+      }, r.GJAHR);
+      if (cls === 'malformed') {
+        throw new RunProblem('malformed_value', [{ ...record, field_name: 'GJAHR', value: String(r.GJAHR ?? 'blank') }]);
+      }
+      if (cls === 'stop') throw stopped('orphan_item', [record]);
+      orphanExceptions.push({ code: 'orphan_item', record, contributions: [] });
+      continue;
+    }
     const company = header.BUKRS;
     // T001 is configuration: name it as a RunProblem, never a bare message (the other builds already do).
     // A blank (including all spaces) is missing; a present but unusable code stays malformed, never missing.
@@ -164,7 +204,19 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
     if (items.has(item)) throw new Error('A vendor item is both open and cleared');
     items.add(item);
     const header = documents.get(`${r.BUKRS}-${invoice(r)}`);
-    if (!header) throw new Error('Vendor line without an accounting document header');
+    if (!header) {
+      const cls = await invoicedOrphanClass(r.GJAHR);
+      const record = orphanRecord({
+        company_code: String(r.BUKRS), table_name: 'BSIK/BSAK', field_name: 'BELNR',
+        document: `FI-${invoice(r)}`, item: String(r.BUZEI),
+      }, r.GJAHR);
+      if (cls === 'malformed') {
+        throw new RunProblem('malformed_value', [{ ...record, field_name: 'GJAHR', value: String(r.GJAHR ?? 'blank') }]);
+      }
+      if (cls === 'stop') throw stopped('orphan_item', [record]);
+      orphanExceptions.push({ code: 'orphan_item', record, contributions: [] });
+      continue;
+    }
     sources.push({
       source: 'VENDOR', company_code: r.BUKRS, document_key: `FI-${invoice(r)}`, line_key: r.BUZEI,
       posting_date: header.BUDAT, debit_credit: r.SHKZG, posting_key: r.BSCHL, special_gl: r.UMSKZ,
@@ -208,5 +260,5 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
     if (storedRows.length) await tx.run(INSERT.into('jod.core.InvoiceLines').entries(storedRows.map((row) => ({ load_id, ...row }))));
     if (notes.length) await tx.run(INSERT.into('jod.core.InvoiceNotes').entries(notes));
   });
-  return { exceptions: [...normalized.exceptions, ...extraExceptions] };
+  return { exceptions: [...normalized.exceptions, ...extraExceptions, ...orphanExceptions] };
 }

@@ -154,7 +154,8 @@ export async function buildAllocation(db: any, load_id: string, lines: Allocatio
 }
 
 async function writeAllocation(db: any, load_id: string, lines: AllocationSourceLine[], accounts: AllocationAccountRow[],
-  options: AllocationOptions, controls: AllocationControls, ledgerExcluded: LedgerExclusion[] = [], run_id?: string): Promise<AllocationPublication> {
+  options: AllocationOptions, controls: AllocationControls, ledgerExcluded: LedgerExclusion[] = [], run_id?: string,
+  orphanRecords: import('./run-problems.ts').ProblemRecord[] = []): Promise<AllocationPublication> {
   const { INSERT } = (cds as any).ql;
   validateControls(lines, accounts, controls);
   if (!options || options.rounding !== 'HALF_EVEN' || !options.currency_decimals) throw new Error('Allocation settings are required');
@@ -190,11 +191,11 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
     if (groups.length) await tx.run(INSERT.into('jod.core.AllocationGroups').entries(groups));
     if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'allocation', ledgerExcluded)));
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
-    const data = ledgerDataNotes(load_id, 'allocation', ledgerExcluded);
+    const data = ledgerDataNotes(load_id, 'allocation', ledgerExcluded, orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
   // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
-  await persistLedgerProblems(db, run_id, 'allocation', ledgerExcluded);
+  await persistLedgerProblems(db, run_id, 'allocation', ledgerExcluded, orphanRecords);
   return publication;
 }
 
@@ -212,7 +213,7 @@ export async function buildAllocationFromLoad(
   run_id?: string,
 ): Promise<AllocationPublication> {
   const { SELECT } = (cds as any).ql;
-  const { load, ledgerLines, excluded, base } = await openLedgerInput(db, load_id, year);
+  const { load, ledgerLines, excluded, orphanRecords, base } = await openLedgerInput(db, load_id, year);
   if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
   const selected = ledgerLines.filter((line) => line.document_category === 'PO' && ['ACTIVE', 'DELETED'].includes(line.item_state));
   if (!selected.length) throw new Error('No PO lines to allocate');
@@ -296,5 +297,5 @@ export async function buildAllocationFromLoad(
   const differ = companies.filter((company) => (assigned.get(company)?.size ?? 0) !== Number(accountControl.get(company)!.assigned_lines));
   if (differ.length) throw new Error(`Allocation: lines with account assignment differ from the source for: ${differ.join(', ')}`);
   const options: AllocationOptions = { rounding: 'HALF_EVEN', currency_decimals: base.currency_decimals };
-  return writeAllocation(db, load_id, lines, accounts, options, controls, excluded, run_id);
+  return writeAllocation(db, load_id, lines, accounts, options, controls, excluded, run_id, orphanRecords);
 }

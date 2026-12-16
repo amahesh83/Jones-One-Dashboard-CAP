@@ -4,6 +4,7 @@ import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.t
 import { addTo } from './group.ts';
 import { currencyPlaces, sapBlank, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
 import { RunProblem } from './run-problems.ts';
+import { compositeValue, loadYearFor, orphanClassByGjahr, stopped } from './problem-values.ts';
 import { contribution, type ExceptionContribution, type MeasureException } from './measure-exceptions.ts';
 
 const PAYMENT_TYPES = new Set(['ZP', 'KZ']);
@@ -154,10 +155,31 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   const itemsByDocument = new Map<string, any[]>();
   const clearedBy = new Map<string, any[]>();
   const seen = new Set<string>();
+  const exceptions: MeasureException[] = [];
+  // Window orphans (F7): a vendor line whose accounting header is not in this load is judged by
+  // its own GJAHR against the load year (read once, only when an orphan is actually met).
+  let paidLoadYear: string | null | undefined;
+  const paidOrphanClass = async (gjahr: unknown) => {
+    if (paidLoadYear === undefined) paidLoadYear = await loadYearFor(db, load_id);
+    return orphanClassByGjahr(gjahr, paidLoadYear);
+  };
   for (const item of source) {
     if (seen.has(itemKey(item))) throw new Error('A Paid vendor item is both open and cleared');
     seen.add(itemKey(item));
-    if (!headerByKey.has(headerKey(item))) throw new Error('Paid vendor item has no accounting document header');
+    if (!headerByKey.has(headerKey(item))) {
+      const cls = await paidOrphanClass(item.GJAHR);
+      const record = {
+        company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name: 'BELNR',
+        document: String(item.BELNR), item: String(item.BUZEI),
+        value: compositeValue({ gjahr: item.GJAHR == null ? null : String(item.GJAHR) }),
+      };
+      if (cls === 'malformed') {
+        throw new RunProblem('malformed_value', [{ ...record, field_name: 'GJAHR', value: String(item.GJAHR ?? 'blank') }]);
+      }
+      if (cls === 'stop') throw stopped('orphan_item', [record]);
+      exceptions.push({ code: 'orphan_item', record, contributions: [] });
+      continue;
+    }
     addTo(itemsByDocument, headerKey(item), item);
     const when = sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' });
     if (item.AUGBL && when) {
@@ -170,7 +192,6 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
 
   const rows: any[] = [];
-  const exceptions: MeasureException[] = [];
   // Items a payment or reversal rule has already emitted: the clearing loop never emits them again (it would be
   // the same source line twice under two rules). Genuine duplicates between clearing groups still stop in measures/paid.
   const owned = new Set<string>();

@@ -57,7 +57,7 @@ export async function openLedgerInput(db: any, load_id: string, year: string) {
   }));
   // The companies of the population: the valued lines' plus the listed ones', so an all-listed company is still scoped.
   const listCompanies = [...new Set(rows.map((row) => row.company_code).concat(ledger.excluded.map((row) => row.company_code)))].sort();
-  return { load, rows, ledgerLines: ledger.lines, excluded: ledger.excluded, emptyExplained, base: {
+  return { load, rows, ledgerLines: ledger.lines, excluded: ledger.excluded, orphanRecords: ledger.orphanRecords, emptyExplained, base: {
     settings: SETTINGS, companies: listCompanies, company_currencies, currency_decimals, empty_explained: emptyExplained } };
 }
 
@@ -70,19 +70,19 @@ export async function buildOpenCommitmentFromLoad(
   controls: Pick<OpenCommitmentOptions, 'controls' | 'progress_controls'>,
   run_id?: string,
 ): Promise<LedgerReconciliation> {
-  const { load, rows, excluded, base } = await openLedgerInput(db, load_id, year);
+  const { load, rows, excluded, orphanRecords, base } = await openLedgerInput(db, load_id, year);
   const adjustments = ledgerAdjustments(excluded);
   await writeOpenCommitment(db, load, rows, { ...controls, ...base,
     control_adjustments: adjustments,
     control_markers: ledgerMarkers(excluded, 'build') as ControlMarker[],
-    progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, run_id);
+    progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, run_id, orphanRecords);
   // The stage control is one ALL group per company: markers come in that shape, never in the progress shape.
   return { excluded, adjustments, markers: ledgerMarkers(excluded, 'all'), empty_explained: base.empty_explained };
 }
 
 async function writeOpenCommitment(
   db: any, load: any, rows: OpenCommitmentRow[], options: OpenCommitmentOptions, ledgerExcluded: LedgerExclusion[] = [],
-  run_id?: string,
+  run_id?: string, orphanRecords: import('./run-problems.ts').ProblemRecord[] = [],
 ): Promise<void> {
   const { SELECT, INSERT } = (cds as any).ql;
   const load_id: string = load.load_id;
@@ -128,8 +128,8 @@ async function writeOpenCommitment(
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.OpenCommitmentGroups').entries(entries));
     if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'open-commitment', ledgerExcluded)));
-    const data = ledgerDataNotes(load_id, 'open-commitment', ledgerExcluded);
+    const data = ledgerDataNotes(load_id, 'open-commitment', ledgerExcluded, orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
-  await persistLedgerProblems(db, run_id, 'open-commitment', ledgerExcluded);
+  await persistLedgerProblems(db, run_id, 'open-commitment', ledgerExcluded, orphanRecords);
 }

@@ -29,7 +29,7 @@ import { buildPaid } from '../srv/core-paid.ts';
 import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
 import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
 import { refuse } from '../srv/scope.ts';
-import { recordBoundaryProblem } from '../srv/run-problems.ts';
+import { recordBoundaryProblem, persistRunProblems, RunProblem } from '../srv/run-problems.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
 import { selectRows } from './sql.ts';
 import { clearUnpublished, planRebuild } from './rebuild.ts';
@@ -104,6 +104,11 @@ export const JOBS: Job[] = [
       // F4: the listed receipts are stored for this run (own transaction); the stage takes them out of
       // the source totals. Without a run_id (a direct job call) nothing is recorded.
       if (c.run_id) await recordReceivedExceptions(db, c.run_id, built.exceptions);
+      // F7: window orphans the build listed are stored for this run the same way (their DataNotes
+      // were written by the build, keyed by load); they carry no control contribution.
+      if (c.run_id && built.orphanRecords?.length) {
+        await persistRunProblems(db, c.run_id, 'received', new RunProblem('orphan_item', built.orphanRecords, 'LIST', 'build'));
+      }
       // run_id threads the stage's key-diff diagnosis records to this run; absent (a direct job call) it records nothing.
       return stageReceived(db, load_id, await controls.read('received', c) as any, { run_id: c.run_id, exceptions: built.exceptions });
     },

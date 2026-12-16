@@ -107,7 +107,9 @@ for (const [label, patch, message] of [
   ['blank GJAHR', { GJAHR: '  ' }, /fiscal year key is missing or malformed/],
   ['blank BUZEI', { BUZEI: '   ' }, /receipt line key is missing or malformed/],
   ['blank ZEKKN', { ZEKKN: '' }, /account-assignment key is missing or malformed/],
-  ['missing PO header', { EBELN: '4500009999' }, /no PO header/],
+  // F7 (ruling 2): a receipt with no PO header in the load is a named orphan STOP (no LoadHeader
+  // here, so no other-year excuse can be proved), whatever the old bare sentence said.
+  ['missing PO header', { EBELN: '4500009999' }, (error) => error.code === 'orphan_item' && error.outcome === 'STOP'],
   ['unusable BUDAT', { BUDAT: '20260230' }, /receipt posting date is invalid/],
   ['blank BUDAT', { BUDAT: '' }, /receipt posting date is invalid/],
 ]) {
@@ -128,6 +130,7 @@ test('an event without its EKPO item is not expected, and the build refuses it l
   const load_id = randomUUID();
   await seed(db, load_id, { items: [], events: [{ EBELN: '4500000001', BELNR: '5000000009', BUDAT: '20260120' }] });
   assert.deepEqual(await expectedReceivedReceipts(db, load_id), []);
-  await assert.rejects(buildReceived(db, load_id), /no PO item/);
+  // F7 (ruling 2): a receipt with no PO item is the named orphan STOP, as for a missing header.
+  await assert.rejects(buildReceived(db, load_id), (error) => error.code === 'orphan_item' && error.outcome === 'STOP');
   assert.deepEqual(await db.run(SELECT.from('jod.core.ReceivedEvents')), []);
 });

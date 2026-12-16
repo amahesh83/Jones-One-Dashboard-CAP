@@ -104,7 +104,8 @@ test('Received refuses a present but unusable TCURX precision instead of treatin
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   const load_id = await seed(app.db, { badPrecision: true });
-  await assert.rejects(buildReceived(app.db, load_id), /currency precision is unsupported/);
+  // F7 (ruling 5): an unusable CURRDEC is a named malformed_value STOP, not the helper's bare sentence.
+  await assert.rejects(buildReceived(app.db, load_id), (error) => error.code === 'malformed_value');
   const rows = await app.db.run(cds.ql.SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
   assert.equal(rows.length, 0);
 });

@@ -104,10 +104,10 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
     // Lines the ledger could not value: kept as counts per company and reason, never dropped silently.
     const notes = ledgerNotes(load_id, 'committed', ledger.excluded);
     if (notes.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(notes));
-    const data = ledgerDataNotes(load_id, 'committed', ledger.excluded);
+    const data = ledgerDataNotes(load_id, 'committed', ledger.excluded, ledger.orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
   // Record level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
-  await persistLedgerProblems(db, options.run_id, 'committed', ledger.excluded);
+  await persistLedgerProblems(db, options.run_id, 'committed', ledger.excluded, ledger.orphanRecords);
   return listed;
 }

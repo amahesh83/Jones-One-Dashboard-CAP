@@ -41,7 +41,7 @@ export async function buildCommitmentAgeingFromLoad(
   open: Array<{ company_code: string; basis: string; currency: string; lines: number; total: string }>,
   run_id?: string,
 ): Promise<CommitmentAgeingPublication> {
-  const { load, rows, excluded, base } = await openLedgerInput(db, load_id, year);
+  const { load, rows, excluded, orphanRecords, base } = await openLedgerInput(db, load_id, year);
   // The net/progress controls are the same source sets Open Commitment checks, so the listed rows are taken out of
   // them here too (§12 D2). The source's open amounts stay a strict check: an exclusion carries its net, its
   // received/invoiced when it has no history, and its open amount only when that can be worked out exactly (the
@@ -51,14 +51,14 @@ export async function buildCommitmentAgeingFromLoad(
   const result = await writeCommitmentAgeing(db, load, rows, { ...controls, ...base, ...when,
     control_adjustments: ledgerAdjustments(excluded),
     control_markers: ledgerMarkers(excluded, 'build') as ControlMarker[],
-    progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, open, run_id);
+    progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, open, run_id, orphanRecords);
   return result;
 }
 
 async function writeCommitmentAgeing(
   db: any, load: any, rows: Parameters<typeof calculateCommitmentAgeing>[0], options: CommitmentAgeingOptions,
   ledgerExcluded: LedgerExclusion[] = [], sourceOpen?: Array<{ company_code: string; basis: string; currency: string; lines: number; total: string }>,
-  run_id?: string,
+  run_id?: string, orphanRecords: import('./run-problems.ts').ProblemRecord[] = [],
 ): Promise<CommitmentAgeingPublication> {
   const { SELECT, INSERT } = (cds as any).ql;
   const load_id: string = load.load_id;
@@ -162,10 +162,10 @@ async function writeCommitmentAgeing(
     if (result.lines.length) await tx.run(INSERT.into('jod.core.CommitmentAgeingLines').entries(
       result.lines.map((row) => ({ load_id, ...row }))));
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
-    const data = ledgerDataNotes(load_id, 'commitment-ageing', ledgerExcluded);
+    const data = ledgerDataNotes(load_id, 'commitment-ageing', ledgerExcluded, orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
   // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
-  await persistLedgerProblems(db, run_id, 'commitment-ageing', ledgerExcluded);
+  await persistLedgerProblems(db, run_id, 'commitment-ageing', ledgerExcluded, orphanRecords);
   return result;
 }

@@ -96,6 +96,9 @@ function required(row: Row, field: string): string {
 function isoDay(value: string): string {
   const match = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(value);
   if (!match) throw new Error(`Invalid posting date ${value}`);
+  // A present date in year 0000 is malformed, never a real day: only the all-zero DATS value is blank (§11.1 #3).
+  // JavaScript's Date would accept 0000-01-01 and the segment would silently leave every window.
+  if (match[1] === '0000') throw new Error(`Invalid posting date ${value}`);
   const day = `${match[1]}-${match[2]}-${match[3]}`;
   const parsed = new Date(`${day}T00:00:00Z`);
   // An invalid date has no ISO text: check it first, so 00000000 is a plain Error, never a RangeError.
@@ -192,6 +195,16 @@ function measures(amounts: Amounts, running?: Decimal): Record<string, string> {
 export type DpcIdentityRow = Counted & { period_run: boolean };
 /** What zeroing a broken chain took out of the FI 39 K/J expectation, so the reconciliation compares like with like. */
 export type DpcFiAdjustment = { company: string; currency: string; account: 'awaiting_release' | 'retention_held'; amount: string };
+/**
+ * The FI control line after the listed segments of zeroed chains are taken out of it, with the verdict judged
+ * on it. The group's `reconciliation` keeps the raw FI figures (the published report shows control and
+ * adjustment separately); this is the adjusted view the verdict comes from.
+ */
+export type DpcAdjustedControl = {
+  company: string; currency: string; account: 'awaiting_release' | 'retention_held';
+  ledger: string; control: string | null; adjustment: string; adjusted_control: string | null;
+  adjusted_difference: string | null; verdict: 'reconciled' | 'mismatch' | 'not_available';
+};
 
 export function calculateDownPaymentChains(chains: Chain[], documents: Row[], segments: Row[], windows: DpcWindow, fiControls: Row[] = []) {
   if (!chains.length || !documents.length || !segments.length) throw new Error('Down-payment inputs are unavailable, not zero');
@@ -261,6 +274,22 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
   }).sort((a, b) => a.company.localeCompare(b.company) || a.chain.localeCompare(b.chain) || a.currency.localeCompare(b.currency));
   const groupKeys = [...selectedGroups].sort();
   const controls = controlTotals(fiControls);
+  // The FI 39 K/J expectation still holds the segments of a zeroed chain that the ledger no longer does.
+  // Take exactly those listed amounts out of the control side before judging a verdict; a listed segment
+  // with no known amount is not adjustable, so its mismatch stays visible instead of passing.
+  const adjustmentFor = (company: string, currency: string, account: 'awaiting_release' | 'retention_held'): Decimal =>
+    fiAdjustments.filter((row) => row.company === company && row.currency === currency && row.account === account)
+      .reduce((sum, row) => addDecimal(sum, parseDecimal(row.amount)), ZERO);
+  const adjustedControls: DpcAdjustedControl[] = [];
+  const adjustedLine = (company: string, currency: string, account: 'awaiting_release' | 'retention_held',
+    ledger: Decimal, control: Decimal | undefined): DpcAdjustedControl => {
+    const adjustment = adjustmentFor(company, currency, account);
+    const check = reconciliationLine(ledger, control === undefined ? undefined : subtractDecimal(control, adjustment));
+    const row = { company, currency, account, ledger: check.ledger, control: control === undefined ? null : fmt(control),
+      adjustment: fmt(adjustment), adjusted_control: check.control, adjusted_difference: check.difference, verdict: check.verdict };
+    adjustedControls.push(row);
+    return row;
+  };
   const groups: DpcGroup[] = groupKeys.map((groupKey) => {
     const [company, currency] = groupKey.split('/'); const groupRows = chainResults.filter((row) => row.company === company && row.currency === currency);
     const sum = (field: keyof DpcChainAmount) => groupRows.reduce((total, row) => addDecimal(total, parseDecimal(row[field] as string)), ZERO);
@@ -268,15 +297,17 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
     const ledgerAwaiting = sum('awaiting_release'); const ledgerRetention = sum('retention_held');
     const awaitingControl = reconciliationLine(ledgerAwaiting, controls.get(`${company}/${currency}/awaiting_release`));
     const retentionControl = reconciliationLine(ledgerRetention, controls.get(`${company}/${currency}/retention_held`));
-    const verdict = [awaitingControl.verdict, retentionControl.verdict].includes('mismatch') ? 'mismatch'
-      : [awaitingControl.verdict, retentionControl.verdict].includes('not_available') ? 'not_available' : 'reconciled';
+    const awaitingAdjusted = adjustedLine(company, currency, 'awaiting_release', ledgerAwaiting, controls.get(`${company}/${currency}/awaiting_release`));
+    const retentionAdjusted = adjustedLine(company, currency, 'retention_held', ledgerRetention, controls.get(`${company}/${currency}/retention_held`));
+    const verdict = [awaitingAdjusted.verdict, retentionAdjusted.verdict].includes('mismatch') ? 'mismatch'
+      : [awaitingAdjusted.verdict, retentionAdjusted.verdict].includes('not_available') ? 'not_available' : 'reconciled';
     return { basis: 'DOCUMENT' as const, company, currency, certified_period: fmt(sum('certified_period')), certified_running_total: fmt(sum('certified_running_total')),
       awaiting_release: fmt(ledgerAwaiting), released: fmt(sum('released')), payable: fmt(sum('payable')), retention_held: fmt(ledgerRetention),
       paid: fmt(sum('paid')), still_to_pay: fmt(sum('still_to_pay')), contributing_row_keys: rowKeys,
       reconciliation: { verdict, awaiting_release: awaitingControl, retention_held: retentionControl } };
   });
   return { groups, chains: chainResults, skipped: [...period.skipped, ...cumulative.skipped],
-    identity_rows: identityRows, fi_adjustments: fiAdjustments, card_text: DPC_CARD_TEXT };
+    identity_rows: identityRows, fi_adjustments: fiAdjustments, adjusted_controls: adjustedControls, card_text: DPC_CARD_TEXT };
 }
 
 function controlTotals(rows: Row[]): Map<string, Decimal> {

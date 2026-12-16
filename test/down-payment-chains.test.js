@@ -57,6 +57,35 @@ test('identity Option A lists a zeroed chain segment once and keeps the pinned r
   assert.deepEqual(eur.reconciliation.awaiting_release, { ledger: '40.00', control: '39.75', difference: '0.25', verdict: 'mismatch' });
 });
 
+test('a listed K segment is taken out of the FI awaiting control before the verdict', () => {
+  const eur = actual.groups.find((group) => group.currency === 'EUR');
+  // The report still shows the raw FI figures (pinned), and the verdict is judged on the adjusted control:
+  // the zeroed chain no longer holds its 40.00 K segment, so the FI expectation drops it: 39.75 - 40.00.
+  assert.deepEqual(eur.reconciliation.awaiting_release, { ledger: '40.00', control: '39.75', difference: '0.25', verdict: 'mismatch' });
+  assert.deepEqual(actual.adjusted_controls.find((row) => row.account === 'awaiting_release'), {
+    company: 'C1', currency: 'EUR', account: 'awaiting_release', ledger: '40.00', control: '39.75',
+    adjustment: '40.00', adjusted_control: '-0.25', adjusted_difference: '40.25', verdict: 'mismatch',
+  });
+  assert.deepEqual(actual.adjusted_controls.find((row) => row.account === 'retention_held'), {
+    company: 'C1', currency: 'EUR', account: 'retention_held', ledger: '5.00', control: '5.50',
+    adjustment: '0', adjusted_control: '5.50', adjusted_difference: '-0.50', verdict: 'mismatch',
+  });
+});
+
+test('a listed J segment is taken out of the FI retention control: a raw pass never hides it', () => {
+  const data = { ...inputs, segments: inputs.segments.map((row) => row.DPCNR === '40'
+    ? { ...row, DPCPT: 'F', SP_GL_IND: 'J', AMT_DOCCUR_NET: '5.00' } : row) };
+  // The FI control holds exactly the 5.00 the zeroed chain no longer does: the raw line alone would say reconciled.
+  const controls = [{ BUKRS: 'C1', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '5.00' }];
+  const result = calculate(expected.windows, controls, data);
+  const eur = result.groups.find((group) => group.currency === 'EUR');
+  assert.deepEqual(eur.reconciliation.retention_held, { ledger: '5.00', control: '5.00', difference: '0.00', verdict: 'reconciled' });
+  assert.deepEqual(result.adjusted_controls.find((row) => row.account === 'retention_held'), {
+    company: 'C1', currency: 'EUR', account: 'retention_held', ledger: '5.00', control: '5.00',
+    adjustment: '5.00', adjusted_control: '0.00', adjusted_difference: '5.00', verdict: 'mismatch',
+  });
+});
+
 test('a blank posting date is skipped as period unknown, never a RangeError', () => {
   const data = { ...inputs, documents: inputs.documents.map((doc) => doc.DPCNR === '10' && doc.DCPNR === '0000000001' ? { ...doc, PSTNG_DATE: '00000000' } : doc) };
   const result = calculate(expected.windows, inputs.controls, data);

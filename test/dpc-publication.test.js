@@ -161,6 +161,17 @@ test('DPC preflight lists blank counted fields, keeps parked rows out, and stops
   const blankDate = await buildDpc(db, dated, { windows, source_counts, fi_controls: [] });
   assert.equal(blankDate.exceptions.some((exception) => exception.code === 'blank_mandatory_date'), true, 'no RangeError for 00000000');
 
+  const yearZero = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC20').set({ PSTNG_DATE: '00000101' }).where({
+    load_id: yearZero, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001',
+  }));
+  // A present date in year 0000 is malformed: it must stop, never leave every window without a record.
+  await assert.rejects(buildDpc(db, yearZero, { windows, source_counts, fi_controls: [] }), (error) =>
+    error.code === 'malformed_value' && error.records[0].table_name === 'SAPPCE_TDPC20'
+    && error.records[0].field_name === 'PSTNG_DATE' && error.records[0].value === '00000101'
+    && error.records[0].document === '0000000001');
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id: yearZero }))).length, 0);
+
   const parked = await loadSynthetic(db, 'down-payments');
   await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC20').set({ PSTNG_DATE: '00000000' }).where({
     load_id: parked, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DCPNR: '0000000005',

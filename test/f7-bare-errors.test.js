@@ -6,14 +6,12 @@
 // Categories:
 // - programmer: an internal invariant (a state the code proves impossible, or a bug in the build)
 // - control: input, source-coverage or reconciliation validation of a build's own arguments
-// - deferred-F9: a raw-value format error still bare, to be named in F9 (DQ-17/19/20/22/23/24)
-// - F4-F6-owned: a measure-specific refusal owned by an earlier feature's rules
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const FILES = ['po-ledger.ts', 'core-received.ts', 'core-paid.ts', 'core-invoiced.ts', 'core-dpc.ts', 'core-allocation.ts', 'core-timing.ts'];
-const CATEGORIES = new Set(['programmer', 'control', 'deferred-F9', 'F4-F6-owned']);
+const CATEGORIES = new Set(['programmer', 'control']);
 const ROOT = new URL('../srv/', import.meta.url);
 
 // [file, exact message expression (whitespace-normalised), category]
@@ -138,7 +136,7 @@ function unlisted(sources, allowlist) {
 // cannot see them (their throw lives in another file), so an F7-owned file must never call one
 // directly: it routes through problem-values.ts (dateProblem, rawCurrencyCode, ...). Imports and
 // prose do not count, because only a call has `(` after the name.
-const BARE_THROWING_HELPERS = ['sapDate', 'currencyCode'];
+const BARE_THROWING_HELPERS = ['sapDate', 'currencyCode', 'currencyPlaces'];
 
 /** `${helper}(` for every bare-throwing helper called in `text`. */
 function helperCalls(text) {
@@ -179,6 +177,6 @@ test('no F7-owned file calls a bare-throwing source helper directly', () => {
 });
 
 test('the helper guard itself catches a direct call, and ignores imports and prose', () => {
-  assert.deepEqual(helperCalls('const day = sapDate(row.BEDAT); const code = currencyCode(row.WAERS);'), ['sapDate(', 'currencyCode(']);
+  assert.deepEqual(helperCalls('const day = sapDate(row.BEDAT); const code = currencyCode(row.WAERS); const places = currencyPlaces(row.WAERS, tcurx, true);'), ['sapDate(', 'currencyCode(', 'currencyPlaces(']);
   assert.deepEqual(helperCalls("import { sapDate } from './source-values.ts'; // sapDate is wrapped by dateProblem"), []);
 });

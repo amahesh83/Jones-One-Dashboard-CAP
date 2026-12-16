@@ -18,7 +18,7 @@
   --accent2: #6459dc;
   --accent-soft: rgba(85, 73, 207, .10);
   --good: #0d8f68;
-  --warn: #a86a00;
+  --warn: #97500a; /* darkened for AA contrast as small text on light surfaces */
   --bad: #c43d3d;
   --r-card: 8px;
   --r-pop: 12px;

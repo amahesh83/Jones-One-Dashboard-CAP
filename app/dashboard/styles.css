@@ -598,7 +598,13 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
 
 /* Top-bar scope popover (UI-4): anchored under the top bar (the sticky
    topbar is the positioned ancestor; the scope control itself stays static),
-   scrolling internally so Apply stays reachable. */
+   scrolling internally so Apply stays reachable. The popover's own z-index
+   only competes inside the topbar stacking context (sticky, z-index 4), so
+   at ≤680px the fixed sidebar (z-index 5, including menu-open) painted over
+   the popover's left edge and intercepted checkbox clicks. While the popover
+   is open, lift the topbar context above the sidebar (10; still below the
+   palette backdrop 15, skip link 20 and drawer 40/41) so it stays topmost. */
+.topbar:has(.scope-popover) { z-index: 10; }
 .scope-popover { position: absolute; z-index: 6; top: calc(var(--top) + 12px); right: 16px; width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - var(--top) - 24px); overflow-y: auto; padding: var(--s5); border-radius: var(--r-pop); background: var(--panel-solid); box-shadow: var(--shadow); color: var(--text); text-align: left; }
 .scope-popover-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
 .scope-popover-head h2 { margin: 0 0 var(--s1); font-size: 16px; }

@@ -100,6 +100,7 @@ test('expected and built receipt keys agree on category, EKPO item, identity key
 // currency classification, so a mismatched HSWAE no longer skips these checks (it is listed instead).
 for (const [label, patch, message] of [
   ['untrimmed BELNR', { BELNR: ' 5000000010 ' }, /receipt document key is missing or malformed/],
+  ['blank BELNR', { BELNR: '  ' }, /receipt document key is missing or malformed/],
   ['untrimmed BUZEI', { BUZEI: ' 0001 ' }, /receipt line key is missing or malformed/],
   ['blank EBELN', { EBELN: '' }, /PO key is missing or malformed/],
   ['blank EBELP', { EBELP: '' }, /PO line key is missing or malformed/],

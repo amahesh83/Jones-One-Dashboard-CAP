@@ -119,18 +119,29 @@ const refuse = (message: string): Error => new Error(`Received exception reconci
  *   money residual stays in the group and the version fails its check (the last-good result stays live).
  * - Blank PO currency: no currency group exists on either side, so a count-only UNVALUED/XXX marker is put
  *   on BOTH sides. It carries no amount and preserves the company/month for the publish guard.
- * A group is removed only when it ends with no lines and no money. An absent source group, or one with no
- * line left to subtract, is refused with a message naming the group -- never a silently failed version.
- * With no source totals nothing is adjusted: the stage still refuses "No control totals from the source".
+ * A group is removed only when the subtraction of a listed receipt left it with no lines and no money: a
+ * source group that arrived at zero (or was never touched) stays, so the stage's differences() reports it
+ * as only in source instead of it vanishing. A repeated source group is refused here, before any map can
+ * collapse it, so differences()'s own duplicate guard is never bypassed by this adjustment. An absent
+ * source group, or one with no line left to subtract, is refused with a message naming the group --
+ * never a silently failed version. With no source totals nothing is adjusted: the stage still refuses
+ * "No control totals from the source".
  */
 export function reconcileReceived(
   expected: readonly ReceivedControlLine[], actual: readonly ReceivedControlLine[], exceptions: readonly ReceivedException[],
 ): ReceivedReconciliation {
   const copy = (rows: readonly ReceivedControlLine[]) => rows.map((row) => ({ ...row }));
   if (!expected.length) return { expected: copy(expected), actual: copy(actual) };
-  const wanted = new Map(expected.map((row) => [groupId(row), { ...row }]));
+  const wanted = new Map<string, ReceivedControlLine>();
+  for (const row of expected) {
+    const key = groupId(row);
+    if (wanted.has(key)) throw refuse(`the source repeats control group ${groupLabel(row)}`);
+    wanted.set(key, { ...row });
+  }
   const found = new Map(actual.map((row) => [groupId(row), { ...row }]));
   const markers = new Map<string, ReceivedControlLine>();
+  // The groups a listed receipt was actually subtracted from: only these may be removed when emptied.
+  const subtracted = new Set<string>();
 
   const take = (exception: ReceivedException, basis: string, currency: string, amount?: string): void => {
     const period = exception.posting_date.slice(0, 7);
@@ -144,6 +155,7 @@ export function reconcileReceived(
     if (amount !== undefined) {
       source.total = toFixedDecimal(subtractDecimal(parseDecimal(source.total), parseDecimal(amount)), 6);
     }
+    subtracted.add(key);
   };
 
   for (const exception of exceptions) {
@@ -161,8 +173,9 @@ export function reconcileReceived(
     take(exception, 'LOCAL', exception.currency_local);
   }
 
-  for (const [key, group] of [...wanted]) {
-    if (group.lines === 0 && parseDecimal(group.total).coefficient === 0n) wanted.delete(key);
+  for (const key of subtracted) {
+    const group = wanted.get(key);
+    if (group && group.lines === 0 && parseDecimal(group.total).coefficient === 0n) wanted.delete(key);
   }
   for (const [key, marker] of markers) {
     const onExpected = wanted.get(key);

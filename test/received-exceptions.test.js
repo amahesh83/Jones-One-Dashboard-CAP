@@ -56,6 +56,23 @@ test('a group is removed only when it ends with no lines and no money; a money r
   ], 'the emptied zero group is removed, the local money residual is kept');
 });
 
+test('a source group that arrived at zero is kept, not removed: only subtraction empties a group', () => {
+  const zero = total({ basis: 'LOCAL', currency: 'JPY', lines: 0, total: '0' });
+  const reconciled = reconcileReceived([total(), zero], [total()], []);
+  assert.deepEqual(reconciled.expected.map((row) => [byKey(row), row.lines, row.total]), [
+    ['S001 2026-01 DOCUMENT BHD', 2, '10.500'],
+    ['S001 2026-01 LOCAL JPY', 0, '0'],
+  ], 'the untouched zero group stays, so the stage reports it as only in source');
+});
+
+test('a repeated source group is refused before anything is subtracted, never deduplicated', () => {
+  assert.throws(() => reconcileReceived([total(), total()], [total()], []),
+    /refused: the source repeats control group S001 2026-01 DOCUMENT BHD/);
+  // Even with a listed receipt that could have consumed one copy: the repeat is refused first.
+  assert.throws(() => reconcileReceived([total({ lines: 2 }), total({ lines: 1, total: '9.000' })], [total()], [exception()]),
+    /refused: the source repeats control group S001 2026-01 DOCUMENT BHD/);
+});
+
 test('a receipt with no PO currency exchanges a count-only UNVALUED/XXX marker on both sides', () => {
   const reconciled = reconcileReceived(
     [total()], [total({ lines: 1, total: '1.500' })],

@@ -8,7 +8,7 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { clearUnpublished } from '../load/rebuild.ts';
-import { buildReceived } from '../srv/core-received.ts';
+import { buildReceived, receivedTotals } from '../srv/core-received.ts';
 import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion, publishMeasure } from '../srv/publish.ts';
 import { recordReceivedExceptions, stageReceived } from '../srv/received-publish.ts';
@@ -163,6 +163,55 @@ test('a company and month whose receipts are all listed stays publishable throug
     && g.basis === 'UNVALUED' && g.currency === 'XXX' && g.lines === 1), 'the marker is the S002 group');
 });
 
+test('a repeated source control group refuses the stage: no version is written, nothing publishes', async () => {
+  const db = await emptyDb();
+  const load_id = await loadPack(db, { receipts: [{ EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' }] });
+  await buildReceived(db, load_id);
+  const actual = receivedTotals(await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id })));
+  await assert.rejects(stageReceived(db, load_id, [actual[0], actual[0]]),
+    /refused: the source repeats control group/);
+  assert.deepEqual(await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'received' })), [], 'nothing staged');
+  assert.equal(await activeVersion(db, 'received'), null);
+});
+
+test('a source control group that arrived at zero fails the stage instead of being removed', async () => {
+  const db = await emptyDb();
+  const load_id = await loadPack(db, { receipts: [{ EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' }] });
+  await buildReceived(db, load_id);
+  const actual = receivedTotals(await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id })));
+  const staged = await stageReceived(db, load_id, [...actual.map((row) => ({ ...row })), total('DOCUMENT', 'EUR', 0, '0')]);
+  assert.equal(staged.status, 'failed');
+  assert.match(staged.problem, /Control totals differ: S001 2026-01 DOCUMENT EUR/);
+  await assert.rejects(publishMeasure(db, 'received', staged.version), /Only a checked version can go live/);
+  assert.equal(await activeVersion(db, 'received'), null);
+});
+
+test('a control group emptied by listed-receipt subtraction is removed, so the version checks and publishes', async () => {
+  const db = await emptyDb();
+  const load_id = await loadPack(db, { receipts: [
+    { EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' },
+    { EBELN: '4500000030', BELNR: '5000000060', BPMNG: '2.000' },
+  ] });
+  await insert(db, load_id, 'jod.raw.EKKO', [{ EBELN: '4500000030', BUKRS: 'S001', BSTYP: 'F', WAERS: 'USD', BEDAT: '20260110', WKURS: null }]);
+  await insert(db, load_id, 'jod.raw.EKPO', [{ EBELN: '4500000030', EBELP: '00010', NETWR: '100.00', NETPR: '10.00', PEINH: 1 }]);
+  const built = await buildReceived(db, load_id);
+  const listed = built.exceptions.find((e) => e.code === 'no_po_rate');
+  assert.ok(listed, 'the foreign receipt with no rate is listed');
+  const actual = receivedTotals(await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id })));
+  // The source holds every receipt: one extra LOCAL line for the listed receipt (its local money is
+  // never subtracted), and its DOCUMENT group is exactly what the subtraction empties.
+  const controls = actual.map((row) => ({ ...row }))
+    .map((row) => (row.basis === 'LOCAL' && row.currency === listed.currency_local ? { ...row, lines: row.lines + 1 } : row))
+    .concat([{
+      company_code: listed.company_code, period: listed.posting_date.slice(0, 7), basis: 'DOCUMENT',
+      currency: listed.currency_document, lines: 1, total: listed.amount_document,
+    }]);
+  const staged = await stageReceived(db, load_id, controls, { exceptions: built.exceptions });
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  await publishMeasure(db, 'received', staged.version);
+  assert.equal(await activeVersion(db, 'received'), staged.version);
+});
+
 test('a malformed pricing input is a named STOP that leaves no partial CORE or DataNotes', async () => {
   const db = await emptyDb();
   const load_id = await loadPack(db, { receipts: [
@@ -174,6 +223,31 @@ test('a malformed pricing input is a named STOP that leaves no partial CORE or D
   assert.deepEqual(await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id })), [], 'no partial CORE');
   assert.deepEqual(await db.run(SELECT.from('jod.core.DataNotes').where({ load_id })), [], 'no partial DataNotes');
 });
+
+// STOP hardening from review: each validation STOP on the Received path is atomic at the Received
+// level too, leaving no CORE row and no DataNote. An ambiguous TCURF is not here: the RAW key includes
+// GDATU, so a duplicate rate date cannot be seeded through the loader (the build's check stays).
+for (const [label, patch, pattern] of [
+  ['a blank NETWR', async (db, load_id) => db.run(UPDATE('jod.raw.EKPO').set({ NETWR: null }).where({ load_id, EBELN: '4500000020', EBELP: '00010' })),
+    /Amount must be finite plain decimal text/],
+  ['a malformed SHKZG', async (db, load_id) => db.run(UPDATE('jod.raw.EKBE').set({ SHKZG: 'X' }).where({ load_id, EBELN: '4500000020', BELNR: '5000000040' })),
+    /debit\/credit indicator is invalid/],
+  ['a company missing from T001', async (db, load_id) => db.run(DELETE.from('jod.raw.T001').where({ load_id })),
+    /company not in T001/],
+  ['an incomplete TCURX extract', async (db, load_id) => {
+    await db.run(DELETE.from('jod.raw.TCURX').where({ load_id, CURRKEY: 'BHD' }));
+    await db.run(UPDATE('jod.load.LoadLog').set({ status: 'error' }).where({ load_id, table_name: 'TCURX' }));
+  }, /reference table incomplete/],
+]) {
+  test(`a Received STOP on ${label} leaves no partial CORE or DataNotes`, async () => {
+    const db = await emptyDb();
+    const load_id = await loadPack(db, { receipts: [{ EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' }] });
+    await patch(db, load_id);
+    await assert.rejects(buildReceived(db, load_id), pattern);
+    assert.deepEqual(await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id })), [], 'no partial CORE');
+    assert.deepEqual(await db.run(SELECT.from('jod.core.DataNotes').where({ load_id })), [], 'no partial DataNotes');
+  });
+}
 
 test('a listed receipt whose local money cannot be subtracted fails the stage and keeps the last good version live', async () => {
   const db = await emptyDb();

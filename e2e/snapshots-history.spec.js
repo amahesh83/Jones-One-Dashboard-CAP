@@ -11,16 +11,20 @@ const versions = [
   { measure: 'invoiced', version: 6, status: 'failed', problem: 'Invoiced, Paid', staged_at: '2026-12-09T08:10:00Z', loaded_at: '2026-12-09T07:50:00Z', is_live: false, is_previous: true, is_rollback_target: true },
 ];
 
-async function openSnapshots(page, dates = false) {
+async function mockMyAccess(page, roles = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin']) {
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ roles }),
+  }));
+}
+
+// Admin hub routes are global: no company scope is chosen (or needed) to open
+// them, and the page itself states that selections do not filter it.
+async function openSnapshots(page) {
+  await mockMyAccess(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
-  if (dates) {
-    await page.getByLabel('Posted from').fill('2026-01-01');
-    await page.getByLabel('Posted to').fill('2026-01-31');
-  }
-  await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/admin/snapshots'; });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Snapshots', exact: true }).click();
   return page.getByRole('region', { name: 'Snapshots history' });
 }
 
@@ -42,7 +46,9 @@ test('shows global publication summary and only loads history for the selected m
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: versions }) });
   });
 
-  const panel = await openSnapshots(page, true);
+  const panel = await openSnapshots(page);
+  await expect(page.getByRole('heading', { name: 'Snapshots', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(panel.getByText('Admin-only snapshot history · read-only')).toBeVisible();
   await expect(panel.getByText(/Dashboard company and posting-date selections do not filter/)).toBeVisible();
   await expect(panel.getByText(/not SAP or Finance certification/)).toBeVisible();

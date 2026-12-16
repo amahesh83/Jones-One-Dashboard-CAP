@@ -6,6 +6,7 @@ import { AREAS, areaById, areaName } from './areas.js';
 import { ReportsLibrary } from './library.jsx';
 import { buildHash, hashForArea, parseHash } from './router.js';
 import { upcoming, UpcomingBadge, UpcomingLinks, UpcomingPage } from './upcoming.jsx';
+import AdminHub, { adminPageAllowed } from './admin.jsx';
 
 const NAV = [
   { id: 'home', label: 'Home', icon: '⌂' },
@@ -15,6 +16,7 @@ const NAV = [
   { id: 'settings', label: 'Settings', icon: '⚙' },
 ];
 
+const adminUpcoming = upcoming.filter((entry) => entry.admin);
 const orderedAreas = [...AREAS].sort((a, b) => a.order - b.order);
 const RECENT_KEY = 'jod-recent-reports';
 
@@ -86,6 +88,11 @@ function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
   const [error, setError] = useState(null);
+  // Admin gate (UI-5): roles from companies/myAccess(), fetched once after the
+  // companies fetch succeeds. roles null is "not checked yet"; a 401/403 denial
+  // resolves to no roles and no error state; any other failure keeps the Admin
+  // entry with the hub's error state and no page usable.
+  const [access, setAccess] = useState({ roles: null, error: null });
   const [route, setRoute] = useState(() => {
     const parsed = parseHash(window.location.hash);
     return parsed.name === 'skip' ? { name: 'home' } : parsed;
@@ -117,16 +124,32 @@ function App({ pages }) {
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const reportPages = registered.filter((page) => !page.scopeFree);
   const treePages = registered.filter((page) => page.kind === 'report');
-  const firstAdmin = registered.find((page) => page.kind === 'admin');
+  const roles = access.roles;
+  const gateLoading = roles === null && !access.error;
+  const permittedAdminPages = registered.filter(
+    (page) => page.kind === 'admin' && adminPageAllowed(page.id, roles));
+  const showAdminEntry = Boolean(access.error) || permittedAdminPages.length > 0;
+  const navItems = [...NAV, ...(showAdminEntry ? [{ id: 'admin', label: 'Admin', icon: '🛡' }] : [])];
+  const pagesById = new Map(registered.map((page) => [page.id, page]));
+  // Bare #/admin opens the first permitted admin page in registered order
+  // (Data Feeds, order 90, is first for both Technical and Admin). While the
+  // gate is loading, fall back to the first registered admin page so the hub
+  // can show its checking state instead of flashing not-found; the hub mounts
+  // no page until the gate resolves.
+  const firstAdmin = permittedAdminPages[0] ?? registered.find((page) => page.kind === 'admin');
   const routePageId = route.name === 'report' ? route.id
     : route.name === 'information' ? 'information'
       : route.name === 'admin' ? (route.id ?? firstAdmin?.id ?? null) : null;
   const foundPage = routePageId ? registered.find((page) => page.id === routePageId) : undefined;
   // Route ids are kind-checked: #/report/<admin-id> and #/admin/<report-id>
-  // are not found, rather than rendering the page under the wrong route.
+  // are not found, rather than rendering the page under the wrong route. The
+  // admin gate is layered on top: a kind-valid admin page the signed-in roles
+  // may not use is also not found (no content leak), while the loading and
+  // error states keep the hub, which mounts no page in either state.
   const selectedPage = foundPage && (
     (route.name === 'report' && foundPage.kind !== 'admin')
-    || (route.name === 'admin' && foundPage.kind === 'admin')
+    || (route.name === 'admin' && foundPage.kind === 'admin'
+      && (gateLoading || access.error || adminPageAllowed(foundPage.id, roles)))
     || (route.name === 'information' && foundPage.id === 'information')
   ) ? foundPage : undefined;
   const routeArea = route.name === 'area' ? areaById.get(route.id) ?? null : null;
@@ -137,7 +160,11 @@ function App({ pages }) {
     || (route.name === 'report' && !selectedPage)
     || (route.name === 'admin' && !selectedPage)
     || (route.name === 'upcoming' && !selectedUpcoming);
-  const showScope = !isNotFound && route.name !== 'area' && route.name !== 'reports' && !selectedPage?.scopeFree && !selectedUpcoming;
+  // Admin pages are global (no company scope applies), so admin routes show
+  // no scope panel: the hub and the page's own heading are the only headings.
+  // The Reports library is company-independent too, so its route is likewise
+  // scope-free (UI-6); suppressing the panel does not suppress the library.
+  const showScope = !isNotFound && route.name !== 'area' && route.name !== 'reports' && route.name !== 'admin' && !selectedPage?.scopeFree && !selectedUpcoming;
   const currentAreaId = route.name === 'area' ? route.id
     : selectedPage?.kind === 'report' ? selectedPage.area : null;
   const pagesByArea = orderedAreas.map((area) => ({
@@ -149,15 +176,37 @@ function App({ pages }) {
     .filter(Boolean);
   const breadcrumbArea = route.name === 'report' && selectedPage?.kind === 'report' && areaName(selectedPage.area)
     ? { label: areaName(selectedPage.area), href: hashForArea(selectedPage.area) }
-    : route.name === 'admin' && selectedPage ? { label: 'Admin', href: '#/admin' } : null;
+    : route.name === 'admin' && selectedPage && !gateLoading && !access.error
+      ? { label: 'Admin', href: '#/admin' } : null;
   const crumbTitle = isNotFound ? 'Page not found'
-    : routeArea?.name || selectedUpcoming?.title || selectedPage?.title
-      || NAV.find((item) => item.id === route.name)?.label || 'Home';
+    : routeArea?.name || selectedUpcoming?.title
+      || (route.name === 'admin' && (gateLoading || access.error) ? 'Admin' : selectedPage?.title)
+      || navItems.find((item) => item.id === route.name)?.label || 'Home';
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Admin'
     : selectedPage?.kind === 'report' ? areaName(selectedPage.area) ?? 'REPORT' : 'REFERENCE';
 
   useEffect(() => {
-    json('odata/v4/companies/myCompanies()').then((result) => setCompanies(result.value), setError);
+    json('odata/v4/companies/myCompanies()').then(async (result) => {
+      setCompanies(result.value);
+      // The admin gate, once, after the companies fetch has succeeded.
+      try {
+        const mine = await json('odata/v4/companies/myAccess()');
+        // No trailing period: the hub alert adds its own sentence break.
+        if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
+        setAccess({ roles: mine.roles, error: null });
+      } catch (failure) {
+        setAccess(failure.status === 401 || failure.status === 403
+          ? { roles: [], error: null }
+          : { roles: [], error: failure });
+      }
+    }, (failure) => {
+      // A companies failure never reaches myAccess(), so settle the gate
+      // denied (no Admin entry; admin routes resolve to not-found) instead
+      // of leaving it in the perpetual checking state. The companies error
+      // itself stays visible in the scope panel as before.
+      setError(failure);
+      setAccess({ roles: [], error: null });
+    });
   }, []);
 
   useEffect(() => {
@@ -318,6 +367,10 @@ function App({ pages }) {
       navigateTo({ name: 'upcoming', id }, true);
       return;
     }
+    if (id === 'admin') {
+      navigateTo({ name: 'admin' }, moveFocus);
+      return;
+    }
     if (id === 'information') {
       navigateTo({ name: 'information' }, moveFocus);
       return;
@@ -354,7 +407,7 @@ function App({ pages }) {
           <span className="brand-copy"><strong>Jones One</strong><small>DASHBOARD</small></span>
         </div>
         <nav className="primary-nav" aria-label="Primary">
-          {NAV.map((item) => {
+          {navItems.map((item) => {
             const active = route.name === item.id
               || (item.id === 'information' && selectedPage?.id === 'information');
             return (
@@ -505,18 +558,20 @@ function App({ pages }) {
             <UpcomingLinks entries={publicUpcoming.filter((entry) => entry.id === 'upcoming-layouts')} onNavigate={navigateById} />
           </section>}
 
-          {selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
+          {/* Admin routes render the hub only: no shell report-page heading, so
+              the mounted admin page's own h1 is the only h1 on the screen.
+              Non-admin pages keep the focusable shell heading (tabIndex -1
+              plus reportHeadingRef) that library navigation focuses. */}
+          {route.name === 'admin' && selectedPage ? (
+            <AdminHub pageId={selectedPage.id} pagesById={pagesById} roles={roles}
+              accessError={access.error} comingLater={adminUpcoming} onNavigate={navigateById} />
+          ) : selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
               ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
                 <button type="button" className="button button-primary" onClick={() => setScopeOpen(true)}>Choose scope</button></div>}
           </div>}
-
-          {selectedPage && view && route.name === 'admin' && ['admin-settings', 'data-feeds'].includes(selectedPage.id) && <section className="page-panel panel">
-            <h2>Upcoming administration</h2>
-            <UpcomingLinks entries={upcoming.filter((entry) => entry.parent === selectedPage.id)} onNavigate={navigateById} />
-          </section>}
 
           {selectedUpcoming && <UpcomingPage entry={selectedUpcoming}
             backLabel={registered.find((page) => page.id === upcomingBack)?.title || NAV.find((item) => item.id === upcomingBack)?.label || 'Reports'}
@@ -538,7 +593,7 @@ function App({ pages }) {
           <div className="palette-input"><span aria-hidden="true">⌕</span><input autoFocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search pages and actions…" aria-label="Search pages and actions" />
             <button className="icon-button" type="button" onClick={() => { setPaletteOpen(false); requestAnimationFrame(() => paletteOpenerRef.current?.focus()); }} aria-label="Close search">×</button></div>
           <div className="palette-results">{[
-            ...NAV.map((item) => ({
+            ...navItems.map((item) => ({
               label: item.label,
               detail: 'Page',
               action: () => (item.id === 'settings'
@@ -551,7 +606,7 @@ function App({ pages }) {
               action: () => navigateTo({ name: 'area', id: area.id }, true),
             })),
             ...treePages.map((page) => ({ label: page.title, detail: areaName(page.area) ?? 'Report', action: () => navigateById(page.id) })),
-            ...registered.filter((page) => page.kind === 'admin').map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
+            ...registered.filter((page) => page.kind === 'admin' && adminPageAllowed(page.id, roles)).map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
             ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
             { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
             ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => { setScopeOpen(true); setPaletteOpen(false); } }] : []),

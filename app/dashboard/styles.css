@@ -596,6 +596,28 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
 .not-found-panel h1, .not-found-panel p { margin-bottom: 0; }
 .area-overview .report-cards { margin-top: var(--s4); }
 
+/* Admin hub (UI-5): left section list beside one content card */
+.admin-hub { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--s4); align-items: start; margin-top: var(--s5); }
+.admin-hub-nav { display: grid; gap: var(--s3); align-content: start; padding: var(--s4); }
+.admin-hub-nav .eyebrow { margin-bottom: 0; color: var(--accent); }
+.admin-hub-list { display: grid; gap: var(--s1); margin: 0; padding: 0; list-style: none; }
+.admin-hub-list button { display: flex; width: 100%; min-height: 36px; align-items: center; padding: var(--s2) var(--s3); border: 0; border-radius: var(--r-card); background: transparent; color: var(--muted); cursor: pointer; text-align: left; font-size: 12px; font-weight: 600; }
+.admin-hub-list button:hover { background: var(--panel2); color: var(--text); }
+.admin-hub-list button.active { background: var(--accent-soft); color: var(--accent2); }
+.admin-hub-subtitle { margin: var(--s2) 0 0; font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.admin-hub-content { min-width: 0; padding: var(--s5); }
+.admin-hub-content h1 { margin: 0 0 var(--s2); font-size: 21px; }
+.admin-hub-content > p { margin-bottom: var(--s3); }
+.admin-hub-error { color: var(--bad); font-size: 12px; line-height: 1.5; margin: 0; }
+.admin-hub-scope-note { margin-bottom: var(--s4); }
+@media (max-width: 680px) {
+  .admin-hub { grid-template-columns: 1fr; margin-top: var(--s4); }
+  .admin-hub-nav { padding: var(--s3); }
+  .admin-hub-list { display: flex; flex-wrap: wrap; }
+  .admin-hub-list button { width: auto; }
+  .admin-hub-content { padding: var(--s4); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }

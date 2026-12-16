@@ -51,6 +51,12 @@ const approuter = createServer(async (incoming, outgoing) => {
   outgoing.end(body);
 });
 
+async function mockMyAccess(page, roles = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin']) {
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ roles }),
+  }));
+}
+
 let origin;
 test.beforeAll(async () => {
   await new Promise((resolve) => approuter.listen(0, '127.0.0.1', resolve));
@@ -68,6 +74,7 @@ test('protected App Router entry loads every tree report from approuter resource
   expect(unauthenticatedOdata.status).toBe(401);
 
   await page.setExtraHTTPHeaders({ authorization: demoAuthorization });
+  await mockMyAccess(page);
   await page.goto(origin);
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
@@ -102,8 +109,9 @@ test('protected App Router entry loads every tree report from approuter resource
     ['#/admin', 'Data Feeds'],
   ]) {
     await page.evaluate((nextHash) => { globalThis.location.hash = nextHash; }, hash);
-    // Assert the shell page heading: Data Feeds renders its own h1 as well.
-    await expect(page.locator('.report-page-heading h1', { hasText: title })).toBeVisible();
+    // Level-1 heading: the shell page heading for reports, the page's own h1
+    // for Data Feeds inside the Admin hub.
+    await expect(page.getByRole('heading', { name: title, exact: true, level: 1 })).toBeVisible();
   }
 
   // UI-6 retired the Business areas page: its old route is not found, and the
@@ -126,6 +134,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await page.route(/\/odata\/v4\/snapshots\/overview\(\)/, (route) => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }),
   }));
+  await mockMyAccess(page);
   await page.goto(origin);
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
@@ -147,9 +156,8 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/admin/snapshots'; });
-  await page.getByRole('checkbox', { name: 'S001' }).check();
-  await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Snapshots', exact: true }).click();
   await expect(page.getByText(/Rollback.*Unavailable until/)).toBeVisible();
   await expect(page.getByText(/Not loaded yet.*no published-version rows/)).toBeVisible();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);

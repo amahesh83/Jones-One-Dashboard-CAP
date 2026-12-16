@@ -68,4 +68,4 @@ function Page({ onNavigate }) {
   </>;
 }
 
-export default { id: 'areas', title: 'Business areas', order: 1, scopeFree: true, Page };
+export default { id: 'areas', title: 'Business areas', order: 1, scopeFree: true, area: null, kind: 'reference', Page };

@@ -80,11 +80,18 @@ test('date strings and pair shapes are validated as real ISO calendar dates', ()
   }
 });
 
-test('invoice timing refuses more than 100,000 rows including ambiguous invoices', () => {
+test('invoice timing takes the size of the real FY2025 population (373,185 invoices, 53,705 of them ambiguous)', () => {
+  const pairs = Array.from({ length: 373_185 - 53_705 }, () => ['2026-01-01', '2026-01-04']);
+  const result = calculateInvoiceTiming(pairs, 53_705);
+  assert.deepEqual([result.status, result.measured, result.ambiguous_invoices, result.median_days], ['available', 319_480, 53_705, '3']);
+  assert.ok(MAX_INVOICE_ROWS >= 2 * 373_185, 'room for the real population');
+});
+
+test('invoice timing refuses more than 1,000,000 rows including ambiguous invoices', () => {
   function* tooManyPairs() {
-    for (let index = 0; index <= 100_000; index += 1) yield ['2026-01-01', '2026-01-01'];
+    for (let index = 0; index <= MAX_INVOICE_ROWS; index += 1) yield ['2026-01-01', '2026-01-01'];
   }
-  assert.throws(() => calculateInvoiceTiming(tooManyPairs(), 0), /100,000|bound|limit/i);
+  assert.throws(() => calculateInvoiceTiming(tooManyPairs(), 0), /1,000,000|bound|limit/i);
   assert.throws(() => calculateInvoiceTiming([], -1), /ambiguous invoice count/i);
   assert.throws(() => calculateInvoiceTiming([], 1.5), /ambiguous invoice count/i);
   assert.throws(() => calculateInvoiceTiming([['2026-01-01', '2026-01-01']], MAX_INVOICE_ROWS), /row limit/i);

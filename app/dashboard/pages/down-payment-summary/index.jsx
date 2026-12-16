@@ -420,4 +420,4 @@ function Page({ view }) {
   );
 }
 
-export default { id: 'down-payment-summary', title: 'Down Payment Chains', order: 80, Page };
+export default { id: 'down-payment-summary', title: 'Down Payment Chains', order: 80, area: 'projects', kind: 'report', Page };

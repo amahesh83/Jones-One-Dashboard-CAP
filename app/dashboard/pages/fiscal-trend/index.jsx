@@ -262,4 +262,4 @@ function Page({ view }) {
   );
 }
 
-export default { id: 'fiscal-trend', title: 'Fiscal Trend', order: 21, area: 'Finance', Page };
+export default { id: 'fiscal-trend', title: 'Fiscal Trend', order: 21, area: 'group-finance', kind: 'report', Page };

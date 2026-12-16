@@ -31,7 +31,8 @@ import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '
 import { refuse } from '../srv/scope.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
 import { selectRows } from './sql.ts';
-import { discardLoad, findResumable, loadFromSource, planSignature, RESUME_WINDOW_MS, type LoadOptions } from './loader.ts';
+import { clearUnpublished } from './rebuild.ts';
+import { discardLoad, findCompleteLoad, findResumable, loadFromSource, planSignature, RESUME_WINDOW_MS, type LoadOptions, type LoadResult } from './loader.ts';
 import { PLANS } from './plan.ts';
 import { fenceLock, instanceId, isStale, startHeartbeat, LOCK_EXPIRY_MS } from './lock.ts';
 
@@ -44,6 +45,8 @@ export interface RunConfig {
   onLost?: () => void;
   /** Carry on the newest unfinished load of this year, client and source (started within 24 hours, its run not still going): tables it finished are kept. */
   resume?: boolean;
+  /** Build again on the newest complete load of this year, client and source: nothing is read from the source. */
+  rebuild?: boolean;
   /** Milliseconds between lock heartbeats (a minute unless a test says otherwise). */
   heartbeatMs?: number;
 }
@@ -256,7 +259,7 @@ async function takeLock(tx: any, run_id: string, now: string): Promise<void> {
  * With `queue` it only records a request (status `queued`, no lock): a task started by an approved launcher claims it (`claimRun`),
  * so the load runs in its own container instead of in the web process. Refused while a run is going or another request waits.
  */
-export async function startRun(db: any, requested_by: string, year: string, options: { queue?: boolean; resume?: boolean } = {}): Promise<string> {
+export async function startRun(db: any, requested_by: string, year: string, options: { queue?: boolean; resume?: boolean; rebuild?: boolean; measures?: string[] } = {}): Promise<string> {
   const { SELECT, INSERT } = (cds as any).ql;
   const run_id = randomUUID();
   await db.tx(async (tx: any) => {
@@ -267,7 +270,7 @@ export async function startRun(db: any, requested_by: string, year: string, opti
       const [heldRun] = held ? await tx.run(SELECT.from('jod.load.Runs').columns('heartbeat_at').where({ run_id: held.run_id })) : [];
       const [waiting] = await tx.run(SELECT.from('jod.load.Runs').columns('run_id').where({ status: 'queued' }));
       if ((held && !isStale(held, heldRun)) || waiting) refuse(409, 'A run is already in progress or waiting to start', 'RunInProgress');
-      await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'queued', resume: options.resume === true }));
+      await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'queued', resume: options.resume === true, rebuild: options.rebuild === true, measures: options.measures?.join(',') || null }));
       return;
     }
     await takeLock(tx, run_id, now);
@@ -333,16 +336,24 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
       resume = await findResumable(db, { year, client: config.load.client ?? '300', source: config.load.source ?? 'qas-extract' }) ?? undefined;
       if (resume) await db.run(UPDATE('jod.load.Runs').set({ resumed_from: resume }).where({ run_id }));
     }
-    const load = await loadFromSource(db, {
-      ...config.load,
-      resume,
-      shouldStop: () => beat.lost(),
-      fence: (tx) => fenceLock(tx, run_id),
-      // Recorded before the load writes anything, so a restart can find and remove this load's RAW rows.
-      onStart: async (loading_id) => { runContext.set({ load_id: loading_id }); await db.run(UPDATE('jod.load.Runs').set({ loading_id }).where({ run_id })); },
-    });
+    let load: LoadResult;
+    if (config.rebuild) {
+      // Nothing is read from the source: the newest complete load is built again (a measure that failed or was refused is fixed in code, not by loading).
+      const kept = await findCompleteLoad(db, { year, client: config.load.client ?? '300', source: config.load.source ?? 'qas-extract' }, config.load.plans);
+      load = kept ? { load_id: kept, status: 'complete', problem: '', tables: [] }
+        : { load_id: '', status: 'failed', problem: 'No complete load of this year, client and source to build on. Run a full load first.', tables: [] };
+    } else {
+      load = await loadFromSource(db, {
+        ...config.load,
+        resume,
+        shouldStop: () => beat.lost(),
+        fence: (tx) => fenceLock(tx, run_id),
+        // Recorded before the load writes anything, so a restart can find and remove this load's RAW rows.
+        onStart: async (loading_id) => { runContext.set({ load_id: loading_id }); await db.run(UPDATE('jod.load.Runs').set({ loading_id }).where({ run_id })); },
+      });
+    }
     if (load.status !== 'complete') {
-      outcome.problem = `Load failed: ${load.problem}`;
+      outcome.problem = config.rebuild ? load.problem : `Load failed: ${load.problem}`;
     } else if (load.canary) {
       // A canary loads one company, builds nothing and keeps nothing. The line says what it proved.
       const rows = load.tables.reduce((n, t) => n + t.loaded_rows, 0);
@@ -353,12 +364,18 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
       outcome.load_id = load.load_id;
       runContext.set({ load_id: load.load_id, phase: 'building', table: undefined, slice: undefined });
       await db.run(UPDATE('jod.load.Runs').set({ load_id: load.load_id }).where({ run_id }));
+      const skipped: string[] = [];
       for (const job of JOBS.filter((j) => !config.measures?.length || config.measures.includes(j.measure))) {
         if (stopped()) { outcome.problem = stopped(); break; }
         const done: MeasureOutcome = { measure: job.measure, status: 'build-failed', version: null, problem: '' };
         const measureStarted = Date.now();
         runContext.set({ measure: job.measure });
         try {
+          if (config.rebuild) {
+            // A measure that is live (or was) on this load is left alone; anything else is cleared so it can be staged again.
+            const cleared = await clearUnpublished(db, load.load_id, job.measure);
+            if (!cleared.cleared) { skipped.push(job.measure); continue; }
+          }
           const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300' });
           done.version = staged.version;
           if (staged.status === 'checked') {
@@ -381,6 +398,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
         // At once, not at the end: a crash during a later measure must not lose what an earlier one already published.
         await persistMeasure(db, run_id, done).catch((error: unknown) => (cds as any).log('run').warn(`Result of ${done.measure} not written yet; the end of the run writes it again`, error));
       }
+      if (skipped.length) outcome.problem = `Not built again (live on this load): ${skipped.join(', ')}`;
       const published = outcome.measures.filter((m) => m.status === 'published').length;
       outcome.status = published === outcome.measures.length ? 'published' : published ? 'partial' : 'failed';
     }

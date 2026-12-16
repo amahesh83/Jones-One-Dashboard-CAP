@@ -57,6 +57,12 @@ for (const role of ROLES) {
   await grant(db, role, 'S001');
 }
 await grant(db, 'stranger', 'S001'); // companies but no row in the access table
+// One synthetic run, so the run-log route exists to be checked (its own file has the full tests).
+const DIAG_RUN = '50000000-0000-4000-8000-000000000001';
+await db.run(cds.ql.INSERT.into('jod.load.Runs').entries({
+  run_id: DIAG_RUN, started_at: '2026-12-01T09:00:00.000Z', finished_at: '2026-12-01T10:00:00.000Z',
+  requested_by: 'admin', year: '2025', status: 'partial', problem: '',
+}));
 
 // Each route: the lowest role that may use it. Add a row here for every route a later step adds.
 const ROUTES = [
@@ -70,6 +76,13 @@ const ROUTES = [
   ['the audit trail', 'audit/Events', 'admin'],
   ['the list of users', 'access-admin/Users', 'admin'], // the two actions are tried in access-admin.test.js
   ['the list of company access', 'access-admin/Companies', 'admin'],
+  // Record-level diagnostics (F8): the service floor is DASH_Viewer, but the runtime D5 setting
+  // (default technical + admin) is what refuses viewer and analyst with 403 in the handler.
+  ['the diagnostics summary', "diagnostics/diagnosticsSummary(companies='S001')", 'technical'],
+  ['the measure problems', "diagnostics/measureProblems(run_id='run-1',measure='received',companies='S001')", 'technical'],
+  ['the exception report', "diagnostics/exceptionReport(load_id='load-1',companies='S001')", 'technical'],
+  ['the exception report download', "diagnostics/exceptionReportCsv(load_id='load-1',companies='S001')", 'technical'],
+  ['the run-log download', `diagnostics/runLogCsv(run_id='${DIAG_RUN}',companies='S001')`, 'technical'],
 ];
 const rank = (role) => ROLES.indexOf(role);
 

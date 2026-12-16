@@ -6,6 +6,7 @@ import { logEvent } from '../load/events.ts';
 import { installCrashGuard } from './crash-guard.ts';
 import { discardOrphanLoads, expireUnclaimed, failInterruptedRuns, startSweeper } from '../load/run-now.ts';
 import { installQueryOptionGuard } from './query-options.ts';
+import { startRetentionSweeper } from './diagnostics-retention.ts';
 
 (cds as any).on('bootstrap', () => {
   installAccess();
@@ -39,6 +40,8 @@ import { installQueryOptionGuard } from './query-options.ts';
     // Background and idempotent; a load a live run is writing is never touched (see discardOrphanLoads).
     // And keep sweeping every minute: a run killed hard just before this start is still fresh now and is only found stale later.
     startSweeper(db);
+    // Run diagnostics ageing (D6): hourly, unref'd, failures logged not fatal; days read each sweep.
+    startRetentionSweeper(db);
     discardOrphanLoads(db).then((ids: string[]) => log.info(`Removed ${ids.length} unfinished load(s) from RAW`), (error: unknown) => log.error('Removing unfinished loads failed', error));
   } catch (error) {
     log.error('Start-up recovery of interrupted runs failed', error);

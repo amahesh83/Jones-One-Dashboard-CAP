@@ -58,7 +58,8 @@ When the load finished but a measure failed or was refused, fix the code, redepl
 - Request: `POST /odata/v4/run/runNow` with `{"rebuild": true}` (every measure) or `{"rebuild": true, "measures": "received,paid"}` (comma separated; never more than the deployment's `jod.load.measures`). Then start the task as above. A rebuild cannot be a canary or a resume.
 - It uses the newest **complete** load of the same year, client and source that was made by this version's table plan. None: the run fails at once with that reason.
 - Per measure it first removes what the earlier attempt left on that load (CORE rows and the failed or never-live version), then builds and checks again. A measure that is **live, or ever was live, on that load is left alone** (the run says which). So a measure that already published is not touched.
-- The removed version numbers are reused (a failed version never went live).
+- A failed or never-live version is **retired, not deleted**: its load id is replaced and its control totals stay, so a version number in old run history keeps meaning that attempt. The new build gets the next number.
+- Invoiced and Fiscal periods are rebuilt together (fiscal periods are built from the invoice lines): asking for invoiced adds fiscal periods; if fiscal periods are live on the load, invoiced is left alone too, with the reason in the run's problem line.
 
 ## Not done / limits
 - No launcher exists, so `task` mode with nothing started shows `queued` then `failed` after 30 minutes. This is deliberate.

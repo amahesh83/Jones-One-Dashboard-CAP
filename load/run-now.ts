@@ -31,7 +31,7 @@ import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '
 import { refuse } from '../srv/scope.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
 import { selectRows } from './sql.ts';
-import { clearUnpublished } from './rebuild.ts';
+import { clearUnpublished, planRebuild } from './rebuild.ts';
 import { discardLoad, findCompleteLoad, findResumable, loadFromSource, planSignature, RESUME_WINDOW_MS, type LoadOptions, type LoadResult } from './loader.ts';
 import { PLANS } from './plan.ts';
 import { fenceLock, instanceId, isStale, startHeartbeat, LOCK_EXPIRY_MS } from './lock.ts';
@@ -364,18 +364,16 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
       outcome.load_id = load.load_id;
       runContext.set({ load_id: load.load_id, phase: 'building', table: undefined, slice: undefined });
       await db.run(UPDATE('jod.load.Runs').set({ load_id: load.load_id }).where({ run_id }));
-      const skipped: string[] = [];
-      for (const job of JOBS.filter((j) => !config.measures?.length || config.measures.includes(j.measure))) {
+      // A rebuild decides first which measures it builds again (a live one is left alone; a measure and its dependent go together).
+      const plan = config.rebuild ? await planRebuild(db, load.load_id, JOBS.map((j) => j.measure), config.measures) : null;
+      for (const job of JOBS.filter((j) => plan ? plan.run.includes(j.measure) : !config.measures?.length || config.measures.includes(j.measure))) {
         if (stopped()) { outcome.problem = stopped(); break; }
         const done: MeasureOutcome = { measure: job.measure, status: 'build-failed', version: null, problem: '' };
         const measureStarted = Date.now();
         runContext.set({ measure: job.measure });
         try {
-          if (config.rebuild) {
-            // A measure that is live (or was) on this load is left alone; anything else is cleared so it can be staged again.
-            const cleared = await clearUnpublished(db, load.load_id, job.measure);
-            if (!cleared.cleared) { skipped.push(job.measure); continue; }
-          }
+          // What the earlier attempt left is cleared so the measure can be staged again (the plan already left live ones out).
+          if (plan && !(await clearUnpublished(db, load.load_id, job.measure)).cleared) throw new Error('Version became live meanwhile: not rebuilt');
           const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300' });
           done.version = staged.version;
           if (staged.status === 'checked') {
@@ -398,7 +396,11 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
         // At once, not at the end: a crash during a later measure must not lose what an earlier one already published.
         await persistMeasure(db, run_id, done).catch((error: unknown) => (cds as any).log('run').warn(`Result of ${done.measure} not written yet; the end of the run writes it again`, error));
       }
-      if (skipped.length) outcome.problem = `Not built again (live on this load): ${skipped.join(', ')}`;
+      if (plan?.skipped.length) {
+        const live = plan.skipped.filter((m) => /live or was live/.test(m.reason)).map((m) => m.measure);
+        const held = plan.skipped.filter((m) => !/live or was live/.test(m.reason)).map((m) => `${m.measure} (${m.reason})`);
+        outcome.problem = [live.length ? `Not built again (live on this load): ${live.join(', ')}` : '', held.length ? `Not built again: ${held.join(', ')}` : ''].filter(Boolean).join('; ').slice(0, 500);
+      }
       const published = outcome.measures.filter((m) => m.status === 'published').length;
       outcome.status = published === outcome.measures.length ? 'published' : published ? 'partial' : 'failed';
     }

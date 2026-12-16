@@ -1499,9 +1499,15 @@ test('a rebuild builds again a measure whose version failed, on the kept load an
   const rawBefore = (await db.run(SELECT.from('jod.raw.EKBE'))).length;
   const second = await runNow(db, 'admin2', { ...config(), rebuild: true });
   assert.deepEqual([second.status, second.problem, second.load_id], ['published', '', first.load_id], 'same load, no new one');
-  assert.deepEqual(second.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published']]);
-  assert.equal(await activeVersion(db, 'invoiced'), 1, 'the failed version was removed, so the first good one is version 1');
-  assert.deepEqual((await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced' }))).map((v) => [v.version, v.status, v.load_id]), [[1, 'checked', first.load_id]]);
+  assert.deepEqual(second.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published']], 'fiscal periods are built from the invoice lines, so they are rebuilt with them');
+  assert.equal(await activeVersion(db, 'invoiced'), 2, 'the failed version keeps its number: version 1 is still the failed attempt, the new build is version 2');
+  const versions = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced' }).orderBy('version'));
+  assert.deepEqual(versions.map((v) => [v.version, v.status]), [[1, 'failed'], [2, 'checked']]);
+  assert.notEqual(versions[0].load_id, first.load_id, 'the failed one is retired from the load');
+  assert.equal(versions[1].load_id, first.load_id);
+  assert.ok((await db.run(SELECT.from('jod.mart.ControlTotals').where({ measure: 'invoiced', version: 1 }))).length > 0, 'its totals stay for the history');
+  const [oldRun] = await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id: first.run_id, measure: 'invoiced' }));
+  assert.equal(oldRun.version, 1, 'the old run still points at the failed attempt');
   assert.equal((await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: first.load_id }))).length, 5, 'built once, not twice');
   assert.equal((await db.run(SELECT.from('jod.raw.EKBE'))).length, rawBefore, 'RAW unchanged');
   assert.equal((await db.run(SELECT.from('jod.raw.Loads'))).length, 1, 'no second load');
@@ -1517,6 +1523,32 @@ test('a rebuild leaves a measure that is live on the load alone, and says so', a
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal((await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced' }))).length, 1);
   assert.equal((await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: first.load_id }))).length, 5, 'its rows stay');
+});
+
+test('fiscal periods follow the invoice lines: rebuilt together, or the invoice lines stay when fiscal periods are live', async () => {
+  const { planRebuild } = await import('../load/rebuild.ts');
+  const order = JOBS.map((j) => j.measure);
+  // Both built and live on the load: nothing is rebuilt, whichever is asked for.
+  const db = await fresh();
+  const first = await runNow(db, 'admin1', config({ measures: ['invoiced', 'fiscal-periods'] }));
+  assert.deepEqual(first.measures.map((m) => m.status), ['published', 'published']);
+  for (const asked of [['invoiced'], ['fiscal-periods'], ['invoiced', 'fiscal-periods']]) {
+    assert.deepEqual((await planRebuild(db, first.load_id, order, asked)).run, [], `asked ${JSON.stringify(asked)}`);
+  }
+  assert.ok(!(await planRebuild(db, first.load_id, order, [])).run.some((m) => ['invoiced', 'fiscal-periods'].includes(m)), 'all measures: the two live ones are left out');
+  // Invoiced failed, fiscal periods never built: asking for invoiced brings fiscal periods in.
+  const db2 = await fresh(TOTALS.map((r) => (r[0] === 'S002' && r[2] === 'DOCUMENT' ? [...r.slice(0, 5), 101] : r)));
+  const load2 = (await runNow(db2, 'admin1', config())).load_id;
+  assert.deepEqual((await planRebuild(db2, load2, order, ['invoiced'])).run, ['invoiced', 'fiscal-periods']);
+  // Fiscal periods asked alone, invoiced not live: fiscal periods alone (they read whatever invoice lines are there; asking for them says so).
+  assert.deepEqual((await planRebuild(db2, load2, order, ['fiscal-periods'])).run, ['fiscal-periods']);
+  // Invoiced would be rebuilt but fiscal periods are live from its lines: neither is touched, with a reason.
+  await db2.run(cds.ql.INSERT.into('jod.mart.Versions').entries({ measure: 'fiscal-periods', version: 1, load_id: load2, status: 'checked', problem: '', staged_at: new Date().toISOString() }));
+  await db2.run(cds.ql.INSERT.into('jod.mart.Active').entries({ measure: 'fiscal-periods', version: 1, previous: null, changed_at: new Date().toISOString() }));
+  const held = await planRebuild(db2, load2, order, ['invoiced']);
+  assert.deepEqual(held.run, []);
+  assert.deepEqual(held.skipped.map((s) => s.measure), ['invoiced'], 'fiscal periods were not asked for and are live: left as they are');
+  assert.match(held.skipped[0].reason, /fiscal-periods is live on this load/);
 });
 
 test('a measure that was live once, then rolled back, is not rebuilt either', async () => {
@@ -1570,5 +1602,5 @@ test('a queued request keeps rebuild and the measure list until a task claims it
   assert.equal(result.code, 0, result.message);
   const [done] = await db.run(SELECT.from('jod.load.Runs').where({ run_id }));
   assert.deepEqual([done.status, done.load_id], ['published', first.load_id]);
-  assert.deepEqual((await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id }))).map((m) => m.measure), ['invoiced'], 'only the asked measure was built');
+  assert.deepEqual((await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id }))).map((m) => m.measure).sort(), ['fiscal-periods', 'invoiced'], 'the asked measure and its dependent were built');
 });

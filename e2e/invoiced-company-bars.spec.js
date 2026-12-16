@@ -20,7 +20,7 @@ for (const theme of ['light', 'dark']) {
     await page.goto('/');
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
     await expect(page.getByText('Unaudited management information')).toBeVisible();
-    await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+    await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
     await page.getByLabel('All companies I can access').check();
     await page.getByLabel('Posted from').fill('2026-01-01');
     await page.getByLabel('Posted to').fill('2026-01-31');
@@ -55,7 +55,7 @@ for (const theme of ['light', 'dark']) {
 
 test('Invoiced company bars discard the old company scope when a new scope is applied', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   const firstResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/summary('));
   await page.getByRole('button', { name: 'Show' }).click();
@@ -92,7 +92,7 @@ test('company bars scale signed exact amounts without combining currencies or so
     }),
   }));
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 

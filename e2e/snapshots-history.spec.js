@@ -20,7 +20,7 @@ async function openSnapshots(page, dates = false) {
     await page.getByLabel('Posted to').fill('2026-01-31');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('button', { name: 'Snapshots', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/snapshots'; });
   return page.getByRole('region', { name: 'Snapshots history' });
 }
 

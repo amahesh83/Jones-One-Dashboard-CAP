@@ -42,7 +42,7 @@ async function open(page) {
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('button', { name: 'Data Feeds', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
 }
 
 // Moves the page's fake clock in one-second steps, giving each answer time to arrive, so chained timers can run.
@@ -200,7 +200,7 @@ test('the run panel opens with no company scope chosen, so the very first run ca
   await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }) }));
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('button', { name: 'Data Feeds', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/data-feeds'; });
   const panel = page.getByRole('region', { name: 'Run now and progress' });
   await expect(panel.getByText('No run has been started yet.')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Start run now' })).toBeEnabled();
@@ -212,6 +212,6 @@ test('other report pages still ask for a company scope', async ({ page }) => {
   await mockRuns(page, { status: 403 });
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await expect(page.getByText('Choose a scope to continue')).toBeVisible();
 });

@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 test('card, explanation, rows and export', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
 
   // Nothing is chosen until the user chooses.
   await expect(page.getByRole('button', { name: 'Show' })).toBeDisabled();

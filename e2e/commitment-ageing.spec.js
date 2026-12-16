@@ -78,7 +78,7 @@ async function openAgeing(page, companies = ['S001', 'S002'], dates = true) {
   else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
   if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-03-31'); }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('button', { name: 'Commitment Ageing', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/commitment-ageing'; });
   await expect(page.getByRole('region', { name: 'Commitment Ageing report' })).toBeVisible();
 }
 

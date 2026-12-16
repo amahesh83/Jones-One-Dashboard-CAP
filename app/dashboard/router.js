@@ -1,0 +1,111 @@
+// Hash routing for the dashboard shell (docs/screens/ui-revamp-v2.md 3.3).
+// Pure functions only: no React and no window access at module load, so unit
+// tests can import this file in Node. The company scope is never part of a
+// route or a hash; it stays in shell state.
+
+const decode = (value) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+const idOf = (value) => (value && typeof value === 'object' ? value.id : value);
+
+export function parseHash(hash) {
+  const raw = String(hash ?? '');
+  // The skip link points at the main content landmark, not at a screen.
+  if (raw === '#main-content') return { name: 'skip' };
+
+  const queryAt = raw.indexOf('?');
+  const path = queryAt === -1 ? raw : raw.slice(0, queryAt);
+  const queryText = queryAt === -1 ? '' : raw.slice(queryAt + 1);
+  const slicePair = queryText.split('&').find((pair) => pair.startsWith('slice='));
+  const slice = slicePair ? decode(slicePair.slice('slice='.length)) : null;
+  const segments = path.replace(/^#/, '').split('/').filter(Boolean).map(decode);
+
+  if (!segments.length) return { name: 'home' };
+
+  const [head, tail, extra] = segments;
+  switch (head) {
+    case 'home':
+      return segments.length === 1 ? { name: 'home' } : { name: 'notFound' };
+    case 'needs':
+      return segments.length === 1 ? { name: 'needs' } : { name: 'notFound' };
+    case 'reports':
+      return segments.length === 1 ? { name: 'reports' } : { name: 'notFound' };
+    case 'information':
+      return segments.length === 1 ? { name: 'information' } : { name: 'notFound' };
+    case 'settings':
+      if (segments.length > 2) return { name: 'notFound' };
+      return { name: 'settings', section: tail ?? null };
+    case 'area':
+      return tail && segments.length === 2 ? { name: 'area', id: tail } : { name: 'notFound' };
+    case 'report': {
+      if (!tail) return { name: 'notFound' };
+      // Report tabs are rows/exports today, but an unknown suffix still
+      // belongs to the report; the tab is carried through for later tasks.
+      return {
+        name: 'report',
+        id: tail,
+        tab: extra ?? null,
+        slice,
+      };
+    }
+    case 'admin':
+      if (segments.length > 2) return { name: 'notFound' };
+      return { name: 'admin', id: tail ?? null };
+    case 'upcoming':
+      return tail && segments.length === 2 ? { name: 'upcoming', id: tail } : { name: 'notFound' };
+    default:
+      return { name: 'notFound' };
+  }
+}
+
+export function buildHash(route) {
+  if (!route || typeof route !== 'object') return '#/home';
+  switch (route.name) {
+    case 'home':
+      return '#/home';
+    case 'needs':
+      return '#/needs';
+    case 'reports':
+      return '#/reports';
+    case 'information':
+      return '#/information';
+    case 'settings':
+      return route.section ? `#/settings/${encodeURIComponent(route.section)}` : '#/settings';
+    case 'area':
+      return `#/area/${encodeURIComponent(route.id ?? '')}`;
+    case 'report': {
+      const tab = route.tab ? `/${encodeURIComponent(route.tab)}` : '';
+      const slice = route.slice ? `?slice=${encodeURIComponent(route.slice)}` : '';
+      return `#/report/${encodeURIComponent(route.id ?? '')}${tab}${slice}`;
+    }
+    case 'admin':
+      return route.id ? `#/admin/${encodeURIComponent(route.id)}` : '#/admin';
+    case 'upcoming':
+      return `#/upcoming/${encodeURIComponent(route.id ?? '')}`;
+    default:
+      return '#/not-found';
+  }
+}
+
+// A registered page: admin pages live under #/admin, everything else
+// (reports and the interim reference pages) under #/report.
+export function hashForPage(page) {
+  const id = idOf(page);
+  if (page && typeof page === 'object' && page.kind === 'admin') {
+    return `#/admin/${encodeURIComponent(id ?? '')}`;
+  }
+  return `#/report/${encodeURIComponent(id ?? '')}`;
+}
+
+export function hashForArea(area) {
+  return `#/area/${encodeURIComponent(idOf(area) ?? '')}`;
+}
+
+export function hashForUpcoming(entry) {
+  return `#/upcoming/${encodeURIComponent(idOf(entry) ?? '')}`;
+}

@@ -27,6 +27,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.getByLabel('Posted to').fill('');
 
   await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('button', { name: 'Expand Payables reports' }).click();
   await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
   const card = page.getByRole('region', { name: 'Invoiced' });
   await expect(card.getByRole('cell', { name: 'S001' }).first()).toBeVisible();
@@ -106,4 +107,53 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Reports' })).toBeVisible();
+});
+
+test('hash routes support Back, the area toggle, recent reports and not-found', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
+  expect(page.url()).not.toContain('#/');
+
+  const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
+  for (const area of ['Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance']) {
+    await expect(reportsNav.getByRole('button', { name: area, exact: true })).toBeVisible();
+  }
+  await expect(page.locator('.reports-count')).toHaveText('13');
+  await expect(reportsNav.getByRole('button', { name: 'Data Feeds', exact: true })).toHaveCount(0);
+  await expect(reportsNav.getByRole('button', { name: 'Snapshots', exact: true })).toHaveCount(0);
+
+  // An area with no published reports still renders and expands.
+  const suppliersToggle = page.getByRole('button', { name: 'Expand Suppliers reports' });
+  await suppliersToggle.click();
+  await expect(suppliersToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#area-reports-suppliers')).toHaveCount(0);
+
+  const payablesToggle = page.getByRole('button', { name: 'Expand Payables reports' });
+  await payablesToggle.click();
+  await expect(payablesToggle).toHaveAttribute('aria-expanded', 'true');
+  await reportsNav.getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/report\/invoiced$/);
+  expect(page.url()).not.toContain('companies');
+
+  // The breadcrumb names the area and links to its overview.
+  await expect(page.getByRole('link', { name: 'Payables' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Pinned and recent reports' })
+    .getByRole('button', { name: 'Invoiced', exact: true })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Payables' }).click();
+  await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/area\/payables$/);
+
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
+
+  await page.evaluate(() => { globalThis.location.hash = '#/no-such-page'; });
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
+  await page.locator('.not-found-panel').getByRole('button', { name: 'Home' }).click();
+  await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/home$/);
 });

@@ -16,7 +16,7 @@ async function auditSupplierPanel(page) {
 
 async function openInvoiced(page) {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
 }
 
 for (const theme of ['light', 'dark']) {

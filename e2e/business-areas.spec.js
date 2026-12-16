@@ -4,7 +4,7 @@ import axe from 'axe-core';
 async function openBusinessAreas(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Business areas' }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/areas'; });
   return page.getByRole('region', { name: 'Business areas directory' });
 }
 
@@ -55,7 +55,7 @@ test('registered report actions work by keyboard and the directory fits small sc
   await expect(invoicedHeading).toBeVisible();
   await expect(invoicedHeading).toBeFocused();
 
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Business areas' }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/areas'; });
   const reopenedDirectory = page.getByRole('region', { name: 'Business areas directory' });
   await page.addScriptTag({ content: axe.source });
   const contrastViolations = await reopenedDirectory.evaluate(async (element) => {

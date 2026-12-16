@@ -78,7 +78,11 @@ test('protected App Router entry loads every registered page from approuter reso
   await companies.check();
   await page.getByRole('button', { name: 'Show' }).click();
 
-  const reports = page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button');
+  const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
+  for (const area of ['Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance']) {
+    await page.getByRole('button', { name: `Expand ${area} reports` }).click();
+  }
+  const reports = reportsNav.locator('.report-link');
   for (const report of await reports.all()) {
     const title = (await report.innerText()).trim();
     await report.click();
@@ -102,7 +106,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await page.goto(origin);
   await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Business areas' }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/areas'; });
   const suppliers = page.getByRole('article', { name: 'Suppliers' });
   const vendors = suppliers.getByRole('button', { name: /Vendors 360.*Upcoming/ });
   await expect(vendors).toBeVisible();
@@ -119,7 +123,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Snapshots' }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/snapshots'; });
   await page.getByRole('checkbox', { name: 'S001' }).check();
   await page.getByRole('button', { name: 'Show' }).click();
   await expect(page.getByText(/Rollback.*Unavailable until/)).toBeVisible();

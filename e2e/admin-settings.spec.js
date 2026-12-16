@@ -49,7 +49,7 @@ async function openAdminSettings(page, dates = false) {
     await page.getByLabel('Posted to').fill('2026-01-31');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Admin Settings', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/admin-settings'; });
   return page.getByRole('region', { name: 'Admin Settings catalogue' });
 }
 

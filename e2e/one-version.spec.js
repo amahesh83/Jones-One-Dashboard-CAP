@@ -14,6 +14,10 @@ test('a newer version asks for a refresh, and Refresh shows it', async ({ page, 
   await openScope(page);
   await page.getByLabel('All companies I can access').check();
   await page.getByRole('button', { name: 'Show' }).click();
+  // Show stays on Home (auto-nav excludes the home route); the version note
+  // lives on the Invoiced report page, so navigate there by hash as the
+  // other report specs do.
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   const card = page.getByRole('region', { name: 'Invoiced' });
   await card.getByText('How is this calculated?').click();
   await expect(card.getByText(/Data version \d+,/)).toBeVisible();

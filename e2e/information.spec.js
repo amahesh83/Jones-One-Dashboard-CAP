@@ -37,7 +37,7 @@ async function violations(page, region) {
 test('Information is global, uses only the three service responses, and preserves exact supplied values', async ({ page }) => {
   const requests = await mockInformation(page);
   const panel = await openInformation(page);
-  await expect(panel.getByRole('heading', { level: 1, name: 'Information' })).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1, name: 'Information' })).toHaveCount(1);
   await expect(panel.getByText('This page is global. Dashboard company and date selections do not apply.')).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Measure definitions' })).toBeVisible();
   await expect(panel.getByText('Synthetic only · not reconciled to SAP')).toBeVisible();

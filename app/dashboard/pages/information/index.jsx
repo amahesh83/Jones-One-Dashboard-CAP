@@ -151,7 +151,6 @@ function Page() {
     <style>{styles}</style>
     <section className="information-page" aria-label="Information reference">
       <p className="information-eyebrow">Reference</p>
-      <h1>Information</h1>
       <p className="information-intro">Measure definitions, worked examples and the currency policy — how every figure is counted.</p>
       <p className="information-scope">This page is global. Dashboard company and date selections do not apply.</p>
       <p className="information-synthetic">Reference information · measure status is not SAP or Finance certification</p>

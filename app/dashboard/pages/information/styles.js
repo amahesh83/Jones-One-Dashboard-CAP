@@ -2,7 +2,6 @@ export default `
 .information-page { min-width: 0; color: var(--text); }
 .information-page > p { max-width: 900px; color: var(--text-muted-strong); font-size: 13px; line-height: 1.55; }
 .information-page .information-eyebrow { margin-bottom: 5px; color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .1em; }
-.information-page h1 { margin: 0 0 6px; font-size: 24px; line-height: 1.2; }
 .information-page .information-intro { margin-top: 0; font-size: 14px; }
 .information-page .information-synthetic { color: var(--text); font-weight: 650; }
 .information-index { position: sticky; top: 72px; z-index: 3; margin-bottom: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }

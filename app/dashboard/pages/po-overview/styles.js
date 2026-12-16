@@ -3,6 +3,20 @@ export default `
 .po-overview-intro { margin-bottom: 16px; }
 .po-overview-intro p { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
 .po-overview-intro .po-overview-synthetic { color: var(--text); font-weight: 600; }
+.po-overview-applied-scope { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin: 0 0 14px; padding: 11px 14px; }
+.po-overview-applied-scope p { margin: 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
+.po-overview-applied-scope strong { color: var(--text); font-weight: 700; }
+.po-overview-applied-scope .po-overview-synthetic { color: var(--text); font-weight: 600; }
+@media (max-width: 520px) { .po-overview-applied-scope { align-items: flex-start; flex-direction: column; gap: 4px; padding: 10px 12px; } }
+.report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
+.po-overview-headline-note { font-size: 11px; color: var(--muted); max-width: 240px; }
+.po-overview-headline-figure.active { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.po-overview-slice-note, .po-overview-exports-note { color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
+.po-overview-slice-note { margin: 0; }
+.po-overview-export-section h3 { margin: 0; color: var(--text); font-size: 15px; }
+button.po-count-chart-slice { display: grid; grid-template-columns: minmax(48px, auto) auto; gap: 3px 8px; align-items: center; grid-column: 1 / -1; background: none; border: 0; padding: 0; width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.po-count-chart-slice:hover { text-decoration: underline; }
+button.po-count-chart-slice:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; border-radius: 4px; }
 .po-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .po-overview-card, .po-overview-unavailable { min-width: 0; padding: 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
 .po-overview-card-head h2, .po-overview-unavailable h2 { margin: 0; color: var(--text); font-size: 18px; }

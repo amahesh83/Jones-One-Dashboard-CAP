@@ -30,7 +30,7 @@ export interface PaidDetail {
   amount: string;
 }
 
-interface PaymentRow {
+export interface PaymentRow {
   company_code: string;
   payment_key: string;
   line_key: string;
@@ -73,7 +73,8 @@ function validDate(value: string): string {
   return value;
 }
 
-function classify(row: PaymentRow): PaidClass | undefined {
+/** The entry class of a Paid source row, or undefined when the row is not counted (shared with the CORE build). */
+export function classifyPaidRow(row: PaymentRow): PaidClass | undefined {
   if (row.document_type === 'ZR') return undefined;
   if (row.entry_type === 'DOWN_PAYMENT_REQUEST') return undefined;
   if (row.posting_key === '21') return 'NON_CASH_21';
@@ -85,6 +86,14 @@ function classify(row: PaymentRow): PaidClass | undefined {
   }
   if (row.entry_type === 'CLEARING') return 'UNCLASSIFIED';
   return undefined;
+}
+
+/** The sign a row's source amount carries in its class (shared with the CORE build). */
+export function paidRowSign(row: PaymentRow, entryClass: PaidClass): number {
+  return entryClass === 'VENDOR_PAYMENT' || entryClass === 'DOWN_PAYMENT'
+    ? row.reversal === 'Y' ? -1 : 1
+    : entryClass === 'NON_CASH_21' ? row.debit_credit === 'S' ? 1 : -1
+      : row.debit_credit === 'H' ? 1 : -1;
 }
 
 function calculatePaidInternal(rows: PaymentRow[], currencyDecimals: Record<string, number>): { groups: PaidGroup[]; items: PaidDetail[] } {
@@ -113,12 +122,9 @@ function calculatePaidInternal(rows: PaymentRow[], currencyDecimals: Record<stri
     if (!/^[A-Z]{3}$/.test(row.currency_document) || !/^[A-Z]{3}$/.test(row.currency_local)) {
       throw new Error('Paid source currency is invalid');
     }
-    const entryClass = classify(row);
+    const entryClass = classifyPaidRow(row);
     if (!entryClass) continue;
-    const sign = entryClass === 'VENDOR_PAYMENT' || entryClass === 'DOWN_PAYMENT'
-      ? row.reversal === 'Y' ? -1 : 1
-      : entryClass === 'NON_CASH_21' ? row.debit_credit === 'S' ? 1 : -1
-        : row.debit_credit === 'H' ? 1 : -1;
+    const sign = paidRowSign(row, entryClass);
 
     for (const [basis, currency, amountText] of [
       ['DOCUMENT', row.currency_document, row.gross_document],

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
+import { clearUnpublished } from '../load/rebuild.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildCommitted } from '../srv/core-committed.ts';
 import { activeVersion, publishInvoiced, publishMeasure, rollbackInvoiced, stageCommitted, stageInvoiced } from '../srv/publish.ts';
@@ -85,6 +86,72 @@ test('a failed load cannot be restaged with replacement controls', async () => {
   assert.equal(await activeVersion(db), null);
 });
 
+test('a listed blank local currency is reconciled against the source and published', async () => {
+  const db = await database();
+  const load_id = await loadSynthetic(db, 'invoiced');
+  // EKBE-DMBTR is always the company currency: with HSWAE blank the local amount is still known.
+  await db.run(cds.ql.UPDATE('jod.raw.EKBE').set({ HSWAE: '' }).where({ load_id, MANDT: '300', BELNR: '5100000001', BUZEI: '000001' }));
+  const { exceptions } = await buildInvoiced(db, load_id);
+  const listed = exceptions.filter((exception) => exception.code === 'blank_local_currency');
+  assert.equal(listed.length, 1);
+  assert.deepEqual(listed[0].contributions.map((item) => [item.set, item.basis, item.period, item.currency, item.amount]), [
+    ['total', 'DOCUMENT', '2026-01', 'BHD', '100.125'],
+    ['total', 'LOCAL', '2026-01', 'JPY', '1000'],
+  ], 'both bases are valued, so both controls can be taken down exactly');
+  const staged = await stageInvoiced(db, load_id, controls, { exceptions });
+  assert.equal(staged.status, 'checked');
+  await publishInvoiced(db, staged.version);
+  assert.equal(await activeVersion(db), staged.version);
+});
+
+test('a listed row that cannot be reconciled is held: the last good version stays live', async () => {
+  const db = await database();
+  const good = await invoicedLoad(db);
+  const first = await stageInvoiced(db, good, controls);
+  assert.equal(first.status, 'checked');
+  await publishInvoiced(db, first.version);
+  // A second load, changed in RAW before its one build: building the same load twice would collide on its keys.
+  const bad = await loadSynthetic(db, 'invoiced');
+  await db.run(cds.ql.UPDATE('jod.raw.EKBE').set({ WAERS: '' }).where({ load_id: bad, MANDT: '300', BELNR: '5100000001', BUZEI: '000001' }));
+  const { exceptions } = await buildInvoiced(db, bad);
+  assert.equal(exceptions.some((exception) => exception.code === 'blank_document_currency'), true);
+  // The document basis of the listed row is unvalued, so the pinned document control cannot be taken down: it holds.
+  const failed = await stageInvoiced(db, bad, controls, { exceptions });
+  assert.equal(failed.status, 'failed');
+  await assert.rejects(publishInvoiced(db, failed.version), /Only a checked version/);
+  assert.equal(await activeVersion(db), first.version, 'the published version is untouched');
+});
+
+test('a rebuild on the same load clears the measure\'s report first and writes each listed row once', async () => {
+  const db = await database();
+  const load_id = await loadSynthetic(db, 'invoiced');
+  await db.run(cds.ql.UPDATE('jod.raw.EKBE').set({ HSWAE: '' }).where({ load_id, MANDT: '300', BELNR: '5100000001', BUZEI: '000001' }));
+  const notes = () => db.run(SELECT.from('jod.core.DataNotes').where({ load_id, measure: 'invoiced' }).orderBy('reason', 'company_code'));
+  const first = await buildInvoiced(db, load_id);
+  const staged = await stageInvoiced(db, load_id, controls, { exceptions: first.exceptions });
+  assert.equal(staged.status, 'checked');
+  const before = await notes();
+  assert.equal(before.length > 0, true);
+  assert.equal(new Set(before.map((note) => `${note.reason}\0${note.company_code}`)).size, before.length, 'one row per listed code and company');
+  assert.deepEqual(await clearUnpublished(db, load_id, 'invoiced'), { cleared: true, reason: 'Retired checked version 1' });
+  assert.deepEqual(await notes(), [], 'the rebuild starts from an empty report for this measure');
+  const second = await buildInvoiced(db, load_id);
+  assert.deepEqual(second.exceptions, first.exceptions, 'the same rows are listed');
+  const restaged = await stageInvoiced(db, load_id, controls, { exceptions: second.exceptions });
+  assert.equal(restaged.status, 'checked');
+  assert.deepEqual(await notes(), before, 'each row once, never doubled');
+});
+
+test('staging refuses a currency with no TCURX row when the load\'s TCURX extract is not known complete', async () => {
+  const db = await database();
+  const load_id = await invoicedLoad(db);
+  // After the build: the BHD row is gone and the load log no longer says the extract was complete.
+  await db.run(cds.ql.DELETE.from('jod.raw.TCURX').where({ load_id, CURRKEY: 'BHD' }));
+  await db.run(cds.ql.UPDATE('jod.load.LoadLog').set({ source_rows: 5 }).where({ load_id, table_name: 'TCURX' }));
+  await assert.rejects(stageInvoiced(db, load_id, controls), /reference table incomplete/);
+  assert.equal(await count(db, 'Versions'), 0, 'nothing is staged on a refusal');
+});
+
 test('RAW BSIK amount survives CORE, staging and MART exactly', async () => {
   const db = await database();
   const load_id = await loadSynthetic(db, 'invoiced');
@@ -108,6 +175,13 @@ test('RAW BSIK amount survives CORE, staging and MART exactly', async () => {
   const [kept] = await db.run(SELECT.from('jod.mart.ControlTotals')
     .where({ version: 1, company_code: 'S002', basis: 'LOCAL' }));
   assert.equal(kept.total, '900719925474.003000');
+});
+
+test('staging reads raw CURRDEC: a null row is refused, never read as zero places', async () => {
+  const db = await database();
+  const load_id = await invoicedLoad(db);
+  await db.run(cds.ql.UPDATE('jod.raw.TCURX').set({ CURRDEC: null }).where({ load_id, CURRKEY: 'BHD' }));
+  await assert.rejects(stageInvoiced(db, load_id, controls), /Unsupported TCURX decimals/);
 });
 
 test('the switch is all or nothing', async () => {

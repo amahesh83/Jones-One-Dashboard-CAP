@@ -1,8 +1,10 @@
 import cds from '@sap/cds';
-import { calculatePaidDetails } from './measures/paid.ts';
+import { calculatePaidDetails, classifyPaidRow, paidRowSign, type PaidClass, type PaymentRow } from './measures/paid.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
-import { currencyPlaces, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
+import { currencyPlaces, sapBlank, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
+import { RunProblem } from './run-problems.ts';
+import { contribution, type ExceptionContribution, type MeasureException } from './measure-exceptions.ts';
 
 const PAYMENT_TYPES = new Set(['ZP', 'KZ']);
 // The document type that reverses a payment of each type, besides the payment types themselves. On QAS FY2025 every one of the 274 KZ payments
@@ -15,9 +17,21 @@ const DOWN_PAYMENTS = new Set(['A']);
 const DOWN_PAYMENT_REQUESTS = new Set(['F']);
 const CREDIT_MEMO_KEYS = new Set(['21']);
 
-const sapDay = (value: unknown): string | undefined => {
+interface DaySource { table_name: string; row: any; field_name: string }
+
+const sapDay = (value: unknown, source?: DaySource): string | undefined => {
   const text = String(value ?? '');
   if (!/^\d{8}$/.test(text) || text === '00000000') return undefined;
+  // A present date in year 0000 is malformed, never a real day: only 00000000 is blank (§11.1 #3).
+  // JavaScript's Date accepts 0000-01-01, so without this it would be counted as a month that never was.
+  if (text.startsWith('0000')) {
+    throw new RunProblem('malformed_value', [{
+      company_code: source?.row?.BUKRS ? String(source.row.BUKRS) : undefined,
+      table_name: source?.table_name ?? 'BKPF', field_name: source?.field_name ?? 'BUDAT',
+      document: source?.row?.BELNR ? String(source.row.BELNR) : undefined,
+      item: source?.row?.BUZEI ? String(source.row.BUZEI) : undefined, value: text,
+    }]);
+  }
   const day = `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
   const date = new Date(`${day}T00:00:00Z`);
   if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== day) throw new Error('Paid source date is invalid');
@@ -27,6 +41,8 @@ const sapDay = (value: unknown): string | undefined => {
 const headerKey = (row: any) => `${row.BUKRS}\0${row.GJAHR}\0${row.BELNR}`;
 const itemKey = (row: any) => `${row.BUKRS}\0${row.GJAHR}\0${row.BELNR}\0${row.BUZEI}`;
 const documentKey = (row: any) => `${row.BUKRS}\0${row.BELNR}`;
+// SAP blank: null, '', all spaces. A real 0 amount stays a value.
+const sourceText = (value: unknown): string => (sapBlank(value) ? '' : String(value).trim());
 
 function reversalTarget(byNumber: Map<string, any[]>, company: string, document: string, year: string): any | undefined {
   const candidates = byNumber.get(`${company}\0${document}`) ?? [];
@@ -38,9 +54,12 @@ function reversalTarget(byNumber: Map<string, any[]>, company: string, document:
 
 interface ReversalPair { header?: any; document: string; identity: string }
 
-function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string, ReversalPair> {
+function reversalPairs(headers: any[], byNumber: Map<string, any[]>, itemsByDocument: Map<string, any[]>): Map<string, ReversalPair> {
   const pairs = new Map<string, ReversalPair>();
   const reversalOwners = new Map<string, string>();
+  // The original's items are cleared by its reversal (AUGBL), so a clearing link says who is who even when a date is blank.
+  const clearedBy = (owner: any, other: any): boolean =>
+    (itemsByDocument.get(headerKey(owner)) ?? []).some((item) => String(item.AUGBL ?? '') === String(other.BELNR));
   for (const header of headers) {
     if (!header.STBLG || !PAYMENT_TYPES.has(String(header.BLART ?? ''))) continue;
     const target = reversalTarget(byNumber, String(header.BUKRS), String(header.STBLG), String(header.GJAHR));
@@ -50,14 +69,31 @@ function reversalPairs(headers: any[], byNumber: Map<string, any[]>): Map<string
     if (target && !PAYMENT_TYPES.has(targetType) && !reversalOnly) throw new Error('Paid reversal target is not a payment document');
     if (target?.STBLG && String(target.STBLG) !== String(header.BELNR)) throw new Error('Paid reversal links are contradictory');
     if (reversalOnly && String(target.STBLG ?? '') !== String(header.BELNR)) throw new Error('Paid reversal document does not link back to the payment');
-    const ownDate = sapDay(header.BUDAT);
-    const targetDate = target ? sapDay(target.BUDAT) : undefined;
-    const reciprocal = target && String(target.STBLG ?? '') === String(header.BELNR);
+    const ownDate = sapDay(header.BUDAT, { table_name: 'BKPF', row: header, field_name: 'BUDAT' });
+    const targetDate = target ? sapDay(target.BUDAT, { table_name: 'BKPF', row: target, field_name: 'BUDAT' }) : undefined;
     // A reversal cannot come before what it reverses: a KA dated earlier than its KZ is wrong data, not a payment reversing a document.
     if (reversalOnly && ownDate && targetDate && targetDate < ownDate) throw new Error('Paid reversal document is dated before its payment');
-    const isReversing = reversalOnly ? false : ownDate && targetDate
-      ? targetDate < ownDate || (targetDate === ownDate && String(target.BELNR) < String(header.BELNR))
-      : Boolean(reciprocal && !ownDate && targetDate);
+    // Who is the original comes from the links first (the reversal-only type, then the clearing link), never from
+    // one date alone: a blank date must not flip the pair. The dates decide only when the links cannot.
+    let isReversing: boolean;
+    if (reversalOnly) isReversing = false;
+    else if (!target) isReversing = false;
+    else {
+      const headerClearedByTarget = clearedBy(header, target);
+      const targetClearedByHeader = clearedBy(target, header);
+      if (headerClearedByTarget && targetClearedByHeader) throw new Error('Paid reversal clearing links are contradictory');
+      if (headerClearedByTarget) isReversing = false;
+      else if (targetClearedByHeader) isReversing = true;
+      else if (ownDate && targetDate) isReversing = targetDate < ownDate || (targetDate === ownDate && String(target.BELNR) < String(header.BELNR));
+      else {
+        // Neither link nor date can tell the payment from its reversal: refuse rather than guess (a blank date never decides).
+        // Each header keeps its own date state: a dated header is never reported as blank just because its partner is.
+        throw new RunProblem('blank_mandatory_date', [
+          { company_code: String(header.BUKRS), table_name: 'BKPF', field_name: 'BUDAT', document: String(header.BELNR), value: ownDate ?? '(blank)' },
+          { company_code: String(target.BUKRS), table_name: 'BKPF', field_name: 'BUDAT', document: String(target.BELNR), value: targetDate ?? '(blank)' },
+        ]);
+      }
+    }
     const original = isReversing ? target : header;
     const reversal = isReversing ? header : target;
     const key = headerKey(original);
@@ -78,7 +114,10 @@ function externalAmount(value: unknown, currency: string, decimals: TcurxPlaces,
   return toFixedDecimal(shiftDecimal(parseDecimal(String(value)), 2 - places), places);
 }
 
-export async function buildPaid(db: any, load_id: string): Promise<void> {
+/** What a Paid build lists and leaves out: exception-only, no CORE row. */
+export interface PaidBuild { exceptions: MeasureException[] }
+
+export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
@@ -95,13 +134,23 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     headerByKey.set(headerKey(header), header);
     addTo(byNumber, documentKey(header), header);
   }
-  const pairs = reversalPairs(headers, byNumber);
-  const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
-  const localCurrency = Object.fromEntries(companies.map((row: any) => [row.BUKRS, row.WAERS]));
+  const localCurrency: Record<string, string> = Object.fromEntries(companies.map((row: any) => [row.BUKRS, sourceText(row.WAERS)]));
   const decimals: Record<string, unknown> = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const paymentKey = new Map(postingKeys.map((row: any) => [String(row.BSCHL), row.XZAHL === 'X']));
   const source = [...open, ...cleared];
+
+  // Company currency is configuration: a company without one stops the build, and every company is named.
+  const companyCodes = [...new Set(source.map((item: any) => String(item.BUKRS)))].sort();
+  const noCompanyCurrency = companyCodes.filter((company) => !localCurrency[company]);
+  if (noCompanyCurrency.length) {
+    throw new RunProblem('company_currency_missing', noCompanyCurrency.map((company) => ({ company_code: company, table_name: 'T001', field_name: 'WAERS' })));
+  }
+  const badCompanyCurrency = companyCodes.filter((company) => !/^[A-Z]{3}$/.test(localCurrency[company]));
+  if (badCompanyCurrency.length) {
+    throw new RunProblem('malformed_value', badCompanyCurrency.map((company) => ({ company_code: company, table_name: 'T001', field_name: 'WAERS', value: localCurrency[company] })));
+  }
+
   const itemsByDocument = new Map<string, any[]>();
   const clearedBy = new Map<string, any[]>();
   const seen = new Set<string>();
@@ -110,18 +159,104 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     seen.add(itemKey(item));
     if (!headerByKey.has(headerKey(item))) throw new Error('Paid vendor item has no accounting document header');
     addTo(itemsByDocument, headerKey(item), item);
-    const when = sapDay(item.AUGDT);
+    const when = sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' });
     if (item.AUGBL && when) {
       const year = when.slice(0, 4);
       const key = `${item.BUKRS}\0${year}\0${item.AUGBL}`;
       addTo(clearedBy, key, item);
     }
   }
+  const pairs = reversalPairs(headers, byNumber, itemsByDocument);
+  const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
+
   const rows: any[] = [];
+  const exceptions: MeasureException[] = [];
+  // Items a payment or reversal rule has already emitted: the clearing loop never emits them again (it would be
+  // the same source line twice under two rules). Genuine duplicates between clearing groups still stop in measures/paid.
+  const owned = new Set<string>();
+  const placeOf = (currency: string) => currencyPlaces(currency, decimals, tcurxComplete);
+  const signedText = (gross: string, sign: number, places: number): string => {
+    const amount = parseDecimal(gross);
+    return toFixedDecimal(sign < 0 ? { ...amount, coefficient: -amount.coefficient } : amount, places);
+  };
+  const amountOf = (item: any, basis: 'DOCUMENT' | 'LOCAL', currency: string): string => {
+    const raw = basis === 'DOCUMENT' ? item.WRBTR : item.DMBTR;
+    if (sapBlank(raw)) {
+      throw new RunProblem('blank_amount_text', [{ company_code: String(item.BUKRS), table_name: 'BSIK/BSAK',
+        field_name: basis === 'DOCUMENT' ? 'WRBTR' : 'DMBTR', document: String(item.BELNR), item: String(item.BUZEI) }]);
+    }
+    return externalAmount(raw, currency, decimals, tcurxComplete);
+  };
+  const listEvent = (code: string, item: any, header: any, entryType: string, eventDate: string | undefined, reversal: boolean, eventKey: string) => {
+    owned.add(itemKey(item));
+    const company = String(item.BUKRS);
+    const debitCredit = String(item.SHKZG ?? '');
+    // A listed row is never valued from an indicator the counted path would refuse: an unknown code is a STOP.
+    if (!['S', 'H'].includes(debitCredit)) {
+      throw new RunProblem('malformed_value', [{ company_code: company, table_name: 'BSIK/BSAK', field_name: 'SHKZG',
+        document: String(item.BELNR), item: String(item.BUZEI), value: debitCredit || '(blank)' }]);
+    }
+    const documentCurrency = sourceText(item.WAERS);
+    const local = localCurrency[company];
+    const period = eventDate ? eventDate.slice(0, 7) : undefined;
+    const probe: PaymentRow = {
+      company_code: company, payment_key: String(item.BELNR), line_key: String(item.BUZEI), source_year: String(item.GJAHR ?? ''),
+      event_key: eventKey, payment_date: eventDate ?? '', document_type: String(header?.BLART ?? ''), posting_key: String(item.BSCHL),
+      debit_credit: debitCredit, entry_type: entryType, reversal: reversal ? 'Y' : 'N', gross_document: '0',
+      currency_document: documentCurrency || 'XXX', gross_local: '0', currency_local: local,
+    };
+    const entryClass: PaidClass | undefined = classifyPaidRow(probe);
+    const contributions: ExceptionContribution[] = [];
+    let amountDocument: string | undefined;
+    let amountCurrency: string | undefined;
+    if (entryClass) {
+      const sign = paidRowSign(probe, entryClass);
+      if (!period) {
+        // Period unknown: the row belongs to no month total on either side; one count-only marker per set.
+        contributions.push(contribution({ set: 'total', company_code: company, basis: 'UNVALUED', currency: 'XXX' }));
+        contributions.push(contribution({ set: 'class', company_code: company, basis: 'UNVALUED', currency: 'XXX', entry_class: entryClass }));
+      } else {
+        for (const basis of ['DOCUMENT', 'LOCAL'] as const) {
+          const currency = basis === 'DOCUMENT' ? documentCurrency : local;
+          if (!currency) {
+            contributions.push(contribution({ set: 'total', company_code: company, basis: 'UNVALUED', period, currency: 'XXX' }));
+            contributions.push(contribution({ set: 'class', company_code: company, basis: 'UNVALUED', period, currency: 'XXX', entry_class: entryClass }));
+            continue;
+          }
+          const places = placeOf(currency);
+          const signed = signedText(amountOf(item, basis, currency), sign, places);
+          if (basis === 'DOCUMENT') amountDocument = signed; else amountCurrency = currency;
+          contributions.push(contribution({ set: 'total', company_code: company, basis, period, currency,
+            amount: entryClass === 'VENDOR_PAYMENT' ? signed : '0' }));
+          contributions.push(contribution({ set: 'class', company_code: company, basis, period, currency,
+            entry_class: entryClass, amount: signed }));
+        }
+      }
+    }
+    exceptions.push({
+      code,
+      record: {
+        company_code: company, table_name: 'BSIK/BSAK',
+        field_name: code === 'blank_document_currency' ? 'WAERS' : code === 'blank_mandatory_date' ? 'BUDAT' : 'BLART',
+        document: String(item.BELNR), item: String(item.BUZEI),
+        value: code === 'blank_document_currency' ? '(blank)' : code === 'blank_mandatory_date' ? '(blank)' : String(header?.BLART ?? '(blank)'),
+        amount_document: amountDocument, currency_document: amountCurrency, count: 1,
+      },
+      contributions,
+    });
+  };
   const addRow = (item: any, header: any, entry_type: string, eventDate: string, reversal: boolean, eventKey: string) => {
-    const documentCurrency = String(item.WAERS ?? '');
+    owned.add(itemKey(item));
+    const documentCurrency = sourceText(item.WAERS);
     const local = localCurrency[item.BUKRS];
-    if (!/^[A-Z]{3}$/.test(documentCurrency) || !/^[A-Z]{3}$/.test(local ?? '')) throw new Error('Paid currency is missing or invalid');
+    if (!documentCurrency) throw new Error('Paid row with a blank currency reached valuation');
+    if (!/^[A-Z]{3}$/.test(documentCurrency)) {
+      throw new RunProblem('malformed_value', [{ company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name: 'WAERS',
+        document: String(item.BELNR), item: String(item.BUZEI), value: documentCurrency }]);
+    }
+    if (!/^[A-Z]{3}$/.test(local ?? '')) {
+      throw new RunProblem('company_currency_missing', [{ company_code: String(item.BUKRS), table_name: 'T001', field_name: 'WAERS' }]);
+    }
     rows.push({
       company_code: item.BUKRS, payment_key: item.BELNR, line_key: item.BUZEI, source_year: String(item.GJAHR), event_key: eventKey,
       payment_date: eventDate, document_type: String(header?.BLART ?? ''), posting_key: String(item.BSCHL), debit_credit: item.SHKZG,
@@ -129,49 +264,69 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
       currency_document: documentCurrency, gross_local: externalAmount(item.DMBTR, local, decimals, tcurxComplete), currency_local: local,
     });
   };
+  // One place for the blank rules: a malformed present currency stops, a blank currency or an undatable event is listed.
+  const emit = (item: any, header: any, entryType: string, eventDate: string | undefined, reversal: boolean, eventKey: string): 'counted' | 'listed' => {
+    const documentCurrency = sourceText(item.WAERS);
+    if (documentCurrency && !/^[A-Z]{3}$/.test(documentCurrency)) {
+      throw new RunProblem('malformed_value', [{ company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name: 'WAERS',
+        document: String(item.BELNR), item: String(item.BUZEI), value: documentCurrency }]);
+    }
+    if (!documentCurrency) { listEvent('blank_document_currency', item, header, entryType, eventDate, reversal, eventKey); return 'listed'; }
+    if (!eventDate) { listEvent('blank_mandatory_date', item, header, entryType, eventDate, reversal, eventKey); return 'listed'; }
+    addRow(item, header, entryType, eventDate, reversal, eventKey);
+    return 'counted';
+  };
 
   // Reversed payments contribute their original source line twice: once on posting and once on the
   // linked reversal date. The reversal document's own amount and line key never replace the source.
   for (const [originalKey, pair] of pairs) {
     const original = headerByKey.get(originalKey)!;
-    const posted = sapDay(original.BUDAT);
-    const reversed = pair.header ? sapDay(pair.header.BUDAT) : undefined;
+    const posted = sapDay(original.BUDAT, { table_name: 'BKPF', row: original, field_name: 'BUDAT' });
+    const reversed = pair.header ? sapDay(pair.header.BUDAT, { table_name: 'BKPF', row: pair.header, field_name: 'BUDAT' }) : undefined;
     const originalItems = (itemsByDocument.get(originalKey) ?? []).filter((item) => {
       const special = String(item.UMSKZ ?? '');
       return (paymentKey.get(String(item.BSCHL)) === true && !special) || (DOWN_PAYMENTS.has(special) && item.SHKZG === 'S');
     });
-    const fallback = originalItems.map((item) => sapDay(item.AUGDT)).find(Boolean);
+    const fallback = originalItems.map((item) => sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' })).find(Boolean);
     const undo = reversed ?? fallback;
     for (const item of originalItems) {
       const downPayment = DOWN_PAYMENTS.has(String(item.UMSKZ ?? ''));
-      if (!posted) throw new Error('Paid posting date is missing or invalid');
       const entry = downPayment ? 'DOWN_PAYMENT' : 'CASH_PAYMENT';
-      addRow(item, original, entry, posted, false, String(original.BELNR));
-      if (!undo) throw new Error('Paid reversal date is missing');
-      addRow(item, original, entry, undo, true, pair.document);
+      // Both events of a reversed pair go to the report: the source control holds the posting line and the
+      // reversal line, so listing only the first would leave the reversal month's contribution unexplained.
+      emit(item, original, entry, posted, false, String(original.BELNR));
+      if (undo) emit(item, original, entry, undo, true, pair.document);
+      else listEvent('blank_mandatory_date', item, original, entry, undefined, true, pair.document);
     }
   }
 
   // Non-reversed cash and down payments follow the pinned admission and event-date rules.
   for (const header of headers) {
     const key = headerKey(header);
-    if (!PAYMENT_TYPES.has(String(header.BLART ?? '')) || pairs.has(key) || reversalHeaders.has(key)) continue;
-    const posted = sapDay(header.BUDAT);
+    if (!PAYMENT_TYPES.has(String(header.BLART ?? ''))) {
+      // DQ-8: a blank document type stays skipped, but as a counted note (never silently).
+      if (sapBlank(header.BLART)) {
+        const count = (itemsByDocument.get(key) ?? []).length || 1;
+        exceptions.push({ code: 'blank_document_type', record: { company_code: String(header.BUKRS), table_name: 'BKPF',
+          field_name: 'BLART', document: String(header.BELNR), count }, contributions: [] });
+      }
+      continue;
+    }
+    if (pairs.has(key) || reversalHeaders.has(key)) continue;
+    const posted = sapDay(header.BUDAT, { table_name: 'BKPF', row: header, field_name: 'BUDAT' });
     for (const item of itemsByDocument.get(key) ?? []) {
       const posting = String(item.BSCHL);
       const special = String(item.UMSKZ ?? '');
       if (DOWN_PAYMENT_REQUESTS.has(special)) continue;
       if (DOWN_PAYMENTS.has(special) && item.SHKZG === 'S') {
-        if (!posted) throw new Error('Paid posting date is missing or invalid');
-        addRow(item, header, 'DOWN_PAYMENT', posted, false, String(header.BELNR));
+        emit(item, header, 'DOWN_PAYMENT', posted, false, String(header.BELNR));
         continue;
       }
       if (special || paymentKey.get(posting) !== true) continue;
       // Open payments on account have neither clearing nor explicit invoice evidence (P8).
       if (!item.AUGBL && !item.REBZG) continue;
-      const when = item.REBZG ? posted : sapDay(item.AUGDT) ?? posted;
-      if (!when) throw new Error('Paid posting date is missing or invalid');
-      addRow(item, header, 'CASH_PAYMENT', when, false, String(header.BELNR));
+      const when = item.REBZG ? posted : sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' }) ?? posted;
+      emit(item, header, 'CASH_PAYMENT', when, false, String(header.BELNR));
     }
   }
 
@@ -186,12 +341,17 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
     const ownPayment = (clearingHeader ? itemsByDocument.get(headerKey(clearingHeader)) ?? [] : [])
       .filter((item) => paymentKey.get(String(item.BSCHL)) === true && !item.UMSKZ);
     const ownCurrencies = new Set(ownPayment.map((item) => String(item.WAERS)));
-    const when = sapDay(items[0].AUGDT);
+    const when = sapDay(items[0].AUGDT, { table_name: 'BSIK/BSAK', row: items[0], field_name: 'AUGDT' });
     if (!when) continue;
+    // A present clearing header with a blank document type: its would-be CLEARING rows are listed, not guessed.
+    // A header absent, or from another year, keeps the pinned UNCLASSIFIED behaviour.
+    const blankType = Boolean(clearingHeader) && sapBlank(clearingHeader.BLART);
     for (const item of items) {
+      if (owned.has(itemKey(item))) continue;
       if (String(item.BELNR) === clearing && String(item.GJAHR) === String(year)) continue;
       if (item.UMSKZ || (PAYMENT_TYPES.has(clearingType) && ownPayment.length &&
           (!ownCurrencies.has(String(item.WAERS)) || !CREDIT_MEMO_KEYS.has(String(item.BSCHL))))) continue;
+      if (blankType) { listEvent('blank_document_type', item, clearingHeader, 'CLEARING', when, false, clearing); continue; }
       addRow(item, clearingHeader, 'CLEARING', when, false, clearing);
     }
   }
@@ -209,4 +369,5 @@ export async function buildPaid(db: any, load_id: string): Promise<void> {
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.PaidLines').entries(entries));
   });
+  return { exceptions };
 }

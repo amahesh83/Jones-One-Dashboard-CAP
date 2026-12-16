@@ -70,8 +70,8 @@ export const JOBS: Job[] = [
     measure: 'invoiced',
     publish: publishInvoiced,
     async run(db, load_id, controls, c) {
-      await buildInvoiced(db, load_id);
-      return stageInvoiced(db, load_id, await controls.read('invoiced', c) as any);
+      const { exceptions } = await buildInvoiced(db, load_id);
+      return stageInvoiced(db, load_id, await controls.read('invoiced', c) as any, { run_id: c.run_id, exceptions });
     },
   },
   {
@@ -215,7 +215,7 @@ export const JOBS: Job[] = [
       const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));
       const differing = calculated.groups.filter((g) => g.reconciliation.verdict === 'mismatch').map((g) => `${g.company}/${g.currency}`);
       if (load?.source !== 'synthetic' && differing.length) throw new Error(`DPC FI totals differ for: ${differing.join(', ')}`);
-      return stageDpc(db, load_id, { ...calculated, windows, source_counts });
+      return stageDpc(db, load_id, { ...calculated, windows, source_counts }, { run_id: c.run_id });
     },
   },
   {
@@ -223,8 +223,8 @@ export const JOBS: Job[] = [
     measure: 'paid',
     publish: publishPaid,
     async run(db, load_id, controls, c) {
-      await buildPaid(db, load_id);
-      return stagePaid(db, load_id, await controls.read('paid', c) as any, await controls.read('paid_classes', c) as any);
+      const { exceptions } = await buildPaid(db, load_id);
+      return stagePaid(db, load_id, await controls.read('paid', c) as any, await controls.read('paid_classes', c) as any, { run_id: c.run_id, exceptions });
     },
   },
 ];

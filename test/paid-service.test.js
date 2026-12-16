@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
+import { clearUnpublished } from '../load/rebuild.ts';
 import { buildPaid } from '../srv/core-paid.ts';
 import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
+import { activeVersion } from '../srv/publish.ts';
 import { grant, startServer } from './server.js';
 
 const controls = [
@@ -224,6 +226,58 @@ test('Paid still refuses a reversal by another document type, a ZP reversed by K
   await assert.rejects(buildPaid(app.db, await fresh(async (id) => { await set(id, '1500000001', { BLART: 'KZ' }); await set(id, '1500000007', { BLART: 'KA', STBLG: '' }); })), /link back|contradictory|does not link/);
 });
 
+test('Paid lists a blank document currency, mandatory date or document type instead of guessing', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  await app.db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ WAERS: '' }).where({ load_id, BELNR: '1500000001', BUZEI: '001' }));
+  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000000' }).where({ load_id, BELNR: '1500000006' }));
+  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: '' }).where({ load_id, BELNR: '1500000004' }));
+  const { exceptions } = await buildPaid(app.db, load_id);
+  const codes = exceptions.map((exception) => exception.code);
+  for (const code of ['blank_document_currency', 'blank_mandatory_date', 'blank_document_type']) assert.ok(codes.includes(code), code);
+  // D1: a blank document currency is never counted on any basis, not even on its dated reversal event.
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id, payment_key: '1500000001', line_key: '001' }));
+  assert.deepEqual(rows, []);
+  // The local amount is still known and is reported so the local control can be taken down exactly.
+  const blank = exceptions.find((exception) => exception.code === 'blank_document_currency');
+  assert.equal(blank.contributions.some((item) => item.basis === 'LOCAL' && item.currency === 'JPY' && item.amount !== '0'), true);
+  assert.equal(blank.contributions.some((item) => item.basis === 'UNVALUED' && item.currency === 'XXX'), true);
+});
+
+test('a source line is emitted once per event even when its clearing group would repeat it', async (t) => {
+  // The fixture's payment 1500000001 is cleared by 1500000007, the same document that reverses it: Loop B emits the
+  // reversal event and Loop C would emit it again. Before the ownership set this was a duplicate row key.
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  await buildPaid(app.db, load_id);
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({
+    load_id, company_code: 'S001', basis: 'DOCUMENT', payment_key: '1500000001', line_key: '001',
+  }));
+  assert.deepEqual(rows.map((row) => row.event_key).sort(), ['1500000001', '1500000007'], 'posting and reversal, once each');
+});
+
+test('a clearing group with no eligible payment items neither hides a clearing-only settlement nor repeats an owned line', async (t) => {
+  // 1500000005/001 is cleared by 1500000004 (AB): that header's own line is not a payment item, so nothing there is
+  // owned and the clearing-only line must still surface as a settlement. The payment 1500000001 names 1500000007 as
+  // its reversal and is cleared by it, but 1500000007 is not in the load: that clearing group has no header and no
+  // eligible items, so only the ownership set keeps the already-emitted reversal event from being written again.
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  await app.db.run(cds.ql.DELETE.from('jod.raw.BSAK').where({ load_id, BELNR: '1500000007', BUZEI: '001' }));
+  await app.db.run(cds.ql.DELETE.from('jod.raw.BKPF').where({ load_id, BELNR: '1500000007' }));
+  await buildPaid(app.db, load_id);
+  const lines = (payment_key) => app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({
+    load_id, company_code: 'S001', basis: 'DOCUMENT', payment_key,
+  }));
+  assert.deepEqual((await lines('1500000001')).map((row) => row.event_key).sort(),
+    ['1500000001', '1500000007'], 'posting and reversal, once each: the headerless clearing group adds no third row');
+  assert.deepEqual((await lines('1500000005')).map((row) => [row.line_key, row.event_key]),
+    [['001', '1500000004']], 'the clearing-only line is a settlement, not dropped');
+});
+
 test('Paid treats a currency with no TCURX row as two places and ignores TCURX rows for currencies it does not use', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
@@ -235,4 +289,132 @@ test('Paid treats a currency with no TCURX row as two places and ignores TCURX r
   const lines = await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id, company_code: 'S002', basis: 'DOCUMENT' }));
   assert.ok(lines.length > 0);
   assert.deepEqual(lines.map((row) => row.amount).sort(), ['11.000000', '22.000000'], 'read as two places: the stored 11.00 and 22.00 stay 11 and 22');
+});
+
+// A reversed payment is two source lines: the posting event and the reversal event. The source's own
+// totals therefore hold one group per event. When a document currency is blank the source has no
+// document-currency group for it at all, so the pinned controls are used without those groups (the
+// payment's January BHD group keeps only the non-cash line, and its February one goes).
+const blankCurrencyControls = controls
+  .filter((row) => !(row.company_code === 'S001' && row.period === '2026-02' && row.basis === 'DOCUMENT' && row.currency === 'BHD'))
+  .map((row) => row.company_code === 'S001' && row.period === '2026-01' && row.basis === 'DOCUMENT' && row.currency === 'BHD'
+    ? { ...row, lines: 1, total: '0' } : row);
+const blankCurrencyClasses = classControls.filter((row) =>
+  !(row.company_code === 'S001' && row.currency === 'BHD' && row.entry_class === 'VENDOR_PAYMENT' && ['2026-01', '2026-02'].includes(row.period)));
+
+test('a reversed payment with a blank document currency lists both events and stages and publishes', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  await app.db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ WAERS: '' }).where({ load_id, BELNR: '1500000001', BUZEI: '001' }));
+  const { exceptions } = await buildPaid(app.db, load_id);
+  const listed = exceptions.filter((exception) => exception.code === 'blank_document_currency');
+  assert.equal(listed.length, 2, 'one report entry per event: posting and reversal');
+  assert.deepEqual(listed.flatMap((exception) => exception.contributions
+    .filter((item) => item.set === 'total' && item.basis === 'LOCAL').map((item) => [item.period, item.amount])).sort(),
+    [['2026-01', '1100'], ['2026-02', '-1100']], 'both events contribute their own local amount');
+  assert.deepEqual(listed.flatMap((exception) => exception.contributions
+    .filter((item) => item.set === 'total' && item.basis === 'UNVALUED').map((item) => [item.period, item.currency])).sort(),
+    [['2026-01', 'XXX'], ['2026-02', 'XXX']], 'the document basis is never valued');
+  const staged = await stagePaid(app.db, load_id, blankCurrencyControls, blankCurrencyClasses, { exceptions });
+  assert.equal(staged.status, 'checked');
+  await publishPaid(app.db, staged.version);
+  assert.equal(await activeVersion(app.db, 'paid'), staged.version);
+  // The report holds each event once (aggregated per code and company), never a doubled row.
+  const notes = await app.db.run(cds.ql.SELECT.from('jod.core.DataNotes').where({ load_id, measure: 'paid', reason: 'blank_document_currency' }));
+  assert.deepEqual(notes.map((note) => [note.company_code, note.items]), [['S001', 2]]);
+});
+
+test('a blank posting date on a reversed payment never flips the pair: undated event listed, reversal counted, pinned controls hold', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const good = await loadSynthetic(app.db, 'paid');
+  await buildPaid(app.db, good);
+  const first = await stagePaid(app.db, good, controls, classControls);
+  assert.equal(first.status, 'checked');
+  await publishPaid(app.db, first.version);
+
+  const held = await loadSynthetic(app.db, 'paid');
+  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000000' }).where({ load_id: held, BELNR: '1500000001' }));
+  const { exceptions } = await buildPaid(app.db, held);
+  const listed = exceptions.filter((exception) => exception.code === 'blank_mandatory_date');
+  assert.equal(listed.length, 1, 'the undated posting event is listed');
+  assert.equal(listed[0].contributions.every((item) => item.basis === 'UNVALUED'), true);
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id: held, payment_key: '1500000001', line_key: '001' }));
+  assert.deepEqual(rows.map((row) => [row.month, row.event_key, row.amount]).sort(),
+    [['2026-02', '1500000007', '-110.000000'], ['2026-02', '1500000007', '-1100.000000']],
+    'the payment is still the original and the reversal is its one counted event');
+  // A payment with no posting month cannot be placed in the pinned January control: the stage holds and the last good stays live.
+  await assert.rejects(stagePaid(app.db, held, controls, classControls, { exceptions }), /Paid class count or signed amount controls differ/);
+  assert.equal(await activeVersion(app.db, 'paid'), first.version, 'the published version is untouched');
+
+  // Against the source's own January totals for the undated line (no group for it), it reconciles and publishes.
+  const undatedControls = controls.map((row) => row.company_code === 'S001' && row.period === '2026-01'
+    ? { ...row, lines: row.lines - 1, total: '0' } : row);
+  const undatedClasses = classControls.filter((row) => !(row.company_code === 'S001' && row.period === '2026-01' && row.entry_class === 'VENDOR_PAYMENT'));
+  const reconciled = await loadSynthetic(app.db, 'paid');
+  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000000' }).where({ load_id: reconciled, BELNR: '1500000001' }));
+  const { exceptions: undatedExceptions } = await buildPaid(app.db, reconciled);
+  const staged = await stagePaid(app.db, reconciled, undatedControls, undatedClasses, { exceptions: undatedExceptions });
+  assert.equal(staged.status, 'checked');
+  await publishPaid(app.db, staged.version);
+  assert.equal(await activeVersion(app.db, 'paid'), staged.version);
+});
+
+test('a present Paid date in year 0000 stops as malformed instead of counting a month that never was', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const budat = await loadSynthetic(app.db, 'paid');
+  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000101' }).where({ load_id: budat, BELNR: '1500000001' }));
+  await assert.rejects(buildPaid(app.db, budat), (error) =>
+    error.code === 'malformed_value' && error.records[0].field_name === 'BUDAT' && error.records[0].value === '00000101'
+    && error.records[0].document === '1500000001');
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id: budat })), [],
+    'a stopped build writes no Paid lines');
+  const augdt = await loadSynthetic(app.db, 'paid');
+  await app.db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ AUGDT: '00000101' }).where({ load_id: augdt, BELNR: '1500000001' }));
+  await assert.rejects(buildPaid(app.db, augdt), (error) =>
+    error.code === 'malformed_value' && error.records[0].field_name === 'AUGDT' && error.records[0].value === '00000101');
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id: augdt })), [],
+    'a stopped build writes no Paid lines');
+});
+
+test('an undecidable reversed pair stops with each header\'s own date state, and writes nothing', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  // No clearing link (the source line's AUGBL/AUGDT are cleared) and one header date blank: neither link nor date can tell
+  // the payment from its reversal, so the pair must stop instead of guessing.
+  await app.db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ AUGBL: '', AUGDT: '' }).where({ load_id, BELNR: '1500000001', BUZEI: '001' }));
+  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000000' }).where({ load_id, BELNR: '1500000007' }));
+  let problem;
+  await assert.rejects(buildPaid(app.db, load_id), (error) => {
+    problem = error;
+    return error.code === 'blank_mandatory_date';
+  });
+  // Each header is reported with its own date: the dated one is never marked blank because its partner is.
+  assert.deepEqual(Object.fromEntries(problem.records.map((record) => [record.document, record.value])), {
+    '1500000001': '2026-01-15',
+    '1500000007': '(blank)',
+  });
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id })), [],
+    'a stopped pair writes no Paid lines');
+});
+
+test('a rebuild writes each listed event once, not doubled', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  await app.db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ WAERS: '' }).where({ load_id, BELNR: '1500000001', BUZEI: '001' }));
+  const notes = () => app.db.run(cds.ql.SELECT.from('jod.core.DataNotes').where({ load_id, measure: 'paid' }).orderBy('reason'));
+  const firstBuild = await buildPaid(app.db, load_id);
+  await stagePaid(app.db, load_id, blankCurrencyControls, blankCurrencyClasses, { exceptions: firstBuild.exceptions });
+  const before = await notes();
+  assert.equal(before.length > 0, true);
+  await clearUnpublished(app.db, load_id, 'paid');
+  assert.deepEqual(await notes(), [], 'the rebuild clears the earlier report');
+  const secondBuild = await buildPaid(app.db, load_id);
+  assert.deepEqual(secondBuild.exceptions, firstBuild.exceptions, 'the same rows are listed');
+  await stagePaid(app.db, load_id, blankCurrencyControls, blankCurrencyClasses, { exceptions: secondBuild.exceptions });
+  assert.deepEqual(await notes(), before, 'written once each, not doubled');
 });

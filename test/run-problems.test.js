@@ -17,6 +17,7 @@ import { ROLES } from '../srv/access.ts';
 import { REGISTRY, settingDef } from '../srv/admin-settings-registry.ts';
 import { setSetting, settingValue } from '../srv/admin-settings.ts';
 import { PROBLEM_CATALOGUE, PROBLEM_CODES, RunProblem, dataNotes, persistRunProblems, problemDef, problemSummary, recordBoundaryProblem } from '../srv/run-problems.ts';
+import { adjustExpected, persistMeasureExceptions, withMarkers } from '../srv/measure-exceptions.ts';
 import { clearUnpublished } from '../load/rebuild.ts';
 
 const { SELECT, INSERT } = cds.ql;
@@ -146,6 +147,33 @@ test('DataNotes aggregates counts and amounts per group, and refuses STOP and un
   assert.deepEqual([bucket.items, bucket.amount_document], [1, null], 'no amount known: none invented');
   assert.throws(() => dataNotes(randomUUID(), 'received', 'no_such_code', 'LIST', []), /Unknown run problem code/);
   assert.throws(() => dataNotes(randomUUID(), 'received', 'blank_po_currency', 'LIST', [{ outcome: 'STOP' }]), /LIST and BUCKET rows only/);
+});
+
+test('listed contributions are subtracted exactly, markers are exchanged, and an absent group is refused', () => {
+  const expected = [{ company_code: 'C1', period: '2026-01', basis: 'DOCUMENT', currency: 'EUR', lines: 2, total: '10.00' }];
+  const exceptions = [{ code: 'blank_document_currency', record: {}, contributions: [
+    { set: 'total', company_code: 'C1', basis: 'DOCUMENT', period: '2026-01', currency: 'EUR', lines: 1, amount: '4.00' },
+    { set: 'total', company_code: 'C1', basis: 'UNVALUED', period: '2026-01', currency: 'XXX', lines: 1, amount: '0' },
+  ] }];
+  assert.deepEqual(adjustExpected(expected, exceptions, 'total'),
+    [{ company_code: 'C1', period: '2026-01', basis: 'DOCUMENT', currency: 'EUR', lines: 1, total: '6.000000' }]);
+  const [marker] = withMarkers([], exceptions, 'total');
+  assert.deepEqual([marker.company_code, marker.period, marker.basis, marker.currency, marker.lines, marker.total],
+    ['C1', '2026-01', 'UNVALUED', 'XXX', 1, '0'], 'a marker is count-only, never an amount');
+  assert.throws(() => adjustExpected([], exceptions, 'total'), /no source control group/);
+  assert.throws(() => adjustExpected(expected, [{ ...exceptions[0], contributions: [{ ...exceptions[0].contributions[0], lines: 3 }] }], 'total'),
+    /exceed the source control group/);
+});
+
+test('measure exceptions are written once per load, measure and code, also when the same batch is written again', async () => {
+  const run_id = randomUUID();
+  const load_id = randomUUID();
+  const exceptions = [{ code: 'blank_document_currency', record: { company_code: 'IE01', table_name: 'BSIK/BSAK',
+    field_name: 'WAERS', amount_document: '1.00', currency_document: 'EUR', count: 1 }, contributions: [] }];
+  await persistMeasureExceptions(db, { run_id, load_id, measure: 'paid' }, exceptions);
+  await persistMeasureExceptions(db, { run_id, load_id, measure: 'paid' }, exceptions);
+  assert.equal((await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, measure: 'paid', reason: 'blank_document_currency' }))).length, 1);
+  assert.equal((await db.run(SELECT.from('jod.load.RunProblems').where({ run_id, measure: 'paid', code: 'blank_document_currency' }))).length, 1);
 });
 
 test('a rebuild clean-up clears a measure\'s DataNotes for the load and leaves other measures alone', async () => {

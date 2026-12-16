@@ -1553,6 +1553,33 @@ test('a rebuild builds again a measure whose version failed, on the kept load an
   assert.deepEqual(await lock(db), []);
 });
 
+test('a rebuild through the run clears a measure\'s report and writes each listed row once', async () => {
+  const db = await fresh(TOTALS.map((r) => (r[0] === 'S002' && r[2] === 'DOCUMENT' ? [...r.slice(0, 5), 101] : r)));
+  // One blank local currency: the build lists it, so the failed attempt writes DataNotes.
+  await db.run("UPDATE SRC_EKBE SET HSWAE = '' WHERE BELNR = '5100000002' AND BUZEI = '000001'");
+  const first = await runNow(db, 'admin1', config());
+  assert.equal(first.measures[0].status, 'not-published');
+  const notes = () => db.run(SELECT.from('jod.core.DataNotes').where({ load_id: first.load_id, measure: 'invoiced' }).orderBy('reason'));
+  const before = await notes();
+  assert.equal(before.length > 0, true);
+  // The outside totals are now right; the source is no longer read, so only a rebuild can build it again.
+  await db.run('DELETE FROM EXP_INV');
+  for (const row of TOTALS) await db.run(`INSERT INTO EXP_INV VALUES (${row.map((v) => (typeof v === 'string' ? `'${v}'` : v)).join(', ')})`);
+  const second = await runNow(db, 'admin2', { ...config(), rebuild: true });
+  const outcome = (measure) => second.measures.find((m) => m.measure === measure);
+  assert.deepEqual([outcome('invoiced').status, second.load_id], ['published', first.load_id], 'the same kept load, no new one');
+  assert.equal(await activeVersion(db, 'invoiced'), 2);
+  assert.deepEqual(await notes(), before, 'the report is cleared and written once, never doubled');
+  // Invoiced is a dependent's input, so the rebuild plans fiscal periods too. The listed row is left out of the
+  // invoice lines, and only Invoiced's own check counts the listed rows in (the adjusted control); fiscal periods
+  // are checked against the source's unadjusted totals, so they differ and it is honestly not published. The run
+  // is partial: that is the expected outcome of this synthetic setup, not a silent success.
+  assert.deepEqual(second.measures.map((m) => m.measure), ['invoiced', 'fiscal-periods'], 'the dependent is planned with it');
+  assert.equal(outcome('fiscal-periods').status, 'not-published');
+  assert.match(outcome('fiscal-periods').problem, /^Control totals differ: S001 2026-01 DOCUMENT BHD; S001 2026-01 LOCAL JPY/);
+  assert.equal(second.status, 'partial');
+});
+
 test('a rebuild leaves a measure that is live on the load alone, and says so', async () => {
   const db = await fresh();
   const first = await runNow(db, 'admin1', config());

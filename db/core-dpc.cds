@@ -29,10 +29,19 @@ entity DpcGroups {
   awaiting_control : Decimal(28, 6);
   awaiting_difference : Decimal(28, 6);
   awaiting_verdict : String(16) not null;
+  // The adjusted view the group verdict is judged on: raw control less the listed segments of zeroed chains.
+  awaiting_adjustment : Decimal(28, 6) not null;
+  awaiting_adjusted_control : Decimal(28, 6);
+  awaiting_adjusted_difference : Decimal(28, 6);
+  awaiting_adjusted_verdict : String(16) not null;
   retention_ledger : Decimal(28, 6) not null;
   retention_control : Decimal(28, 6);
   retention_difference : Decimal(28, 6);
   retention_verdict : String(16) not null;
+  retention_adjustment : Decimal(28, 6) not null;
+  retention_adjusted_control : Decimal(28, 6);
+  retention_adjusted_difference : Decimal(28, 6);
+  retention_adjusted_verdict : String(16) not null;
   contributing_row_keys : String(5000) not null;
 }
 

@@ -4,14 +4,19 @@ import cds from '@sap/cds';
 import { calculateInvoiced, normalizeSourceRows, type InvoiceOptions, type SourceRow } from './invoiced.ts';
 import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
 import { calculateSupplierClasses } from './measures/supplier-classes.ts';
-import { tcurxCompleteForLoad } from './source-values.ts';
+import { currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
+import { contribution, type MeasureException } from './measure-exceptions.ts';
+import { RunProblem } from './run-problems.ts';
 
 // The reference app's default purchasing document categories: purchase orders only.
 const PO_CATEGORIES = ['F'];
 
 type Raw = Record<string, string>;
 
-export async function buildInvoiced(db: any, load_id: string): Promise<void> {
+/** What the Invoiced build lists (blank currency or date) for the F2 writers. */
+export interface InvoicedBuild { exceptions: MeasureException[] }
+
+export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedBuild> {
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
@@ -25,7 +30,8 @@ export async function buildInvoiced(db: any, load_id: string): Promise<void> {
     db.run(SELECT.from('jod.raw.EKBE').where({ load_id, MANDT: load.client, VGABE: '2' })) as Promise<Raw[]>,
   ]);
 
-  const currencies = Object.fromEntries(t001.map((r) => [r.BUKRS, r.WAERS]));
+  // T001 is configuration and SAP blank includes all spaces (§3): a blank company currency is missing, never a currency code.
+  const currencies: Record<string, string> = Object.fromEntries(t001.map((r) => [r.BUKRS, sapBlank(r.WAERS) ? '' : String(r.WAERS).trim()]));
   // Raw CURRDEC values (null kept null, not Number(null) = 0) so the shared helper in invoiced.ts
   // can refuse a present-but-unusable row; completeness is threaded from this load's LoadLog row.
   const options: InvoiceOptions = {
@@ -63,17 +69,21 @@ export async function buildInvoiced(db: any, load_id: string): Promise<void> {
     } });
   }
   // As the reference does: a document whose countable lines disagree on vendor, currency or date is left out whole.
+  // A line with a blank currency or date is extracted before this: it is listed for its own reason, never swallowed
+  // by the whole-document signature skip (docs/blank-source-values.md §11.2 F6).
+  const blankish = (row: SourceRow) =>
+    sapBlank(row.currency_document) || sapBlank(row.currency_local) || sapBlank(row.posting_date) || String(row.posting_date) === '00000000';
   const countable = ({ row }: { row: SourceRow }) =>
     row.header_company_code === row.company_code && row.status === '5' && row.currency_local === row.company_currency;
   const signatures = new Map<string, Set<string>>();
   const documentOf = (row: SourceRow) => `${row.company_code}\0${row.document_key}`;
-  for (const { vendor, row } of receipts.filter(countable)) {
+  for (const { vendor, row } of receipts.filter(({ row }) => !blankish(row)).filter(countable)) {
     const found = signatures.get(documentOf(row)) ?? new Set<string>();
     signatures.set(documentOf(row), found.add([vendor, row.currency_document, row.posting_date].join('|')));
   }
   const mixed = new Set([...signatures].filter(([, found]) => found.size > 1).map(([key]) => key));
   for (const key of mixed) skip(key.split('\0')[0], 'Invoice documents: lines for different PO vendors, currencies or dates');
-  const sources = receipts.filter(({ row }) => !mixed.has(documentOf(row))).map(({ row }) => row);
+  const sources = receipts.filter(({ row }) => blankish(row) || !mixed.has(documentOf(row))).map(({ row }) => row);
   const supplierByLine = new Map<string, string | null>();
   const sourceKey = (row: Pick<SourceRow, 'company_code' | 'document_key' | 'line_key'>) =>
     JSON.stringify([row.company_code, row.document_key, row.line_key]);
@@ -82,29 +92,68 @@ export async function buildInvoiced(db: any, load_id: string): Promise<void> {
   // Non-PO type B: RBCO G/L lines of invoice documents without PO lines.
   const withPoLines = new Set(rseg.map(invoice));
   const withReceipts = new Set(ekbe.filter((e) => e.VGABE === '2').map(invoice));
+  const extraExceptions: MeasureException[] = [];
+  // A month from a SAP DATS value, or undefined when blank/invalid (a listed row is never forced into a period).
+  const monthOf = (value: unknown): string | undefined => {
+    const text = String(value ?? '');
+    if (!/^\d{8}$/.test(text) || text === '00000000' || text.startsWith('0000')) return undefined;
+    const day = `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+    const parsed = new Date(`${day}T00:00:00Z`);
+    return Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== day ? undefined : day.slice(0, 7);
+  };
   for (const r of rbco) {
     const header = headers.get(invoice(r));
     if (!header) throw new Error('RBCO line without an invoice header');
     const company = header.BUKRS;
-    if (!currencies[company]) throw new Error('Company without a currency in T001');
+    // T001 is configuration: name it as a RunProblem, never a bare message (the other builds already do).
+    // A blank (including all spaces) is missing; a present but unusable code stays malformed, never missing.
+    if (!currencies[company]) {
+      throw new RunProblem('company_currency_missing', [{ company_code: String(company), table_name: 'T001', field_name: 'WAERS' }]);
+    }
+    if (!/^[A-Z]{3}$/.test(currencies[company])) {
+      throw new RunProblem('malformed_value', [{ company_code: String(company), table_name: 'T001', field_name: 'WAERS', value: currencies[company] }]);
+    }
+    const documentKey = `MM-${invoice(r)}`;
+    const itemKey = `${r.BUZEI}-${r.COBL_NR}`;
     const has_po_lines = withPoLines.has(invoice(r));
     // PO amounts come from EKBE: receipts without RSEG rows would count the invoice twice.
     if (!has_po_lines && withReceipts.has(invoice(r))) {
       throw new Error('Invoice document counted as both PO-based and non-PO');
     }
-    // RBCO carries no local amount, so only a line already in company currency has one. Never converted.
+    // A blank invoice currency is listed (blank_document_currency), never treated as a foreign currency.
+    // RBCO-WRBTR is a document-currency amount (field evidence: RBCO-WRBTR with currency DRSEG-WAERS,
+    // docs/field-evidence.md) and there is no evidence it is the company currency: with no header currency
+    // the document currency is unknown, so nothing is valued - not even a LOCAL amount.
+    if (!has_po_lines && header.RBSTAT === '5' && sapBlank(header.WAERS)) {
+      if (sapBlank(r.WRBTR)) {
+        throw new RunProblem('blank_amount_text', [{ company_code: String(company), table_name: 'RBCO/RBKP', field_name: 'WRBTR',
+          document: documentKey, item: itemKey }]);
+      }
+      if (!['S', 'H'].includes(String(r.SHKZG ?? ''))) {
+        throw new RunProblem('malformed_value', [{ company_code: String(company), table_name: 'RBCO/RBKP', field_name: 'SHKZG',
+          document: documentKey, item: itemKey, value: String(r.SHKZG ?? '(blank)') }]);
+      }
+      const period = monthOf(header.BUDAT);
+      extraExceptions.push({
+        code: 'blank_document_currency',
+        record: { company_code: company, table_name: 'RBCO/RBKP', field_name: 'WAERS', document: documentKey,
+          item: itemKey, value: '(blank)', count: 1 },
+        contributions: [contribution({ set: 'total', company_code: company, basis: 'UNVALUED', period, currency: 'XXX' })],
+      });
+      continue;
+    }
     if (!has_po_lines && header.RBSTAT === '5' && header.WAERS !== currencies[company]) {
       skip(company, 'G/L lines: foreign currency, no local amount available');
       continue;
     }
     sources.push({
       source: 'GL', company_code: company, status: header.RBSTAT, has_po_lines,
-      document_key: `MM-${invoice(r)}`, line_key: `${r.BUZEI}-${r.COBL_NR}`, posting_date: header.BUDAT,
+      document_key: documentKey, line_key: itemKey, posting_date: header.BUDAT,
       debit_credit: r.SHKZG, document_amount: r.WRBTR, currency_document: header.WAERS,
       local_amount: r.WRBTR, currency_local: header.WAERS, company_currency: currencies[company],
     });
-    supplierByLine.set(sourceKey({ company_code: company, document_key: `MM-${invoice(r)}`,
-      line_key: `${r.BUZEI}-${r.COBL_NR}` }), header.LIFNR || null);
+    supplierByLine.set(sourceKey({ company_code: company, document_key: documentKey,
+      line_key: itemKey }), header.LIFNR || null);
   }
 
   // Non-PO type A: FI vendor lines, open and cleared.
@@ -126,7 +175,8 @@ export async function buildInvoiced(db: any, load_id: string): Promise<void> {
     supplierByLine.set(sourceKey({ company_code: r.BUKRS, document_key: `FI-${invoice(r)}`, line_key: r.BUZEI }), r.LIFNR || null);
   }
 
-  const { rows, exclusions, diagnostics } = normalizeSourceRows(sources, options);
+  const normalized = normalizeSourceRows(sources, options);
+  const { rows, exclusions, diagnostics } = normalized;
   // The whole ledger must validate before any of it is written. Row caps are for lists, never totals.
   const invoicedGroups = calculateInvoiced(rows, { ...options, max_rows: rows.length || 1 }).groups;
   const classRows = rows.flatMap((row) => {
@@ -158,4 +208,5 @@ export async function buildInvoiced(db: any, load_id: string): Promise<void> {
     if (storedRows.length) await tx.run(INSERT.into('jod.core.InvoiceLines').entries(storedRows.map((row) => ({ load_id, ...row }))));
     if (notes.length) await tx.run(INSERT.into('jod.core.InvoiceNotes').entries(notes));
   });
+  return { exceptions: [...normalized.exceptions, ...extraExceptions] };
 }

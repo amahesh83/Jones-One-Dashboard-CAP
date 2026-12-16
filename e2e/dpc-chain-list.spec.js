@@ -152,7 +152,7 @@ test('Chain rows keep their identity, separate measures, version and version-pin
 
   // A chart bar sets a slice and re-queries Chains on the server with $filter;
   // clearing the slice restores the unfiltered read. (Back on Overview after axe.)
-  await panel.getByRole('button', { name: /Certified this period, chain C100, S001, EUR, amount 100\.000000 EUR\. Filter rows/ }).click();
+  await panel.getByRole('button', { name: /S001 · EUR · C100 100\.000000, Certified this period\. Filter rows/ }).click();
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.locator('.report-frame-slice-chip')).toContainText('S001 · EUR');
   await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();

@@ -186,7 +186,12 @@ function CertifiedChart({ rows, slice, onSlice }) {
       <div role="group" aria-label="Certified this period bars by chain">
         {rows.map((row, index) => {
           const canSlice = hasSliceIdentity(row);
-          const ariaLabel = `Certified this period, chain ${valueText(row.chain_id)}, ${valueText(row.company_code)}, ${valueText(row.currency)}, amount ${valueText(row.certified_period)} ${valueText(row.currency)}.${canSlice ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
+          // Accessible name starts with the exact visible bar label and value
+          // (label-content-name-mismatch); context and the slice action follow.
+          // The trailing space in the label span keeps label and value separate
+          // words in the visible text, as in invoiced-by-company.
+          const barLabel = `${valueText(row.company_code)} · ${valueText(row.currency)} · ${valueText(row.chain_id)}`;
+          const ariaLabel = `${barLabel} ${valueText(row.certified_period)}, Certified this period.${canSlice ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
           return (
             <button
               type="button"
@@ -197,7 +202,7 @@ function CertifiedChart({ rows, slice, onSlice }) {
               title={ariaLabel}
               onClick={() => { if (canSlice) onSlice({ company_code: row.company_code, currency: row.currency, label: `${row.company_code} · ${row.currency}` }); }}
             >
-              <span>{valueText(row.company_code)} · {valueText(row.currency)} · {valueText(row.chain_id)}</span>
+              <span>{valueText(row.company_code)} · {valueText(row.currency)} · {valueText(row.chain_id)}{' '}</span>
               <span className="dpcl-chart-track" aria-hidden="true">
                 <span className={`dpcl-chart-fill${magnitudes[index] !== null && magnitudes[index] < 0n ? ' negative' : ''}`} style={{ width: `${width(magnitudes[index])}%` }} />
               </span>

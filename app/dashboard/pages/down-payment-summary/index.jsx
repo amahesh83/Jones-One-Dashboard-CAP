@@ -212,7 +212,12 @@ function CertifiedChart({ groups, slice, onSlice }) {
       <div role="group" aria-label="Certified this period bars by company and currency">
         {groups.map((row, index) => {
           const canSlice = hasSliceIdentity(row);
-          const ariaLabel = `Certified this period, ${valueText(row.company_code)}, ${valueText(row.currency)}, amount ${valueText(row.certified_period)} ${valueText(row.currency)}.${canSlice ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
+          // Accessible name starts with the exact visible bar label and value
+          // (label-content-name-mismatch); context and the slice action follow.
+          // The trailing space in the label span keeps label and value separate
+          // words in the visible text, as in invoiced-by-company.
+          const barLabel = `${row.company_code ?? ''} · ${row.currency ?? ''}`;
+          const ariaLabel = `${barLabel} ${valueText(row.certified_period)}, Certified this period.${canSlice ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
           return (
             <button
               type="button"
@@ -223,7 +228,7 @@ function CertifiedChart({ groups, slice, onSlice }) {
               title={ariaLabel}
               onClick={() => { if (canSlice) onSlice({ company_code: row.company_code, currency: row.currency, label: `${row.company_code} · ${row.currency}` }); }}
             >
-              <span>{row.company_code} · {row.currency}</span>
+              <span>{row.company_code} · {row.currency}{' '}</span>
               <span className="dpc-chart-track" aria-hidden="true">
                 <span className={`dpc-chart-fill${magnitudes[index] !== null && magnitudes[index] < 0n ? ' negative' : ''}`} style={{ width: `${width(magnitudes[index])}%` }} />
               </span>

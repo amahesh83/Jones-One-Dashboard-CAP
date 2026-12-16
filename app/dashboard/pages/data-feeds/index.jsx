@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import RunPanel from './run-panel.jsx';
 import styles from './styles.js';
 
@@ -6,6 +6,10 @@ const FEEDS_URL = 'odata/v4/feeds/feeds()';
 const SEARCH_FIELDS = [
   'table', 'sap_name', 'status', 'loads', 'last_load_id', 'last_source',
   'last_loaded_at', 'rows_in_last_load', 'last_good_at',
+];
+const TABS = [
+  { id: 'run', label: 'Run & publish' },
+  { id: 'catalogue', label: 'Data catalogue' },
 ];
 
 function display(value) {
@@ -75,6 +79,8 @@ function Page() {
   const [reload, setReload] = useState(0);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [activeTab, setActiveTab] = useState('run');
+  const tabRefs = useRef([]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -102,10 +108,64 @@ function Page() {
     return textMatch && (statusFilter === 'all' || feed.status === statusFilter);
   });
 
+  function onTabKeyDown(event) {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const current = TABS.findIndex((tab) => tab.id === activeTab);
+    let next = current;
+    if (event.key === 'ArrowRight') next = (current + 1) % TABS.length;
+    if (event.key === 'ArrowLeft') next = (current - 1 + TABS.length) % TABS.length;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = TABS.length - 1;
+    setActiveTab(TABS[next].id);
+    tabRefs.current[next]?.focus();
+  }
+
   return (
     <>
       <style>{styles}</style>
-      <RunPanel />
+      <div className="data-feeds-page">
+        <header className="page-head">
+          <div>
+            <p className="eyebrow">Admin</p>
+            <h1>Data Feeds</h1>
+            <p>Start the yearly load and publication run, and browse the feed catalogue.</p>
+          </div>
+        </header>
+        <div className="tabs" role="tablist" aria-label="Data Feeds sections" onKeyDown={onTabKeyDown}>
+          {TABS.map((tab, index) => (
+            <button
+              key={tab.id}
+              ref={(element) => { tabRefs.current[index] = element; }}
+              type="button"
+              role="tab"
+              id={`data-feeds-tab-${tab.id}`}
+              className={`tab${activeTab === tab.id ? ' active' : ''}`}
+              aria-selected={activeTab === tab.id}
+              aria-controls={`data-feeds-panel-${tab.id}`}
+              tabIndex={activeTab === tab.id ? 0 : -1}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div
+          className="data-feeds-tabpanel"
+          role="tabpanel"
+          id="data-feeds-panel-run"
+          aria-labelledby="data-feeds-tab-run"
+          hidden={activeTab !== 'run'}
+        >
+          <RunPanel />
+        </div>
+        <div
+          className="data-feeds-tabpanel"
+          role="tabpanel"
+          id="data-feeds-panel-catalogue"
+          aria-labelledby="data-feeds-tab-catalogue"
+          hidden={activeTab !== 'catalogue'}
+        >
       <section className="data-feeds" aria-label="Data Feeds catalogue">
         <header className="data-feeds-intro">
           <p className="data-feeds-eyebrow">DATA CATALOGUE</p>
@@ -143,9 +203,11 @@ function Page() {
         </p>}
         {feeds && visibleFeeds.length > 0 && <FeedTable feeds={visibleFeeds} />}
       </section>
+        </div>
+      </div>
     </>
   );
 }
 
 // scopeOptional: the run panel and the catalogue are not company data, and on the very first run no company exists yet to pick.
-export default { id: 'data-feeds', title: 'Data Feeds', order: 90, scopeOptional: true, Page };
+export default { id: 'data-feeds', title: 'Data Feeds', order: 90, scopeOptional: true, area: null, kind: 'admin', Page };

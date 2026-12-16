@@ -129,3 +129,18 @@ test('a folder added next to the masters is a scenario, and the list shows only 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the hints for a control mismatch say whether lines or only amounts differ, with line counts and never amounts', async () => {
+  const { differenceHints } = await import('../srv/publish.ts');
+  const row = (company_code, lines, total) => ({ company_code, period: '2026-01', basis: 'LOCAL', currency: 'EUR', lines, total });
+  const actual = [row('A', 3, '10.00'), row('B', 4, '5.00'), row('C', 2, '1.00'), row('E', 1, '1.00')];
+  const expected = [row('A', 3, '10.01'), row('B', 5, '5.00'), row('C', 2, '1.00'), row('D', 7, '2.00')];
+  assert.deepEqual(differenceHints(actual, expected), [
+    'A 2026-01 LOCAL EUR: amount only', 'B 2026-01 LOCAL EUR: lines 4/5', 'D 2026-01 LOCAL EUR: only in source', 'E 2026-01 LOCAL EUR: only in app',
+  ]);
+  assert.ok(!differenceHints(actual, expected).join(' ').includes('10.0'), 'no amounts');
+  const many = Array.from({ length: 70 }, (_, i) => row(`X${String(i).padStart(2, '0')}`, 1, '1.00'));
+  const hints = differenceHints(many, []);
+  assert.equal(hints.length, 61);
+  assert.equal(hints.at(-1), 'and 10 more');
+});

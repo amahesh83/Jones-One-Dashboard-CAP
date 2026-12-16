@@ -272,6 +272,20 @@ export async function findResumable(db: any, where: { year: string; client: stri
   return null;
 }
 
+/**
+ * The newest complete load of this year, client and source made by this planner version and table list, or null. A rebuild reuses
+ * it instead of reading the source again. A load from an older planner is not used: it may hold slices that were never right.
+ */
+export async function findCompleteLoad(db: any, where: { year: string; client: string; source: string }, plans: Plan[] = PLANS): Promise<string | null> {
+  const { SELECT } = (cds as any).ql;
+  const headers: any[] = await db.run(SELECT.from('jod.load.LoadHeader').where({ ...where, plan: planSignature(plans), state: 'complete' }).orderBy('started_at desc'));
+  for (const header of headers) {
+    const [done] = await db.run(SELECT.from('jod.raw.Loads').columns('load_id').where({ load_id: header.load_id }));
+    if (done) return header.load_id;
+  }
+  return null;
+}
+
 // Checks that `load_id` may be resumed with these settings and gets it ready: keeps the tables whose log row says complete, removes
 // everything else the attempt wrote (RAW rows, log rows, progress rows of the other tables), so a crash between a table's last commit
 // and its log row can never leave rows twice. Returns the last progress sequence number.

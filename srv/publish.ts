@@ -42,6 +42,23 @@ function differences(actual: ControlTotal[], expected: ControlTotal[]): string {
   return wrong.length ? `Control totals differ: ${wrong.sort().join('; ')}`.slice(0, 500) : '';
 }
 
+// For the log, not for the screen: the stored problem text names the groups (and is cut at 500 characters), so it cannot say whether the
+// rows or only the amounts differ. This says it per group with line counts only, never amounts: "lines app/source", "amount only",
+// "only in app" or "only in source". It is how a mismatch of many groups is told apart (a few missing events, or a rate or rounding rule).
+export function differenceHints(actual: ControlTotal[], expected: ControlTotal[], limit = 60): string[] {
+  const found = new Map(actual.map((c) => [group(c), c]));
+  const wanted = new Map(expected.map((c) => [group(c), c]));
+  const hints: string[] = [];
+  for (const key of [...new Set([...found.keys(), ...wanted.keys()])].sort()) {
+    const a = found.get(key);
+    const b = wanted.get(key);
+    if (a && b && a.lines === b.lines && sameAmount(a.total, b.total)) continue;
+    hints.push(`${key}: ${!a ? 'only in source' : !b ? 'only in app' : a.lines !== b.lines ? `lines ${a.lines}/${b.lines}` : 'amount only'}`);
+  }
+  if (hints.length > limit) return [...hints.slice(0, limit), `and ${hints.length - limit} more`];
+  return hints;
+}
+
 // Companies and months the live version holds that the new one lacks. Names only, never amounts.
 // A company or month that really leaves the scope is a reviewed code change, not a flag (design note 4, R1).
 async function dropped(tx: any, measure: string, live: number, next: number): Promise<string[]> {
@@ -67,6 +84,10 @@ export async function stageMeasure(
   const actual = await totals(load);
   const problem = differences(actual, expected);
   const status = problem ? 'failed' : 'checked';
+  if (problem && expected.length) {
+    const hints = differenceHints(actual, expected);
+    (cds as any).log('publish').warn(`${measure} control totals differ in ${hints.length} groups: ${hints.join('; ')}`);
+  }
 
   return db.tx(async (tx: any) => {
     const [duplicate] = await tx.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));

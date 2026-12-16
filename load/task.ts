@@ -38,9 +38,10 @@ export async function runTask(db: any, args: string[], config: RunConfig): Promi
     if (refused(error)) return { code: 2, message: error instanceof Error ? error.message : String(error) };
     throw error;
   }
-  // A request made with resume: true keeps that on the row until a task claims it.
-  const [row] = await db.run(SELECT.from('jod.load.Runs').columns('resume').where({ run_id }));
-  const outcome = await executeRun(db, run_id, { ...config, resume: config.resume || row?.resume === true });
+  // A request made with resume, rebuild or a measure list keeps that on the row until a task claims it.
+  const [row] = await db.run(SELECT.from('jod.load.Runs').columns('resume', 'rebuild', 'measures').where({ run_id }));
+  const asked = String(row?.measures ?? '').split(',').filter(Boolean);
+  const outcome = await executeRun(db, run_id, { ...config, resume: config.resume || row?.resume === true, rebuild: row?.rebuild === true, measures: asked.length ? asked : config.measures });
   const summary = `run ${run_id} ${outcome.status}${outcome.problem ? `: ${outcome.problem}` : ''}`;
   return { code: outcome.status === 'published' ? 0 : outcome.status === 'partial' ? 3 : 1, message: summary };
 }

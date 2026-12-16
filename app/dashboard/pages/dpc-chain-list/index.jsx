@@ -246,4 +246,4 @@ function Page({ view }) {
   </section>;
 }
 
-export default { id: 'dpc-chain-list', title: 'Down Payment Chain List', order: 81, Page };
+export default { id: 'dpc-chain-list', title: 'Down Payment Chain List', order: 81, area: 'projects', kind: 'report', Page };

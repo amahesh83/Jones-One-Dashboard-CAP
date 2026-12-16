@@ -121,6 +121,9 @@ test('PO Overview withdraws unavailable exports and offers refresh', async ({ pa
   await openReport(page, 'PO Overview');
   const card = page.getByRole('region', { name: 'PO count coverage' });
   await card.getByText('View company counts and service coverage').click();
+  // Exports live on the Exports tab (UI-9), in the export section the card
+  // locator still matches by its 'PO count coverage' name.
+  await page.getByRole('tab', { name: 'Exports' }).click();
   await card.getByRole('button', { name: 'Export PO count coverage CSV' }).click();
   await expect(card.getByRole('alert')).toContainText('The publication is no longer available');
   await expect(card.getByRole('button', { name: 'Export PO count coverage CSV' })).toHaveCount(0);

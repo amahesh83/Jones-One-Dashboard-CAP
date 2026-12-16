@@ -131,6 +131,10 @@ test('lists/searches users and separately saves role, companies, and existing si
   await expect(add.getByRole('checkbox', { name: 'Enable this sign-in' })).toBeChecked();
   await add.getByRole('button', { name: 'Add existing sign-in', exact: true }).click();
   await expect(panel.getByRole('article', { name: 'Access settings for new@example.test' })).toBeVisible();
+  // The directory refresh after the add is async, and its token fetch is
+  // logged by the route handler: poll until all three actions' token
+  // fetches have settled into the log before asserting on it.
+  await expect.poll(() => calls.token.length).toBeGreaterThanOrEqual(3);
   expect(calls.token.every(({ method, token }) => method === 'GET' && token === 'Fetch')).toBe(true);
   expect(calls.actions).toEqual([
     { action: 'setUser', body: { user_id: 'lee@example.test', role: 'analyst' }, token: 'SYNTHETIC-ACCESS-TOKEN' },
@@ -167,7 +171,7 @@ test('company replacement waits for every bounded grant page and user search pag
   await expect(lee.getByRole('button', { name: 'Save company access — lee@example.test' })).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Load next user page' })).toBeVisible();
   await panel.getByRole('button', { name: 'Load next company-grants page' }).click();
-  await expect(lee.getByText('S002', { exact: true })).toBeVisible();
+  await expect(lee.locator('.users-access-grants').getByText('S002', { exact: true })).toBeVisible();
   await expect(lee.getByRole('button', { name: 'Save company access — lee@example.test' })).toBeDisabled();
   await panel.getByRole('button', { name: 'Load next user page' }).click();
   await expect(panel.getByRole('article', { name: 'Access settings for next@example.test' })).toBeVisible();

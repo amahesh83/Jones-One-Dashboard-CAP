@@ -35,6 +35,9 @@ const styles = `
 .run-table th, .run-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .run-table thead th { background: var(--surface-soft); color: var(--text-muted-strong); font-size: 11px; }
 .run-table tbody tr:last-child th, .run-table tbody tr:last-child td { border-bottom: 0; }
+.run-measure-counts { font-weight: 650; color: var(--text); }
+.run-panel .run-measure-note { margin: 4px 0 0; }
+.run-panel progress.run-measure-progress { margin: 4px 0 8px; }
 `;
 
 const MEASURE_STATUS = {
@@ -42,7 +45,93 @@ const MEASURE_STATUS = {
   'not-published': 'Built, not published (totals differ or are missing)',
   'publish-refused': 'Checked, but the publish step refused it',
   'build-failed': 'Build failed',
+  queued: 'Queued',
+  running: 'Running',
+  skipped: 'Skipped',
 };
+// Statuses a measure reaches once it will not change again in this run. Anything else
+// (queued/running/unknown) means the returned list itself is carrying not-yet-final rows.
+const FINAL_MEASURE_STATUSES = new Set(['published', 'not-published', 'publish-refused', 'build-failed', 'skipped']);
+
+function measureCounts(measures) {
+  const countStatus = (status) => measures.filter((m) => m.status === status).length;
+  return {
+    published: countStatus('published'),
+    buildFailed: countStatus('build-failed'),
+    notPublished: countStatus('not-published'),
+    publishRefused: countStatus('publish-refused'),
+    skipped: countStatus('skipped'),
+    done: measures.filter((m) => FINAL_MEASURE_STATUSES.has(m.status)).length,
+  };
+}
+
+// Plain text only (React escapes it) and cut short: the problem is a value-free server summary,
+// never a business value, and a long one must not push the rest of the panel off screen.
+function shortProblem(text) {
+  const value = String(text ?? '').trim();
+  if (!value) return '–';
+  const chars = Array.from(value);
+  return chars.length > 120 ? `${chars.slice(0, 117).join('')}…` : value;
+}
+
+function activityText(run) {
+  // Short and value-free, and worded differently from the facts above (which already carry the
+  // load counts and the queued explanation) so the live line adds the phase without repeating it.
+  const p = run.progress;
+  if (run.status === 'queued') return '';
+  if (p?.phase === 'building') return 'Build phase.';
+  if (p?.phase === 'loading') return p.last_table ? `Last finished piece: ${p.last_table}.` : 'Load phase.';
+  return '';
+}
+
+// Per-measure detail from `runs()`. What the payload actually carries: `measures` holds one row per
+// measure the server has already persisted, which happens when that measure finishes, and `progress`
+// describes the load/build phase. There is no planned-measures list, no planned total and no
+// current-measure field in RunRow, so a measures percentage is only calculable when the returned
+// list contains not-yet-final rows itself: then its length is the planned total for that payload
+// and done/total is honest. When every returned row is already final (or there are none yet) the
+// planned total is unknown from this payload, so we show the finished count and say so plainly
+// instead of inventing a denominator.
+function MeasureProgress({ run, live }) {
+  const measures = Array.isArray(run.measures) ? run.measures : [];
+  const counts = measureCounts(measures);
+  const total = measures.length;
+  const percent = total > 0 && counts.done < total ? Math.round((counts.done / total) * 100) : null;
+  const activity = activityText(run);
+  const liveLine = percent !== null
+    ? `Measure progress: ${counts.done} of ${total} finished (${percent}%).${activity ? ` ${activity}` : ''}`
+    : total > 0 && run.status !== 'published' && run.status !== 'partial' && run.status !== 'failed' && run.status !== 'canary'
+      ? `Measure progress: ${counts.done} finished so far. The service does not report how many measures are planned, so no measure percentage can be calculated from this payload.${activity ? ` ${activity}` : ''}`
+      : `Measure progress: no measures have finished yet.${activity ? ` ${activity}` : ''}`;
+  const finalLine = `Final counts: ${counts.published} published, ${counts.buildFailed} build failed, ${counts.notPublished} not published, ${counts.publishRefused} publish refused${counts.skipped ? `, ${counts.skipped} skipped` : ''}.`;
+  return (
+    <>
+      {live
+        ? <p className="run-measure-counts" aria-live="polite">{liveLine}</p>
+        : <p className="run-measure-counts">{finalLine}</p>}
+      {live && percent !== null && (
+        <progress className="run-measure-progress" max="100" value={percent} aria-label="Measure progress">{percent}%</progress>
+      )}
+      {live && percent !== null && <p className="run-measure-note">Percentage: measures with a final result divided by the measures returned for this run.</p>}
+      {measures.length > 0 && (
+        <div className="run-table-wrap" role="region" aria-label="Run measures" tabIndex="0">
+          <table className="run-table">
+            <caption className="visually-hidden">{live ? 'Live result for each measure in the latest run' : 'What happened to each measure in the latest run'}</caption>
+            <thead><tr><th scope="col">Measure</th><th scope="col">Result</th><th scope="col">Version</th><th scope="col">Why</th></tr></thead>
+            <tbody>{measures.map((m) => (
+              <tr key={m.measure}>
+                <th scope="row">{m.measure}</th>
+                <td>{MEASURE_STATUS[m.status] ?? m.status}</td>
+                <td>{m.version ?? '–'}</td>
+                <td>{live ? shortProblem(m.problem) : m.problem || '–'}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
 const RUN_STATUS = { queued: 'Queued', running: 'Running', published: 'Published', partial: 'Partly published', failed: 'Failed', canary: 'Canary (one company, nothing built)' };
 
 export function duration(seconds) {
@@ -84,6 +173,7 @@ function Running({ run, now }) {
       {stale && (
         <p className="run-warn" role="alert">Nothing has finished for {duration(silentMinutes * 60)}, so there is no percentage or time left to show. A large table can take that long; if it goes on much longer the run may be stuck.</p>
       )}
+      <MeasureProgress run={run} live />
     </>
   );
 }
@@ -100,6 +190,7 @@ function Queued({ run, now }) {
         <dt>Year</dt><dd>{run.year}</dd>
       </dl>
       <p>The run starts as soon as the task launcher picks it up. If nothing has picked it up after 30 minutes, the run is marked failed and the reason says so.</p>
+      <MeasureProgress run={run} live />
     </>
   );
 }
@@ -114,22 +205,7 @@ function Finished({ run }) {
         <dt>Year</dt><dd>{run.year}</dd>
       </dl>
       {run.problem && <p role="alert" className="run-warn">{run.problem}</p>}
-      {run.measures?.length > 0 && (
-        <div className="run-table-wrap" role="region" aria-label="Run measures" tabIndex="0">
-          <table className="run-table">
-            <caption className="visually-hidden">What happened to each measure in the latest run</caption>
-            <thead><tr><th scope="col">Measure</th><th scope="col">Result</th><th scope="col">Version</th><th scope="col">Why</th></tr></thead>
-            <tbody>{run.measures.map((m) => (
-              <tr key={m.measure}>
-                <th scope="row">{m.measure}</th>
-                <td>{MEASURE_STATUS[m.status] ?? m.status}</td>
-                <td>{m.version ?? '–'}</td>
-                <td>{m.problem || '–'}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      )}
+      {run.measures?.length > 0 && <MeasureProgress run={run} live={false} />}
     </>
   );
 }
@@ -157,7 +233,7 @@ export default function RunPanel() {
       const body = await response.json();
       if (!Array.isArray(body.value)) throw new Error('The service returned an invalid run list.');
       const live = body.value.find((r) => r.status === 'running' || r.status === 'queued');
-      signature.current = live ? JSON.stringify([live.status, live.progress?.last_at, live.progress?.rows_loaded, live.progress?.phase]) : null;
+      signature.current = live ? JSON.stringify([live.status, live.progress?.last_at, live.progress?.rows_loaded, live.progress?.phase, (live.measures ?? []).map((m) => `${m.measure}:${m.status}`).join(',')]) : null;
       failed.current = false;
       setRuns(body.value); setError(null); setNow(Date.now());
     } catch (failure) {

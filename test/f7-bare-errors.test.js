@@ -73,7 +73,7 @@ const ALLOWLIST = [
   ['core-allocation.ts', "'Allocation output exceeds the row limit'", 'control'],
   ['core-allocation.ts', "'Load has no recognised source label'", 'control'],
   ['core-allocation.ts', "'No PO lines to allocate'", 'control'],
-  ['core-allocation.ts', '`Allocation: ${document_key}/${line_key} has an account line with no positive ${distribution.toLowerCase()} share`', 'control'],
+  ['core-allocation.ts', '`Allocation: ${groups.join(\'; \')}`', 'control'],
   ['core-allocation.ts', '`Allocation: ${unusable} account lines have no G/L account or neither cost centre nor WBS element (other account assignment types are not loaded)`', 'control'],
   ['core-allocation.ts', '`Allocation: no account-row control from the source for ${company_code}`', 'control'],
   ['core-allocation.ts', '`Allocation: lines with account assignment differ from the source for: ${differ.join(\', \')}`', 'control'],

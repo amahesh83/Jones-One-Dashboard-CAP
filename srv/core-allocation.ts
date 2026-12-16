@@ -1,5 +1,5 @@
 import cds from '@sap/cds';
-import { addDecimal, compareDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { addDecimal, compareDecimal, parseDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import type { ControlTotal } from './invoiced.ts';
 import { knownSource } from './load-source.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
@@ -251,6 +251,16 @@ export async function buildAllocationFromLoad(
   // The rule lives in srv/source-values.ts (`blankAccountKey`, DQ-10) so every build shares it.
   const blank = blankAccountKey;
   const zero = parseDecimal('0');
+  // Aggregate-only diagnostics for a non-positive chosen weight (handover P5; rule A4 is unchanged):
+  // per company and distribution, the affected PO-line count, the account-row counts by weight sign
+  // (positive/zero/negative/blank), the summed chosen weight's sign, and whether every affected
+  // line's chosen weights total positive (its proportional denominator). No PO key, share or amount
+  // is collected here, so none can reach the refusal message. A blank chosen weight never reaches
+  // this diagnostic: it refuses through parseRawAmount's named blank_amount_text problem below.
+  type ShareDiagnostic = { company_code: string; distribution: string; lines: number;
+    positive: number; zero_count: number; negative: number; blank_count: number;
+    total: Decimal; conserved: boolean };
+  const shareDiagnostics = new Map<string, ShareDiagnostic>();
   for (const [key, rows] of byLine) {
     const [document_key, line_key] = key.split('\0');
     const ctx = (row: any, field_name: string) => ({ company_code: companyOf.get(key)!, table_name: 'EKKN', field_name,
@@ -263,20 +273,61 @@ export async function buildAllocationFromLoad(
     const distribution = rows.length === 1 ? 'SINGLE' : compareDecimal(sum('VPROZ'), parseDecimal('100')) === 0 ? 'PERCENT'
       : compareDecimal(sum('MENGE'), zero) > 0 ? 'QUANTITY' : 'VALUE';
     const field = { PERCENT: 'VPROZ', QUANTITY: 'MENGE', VALUE: 'NETWR' } as Record<string, string>;
-    for (const row of rows) {
-      let share = '1';
-      if (distribution !== 'SINGLE') {
-        // The chosen field's share: a blank is a named STOP (never a zero share), malformed is named too.
-        const parsed = parseRawAmount(row[field[distribution]], ctx(row, field[distribution]));
-        if (compareDecimal(parsed, zero) <= 0) throw new Error(
-          `Allocation: ${document_key}/${line_key} has an account line with no positive ${distribution.toLowerCase()} share`);
-        share = toFixedDecimal(parsed, parsed.scale);
+    // The chosen field's weights, parsed once: a blank is a named STOP (never a zero share),
+    // malformed is named too. A non-positive weight does not throw here: the line is classified
+    // into the aggregate diagnostic and the refusal is raised once, after every line is read.
+    const parsedShares: Decimal[] = [];
+    if (distribution !== 'SINGLE') {
+      const chosen = field[distribution]!;
+      let positive = 0; let zeroCount = 0; let negative = 0; let blankCount = 0;
+      let lineTotal = zero;
+      for (const row of rows) {
+        if (sapBlank(row[chosen])) { blankCount += 1; parsedShares.push(zero); continue; }
+        const parsed = parseRawAmount(row[chosen], ctx(row, chosen));
+        parsedShares.push(parsed);
+        lineTotal = addDecimal(lineTotal, parsed);
+        if (compareDecimal(parsed, zero) > 0) positive += 1;
+        else if (compareDecimal(parsed, zero) === 0) zeroCount += 1;
+        else negative += 1;
       }
+      if (blankCount) {
+        // Route the first blank through the named path, exactly as a per-row parse would.
+        const blankRow = rows.find((row) => sapBlank(row[chosen]))!;
+        parseRawAmount(blankRow[chosen], ctx(blankRow, chosen));
+      }
+      if (zeroCount || negative) {
+        const company_code = companyOf.get(key)!;
+        const diagKey = `${company_code}\0${distribution}`;
+        const found = shareDiagnostics.get(diagKey) ?? { company_code, distribution, lines: 0,
+          positive: 0, zero_count: 0, negative: 0, blank_count: 0, total: zero, conserved: true };
+        found.lines += 1;
+        found.positive += positive;
+        found.zero_count += zeroCount;
+        found.negative += negative;
+        found.blank_count += blankCount;
+        found.total = addDecimal(found.total, lineTotal);
+        found.conserved = found.conserved && compareDecimal(lineTotal, zero) > 0;
+        shareDiagnostics.set(diagKey, found);
+      }
+    }
+    for (const [index, row] of rows.entries()) {
+      let share = '1';
+      if (distribution !== 'SINGLE') share = toFixedDecimal(parsedShares[index]!, parsedShares[index]!.scale);
       const account = { company_code: companyOf.get(key)!, document_key, line_key, account_line: String(row.ZEKKN), distribution: distribution as AccountShares[number]['distribution'],
         share, cost_center: blank(row.KOSTL), wbs_element: blank(row.PS_PSP_PNR), gl_account: blank(row.SAKTO) };
       if (!account.gl_account || !(account.cost_center || account.wbs_element)) unusable += 1;
       accounts.push(account);
     }
+  }
+  if (shareDiagnostics.size) {
+    const groups = [...shareDiagnostics.values()]
+      .sort((a, b) => `${a.company_code}\0${a.distribution}`.localeCompare(`${b.company_code}\0${b.distribution}`))
+      .map((found) => {
+        const totalWord = compareDecimal(found.total, zero) > 0 ? 'positive'
+          : compareDecimal(found.total, zero) === 0 ? 'zero' : 'negative';
+        return `${found.lines} PO line(s) in company ${found.company_code} ${found.lines === 1 ? 'has' : 'have'} an account line with no positive ${found.distribution.toLowerCase()} share (${found.distribution} split; rows positive ${found.positive} / zero ${found.zero_count} / negative ${found.negative} / blank ${found.blank_count}; total weight ${totalWord}; line conservation ${found.conserved})`;
+      });
+    throw new Error(`Allocation: ${groups.join('; ')}`);
   }
   if (unusable) throw new Error(`Allocation: ${unusable} account lines have no G/L account or neither cost centre nor WBS element (other account assignment types are not loaded)`);
 

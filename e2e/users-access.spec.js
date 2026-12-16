@@ -69,12 +69,20 @@ async function installMocks(page, {
   return { db, calls };
 }
 
+async function mockMyAccess(page, roles = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin']) {
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ roles }),
+  }));
+}
+
+// Admin hub routes are global: no company scope is chosen (or needed) to open
+// them, so entry is the Admin nav item, then the hub section.
 async function openUsers(page) {
+  await mockMyAccess(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('checkbox', { name: /^S001(?:\s|$)/ }).check();
-  await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/admin/users-access'; });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Users & Access', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Users & Access admin page' });
   await expect(panel).toBeVisible();
   return panel;
@@ -90,6 +98,8 @@ async function violations(panel) {
 test('lists/searches users and separately saves role, companies, and existing sign-in access', async ({ page }) => {
   const { db, calls } = await installMocks(page);
   const panel = await openUsers(page);
+  await expect(page.getByRole('heading', { name: 'Users & Access', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   const lee = panel.getByRole('article', { name: 'Access settings for lee@example.test' });
   const pat = panel.getByRole('article', { name: 'Access settings for pat@example.test' });
   await expect(lee).toBeVisible();

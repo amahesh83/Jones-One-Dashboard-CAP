@@ -40,16 +40,20 @@ async function mockSettings(page, { response = { value: settings }, failOnce = f
   return requests;
 }
 
-async function openAdminSettings(page, dates = false) {
+async function mockMyAccess(page, roles = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin']) {
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ roles }),
+  }));
+}
+
+// Admin hub routes are global: no company scope is chosen (or needed) to open
+// them, and the page itself states that selections do not filter it.
+async function openAdminSettings(page) {
+  await mockMyAccess(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
-  if (dates) {
-    await page.getByLabel('Posted from').fill('2026-01-01');
-    await page.getByLabel('Posted to').fill('2026-01-31');
-  }
-  await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/admin/admin-settings'; });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Admin Settings', exact: true }).click();
   return page.getByRole('region', { name: 'Admin Settings catalogue' });
 }
 
@@ -62,7 +66,9 @@ async function violations(panel) {
 
 test('catalogue shows returned setting groups, exact values and scoped editors', async ({ page }) => {
   const requests = await mockSettings(page);
-  const panel = await openAdminSettings(page, true);
+  const panel = await openAdminSettings(page);
+  await expect(page.getByRole('heading', { name: 'Admin Settings', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(panel.getByText('The registered settings catalogue, exactly as the service returns it.', { exact: true })).toBeVisible();
   await expect(panel.getByText(/Dashboard company and posting-date selections do not filter/)).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Delivery timing' })).toBeVisible();

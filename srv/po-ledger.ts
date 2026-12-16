@@ -110,7 +110,10 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     const order = orders.get(item.EBELN)!;
     const identity = { company_code: order.BUKRS, document_key: item.EBELN, line_key: item.EBELP };
     const local = companyCurrency.get(order.BUKRS);
-    if (!local || !/^[A-Z]{3}$/.test(local) || !/^[A-Z]{3}$/.test(order.WAERS)) {
+    // A PO with no currency at all (4 such POs on QAS FY2025) cannot be valued: it falls through to the 'no PO rate' listing below,
+    // as the oracle does. A currency that is present but malformed, or a company without a usable currency, still stops the load.
+    const blankCurrency = order.WAERS == null || String(order.WAERS).trim() === '';
+    if (!local || !/^[A-Z]{3}$/.test(local) || (!blankCurrency && !/^[A-Z]{3}$/.test(order.WAERS))) {
       throw new Error(`PO ledger company or PO currency is missing: ${currencyOffenders(cohort.map((number) => orders.get(number)), companyCurrency)}`);
     }
     const category = CATEGORIES[order.BSTYP] ?? 'UNKNOWN';
@@ -217,7 +220,7 @@ export function currencyOffenders(orders: any[], companyCurrency: Map<string, st
     const local = companyCurrency.get(order.BUKRS);
     const problems = [
       ...(local === undefined ? ['company not in T001'] : /^[A-Z]{3}$/.test(local) ? [] : [`company currency ${JSON.stringify(local)}`]),
-      ...(/^[A-Z]{3}$/.test(String(order.WAERS)) ? [] : [`PO currency ${JSON.stringify(order.WAERS ?? null)}`]),
+      ...(order.WAERS == null || String(order.WAERS).trim() === '' || /^[A-Z]{3}$/.test(String(order.WAERS)) ? [] : [`PO currency ${JSON.stringify(order.WAERS)}`]),
     ];
     if (problems.length) {
       const key = `${JSON.stringify(String(order.BUKRS ?? ''))}: ${problems.join(', ')}`;

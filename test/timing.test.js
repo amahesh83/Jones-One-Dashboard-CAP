@@ -207,7 +207,7 @@ test('Timing staging detects a changed CORE summary before creating a checked ve
     [{ company_code: 'S001', pair_key: 'I1', received_date: '2026-01-10', invoice_date: '2026-01-15' }],
     await companyControls(db, load_id, { S001: { source_invoice_count: 2, ambiguous_invoices: 1 } }));
   await db.run(cds.ql.UPDATE('jod.core.TimingGroups').set({ measured: 0 }).where({ load_id, company_code: 'S001' }));
-  await assert.rejects(stageTiming(db, load_id, built), /CORE groups differ/);
+  await assert.rejects(stageTiming(db, load_id, built), /CORE groups differ from the calculated results: S001: measured 0\/\d+ \(stored\/calculated\)/);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'invoice-timing' }))).length, 0);
 });
 
@@ -225,7 +225,27 @@ test('a failed Timing coverage check names the companies and the counts that dif
 
   const row = (company_code, pair_rows) => ({ company_code, source_invoice_count: 9, pair_rows, ambiguous_invoices: 0 });
   assert.equal(coverageHints([row('A', 1), row('B', 2)], [row('A', 1), row('C', 2)]), 'B only stored; C only calculated (stored/calculated)');
-  assert.equal(coverageHints([row('A', 1)], [row('A', 1)]), 'no company differs by value (1 stored, 1 calculated rows)');
+  assert.equal(coverageHints([row('A', 1)], [row('A', 1)]), 'no company differs by value (1 stored, 1 calculated rows; columns stored company_code,source_invoice_count,pair_rows,ambiguous_invoices / calculated company_code,source_invoice_count,pair_rows,ambiguous_invoices; rows equal after ordering)');
   const many = 'ABCDEFGHIJ'.split('');
   assert.match(coverageHints(many.map((c) => row(c, 1)), many.map((c) => row(c, 2))), /^A pair_rows 1\/2; .*H pair_rows 1\/2; and 2 more \(stored\/calculated\)$/);
+});
+
+test('Timing staging accepts the stored rows whatever column order the database returns them in', async (t) => {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const built = await buildTiming(db, load_id,
+    [{ company_code: 'S001', pair_key: 'I1', received_date: '2026-01-10', invoice_date: '2026-01-15' }],
+    await companyControls(db, load_id, { S001: { source_invoice_count: 2, ambiguous_invoices: 1 } }));
+  // The same rows with the columns in reverse order, and the calculated rows in the opposite company order.
+  const reversed = (rows) => rows.map((row) => Object.fromEntries(Object.entries(row).reverse()));
+  const original = db.run.bind(db);
+  db.run = async (query, ...rest) => {
+    const rows = await original(query, ...rest);
+    return Array.isArray(rows) ? reversed(rows) : rows;
+  };
+  const staged = await stageTiming(db, load_id, { coverage: [...built.coverage].reverse(), groups: [...built.groups].reverse() });
+  assert.equal(staged.status, 'checked');
 });

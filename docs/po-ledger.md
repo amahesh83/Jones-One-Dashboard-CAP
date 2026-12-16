@@ -15,6 +15,7 @@ the same way everywhere. The rules are the FY2025 oracle's (`docs/test-evidence/
 | Returns | History sign turned, then floored at zero |
 | Deleted lines | Consumed = larger of received and invoiced, never more than the net. Other lines carry no consumed value |
 | Listed, not dropped | Unknown category, negative net, no PO rate for a foreign line, or history in another currency than the company's: the line goes to `excluded` with its reason |
+| PO with no currency | A PO whose `WAERS` is blank (4 on QAS FY2025) cannot be valued, so its lines are listed as `no PO rate`, as the oracle does. A currency that is present but not three capital letters, or a company with no usable currency in T001, still stops the load and names the codes |
 
 Used by Committed now, which writes the exclusions as notes. Open Commitment, Commitment Ageing, PO Counts, Allocation and Lifecycle read the same rows in later PRs.
 

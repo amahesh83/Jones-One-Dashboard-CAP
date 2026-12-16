@@ -163,10 +163,16 @@ test('an item whose PO header is missing is refused wherever it sits in the load
   await assert.rejects(poLedger(db, load_id, '2025'), /item has no header/);
 });
 
-test('a PO that cannot be valued stops the ledger with the company and currency codes that are unusable', async (t) => {
+test('a PO with no currency is listed as not valued, never stops the ledger; a malformed currency or an unknown company still does, naming the codes', async (t) => {
   const { db, load_id } = await database(t);
   await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: '' }).where({ load_id, EBELN: '4500000001' }));
-  await assert.rejects(poLedger(db, load_id, '2026'), /company or PO currency is missing: "S001": PO currency "" \(1 POs\)/);
+  const ledger = await poLedger(db, load_id, '2026');
+  assert.ok(ledger.excluded.some((row) => row.document_key === '4500000001' && row.reason === 'no PO rate'), 'listed with a reason');
+  assert.equal(line(ledger, '4500000001'), undefined, 'and not valued');
+  assert.ok(line(ledger, '4500000006'), 'the other POs are still valued');
+  const { db: bad, load_id: badLoad } = await database(t);
+  await bad.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'eu' }).where({ load_id: badLoad, EBELN: '4500000001' }));
+  await assert.rejects(poLedger(bad, badLoad, '2026'), /company or PO currency is missing: "S001": PO currency "eu" \(1 POs\)/);
   const { db: other, load_id: otherLoad } = await database(t);
   await other.run(UPDATE('jod.raw.EKKO').set({ BUKRS: 'ZZ99' }).where({ load_id: otherLoad, EBELN: '4500000001' }));
   await assert.rejects(poLedger(other, otherLoad, '2026'), /missing: "ZZ99": company not in T001 \(1 POs\)/);
@@ -176,10 +182,10 @@ test('currencyOffenders lists distinct bad company and currency pairs with count
   const companies = new Map([['A001', 'EUR'], ['B001', 'GBP'], ['C001', 'x']]);
   const orders = [
     { BUKRS: 'A001', WAERS: 'EUR' }, { BUKRS: 'A001', WAERS: 'EU' }, { BUKRS: 'A001', WAERS: 'EU' }, { BUKRS: 'Q', WAERS: 'GBP' },
-    { BUKRS: 'C001', WAERS: 'USD' }, { BUKRS: 'B001', WAERS: null },
+    { BUKRS: 'C001', WAERS: 'USD' }, { BUKRS: 'B001', WAERS: null }, { BUKRS: 'B001', WAERS: '' },
   ];
   assert.equal(currencyOffenders(orders, companies),
-    '"A001": PO currency "EU" (2 POs); "B001": PO currency null (1 POs); "C001": company currency "x" (1 POs); "Q": company not in T001 (1 POs)');
+    '"A001": PO currency "EU" (2 POs); "C001": company currency "x" (1 POs); "Q": company not in T001 (1 POs)');
   assert.equal(currencyOffenders([{ BUKRS: 'A001', WAERS: 'EUR' }], companies), 'none found in the cohort');
-  assert.match(currencyOffenders(orders, companies, 2), /; and 2 more$/);
+  assert.match(currencyOffenders(orders, companies, 2), /; and 1 more$/);
 });

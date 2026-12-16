@@ -89,7 +89,7 @@ function classify(row: PaymentRow): PaidClass | undefined {
 
 function calculatePaidInternal(rows: PaymentRow[], currencyDecimals: Record<string, number>): { groups: PaidGroup[]; items: PaidDetail[] } {
   const groups = new Map<string, GroupAccumulator>();
-  const seen = new Set<string>();
+  const seen = new Map<string, PaymentRow>();
   const items: PaidDetail[] = [];
 
   for (const row of rows) {
@@ -99,8 +99,14 @@ function calculatePaidInternal(rows: PaymentRow[], currencyDecimals: Record<stri
     }
     const rowKey = `${row.payment_key}/${row.line_key}`;
     const uniqueKey = `${row.company_code}/${row.source_year ?? ''}/${rowKey}/${row.event_key ?? row.payment_key}`;
-    if (seen.has(uniqueKey)) throw new Error('Duplicate Paid row key');
-    seen.add(uniqueKey);
+    const earlier = seen.get(uniqueKey);
+    if (earlier) {
+      // Codes, dates and flags only: enough to tell which two rules produced the same row.
+      const describe = (r: PaymentRow): string => `${r.entry_type} on a ${r.document_type} document, reversal ${r.reversal}, dated ${r.payment_date}`;
+      throw new Error(`Duplicate Paid row key: company ${row.company_code}, ${describe(earlier)}, and ${describe(row)}; event key ${
+        (row.event_key ?? row.payment_key) === row.payment_key ? 'is' : 'is not'} the payment key`);
+    }
+    seen.set(uniqueKey, row);
     const day = validDate(row.payment_date);
     if (!['Y', 'N'].includes(row.reversal)) throw new Error('Paid reversal flag must be Y or N');
     if (!['S', 'H'].includes(row.debit_credit)) throw new Error('Paid debit/credit indicator must be S or H');

@@ -24,6 +24,16 @@ Tooltip: “Planned amounts shared across purchase order account assignments exa
 
 The initial scope expressions, scope maintainers and optional IT scope are not specified. This implementation requires an explicit HALF_EVEN setting and an explicit saved scope document; it supplies no implicit business default. Finance's live-use decision on preserving each return share's sign is deferred to step 6.2. WBS hierarchy expansion, G/L ranges, storage, audit and actual allocation remain open.
 
+## Non-positive share diagnostic (aggregates only; policy unchanged)
+
+Rule A4 still refuses a split whose chosen distribution (`SINGLE`/`PERCENT`/`QUANTITY`/`VALUE`, in that precedence) yields a zero or negative account-row weight. The refusal is not loosened: no equal split, no normalisation, no dropping of rows and nothing is moved to Unassigned. The treatment of zero/negative weights remains **OPEN for an owner/Finance decision** (handover P5); until that decision is recorded, the refusal stands and these tests stay.
+
+What changed is only the refusal's text in the load build (`buildAllocationFromLoad`). Instead of naming the PO line, the build now scans every selected line's chosen weights, aggregates the offending lines per company and distribution, and refuses once with counts only, for example:
+
+`Allocation: 2 PO line(s) in company S001 have an account line with no positive quantity share (QUANTITY split; rows positive 3 / zero 1 / negative 0 / blank 0; total weight positive; line conservation true)`
+
+Per company and distribution the diagnostic carries: the number of affected PO lines; the account-row counts by weight sign (positive / zero / negative / blank) over those lines; whether the summed chosen weight is positive, zero or negative (`total weight …`); and `line conservation true` when every affected line's chosen weights total positive (a positive proportional denominator), otherwise `false`. The message starts with `Allocation:` and names the offending distribution. It contains no PO number, line key, share, amount or currency — counts, the company code and the distribution kind only. A blank chosen weight never reaches this diagnostic: it refuses through the named `blank_amount_text` problem (`EKKN`, its field, company and line in the problem record), exactly as before. Which lines are selected and which are allocated is unchanged; a fully positive split allocates exactly as before.
+
 ## Parity and evidence
 
 `parity/allocation/expected.json` is a synthetic golden derived from reference `datastore.allocation.split` / `planned_allocation` at commit `0446c82` and synthetic values; `test/allocation.test.js` checks it, including the negative and positive sub-cent split edge cases and a scope that selects the positive first share. Reference tests: `tests/test_allocation.py`, `tests/test_scopes.py`. No SAP evidence or business data is used. Real-data certification requires SAP source evidence and owner/Finance confirmation.

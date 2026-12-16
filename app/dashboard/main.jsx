@@ -109,6 +109,8 @@ function App({ pages }) {
   const searchButtonRef = useRef(null);
   const mobileMenuButtonRef = useRef(null);
   const mainContentRef = useRef(null);
+  const reportHeadingRef = useRef(null);
+  const pendingReportHeadingFocusRef = useRef(false);
   const sidebarRef = useRef(null);
   const skipLinkRef = useRef(null);
 
@@ -135,7 +137,7 @@ function App({ pages }) {
     || (route.name === 'report' && !selectedPage)
     || (route.name === 'admin' && !selectedPage)
     || (route.name === 'upcoming' && !selectedUpcoming);
-  const showScope = !isNotFound && route.name !== 'area' && !selectedPage?.scopeFree && !selectedUpcoming;
+  const showScope = !isNotFound && route.name !== 'area' && route.name !== 'reports' && !selectedPage?.scopeFree && !selectedUpcoming;
   const currentAreaId = route.name === 'area' ? route.id
     : selectedPage?.kind === 'report' ? selectedPage.area : null;
   const pagesByArea = orderedAreas.map((area) => ({
@@ -199,6 +201,16 @@ function App({ pages }) {
       }
       return next;
     });
+  }, [route, selectedPage]);
+
+  // A report opened from the library (navigateById with focusReportHeading)
+  // moves keyboard focus to the new page's heading once the route renders;
+  // other navigation keeps its existing focus rules.
+  useEffect(() => {
+    if (!pendingReportHeadingFocusRef.current || !selectedPage) return;
+    pendingReportHeadingFocusRef.current = false;
+    const frame = requestAnimationFrame(() => reportHeadingRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [route, selectedPage]);
 
   useEffect(() => {
@@ -290,15 +302,18 @@ function App({ pages }) {
 
   // Shim for existing onNavigate/upcoming/scope-apply/palette callers:
   // an id becomes its hash route (registered page, area, NAV item or upcoming).
-  const navigateById = (id) => {
+  const navigateById = (id, options) => {
+    const focusReportHeading = options?.focusReportHeading === true;
     const moveFocus = paletteOpen || menuOpen || route.name === 'upcoming';
     const destination = upcoming.find((entry) => entry.id === id);
     if (destination) {
-      const parent = destination.admin ? destination.parent : destination.parent === 'reports' ? 'reports' : 'areas';
+      // Non-admin upcoming entries go back to the Reports library: the old
+      // 'areas' page is retired, so it must never be a back target again.
+      const parent = destination.admin ? destination.parent : 'reports';
       const currentId = route.name === 'report' ? route.id
         : route.name === 'information' ? 'information'
           : route.name === 'admin' ? selectedPage?.id : route.name;
-      setUpcomingBack(['areas', 'reports', 'settings', 'home'].includes(currentId) ? currentId
+      setUpcomingBack(['reports', 'settings', 'home'].includes(currentId) ? currentId
         : currentId === destination.parent && destination.admin ? currentId : parent);
       navigateTo({ name: 'upcoming', id }, true);
       return;
@@ -309,7 +324,8 @@ function App({ pages }) {
     }
     const page = registered.find((candidate) => candidate.id === id);
     if (page) {
-      navigateTo(page.kind === 'admin' ? { name: 'admin', id } : { name: 'report', id }, moveFocus);
+      if (focusReportHeading) pendingReportHeadingFocusRef.current = true;
+      navigateTo(page.kind === 'admin' ? { name: 'admin', id } : { name: 'report', id }, focusReportHeading ? false : moveFocus);
       return;
     }
     if (id === 'home' || id === 'needs' || id === 'reports' || id === 'settings') {
@@ -490,7 +506,7 @@ function App({ pages }) {
           </section>}
 
           {selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
-            <h1>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
+            <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
               ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>

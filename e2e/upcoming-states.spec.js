@@ -36,6 +36,32 @@ test('the no-receipt destination is searchable as Upcoming', async ({ page }) =>
   await expect(page.getByRole('heading', { name: 'PO lines with no receipt' })).toBeVisible();
   await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
 });
+test('upcoming opened from a report or area route goes back to the Reports library', async ({ page }) => {
+  // Regression: the retired 'areas' page must not be the back target. From a
+  // report route (and likewise from an area route, whose id is not a back
+  // target either) palette-opened upcoming entries fall back to Reports.
+  await openReport(page, 'Invoiced');
+  await expect(page.getByRole('heading', { level: 1, name: 'Invoiced' })).toBeVisible();
+  await page.getByRole('button', { name: /Search/ }).click();
+  await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Vendors 360');
+  await page.getByRole('dialog').getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();
+  await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Reports' }).click();
+  await expect(page).toHaveURL(/#\/reports$/);
+  await expect(page.getByRole('region', { name: 'Reports library' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toHaveCount(0);
+
+  await page.evaluate(() => { globalThis.location.hash = '#/area/payables'; });
+  await expect(page.getByRole('heading', { level: 1, name: 'Payables' })).toBeVisible();
+  await page.getByRole('button', { name: /Search/ }).click();
+  await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Vendors 360');
+  await page.getByRole('dialog').getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();
+  await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Reports' }).click();
+  await expect(page).toHaveURL(/#\/reports$/);
+  await expect(page.getByRole('region', { name: 'Reports library' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toHaveCount(0);
+});
 test('coming later lives in the library collapsed lists and the palette, never the tree', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();

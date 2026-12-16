@@ -24,6 +24,7 @@ test('lists each area with its published reports and collapsed coming-later list
   });
 
   const library = await openReportsLibrary(page);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(page.getByRole('heading', { level: 1, name: 'Reports' })).toBeVisible();
   await expect(page.getByText('Report library', { exact: true })).toBeVisible();
   await expect(library.locator('.library-area-card')).toHaveCount(5);
@@ -97,7 +98,9 @@ test('registered report actions work by keyboard and the library fits small scre
   await invoiced.focus();
   await expect(invoiced).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Invoiced' })).toBeVisible();
+  const invoicedHeading = page.getByRole('heading', { level: 1, name: 'Invoiced' });
+  await expect(invoicedHeading).toBeVisible();
+  await expect(invoicedHeading).toBeFocused();
   await expect(page).toHaveURL(/#\/report\/invoiced$/);
 
   await page.evaluate(() => { globalThis.location.hash = '#/reports'; });

@@ -4,7 +4,9 @@
 // shell's onNavigate, and the reports themselves load under the chosen scope as before.
 //
 // Props: pages (the shell's registered page list), areas (AREAS from areas.js), upcoming (the
-// upcoming.jsx entries) and onNavigate(pageId). Published reports (kind 'report') are grouped
+// upcoming.jsx entries) and onNavigate(pageId, options). Report buttons pass
+// { focusReportHeading: true } so the shell moves keyboard focus to the opened
+// report's heading; coming-later entries call it with the page id only. Published reports (kind 'report') are grouped
 // by their registered area; counts are computed from that data, never hard-coded, and a page
 // id already rendered under an earlier area is not rendered again, so no report is listed
 // twice on this screen.
@@ -105,7 +107,7 @@ export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNaviga
                     return (
                       <li key={page.id}>
                         <button type="button" className="report-card library-report"
-                          aria-label={`Open ${page.title} report`} onClick={() => onNavigate?.(page.id)}>
+                          aria-label={`Open ${page.title} report`} onClick={() => onNavigate?.(page.id, { focusReportHeading: true })}>
                           <span className="library-report-copy">
                             <strong>{page.title}</strong>
                             {definition && <small>{definition}</small>}

@@ -70,6 +70,8 @@ Evidence levels: **VERIFIED** (seen in QAS data or a run log), **CODE** (read in
 
 ## 5. Implementation plan for OpenCode
 
+> **Superseded by section 11** (after Codex's review, 16 Dec). Kept for the file lists.
+
 Order matters: S1 and S2 first, then the measure slices in any order. One PR per slice. Each PR states which DQ IDs
 it closes.
 
@@ -109,6 +111,8 @@ If DQ-1's 4 ZB POs have goods receipts, Received will stop on the next rebuild b
 `SELECT COUNT(*) FROM JOD_PILOT.EKBE b JOIN JOD_PILOT.EKKO k ON k.EBELN = b.EBELN AND k.MANDT = b.MANDT WHERE b.VGABE = '1' AND LENGTH(TRIM(k.WAERS)) = 0;`
 
 ## 7. Owner and Finance decisions (do not block S1-S6)
+
+> **Superseded by section 11.3.**
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -186,3 +190,48 @@ LIST, BUCKET or SAP DEFAULT, and a test makes sure no row disappears without a n
 
 Slices to add to section 5: **S9** catalogue + `RunProblem` + `RunProblems` table + tests (server); **S10** Data
 Feeds panel and the download (screen, OpenCode's lane). S9 should land before S3-S7 so each slice uses it.
+
+## 11. After Codex's review (16 Dec): what changed, and the final plan
+
+Codex approved the four outcomes and asked for four changes. Claude agrees with all four; the reasons and the
+one nuance are below. **Where this section differs from sections 3-7 and 10, this section wins.**
+
+### 11.1 Codex's points and Claude's position
+
+| # | Codex | Claude | Change to the plan |
+|---|---|---|---|
+| 1 | Ship exclusions and reconciliation together. Reconcile counts and amounts separately; if the money cannot be reconciled, hold the new result and keep the last-good figure live. A PO with no date is "period unknown", never forced into FY2025 | **Agree.** Listing a row explains a line count, not an amount. Holding is already how a not-published measure behaves (last-good stays live); it needs a test per measure. Nuance: a row with no currency has no currency group on either side, so the control must report it as its own "unvalued" line (count only) rather than pretend it balances | No measure slice ships a LIST without its reconciliation in the same PR. Section 3's "include it in the control equation" means counts; amounts are reconciled per currency and unvalued rows are reported as count-only. Blank mandatory date = `period unknown` bucket, outside every period total |
+| 2 | Don't approve D3 just to make Received match. Compare exact receipt keys first; then decide whether a bad PO line drops all its receipts. Reuse the eligibility decision, not the ledger's valuation | **Agree.** The D3 cause in project notes was always labelled a hypothesis. Section 4 DQ-14 and S4 overstated it | Received starts with a diagnosis step (key-level diff of a few of the 49 groups), then D3, then the build change. Received reuses the ledger's **eligibility** (which lines are in), keeps its own valuation |
+| 3 | Defaults field by field: all-zeros is blank only for named fields; a real zero amount stays zero. TCURX two-decimal default only when the currency is valid and the TCURX extract is known complete | **Agree.** Section 3's wording was too broad | Blank-normalising list is explicit: all-zero = blank only for `PS_PSP_PNR` (WBS key) and DATS fields (`00000000`). Amounts are never blank-normalised. The TCURX default applies only if the currency is 3 capitals **and** this load's `LoadLog` row for TCURX has `status = ok` and `source_rows = loaded_rows > 0`; otherwise STOP `reference table incomplete` |
+| 4 | Protect diagnostics: useful summary without document details; server-side role and company scope on drill-down and downloads; audit exports; retention; no double counting on retry or rebuild; a failed build still leaves a record after rollback | **Agree.** Section 10 had roles and audit but not company scope, retention, idempotence or rollback | `RunProblems` keyed by `run_id`, written in its own transaction after the build transaction rolls back; a rebuild is a new run, so nothing is counted twice; notes by `load_id` are cleared by the rebuild's existing CORE clean-up (`load/rebuild.ts`). Drill-down and download filtered by the user's companies on the server (same scope code as the measures). Retention: same as the run (proposal 90 days, decision D6) |
+
+### 11.2 Final slice order for OpenCode
+
+Each slice is one PR, synthetic data only, independent review, merge commit. A slice that changes a STOP into a
+LIST must contain its reconciliation and a "last-good stays live" test.
+
+| Order | Slice | Content | Closes |
+|---|---|---|---|
+| 1 | F1 Shared helpers | `srv/source-values.ts` with the explicit field list (11.1 #3), `currencyPlaces` with the TCURX completeness check, used by every build. **Behaviour-preserving**: existing tests unchanged and green | DQ-4, DQ-10 |
+| 2 | F2 Diagnostics foundation | Problem catalogue (`srv/run-problems.ts`), `RunProblem` error type, `jod.load.RunProblems` (written outside the build transaction), `jod.core.DataNotes`, rebuild registration, idempotence and rollback tests. No measure changes behaviour yet; existing throws are wrapped with a code | section 10 items 1-2, 11.1 #4 |
+| 3 | F3 Received diagnosis | Use F2 to record the receipt keys that differ in the control-mismatch groups (synthetic test; on QAS it runs in the next rebuild). Output feeds decision D3 | DQ-25 for Received |
+| 4 | F4 Received end to end | After D3: reuse ledger eligibility, LIST blank currency / no rate / history currency, reconcile counts and amounts, hold on money mismatch with last-good live | DQ-1, DQ-3, DQ-5, DQ-14 (Received) |
+| 5 | F5 PO ledger family | Own reason for blank PO currency, `period unknown` for blank `BEDAT`, `No supplier` bucket, with reconciliation for Committed, Open commitment, PO counts | DQ-1, DQ-6, DQ-7 (ledger) |
+| 6 | F6 Paid, Invoiced, DPC | Blank document currency LISTED (D1 conservative: whole line out, held if money does not reconcile), blank posting date `period unknown`, blank `BLART` counted | DQ-2, DQ-7, DQ-8 |
+| 7 | F7 Named STOPs | Malformed values, blank amounts, ambiguous rates, orphans inside one year: catalogue code, plain sentence, records | DQ-9, DQ-16, DQ-18, DQ-21 |
+| 8 | F8 Data Feeds panel and run log | Plain sentence, fix, count, first 20 records, scoped server-side; audited CSV download; retention job | section 10 items 3-5 |
+| later | F9 | DQ-17, 19, 20, 22, 23, 24 as each appears in the 2012-2026 load | |
+
+Not to build yet: a "publish Partial" rule (D2).
+
+### 11.3 Open decisions
+
+| # | Who | Question | Recommendation |
+|---|---|---|---|
+| D1 | Finance | A line with no document currency: leave it out, or count it on the local basis only? | Leave it out for now (conservative, as Codex says) |
+| D2 | Finance | When rows are listed, what can still be published and what must be held? | Hold until Finance sets the rule; do not build "Partial" yet |
+| D3 | Owner/Finance, after F3 | If one receipt of a PO line cannot be valued, are the line's other receipts still counted? | Decide on F3's evidence, not before |
+| D4 | MM owner | The 4 ZB POs with no currency on QAS: real documents to fix in SAP, or test artefacts? | Ask; the app lists them either way |
+| D5 | Owner | Who may see record-level problems (PO numbers) on Data Feeds and download the run log? | Admin and technical roles, scoped to their companies |
+| D6 | Owner | How long are run problems and run logs kept? | As long as the run record; propose 90 days |
+

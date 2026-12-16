@@ -89,7 +89,12 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
   await expect(panel.getByText('Data version 7')).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000000 00010 2025 5100000000 000001 00 125.000000 EUR 137.500000 USD' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000200 00010 2025 5100000200 000001 00 -0.010000 EUR -0.011000 USD' })).toHaveCount(0);
-  await expect(panel.getByRole('button', { name: 'More events' })).toBeVisible();
+  // Overview shows the first loaded events; paging lives on the Rows tab and
+  // exports live only on the Exports tab.
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('button', { name: 'View full rows table' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'More events' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
   await expect(panel.getByText(/total/i)).toHaveCount(0);
 
@@ -103,6 +108,9 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
   expect(listRequests[0].search.get('$filter')).toBe('posting_date ge 2025-01-01 and posting_date le 2025-01-31');
   expect(listRequests[0].search.get('$select')).not.toContain('company_name');
   expect(listRequests[0].search.has('expected_version')).toBe(false);
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('button', { name: 'More events' })).toBeVisible();
   await panel.getByRole('button', { name: 'More events' }).click();
   await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000200 00010 2025 5100000200 000001 00 -0.010000 EUR -0.011000 USD' })).toBeVisible();
   const laterPages = requests.filter(({ path }) => path.endsWith('/Events'));
@@ -130,6 +138,8 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
   expect(await violations(panel)).toEqual([]);
 
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
   for (const [name, filename] of [['Export CSV', 'jod_received_v7.csv'], ['Export Excel', 'jod_received_v7.xlsx']]) {
     const download = page.waitForEvent('download');
     await panel.getByRole('button', { name }).click();
@@ -154,6 +164,9 @@ test('an empty Events response stays unknown and has no versioned export', async
   await expect(panel.getByText('No event version was returned for this scope.')).toBeVisible();
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
   await expect(panel.getByText('$0')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+  await expect(panel.getByText(/Exports are available when a versioned event list is shown/)).toBeVisible();
 });
 
 test('Received works without a date range and keeps the export dates paired', async ({ page }) => {
@@ -164,6 +177,7 @@ test('Received works without a date range and keeps the export dates paired', as
   await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000000 00010 2025 5100000000 000001 00 125.000000 EUR 137.500000 USD' })).toBeVisible();
   const read = requests.find(({ path }) => path.endsWith('/Events'));
   expect(read.search.has('$filter')).toBe(false);
+  await page.getByRole('tab', { name: 'Exports' }).click();
   const download = page.waitForEvent('download');
   await panel.getByRole('button', { name: 'Export CSV' }).click();
   expect((await download).suggestedFilename()).toBe('jod_received_v7.csv');
@@ -179,6 +193,7 @@ test('a version change during pagination or export withholds the prior Received 
   await openReceived(page);
   const panel = page.getByRole('region', { name: 'Received report' });
   await expect(panel.getByText('Data version 7')).toBeVisible();
+  await page.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('button', { name: 'More events' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
@@ -188,9 +203,49 @@ test('a version change during pagination or export withholds the prior Received 
 
   await page.unroute(/\/odata\/v4\/received\//);
   await mockReceived(page, { rows: createEvents(1), failExportOnce: true });
+  await page.getByRole('tab', { name: 'Exports' }).click();
   const downloadButton = panel.getByRole('button', { name: 'Export CSV' });
   await downloadButton.click();
   await expect(panel.getByRole('alert')).toContainText('Previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+});
+
+test('a row drawer slice filters rows on the server and clearing it restores the date filter', async ({ page }) => {
+  await mockReceived(page, { rows: createEvents(1) });
+  await openReceived(page);
+  const panel = page.getByRole('region', { name: 'Received report' });
+  await expect(panel.getByText('Data version 7')).toBeVisible();
+
+  // The PO document button opens the drawer with the event's exact facts.
+  await panel.getByRole('button', { name: '4500000000', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Received event details' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('125.000000 EUR')).toBeVisible();
+  await expect(dialog.getByText('137.500000 USD')).toBeVisible();
+
+  // The drawer slice re-queries Events on the server: posting dates plus
+  // company and document currency in one $filter.
+  const slicedResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/received/Events?'));
+  await dialog.getByRole('button', { name: 'Filter rows by this company and document currency' }).click();
+  const slicedFilter = new URL((await slicedResponse).url()).searchParams.get('$filter');
+  expect(slicedFilter).toBe("posting_date ge 2025-01-01 and posting_date le 2025-01-31 and company_code eq 'S001' and currency_document eq 'EUR'");
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+
+  // Clearing the slice restores the posting-date-only query.
+  const clearedResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/received/Events?'));
+  await page.getByRole('button', { name: 'Clear slice filter' }).click();
+  expect(new URL((await clearedResponse).url()).searchParams.get('$filter'))
+    .toBe('posting_date ge 2025-01-01 and posting_date le 2025-01-31');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
+
+  // The company code button in the table sets the same slice.
+  const companyResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/received/Events?'));
+  await panel.getByRole('button', { name: 'S001', exact: true }).click();
+  const companyFilter = new URL((await companyResponse).url()).searchParams.get('$filter');
+  expect(companyFilter).toContain("company_code eq 'S001'");
+  expect(companyFilter).toContain("currency_document eq 'EUR'");
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
 });

@@ -3,7 +3,8 @@
 // styles.css; everything prefixed `area-` here is local to this page.
 export default `
 .area-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s4); align-items: start; }
-.area-main { display: grid; gap: var(--s4); min-width: 0; }
+.area-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); min-width: 0; }
+.area-main > * { min-width: 0; }
 .area-side { display: grid; gap: var(--s4); align-content: start; min-width: 0; }
 .area-side h2 { margin: 0 0 var(--s3); font-size: 14px; }
 .area-side p { margin: 0 0 var(--s3); font-size: 12px; color: var(--muted); line-height: 1.6; }
@@ -56,6 +57,9 @@ export default `
 }
 @media (max-width: 680px) {
   .area-charts { grid-template-columns: 1fr; }
-  .area-bar-row { grid-template-columns: minmax(82px, 1fr) minmax(64px, 1fr) minmax(58px, auto); gap: var(--s2); font-size: 10px; }
+  .area-bar-row { grid-template-columns: minmax(52px, 1fr) minmax(36px, 1fr) minmax(44px, auto); gap: var(--s2); font-size: 10px; }
+  .headline-band { flex-wrap: wrap; }
+  .headline-band .txt { min-width: 0; }
+  .area-headline-figures p { overflow-wrap: anywhere; }
 }
 `;

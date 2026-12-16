@@ -1,10 +1,8 @@
 // Home: Financial overview (UI revamp V2 plan section 4.2; decisions D1, D3, D4).
 //
-// COMPONENT slice only: this file is not imported by main.jsx yet. Shell wiring
-// lands after UI-3 merges (replace the welcome panel, retire pages/today, hash
-// route #/home). Nothing here is bundled until that slice imports it.
+// Wired by the shell at #/home (UI-15 replaced the welcome panel).
 //
-// Wiring contract for the next slice:
+// Wiring contract:
 //   <HomePage view={view} onNavigate={onNavigate} areas={areas} needsYouCount={n} />
 //   - view: null when no scope is chosen, else { companies, from, to } as the
 //     shell already builds it ('all' or a comma-joined company list; from/to
@@ -23,8 +21,8 @@
 //     used. No area card carries a figure.
 //   - needsYouCount: optional published-check count. The Needs you panel is
 //     rendered only when this prop is provided and greater than zero; when it
-//     is absent or zero the panel is omitted entirely (plan section 4.5: today
-//     no check is published, so no count is ever shown from the design).
+//     is absent or zero the panel is omitted entirely (plan section 4.5: an
+//     unpublished check yields no count, never a design number).
 //
 // Rules kept (plan section 2): the browser only formats. Every money figure
 // below is the exact string the service returned, rendered verbatim; nothing
@@ -157,7 +155,7 @@ function coverageMeta(data, noDates, selectedLabel) {
 }
 
 // Shared loading / unpublished / error block for a panel. Loading and 424 are
-// role=status; other failures are an alert with a refresh (pages/today wording).
+// role=status; other failures are an alert with a refresh.
 function PanelStatus({ label, state, onRefresh }) {
   if (state.loading) return <p role="status" className="home-status">Loading {label.toLowerCase()}…</p>;
   if (isUnpublished(state.error)) {
@@ -465,15 +463,15 @@ function TrendPanel({ state, onOpen, onRefresh, onLoadMore }) {
                 return (
                   <button type="button" className="home-bar-row" key={`${group.key}|${periodKey(row)}`}
                     title={exact}
-                    aria-label={`Open Fiscal Trend report: ${group.company_code} ${basisLabel(group.basis)} ${group.currency} `
-                      + `${originLabel(group.origin)} ${periodLabel(row)}: ${row.total} ${row.currency}`}
+                    aria-label={`${periodLabel(row)}: ${row.total} ${row.currency}. Open the Fiscal Trend report: `
+                      + `${group.company_code} ${basisLabel(group.basis)} ${group.currency} ${originLabel(group.origin)}.`}
                     onClick={() => onOpen('fiscal-trend')}>
                     <span className="home-bar-label">{periodLabel(row)}</span>
                     <span className="home-bar-track" aria-hidden="true">
                       <span className={`home-bar-fill${negative ? ' negative' : ''}`}
                         style={{ width: `${barWidthPct(row.total, largest, scale)}%`, background: SERIES_COLOURS[groupIndex % SERIES_COLOURS.length] }} />
                     </span>
-                    <span className="home-bar-value">{row.total} {row.currency}</span>
+                    <span className="home-bar-value">{' '}{row.total} {row.currency}</span>
                   </button>
                 );
               })}
@@ -585,13 +583,13 @@ function DonutPanel({ pair, onOpen, onRefresh }) {
               {group.buckets.map((bucket, index) => (
                 <li key={bucket.bucket}>
                   <button type="button" title={`Exact amount as returned: ${bucket.amount} ${group.currency}`}
-                    aria-label={`Open Invoiced report: ${BUCKET_LABELS[bucket.bucket] ?? bucket.bucket} `
-                      + `${group.company_code} ${basisLabel(group.basis)} ${group.currency}: ${bucket.amount} ${group.currency}`}
+                    aria-label={`${BUCKET_LABELS[bucket.bucket] ?? bucket.bucket}: ${bucket.amount} ${group.currency}. `
+                      + `Open the Invoiced report: ${group.company_code} ${basisLabel(group.basis)} ${group.currency}.`}
                     onClick={() => onOpen('invoiced')}>
                     <span className="home-dot" aria-hidden="true"
                       style={{ background: SERIES_COLOURS[index % SERIES_COLOURS.length] }} />
                     <span>{BUCKET_LABELS[bucket.bucket] ?? bucket.bucket}</span>
-                    <span className="home-legend-amount">{bucket.amount} {group.currency}</span>
+                    <span className="home-legend-amount">{' '}{bucket.amount} {group.currency}</span>
                   </button>
                 </li>
               ))}
@@ -636,15 +634,15 @@ function CompanyPanel({ pair, onOpen, onRefresh }) {
               <button type="button" className="home-bar-row"
                 key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin}`}
                 title={`Exact amount as returned: ${item.total} ${item.currency}`}
-                aria-label={`Open Invoiced report: ${item.company_code} ${basisLabel(item.basis)} ${item.currency} `
-                  + `${originLabel(item.origin)}: ${item.total} ${item.currency}`}
+                aria-label={`${item.company_code} · ${basisLabel(item.basis)} · ${originLabel(item.origin)}: `
+                  + `${item.total} ${item.currency}. Open the Invoiced report.`}
                 onClick={() => onOpen('invoiced')}>
                 <span className="home-bar-label">{item.company_code} · {basisLabel(item.basis)} · {originLabel(item.origin)}</span>
                 <span className="home-bar-track" aria-hidden="true">
                   <span className={`home-bar-fill${negative ? ' negative' : ''}`}
                     style={{ width: `${barWidthPct(item.total, largest, scale)}%` }} />
                 </span>
-                <span className="home-bar-value">{item.total} {item.currency}</span>
+                <span className="home-bar-value">{' '}{item.total} {item.currency}</span>
               </button>
             );
           })}
@@ -705,7 +703,7 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
   const onOpen = (target) => { if (typeof onNavigate === 'function') onNavigate(target); };
 
   // Invoiced summary and its supplier-class breakdown, pinned to the summary
-  // version (the pages/today flow). A breakdown version conflict withholds
+  // version. A breakdown version conflict withholds
   // the invoiced-derived panels; other breakdown failures keep the summary.
   useEffect(() => {
     if (!hasScope) return undefined;
@@ -903,10 +901,10 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
             <div className="home-areas">
               {areaList(areas).map((area) => (
                 <button type="button" className="card hoverable home-area" key={area.id}
-                  aria-label={`Open ${area.name} area overview`} onClick={() => onOpen(`area:${area.id}`)}>
+                  aria-label={`${area.name}${area.blurb ? ` ${area.blurb}` : ''} Open area overview`} onClick={() => onOpen(`area:${area.id}`)}>
                   <span className="home-area-name">{area.name}</span>
-                  {area.blurb && <span className="home-area-blurb">{area.blurb}</span>}
-                  <span className="home-area-open" aria-hidden="true">Open area ›</span>
+                  {area.blurb && <span className="home-area-blurb"> {area.blurb}</span>}
+                  <span className="home-area-open" aria-hidden="true"> Open area ›</span>
                 </button>
               ))}
             </div>

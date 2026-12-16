@@ -5,8 +5,11 @@ import { json } from './api.js';
 import { AREAS, areaById, areaName } from './areas.js';
 import { ReportsLibrary } from './library.jsx';
 import { buildHash, hashForArea, parseHash } from './router.js';
+import { AreaPage } from './area-page.jsx';
+import { HomePage } from './home.jsx';
+import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
 import { SettingsPage } from './settings.jsx';
-import { upcoming, UpcomingBadge, UpcomingLinks, UpcomingPage } from './upcoming.jsx';
+import { upcoming, UpcomingLinks, UpcomingPage } from './upcoming.jsx';
 import AdminHub, { adminPageAllowed } from './admin.jsx';
 
 const NAV = [
@@ -19,6 +22,14 @@ const NAV = [
 
 const adminUpcoming = upcoming.filter((entry) => entry.admin);
 const orderedAreas = [...AREAS].sort((a, b) => a.order - b.order);
+// upcoming.jsx groups its entries by a legacy parent name. A parent naming
+// an area maps to that area; 'finance' maps to Group finance. Anything else
+// (operations, reports, administration) has no area page and stays in the
+// Reports library and palette only.
+const upcomingAreaFor = (entry) => {
+  if (entry.parent === 'finance') return 'group-finance';
+  return areaById.has(entry.parent) ? entry.parent : null;
+};
 const RECENT_KEY = 'jod-recent-reports';
 
 function loadRecentIds() {
@@ -102,6 +113,8 @@ function App({ pages }) {
   });
   const [upcomingBack, setUpcomingBack] = useState('reports');
   const [scopeRun, setScopeRun] = useState(0);
+  const [needsYou, setNeedsYou] = useState(null);
+  const needsYouCacheRef = useRef(new Map());
   const [theme, setTheme] = useState(() => localStorage.getItem('jod-theme') || 'light');
   const [menuPosition, setMenuPosition] = useState(() => localStorage.getItem('jod-menu') || 'left');
   const [compactHeader, setCompactHeader] = useState(() => localStorage.getItem('jod-header') === 'compact');
@@ -163,11 +176,23 @@ function App({ pages }) {
     || (route.name === 'report' && !selectedPage)
     || (route.name === 'admin' && !selectedPage)
     || (route.name === 'upcoming' && !selectedUpcoming);
-  // Admin pages are global (no company scope applies), so admin routes show
-  // no scope panel: the hub and the page's own heading are the only headings.
-  // The Reports library is company-independent too, so its route is likewise
-  // scope-free (UI-6); suppressing the panel does not suppress the library.
-  const showScope = !isNotFound && route.name !== 'area' && route.name !== 'reports' && route.name !== 'admin' && !selectedPage?.scopeFree && !selectedUpcoming;
+  // Home, area and Needs you pages fetch scoped data themselves, so the
+  // scope controls work there too; suppression stays for not-found,
+  // upcoming, scope-free, admin and Reports library pages. Admin pages are
+  // global (no company scope applies), so admin routes show no scope panel
+  // either: the hub and the page's own heading are the only headings there.
+  // The Reports library is company-independent too (UI-6), so its route is
+  // likewise scope-free; suppressing the panel does not suppress the library.
+  const showScope = !isNotFound && route.name !== 'reports' && route.name !== 'admin' && !selectedPage?.scopeFree && !selectedUpcoming;
+  const needsYouPublished = needsYou?.state === 'published' ? needsYou : null;
+  const needsYouCount = needsYouPublished?.count;
+  const areaReports = routeArea
+    ? treePages.filter((page) => page.area === routeArea.id).map((page) => ({ id: page.id, title: page.title }))
+    : [];
+  const areaComingLater = routeArea
+    ? upcoming.filter((entry) => !entry.admin && upcomingAreaFor(entry) === routeArea.id)
+      .map((entry) => ({ id: entry.id, title: entry.title }))
+    : [];
   const currentAreaId = route.name === 'area' ? route.id
     : selectedPage?.kind === 'report' ? selectedPage.area : null;
   const pagesByArea = orderedAreas.map((area) => ({
@@ -208,6 +233,34 @@ function App({ pages }) {
         : { roles: [], error: failure });
     }
   }, []);
+
+  // One published-check read per company selection, shared by the nav badge,
+  // Home and the area panels. Cached by companies (the check ignores dates),
+  // so re-applying a scope or returning to a route does not refetch.
+  // Unpublished checks cache as null: no badge, never a zero. A thrown
+  // failure is not cached, so re-applying the scope retries it.
+  useEffect(() => {
+    if (!view?.companies) { setNeedsYou(null); return undefined; }
+    const key = view.companies;
+    if (needsYouCacheRef.current.has(key)) {
+      setNeedsYou(needsYouCacheRef.current.get(key));
+      return undefined;
+    }
+    setNeedsYou(null);
+    const controller = new AbortController();
+    let cancelled = false;
+    fetchNeedsYou(view, controller.signal)
+      .then((result) => {
+        if (cancelled) return;
+        needsYouCacheRef.current.set(key, result);
+        setNeedsYou(result);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setNeedsYou(null);
+      });
+    return () => { cancelled = true; controller.abort(); };
+  }, [view]);
 
   useEffect(() => {
     json('odata/v4/companies/myCompanies()').then(async (result) => {
@@ -407,6 +460,17 @@ function App({ pages }) {
     navigateTo({ name: 'notFound' }, moveFocus);
   };
 
+  // Home uses one target convention: a page id, 'needs', or 'area:<id>'.
+  // Page and NAV ids go through navigateById; an area target hashes straight
+  // to the area route (navigateById takes bare area ids, not 'area:<id>').
+  const navigateFromHome = (target) => {
+    if (typeof target === 'string' && target.startsWith('area:')) {
+      navigateTo({ name: 'area', id: target.slice('area:'.length) });
+      return;
+    }
+    navigateById(target);
+  };
+
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
 
@@ -425,10 +489,14 @@ function App({ pages }) {
           {navItems.map((item) => {
             const active = route.name === item.id
               || (item.id === 'information' && selectedPage?.id === 'information');
+            const badgeCount = item.id === 'needs' && needsYouPublished?.count > 0 ? needsYouPublished.count : 0;
             return (
               <button key={item.id} className={`nav-link${active ? ' active' : ''}`}
-                type="button" aria-label={item.label} onClick={() => navigateById(item.id)} aria-current={active ? 'page' : undefined}>
+                type="button"
+                aria-label={badgeCount ? `${item.label}, ${badgeCount} incomplete-origin group${badgeCount === 1 ? '' : 's'}` : item.label}
+                onClick={() => navigateById(item.id)} aria-current={active ? 'page' : undefined}>
                 <span className="nav-icon" aria-hidden="true">{item.icon}</span><span className="nav-label">{item.label}</span>
+                {badgeCount > 0 && <span className="badge illus" aria-hidden="true">{badgeCount}</span>}
               </button>
             );
           })}
@@ -529,7 +597,7 @@ function App({ pages }) {
               <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
               <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => setScopeOpen(false)}>×</button></div>
             {error && <p role="alert" className="inline-error">{error.message}</p>}
-            {companies ? <CompanyPicker companies={companies} view={view} onApply={(next) => { setView(next); setScopeRun((run) => run + 1); setScopeOpen(false); if (!selectedPage && reportPages[0]) navigateById(reportPages[0].id); }} />
+            {companies ? <CompanyPicker companies={companies} view={view} onApply={(next) => { setView(next); setScopeRun((run) => run + 1); setScopeOpen(false); if (!selectedPage && reportPages[0] && route.name !== 'home' && route.name !== 'area' && route.name !== 'needs') navigateById(reportPages[0].id); }} />
               : !error && <p role="status" className="muted">Loading company codes…</p>}
           </section>}
 
@@ -538,34 +606,17 @@ function App({ pages }) {
             <span className="prompt-action">Choose scope →</span>
           </button>}
 
-          {route.name === 'home' && <section className="welcome-panel">
-            <div className="welcome-heading"><div><p className="eyebrow">PROCUREMENT · FINANCE · OPERATIONS</p><h1>Good work starts with a clear view.</h1>
-              <p className="lead">Use the reports to follow purchasing and spend across your selected company codes.</p></div><span className="welcome-art" aria-hidden="true"><span /><span /><span /></span></div>
-            <div className="welcome-footer"><span><i className="availability-dot" />{reportPages.length} registered report{reportPages.length === 1 ? '' : 's'}</span>
-              <button className="button button-primary" type="button" onClick={() => navigateById(reportPages[0]?.id || 'reports')}>
-                Open {reportPages[0]?.title || 'reports'} <span aria-hidden="true">→</span></button></div>
-          </section>}
+          {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}
+            areas={orderedAreas.map((area) => ({ id: area.id, name: area.name, blurb: area.blurb }))}
+            needsYouCount={needsYouCount} />}
 
           {route.name === 'reports' && <ReportsLibrary pages={registered} areas={AREAS} upcoming={upcoming} onNavigate={navigateById} />}
 
-          {route.name === 'needs' && <section className="page-panel panel">
-            <p className="eyebrow">ACTION QUEUE</p><h1>Needs you</h1>
-            <p><UpcomingBadge /></p><p>Scoped exception checks and their actions are not available yet. An empty queue cannot be confirmed.</p>
-          </section>}
+          {route.name === 'needs' && <NeedsYouPage view={view} onNavigate={navigateById} />}
 
-          {routeArea && <section className="page-panel panel area-overview">
-            <p className="eyebrow">Area</p><h1>{routeArea.name}</h1>
-            <p className="muted">{routeArea.blurb}</p>
-            {pagesByArea.find((group) => group.area.id === routeArea.id)?.entries.length
-              ? <div className="report-cards">
-                {pagesByArea.find((group) => group.area.id === routeArea.id)?.entries.map((page) => (
-                  <button key={page.id} type="button" className="report-card" onClick={() => navigateById(page.id)}>
-                    <span className="report-card-icon" aria-hidden="true">▤</span><span><strong>{page.title}</strong><small>Available · opens with the current scope</small></span><span aria-hidden="true">→</span>
-                  </button>
-                ))}
-              </div>
-              : <p className="muted">No reports are published in this area yet.</p>}
-          </section>}
+          {routeArea && <AreaPage areaId={routeArea.id} view={view} reports={areaReports}
+            comingLater={areaComingLater} onNavigate={navigateById}
+            needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} />}
 
           {route.name === 'settings' && <SettingsPage section={route.section} theme={theme}
             menuPosition={menuPosition} compactHeader={compactHeader} onTheme={setTheme}

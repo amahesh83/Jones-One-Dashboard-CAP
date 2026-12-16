@@ -1,5 +1,10 @@
 export default `
 .home { min-width: 0; }
+/* Page-local AA overrides: the shared --sub token on KPI cards, --accent2 on active chips, and
+   --accent2 on the area-card open line all fall short of 4.5:1 as small text in the light theme
+   (axe on the Home spec, both themes). Mixing toward --text darkens in light and lightens in
+   dark, so the same declarations pass in both; the global tokens are untouched. */
+.home .chip.active { color: color-mix(in srgb, var(--accent2) 60%, var(--text)); }
 .home-scope-line { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 860px; }
 .home-scope-line strong { color: var(--text); }
 .home-status { color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
@@ -23,7 +28,7 @@ export default `
 .home-kpi-value { display: block; font-size: 20px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .home-kpi-sub { display: block; color: var(--muted); font-size: 10px; line-height: 1.45; }
 .home-kpi-status { display: block; color: var(--status-text); font-size: 10px; font-weight: 650; line-height: 1.45; }
-.home-kpi-meta { display: block; margin-top: auto; padding-top: 6px; color: var(--sub); font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.home-kpi-meta { display: block; margin-top: auto; padding-top: 6px; color: color-mix(in srgb, var(--sub) 55%, var(--text)); font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
 .home-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
 .home-line-wrap { position: relative; height: 220px; margin: var(--s2) 0; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface-soft); overflow: hidden; }
 .home-line-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -63,7 +68,7 @@ button.home-bar-row:hover { border-color: var(--accent); background: var(--panel
 .home-area { display: block; width: 100%; text-align: left; cursor: pointer; font: inherit; }
 .home-area-name { display: block; font-size: 14px; font-weight: 750; margin-bottom: 4px; }
 .home-area-blurb { display: block; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.home-area-open { display: block; margin-top: 8px; color: var(--accent2); font-size: 11px; font-weight: 700; }
+.home-area-open { display: block; margin-top: 8px; color: color-mix(in srgb, var(--accent2) 65%, var(--text)); font-size: 11px; font-weight: 700; }
 .home-needs-count { font-size: 22px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin: 0 0 6px; }
 .home-customise { margin-top: var(--s4); }
 .home-customise summary { cursor: pointer; font-weight: 700; font-size: 12px; }
@@ -76,7 +81,7 @@ button.home-bar-row:hover { border-color: var(--accent); background: var(--panel
   .home-kpis { grid-template-columns: 1fr; }
   .home-donut-wrap { grid-template-columns: 1fr; }
   .home-donut { margin: 0 auto; }
-  .home-bar-row { grid-template-columns: minmax(84px, .8fr) minmax(70px, 1fr) auto; gap: 6px; font-size: 10px; }
+  .home-bar-row { grid-template-columns: minmax(52px, 1fr) minmax(36px, 1fr) auto; gap: 4px; padding: 6px 4px; font-size: 10px; }
   .home-line-wrap { height: 180px; }
   .home-areas { grid-template-columns: 1fr; }
 }

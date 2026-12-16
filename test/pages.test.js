@@ -64,7 +64,6 @@ const EXPECTED_PAGES = {
   'fiscal-trend': { area: 'group-finance', kind: 'report' },
   'invoiced-by-company': { area: 'group-finance', kind: 'report' },
   information: { area: null, kind: 'reference' },
-  today: { area: null, kind: 'reference' },
   'data-feeds': { area: null, kind: 'admin' },
   snapshots: { area: null, kind: 'admin' },
   'admin-settings': { area: null, kind: 'admin' },

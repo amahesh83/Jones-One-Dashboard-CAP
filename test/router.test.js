@@ -121,7 +121,6 @@ test('anything else is not found', () => {
 
 test('hashForPage sends admin pages to #/admin and other pages to #/report', () => {
   assert.equal(hashForPage({ id: 'invoiced', kind: 'report' }), '#/report/invoiced');
-  assert.equal(hashForPage({ id: 'today', kind: 'reference' }), '#/report/today');
   assert.equal(hashForPage({ id: 'areas', kind: 'reference' }), '#/report/areas');
   assert.equal(hashForPage({ id: 'data-feeds', kind: 'admin' }), '#/admin/data-feeds');
   assert.equal(hashForPage('invoiced'), '#/report/invoiced');

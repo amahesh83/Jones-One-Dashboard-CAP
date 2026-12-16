@@ -77,7 +77,7 @@ test('protected App Router entry loads every tree report from approuter resource
   await mockMyAccess(page);
   await page.goto(origin);
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
   expect(page.url()).toBe(`${origin}/`);
 
   const companies = page.getByRole('checkbox', { name: 'S001' });
@@ -105,7 +105,6 @@ test('protected App Router entry loads every tree report from approuter resource
   // are covered by their own specs), so "every page" is no longer claimed
   // for the tree loop alone.
   for (const [hash, title] of [
-    ['#/report/today', 'Today'],
     ['#/admin', 'Data Feeds'],
   ]) {
     await page.evaluate((nextHash) => { globalThis.location.hash = nextHash; }, hash);
@@ -136,7 +135,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   }));
   await mockMyAccess(page);
   await page.goto(origin);
-  await expect(page.getByRole('heading', { name: 'Good work starts with a clear view.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
   const suppliers = page.getByRole('article', { name: 'Suppliers' });

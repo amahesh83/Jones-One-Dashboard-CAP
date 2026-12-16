@@ -53,16 +53,13 @@ async function openSupplierPoCounts(page, requests) {
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-03-31');
   await page.getByRole('button', { name: 'Show' }).click();
-  // The shell auto-opens Today (the first registered report) on Show, and
-  // Today's own effect reads po-counts/Companies before this test selects
-  // the supplier report. Wait for that transient shell read to be recorded,
-  // then clear the capture so request assertions below describe only reads
-  // made after Suppliers by PO count is selected.
-  await expect(page.getByRole('region', { name: 'Today overview' })).toBeVisible();
-  if (requests) {
-    await expect.poll(() => requests.some(({ path }) => path.endsWith('/Companies'))).toBeTruthy();
-    requests.length = 0;
-  }
+  // Show applies in place on Home (the shell does not auto-nav away from
+  // home/area/needs), and Home reads summaries, not po-counts — so no
+  // transient po-counts read precedes selecting the supplier report. Clear
+  // the capture anyway so request assertions below describe only reads made
+  // after Suppliers by PO count is selected.
+  await expect(page.getByRole('region', { name: 'Financial overview' })).toBeVisible();
+  if (requests) requests.length = 0;
   await expandSuppliers(page);
   await page.getByRole('navigation', { name: 'Registered reports' })
     .getByRole('button', { name: 'Suppliers by PO count', exact: true }).click();

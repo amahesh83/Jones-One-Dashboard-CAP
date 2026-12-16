@@ -232,4 +232,3 @@ test('Suppliers by PO count shows vendor names only when returned and unknown co
   await expect(table.getByRole('row', { name: 'S001 V200 — EUR 2025-01-01 – 2025-01-31 —' })).toBeVisible();
   await expect(panel.getByText('0', { exact: true })).toHaveCount(0);
 });
-

@@ -21,7 +21,8 @@
 //     user still applies (or cancels) there.
 //
 // The page owns the single <h1>Settings</h1>: the shell settings branch no
-// longer renders its own heading.
+// longer renders its own heading, and on settings routes the shell scope
+// panel heading is an h2, so Settings is the only h1 page-wide.
 import { useEffect, useState } from 'react';
 import { json } from './api.js';
 import styles from './settings-styles.js';
@@ -143,13 +144,13 @@ function CompaniesSection({ onOpenScope }) {
         {companies.data.map((company) => (
           <li key={company.code}>
             <button type="button" className="settings-company-row"
-              aria-label={`Open scope for ${company.code}${company.name ? ` (${company.name})` : ''}`}
+              aria-label={`${company.code}${company.name ? ` · ${company.name}` : ''} Open scope, use in report scope`}
               onClick={() => openScope(company.code)}>
               <span className="settings-company-label">
                 <strong>{company.code}</strong>
                 {company.name ? <span> · {company.name}</span> : null}
               </span>
-              <span className="settings-company-action" aria-hidden="true">Open scope →</span>
+              <span className="settings-company-action" aria-hidden="true">{' '}Open scope →</span>
             </button>
           </li>
         ))}

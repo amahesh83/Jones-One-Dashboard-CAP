@@ -1,6 +1,9 @@
 // Settings styles: UI-1 tokens only, so both themes follow styles.css variables.
 export default `
 .settings-page { min-width: 0; }
+/* On Settings the shell scope panel heading is an h2 (this page owns the
+   single h1); keep the panel heading at its usual size (styles.css). */
+.section-heading h2 { margin: 0 0 7px; font-size: 21px; }
 .settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s4); align-items: start; }
 .settings-nav { border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); padding: var(--s2); }
 .settings-nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
@@ -26,7 +29,7 @@ export default `
 .settings-role { border: 1px solid var(--border); border-radius: 99px; background: var(--panel2); padding: 5px 11px; color: var(--text); font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
 .settings-company-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
 .settings-company-list li { border-bottom: 1px solid var(--border); }
-.settings-company-row { display: flex; width: 100%; min-height: 52px; align-items: center; justify-content: space-between; gap: var(--s3); padding: 10px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; font: inherit; }
+.settings-company-row { display: flex; width: 100%; min-height: 52px; align-items: center; justify-content: space-between; gap: var(--s3); padding: 10px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .settings-company-row:hover { background: var(--panel2); }
 .settings-company-label { overflow-wrap: anywhere; }
 .settings-company-label strong { font-weight: 700; }
@@ -35,6 +38,7 @@ export default `
 .settings-company-action { color: color-mix(in srgb, var(--accent2) 65%, var(--text)); font-weight: 700; white-space: nowrap; }
 .settings-coming { text-transform: none; letter-spacing: 0; }
 @media (max-width: 680px) {
+  .section-heading h2 { font-size: 18px; }
   .settings-layout { grid-template-columns: 1fr; }
   .settings-nav-list { display: flex; flex-wrap: wrap; }
   .settings-options label { align-items: flex-start; flex-direction: column; padding: 10px 0; }

@@ -112,13 +112,13 @@ test('Company codes list code and name as returned, and a row opens scope withou
   await expect(panel.getByRole('heading', { name: 'Company codes', exact: true })).toBeVisible();
   await expect(panel.getByText(/opens the scope controls; it does not apply a scope by itself/)).toBeVisible();
 
-  const first = panel.getByRole('button', { name: 'Open scope for S001 (Synthetic One)', exact: true });
+  const first = panel.getByRole('button', { name: 'S001 · Synthetic One Open scope, use in report scope', exact: true });
   await expect(first).toBeVisible();
   await expect(first).toContainText('S001');
   await expect(first).toContainText('Synthetic One');
 
   // Name absent (null from the service): code only, never the word null.
-  const second = panel.getByRole('button', { name: 'Open scope for S002', exact: true });
+  const second = panel.getByRole('button', { name: 'S002 Open scope, use in report scope', exact: true });
   await expect(second).toBeVisible();
   await expect(second).toContainText('S002');
   await expect(second).not.toContainText('null');
@@ -129,6 +129,9 @@ test('Company codes list code and name as returned, and a row opens scope withou
   await first.click();
 
   await expect(page.getByRole('heading', { name: 'Choose your scope' })).toBeVisible();
+  // Settings owns the only page-wide h1 while the shell scope panel is open.
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   // Opening is not applying: nothing is chosen and Show stays disabled.
   await expect(page.getByRole('checkbox', { name: /^S001(?:\s|$)/ })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: /^S002(?:\s|$)/ })).not.toBeChecked();

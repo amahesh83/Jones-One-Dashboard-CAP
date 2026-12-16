@@ -457,8 +457,10 @@ function App({ pages }) {
             <span className="banner-tag">DEVELOPMENT</span>
           </div>
 
+          {/* On Settings, SettingsPage owns the page h1, so the scope panel
+              heading is an h2 there and Settings keeps the only page h1. */}
           {scopeOpen && showScope && <section className="scope-panel panel" id="scope-panel" aria-labelledby="scope-heading">
-            <div className="section-heading"><div><p className="eyebrow">REPORT CONTROLS</p><h1 id="scope-heading">Choose your scope</h1>
+            <div className="section-heading"><div><p className="eyebrow">REPORT CONTROLS</p>{route.name === 'settings' ? <h2 id="scope-heading">Choose your scope</h2> : <h1 id="scope-heading">Choose your scope</h1>}
               <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
               <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => setScopeOpen(false)}>×</button></div>
             {error && <p role="alert" className="inline-error">{error.message}</p>}

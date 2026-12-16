@@ -155,13 +155,12 @@ const committedTotals = [
 ];
 const committedZeroTotals = committedTotals.map((control) => ({ ...control, lines: 0, total: '0' }));
 
-test('the drop guard ignores marker rows but still refuses a company or month that really leaves', async () => {
+test('the drop guard ignores the listed-line marker but still refuses a company or month that really leaves', async () => {
   const db = await database();
-  // Version 1 carries count-only markers (UNVALUED/AGEING/COVERAGE) in months no valued group holds.
+  // Version 1 carries a count-only UNVALUED marker in a month no valued group holds. (AGEING and
+  // COVERAGE are not discounted: see the next test.)
   const markers = [
     { company_code: 'S003', period: '2025-11', basis: 'UNVALUED', currency: 'XXX', lines: 1, total: '0' },
-    { company_code: 'S003', period: '2025-12', basis: 'AGEING', currency: 'XXX', lines: 1, total: '0' },
-    { company_code: 'S004', period: '2025-12', basis: 'COVERAGE', currency: 'XXX', lines: 1, total: '0' },
   ];
   const firstLoad = await loadSynthetic(db, 'committed');
   await buildCommitted(db, firstLoad, committedRawControls);

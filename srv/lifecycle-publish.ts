@@ -1,6 +1,7 @@
 import cds from '@sap/cds';
 import { sameAmount, type ControlTotal } from './invoiced.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
+import type { LifecyclePublication } from './core-lifecycle.ts';
 import type { LifecycleResult } from './measures/lifecycle.ts';
 
 type LifecycleControl = Omit<ControlTotal, 'basis'> & { basis: string };
@@ -37,7 +38,7 @@ function matches(rows: any[], expected: any[]): boolean {
   });
 }
 
-export function stageLifecycle(db: any, load_id: string, expected: LifecycleResult): Promise<Staged> {
+export function stageLifecycle(db: any, load_id: string, expected: LifecyclePublication): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const expectedRows = [
     ...expected.po_line_statuses.map((group) => ({ group_kind: 'PO_LINE', company_code: group.company_code,
@@ -75,7 +76,7 @@ export function stageLifecycle(db: any, load_id: string, expected: LifecycleResu
       })),
     });
     return actual as unknown as ControlTotal[];
-  });
+  }, { empty_explained: expected.empty_explained === true });
 }
 
 export const publishLifecycle = (db: any, version: number): Promise<void> => publishMeasure(db, 'lifecycle', version);

@@ -19,6 +19,14 @@ import { setSetting, settingValue } from '../srv/admin-settings.ts';
 import { PROBLEM_CATALOGUE, PROBLEM_CODES, RunProblem, dataNotes, persistRunProblems, problemDef, problemSummary, recordBoundaryProblem } from '../srv/run-problems.ts';
 import { ledgerDataNotes, persistLedgerProblems } from '../srv/po-reconciliation.ts';
 import { clearUnpublished } from '../load/rebuild.ts';
+import { loadSynthetic } from '../load/synthetic.ts';
+import { AGEING_SETTINGS } from '../load/run-now.ts';
+import { openLedgerInput } from '../srv/core-open-commitment.ts';
+import { buildPoCountsFromLoad } from '../srv/core-po-counts.ts';
+import { buildCommitmentAgeingFromLoad } from '../srv/core-commitment-ageing.ts';
+import { buildLifecycleFromLoad } from '../srv/core-lifecycle.ts';
+import { buildAllocationFromLoad } from '../srv/core-allocation.ts';
+import { parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
 
 const { SELECT, INSERT } = cds.ql;
 const model = await cds.load('db');
@@ -203,6 +211,95 @@ test('a rebuild clears each ledger measure\'s DataNotes once, and a run keeps on
   await persistLedgerProblems(db, next, 'po-counts', exclusions);
   assert.equal((await db.run(SELECT.from('jod.load.RunProblems').where({ run_id }))).length, 12);
   assert.equal((await db.run(SELECT.from('jod.load.RunProblems').where({ run_id: next }))).length, 3);
+});
+
+// A load whose every PO line is listed: the three PO-line measures then build without valued rows.
+async function allListedLoad() {
+  const load_id = await loadSynthetic(db, 'committed');
+  await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BSTYP: 'X' }).where({ load_id }));
+  const { excluded } = await openLedgerInput(db, load_id, '2026');
+  const sourceRows = [...new Set(excluded.map((row) => row.company_code))].map((company_code) => ({
+    company_code, rows: excluded.filter((row) => row.company_code === company_code).length }));
+  return { load_id, sourceRows };
+}
+
+// Allocation's source controls: the Committed contributions of its selected PO lines, and the EKKN rows per company.
+async function allocationInput(load_id) {
+  const { ledgerLines, base } = await openLedgerInput(db, load_id, '2026');
+  const selected = ledgerLines.filter((line) => line.document_category === 'PO' && ['ACTIVE', 'DELETED'].includes(line.item_state));
+  const signed = (value, returned, currency) => {
+    const amount = parseDecimal(value);
+    return toFixedDecimal({ ...amount, coefficient: returned ? -amount.coefficient : amount.coefficient }, base.currency_decimals[currency]);
+  };
+  const committed = selected.flatMap((line) => [
+    { company_code: line.company_code, basis: 'DOCUMENT', currency: line.currency_document, lines: 1,
+      total: signed(line.item_state === 'DELETED' ? line.consumed_document : line.net_document, line.return_item === 'Y', line.currency_document) },
+    { company_code: line.company_code, basis: 'LOCAL', currency: line.currency_local, lines: 1,
+      total: signed(line.item_state === 'DELETED' ? line.consumed_local : line.net_local, line.return_item === 'Y', line.currency_local) },
+  ]);
+  const documents = [...new Set(selected.map((line) => line.document_key))];
+  const ekkn = await db.run(SELECT.from('jod.raw.EKKN').where({ load_id, MANDT: '300', EBELN: { in: documents } }));
+  const companyOf = new Map(selected.map((line) => [`${line.document_key}\0${line.line_key}`, line.company_code]));
+  const accounts = new Map();
+  const assigned = new Map();
+  for (const row of ekkn) {
+    const company = companyOf.get(`${row.EBELN}\0${row.EBELP}`);
+    if (!company) continue;
+    const found = accounts.get(company) ?? { company_code: company, account_rows: 0, assigned_lines: 0 };
+    found.account_rows += 1;
+    accounts.set(company, found);
+    assigned.set(company, (assigned.get(company) ?? new Set()).add(`${row.EBELN}\0${row.EBELP}`));
+  }
+  for (const [company, lines] of assigned) accounts.get(company).assigned_lines = lines.size;
+  return { committed, sourceAccounts: [...accounts.values()] };
+}
+
+test('the four ledger builds write DataNotes and RunProblems themselves; a rebuild clears only its own notes', async () => {
+  const notes = (load_id) => db.run(SELECT.from('jod.core.DataNotes').where({ load_id }));
+  const problems = (run_id) => db.run(SELECT.from('jod.load.RunProblems').where({ run_id }));
+  const items = (rows, measure) => rows.filter((row) => row.measure === measure).reduce((n, row) => n + row.items, 0);
+  const measures = ['po-counts', 'commitment-ageing', 'lifecycle'];
+
+  const { load_id, sourceRows } = await allListedLoad();
+  const first = randomUUID();
+  await buildPoCountsFromLoad(db, load_id, '2026', sourceRows, [], first);
+  await buildCommitmentAgeingFromLoad(db, load_id, '2026', { controls: [], progress_controls: [] },
+    { business_date: '2026-12-31', time_zone: 'Europe/London', ageing: AGEING_SETTINGS }, [], first);
+  await buildLifecycleFromLoad(db, load_id, '2026', { controls: [], progress_controls: [] }, [], first);
+  const noteRows = await notes(load_id);
+  assert.deepEqual(measures.map((measure) => items(noteRows, measure)), [3, 3, 3], 'each build notes its listed lines');
+  for (const measure of measures) assert.equal((await problems(first)).filter((row) => row.measure === measure).length, 3, measure);
+
+  // The rebuild path: clear the measure's unpublished CORE rows and notes, then build it again under a new run.
+  for (const measure of measures) assert.equal((await clearUnpublished(db, load_id, measure)).cleared, true, measure);
+  const second = randomUUID();
+  await buildPoCountsFromLoad(db, load_id, '2026', sourceRows, [], second);
+  await buildCommitmentAgeingFromLoad(db, load_id, '2026', { controls: [], progress_controls: [] },
+    { business_date: '2026-12-31', time_zone: 'Europe/London', ageing: AGEING_SETTINGS }, [], second);
+  await buildLifecycleFromLoad(db, load_id, '2026', { controls: [], progress_controls: [] }, [], second);
+  const rebuiltNotes = await notes(load_id);
+  assert.deepEqual(measures.map((measure) => items(rebuiltNotes, measure)), [3, 3, 3], 'notes are replaced, never doubled');
+  for (const measure of measures) {
+    assert.equal((await problems(second)).filter((row) => row.measure === measure).length, 3, measure);
+    assert.equal((await problems(first)).filter((row) => row.measure === measure).length, 3, `${measure}: the first run keeps its rows`);
+  }
+
+  // Allocation: the same build/rebuild path with a real purchasing ledger, whose listed lines it writes out.
+  const allocationLoad = await loadSynthetic(db, 'purchasing');
+  const { committed, sourceAccounts } = await allocationInput(allocationLoad);
+  const firstAllocation = randomUUID();
+  await buildAllocationFromLoad(db, allocationLoad, '2026', committed, sourceAccounts, firstAllocation);
+  const allocationNotes = await notes(allocationLoad);
+  const firstProblems = await problems(firstAllocation);
+  assert.ok(allocationNotes.length > 0, 'the listed lines are noted');
+  assert.ok(firstProblems.length > 0, 'and reported for the run');
+  assert.equal((await clearUnpublished(db, allocationLoad, 'allocation')).cleared, true);
+  const secondAllocation = randomUUID();
+  await buildAllocationFromLoad(db, allocationLoad, '2026', committed, sourceAccounts, secondAllocation);
+  assert.deepEqual((await notes(allocationLoad)).map((row) => [row.reason, row.items]).sort(),
+    allocationNotes.map((row) => [row.reason, row.items]).sort(), 'rebuilt notes, not doubled');
+  assert.equal((await problems(secondAllocation)).length, firstProblems.length);
+  assert.equal((await problems(firstAllocation)).length, firstProblems.length, 'the first allocation run keeps its rows');
 });
 
 test('D5/D6 settings carry the §12 defaults, in the repo\'s own role names', async () => {

@@ -35,8 +35,9 @@ view VendorPoCountGroups as select from core.VendorPoCountGroups as counts
       company.BUTXT as company_name,
       // The blank-vendor bucket is a real bucket, not a missing supplier: it shows its ruled label
       // (the same text as NO_SUPPLIER_LABEL in srv/measures/po-counts.ts), never the raw sentinel.
+      // 64 leaves room for the 40-character label and for a supplier master name.
       cast(case when counts.vendor_code = 'NO_SUPPLIER' then 'No supplier (internal transfer or blank)'
-           else supplier.NAME1 end as String(35)) as vendor_name,
+           else supplier.NAME1 end as String(64)) as vendor_name,
       coverage.date_from,
       coverage.date_to,
       counts.po_count

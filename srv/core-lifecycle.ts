@@ -83,6 +83,9 @@ export interface LifecycleStatusExpected {
   company_code: string; category: string; dimension: string; status: string; currency: string; lines: number | string; total: string;
 }
 
+/** The published result, plus whether an all-listed population explains an empty status set. */
+export interface LifecyclePublication extends LifecycleResult { empty_explained?: boolean }
+
 /**
  * The PO-line half of Lifecycle (delivery and invoice status of every PO line) from a load's own ledger. The source's Open
  * Commitment net and progress totals check the lines, and its status groups (lines and signed net per company, category,
@@ -93,7 +96,7 @@ export async function buildLifecycleFromLoad(
   db: any, load_id: string, year: string,
   controls: Pick<OpenCommitmentOptions, 'controls' | 'progress_controls'>, expected: LifecycleStatusExpected[],
   run_id?: string,
-): Promise<LifecycleResult> {
+): Promise<LifecyclePublication> {
   const { INSERT } = (cds as any).ql;
   const { rows, excluded, base } = await openLedgerInput(db, load_id, year);
   // The net/progress controls take the listed rows out on both sides (§12 D2). The status groups stay a strict check:
@@ -105,6 +108,10 @@ export async function buildLifecycleFromLoad(
     progress_markers: ledgerMarkers(excluded, 'progress') as OpenCommitmentOptions['progress_markers'] });
   const key = (g: { company_code: string; category: string; dimension: string; status: string; currency: string }) =>
     JSON.stringify([g.company_code, g.category, g.dimension, g.status, g.currency]);
+  // A population whose every PO line was listed has no valued status group and the source has none either:
+  // the listed rows explain it (D2), and the stage may then carry no expected controls. A genuinely empty
+  // status set without that explanation still refuses, as before.
+  if (!expected.length && !groups.length && !base.empty_explained) throw new Error('No lifecycle statuses from the source');
   const ours = new Map(groups.map((g) => [key(g), g]));
   const theirs = new Map<string, LifecycleStatusExpected>();
   for (const row of expected) {
@@ -129,5 +136,5 @@ export async function buildLifecycleFromLoad(
   });
   // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
   await persistLedgerProblems(db, run_id, 'lifecycle', excluded);
-  return { po_line_statuses: groups, payment_statuses: [], down_payments: [] };
+  return { po_line_statuses: groups, payment_statuses: [], down_payments: [], empty_explained: base.empty_explained };
 }

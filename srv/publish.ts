@@ -48,11 +48,16 @@ function differences(actual: ControlTotal[], expected: ControlTotal[], adjustmen
   return wrong.length ? `Control totals differ: ${wrong.sort().join('; ')}`.slice(0, 500) : '';
 }
 
-// Marker rows are count-only controls exchanged on both sides (basis UNVALUED/AGEING/COVERAGE,
-// currency XXX): they describe listed lines, not measure groups, so they may appear and disappear
-// between versions without counting as a dropped company or month.
+// Marker rows are count-only controls exchanged on both sides (currency XXX, zero total): they
+// describe a counted population, not a valued group. One recognition, with why each basis exists:
+// - UNVALUED: a listed line with no known currency group (period, ALL, build and progress shapes);
+// - AGEING: commitment ageing's included / outside-window line count (ALL shape);
+// - COVERAGE: PO counts' and down-payment chains' per-company coverage count (ALL shape).
+// A marker is count-only: a real group that happens to use one of these bases (a valued AGEING
+// amount, a COVERAGE row with money) is not a marker.
 const MARKER_BASES = new Set(['UNVALUED', 'AGEING', 'COVERAGE']);
-const isMarker = (c: { basis?: string }): boolean => MARKER_BASES.has(String(c.basis));
+const isMarker = (c: { basis?: string; currency?: string; total?: string }): boolean =>
+  MARKER_BASES.has(String(c.basis)) && String(c.currency) === 'XXX' && sameAmount(String(c.total ?? '0'), '0');
 
 // For the log, not for the screen: the stored problem text names the groups (and is cut at 500 characters), so it cannot say whether the
 // rows or only the amounts differ. This says it per group with line counts only, never amounts: "lines app/source", "amount only",
@@ -73,11 +78,14 @@ export function differenceHints(actual: ControlTotal[], expected: ControlTotal[]
 
 // Companies and months the live version holds that the new one lacks. Names only, never amounts.
 // A company or month that really leaves the scope is a reviewed code change, not a flag (design note 4, R1).
+// Only the UNVALUED listed-line marker is discounted: it annotates a group and never claims one.
+// AGEING and COVERAGE are left in, because for commitment ageing / PO counts they can be the only
+// ControlTotals row a company has: ignoring them would switch this guard off for those measures.
 async function dropped(tx: any, measure: string, live: number, next: number): Promise<string[]> {
   const { SELECT } = (cds as any).ql;
   const groups = async (version: number): Promise<Set<string>> => new Set<string>((await tx.run(SELECT.from('jod.mart.ControlTotals')
-    .columns('company_code', 'period', 'basis').where({ measure, version })))
-    .filter((c: any) => !isMarker(c))
+    .columns('company_code', 'period', 'basis', 'currency', 'total').where({ measure, version })))
+    .filter((c: any) => !(isMarker(c) && String(c.basis) === 'UNVALUED'))
     .map((c: any) => `${c.company_code} ${c.period}`));
   const [held, wanted] = [await groups(live), await groups(next)];
   return [...held].filter((key) => !wanted.has(key)).sort();

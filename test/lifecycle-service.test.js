@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { parseCsv } from '../srv/measures/csv.ts';
-import { buildLifecycle } from '../srv/core-lifecycle.ts';
+import { buildLifecycle, buildLifecycleFromLoad } from '../srv/core-lifecycle.ts';
 import { publishLifecycle, stageLifecycle } from '../srv/lifecycle-publish.ts';
+import { loadSynthetic } from '../load/synthetic.ts';
 import { grant, startServer } from './server.js';
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
@@ -120,6 +121,24 @@ test('lifecycle refuses invoices from a company without independently declared p
   await assert.rejects(buildLifecycle(app.db, load_id, scenario.rows, poOptions, rows, options, paymentRows, paymentOptions), /coverage/);
   const groups = await app.db.run(cds.ql.SELECT.from('jod.core.LifecycleStatusGroups').where({ load_id }));
   assert.equal(groups.length, 0);
+});
+
+test('an all-listed lifecycle population stages and publishes; an unexplained empty status set still refuses', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'committed');
+  // Every PO line is listed (unknown category): no valued status group and no source status group.
+  await app.db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BSTYP: 'X' }).where({ load_id }));
+  const result = await buildLifecycleFromLoad(app.db, load_id, '2026', { controls: [], progress_controls: [] }, []);
+  assert.deepEqual([result.po_line_statuses.length, result.empty_explained], [0, true]);
+  const staged = await stageLifecycle(app.db, load_id, result);
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  await publishLifecycle(app.db, staged.version);
+
+  // The same empty status set without the all-listed explanation is still refused at the stage.
+  const other = await loadSynthetic(app.db, 'committed');
+  const refused = await stageLifecycle(app.db, other, { po_line_statuses: [], payment_statuses: [], down_payments: [] });
+  assert.deepEqual([refused.status, refused.problem], ['failed', 'No control totals from the source']);
 });
 
 test('lifecycle staging rejects status groups that differ from the calculated result', async (t) => {

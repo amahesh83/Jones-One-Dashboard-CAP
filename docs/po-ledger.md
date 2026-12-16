@@ -47,6 +47,13 @@ the ledger reconciles like this (`srv/measures/reconcile.ts`, `srv/po-reconcilia
   listed line keyed by the run; counts per company, table, field and reason in `jod.core.DataNotes`, both written
   by Committed, Open Commitment, PO Counts, Commitment Ageing, Lifecycle and Allocation).
 
+An all-listed population (every PO line listed) publishes the measures whose empty result is explained: Committed,
+Open Commitment, PO Counts (with its per-company coverage rows), Commitment Ageing (with its covered companies) and
+Lifecycle (a checked version with no status rows). Allocation is the one exception: it splits only selected PO lines
+over their EKKN account rows and does not read EKKN for listed lines, so an empty version could not show that the
+source's account-row controls are covered. It refuses with "No PO lines to allocate", and the run records that
+refusal. A pinned test keeps the refusal.
+
 Used by Committed, Open Commitment, PO Counts, Commitment Ageing, Lifecycle and Allocation.
 
 Memory (15 Dec 2026): items (EKPO) and history (EKBE, receipts and invoices only) are read in blocks of 2,000 PO numbers, and Allocation reads EKKN the same way with only the columns it uses, so a block of raw rows is in memory at a time plus the finished lines. The small tables (EKKO, T001, TCURF, TCURX) are read whole. Received and Invoice timing page the same way (blocks of 2,000 PO numbers, shared helper `srv/raw-blocks.ts`; each block's rows are inserted before the next is read, so the result is identical to a whole read, with a test at block size 1). Invoiced asks the database for invoice-receipt history only (EKBE VGABE '2') but is not paged, because its reversal and credit-memo rules look across rows. Paid is left whole on purpose for the same reason (cross-document clearing rules): wrong numbers are the worst failure, so it moves only with a reconciliation proof. Not proven on jod-dev until the first run. Excluded lines are stored per measure as counts by company and reason (`jod.core.DataNotes` for the exception report; `jod.core.LedgerNotes` keeps the legacy per-measure counts).

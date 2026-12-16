@@ -1,6 +1,6 @@
 import cds from '@sap/cds';
 import { ledgerNotes, poLedger } from './po-ledger.ts';
-import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems, type LedgerReconciliation } from './po-reconciliation.ts';
+import { ledgerDataNotes, ledgerMarkers, ledgerReconciliation, persistLedgerProblems, type LedgerReconciliation } from './po-reconciliation.ts';
 import { calculateCommitted, type CommittedControl, type CommittedRow, type ControlMarker } from './measures/committed.ts';
 import { parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { currencyPlaces, tcurxCompleteForLoad } from './source-values.ts';
@@ -49,11 +49,9 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
     net_local: line.net_local, currency_local: line.currency_local,
     consumed_document: line.consumed_document, consumed_local: line.consumed_local, loekz: line.loekz,
   }));
-  const adjustments = ledgerAdjustments(ledger.excluded);
+  const listed = ledgerReconciliation(ledger);
+  const { adjustments, empty_explained } = listed;
   const buildMarkers = ledgerMarkers(ledger.excluded, 'build') as ControlMarker[];
-  // An empty valued ledger is allowed only when the ledger listed every PO line of the population: the markers then
-  // explain the emptiness. A genuinely empty source still refuses.
-  const empty_explained = ledger.lines.length === 0 && ledger.excluded.length > 0;
   // A currency is known from a valued line or from a listed one whose amount is exact: an all-listed
   // population still has to declare the precision of the controls it is reconciled against.
   const usedCurrencies = [...new Set(rows.flatMap((row) => [row.currency_document, row.currency_local])
@@ -111,5 +109,5 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
   });
   // Record level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
   await persistLedgerProblems(db, options.run_id, 'committed', ledger.excluded);
-  return { excluded: ledger.excluded, adjustments, markers: ledgerMarkers(ledger.excluded, 'period'), empty_explained };
+  return listed;
 }

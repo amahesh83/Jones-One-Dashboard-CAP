@@ -43,9 +43,10 @@ export async function buildCommitmentAgeingFromLoad(
 ): Promise<CommitmentAgeingPublication> {
   const { load, rows, excluded, base } = await openLedgerInput(db, load_id, year);
   // The net/progress controls are the same source sets Open Commitment checks, so the listed rows are taken out of
-  // them here too (§12 D2). The source's open amounts stay a strict check: an exclusion carries the line's net and
-  // (when it has no history) its received/invoiced, but not its open amount, which also depends on the delivery and
-  // invoice flags. If the source's open total still holds a listed line, the build refuses with
+  // them here too (§12 D2). The source's open amounts stay a strict check: an exclusion carries its net, its
+  // received/invoiced when it has no history, and its open amount only when that can be worked out exactly (the
+  // open rule also depends on the delivery and invoice flags, so a listed line with history has no open value).
+  // If the source's open total still holds a listed line, the build refuses with
   // "Commitment ageing differs from the source's open commitment for: <company>/<basis>/<currency>".
   const result = await writeCommitmentAgeing(db, load, rows, { ...controls, ...base, ...when,
     control_adjustments: ledgerAdjustments(excluded),

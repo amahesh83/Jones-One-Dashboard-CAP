@@ -172,7 +172,8 @@ export const JOBS: Job[] = [
       const net = await controls.read('open_build', c) as any[];
       const progress = await controls.read('open_progress', c) as any[];
       const statuses = await controls.read('lifecycle_statuses', c) as any[];
-      if (!statuses.length) throw new Error('No lifecycle statuses from the source');
+      // An all-listed population may have no status groups at the source: the build decides, from the
+      // ledger, whether that emptiness is explained (D2) or must refuse.
       const result = await buildLifecycleFromLoad(db, load_id, c.year, { controls: net as any, progress_controls: progress as any }, statuses, c.run_id);
       return stageLifecycle(db, load_id, result);
     },

@@ -4,8 +4,12 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { parseCsv } from '../srv/measures/csv.ts';
-import { buildPoCounts } from '../srv/core-po-counts.ts';
+import { buildPoCounts, buildPoCountsFromLoad } from '../srv/core-po-counts.ts';
+import { NO_SUPPLIER_LABEL } from '../srv/measures/po-counts.ts';
+import { openLedgerInput } from '../srv/core-open-commitment.ts';
+import { loadSynthetic } from '../load/synthetic.ts';
 import { publishPoCounts, stagePoCounts } from '../srv/po-counts-publish.ts';
+import { activeVersion } from '../srv/publish.ts';
 import { grant, startServer } from './server.js';
 
 const root = new URL('../parity/po-counts/', import.meta.url);
@@ -103,6 +107,16 @@ test('the vendor MART shows the NO_SUPPLIER bucket under its ruled label, never 
     'the bucket keeps its ruled label; a real vendor keeps its supplier master name');
 });
 
+test('the ruled vendor label fits the MART column, and the view cannot drift from the one constant', () => {
+  // The ruled label is 40 characters: a String(35) cast truncates it on HANA (SQLite does not enforce the length).
+  assert.equal(NO_SUPPLIER_LABEL, 'No supplier (internal transfer or blank)');
+  assert.ok(NO_SUPPLIER_LABEL.length > 35 && NO_SUPPLIER_LABEL.length <= 64);
+  const source = readFileSync(new URL('../db/mart-po-counts.cds', import.meta.url), 'utf8');
+  assert.match(source, /as String\(64\)\) as vendor_name/);
+  assert.doesNotMatch(source, /String\(35\)/);
+  assert.ok(source.includes(`'${NO_SUPPLIER_LABEL}'`), 'the view carries the same text as the constant');
+});
+
 test('PO counts preserve the selected company/date coverage while leaving empty groups absent', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
@@ -122,6 +136,47 @@ test('PO counts preserve the selected company/date coverage while leaving empty 
   const read = await app.call('viewer', 'po-counts/Companies?companies=S009');
   assert.equal(read.status, 200);
   assert.deepEqual(read.body.value, []);
+});
+
+test('the drop guard refuses a version that loses a company whose only control is its COVERAGE row', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const firstLoad = await seedLoad(app.db);
+  const first = await buildPoCounts(app.db, firstLoad, rows, vendorRows, options, vendorOptions, controls);
+  const staged = await stagePoCounts(app.db, firstLoad, first);
+  assert.equal(staged.status, 'checked');
+  await publishPoCounts(app.db, staged.version);
+  assert.equal(await activeVersion(app.db, 'po-counts'), staged.version);
+
+  // The second load covers S001 only. Its COVERAGE marker is the company's only ControlTotals row, and
+  // dropping S002's is exactly what the guard must refuse (ignoring COVERAGE as a "marker" would not).
+  const secondLoad = await seedLoad(app.db);
+  const one = ['S001'];
+  const second = await buildPoCounts(app.db, secondLoad, rows.filter((row) => row.company_code === 'S001'),
+    vendorRows.filter((row) => row.company_code === 'S001'), { ...options, companies: one },
+    { ...vendorOptions, companies: one }, { f07: [control('S001', 6)], vendors: [control('S001', 5)] });
+  const next = await stagePoCounts(app.db, secondLoad, second);
+  assert.equal(next.status, 'checked');
+  await assert.rejects(publishPoCounts(app.db, next.version),
+    /Version drops published company and month groups: S002 ALL/);
+  assert.equal(await activeVersion(app.db, 'po-counts'), staged.version, 'the last good version stays live');
+});
+
+test('an all-listed population publishes PO count coverage: the listed rows explain the empty groups', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'committed');
+  await app.db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BSTYP: 'X' }).where({ load_id }));
+  const { excluded } = await openLedgerInput(app.db, load_id, '2026');
+  const sourceRows = [...new Set(excluded.map((row) => row.company_code))].map((company_code) => ({
+    company_code, rows: excluded.filter((row) => row.company_code === company_code).length }));
+  const result = await buildPoCountsFromLoad(app.db, load_id, '2026', sourceRows, []);
+  assert.deepEqual([result.groups, result.vendor_po_counts], [[], []]);
+  assert.deepEqual(result.coverage.map((row) => [row.company_code, row.f07_source_rows, row.vendor_source_rows]),
+    [['S003', 2, 2], ['S004', 1, 1]]);
+  const staged = await stagePoCounts(app.db, load_id, result);
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  await publishPoCounts(app.db, staged.version);
 });
 
 test('PO counts refuse non-synthetic source loads before writing count rows', async (t) => {

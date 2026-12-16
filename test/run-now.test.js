@@ -398,6 +398,35 @@ test('Received is built from the loaded receipts and checked against the source 
   assert.equal(await activeVersion(wrong, 'received'), null);
 });
 
+test('the Received key-diff is recorded under the run id runNow returns', async () => {
+  // The same reference totals as the test above (a synthetic build of the same files), so the stage still checks out.
+  const ref = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  ref.model = cds.compile.for.nodejs(model);
+  const refLoad = await loadSynthetic(ref, 'purchasing');
+  await ref.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id: refLoad, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
+  await buildReceived(ref, refLoad);
+  const totals = receivedTotals(await ref.run(SELECT.from('jod.core.ReceivedEvents')));
+  const toRow = (t) => [t.company_code, t.period.replace('-', ''), t.basis, t.currency, t.lines, Number(t.total)];
+
+  const db = await fresh(null, 'purchasing');
+  await db.run("INSERT INTO SRC_TCURF (MANDT, KURST, FCURR, TCURR, GDATU, FFACT, TFACT) VALUES ('300','M','BHD','JPY','79739898',1,1)");
+  // One fully keyed receipt buildReceived skips on its HSWAE/local-currency mismatch: the expected set keeps it,
+  // so the key-diff must record it as only_in_control under the run id executeRun threads to the stage.
+  await db.run("INSERT INTO SRC_EKBE (MANDT, EBELN, EBELP, ZEKKN, VGABE, GJAHR, BELNR, BUZEI, BUDAT, SHKZG, WAERS, WRBTR, DMBTR, HSWAE, BPMNG, MENGE) VALUES ('300','4500000001','00010','00','1','2026','5000000199','0001','20260127','S','BHD','0.00','0.00','EUR','9.000','9.000')");
+  await addRelation(db, 'EXP_REC', ['BUKRS', 'PERIOD', 'BASIS', 'CCY', 'LINES', 'AMOUNT'], totals.map(toRow));
+  const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['received'], controls: configuredControls({ received: { relation: 'EXP_REC', columns } }) });
+  assert.deepEqual([result.status, result.measures.map((m) => [m.measure, m.status])], ['published', [['received', 'published']]], 'diagnosis changes no run outcome');
+
+  // The diagnosis rows are stored in the database under the run id the run returned (executeRun's ControlContext
+  // run_id reaches load/run-now.ts's stageReceived call), not under a random id and not only in memory.
+  const problems = await db.run(SELECT.from('jod.load.RunProblems').where({ run_id: result.run_id }).orderBy('seq'));
+  assert.deepEqual(problems.map((r) => [r.measure, r.step, r.code, r.outcome, r.value.split('|').slice(1, 5)]), [
+    ['received', 'stage', 'control_mismatch', 'LIST', ['only_in_control', '2026-01', 'DOCUMENT', 'BHD']],
+    ['received', 'stage', 'control_mismatch', 'LIST', ['only_in_control', '2026-01', 'LOCAL', 'JPY']],
+  ]);
+  for (const problem of problems) assert.match(problem.value, /\|5000000199\|0001\|/);
+});
+
 test('older POs that the year\'s events point to are loaded but do not enter Committed', async () => {
   const db = await fresh(null, 'committed');
   // A 2025 PO with a 2026 event, as the loader fetches them: its header and items arrive through the EKBE older-PO rule.

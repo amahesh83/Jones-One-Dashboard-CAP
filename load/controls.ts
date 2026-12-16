@@ -5,7 +5,7 @@
 import { plainRelation } from './loader.ts';
 import { selectQuoted } from './sql.ts';
 
-export interface ControlContext { db: any; load_id: string; year: string; client: string }
+export interface ControlContext { db: any; load_id: string; year: string; client: string; /** The run driving this job, when there is one (load/run-now.ts executeRun); jobs thread it to their stage call for diagnosis records. */ run_id?: string }
 
 /** The sets of controls the run can ask for. Each is a relation of one shape (REQUIRED below). */
 export type ControlName = 'invoiced' | 'committed' | 'committed_build' | 'paid' | 'paid_classes' | 'received' | 'dpc_counts' | 'dpc_fi'

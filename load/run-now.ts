@@ -101,7 +101,8 @@ export const JOBS: Job[] = [
     publish: publishReceived,
     async run(db, load_id, controls, c) {
       await buildReceived(db, load_id);
-      return stageReceived(db, load_id, await controls.read('received', c) as any);
+      // run_id threads the stage's key-diff diagnosis records to this run; absent (a direct job call) it records nothing.
+      return stageReceived(db, load_id, await controls.read('received', c) as any, { run_id: c.run_id });
     },
   },
   {
@@ -375,7 +376,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
         try {
           // What the earlier attempt left is cleared so the measure can be staged again (the plan already left live ones out).
           if (plan && !(await clearUnpublished(db, load.load_id, job.measure)).cleared) throw new Error('Version became live meanwhile: not rebuilt');
-          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300' });
+          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id });
           done.version = staged.version;
           if (staged.status === 'checked') {
             done.status = 'publish-refused';

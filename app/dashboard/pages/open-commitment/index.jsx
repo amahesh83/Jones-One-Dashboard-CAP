@@ -438,4 +438,4 @@ function Page({ view }) {
   );
 }
 
-export default { id: 'open-commitment', title: 'Open Commitment', order: 30, Page };
+export default { id: 'open-commitment', title: 'Open Commitment', order: 30, area: 'procurement', kind: 'report', Page };

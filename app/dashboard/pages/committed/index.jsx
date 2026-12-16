@@ -366,4 +366,4 @@ function Page({ view }) {
   </div>;
 }
 
-export default { id: 'committed', title: 'Committed', order: 60, Page };
+export default { id: 'committed', title: 'Committed', order: 60, area: 'procurement', kind: 'report', Page };

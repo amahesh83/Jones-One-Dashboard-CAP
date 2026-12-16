@@ -10,7 +10,7 @@ import { HomePage } from './home.jsx';
 import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
 import { CompanyPicker } from './scope.jsx';
 import { SettingsPage } from './settings.jsx';
-import { upcoming, UpcomingLinks, UpcomingPage } from './upcoming.jsx';
+import { upcoming, UpcomingPage } from './upcoming.jsx';
 import AdminHub, { adminPageAllowed } from './admin.jsx';
 
 const NAV = [

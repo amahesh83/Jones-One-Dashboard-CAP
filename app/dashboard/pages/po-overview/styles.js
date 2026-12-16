@@ -1,8 +1,5 @@
 export default `
 .po-overview { min-width: 0; }
-.po-overview-intro { margin-bottom: 16px; }
-.po-overview-intro p { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
-.po-overview-intro .po-overview-synthetic { color: var(--text); font-weight: 600; }
 .po-overview-applied-scope { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin: 0 0 14px; padding: 11px 14px; }
 .po-overview-applied-scope p { margin: 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
 .po-overview-applied-scope strong { color: var(--text); font-weight: 700; }

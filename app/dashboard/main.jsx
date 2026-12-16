@@ -187,14 +187,22 @@ function App({ pages }) {
       // The admin gate, once, after the companies fetch has succeeded.
       try {
         const mine = await json('odata/v4/companies/myAccess()');
-        if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles.');
+        // No trailing period: the hub alert adds its own sentence break.
+        if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
         setAccess({ roles: mine.roles, error: null });
       } catch (failure) {
         setAccess(failure.status === 401 || failure.status === 403
           ? { roles: [], error: null }
           : { roles: [], error: failure });
       }
-    }, setError);
+    }, (failure) => {
+      // A companies failure never reaches myAccess(), so settle the gate
+      // denied (no Admin entry; admin routes resolve to not-found) instead
+      // of leaving it in the perpetual checking state. The companies error
+      // itself stays visible in the scope panel as before.
+      setError(failure);
+      setAccess({ roles: [], error: null });
+    });
   }, []);
 
   useEffect(() => {

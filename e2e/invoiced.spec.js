@@ -13,14 +13,64 @@ test('card, explanation, rows and export', async ({ page }) => {
 
   const card = page.getByRole('region', { name: 'Invoiced', exact: true });
   await expect(card.getByRole('cell', { name: 'BHD' }).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Invoiced', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await card.getByText('How is this calculated?').click();
   await expect(card.getByText(/Data version 1,/)).toBeVisible();
 
   const rows = page.getByRole('region', { name: 'Rows' });
   await expect(rows.getByRole('row')).toHaveCount(6); // the heading and five lines
 
+  // Exports live only on the Exports tab, not on Overview.
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Exports' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
   expect((await download).suggestedFilename()).toBe('jod_invoiced_v1.csv');
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('tabs switch panels, a bar slice filters rows on the server, and the drawer closes with Esc', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.getByLabel('All companies I can access').check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const card = page.getByRole('region', { name: 'Invoiced', exact: true });
+  await expect(card.getByRole('heading', { name: 'Invoiced by company' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+
+  // A company bar sets a slice and re-queries Lines on the server with $filter.
+  const slicedResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?'));
+  await card.locator('button.company-bar-row').first().click();
+  const filter = new URL((await slicedResponse).url()).searchParams.get('$filter');
+  expect(filter).toContain('company_code eq');
+  expect(filter).toMatch(/currency_(document|local) eq '[A-Z]{3}'/);
+  expect(filter).toContain('origin eq');
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('row').first()).toBeVisible();
+
+  // Keyboard: a row button opens the drawer; Esc closes it and returns focus.
+  const rowButton = page.getByRole('region', { name: 'Rows' })
+    .getByRole('button', { name: /Details for document/ }).first();
+  await rowButton.click();
+  const dialog = page.getByRole('dialog', { name: 'Invoice line details' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(rowButton).toBeFocused();
+
+  // Clearing the slice restores the unfiltered Lines query.
+  const clearedResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?'));
+  await page.getByRole('button', { name: 'Clear slice filter' }).click();
+  expect(new URL((await clearedResponse).url()).searchParams.get('$filter')).toBeNull();
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
+
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(card.getByRole('heading', { name: 'Invoiced by company' })).toBeVisible();
 });

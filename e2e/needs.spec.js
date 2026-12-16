@@ -74,7 +74,7 @@ async function openNeeds(page, { scope = true } = {}) {
     await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
     await page.getByRole('button', { name: 'Show' }).click();
   }
-  await page.getByRole('button', { name: 'Needs you' }).first().click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Needs you', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Needs you' });
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('heading', { level: 1, name: 'Needs you' })).toBeVisible();
@@ -83,7 +83,7 @@ async function openNeeds(page, { scope = true } = {}) {
 }
 
 async function navButtonText(page) {
-  return page.getByRole('button', { name: 'Needs you' }).first().innerText();
+  return page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Needs you', exact: true }).innerText();
 }
 
 test('without a scope, Needs you asks for a scope and checks nothing', async ({ page }) => {
@@ -125,6 +125,29 @@ test('mixed versions withhold the count and ask for a refresh', async ({ page })
   await expect(panel.getByText(/incomplete-origin groups? needs? attention/)).toHaveCount(0);
   await expect(panel.getByRole('table')).toHaveCount(0);
   expect(await navButtonText(page)).not.toMatch(/\d/);
+});
+
+test('no versioned rows leaves publication unknown: no checked-empty, no badge count', async ({ page }) => {
+  const mock = await mockIncompleteOrigin(page, { coverage: [], groups: [] });
+  const panel = await openNeeds(page);
+  await expect(panel.getByText(/returned no versioned rows for this scope/)).toBeVisible();
+  await expect(panel.getByText(/whether a check was published is unknown/)).toBeVisible();
+  await expect(panel.getByText(/No count is shown/)).toBeVisible();
+  await expect(panel.getByText('Checked', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText('No incomplete-origin groups need attention')).toHaveCount(0);
+  await expect(panel.getByText('No published exception check is available yet')).toHaveCount(0);
+  await expect(panel.getByText(/0 incomplete-origin groups/)).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  expect(await navButtonText(page)).not.toMatch(/\d/);
+  const coverageReads = mock.requests.filter(({ path }) => path.endsWith('/Coverage'));
+  const groupReads = mock.requests.filter(({ path }) => path.endsWith('/Groups'));
+  expect(coverageReads.length).toBeGreaterThan(0);
+  expect(coverageReads[0].query.get('companies')).toBe('S001,S002');
+  expect(coverageReads[0].query.get('expected_version')).toBeNull();
+  expect(groupReads.length).toBeGreaterThan(0);
+  expect(groupReads[0].query.get('companies')).toBe('S001,S002');
+  expect(groupReads[0].query.get('expected_version')).toBeNull();
 });
 
 test('a published check with no groups is checked-empty, not unavailable', async ({ page }) => {

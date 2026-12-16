@@ -1,14 +1,17 @@
 -- received-pre-exclusion-control.sql: the DOCUMENTED pre-exclusion Received control contract.
 --
 -- For an OWNER-AUTHORIZED, READ-ONLY session only. SELECT-only text: nothing here is applied, and an
--- agent never runs it. Value-free by design: every statement returns groups (company, posting month,
--- basis, currency), counts and booleans -- never a document, supplier or amount exported from the
--- session. This is a STARTING DIAGNOSTIC, NOT ACCEPTANCE PROOF: a matching result does not certify the
+-- agent never runs it. Value-free in what may leave the session: every statement returns groups
+-- (company, posting month, basis, currency) and counts, and Q1 also returns group monetary sums
+-- for in-session comparison only. No document or supplier is returned, and Q1's sums are never
+-- exported or recorded -- only counts, booleans and the match outcome may leave the session.
+-- This is a STARTING DIAGNOSTIC, NOT ACCEPTANCE PROOF: a matching result does not certify the
 -- app, the snapshot or the oracle, and it does not replace an independently agreed business benchmark.
 --
 -- Contract (handover section 4 P1.1-P1.3; docs/measures/received.md):
--- * Universe: ONE kept load -- its client (:client), source and snapshot. Never mix a reload with an
---   older materialized reference, and never compare a different snapshot's rows.
+-- * Universe: ONE kept load -- its client (the <CLIENT> its reference tables were built for; see Q1),
+--   source and snapshot. Never mix a reload with an older materialized reference, and never compare
+--   a different snapshot's rows.
 -- * Categories: exactly the app's effective set (default BSTYP 'F' = 'PO'). No blanket all-category
 --   filter, and CATEGORY is never a published key: it is selected first, then aggregated away.
 -- * Event kind: VGABE = '1' (goods receipt) only.
@@ -23,8 +26,10 @@
 --   (Q3), never folded into the control groups of Q1/Q2 or into the listed-receipt exceptions.
 
 -- Q1. Pre-exclusion control totals, every PO line included whatever the ledger's exclusion reason.
--- Bind :client, the kept load's posting window (:date_from/:date_to, YYYYMMDD) and the same snapshot
--- as the app run. The category list is the app's effective one: default ('PO') for BSTYP 'F'; add
+-- No client bind is used in Q1/Q2: <REF>.TR_PO_HIST_EV and <REF>.TR_PO_LINE_EV are built for one
+-- client (the '<CLIENT>' filter at creation, as in 62-event-basis.sql), so they are already
+-- client-scoped. Bind the kept load's posting window (:date_from/:date_to, YYYYMMDD) and use the
+-- same snapshot as the app run. The category list is the app's effective one: default ('PO') for BSTYP 'F'; add
 -- 'CONTRACT'/'SCHEDULING_AGREEMENT' only when the app itself selects K/L for that run.
 WITH universe AS (
   SELECT l.BUKRS AS BUKRS, h.BUDAT AS BUDAT, l.CATEGORY AS CATEGORY,
@@ -69,10 +74,19 @@ ORDER BY 1, 2;
 
 -- Q3. Structural stops / orphans, separate from the listed-receipt exceptions.
 -- No usable company, posting month or LOCAL currency means no control group exists at all. These rows
--- are NOT the Received exception list (blank document currency, no rate, history currency): an in-year
--- orphan or a broken key STOPs the build, while a window orphan (history only in another year) is
--- listed as orphan_item with no control contribution. Bind :load_year from the kept load's
--- LoadHeader, and :client from the same load.
+-- are NOT the Received exception list (blank document currency, no rate, history currency).
+-- Category scope: rows with a line are restricted to the app's effective selected categories (default
+-- ('PO') for BSTYP 'F'; add 'CONTRACT'/'SCHEDULING_AGREEMENT' only when the app itself selects K/L), as
+-- in Q1/Q2 -- buildReceived skips a non-selected category before the company/period/currency checks.
+-- Missing-line rows are kept unscoped, because an absent line carries no category to judge by.
+-- Outcome semantics: a broken key on a present line ('no company', 'no posting period', 'no company
+-- currency') STOPs in the app whatever its GJAHR, so those rows are 'STOP' (or 'STOP_MALFORMED' when
+-- GJAHR itself is blank/malformed) -- never a window-orphan label. Only a missing header/item row is
+-- classified by GJAHR: in the load year 'STOP', blank/malformed 'STOP_MALFORMED', and outside the load
+-- year 'WINDOW_ORPHAN_CANDIDATE' -- evidence of a possible window orphan, NOT a proven orphan_item
+-- listing, because Q3 cannot distinguish a missing header from a missing item on a non-selected PO,
+-- and the app lists only after its own header, item and GJAHR checks. Bind :load_year from the kept
+-- load's LoadHeader; substitute the '<CLIENT>' literal for MANDT (no client bind).
 WITH events AS (
   SELECT h.GJAHR AS GJAHR,
          CASE WHEN l.EBELN IS NULL THEN 'no PO header or item'
@@ -83,16 +97,19 @@ WITH events AS (
   FROM <SRC>.EKBE h
   LEFT JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
   WHERE h.MANDT = '<CLIENT>' AND h.VGABE = '1'
+    AND (l.EBELN IS NULL OR l.CATEGORY IN ('PO'))
 )
 SELECT REASON,
        CASE WHEN GJAHR IS NULL OR LENGTH(TRIM(GJAHR)) <> 4 THEN 'STOP_MALFORMED'
+            WHEN REASON <> 'no PO header or item' THEN 'STOP'
             WHEN GJAHR = :load_year THEN 'STOP'
-            ELSE 'WINDOW_ORPHAN_LIST' END AS OUTCOME,
+            ELSE 'WINDOW_ORPHAN_CANDIDATE' END AS OUTCOME,
        COUNT(*) AS LINES
 FROM events
 WHERE REASON IS NOT NULL
 GROUP BY REASON,
          CASE WHEN GJAHR IS NULL OR LENGTH(TRIM(GJAHR)) <> 4 THEN 'STOP_MALFORMED'
+              WHEN REASON <> 'no PO header or item' THEN 'STOP'
               WHEN GJAHR = :load_year THEN 'STOP'
-              ELSE 'WINDOW_ORPHAN_LIST' END
+              ELSE 'WINDOW_ORPHAN_CANDIDATE' END
 ORDER BY 1, 2;

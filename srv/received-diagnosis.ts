@@ -1,28 +1,28 @@
 // Received receipt key-diff engine (docs/blank-source-values.md §11.1 #2, §11.2 F3, §12 D3): a pure comparison of
 // the receipt keys the app built against the receipt keys the control side expects, per control group. It changes
-// no build behaviour and is not wired in yet: the F2-stacked wiring commit records its output through F2's
-// RunProblem writer outside the build transaction. Synthetic fixtures only until that wiring runs on a reload.
+// no build behaviour: srv/received-publish.ts records its output through F2's RunProblem writer in its own
+// transaction after staging, diagnosis only (staged status and publishing are untouched).
 //
 // Group key (what "per group" means): company_code / period / basis / currency. Evidence:
-// - srv/core-received.ts:130-142 `receivedTotals` builds exactly this key at :136
-//   (`[row.company_code, period, basis, currency].join('\0')`), with period at :135 as
-//   `String(row.posting_date).slice(0, 7)` (YYYY-MM) and the two basis rows at :132-134 -- DOCUMENT with
+// - srv/core-received.ts:206-219 `receivedTotals` builds exactly this key at :212
+//   (`[row.company_code, period, basis, currency].join('\0')`), with period at :211 as
+//   `String(row.posting_date).slice(0, 7)` (YYYY-MM) and the two basis rows at :208-209 -- DOCUMENT with
 //   currency_document, LOCAL with currency_local. So every receipt row belongs to two groups, one per basis.
 // - The control side expects the same shape: load/controls.ts:21 PERIOD_SHAPE and :25 `received: PERIOD_SHAPE`;
 //   srv/publish.ts:29 joins the same four fields for its group names.
 // Receipt key (which receipt a row is): company_code / document_key / line_key / year_key / receipt_key /
 // receipt_line / account_assignment -- every `key` field of jod.core.ReceivedEvents except load_id (the load
-// scope). Evidence: db/core-received.cds:4-11 and srv/core-received.ts:120-122, where document_key is the PO
+// scope). Evidence: db/core-received.cds:4-11 and srv/core-received.ts:121-124, where document_key is the PO
 // (EBELN), line_key the PO line (EBELP), year_key GJAHR, receipt_key BELNR, receipt_line BUZEI and
-// account_assignment ZEKKN (all required at srv/core-received.ts:80-97). posting_date is NOT part of the
+// account_assignment ZEKKN (all required at srv/core-received.ts:80-98). posting_date is NOT part of the
 // receipt key: it only decides the period group. Amounts and currencies are not part of the key either: the
 // currency fields decide the group currency for their basis. db/mart-received.cds:13-20 carries the same tuple.
 //
 // Duplicate handling, matching current code: `receivedTotals` counts every row (`found.lines += 1` at
-// srv/core-received.ts:138) and never dedupes, so this diff counts rows with duplicates in appLines /
+// srv/core-received.ts:214) and never dedupes, so this diff counts rows with duplicates in appLines /
 // controlLines while onlyInApp / onlyInControl list each distinct key once; the excess is reported as
 // duplicateAppLines / duplicateControlLines. (The ReceivedEvents primary key at db/core-received.cds:4-11 would
-// refuse a second identical app row on INSERT at srv/core-received.ts:125, so app duplicates can only reach
+// refuse a second identical app row on INSERT at srv/core-received.ts:126, so app duplicates can only reach
 // this pure function pre-insert or from a control-side list; they are reported, never silently collapsed.)
 
 export interface ReceivedReceiptRow {
@@ -189,12 +189,23 @@ export function diffReceivedReceipts(
   return diffs.sort((a, b) => compareGroups(a.group, b.group));
 }
 
+/** Escapes one value field for the pipe-separated record value: backslash first, then the separator itself. */
+const escapeValueField = (field: string): string => field.replaceAll('\\', '\\\\').replaceAll('|', '\\|');
+
 /**
  * Turns a diff into RunProblem-shaped records (code control_mismatch, outcome LIST): one record per differing
  * receipt key, app-only keys first per group. document is the PO (document_key/EBELN) and item the PO line
  * (line_key/EBELP); table/field name the SAP receipt source (EKBE/BELNR, read as VGABE=1 history at
- * srv/core-received.ts:70-75 and mapped at :95,121). `value` carries the side, the group and every receipt-key
- * field pipe-separated, so the exact key survives even though a record has only document and item columns.
+ * srv/core-received.ts:71-76 and mapped at :96,121). `value` is `v1|`-prefixed and carries the side, the group
+ * and every receipt-key field pipe-separated (with `\` and `|` inside a field escaped), so the exact key
+ * survives even though a record has only document and item columns. Fixed-width SAP fields cannot contain
+ * either character, so the escaping is belt-and-braces that keeps the encoding unambiguous anyway.
+ *
+ * A group whose key sets agree but whose line counts differ (duplicates on one side) emits one record per
+ * group, side `duplicate_in_app` / `duplicate_in_control`, with `count` set to the excess lines and the
+ * line/key/duplicate counts encoded in `value`: the diff reports such groups, and the wiring must never
+ * silently lose them. Groups with differing keys emit only their key records (their line difference is
+ * already explained by those keys), and a group with no differing key and no excess emits nothing.
  */
 export function formatReceivedDiagnosis(diff: readonly ReceivedGroupDiff[]): ReceivedDiagnosisRecord[] {
   const records: ReceivedDiagnosisRecord[] = [];
@@ -207,14 +218,39 @@ export function formatReceivedDiagnosis(diff: readonly ReceivedGroupDiff[]): Rec
       field_name: 'BELNR',
       document: key.document_key,
       item: key.line_key,
-      value: [side, group.period, group.basis, group.currency,
-        ...RECEIPT_FIELDS.map((field) => key[field])].join('|'),
+      value: ['v1', escapeValueField(side), escapeValueField(group.period), escapeValueField(group.basis),
+        escapeValueField(group.currency), ...RECEIPT_FIELDS.map((field) => escapeValueField(key[field]))].join('|'),
       count: 1,
+    });
+  };
+  const duplicateRecord = (groupDiff: ReceivedGroupDiff): void => {
+    // Duplicate-only diffs: the key sets agree, so no key record explains the line difference.
+    if (groupDiff.onlyInApp.length || groupDiff.onlyInControl.length) return;
+    const excessApp = groupDiff.appLines - groupDiff.controlLines;
+    if (!excessApp) return;
+    const side = excessApp > 0 ? 'duplicate_in_app' : 'duplicate_in_control';
+    const counts = [
+      `app_lines=${groupDiff.appLines}`, `control_lines=${groupDiff.controlLines}`,
+      `app_keys=${groupDiff.appKeys}`, `control_keys=${groupDiff.controlKeys}`,
+      `duplicate_app=${groupDiff.duplicateAppLines}`, `duplicate_control=${groupDiff.duplicateControlLines}`,
+    ];
+    records.push({
+      code: 'control_mismatch',
+      outcome: 'LIST',
+      company_code: groupDiff.group.company_code,
+      table_name: 'EKBE',
+      field_name: 'BELNR',
+      document: '',
+      item: '',
+      value: ['v1', escapeValueField(side), escapeValueField(groupDiff.group.period), escapeValueField(groupDiff.group.basis),
+        escapeValueField(groupDiff.group.currency), ...counts].join('|'),
+      count: Math.abs(excessApp),
     });
   };
   for (const groupDiff of diff) {
     for (const key of groupDiff.onlyInApp) record('only_in_app', groupDiff.group, key);
     for (const key of groupDiff.onlyInControl) record('only_in_control', groupDiff.group, key);
+    duplicateRecord(groupDiff);
   }
   return records;
 }

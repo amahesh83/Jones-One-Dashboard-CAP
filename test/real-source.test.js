@@ -1,6 +1,7 @@
 // Builders that work from RAW alone accept a real load (own source label), with the same result as the synthetic one;
 // builders that take canonical rows from their caller still refuse a real load (their own tests assert that).
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
@@ -52,7 +53,7 @@ async function receiptsLoad(load_id, source, stray = false) {
   await put('jod.raw.T001', [{ MANDT: '300', BUKRS: 'S001', WAERS: 'JPY', BUTXT: 'Synthetic' }]);
   await put('jod.raw.TCURX', [{ CURRKEY: 'JPY', CURRDEC: 0 }, { CURRKEY: 'BHD', CURRDEC: 3 }]);
   await put('jod.raw.EKKO', [{ MANDT: '300', EBELN: '4500000001', BUKRS: 'S001', BSTYP: 'F', WAERS: 'BHD', BEDAT: '20260110', WKURS: '2.00000' }]);
-  await put('jod.raw.EKPO', [{ MANDT: '300', EBELN: '4500000001', EBELP: '00010', NETPR: '10.00', PEINH: 1 }]);
+  await put('jod.raw.EKPO', [{ MANDT: '300', EBELN: '4500000001', EBELP: '00010', NETWR: '100.00', NETPR: '10.00', PEINH: 1 }]);
   await put('jod.raw.TCURF', [{ MANDT: '300', KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }]);
   const event = (BELNR, BPMNG, src = source) => ({ source: src, MANDT: '300', EBELN: '4500000001', EBELP: '00010', ZEKKN: '00', VGABE: '1',
     GJAHR: '2026', BELNR, BUZEI: '0001', BUDAT: '20260120', SHKZG: 'S', WAERS: 'BHD', WRBTR: '0.00', DMBTR: '0.00', HSWAE: 'JPY', BPMNG, MENGE: BPMNG });
@@ -64,16 +65,20 @@ test('Received on a real label writes what the synthetic load writes, and ignore
   const strip = (rows) => rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => k !== 'load_id' && k !== 'source')))
     .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
   const read = (load_id) => db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
-  await buildReceived(db, await receiptsLoad('rcv-syn', 'synthetic'));
-  const expected = strip(await read('rcv-syn'));
+  // The PO ledger refuses a load key that is not plain (it is interpolated into SQL), so these are UUIDs.
+  const synthetic = randomUUID();
+  await buildReceived(db, await receiptsLoad(synthetic, 'synthetic'));
+  const expected = strip(await read(synthetic));
   assert.equal(expected.length, 2);
 
-  await buildReceived(db, await receiptsLoad('rcv-real', 'qas-extract'));
-  assert.deepEqual(strip(await read('rcv-real')), expected);
+  const real = randomUUID();
+  await buildReceived(db, await receiptsLoad(real, 'qas-extract'));
+  assert.deepEqual(strip(await read(real)), expected);
 
   // A third receipt under another label is not this load's row: the result stays the same.
-  await buildReceived(db, await receiptsLoad('rcv-stray', 'qas-extract', true));
-  assert.deepEqual(strip(await read('rcv-stray')), expected);
+  const stray = randomUUID();
+  await buildReceived(db, await receiptsLoad(stray, 'qas-extract', true));
+  assert.deepEqual(strip(await read(stray)), expected);
 });
 
 test('Timing still refuses a real-labelled load', async () => {

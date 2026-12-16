@@ -105,7 +105,7 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
     "sheet": "received",
     "title": "Received",
     "status": "synthetic calculation only; SAP fields and the measure have not been reconciled.",
-    "definition": "Each included goods receipt event (EKBE `VGABE=1`) is valued at the current PO price: `BPMNG × NETPR ÷ PEINH` in the PO document currency, then converted to the company currency using the PO's own exchange rate and the TCURF factors valid on the PO date. Round each event half up at the respective currency precision. `SHKZG=H` subtracts both amounts. The document and local currency groups stay separate. A missing price, quantity, price unit, or required exchange-rate input is an error; no substitute field or fallback rate is used.",
+    "definition": "Each included goods receipt event (EKBE `VGABE=1`) is valued at the current PO price: `BPMNG × NETPR ÷ PEINH` in the PO document currency, then converted to the company currency using the PO's own exchange rate and the TCURF factors valid on the PO date. Round each event half up at the respective currency precision. `SHKZG=H` subtracts both amounts. The document and local currency groups stay separate. A missing price, quantity, or price unit is an error; no substitute field or fallback rate is used. A receipt that cannot be valued is **listed** instead (F4, below): never counted, and never silently dropped either.",
     "tooltip": null
   },
   {

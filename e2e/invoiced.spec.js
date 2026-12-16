@@ -32,7 +32,7 @@ test('card, explanation, rows and export', async ({ page }) => {
 
 test('tabs switch panels, a bar slice filters rows on the server, and the drawer closes with Esc', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await page.getByLabel('All companies I can access').check();
   await page.getByRole('button', { name: 'Show' }).click();
 

@@ -1,7 +1,8 @@
 import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
 import { ledgerNotes, poLedger, type LedgerExclusion } from './po-ledger.ts';
-import { calculateOpenCommitment, type OpenCommitmentOptions, type OpenCommitmentRow } from './measures/openCommitment.ts';
+import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems, type LedgerReconciliation } from './po-reconciliation.ts';
+import { calculateOpenCommitment, type ControlMarker, type OpenCommitmentOptions, type OpenCommitmentRow } from './measures/openCommitment.ts';
 import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
 
 /** Rows supplied by the caller: accepted for a synthetic load only, because nothing here proves where they came from. */
@@ -25,7 +26,10 @@ export async function openLedgerInput(db: any, load_id: string, year: string) {
   if (!load) throw new Error('Unknown load');
   if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
   const ledger = await poLedger(db, load_id, year);
-  if (!ledger.lines.length) throw new Error('No PO lines of the year in the load');
+  // A company/year whose POs were all listed still publishes "without listed rows" (D2): the ledger explains the
+  // emptiness. A genuinely empty source keeps refusing.
+  const emptyExplained = ledger.lines.length === 0 && ledger.excluded.length > 0;
+  if (!ledger.lines.length && !emptyExplained) throw new Error('No PO lines of the year in the load');
   const [companies, currencies] = await Promise.all([
     db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client })),
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
@@ -34,7 +38,11 @@ export async function openLedgerInput(db: any, load_id: string, year: string) {
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const places = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
   const currency_decimals: Record<string, number> = {};
-  for (const line of ledger.lines) for (const currency of [line.currency_document, line.currency_local]) {
+  // A currency is known from a valued line or from a listed one whose amount is exact: an all-listed
+  // population still has to declare the precision of the controls it is reconciled against.
+  for (const currency of [...new Set(ledger.lines.flatMap((line) => [line.currency_document, line.currency_local])
+    .concat(ledger.excluded.flatMap((row) => [row.document?.currency, row.local?.currency])
+      .filter((code): code is string => code !== undefined)))]) {
     currency_decimals[currency] = currencyPlaces(currency, places, tcurxComplete);
   }
   const rows: OpenCommitmentRow[] = ledger.lines.map((line) => ({
@@ -47,8 +55,10 @@ export async function openLedgerInput(db: any, load_id: string, year: string) {
     received_document: line.received_document, received_local: line.received_local,
     invoiced_document: line.invoiced_document, invoiced_local: line.invoiced_local,
   }));
-  return { load, rows, ledgerLines: ledger.lines, excluded: ledger.excluded, base: {
-    settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code))].sort(), company_currencies, currency_decimals } };
+  // The companies of the population: the valued lines' plus the listed ones', so an all-listed company is still scoped.
+  const listCompanies = [...new Set(rows.map((row) => row.company_code).concat(ledger.excluded.map((row) => row.company_code)))].sort();
+  return { load, rows, ledgerLines: ledger.lines, excluded: ledger.excluded, emptyExplained, base: {
+    settings: SETTINGS, companies: listCompanies, company_currencies, currency_decimals, empty_explained: emptyExplained } };
 }
 
 /**
@@ -58,13 +68,21 @@ export async function openLedgerInput(db: any, load_id: string, year: string) {
 export async function buildOpenCommitmentFromLoad(
   db: any, load_id: string, year: string,
   controls: Pick<OpenCommitmentOptions, 'controls' | 'progress_controls'>,
-): Promise<void> {
+  run_id?: string,
+): Promise<LedgerReconciliation> {
   const { load, rows, excluded, base } = await openLedgerInput(db, load_id, year);
-  await writeOpenCommitment(db, load, rows, { ...controls, ...base }, excluded);
+  const adjustments = ledgerAdjustments(excluded);
+  await writeOpenCommitment(db, load, rows, { ...controls, ...base,
+    control_adjustments: adjustments,
+    control_markers: ledgerMarkers(excluded, 'build') as ControlMarker[],
+    progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, run_id);
+  // The stage control is one ALL group per company: markers come in that shape, never in the progress shape.
+  return { excluded, adjustments, markers: ledgerMarkers(excluded, 'all'), empty_explained: base.empty_explained };
 }
 
 async function writeOpenCommitment(
   db: any, load: any, rows: OpenCommitmentRow[], options: OpenCommitmentOptions, ledgerExcluded: LedgerExclusion[] = [],
+  run_id?: string,
 ): Promise<void> {
   const { SELECT, INSERT } = (cds as any).ql;
   const load_id: string = load.load_id;
@@ -85,7 +103,9 @@ async function writeOpenCommitment(
       throw new Error('Open Commitment canonical company currency does not match this load');
     }
   }
-  const effectiveDecimals: Record<string, number> = {};
+  // Declared decimals are kept for currencies only listed rows name (an all-listed ledger has no valued
+  // row to declare them): each used currency is still checked against the load below.
+  const effectiveDecimals: Record<string, number> = { ...options.currency_decimals };
   for (const currency of usedCurrencies) {
     let actual: number;
     try {
@@ -108,5 +128,8 @@ async function writeOpenCommitment(
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.OpenCommitmentGroups').entries(entries));
     if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'open-commitment', ledgerExcluded)));
+    const data = ledgerDataNotes(load_id, 'open-commitment', ledgerExcluded);
+    if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
+  await persistLedgerProblems(db, run_id, 'open-commitment', ledgerExcluded);
 }

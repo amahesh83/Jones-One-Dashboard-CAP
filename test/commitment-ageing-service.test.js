@@ -5,6 +5,7 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { buildCommitmentAgeing } from '../srv/core-commitment-ageing.ts';
 import { publishCommitmentAgeing, stageCommitmentAgeing } from '../srv/commitment-ageing-publish.ts';
+import { activeVersion } from '../srv/publish.ts';
 import { parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
 import { grant, startServer } from './server.js';
 
@@ -127,6 +128,34 @@ test('commitment ageing publishes controlled outside-window counts with no bucke
   assert.equal(read.body.value[0].lines_outside_window, 6);
   assert.deepEqual((await app.call('viewer', 'commitment-ageing/Groups?companies=S001')).body.value, []);
   assert.deepEqual((await app.call('viewer', 'commitment-ageing/Lines?companies=S001')).body.value, []);
+});
+
+test('the drop guard refuses a version that loses a company whose only control is its AGEING marker', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  // Nothing is inside the look-back window, so there is no bucket group: each company's only
+  // ControlTotals row is its count-only AGEING marker. Ignoring AGEING as a "marker" would let the
+  // second version drop S002 without a word.
+  const firstLoad = await seedLoad(app.db);
+  const first = await buildCommitmentAgeing(app.db, firstLoad, scenario.rows, options({ business_date: '2028-02-15' }));
+  assert.equal(first.groups.length, 0);
+  const staged = await stageCommitmentAgeing(app.db, firstLoad, first);
+  assert.equal(staged.status, 'checked');
+  await publishCommitmentAgeing(app.db, staged.version);
+
+  const secondLoad = await seedLoad(app.db, { companies: { S001: 'JPY' } });
+  const base = options();
+  const second = await buildCommitmentAgeing(app.db, secondLoad,
+    scenario.rows.filter((row) => row.company_code === 'S001'), options({
+      business_date: '2028-02-15', companies: ['S001'], company_currencies: { S001: 'JPY' },
+      controls: base.controls.filter((row) => row.company_code === 'S001'),
+      progress_controls: base.progress_controls.filter((row) => row.company_code === 'S001'),
+    }));
+  const next = await stageCommitmentAgeing(app.db, secondLoad, second);
+  assert.equal(next.status, 'checked');
+  await assert.rejects(publishCommitmentAgeing(app.db, next.version),
+    /Version drops published company and month groups: S002 ALL/);
+  assert.equal(await activeVersion(app.db, 'commitment-ageing'), staged.version, 'the last good version stays live');
 });
 
 test('commitment ageing refuses a non-synthetic load before writing coverage or groups', async (t) => {

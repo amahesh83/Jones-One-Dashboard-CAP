@@ -4,6 +4,7 @@ import type { OpenCommitmentOptions, OpenCommitmentRow } from './measures/openCo
 import { sameAmount, type InvoiceOptions, type InvoiceRow } from './invoiced.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes } from './po-ledger.ts';
+import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems } from './po-reconciliation.ts';
 import { currencyPlaces, ReferenceTableIncompleteError, tcurxCompleteForLoad } from './source-values.ts';
 
 export async function buildLifecycle(
@@ -82,6 +83,9 @@ export interface LifecycleStatusExpected {
   company_code: string; category: string; dimension: string; status: string; currency: string; lines: number | string; total: string;
 }
 
+/** The published result, plus whether an all-listed population explains an empty status set. */
+export interface LifecyclePublication extends LifecycleResult { empty_explained?: boolean }
+
 /**
  * The PO-line half of Lifecycle (delivery and invoice status of every PO line) from a load's own ledger. The source's Open
  * Commitment net and progress totals check the lines, and its status groups (lines and signed net per company, category,
@@ -91,12 +95,23 @@ export interface LifecycleStatusExpected {
 export async function buildLifecycleFromLoad(
   db: any, load_id: string, year: string,
   controls: Pick<OpenCommitmentOptions, 'controls' | 'progress_controls'>, expected: LifecycleStatusExpected[],
-): Promise<LifecycleResult> {
+  run_id?: string,
+): Promise<LifecyclePublication> {
   const { INSERT } = (cds as any).ql;
   const { rows, excluded, base } = await openLedgerInput(db, load_id, year);
-  const groups = calculatePoLineStatuses(rows, { ...controls, ...base });
+  // The net/progress controls take the listed rows out on both sides (§12 D2). The status groups stay a strict check:
+  // an exclusion carries no delivery/invoice status, so a source status group that still holds a listed line refuses
+  // with "Lifecycle statuses differ from the source for: <company> <category> <dimension> <status> <currency>".
+  const groups = calculatePoLineStatuses(rows, { ...controls, ...base,
+    control_adjustments: ledgerAdjustments(excluded),
+    control_markers: ledgerMarkers(excluded, 'build') as OpenCommitmentOptions['control_markers'],
+    progress_markers: ledgerMarkers(excluded, 'progress') as OpenCommitmentOptions['progress_markers'] });
   const key = (g: { company_code: string; category: string; dimension: string; status: string; currency: string }) =>
     JSON.stringify([g.company_code, g.category, g.dimension, g.status, g.currency]);
+  // A population whose every PO line was listed has no valued status group and the source has none either:
+  // the listed rows explain it (D2), and the stage may then carry no expected controls. A genuinely empty
+  // status set without that explanation still refuses, as before.
+  if (!expected.length && !groups.length && !base.empty_explained) throw new Error('No lifecycle statuses from the source');
   const ours = new Map(groups.map((g) => [key(g), g]));
   const theirs = new Map<string, LifecycleStatusExpected>();
   for (const row of expected) {
@@ -115,6 +130,11 @@ export async function buildLifecycleFromLoad(
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.LifecycleStatusGroups').entries(entries));
     if (excluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'lifecycle', excluded)));
+    // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
+    const data = ledgerDataNotes(load_id, 'lifecycle', excluded);
+    if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
-  return { po_line_statuses: groups, payment_statuses: [], down_payments: [] };
+  // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
+  await persistLedgerProblems(db, run_id, 'lifecycle', excluded);
+  return { po_line_statuses: groups, payment_statuses: [], down_payments: [], empty_explained: base.empty_explained };
 }

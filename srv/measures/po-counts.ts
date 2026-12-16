@@ -41,9 +41,15 @@ export interface PoCountOptions {
   date_from: string;
   date_to: string;
   settings: PoCountSettings;
+  /** True when the ledger listed every PO line of the population: an empty valued result is explained, not refused. */
+  empty_explained?: boolean;
 }
 
 const codePattern = /^[A-Za-z0-9]{1,10}$/;
+// A blank vendor is an explicit bucket, not an error: stock transport orders carry a supplying plant instead (DQ-6).
+export const NO_SUPPLIER = 'NO_SUPPLIER';
+export const NO_SUPPLIER_LABEL = 'No supplier (internal transfer or blank)';
+const vendorKey = (value: string): string => (value.trim() === '' ? NO_SUPPLIER : value);
 const canonicalCategories = ['PO', 'CONTRACT', 'SCHEDULING_AGREEMENT', 'RFQ'];
 const canonicalStates = ['ACTIVE', 'BLOCKED', 'UNRELEASED', 'HELD', 'DELETED'];
 const selectableCategories = ['PO', 'SCHEDULING_AGREEMENT'];
@@ -129,39 +135,54 @@ export function calculatePoCounts(rows: PoLine[], options: PoCountOptions): PoCo
 export function calculateVendorPoCounts(rows: VendorPoLine[], options: VendorPoCountOptions): VendorPoCountGroup[] {
   // Reuse F07 validation and eligibility rules; the company-only F07 result remains independent.
   calculatePoCounts(rows, options);
-  if (!Array.isArray(options.vendors) || options.vendors.length === 0 ||
-      new Set(options.vendors).size !== options.vendors.length ||
-      options.vendors.some((vendor) => typeof vendor !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(vendor))) {
+  // A blank vendor is the NO_SUPPLIER bucket (never a rejection), both in the scope list and on a row.
+  const wanted = Array.isArray(options.vendors)
+    ? options.vendors.map((vendor) => (typeof vendor === 'string' ? vendorKey(vendor) : vendor)) : options.vendors;
+  // Every PO line listed: there is no vendor group to check, and the ledger's markers explain the emptiness.
+  if (rows.length === 0 && options.empty_explained === true) {
+    if (!Array.isArray(wanted) || new Set(wanted).size !== wanted.length ||
+        wanted.some((vendor) => typeof vendor !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(vendor))) {
+      throw new Error('Explicit vendor scope required');
+    }
+    return [];
+  }
+  if (!Array.isArray(wanted) || wanted.length === 0 ||
+      new Set(wanted).size !== wanted.length ||
+      wanted.some((vendor) => typeof vendor !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(vendor))) {
     throw new Error('Explicit vendor scope required');
   }
 
   const signatures = new Map<string, string>();
   const documents = new Map<string, Set<string>>();
   const companies = new Set(options.companies);
-  const vendors = new Set(options.vendors);
+  const vendors = new Set(wanted);
   const categories = new Set(options.settings.categories);
   const states = new Set(options.settings.included_states);
 
   for (const row of rows) {
-    if (typeof row.vendor_code !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(row.vendor_code)) {
+    if (typeof row.vendor_code !== 'string') {
+      throw new Error('Invalid ordered PO vendor');
+    }
+    const vendor = vendorKey(row.vendor_code);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(vendor)) {
       throw new Error('Invalid ordered PO vendor');
     }
     if (typeof row.currency !== 'string' || !/^[A-Z]{3}$/.test(row.currency)) {
       throw new Error('Invalid ordered PO currency');
     }
     const documentIdentity = JSON.stringify([row.company_code, row.document_key]);
-    const signature = JSON.stringify([row.vendor_code, row.currency, row.document_date]);
+    const signature = JSON.stringify([vendor, row.currency, row.document_date]);
     if (signatures.has(documentIdentity) && signatures.get(documentIdentity) !== signature) {
       throw new Error('Inconsistent ordered PO document');
     }
     signatures.set(documentIdentity, signature);
 
-    if (!companies.has(row.company_code) || !vendors.has(row.vendor_code) ||
+    if (!companies.has(row.company_code) || !vendors.has(vendor) ||
         !categories.has(row.document_category) || row.document_date < options.date_from ||
         row.document_date > options.date_to || row.item_state === 'DELETED' ||
         !states.has(row.item_state)) continue;
 
-    const groupKey = JSON.stringify([row.company_code, row.vendor_code, row.currency]);
+    const groupKey = JSON.stringify([row.company_code, vendor, row.currency]);
     const groupDocuments = documents.get(groupKey) ?? new Set<string>();
     groupDocuments.add(row.document_key);
     documents.set(groupKey, groupDocuments);

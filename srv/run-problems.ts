@@ -134,6 +134,18 @@ export const PROBLEM_CATALOGUE: Record<string, ProblemDef> = {
     fix: 'Configuration: add the company and its currency to T001 in SAP, then reload and build again.',
     owner: 'Configuration',
   },
+  unknown_category: {
+    code: 'unknown_category',
+    plain: 'A purchase order has a document category the measure does not know, so its lines are listed, not counted.',
+    fix: 'In SAP (ME23N), check the PO document category (BSTYP). The line stays listed until the category is one the measure selects.',
+    owner: 'SAP data',
+  },
+  negative_net: {
+    code: 'negative_net',
+    plain: 'A purchase order line has a negative net value, so it is listed instead of being counted as a normal line.',
+    fix: 'Check the PO line net value in SAP; a return or credit line is expected to be negative. The line stays listed, never guessed.',
+    owner: 'SAP data',
+  },
   malformed_value: {
     code: 'malformed_value',
     plain: 'A value is present but not in the expected format.',

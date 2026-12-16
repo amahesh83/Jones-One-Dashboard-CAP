@@ -5,6 +5,7 @@ import {
   toFixedDecimal,
   type Decimal,
 } from './decimal.ts';
+import { BUILD_FIELDS, reconcileRow, type ControlAdjustment } from './reconcile.ts';
 
 export interface CommittedRow {
   company_code: string;
@@ -45,7 +46,15 @@ export interface CommittedOptions {
   companies: string[];
   date_from?: string;
   date_to?: string;
+  /** Listed rows taken out of the source groups when the direct total does not match (F5, §12 D2). */
+  control_adjustments?: ControlAdjustment[];
+  /** Count-only groups for listed lines with no known currency; added to both the expected and the actual side. */
+  control_markers?: ControlMarker[];
+  /** True when the only PO lines of the population were listed: an empty valued ledger is then allowed, with its markers. */
+  empty_explained?: boolean;
 }
+
+export interface ControlMarker { basis: string; company_code: string; currency: string; count: number }
 
 export interface CommittedGroup {
   basis: 'DOCUMENT' | 'LOCAL';
@@ -116,38 +125,51 @@ function controlKey(basis: string, company: string, currency: string): string {
 }
 
 function verifyControls(rows: CommittedRow[], options: CommittedOptions): void {
-  if (!Array.isArray(options.controls) || options.controls.length === 0) fail('control totals required');
-  const actual = new Map<string, { count: number; total: Decimal }>();
+  const markers = options.control_markers ?? [];
+  if (!Array.isArray(options.controls) || (options.controls.length === 0 && markers.length === 0 && !options.empty_explained)) {
+    fail('control totals required');
+  }
+  const actual = new Map<string, { basis: string; company_code: string; currency: string; count: number; total: Decimal }>();
   for (const row of rows) {
     for (const [basis, currency, raw] of [
       ['DOCUMENT', row.currency_document, row.net_document],
       ['LOCAL', row.currency_local, row.net_local],
     ] as const) {
       const key = controlKey(basis, row.company_code, currency);
-      const previous = actual.get(key) ?? { count: 0, total: parseDecimal('0') };
-      actual.set(key, { count: previous.count + 1, total: addDecimal(previous.total, amount(raw, currency, options)) });
+      const previous = actual.get(key) ?? { basis, company_code: row.company_code, currency, count: 0, total: parseDecimal('0') };
+      actual.set(key, { ...previous, count: previous.count + 1, total: addDecimal(previous.total, amount(raw, currency, options)) });
     }
   }
-  const expected = new Map<string, { count: number; total: Decimal }>();
+  // A listed line with no known currency group is reported on both sides: count only, never a value.
+  for (const marker of markers) {
+    const key = controlKey(marker.basis, marker.company_code, marker.currency);
+    const previous = actual.get(key) ?? { basis: marker.basis, company_code: marker.company_code, currency: marker.currency, count: 0, total: parseDecimal('0') };
+    actual.set(key, { ...previous, count: previous.count + marker.count });
+  }
+  const expected = new Map<string, { basis: string; company_code: string; currency: string; count: number; total: Decimal }>();
   for (const control of options.controls) {
     const key = controlKey(control.basis, control.company_code, control.currency);
     if (expected.has(key) || !Number.isInteger(control.count) || control.count < 1) fail('invalid controls');
     expected.set(key, {
+      basis: control.basis, company_code: control.company_code, currency: control.currency,
       count: control.count,
       total: amount(control.total, control.currency, options),
     });
   }
-  if (actual.size !== expected.size) fail('control groups differ');
-  for (const [key, found] of actual) {
-    const declared = expected.get(key);
-    if (!declared || found.count !== declared.count || compareDecimal(found.total, declared.total) !== 0) {
+  for (const marker of markers) {
+    const key = controlKey(marker.basis, marker.company_code, marker.currency);
+    expected.set(key, { basis: marker.basis, company_code: marker.company_code, currency: marker.currency, count: marker.count, total: parseDecimal('0') });
+  }
+  for (const key of new Set([...actual.keys(), ...expected.keys()])) {
+    if (reconcileRow(actual.get(key), expected.get(key), options.control_adjustments ?? [], 'none', BUILD_FIELDS) === 'none') {
       fail('control totals differ');
     }
   }
 }
 
 export function calculateCommitted(rows: CommittedRow[], options: CommittedOptions): CommittedGroup[] {
-  if (!Array.isArray(rows) || rows.length === 0) fail('one complete ledger required');
+  if (!Array.isArray(rows)) fail('one complete ledger required');
+  if (rows.length === 0 && !options.empty_explained) fail('one complete ledger required');
   validateSettings(options.settings);
   if (!Array.isArray(options.companies) || options.companies.length === 0 ||
     new Set(options.companies).size !== options.companies.length ||

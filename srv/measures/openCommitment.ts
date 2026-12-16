@@ -1,6 +1,7 @@
 import {
   addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal,
 } from './decimal.ts';
+import { BUILD_FIELDS, PROGRESS_FIELDS, reconcileRow, type ControlAdjustment } from './reconcile.ts';
 
 export interface OpenCommitmentRow {
   company_code: string;
@@ -56,7 +57,16 @@ export interface OpenCommitmentOptions {
   companies: string[];
   date_from?: string;
   date_to?: string;
+  /** Listed rows taken out of the source groups when the direct total does not match (F5, §12 D2). */
+  control_adjustments?: ControlAdjustment[];
+  /** Count-only groups for listed lines with no known currency; added to both the expected and the actual side. */
+  control_markers?: ControlMarker[];
+  progress_markers?: ControlMarker[];
+  /** True when the only PO lines of the population were listed: an empty valued ledger is then allowed, with its markers. */
+  empty_explained?: boolean;
 }
+
+export interface ControlMarker { basis: string; company_code: string; currency: string; count: number }
 
 export interface OpenCommitmentGroup {
   basis: 'DOCUMENT' | 'LOCAL';
@@ -141,12 +151,14 @@ function addTo(map: Map<string, Decimal>, key: string, value: Decimal): void {
 }
 
 function verifyControls(rows: OpenCommitmentRow[], options: OpenCommitmentOptions): void {
-  if (!Array.isArray(options.controls) || options.controls.length === 0 ||
-    !Array.isArray(options.progress_controls) || options.progress_controls.length === 0) {
+  const markers = options.control_markers ?? [];
+  const progressMarkers = options.progress_markers ?? [];
+  const allowed = (count: number, markerCount: number) => count > 0 || markerCount > 0 || options.empty_explained === true;
+  if (!Array.isArray(options.controls) || !allowed(options.controls.length, markers.length) ||
+    !Array.isArray(options.progress_controls) || !allowed(options.progress_controls.length, progressMarkers.length)) {
     fail('net and progress controls required');
   }
-  const actualCount = new Map<string, number>();
-  const actualNet = new Map<string, Decimal>();
+  const actualNet = new Map<string, { basis: string; company_code: string; currency: string; count: number; total: Decimal }>();
   const actualReceived = new Map<string, Decimal>();
   const actualInvoiced = new Map<string, Decimal>();
   for (const row of rows) {
@@ -155,47 +167,67 @@ function verifyControls(rows: OpenCommitmentRow[], options: OpenCommitmentOption
       ['LOCAL', row.currency_local, row.net_local, row.received_local, row.invoiced_local],
     ] as const) {
       const key = controlKey(basis, row.company_code, currency);
-      actualCount.set(key, (actualCount.get(key) ?? 0) + 1);
-      addTo(actualNet, key, money(net, currency, options));
+      const previous = actualNet.get(key) ?? { basis, company_code: row.company_code, currency, count: 0, total: parseDecimal('0') };
+      actualNet.set(key, { ...previous, count: previous.count + 1, total: addDecimal(previous.total, money(net, currency, options)) });
       addTo(actualReceived, key, money(received, currency, options));
       addTo(actualInvoiced, key, money(invoiced, currency, options));
     }
   }
-  const expectedNet = new Map<string, { count: number; total: Decimal }>();
+  // Count-only markers for listed lines with no known currency group: both sides carry them, never a value.
+  for (const marker of markers) {
+    const key = controlKey(marker.basis, marker.company_code, marker.currency);
+    const previous = actualNet.get(key) ?? { basis: marker.basis, company_code: marker.company_code, currency: marker.currency, count: 0, total: parseDecimal('0') };
+    actualNet.set(key, { ...previous, count: previous.count + marker.count });
+  }
+  for (const marker of progressMarkers) {
+    const key = controlKey(marker.basis, marker.company_code, marker.currency);
+    actualReceived.set(key, actualReceived.get(key) ?? parseDecimal('0'));
+    actualInvoiced.set(key, actualInvoiced.get(key) ?? parseDecimal('0'));
+  }
+  const expectedNet = new Map<string, { basis: string; company_code: string; currency: string; count: number; total: Decimal }>();
   for (const control of options.controls) {
     const key = controlKey(control.basis, control.company_code, control.currency);
     if (expectedNet.has(key) || !bases.includes(control.basis) || !Number.isInteger(control.count) || control.count < 1) {
       fail('invalid net controls');
     }
-    expectedNet.set(key, { count: control.count, total: money(control.total, control.currency, options) });
+    expectedNet.set(key, { basis: control.basis, company_code: control.company_code, currency: control.currency,
+      count: control.count, total: money(control.total, control.currency, options) });
   }
-  if (actualCount.size !== expectedNet.size) fail('net control groups differ');
-  for (const [key, actual] of actualNet) {
-    const expected = expectedNet.get(key);
-    if (!expected || expected.count !== actualCount.get(key) || compareDecimal(actual, expected.total) !== 0) {
+  for (const marker of markers) {
+    const key = controlKey(marker.basis, marker.company_code, marker.currency);
+    expectedNet.set(key, { basis: marker.basis, company_code: marker.company_code, currency: marker.currency, count: marker.count, total: parseDecimal('0') });
+  }
+  for (const key of new Set([...actualNet.keys(), ...expectedNet.keys()])) {
+    if (reconcileRow(actualNet.get(key), expectedNet.get(key), options.control_adjustments ?? [], 'none', BUILD_FIELDS) === 'none') {
       fail('net controls differ');
     }
   }
-  const expectedProgress = new Map<string, { received: Decimal; invoiced: Decimal }>();
+  const expectedProgress = new Map<string, { basis: string; company_code: string; currency: string; received: Decimal; invoiced: Decimal }>();
   for (const control of options.progress_controls) {
     const key = controlKey(control.basis, control.company_code, control.currency);
     if (expectedProgress.has(key) || !bases.includes(control.basis)) fail('invalid progress controls');
-    expectedProgress.set(key, {
-      received: money(control.received, control.currency, options),
-      invoiced: money(control.invoiced, control.currency, options),
-    });
+    expectedProgress.set(key, { basis: control.basis, company_code: control.company_code, currency: control.currency,
+      received: money(control.received, control.currency, options), invoiced: money(control.invoiced, control.currency, options) });
   }
-  if (actualReceived.size !== expectedProgress.size) fail('progress control groups differ');
-  for (const [key, received] of actualReceived) {
+  for (const marker of progressMarkers) {
+    const key = controlKey(marker.basis, marker.company_code, marker.currency);
+    expectedProgress.set(key, { basis: marker.basis, company_code: marker.company_code, currency: marker.currency,
+      received: parseDecimal('0'), invoiced: parseDecimal('0') });
+  }
+  for (const key of new Set([...actualReceived.keys(), ...expectedProgress.keys()])) {
     const expected = expectedProgress.get(key);
-    const invoiced = actualInvoiced.get(key);
-    if (!expected || !invoiced || compareDecimal(received, expected.received) !== 0 ||
-      compareDecimal(invoiced, expected.invoiced) !== 0) fail('progress controls differ');
+    const actual = actualReceived.has(key) && expected
+      ? { ...expected, received: actualReceived.get(key)!, invoiced: actualInvoiced.get(key)! }
+      : undefined;
+    if (reconcileRow(actual, expected, options.control_adjustments ?? [], 'none', PROGRESS_FIELDS) === 'none') {
+      fail('progress controls differ');
+    }
   }
 }
 
 export function calculateOpenCommitment(rows: OpenCommitmentRow[], options: OpenCommitmentOptions): OpenCommitmentGroup[] {
-  if (!Array.isArray(rows) || rows.length === 0) fail('one complete PO-line ledger required');
+  if (!Array.isArray(rows)) fail('one complete PO-line ledger required');
+  if (rows.length === 0 && !options.empty_explained) fail('one complete PO-line ledger required');
   validateSettings(options.settings);
   if (!Array.isArray(options.companies) || options.companies.length === 0 ||
     new Set(options.companies).size !== options.companies.length ||

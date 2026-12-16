@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
-import { buildAllocation } from '../srv/core-allocation.ts';
+import { buildAllocation, buildAllocationFromLoad } from '../srv/core-allocation.ts';
 import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
 import { allocatePlanned, applySavedScope, parseSavedScope } from '../srv/measures/allocation.ts';
 
@@ -116,6 +116,21 @@ test('synthetic canonical allocation stores exact shares and publishes company/b
   assert.equal(groups.length, 4);
   assert.equal(groups.find(({ currency }) => currency === 'BHD').unassigned_line_count, 1);
   assert.equal(String(groups.find(({ currency }) => currency === 'XYZ').allocated_total), '0.123456789');
+});
+
+test('an all-listed population is refused by Allocation: no selected PO line to allocate', async (t) => {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'committed');
+  // Every PO line is listed (unknown category), so the valued selection is empty. Allocation allocates
+  // selected PO lines over their EKKN account rows and does not read EKKN for listed lines: an empty
+  // version could not show that the source's account-row controls are covered, so it refuses instead
+  // of publishing (the exception report names the listed lines). See docs/po-ledger.md.
+  await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BSTYP: 'X' }).where({ load_id }));
+  await assert.rejects(buildAllocationFromLoad(db, load_id, '2026', [], []), /No PO lines to allocate/);
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id })), []);
 });
 
 test('allocation refuses orphan account rows and source-control count mismatches before writing', async (t) => {

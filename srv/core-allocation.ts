@@ -4,6 +4,7 @@ import type { ControlTotal } from './invoiced.ts';
 import { knownSource } from './load-source.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
+import { ledgerDataNotes, persistLedgerProblems } from './po-reconciliation.ts';
 import { allocatePlanned, type AllocatedShare, type AllocationOptions, type PlannedLine } from './measures/allocation.ts';
 import { addTo } from './group.ts';
 import { blankAccountKey } from './source-values.ts';
@@ -153,7 +154,7 @@ export async function buildAllocation(db: any, load_id: string, lines: Allocatio
 }
 
 async function writeAllocation(db: any, load_id: string, lines: AllocationSourceLine[], accounts: AllocationAccountRow[],
-  options: AllocationOptions, controls: AllocationControls, ledgerExcluded: LedgerExclusion[] = []): Promise<AllocationPublication> {
+  options: AllocationOptions, controls: AllocationControls, ledgerExcluded: LedgerExclusion[] = [], run_id?: string): Promise<AllocationPublication> {
   const { INSERT } = (cds as any).ql;
   validateControls(lines, accounts, controls);
   if (!options || options.rounding !== 'HALF_EVEN' || !options.currency_decimals) throw new Error('Allocation settings are required');
@@ -188,7 +189,12 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
     if (coverage.length) await tx.run(INSERT.into('jod.core.AllocationCoverage').entries(coverage));
     if (groups.length) await tx.run(INSERT.into('jod.core.AllocationGroups').entries(groups));
     if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'allocation', ledgerExcluded)));
+    // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
+    const data = ledgerDataNotes(load_id, 'allocation', ledgerExcluded);
+    if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
+  // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
+  await persistLedgerProblems(db, run_id, 'allocation', ledgerExcluded);
   return publication;
 }
 
@@ -203,6 +209,7 @@ type ControlRow = { company_code: string; basis: string; currency: string; lines
  */
 export async function buildAllocationFromLoad(
   db: any, load_id: string, year: string, committed: ControlRow[], sourceAccounts: AllocationSourceAccounts[],
+  run_id?: string,
 ): Promise<AllocationPublication> {
   const { SELECT } = (cds as any).ql;
   const { load, ledgerLines, excluded, base } = await openLedgerInput(db, load_id, year);
@@ -261,6 +268,10 @@ export async function buildAllocationFromLoad(
   if (unusable) throw new Error(`Allocation: ${unusable} account lines have no G/L account or neither cost centre nor WBS element (other account assignment types are not loaded)`);
 
   // Source controls: the Committed totals with the months added (lines with nothing selected are left out), and the account rows.
+  // Listed PO lines are not reconciled here: their account assignment (EKKN rows) is not read, since only valued lines
+  // are allocated. A source control that still holds a listed line refuses with "Allocation source totals do not
+  // reconcile", "Allocation source line or account row controls do not reconcile" or "Allocation: lines with account
+  // assignment differ from the source for: <companies>". The exception report names the listed lines.
   const totals = new Map<string, ControlTotal>();
   for (const row of committed) {
     if (Number(row.lines) === 0 && compareDecimal(parseDecimal(String(row.total)), zero) === 0) continue;
@@ -285,5 +296,5 @@ export async function buildAllocationFromLoad(
   const differ = companies.filter((company) => (assigned.get(company)?.size ?? 0) !== Number(accountControl.get(company)!.assigned_lines));
   if (differ.length) throw new Error(`Allocation: lines with account assignment differ from the source for: ${differ.join(', ')}`);
   const options: AllocationOptions = { rounding: 'HALF_EVEN', currency_decimals: base.currency_decimals };
-  return writeAllocation(db, load_id, lines, accounts, options, controls, excluded);
+  return writeAllocation(db, load_id, lines, accounts, options, controls, excluded, run_id);
 }

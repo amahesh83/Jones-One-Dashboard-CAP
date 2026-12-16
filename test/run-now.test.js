@@ -893,20 +893,42 @@ test('PO counts are built from the ledger and checked against the source\'s line
   const groups = await db.run(SELECT.from('jod.mart.PoCountGroups').where({ version: 1 }));
   assert.deepEqual(groups.map((g) => [g.company_code, Number(g.po_headers), Number(g.po_lines)]).sort(), [['S001', 4, 5], ['S002', 3, 3]]);
 
-  // One header more at the source: the build is refused and nothing goes live.
+  // One header more at the source is the listed EUR PO's header: source = included + listed, so it publishes (D2).
+  const reconciled = await withFactor();
+  const plusOne = { ...figures, po_counts: figures.po_counts.map((r, i) => (i ? r : [r[0], r[1] + 1, r[2]])) };
+  const accepted = await run(reconciled, await set(reconciled, plusOne));
+  assert.deepEqual([accepted.status, accepted.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
+
+  // Two headers more: one is not a listed row, so the build is refused and nothing goes live.
   const bad = await withFactor();
-  const off = { ...figures, po_counts: figures.po_counts.map((r, i) => (i ? r : [r[0], r[1] + 1, r[2]])) };
+  const off = { ...figures, po_counts: figures.po_counts.map((r, i) => (i ? r : [r[0], r[1] + 2, r[2]])) };
   const refused = await run(bad, await set(bad, off));
   assert.equal(refused.measures[0].status, 'build-failed');
   assert.match(refused.measures[0].problem, /PO counts differ from the source for: S001/);
   assert.equal(await activeVersion(bad, 'po-counts'), null);
 
-  // Source rows per company come from the net totals: one line more there is refused as a row count difference.
+  // Source rows per company come from the net totals: one more is the listed line (source = included + listed);
+  // two more is refused as a row count difference.
+  const reconciledRows = await withFactor();
+  const rowsPlusOne = { ...figures, open_build: figures.open_build.map((r) => (r[0] === 'S001' && r[1] === 'DOCUMENT' && r[2] === 'BHD' ? [r[0], r[1], r[2], r[3] + 1, r[4]] : r)) };
+  const acceptedRows = await run(reconciledRows, await set(reconciledRows, rowsPlusOne));
+  assert.deepEqual([acceptedRows.status, acceptedRows.measures.map((m) => [m.status, m.problem])], ['published', [['published', '']]]);
   const bad2 = await withFactor();
-  const off2 = { ...figures, open_build: figures.open_build.map((r) => (r[0] === 'S001' && r[1] === 'DOCUMENT' && r[2] === 'BHD' ? [r[0], r[1], r[2], r[3] + 1, r[4]] : r)) };
+  const off2 = { ...figures, open_build: figures.open_build.map((r) => (r[0] === 'S001' && r[1] === 'DOCUMENT' && r[2] === 'BHD' ? [r[0], r[1], r[2], r[3] + 2, r[4]] : r)) };
   const stopped = await run(bad2, await set(bad2, off2));
   assert.equal(stopped.measures[0].status, 'build-failed');
   assert.match(stopped.measures[0].problem, /F07 source row count does not match canonical input/);
+});
+
+test('the run id reaches every ledger build, so each measure\'s exception rows are stored under the run', async () => {
+  const { withFactor, figures, set } = await purchasingSetup();
+  const db = await withFactor();
+  const measures = ['po-counts', 'commitment-ageing', 'lifecycle', 'allocation'];
+  const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures, controls: await set(db, figures) });
+  assert.deepEqual([result.status, result.measures.map((m) => [m.measure, m.status]).sort()], ['published', measures.map((m) => [m, 'published']).sort()]);
+  // The listed EUR PO line is in every measure's ledger: each build must write its record-level rows under this run.
+  const problems = await db.run(SELECT.from('jod.load.RunProblems').where({ run_id: result.run_id }));
+  for (const measure of measures) assert.ok(problems.some((p) => p.measure === measure), `${measure} wrote its listed-line rows under the run id`);
 });
 
 // ---- A run that is cut off (the 15 Dec 2026 first run died with the app 5 minutes in and left the lock and half a load) ----

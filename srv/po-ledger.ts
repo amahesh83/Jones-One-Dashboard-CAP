@@ -5,14 +5,17 @@ import cds from '@sap/cds';
 import { addDecimal, compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { calculateReceivedEvent } from './measures/received.ts';
 import { knownSource } from './load-source.ts';
-import { currencyPlaces, sapBlank, tcurxCompleteForLoad } from './source-values.ts';
+import { currencyPlaces, sapBlank, sapDate, SAP_DATS_BLANK, tcurxCompleteForLoad } from './source-values.ts';
 import { addTo } from './group.ts';
+import { NO_SUPPLIER } from './measures/po-counts.ts';
 import { selectCount } from '../load/sql.ts';
 
 const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
 const flag = (value: unknown): 'Y' | 'N' => (value === 'X' ? 'Y' : 'N');
-const iso = (value: string): string => `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
 const ZERO: Decimal = { coefficient: 0n, scale: 0 };
+const iso = (value: string): string => `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+/** SAP's blank DATS value, for the cohort test only: a PO with no date is never assigned to a year. */
+const blankDats = (value: unknown): boolean => sapBlank(value) || String(value).trim() === SAP_DATS_BLANK;
 /** PO numbers per block of item and history reads. */
 export const LEDGER_BLOCK = 2000;
 
@@ -36,13 +39,39 @@ export interface LedgerLine {
   delivery_completed: 'Y' | 'N'; final_invoice: 'Y' | 'N'; invoice_expected: 'Y' | 'N';
   received_document: string; received_local: string; invoiced_document: string; invoiced_local: string;
 }
-export interface LedgerExclusion { company_code: string; document_key: string; line_key: string; reason: string }
+/**
+ * One side (DOCUMENT or LOCAL) of a listed line's amount, when it is known without guessing.
+ * `net` is the unsigned PO net; `committed` and `open` are the line's exact contributions to the
+ * controls that count it (return items turned, deleted lines at consumed value, open amounts
+ * limited as the measure limits them). A contribution that cannot be worked out is absent, never
+ * guessed: the control then refuses instead of reconciling with a wrong number.
+ */
+export interface LedgerExclusionAmount {
+  currency: string;
+  net: string;
+  committed?: string;
+  open?: string;
+  received?: string;
+  invoiced?: string;
+}
+export interface LedgerExclusion {
+  company_code: string; document_key: string; line_key: string; reason: string;
+  /** Month of the PO date (YYYY-MM). Absent when the PO date is blank: the period is unknown, never guessed. */
+  period?: string;
+  category?: string;
+  state?: string;
+  return_item?: 'Y' | 'N';
+  /** What the line would add to the DOCUMENT/LOCAL controls, when that can be worked out exactly. */
+  document?: LedgerExclusionAmount;
+  local?: LedgerExclusionAmount;
+}
 export interface Ledger { lines: LedgerLine[]; excluded: LedgerExclusion[] }
 
 /**
- * Builds the ledger for the PO cohort of `year` (PO date in the year; every PO of the load when no year is given). Lines that cannot be valued are listed with a
- * reason and never silently dropped: unknown category, negative net, no PO rate for a foreign-currency line, or
- * history in another currency.
+ * Builds the ledger for the PO cohort of `year` (PO date in the year; every PO of the load when no year is given; a PO
+ * with a blank date is always listed, never assigned to a year). Lines that cannot be valued are listed with a reason and
+ * never silently dropped: unknown category, blank PO currency, negative net, no PO rate for a foreign-currency line,
+ * blank mandatory date, or history in another currency.
  */
 export async function poLedger(db: any, load_id: string, year?: string, options: { block?: number } = {}): Promise<Ledger> {
   const { SELECT } = (cds as any).ql;
@@ -73,8 +102,8 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
   const places: Record<string, unknown> = {};
   for (const row of currencies) places[String(row.CURRKEY)] = row.CURRDEC;
-  // A blank PO currency is listed below ('no PO rate'), never valued, so its places are never used;
-  // the 2 here only keeps that listing flow identical to the pre-F1 copy (blank-currency handling proper is F5).
+  // A blank PO currency is listed as 'blank PO currency', never valued, so its places are never used;
+  // the 2 here only keeps that listing flow identical to the pre-F1 copy.
   const decimals = (currency: string): number => sapBlank(currency) ? 2 : currencyPlaces(currency, places, tcurxComplete);
   // SAP stores amounts with two decimals; the external amount is the stored one shifted by the currency's places.
   const external = (stored: unknown, currency: string): Decimal => shiftDecimal(parseDecimal(String(stored)), 2 - decimals(currency));
@@ -85,11 +114,18 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     addTo(byPair, key, factor);
   }
   const orders = new Map<string, any>(headers.map((row: any) => [row.EBELN, row]));
+  // Every header's date is validated before the year filter: a present but malformed mandatory date
+  // must refuse, never be silently skipped because its year prefix does not match the requested year
+  // (ruling 2). A blank date stays blank (no year, period unknown).
+  const poDates = new Map<string, string | null>();
+  for (const order of orders.values()) poDates.set(String(order.EBELN), sapDate(order.BEDAT));
 
   const lines: LedgerLine[] = [];
   const excluded: LedgerExclusion[] = [];
-  // The cohort: the POs dated in the year (every PO when no year is given), in PO-number order, cut into blocks.
-  const cohort = [...orders.values()].filter((order: any) => year === undefined || String(order.BEDAT ?? '').startsWith(year))
+  // The cohort: the POs dated in the year (every PO when no year is given). A PO with a blank (or 00000000) date is
+  // always in the cohort: it is listed as 'blank mandatory date' once per pass, never assigned to a year, and never
+  // duplicated (each PO header enters this map once). PO-number order, cut into blocks.
+  const cohort = [...orders.values()].filter((order: any) => blankDats(order.BEDAT) || year === undefined || String(order.BEDAT).startsWith(year))
     .map((order: any) => String(order.EBELN)).sort();
   for (let at = 0; at < cohort.length; at += block) {
     const numbers = cohort.slice(at, at + block);
@@ -111,8 +147,9 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     const order = orders.get(item.EBELN)!;
     const identity = { company_code: order.BUKRS, document_key: item.EBELN, line_key: item.EBELP };
     const local = companyCurrency.get(order.BUKRS);
-    // A PO with no currency at all (4 such POs on QAS FY2025) cannot be valued: it falls through to the 'no PO rate' listing below,
-    // as the oracle does. A currency that is present but malformed, or a company without a usable currency, still stops the load.
+    // A PO with no currency at all (4 such POs on QAS FY2025) cannot be valued: it is listed as 'blank PO currency',
+    // which takes precedence over 'no PO rate' so the cause is not hidden. A currency that is present but malformed,
+    // or a company without a usable currency, still stops the load.
     const blankCurrency = sapBlank(order.WAERS);
     if (!local || !/^[A-Z]{3}$/.test(local) || (!blankCurrency && !/^[A-Z]{3}$/.test(order.WAERS))) {
       throw new Error(`PO ledger company or PO currency is missing: ${currencyOffenders(cohort.map((number) => orders.get(number)), companyCurrency)}`);
@@ -122,9 +159,78 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     if (!['', 'L', 'S'].includes(deletion)) throw new Error('Unknown LOEKZ deletion indicator');
     const state = deletion === 'L' ? 'DELETED' : order.MEMORY === 'X' ? 'HELD' : deletion === 'S' ? 'BLOCKED' : order.FRGRL === 'X' ? 'UNRELEASED' : 'ACTIVE';
     const returned = item.RETPO === 'X';
+    // The measure's own invoice-expected flag (openCommitment.ts openFor): 'Y' only for REPOS X, so a blank
+    // REPOS is 'N' (not expected) exactly as in the measure, never read as "not N".
+    const invoiceExpected = flag(item.REPOS);
     const documentPlaces = decimals(order.WAERS);
     const localPlaces = decimals(local);
-    const poDate = iso(String(order.BEDAT));
+    const fix = (value: Decimal, places: number) => toFixedDecimal(value, places);
+    // A blank (or 00000000) PO date is listed, never forced into a year or a sentinel date: it belongs to no period.
+    const poDate = poDates.get(item.EBELN)!;
+    const period = poDate?.slice(0, 7) ?? undefined;
+    const net = external(item.NETWR, order.WAERS);
+    // What the line would add to the DOCUMENT control: its own net, whenever the PO currency is a
+    // usable code (a negative net is exact too: the controls need its signed value). The LOCAL amount
+    // is exact only when the line needs no rate (same currency, or a zero net), or when the PO's rate
+    // is known; otherwise it stays unknown rather than guessed.
+    const documentAmount = (): Decimal | undefined =>
+      (!blankCurrency && /^[A-Z]{3}$/.test(order.WAERS) ? net : undefined);
+    const localAmount = (document: Decimal | undefined, knownRate: boolean): Decimal | undefined => {
+      if (document === undefined) return undefined;
+      if (document.coefficient === 0n) return ZERO;
+      if (order.WAERS === local) return document;
+      if (!knownRate) return undefined;
+      // The rate is applied to the magnitude and the sign kept: a negative net stays exact, never a guessed sign.
+      const negative = document.coefficient < 0n;
+      const magnitude = negative ? { coefficient: -document.coefficient, scale: document.scale } : document;
+      try {
+        const converted = parseDecimal(value(toFixedDecimal(magnitude, Math.max(magnitude.scale, documentPlaces)), '1', '1', 'S').amount_local);
+        return negative ? { coefficient: -converted.coefficient, scale: converted.scale } : converted;
+      } catch { return undefined; }
+    };
+    // The history of this line: with none its received and invoiced totals are exactly zero, so the
+    // progress and open controls can be reconciled. With history they are known only when the line
+    // was fully valued, and the listed path never claims a partial total.
+    const noHistory = (history.get(`${item.EBELN}\0${item.EBELP}`) ?? []).length === 0;
+    const turnSign = returned ? -1n : 1n;
+    // The open amount, by the measure's own rule (openCommitment.ts openFor): deleted, finally invoiced or
+    // not-expected lines are zero; otherwise what is not yet delivered/invoiced, never below zero.
+    const openAmount = (amount: Decimal): Decimal => {
+      if (state === 'DELETED' || item.EREKZ === 'X' || invoiceExpected === 'N') return ZERO;
+      const limit = item.ELIKZ === 'X' ? ZERO : amount; // no history: received is exactly zero
+      return limit.coefficient < 0n ? ZERO : limit;
+    };
+    // One side of a listed line: the unsigned net, and the exact contributions to the controls that
+    // count it. A contribution that cannot be exact is absent; a group with any such row refuses.
+    const amountOf = (value: Decimal, currency: string, places: number): LedgerExclusionAmount => {
+      const signed = { coefficient: value.coefficient * turnSign, scale: value.scale };
+      // Committed counts a deleted line at consumed value (zero when it has no history), others signed.
+      const committed = state === 'DELETED' ? (noHistory ? '0' : undefined) : toFixedDecimal(signed, places);
+      // Open counts the open amount, and only when its limit and history are exact (no history here).
+      const openDec = openAmount(value);
+      // A zero contribution is written at the currency's places, exactly as the measure fixes its totals.
+      const open = state === 'DELETED' || item.EREKZ === 'X' || invoiceExpected === 'N'
+        ? toFixedDecimal(ZERO, places)
+        : noHistory ? toFixedDecimal({ coefficient: openDec.coefficient * turnSign, scale: openDec.scale }, places) : undefined;
+      return { currency, net: fix(value, places),
+        ...(committed !== undefined ? { committed } : {}),
+        ...(open !== undefined ? { open } : {}),
+        ...(noHistory ? { received: '0', invoiced: '0' } : {}) };
+    };
+    // One listed line. `null` means "explicitly unknown"; `undefined` means "work it out from what is known".
+    const list = (reason: string, document: Decimal | null | undefined = undefined, localKnown: Decimal | null | undefined = undefined, knownRate = true): void => {
+      const doc = document === undefined ? documentAmount() : document;
+      const loc = localKnown === undefined ? localAmount(doc ?? undefined, knownRate) : localKnown;
+      excluded.push({ ...identity, reason, ...(period ? { period } : {}), category, state, return_item: returned ? 'Y' : 'N',
+        ...(doc !== null && doc !== undefined ? { document: amountOf(doc, order.WAERS, documentPlaces) } : {}),
+        ...(loc !== null && loc !== undefined ? { local: amountOf(loc, local, localPlaces) } : {}) });
+    };
+    if (poDate === null) {
+      const document = documentAmount();
+      list('blank mandatory date', document, document !== undefined && (order.WAERS === local || document.coefficient === 0n)
+        ? (document.coefficient === 0n ? ZERO : document) : null, false);
+      continue;
+    }
 
     // The PO's own rate: the newest rate-type-M factor valid on the PO date. Not found: the line is listed, never guessed.
     let rate: { exchange_rate: string; from_factor: string; to_factor: string } | null = null;
@@ -144,15 +250,15 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
       currency_decimals: { [order.WAERS]: documentPlaces, [local]: localPlaces }, shkzg: sign, ...(rate ?? {}),
     });
 
-    const net = external(item.NETWR, order.WAERS);
     let reason = '';
-    let netDocument = ZERO; let netLocal = ZERO;
-    if (category === 'UNKNOWN') reason = 'unknown category';
+    let netDocument = ZERO; let netLocal = ZERO; let valuedNet = false;
+    if (category === 'UNKNOWN') reason = 'unknown category';    else if (blankCurrency) reason = 'blank PO currency';
     else if (net.coefficient < 0n) reason = 'negative net';
     else if (order.WAERS !== local && !rate) reason = 'no PO rate';
     else {
       const valued = value(toFixedDecimal(net, Math.max(net.scale, documentPlaces)), '1', '1', 'S');
       netDocument = parseDecimal(valued.amount_document); netLocal = parseDecimal(valued.amount_local);
+      valuedNet = true;
     }
 
     let receivedDocument = ZERO; let receivedLocal = ZERO; let invoicedDocument = ZERO; let invoicedLocal = ZERO;
@@ -174,8 +280,13 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
         }
       }
     }
-    if (reason) { excluded.push({ ...identity, reason }); continue; }
-
+    if (reason) {
+      // Only a net that was really valued is claimed (a history-currency line); otherwise the document net is
+      // exact but the local one only when no rate is needed. The history totals are partial, so never claimed.
+      list(reason, valuedNet ? netDocument : undefined, valuedNet ? netLocal : undefined,
+        valuedNet || order.WAERS === local || rate !== null);
+      continue;
+    }
     // Return items turn the history sign; every history total is floored at zero.
     const turn = returned ? -1n : 1n;
     const floored = (value: Decimal): Decimal => {
@@ -185,15 +296,14 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     const [received, receivedLoc, invoiced, invoicedLoc] = [floored(receivedDocument), floored(receivedLocal), floored(invoicedDocument), floored(invoicedLocal)];
     const larger = (a: Decimal, b: Decimal) => (compareDecimal(a, b) >= 0 ? a : b);
     const smaller = (a: Decimal, b: Decimal) => (compareDecimal(a, b) <= 0 ? a : b);
-    const fix = (value: Decimal, places: number) => toFixedDecimal(value, places);
     const consumedDocument = smaller(larger(received, invoiced), netDocument);
     const consumedLocal = smaller(larger(receivedLoc, invoicedLoc), netLocal);
     lines.push({
       ...identity, document_date: poDate, document_category: category, item_state: state, return_item: returned ? 'Y' : 'N',
-      vendor: order.LIFNR ?? '', loekz: deletion,
+      vendor: sapBlank(order.LIFNR) ? NO_SUPPLIER : String(order.LIFNR), loekz: deletion,
       net_document: fix(netDocument, documentPlaces), currency_document: order.WAERS, net_local: fix(netLocal, localPlaces), currency_local: local,
       consumed_document: state === 'DELETED' ? fix(consumedDocument, documentPlaces) : '', consumed_local: state === 'DELETED' ? fix(consumedLocal, localPlaces) : '',
-      delivery_completed: flag(item.ELIKZ), final_invoice: flag(item.EREKZ), invoice_expected: flag(item.REPOS),
+      delivery_completed: flag(item.ELIKZ), final_invoice: flag(item.EREKZ), invoice_expected: invoiceExpected,
       received_document: fix(received, documentPlaces), received_local: fix(receivedLoc, localPlaces),
       invoiced_document: fix(invoiced, documentPlaces), invoiced_local: fix(invoicedLoc, localPlaces),
     });

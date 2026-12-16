@@ -83,6 +83,26 @@ test('PO counts publish current F07 and vendor results for scoped OData reads an
   assert.ok(vendorLines.includes('S001,Synthetic S001,2025-01-01,2025-01-31,V1,Synthetic Supplier V1,EUR,2'));
 });
 
+test('the vendor MART shows the NO_SUPPLIER bucket under its ruled label, never the sentinel', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  // S002's second PO has a blank vendor: it is the NO_SUPPLIER bucket, still one of the source's vendor rows.
+  const blankVendor = vendorRows.map((row) => (row.company_code === 'S002' && row.document_key === '2025/D2'
+    ? { ...row, vendor_code: '' } : row));
+  const result = await buildPoCounts(app.db, load_id, rows, blankVendor, options, { ...vendorOptions, vendors: ['V1', 'V2', 'NO_SUPPLIER'] }, controls);
+  assert.deepEqual(result.vendor_po_counts.filter((row) => row.company_code === 'S002').map((row) => [row.vendor_code, row.po_count]),
+    [['NO_SUPPLIER', 1], ['V1', 1]]);
+  const staged = await stagePoCounts(app.db, load_id, result);
+  assert.equal(staged.status, 'checked');
+  await publishPoCounts(app.db, staged.version);
+
+  const read = await app.db.run(cds.ql.SELECT.from('jod.mart.VendorPoCountGroups').where({ company_code: 'S002' }).orderBy('vendor_code'));
+  assert.deepEqual(read.map((row) => [row.vendor_code, row.vendor_name]),
+    [['NO_SUPPLIER', 'No supplier (internal transfer or blank)'], ['V1', 'Synthetic Supplier V1']],
+    'the bucket keeps its ruled label; a real vendor keeps its supplier master name');
+});
+
 test('PO counts preserve the selected company/date coverage while leaving empty groups absent', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);

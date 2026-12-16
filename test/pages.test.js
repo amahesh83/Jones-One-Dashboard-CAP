@@ -59,6 +59,8 @@ const EXPECTED_PAGES = {
   'invoice-timing': { area: 'payables', kind: 'report' },
   'down-payment-summary': { area: 'projects', kind: 'report' },
   'dpc-chain-list': { area: 'projects', kind: 'report' },
+  'supplier-classes': { area: 'suppliers', kind: 'report' },
+  'supplier-po-counts': { area: 'suppliers', kind: 'report' },
   'fiscal-trend': { area: 'group-finance', kind: 'report' },
   'invoiced-by-company': { area: 'group-finance', kind: 'report' },
   information: { area: null, kind: 'reference' },

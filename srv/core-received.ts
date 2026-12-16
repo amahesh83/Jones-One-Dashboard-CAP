@@ -4,6 +4,7 @@ import { distinctNumbers, inBlocks, PO_BLOCK } from './raw-blocks.ts';
 import { calculateReceivedEvent } from './measures/received.ts';
 import { addDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
+import type { ReceivedReceiptRow } from './received-diagnosis.ts';
 import { currencyPlaces, tcurxCompleteForLoad } from './source-values.ts';
 
 const date = (value: string, label: string): string => {
@@ -116,6 +117,81 @@ export async function buildReceived(db: any, load_id: string, categories: string
       if (rows.length) await tx.run(INSERT.into('jod.core.ReceivedEvents').entries(rows));
     }
   });
+}
+
+/** The same non-throwing identity predicate `requireIdentity` enforces, for rows the diagnosis simply cannot key. */
+const presentIdentity = (value: unknown): value is string =>
+  typeof value === 'string' && !!value.trim() && value === value.trim();
+
+/**
+ * The receipts the control side expects for one load, derived from RAW only -- never from the app's own
+ * ReceivedEvents rows -- shaped like those rows (the ReceivedReceiptRow the key-diff engine groups by
+ * posting month and DOCUMENT/LOCAL currency, mirroring `receivedTotals` below). Selection is the one
+ * `buildReceived` applies before valuation: the PO header exists, its BSTYP is one of `categories`
+ * (default F, as the run job builds), the PO item exists, and every identity key buildReceived requires
+ * (EBELN, EBELP, GJAHR, BELNR, BUZEI, ZEKKN) is present. Everything after that in buildReceived is
+ * valuation and is deliberately NOT applied: an event buildReceived skips on its HSWAE/local-currency
+ * mismatch `continue`, or would refuse on blank/invalid currency or with no rate, is still expected here
+ * (those are F4's LIST reasons; the F3 diagnosis only compares which receipt keys each side holds).
+ * Amounts are never fabricated: the engine groups on keys and currencies only, so they stay absent.
+ * Currencies pass through as loaded (EKKO-WAERS for DOCUMENT, T001-WAERS for LOCAL), validity unchecked.
+ * An event that cannot be shaped at all -- no header or item to take company/currencies from, a missing
+ * identity key, or a BUDAT that is not a usable receipt posting date, so no period group exists -- is left
+ * out. (buildReceived refuses the header/item/identity cases for every event it values; a mismatched
+ * event missing an identity key is skipped by buildReceived too and cannot be keyed here either.) Big tables are read
+ * in PO blocks exactly like buildReceived, so only one block of RAW rows is held at a time.
+ */
+export async function expectedReceivedReceipts(
+  db: any, load_id: string, categories: string[] = ['F'], options: { block?: number } = {},
+): Promise<ReceivedReceiptRow[]> {
+  const { SELECT } = (cds as any).ql;
+  if (!categories.length || categories.some((category) => !['F', 'K', 'L'].includes(category))) {
+    throw new Error('Received categories must be a nonempty subset of F, K and L');
+  }
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  if (!load) throw new Error('Unknown load');
+  if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
+  const read = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client }));
+  const [headers, companies] = await Promise.all([read('EKKO'), read('T001')]);
+  const orders = new Map(headers.map((row: any) => [row.EBELN, row]));
+  const companyCurrency = new Map(companies.map((row: any) => [row.BUKRS, row.WAERS]));
+  const numbers = await distinctNumbers(db, 'EKBE', { load_id, source: load.source, MANDT: load.client, VGABE: '1' });
+  const rows: ReceivedReceiptRow[] = [];
+  for (const block of inBlocks(numbers, options.block ?? PO_BLOCK)) {
+    const [items, events] = await Promise.all([
+      db.run(SELECT.from('jod.raw.EKPO').where({ load_id, source: load.source, MANDT: load.client, EBELN: { in: block } })),
+      db.run(SELECT.from('jod.raw.EKBE').where({ load_id, source: load.source, MANDT: load.client, VGABE: '1', EBELN: { in: block } })),
+    ]);
+    const poItems = new Set(items.map((row: any) => `${row.EBELN}\0${row.EBELP}`));
+    for (const event of events) {
+      if (!presentIdentity(event.EBELN)) continue;
+      const order = orders.get(event.EBELN) as any;
+      if (!order) continue;
+      if (!categories.includes(order.BSTYP)) continue;
+      if (!presentIdentity(event.EBELP) || !poItems.has(`${event.EBELN}\0${event.EBELP}`)) continue;
+      if (!presentIdentity(event.GJAHR) || !presentIdentity(event.BELNR)
+        || !presentIdentity(event.BUZEI) || !presentIdentity(event.ZEKKN)) continue;
+      let postingDate: string;
+      try {
+        postingDate = date(String(event.BUDAT), 'receipt posting date');
+      } catch {
+        continue; // no usable BUDAT, so no period group: the receipt cannot be placed for the diff
+      }
+      rows.push({
+        company_code: String(order.BUKRS ?? ''),
+        document_key: event.EBELN,
+        line_key: event.EBELP,
+        year_key: event.GJAHR,
+        receipt_key: event.BELNR,
+        receipt_line: event.BUZEI,
+        account_assignment: event.ZEKKN,
+        posting_date: postingDate,
+        currency_document: String(order.WAERS ?? ''),
+        currency_local: String(companyCurrency.get(order.BUKRS) ?? ''),
+      });
+    }
+  }
+  return rows;
 }
 
 export function receivedTotals(rows: any[]): ReceivedControl[] {

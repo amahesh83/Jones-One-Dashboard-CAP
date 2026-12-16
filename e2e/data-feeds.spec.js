@@ -157,6 +157,128 @@ test('loading and empty catalogue states do not fabricate table availability or 
   await expect(panel.getByText('$0')).toHaveCount(0);
 });
 
+const DIAG_PLAIN = 'A purchase order has no currency, so it cannot be valued in any currency.';
+const DIAG_FIX = 'In SAP (ME23N), set the PO currency, or confirm the PO is a test document and leave it listed.';
+const diagSummary = {
+  run_id: 'run-1', load_id: 'load-1', status: 'partial',
+  started_at: '2026-12-14T09:00:00Z', finished_at: '2026-12-14T09:41:00Z',
+  measures: [
+    {
+      measure: 'received', status: 'build-failed', problem: 'blank_po_currency: 3 row(s) in companies S001', total: 3,
+      groups: [{
+        code: 'blank_po_currency', plain: DIAG_PLAIN, fix: DIAG_FIX, owner: 'SAP data',
+        outcome: 'LIST', count: 3, records: [],
+      }],
+    },
+    { measure: 'invoiced', status: 'published', problem: '', total: 0, groups: [] },
+  ],
+};
+const diagRecords = [
+  { run_id: 'run-1', seq: 1, measure: 'received', code: 'blank_po_currency', outcome: 'LIST', company_code: 'S001', table_name: 'EKKO', document: '4500000001', item: '10', field: 'WAERS', value: '', amount_document: null, currency_document: null, count: 1 },
+  { run_id: 'run-1', seq: 2, measure: 'received', code: 'blank_po_currency', outcome: 'LIST', company_code: 'S001', table_name: 'EKKO', document: '4500000002', item: '10', field: 'WAERS', value: '', amount_document: null, currency_document: null, count: 1 },
+];
+const diagReport = {
+  load_id: 'load-1', measure: 'received', run_ids: ['run-1'], total_rows: 2, total_items: 2,
+  rows: [
+    { run_id: 'run-1', seq: 1, measure: 'received', code: 'blank_po_currency', reason: DIAG_PLAIN, outcome: 'LIST', company_code: 'S001', table_name: 'EKKO', document: '4500000001', item: '10', field: 'WAERS', value: '', count: 1, amount_document: '12.500000', currency_document: 'EUR' },
+    { run_id: 'run-1', seq: 2, measure: 'received', code: 'blank_po_currency', reason: DIAG_PLAIN, outcome: 'LIST', company_code: 'S002', table_name: 'EKKO', document: '4500000003', item: '10', field: 'WAERS', value: '', count: 1, amount_document: null, currency_document: null },
+  ],
+  notes: [
+    { measure: 'received', company_code: 'S001', table_name: 'EKKO', field_name: 'WAERS', reason: 'blank_po_currency', plain: DIAG_PLAIN, outcome: 'LIST', currency_document: '', items: 2, amount_document: null },
+  ],
+};
+
+async function mockDiagnostics(page, { status = 200 } = {}) {
+  const reply = (body) => ({ status, contentType: 'application/json', body: JSON.stringify(status === 200 ? body : { error: { message: 'Record-level diagnostics are not available for your role' } }) });
+  await page.route(/\/odata\/v4\/run\/runs\(\)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }) }));
+  await page.route(/\/odata\/v4\/diagnostics\/diagnosticsSummary\(\)/, (route) => route.fulfill(reply(diagSummary)));
+  await page.route(/\/odata\/v4\/diagnostics\/measureProblems\(/, (route) => route.fulfill(reply({
+    run_id: 'run-1', measure: 'received', total: 3, groups: diagSummary.measures[0].groups, records: diagRecords,
+  })));
+  await page.route(/\/odata\/v4\/diagnostics\/exceptionReport\(/, (route) => route.fulfill(reply(diagReport)));
+  await page.route(/\/odata\/v4\/diagnostics\/exceptionReportCsv\(/, async (route) => {
+    if (status !== 200) return route.fulfill(reply({}));
+    return route.fulfill({
+      status: 200, contentType: 'text/csv; charset=utf-8',
+      headers: { 'content-disposition': 'attachment; filename="jod_exception-report-load-1-received.csv"' },
+      body: 'measure,document\r\nreceived,4500000001\r\n',
+    });
+  });
+  await page.route(/\/odata\/v4\/diagnostics\/runLogCsv\(/, async (route) => {
+    if (status !== 200) return route.fulfill(reply({}));
+    return route.fulfill({
+      status: 200, contentType: 'text/csv; charset=utf-8',
+      headers: { 'content-disposition': 'attachment; filename="jod_run-log-run-1.csv"' },
+      body: '# Section: Runs\r\nrun_id\r\nrun-1\r\n',
+    });
+  });
+}
+
+async function openExceptions(page) {
+  await mockMyAccess(page);
+  await mockFeeds(page);
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('tab', { name: 'Exceptions' }).click();
+  await expect(page.getByRole('tab', { name: 'Exceptions' })).toHaveAttribute('aria-selected', 'true');
+  return page.getByRole('region', { name: 'Run diagnostics and exceptions' });
+}
+
+test('diagnostics panel shows the plain sentence, fix, count and first records, lists exceptions and downloads the report', async ({ page }) => {
+  await mockDiagnostics(page);
+  const panel = await openExceptions(page);
+  await expect(panel.getByRole('heading', { name: 'Run problems and exceptions' })).toBeVisible();
+  await expect(panel.getByText(DIAG_PLAIN)).toBeVisible();
+  await expect(panel.getByText('To fix:')).toBeVisible();
+  await expect(panel.getByText(/ME23N/)).toBeVisible();
+  await expect(panel.getByText(/Count: 3 row\(s\)/)).toBeVisible();
+  await expect(panel.getByText(/Owner: SAP data/)).toBeVisible();
+  await expect(panel.getByText('invoiced')).toHaveCount(0);
+
+  const recordsButton = panel.getByRole('button', { name: 'Show first 20 records for received' });
+  await recordsButton.focus();
+  await page.keyboard.press('Enter');
+  await expect(panel.getByRole('button', { name: 'Hide first 20 records for received' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.getByRole('row', { name: /S001 4500000001 10 WAERS/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 4500000002 10 WAERS/ })).toBeVisible();
+
+  await panel.getByRole('button', { name: 'View exceptions for received' }).click();
+  await expect(panel.getByRole('heading', { name: 'Exception report for received' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002 EKKO 4500000003 10 WAERS/ })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: DIAG_PLAIN }).first()).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Counts for this load (DataNotes)' })).toBeVisible();
+
+  const downloadPromise = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Download exception report for received' }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe('jod_exception-report-load-1-received.csv');
+
+  const runLogPromise = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Download run log' }).click();
+  expect((await runLogPromise).suggestedFilename()).toBe('jod_run-log-run-1.csv');
+
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('a role the D5 setting does not allow sees no diagnostics panel, no Exceptions tab and no error', async ({ page }) => {
+  await mockDiagnostics(page, { status: 403 });
+  // The shell roles only let the mocked user reach Admin; the diagnostics service itself answers 403.
+  await mockMyAccess(page);
+  await mockFeeds(page);
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await expect(page.getByRole('tab', { name: 'Exceptions' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Run diagnostics and exceptions' })).toHaveCount(0);
+  await expect(page.getByText(/Diagnostics could not be read/)).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Data catalogue' }).click();
+  await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toBeVisible();
+});
+
 test('load errors have a retry action and recover cleanly', async ({ page }) => {
   const requests = await mockFeeds(page, { failOnce: true });
   await openFeeds(page);

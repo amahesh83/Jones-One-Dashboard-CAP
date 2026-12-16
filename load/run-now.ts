@@ -101,7 +101,8 @@ export const JOBS: Job[] = [
     publish: publishReceived,
     async run(db, load_id, controls, c) {
       await buildReceived(db, load_id);
-      return stageReceived(db, load_id, await controls.read('received', c) as any);
+      // run_id threads the stage's key-diff diagnosis records to this run; absent (a direct job call) it records nothing.
+      return stageReceived(db, load_id, await controls.read('received', c) as any, { run_id: c.run_id });
     },
   },
   {

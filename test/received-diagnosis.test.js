@@ -4,7 +4,7 @@ import { diffReceivedReceipts, formatReceivedDiagnosis } from '../srv/received-d
 
 // Synthetic fixtures only: invented companies (Z001/Z002), PO documents (4900000001...) and receipt
 // documents (5100000001...). No amounts are needed: the diff works on keys and groups, as receivedTotals
-// (srv/core-received.ts:130-142) groups by company_code, posting_date month, basis and currency.
+// (srv/core-received.ts:197-210) groups by company_code, posting_date month, basis and currency.
 const receipt = (patch = {}) => ({
   company_code: 'Z001', document_key: '4900000001', line_key: '00010', year_key: '2026',
   receipt_key: '5100000001', receipt_line: '0001', account_assignment: '00',
@@ -30,7 +30,7 @@ test('planted extra and missing receipts land in the right groups with exact key
   const controlOnlyZ002 = receipt({ company_code: 'Z002', receipt_key: '5100000005', posting_date: '2026-01-20' });
   const diff = diffReceivedReceipts([common, appOnlyJan, appOnlyFeb], [common, controlOnlyJan, controlOnlyZ002]);
 
-  // Every receipt counts in both bases (srv/core-received.ts:132-134), so each planted key appears twice.
+  // Every receipt counts in both bases (srv/core-received.ts:200-201), so each planted key appears twice.
   assert.deepEqual(diff.map((entry) => entry.group), [
     { company_code: 'Z001', period: '2026-01', basis: 'DOCUMENT', currency: 'EUR' },
     { company_code: 'Z001', period: '2026-01', basis: 'LOCAL', currency: 'USD' },
@@ -57,7 +57,7 @@ test('planted extra and missing receipts land in the right groups with exact key
 
 test('duplicate keys: row counts keep duplicates like receivedTotals, key lists stay distinct', () => {
   const row = receipt();
-  // receivedTotals counts every row (srv/core-received.ts:138) with no dedupe, so a duplicated app row is a
+  // receivedTotals counts every row (srv/core-received.ts:205) with no dedupe, so a duplicated app row is a
   // line-count difference with no key on either side only -- reported, not silently collapsed.
   const appDuplicated = diffReceivedReceipts([row, row], [row]);
   assert.equal(appDuplicated.length, 2); // DOCUMENT and LOCAL
@@ -113,7 +113,7 @@ test('receipt key includes account assignment, so the same receipt document unde
 
 test('group shape: period is the posting month (not year_key, not the full posting_date) and group has exactly four fields', () => {
   // year_key 2025 with posting_date in 2026-01: the group period must still be 2026-01
-  // (String(posting_date).slice(0, 7) at srv/core-received.ts:135).
+  // (String(posting_date).slice(0, 7) at srv/core-received.ts:202).
   const diff = diffReceivedReceipts([receipt({ year_key: '2025' })], []);
   assert.equal(diff.length, 2);
   assert.deepEqual(diff[0].group, { company_code: 'Z001', period: '2026-01', basis: 'DOCUMENT', currency: 'EUR' });
@@ -148,9 +148,46 @@ test('formatter emits control_mismatch LIST records with company, table, field, 
     field_name: 'BELNR',
     document: '4900000001',
     item: '00010',
-    value: 'only_in_app|2026-01|DOCUMENT|EUR|Z001|4900000001|00010|2026|5100000002|0001|00',
+    value: 'v1|only_in_app|2026-01|DOCUMENT|EUR|Z001|4900000001|00010|2026|5100000002|0001|00',
     count: 1,
   });
-  assert.match(records[1].value, /^only_in_control\|2026-01\|DOCUMENT\|EUR\|/);
+  assert.match(records[1].value, /^v1\|only_in_control\|2026-01\|DOCUMENT\|EUR\|/);
   assert.match(records[1].value, /\|5100000003\|/);
+});
+
+test('duplicate-only group diffs also emit a record carrying the excess and the counts', () => {
+  const row = receipt();
+  const appDuplicated = formatReceivedDiagnosis(diffReceivedReceipts([row, row], [row]));
+  assert.equal(appDuplicated.length, 2); // DOCUMENT and LOCAL groups, key sets equal
+  for (const record of appDuplicated) {
+    assert.equal(record.code, 'control_mismatch');
+    assert.equal(record.outcome, 'LIST');
+    assert.equal(record.company_code, 'Z001');
+    assert.equal(record.table_name, 'EKBE');
+    assert.equal(record.count, 1, 'count is the excess lines');
+    assert.match(record.value, /^v1\|duplicate_in_app\|2026-01\|(DOCUMENT\|EUR|LOCAL\|USD)\|app_lines=2\|control_lines=1\|app_keys=1\|control_keys=1\|duplicate_app=1\|duplicate_control=0$/);
+  }
+  const controlDuplicated = formatReceivedDiagnosis(diffReceivedReceipts([row], [row, row, row]));
+  assert.equal(controlDuplicated.length, 2);
+  for (const record of controlDuplicated) {
+    assert.equal(record.count, 2);
+    assert.match(record.value, /\|duplicate_in_control\|/);
+    assert.match(record.value, /control_lines=3/);
+    assert.match(record.value, /duplicate_control=2$/);
+  }
+  // Balanced duplicate counts with equal line totals emit no duplicate record.
+  const balanced = formatReceivedDiagnosis(diffReceivedReceipts([row, row], [row, row]));
+  assert.deepEqual(balanced, []);
+});
+
+test('value encoding escapes pipe and backslash inside fields and keeps the v1 prefix', () => {
+  const weird = receipt({ receipt_key: '5100|01\\02' });
+  const records = formatReceivedDiagnosis(diffReceivedReceipts([weird], []));
+  assert.equal(records.length, 2);
+  for (const record of records) {
+    assert.ok(record.value.startsWith('v1|only_in_app|'), record.value);
+    assert.ok(record.value.includes('5100\\|01\\\\02'), record.value);
+  }
+  assert.equal(records[0].value,
+    'v1|only_in_app|2026-01|DOCUMENT|EUR|Z001|4900000001|00010|2026|5100\\|01\\\\02|0001|00');
 });

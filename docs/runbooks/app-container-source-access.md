@@ -26,7 +26,8 @@ Agents never type or see a password. No host, user id or password is in this fil
 
 1. **Do not merge the PR before sections 3 and 4 are done.** `mta.yaml` points at a service that must already exist; if it does not, the next `cf deploy` stops with a missing-service error.
 2. The DP Agent must be **running** when the database deploys, because creating the `SRC_` tables asks the agent for the table's columns (expected behaviour, not tested here). Do the deploy before you move the agent, or after it is up on the VM.
-3. Claude does not deploy. After the merge you deploy as before, or Codex V2 posts "READY FOR REDEPLOY" on issue #58.
+3. Claude does not deploy. After the merge, no redeploy or rerun happens without Mahesh's explicit go (issue #58
+   Claude→OpenCode handover, 16 Dec 2026, §4).
 
 ## 3. As `DBADMIN` in Database Explorer (instance `vob-hana-dev`)
 

@@ -8,7 +8,15 @@ A run that finds a difference does not publish; it says which groups differ (nam
 ## What the run reads
 
 Setting `jod.load` in `CDS_CONFIG` of `deploy/test.mtaext` (never in git with real values; this one holds only table
-and column names, so the example below may be copied as is):
+and column names, so the table and column names below may be copied as is — but see the warning on its `measures`
+list first):
+
+> **Warning: do not copy `"measures":["invoiced","received"]` from the example below verbatim into the go-day
+> `deploy/test.mtaext`.** That list is only an example of shape. Copied verbatim, it restricts every run and
+> rebuild in that deployment to those two measures: the deployment list is a hard limit (a caller can narrow it,
+> never widen it), and `srv/run-service.ts` (lines 51–53) rejects any other asked measure with "That measure is
+> not enabled for runs in this deployment". Omit `measures` entirely to run every wired measure, or list every
+> measure you intend to build. See the go-day verification checklist in `jod-dev-redeploy-preflight.md` §3.
 
 ```json
 {"jod":{"load":{"year":"2025","schema":"JOD_PILOT","measures":["invoiced","received"],"controls":{

@@ -409,7 +409,7 @@ numbers, vendor names or amounts, and never a screenshot of row values.
    then add the predicate in a follow-up — do not edit Q2 mid-session.
 2. **Pilot table spelling for TDPC21:** `db/raw.cds` entity is `SAPPCE_TDPC21` and the source
    virtual table is `SRC_SAPPCE_TDPC21`; the Dec-14 load record
-   (`docs/qas-fy2025-source-counts-2026-12-14.md` sections 1 and 3) lists the SAP table with its
+   (`docs/qas-fy2025-source-counts-2026-12-14.md` sections 2 and 3) lists the SAP table with its
    namespace prefix, while its section 6 lists the loaded name `SAPPCE_TDPC21` without one. Check 0
    matches the exact name, so no row means either the table is absent or the pilot spells it
    differently; a `TABLE_NAME LIKE '%TDPC21%'` probe tells the two apart before S2 is run.

@@ -194,15 +194,19 @@ test('a KZ payment reversed by a KA document is built exactly like a ZP payment 
   assert.ok(expected.some((line) => line.includes('1500000007')), 'the reversal event is there, so the check is not empty');
 });
 
-test('a KA document is the reversal even when its date is earlier: the payment stays the original', async (t) => {
+test('a KA reversal dated before its KZ payment is refused; on the same day it is accepted', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
-  const load_id = await loadSynthetic(app.db, 'paid');
-  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: 'KZ' }).where({ load_id, BELNR: '1500000001' }));
-  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: 'KA' }).where({ load_id, BELNR: '1500000007' }));
-  await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '20260105' }).where({ load_id, BELNR: '1500000007' })); // the payment was posted 15 Jan
-  await buildPaid(app.db, load_id);
-  const lines = await paidLines(app.db, load_id);
+  const make = async (budat) => {
+    const load_id = await loadSynthetic(app.db, 'paid');
+    await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: 'KZ' }).where({ load_id, BELNR: '1500000001' }));
+    await app.db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BLART: 'KA', BUDAT: budat }).where({ load_id, BELNR: '1500000007' })); // the payment was posted 15 Jan
+    return load_id;
+  };
+  await assert.rejects(buildPaid(app.db, await make('20260105')), /dated before its payment/);
+  const same = await make('20260115');
+  await buildPaid(app.db, same);
+  const lines = await paidLines(app.db, same);
   assert.ok(lines.some((line) => line.includes('|1500000001|1500000001|')) && lines.some((line) => line.includes('|1500000001|1500000007|')), 'posted by the payment, reversed by the KA document');
 });
 

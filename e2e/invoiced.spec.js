@@ -42,7 +42,15 @@ test('tabs switch panels, a bar slice filters rows on the server, and the drawer
   await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
 
   // A company bar sets a slice and re-queries Lines on the server with $filter.
-  const slicedResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?'));
+  // Predicate on the sliced $filter (GET, company + currency + origin) so the
+  // still-in-flight initial unfiltered Overview Lines response cannot satisfy it.
+  const slicedResponse = page.waitForResponse((response) => {
+    if (response.request().method() !== 'GET' || !response.url().includes('/odata/v4/invoiced/Lines?')) return false;
+    const filter = new URL(response.url()).searchParams.get('$filter') ?? '';
+    return filter.includes('company_code eq')
+      && /currency_(document|local) eq '[A-Z]{3}'/.test(filter)
+      && filter.includes('origin eq');
+  });
   await card.locator('button.company-bar-row').first().click();
   const filter = new URL((await slicedResponse).url()).searchParams.get('$filter');
   expect(filter).toContain('company_code eq');
@@ -62,8 +70,13 @@ test('tabs switch panels, a bar slice filters rows on the server, and the drawer
   await expect(dialog).toHaveCount(0);
   await expect(rowButton).toBeFocused();
 
-  // Clearing the slice restores the unfiltered Lines query.
-  const clearedResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?'));
+  // Clearing the slice restores the unfiltered Lines query. Predicate on the
+  // absence of the slice predicates so it cannot match a sliced response.
+  const clearedResponse = page.waitForResponse((response) => {
+    if (response.request().method() !== 'GET' || !response.url().includes('/odata/v4/invoiced/Lines?')) return false;
+    const filter = new URL(response.url()).searchParams.get('$filter') ?? '';
+    return !filter.includes('company_code eq') && !filter.includes('origin eq');
+  });
   await page.getByRole('button', { name: 'Clear slice filter' }).click();
   expect(new URL((await clearedResponse).url()).searchParams.get('$filter')).toBeNull();
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);

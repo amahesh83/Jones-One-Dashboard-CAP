@@ -414,4 +414,4 @@ function Page({ view }) {
   );
 }
 
-export default { id: 'po-counts', title: 'PO counts', order: 20, Page };
+export default { id: 'po-counts', title: 'PO counts', order: 20, area: 'procurement', kind: 'report', Page };

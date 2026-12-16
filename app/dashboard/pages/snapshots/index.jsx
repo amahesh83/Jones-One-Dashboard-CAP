@@ -35,8 +35,8 @@ function OverviewTable({ rows, selected, onSelect }) {
   return (
     <>
       <p className="snapshots-hint">One row is shown for each measure with a published snapshot.</p>
-      <div className="snapshots-table-wrap" role="region" aria-label="Snapshot overview table" tabIndex="0" onKeyDown={scrollTable}>
-        <table className="snapshots-table">
+      <div className="table-wrap snapshots-table-wrap" role="region" aria-label="Snapshot overview table" tabIndex="0" onKeyDown={scrollTable}>
+        <table className="data-table snapshots-table">
           <caption className="visually-hidden">Published measure snapshots and their live version timestamps</caption>
           <thead><tr>
             <th scope="col">Measure</th><th scope="col">Live version</th><th scope="col">Live since</th><th scope="col">History</th>
@@ -46,7 +46,7 @@ function OverviewTable({ rows, selected, onSelect }) {
               <th scope="row">{display(row.measure)}</th>
               <td>{display(row.live_version)}</td>
               <td>{display(row.live_since)}</td>
-              <td><button type="button" aria-expanded={selected === row.measure}
+              <td><button type="button" className="btn" aria-expanded={selected === row.measure}
                 onClick={() => onSelect(row.measure)}>
                 {selected === row.measure ? 'Hide' : 'View'} versions for {display(row.measure)}
               </button></td>
@@ -72,8 +72,8 @@ function VersionTable({ rows, measure, liveVersion }) {
   return (
     <>
       <p className="snapshots-hint">Newest versions returned for this measure · up to 20 rows.</p>
-      <div className="snapshots-table-wrap" role="region" aria-label={`${measure} version history table`} tabIndex="0" onKeyDown={scrollTable}>
-        <table className="snapshots-table">
+      <div className="table-wrap snapshots-table-wrap" role="region" aria-label={`${measure} version history table`} tabIndex="0" onKeyDown={scrollTable}>
+        <table className="data-table snapshots-table">
           <caption className="visually-hidden">Snapshot version status, problem group names, timestamps and live state</caption>
           <thead><tr>
             <th scope="col">Version</th><th scope="col">Status</th><th scope="col">Problem groups</th>
@@ -82,9 +82,7 @@ function VersionTable({ rows, measure, liveVersion }) {
           <tbody>{rows.map((row) => (
             <tr key={`${row.measure}|${row.version}`}>
               <th scope="row">{display(row.version)}</th>
-              <td><span className={`snapshots-status-tag snapshots-status-${row.status === 'checked' ? 'checked' : row.status === 'failed' ? 'failed' : 'unknown'}`}>
-                {display(row.status)}
-              </span></td>
+              <td><span className="sem"><span className={`dot ${row.status === 'checked' ? 'good' : row.status === 'failed' ? 'bad' : ''}`} aria-hidden="true" />{display(row.status)}</span></td>
               <td>{display(row.problem)}</td>
               <td>{display(row.staged_at)}</td>
               <td>{display(row.loaded_at)}</td>
@@ -146,33 +144,38 @@ function Page() {
     <>
       <style>{styles}</style>
       <section className="snapshots-page" aria-label="Snapshots history">
-        <header className="snapshots-intro">
-          <p className="snapshots-eyebrow">ADMIN HISTORY</p>
-          <p className="snapshots-admin-label">Admin-only snapshot history · read-only</p>
+        <header className="page-head">
+          <div>
+            <p className="eyebrow">Admin</p>
+            <h1>Snapshots</h1>
+            <p>Admin-only snapshot history · read-only. Published versions per measure.</p>
+          </div>
+        </header>
+        <div className="snapshots-intro">
           <p>This history is global. Dashboard company and posting-date selections do not filter these results.</p>
           <p>The service shows version status and timestamps only. Problem details contain group names, not amounts. “Checked” and “Failed” are service status labels, not SAP or Finance certification.</p>
           <p><strong>Rollback</strong> · <UpcomingBadge /> · Unavailable until the service supports a version-pair confirmation. No rollback action is available here.</p>
-        </header>
+        </div>
 
-        <section className="snapshots-section" aria-labelledby="snapshots-overview-title">
+        <section className="card snapshots-section" aria-labelledby="snapshots-overview-title">
           <div className="snapshots-section-heading"><h2 id="snapshots-overview-title">Published snapshots</h2>
-            {overview && <button type="button" onClick={refreshSnapshot}>Refresh overview</button>}
+            {overview && <button type="button" className="btn" onClick={refreshSnapshot}>Refresh overview</button>}
           </div>
           {overviewError && <p className="snapshots-error" role="alert">
             Snapshot overview could not be loaded: {overviewError.message}.{' '}
-            <button type="button" onClick={() => setReload((value) => value + 1)}>Retry</button>
+            <button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>Retry</button>
           </p>}
           {!overview && !overviewError && <p className="snapshots-status" role="status">Loading snapshot overview…</p>}
           {overview && <OverviewTable rows={overview} selected={selected} onSelect={selectMeasure} />}
         </section>
 
-        {selected && <section className="snapshots-section snapshots-history" aria-labelledby="snapshots-history-title">
+        {selected && <section className="card snapshots-section snapshots-history" aria-labelledby="snapshots-history-title">
           <div className="snapshots-section-heading"><h2 id="snapshots-history-title">{selected} version history</h2>
-            <button type="button" onClick={refreshSnapshot}>Refresh history</button>
+            <button type="button" className="btn" onClick={refreshSnapshot}>Refresh history</button>
           </div>
           {versionsError && <p className="snapshots-error" role="alert">
             Version history could not be loaded: {versionsError.message}.{' '}
-            <button type="button" onClick={() => setVersionsReload((value) => value + 1)}>Retry</button>
+            <button type="button" className="btn" onClick={() => setVersionsReload((value) => value + 1)}>Retry</button>
           </p>}
           {!versions && !versionsError && <p className="snapshots-status" role="status">Loading version history…</p>}
           {versions && <VersionTable rows={versions} measure={selected}
@@ -183,4 +186,4 @@ function Page() {
   );
 }
 
-export default { id: 'snapshots', title: 'Snapshots', order: 100, Page };
+export default { id: 'snapshots', title: 'Snapshots', order: 100, area: null, kind: 'admin', Page };

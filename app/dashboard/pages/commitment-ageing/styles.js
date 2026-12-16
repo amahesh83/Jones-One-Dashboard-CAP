@@ -46,6 +46,10 @@ export default `
 .commitment-ageing-chart-bar { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
 .commitment-ageing-chart-negative .commitment-ageing-chart-bar { background: var(--amber); }
 .commitment-ageing-chart:focus-within { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+.report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
+.commitment-ageing-chart-bar-button { display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.commitment-ageing-chart-bar-button:hover { text-decoration: underline; }
+.commitment-ageing-slice-note { margin: 0; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
 @media (max-width: 680px) {
   .commitment-ageing-intro p:not(.eyebrow) { font-size: 11px; }
   .commitment-ageing-chart-row { grid-template-columns: 46px minmax(0, 1fr); gap: 5px 8px; }

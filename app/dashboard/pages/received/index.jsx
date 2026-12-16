@@ -408,4 +408,4 @@ function Page({ view }) {
   );
 }
 
-export default { id: 'received', title: 'Received', order: 25, Page };
+export default { id: 'received', title: 'Received', order: 25, area: 'procurement', kind: 'report', Page };

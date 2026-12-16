@@ -82,7 +82,9 @@ function SupplierClassGroup({ group, onSlice }) {
         {SUPPLIER_CLASSES.map(([key, label], index) => {
           const amount = amounts[index];
           const value = magnitudes[index];
-          const ariaLabel = `${label} supplier class, ${group.company_code}, ${basisLabel(group.basis)} basis, ${group.currency}, amount ${amount} ${group.currency}. Filter rows by this company and currency.`;
+          // The accessible name starts with the visible label and amount; the
+          // space in the label span below keeps the button text separated too.
+          const ariaLabel = `${label} ${amount} ${group.currency}, supplier class, ${group.company_code}, ${basisLabel(group.basis)} basis. Filter rows by this company and currency.`;
           return (
             <button
               type="button"
@@ -99,7 +101,7 @@ function SupplierClassGroup({ group, onSlice }) {
                 label: `${group.company_code} · ${basisLabel(group.basis)} · ${group.currency} · ${label}`,
               })}
             >
-              <span>{label}</span>
+              <span>{label}{' '}</span>
               <span className="supplier-class-track" aria-hidden="true">
                 <span className={`supplier-class-fill${value < 0n ? ' negative' : ''}`}
                   style={{ width: `${barWidth(value, max)}%` }} />
@@ -170,7 +172,11 @@ function SupplierClasses({ view, version, onRefresh, onSlice }) {
 }
 
 function sliceMatchesTotal(slice, item) {
+  // A supplier-class (bucket) slice filters rows only by company and currency,
+  // never by origin or class, so it must not mark a company bar or headline
+  // figure for one origin as the active slice.
   return Boolean(slice)
+    && !slice.bucket
     && item.company_code === slice.company_code
     && item.basis === slice.basis
     && item.currency === slice.currency
@@ -184,7 +190,7 @@ function CompanyBars({ totals, slice, onSlice }) {
     <section className="company-bars" aria-label="Invoiced by company">
       <h2>Invoiced by company</h2>
       <p>Each bar is one invoice source. Company, basis, currency and source remain separate. Activate a bar to filter the rows to that company, currency and source.</p>
-      <div className="legend invoiced-chart-legend" aria-label="Bar colours">
+      <div className="legend invoiced-chart-legend" role="group" aria-label="Bar colours">
         <div><span className="dot" aria-hidden="true" />PO source</div>
         <div><span className="dot invoiced-legend-nonpo" aria-hidden="true" />No PO source</div>
         <div><span className="dot invoiced-legend-negative" aria-hidden="true" />Negative amount</div>
@@ -203,7 +209,7 @@ function CompanyBars({ totals, slice, onSlice }) {
               <h3>{basisLabel(basis)} · {currency}</h3>
               {items.map((item, index) => {
                 const value = magnitudes[index];
-                const ariaLabel = `Filter rows: ${item.company_code}, ${basisLabel(item.basis)} basis, ${item.currency}, ${originLabel(item.origin)} source, total ${item.total} ${item.currency}, ${item.lines} lines`;
+                const ariaLabel = `${item.company_code} · ${originLabel(item.origin)} ${item.total} ${item.currency}, ${basisLabel(item.basis)} basis, ${originLabel(item.origin)} source, ${item.lines} lines`;
                 return (
                   <button
                     type="button"
@@ -626,7 +632,7 @@ function Page({ view }) {
         onSliceChange={onSliceChange}
         sliceLabel={slice?.label}
         filterBar={slice?.bucket ? (
-          <span className="invoiced-slice-note">Rows are filtered on the server by company, currency and origin. Supplier class is not a Lines field, so rows are not filtered by class.</span>
+          <span className="invoiced-slice-note">Rows are filtered on the server by company and currency. Supplier class is not a Lines field, so rows are not filtered by class.</span>
         ) : null}
         overview={overview}
         rows={rowsPanel}
@@ -642,4 +648,4 @@ function Page({ view }) {
   );
 }
 
-export default { id: 'invoiced', title: 'Invoiced', order: 10, Page };
+export default { id: 'invoiced', title: 'Invoiced', order: 10, area: 'payables', kind: 'report', Page };

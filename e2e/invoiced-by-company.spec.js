@@ -1,0 +1,361 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const basisLabel = (basis) => (basis === 'LOCAL' ? 'Local' : 'Document');
+const originLabel = (origin) => (origin === 'PO' ? 'PO' : 'No PO');
+const chipLabel = (basis, currency) => `${basisLabel(basis)} · ${currency}: Show ${basisLabel(basis)} basis in ${currency}`;
+const barLabel = (item) => `${item.company_code} · ${originLabel(item.origin)} ${item.total} ${item.currency}, `
+  + `${originLabel(item.origin)} source, ${basisLabel(item.basis)} basis, ${item.currency}, `
+  + `exact amount ${item.total} ${item.currency}, ${item.lines} lines`;
+const escapeRegExp = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+async function panelViolations(page, panel) {
+  await page.addScriptTag({ content: axe.source });
+  return panel.evaluate(async (element) => {
+    const { violations } = await element.ownerDocument.defaultView.axe.run(element);
+    return violations.map(({ id, impact, help, nodes }) => ({
+      id,
+      impact,
+      help,
+      targets: nodes.map((node) => node.target),
+    }));
+  });
+}
+
+async function openReport(page) {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Registered reports' })
+    .getByRole('button', { name: 'Invoiced by company', exact: true }).click();
+  return page.getByRole('region', { name: 'Invoiced by company report' });
+}
+
+async function mockSummary(page, body, status = 200) {
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => route.fulfill({
+    status,
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+  }));
+}
+
+const panelOf = (page) => page.getByRole('region', { name: 'Invoiced by company report' });
+
+test('without a scope it shows the shell empty state and renders no report', async ({ page }) => {
+  await openReport(page);
+  await expect(page.getByText('Choose a scope to continue')).toBeVisible();
+  await expect(panelOf(page)).toHaveCount(0);
+  await expect(page.locator('.invoiced-by-company-bar')).toHaveCount(0);
+  await expect(page.getByRole('table')).toHaveCount(0);
+});
+
+for (const theme of ['light', 'dark']) {
+  test(`published summary drives one bar set per selected basis and currency in ${theme} theme`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    await expect(page.getByText('Unaudited management information')).toBeVisible();
+    await page.getByRole('navigation', { name: 'Registered reports' })
+      .getByRole('button', { name: 'Invoiced by company', exact: true }).click();
+    await page.getByLabel('All companies I can access').check();
+    await page.getByLabel('Posted from').fill('2026-01-01');
+    await page.getByLabel('Posted to').fill('2026-01-31');
+
+    const summaryResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/summary('));
+    await page.getByRole('button', { name: 'Show' }).click();
+    const summaryRequest = await summaryResponse;
+    const summary = await summaryRequest.json();
+    expect(summaryRequest.url()).toContain("companies='all'");
+    expect(summaryRequest.url()).toContain('date_from=2026-01-01');
+    expect(summaryRequest.url()).toContain('date_to=2026-01-31');
+
+    const panel = panelOf(page);
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'Basis and currency totals' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Invoiced by company', exact: true })).toHaveCount(1);
+    await expect(panel.locator('.invoiced-by-company-meta'))
+      .toContainText(`Data version ${summary.version}`);
+    await expect(panel.locator('.invoiced-by-company-meta'))
+      .toContainText(`${summary.covered_from} to ${summary.covered_to}`);
+
+    const basisRank = (basis) => (basis === 'DOCUMENT' ? 0 : basis === 'LOCAL' ? 1 : 2);
+    const combos = [...new Map(summary.totals.map((item) => [`${item.basis}|${item.currency}`, item])).values()]
+      .sort((left, right) => (basisRank(left.basis) - basisRank(right.basis))
+        || left.currency.localeCompare(right.currency));
+    const active = summary.totals.filter(
+      (item) => item.basis === combos[0].basis && item.currency === combos[0].currency,
+    );
+    expect(active.length).toBeGreaterThan(0);
+
+    const chips = panel.getByRole('group', { name: 'Basis and currency' });
+    for (const [index, combo] of combos.entries()) {
+      const chip = chips.getByRole('button', {
+        name: chipLabel(combo.basis, combo.currency),
+      });
+      await expect(chip).toBeVisible();
+      await expect(chip).toHaveAttribute('aria-pressed', index === 0 ? 'true' : 'false');
+    }
+    await expect(panel.locator('.headline-band'))
+      .toContainText(`${basisLabel(combos[0].basis)} · ${combos[0].currency}`);
+
+    const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
+    await expect(bars.getByRole('button')).toHaveCount(active.length);
+    for (const [index, item] of active.entries()) {
+      const label = barLabel(item);
+      const bar = bars.getByRole('button').nth(index);
+      await expect(bar).toHaveAttribute('aria-label', label);
+      await expect(bar).toHaveAttribute('title', `Exact amount: ${item.total} ${item.currency}`);
+      await expect(bar).toContainText(item.total);
+    }
+
+    const table = panel.getByRole('table');
+    await expect(table.getByRole('row')).toHaveCount(active.length + 1);
+    for (const item of active) {
+      const cells = [item.company_code, basisLabel(item.basis), item.currency,
+        originLabel(item.origin), item.total, String(item.lines)];
+      await expect(table.getByRole('row', { name: cells.join(' ') })).toBeVisible();
+    }
+    if (combos.length > 1) {
+      const other = summary.totals.find(
+        (item) => !(item.basis === combos[0].basis && item.currency === combos[0].currency),
+      );
+      await expect(table.getByRole('row', { name: new RegExp(escapeRegExp(other.total)) })).toHaveCount(0);
+    }
+
+    const overflow = await panel.evaluate((element) => element.scrollWidth > element.clientWidth);
+    expect(overflow).toBe(false);
+    expect(await panelViolations(page, panel)).toEqual([]);
+  });
+}
+
+test('currency chips isolate each basis and currency, with no combined total', async ({ page }) => {
+  const invoicedRequests = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/odata/v4/invoiced/')) invoicedRequests.push(request.url());
+  });
+  const totals = [
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '-9007199254740993.125', lines: 1 },
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'JPY', origin: 'NON_PO', total: '100', lines: 1 },
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'NON_PO', total: '9007199254740993.126', lines: 1 },
+    { company_code: 'S001', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '55.50', lines: 3 },
+    { company_code: 'S002', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.00', lines: 2 },
+  ];
+  await mockSummary(page, {
+    readiness: 'ready', version: 1, covered_from: '2026-01-01', covered_to: '2026-01-31',
+    not_published: [], totals,
+  });
+  const panel = await openReport(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const chips = panel.getByRole('group', { name: 'Basis and currency' });
+  const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
+  const table = panel.getByRole('table');
+  // Document basis chips come first, currencies in order, then Local.
+  const chipNames = await chips.getByRole('button').evaluateAll(
+    (buttons) => buttons.map((button) => button.getAttribute('aria-label')),
+  );
+  expect(chipNames).toEqual([
+    'Document · BHD: Show Document basis in BHD',
+    'Document · JPY: Show Document basis in JPY',
+    'Local · EUR: Show Local basis in EUR',
+  ]);
+  for (const [index, name] of chipNames.entries()) {
+    await expect(chips.getByRole('button').nth(index)).toHaveAccessibleName(name);
+  }
+  await expect(panel.locator('.headline-band')).toContainText('Document · BHD');
+  await expect(bars.getByRole('button')).toHaveCount(3);
+  await expect(table.getByRole('row')).toHaveCount(4);
+  await expect(table.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' })).toBeVisible();
+  await expect(table.getByRole('row', { name: 'S001 Document BHD No PO 9007199254740993.126 1' })).toBeVisible();
+  await expect(table.getByRole('row', { name: /JPY/ })).toHaveCount(0);
+  await expect(table.getByRole('row', { name: /EUR/ })).toHaveCount(0);
+  await expect(panel.getByText(/EUR group view: Coming later/)).toBeVisible();
+  await expect(panel.locator('tfoot')).toHaveCount(0);
+  await expect(panel.getByText('0.001')).toHaveCount(0);
+
+  // Signed exact amounts scale within the selected currency only.
+  const negative = bars.locator('.invoiced-by-company-bar').filter({ hasText: 'S001 · PO' })
+    .locator('.invoiced-by-company-bar-fill');
+  const positive = bars.locator('.invoiced-by-company-bar').filter({ hasText: 'S001 · No PO' })
+    .locator('.invoiced-by-company-bar-fill');
+  await expect(negative).toHaveClass(/negative/);
+  const negativeWidth = await negative.evaluate((element) => Number.parseFloat(element.style.width));
+  expect(negativeWidth).toBeGreaterThan(0);
+  expect(negativeWidth).toBeLessThan(50);
+  expect(await positive.evaluate((element) => Number.parseFloat(element.style.width))).toBe(50);
+
+  // A bar is a keyboard-reachable button naming its exact amount; activating
+  // it shows that bar's exact service values and nothing computed.
+  const negativeBar = bars.getByRole('button', { name: /exact amount -9007199254740993\.125 BHD/ });
+  await negativeBar.focus();
+  await expect(negativeBar).toBeFocused();
+  await negativeBar.press('Enter');
+  const detail = panel.locator('.invoiced-by-company-detail');
+  await expect(detail).toContainText('S001');
+  await expect(detail).toContainText('-9007199254740993.125 BHD');
+  await expect(detail).toContainText('1 lines');
+
+  await chips.getByRole('button', { name: chipLabel('DOCUMENT', 'JPY') }).click();
+  await expect(panel.locator('.headline-band')).toContainText('Document · JPY');
+  await expect(bars.getByRole('button')).toHaveCount(1);
+  await expect(detail).toHaveCount(0);
+  await expect(table.getByRole('row', { name: 'S001 Document JPY No PO 100 1' })).toBeVisible();
+  await expect(table.getByRole('row', { name: /BHD/ })).toHaveCount(0);
+
+  await chips.getByRole('button', { name: chipLabel('LOCAL', 'EUR') }).click();
+  await expect(bars.getByRole('button')).toHaveCount(1);
+  await expect(table.getByRole('row', { name: 'S001 Local EUR PO 55.50 3' })).toBeVisible();
+  await expect(table.getByRole('row', { name: /JPY/ })).toHaveCount(0);
+
+  // Keyboard selection returns to the first (Document BHD) set.
+  const bhdChip = chips.getByRole('button', { name: chipLabel('DOCUMENT', 'BHD') });
+  await bhdChip.focus();
+  await bhdChip.press('Enter');
+  await expect(bars.getByRole('button')).toHaveCount(3);
+
+  const exactRow = table.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' });
+  const tableViewport = panel.getByRole('region', { name: 'Exact company totals table' });
+  const scrollHint = panel.getByText('On narrow screens, scroll the exact totals table horizontally to read every amount.');
+  await expect(scrollHint).toBeHidden();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(scrollHint).toBeVisible();
+    const dimensions = await panel.evaluate((element) => ({
+      panelWidth: element.clientWidth,
+      panelScrollWidth: element.scrollWidth,
+      tableViewportWidth: element.querySelector('.invoiced-by-company-table-wrap').clientWidth,
+      tableViewportScrollWidth: element.querySelector('.invoiced-by-company-table-wrap').scrollWidth,
+      tableWidth: element.querySelector('table').clientWidth,
+    }));
+    expect(dimensions.panelScrollWidth, `report panel at ${width}px`)
+      .toBeLessThanOrEqual(dimensions.panelWidth);
+    expect(dimensions.tableViewportWidth, `table viewport at ${width}px`)
+      .toBeLessThanOrEqual(dimensions.panelWidth);
+    expect(dimensions.tableViewportScrollWidth, `table scroll area at ${width}px`)
+      .toBeGreaterThan(dimensions.tableViewportWidth);
+    expect(dimensions.tableWidth).toBeGreaterThan(dimensions.tableViewportWidth);
+    await expect(exactRow).toContainText('-9007199254740993.125');
+    await tableViewport.evaluate((element) => { element.scrollLeft = 0; });
+    await tableViewport.focus();
+    await expect(tableViewport).toBeFocused();
+    for (let step = 0; step < 20; step += 1) await tableViewport.press('ArrowRight');
+    expect(await tableViewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  }
+  await expect.poll(() => invoicedRequests.length).toBe(1);
+  expect(invoicedRequests[0]).toContain('/odata/v4/invoiced/summary(');
+});
+
+test('partial coverage and not_published companies are stated beside the returned totals', async ({ page }) => {
+  await mockSummary(page, {
+    readiness: 'partial', version: 3, covered_from: '2026-01-05', covered_to: '2026-01-20',
+    not_published: ['S002'],
+    totals: [
+      { company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '42.50', lines: 2 },
+      { company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'NON_PO', total: '7.25', lines: 1 },
+    ],
+  });
+  const panel = await openReport(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
+  await page.getByLabel('Posted from').fill('2026-01-01');
+  await page.getByLabel('Posted to').fill('2026-01-31');
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  await expect(panel.locator('.invoiced-by-company-meta')).toContainText('Data version 3');
+  await expect(panel.locator('.invoiced-by-company-meta'))
+    .toContainText('Published coverage: 2026-01-05 to 2026-01-20');
+  await expect(panel.getByText('Not loaded yet for: S002')).toBeVisible();
+  await expect(panel.getByText(
+    /Partial: the data covers 2026-01-05 to 2026-01-20, and you asked for 2026-01-01 to 2026-01-31/,
+  )).toBeVisible();
+  const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
+  await expect(bars.getByRole('button')).toHaveCount(2);
+  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document EUR PO 42.50 2' })).toBeVisible();
+  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document EUR No PO 7.25 1' })).toBeVisible();
+});
+
+for (const [readiness, message] of [
+  ['wrong-period', 'No data for these dates. The data covers 2026-02-01 to 2026-02-28.'],
+  ['no-data', 'No invoices in this selection.'],
+]) {
+  test(`${readiness} shows an honest empty state, never zero bars`, async ({ page }) => {
+    await mockSummary(page, {
+      readiness, version: 2, covered_from: '2026-02-01', covered_to: '2026-02-28',
+      not_published: [], totals: [],
+    });
+    const panel = await openReport(page);
+    await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+    await page.getByRole('button', { name: 'Show' }).click();
+
+    await expect(panel.getByText(message)).toBeVisible();
+    await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(0);
+    await expect(panel.getByRole('table')).toHaveCount(0);
+  });
+}
+
+test('an unpublished summary says Not loaded yet and offers no bars or rows', async ({ page }) => {
+  await mockSummary(page, {
+    error: { code: 'SourceNotPublished', message: 'Not published for this selection' },
+  }, 424);
+  const panel = await openReport(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+});
+
+test('ready with no totals says amounts are unknown, not zero', async ({ page }) => {
+  await mockSummary(page, {
+    readiness: 'ready', version: 4, covered_from: '2026-01-01', covered_to: '2026-01-31',
+    not_published: [], totals: [],
+  });
+  const panel = await openReport(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  await expect(panel.getByText('No invoiced totals were returned for this selection. Amounts are unknown, not zero.')).toBeVisible();
+  await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+});
+
+test('a generic failure shows an alert with Refresh report and retrying loads the totals', async ({ page }) => {
+  let attempts = 0;
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => {
+    attempts += 1;
+    if (attempts === 1) {
+      return route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'Unavailable', message: 'Service temporarily unavailable' } }),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        readiness: 'ready', version: 5, covered_from: '2026-01-01', covered_to: '2026-01-31',
+        not_published: [],
+        totals: [
+          { company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '42.50', lines: 2 },
+        ],
+      }),
+    });
+  });
+  const panel = await openReport(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const alert = panel.getByRole('alert');
+  await expect(alert).toContainText('Invoiced by company could not be loaded: Service temporarily unavailable.');
+  await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await alert.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(1);
+  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document EUR PO 42.50 2' })).toBeVisible();
+  expect(attempts).toBe(2);
+});

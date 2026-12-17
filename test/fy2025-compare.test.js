@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { compareQ6Group, compareQ6Groups, IdentityError, main, netBuildContributions, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic, summarizeQ6Companies } from '../load/diagnose-fy2025.ts';
+import { compareQ6Group, compareQ6Groups, compareQ6LineKeys, IdentityError, main, netBuildContributions, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic, summarizeQ6Companies } from '../load/diagnose-fy2025.ts';
 import { receivedExceptionRecord } from '../srv/received-exceptions.ts';
 
 const model = await cds.load('db');
@@ -22,6 +22,8 @@ async function emptyDb() {
   const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
   db.model = cds.compile.for.nodejs(model);
   await db.run('CREATE TABLE TR_LEDGER (BUKRS TEXT, EBELN TEXT, EBELP TEXT, CATEGORY TEXT, EXCL_REASON TEXT, CCY_DOC TEXT, CCY_LOCAL TEXT, DOC_DATE TEXT)');
+  // TR_LINE_EXP columns per docs/test-evidence/sql/40-line-exp.sql:8 (the included population).
+  await db.run('CREATE TABLE TR_LINE_EXP (BUKRS TEXT, EBELN TEXT, EBELP TEXT, CATEGORY TEXT, ITEM_STATE TEXT, DOC_DATE TEXT, CCY_DOC TEXT, CCY_LOCAL TEXT)');
   await db.run('CREATE TABLE TR_PO_HIST_EV (BUKRS TEXT, EBELN TEXT, EBELP TEXT, ZEKKN TEXT, VGABE TEXT, GJAHR TEXT, BELNR TEXT, BUZEI TEXT, BUDAT TEXT, GR_DOC TEXT, GR_LOCAL TEXT)');
   await db.run('CREATE TABLE TR_LEDGER_EV (BUKRS TEXT, EBELN TEXT, EBELP TEXT, CATEGORY TEXT, CCY_DOC TEXT, CCY_LOCAL TEXT, EXCL_REASON TEXT)');
   await db.run('CREATE TABLE EXP_PAID (BUKRS TEXT, PERIOD TEXT, PAY_CLASS TEXT, BASIS TEXT, CCY TEXT, EVENTS INTEGER)');
@@ -59,6 +61,7 @@ const chunkInsert = async (db, entity, rows, size = 200) => {
 const refLedger = (db, rows) => db.run(`INSERT INTO TR_LEDGER VALUES ${rows.map((r) => `('${r.bukrs ?? 'SA01'}','${r.ebeln}','${r.ebelp}','${r.category ?? 'PO'}',${r.excl ? `'${r.excl}'` : 'NULL'},'GBP','EUR','${r.doc ?? '20250301'}')`).join(',')}`);
 const refHist = (db, rows) => db.run(`INSERT INTO TR_PO_HIST_EV VALUES ${rows.map((r) => `('SA01','${r.ebeln}','${r.ebelp ?? '00010'}','00','1','2025','${r.belnr}','0001','20250410','${r.doc}','${r.local}')`).join(',')}`);
 const refLedgerEv = (db, rows) => db.run(`INSERT INTO TR_LEDGER_EV VALUES ${rows.map((r) => `('SA01','${r.ebeln}','${r.ebelp ?? '00010'}','${r.category ?? 'PO'}','GBP','EUR',NULL)`).join(',')}`);
+const refLineExp = (db, rows) => db.run(`INSERT INTO TR_LINE_EXP VALUES ${rows.map((r) => `('${r.bukrs ?? 'SA01'}','${r.ebeln}','${r.ebelp}','${r.category ?? 'PO'}','${r.state ?? 'ACTIVE'}','${r.doc ?? '20250301'}','GBP','EUR')`).join(',')}`);
 
 async function seedListed(db, run_id, { ebeln = PO, ebelp = '00010', belnr = RECEIPT, amount = AMOUNT } = {}) {
   const record = receivedExceptionRecord({
@@ -868,6 +871,113 @@ test('Q6 all-companies diffs: at most 3 groups sorted by currency, only-on-one-s
   const text = JSON.stringify(summary);
   for (const forbidden of ['10.00', '70.00', '71.00', '2025-03']) {
     assert.ok(!text.includes(forbidden), `diffs output must not contain ${forbidden}`);
+  }
+});
+
+test('Q6 lineKeys (pure): exact common/only/duplicates and reason/state splits, value-free', () => {
+  const line = (ebeln, ebelp, item_state) => ({
+    company_code: 'SA01', document_category: 'PO', document_date: '2025-03-15',
+    net_document: '98765.43', currency_document: 'GBP', net_local: '1.00', currency_local: 'EUR',
+    document_key: ebeln, line_key: ebelp, item_state,
+  });
+  const appLines = [
+    line('4500007771', '00010', 'ACTIVE'), // common
+    line('4500007772', '00010', 'ACTIVE'), // common
+    line('4500007772', '00010', 'ACTIVE'), // app duplicate row
+    line('4500007773', '00010', 'ACTIVE'), // app-only
+    line('4500007774', '00010', 'DELETED'), // app-only, deleted state
+    { ...line('4500007775', '00010', 'HELD'), company_code: 'SA02' }, // other company: stays out
+  ];
+  const referenceLines = [
+    { company_code: 'SA01', ebeln: '4500007771', ebelp: '00010' },
+    { company_code: 'SA01', ebeln: '4500007772', ebelp: '00010' },
+    { company_code: 'SA01', ebeln: '4500007776', ebelp: '00010' }, // reference-only
+    { company_code: 'SA01', ebeln: '4500007776', ebelp: '00010' }, // reference duplicate row
+    { company_code: 'SA01', ebeln: '4500007777', ebelp: '00010' }, // reference-only
+    { company_code: 'SA01', ebeln: '4500007778', ebelp: '00010' }, // reference-only, reason carries a value
+  ];
+  const reasons = [
+    { company_code: 'SA01', ebeln: '4500007776', ebelp: '00010', excl_reason: 'history currency' },
+    { company_code: 'SA01', ebeln: '4500007777', ebelp: '00010', excl_reason: null }, // included, app missing
+    { company_code: 'SA01', ebeln: '4500007778', ebelp: '00010', excl_reason: 'history currency 4500007778' },
+  ];
+  const counts = compareQ6LineKeys('SA01', appLines, referenceLines, reasons);
+  assert.deepEqual(counts, {
+    common: 2, appOnly: 2, referenceOnly: 3, appDuplicates: 1, referenceDuplicates: 1,
+    referenceOnlyByReason: { INCLUDED: 1, OTHER: 1, 'history currency': 1 },
+    appOnlyByState: { ACTIVE: 1, DELETED: 1 },
+  });
+  const text = JSON.stringify(counts);
+  for (const forbidden of ['4500007771', '4500007776', '4500007778', '98765.43', 'GBP', 'EUR', '2025-03']) {
+    assert.ok(!text.includes(forbidden), `lineKeys output must not contain ${forbidden}`);
+  }
+});
+
+test('Q6 lineKeys: mismatching company on synthetic sqlite carries exact counts; matching company has none', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db, { waers: 'GBP' });
+  for (const company of ['SA02', 'SA03']) {
+    await db.run(INSERT.into('jod.raw.T001').entries({ load_id, source: SOURCE, MANDT: '300', BUKRS: company, WAERS: 'GBP' }));
+  }
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: SOURCE, CURRKEY: 'GBP', CURRDEC: 2 }));
+  // SA01 matches both controls exactly (1 valued line each side). SA02's app has 3 valued lines:
+  // 00010 common ACTIVE, 00020 common ACTIVE, 00030 app-only DELETED (LOEKZ L).
+  await seedPo(db, load_id, { items: ['00010'] });
+  await seedPo(db, load_id, { ebeln: '4500008801', company: 'SA02', items: ['00010', '00020'] });
+  await seedPo(db, load_id, { ebeln: '4500008802', company: 'SA02', items: ['00010'], loekz: 'L' });
+  await db.run('CREATE TABLE Q6_COMMITTED_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  await db.run('CREATE TABLE Q6_OPEN_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+    await db.run(`INSERT INTO ${table} VALUES `
+      + "('SA01','DOCUMENT','GBP',1,'100.00'),('SA01','LOCAL','GBP',1,'100.00'),"
+      + "('SA02','DOCUMENT','GBP',4,'999.00'),('SA02','LOCAL','GBP',4,'999.00')");
+  }
+  // Reference included population (TR_LINE_EXP) for SA02 in 2025: the 2 common keys, 2 reference-only
+  // keys, plus out-of-cohort rows that must stay out (other year, other company).
+  await refLineExp(db, [
+    { bukrs: 'SA02', ebeln: '4500008801', ebelp: '00010' },
+    { bukrs: 'SA02', ebeln: '4500008801', ebelp: '00020' },
+    { bukrs: 'SA02', ebeln: '4500008803', ebelp: '00010' }, // reference-only
+    { bukrs: 'SA02', ebeln: '4500008804', ebelp: '00010' }, // reference-only
+    { bukrs: 'SA02', ebeln: '4500008805', ebelp: '00010', doc: '20240301' }, // prior year: out
+    { bukrs: 'SA03', ebeln: '4500008806', ebelp: '00010' }, // other company: out
+  ]);
+  // TR_LEDGER reasons for the reference-only keys (catalogue strings from 30-ledger.sql).
+  await refLedger(db, [
+    { bukrs: 'SA02', ebeln: '4500008803', ebelp: '00010', excl: 'history currency' },
+    { bukrs: 'SA02', ebeln: '4500008804', ebelp: '00010' }, // NULL reason -> INCLUDED
+  ]);
+  const columns = { company_code: 'COMP', basis: 'BAS', currency: 'CCY', count: 'N_LINES', total: 'NET_TOT' };
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {
+    committed_build: { relation: 'Q6_COMMITTED_T', columns },
+    open_build: { relation: 'Q6_OPEN_T', columns },
+  } } };
+  try {
+    const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.equal(exitCode, 0, JSON.stringify(result));
+    const companies = result.sections.q6.companies;
+    assert.equal(companies.total, 2);
+    assert.equal(companies.mismatched, 1);
+    assert.deepEqual(companies.first.map((c) => c.company), ['SA02'], 'matching SA01 is not listed');
+    assert.ok(!('lineKeys' in companies.first[0].committed), 'existing per-basis fields unchanged');
+    assert.deepEqual(companies.first[0].lineKeys, {
+      common: 2, appOnly: 1, referenceOnly: 2, appDuplicates: 0, referenceDuplicates: 0,
+      referenceOnlyByReason: { INCLUDED: 1, 'history currency': 1 },
+      appOnlyByState: { DELETED: 1 },
+    });
+    const text = JSON.stringify(companies.first[0].lineKeys);
+    for (const forbidden of ['4500008801', '4500008802', '4500008803', '4500008804', '100.00', '999.00', 'GBP', 'EUR']) {
+      assert.ok(!text.includes(forbidden), `lineKeys output must not contain ${forbidden}`);
+    }
+    // A dropped TR_LINE_EXP is BLOCKED naming the relation, never a silent zero lineKeys.
+    await db.run('DROP TABLE TR_LINE_EXP');
+    const blocked = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.equal(blocked.exitCode, 2, JSON.stringify(blocked.result));
+    assert.equal(blocked.result.sections.q6.status, 'BLOCKED');
+    assert.equal(blocked.result.sections.q6.step, 'probe:TR_LINE_EXP');
+  } finally {
+    cds.env.jod = saved;
   }
 });
 

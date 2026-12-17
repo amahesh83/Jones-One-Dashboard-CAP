@@ -15,7 +15,10 @@
 //   the output carries group keys, counts and booleans only -- never a document key or an amount.
 //   Q6 output likewise carries only the company code, basis names, counts and booleans -- never an
 //   amount; the sole exception is the all-companies `diffs`, which also carries the currency code
-//   itself as an allowed group key (still never an amount, period or document key).
+//   itself as an allowed group key (still never an amount, period or document key). The Q6
+//   mismatching-company `lineKeys` counts are likewise counts only (no currency at all): the
+//   reference-only split carries TR_LEDGER exclusion-reason names and the app-only split carries
+//   app ledger state names, both sanitized to catalogue-like tokens inside this process.
 // - Identity is exact: --run must resolve to exactly one Runs row and its load to exactly one Loads
 //   row. There is no fallback to "latest" anywhere. Absence is never read as zero.
 // - It runs no build: the app canonical ledger count is reported `unavailable`, never derived here.
@@ -175,6 +178,9 @@ export interface Q6Group {
 export interface Q6LedgerLine {
   company_code: string; document_category: string; document_date: string;
   net_document: string; currency_document: string; net_local: string; currency_local: string;
+  // Present on real poLedger lines (srv/po-ledger.ts LedgerLine:45-53); optional so the group-only
+  // callers above stay unchanged. Consumed only by compareQ6LineKeys, inside the process.
+  document_key?: string; line_key?: string; item_state?: string;
 }
 
 export interface Q6GroupComparison {
@@ -215,10 +221,29 @@ export interface Q6CompanyBasisSummary {
   diffs: Q6GroupDiff[];
 }
 
+/**
+ * Line-level key counts for one mismatching company (counts only, no currency, no key, no amount):
+ * distinct company/EBELN/EBELP keys common to both sides or present on one side only, plus duplicate
+ * rows beyond the first per key on each side. `referenceOnlyByReason` splits the reference-only keys
+ * by their TR_LEDGER EXCL_REASON catalogue name (null reads as INCLUDED, mirroring Q3); a reason that
+ * is not a plain catalogue-like token (no digits, so it cannot carry a document number or amount)
+ * reads as OTHER, so only the reason name can ever leave the process. `appOnlyByState` splits the
+ * app-only keys by the app ledger line's item state (or its document category when no usable state
+ * rides along, else UNKNOWN), likewise sanitized.
+ */
+export interface Q6LineKeyCounts {
+  common: number; appOnly: number; referenceOnly: number;
+  appDuplicates: number; referenceDuplicates: number;
+  referenceOnlyByReason: Record<string, number>;
+  appOnlyByState: Record<string, number>;
+}
+
 export interface Q6CompanySummary {
   company: string;
   committed: Record<'DOCUMENT' | 'LOCAL', Q6CompanyBasisSummary>;
   open: Record<'DOCUMENT' | 'LOCAL', Q6CompanyBasisSummary>;
+  /** Present only on mismatching companies (the same capped list), when line keys were read. */
+  lineKeys?: Q6LineKeyCounts;
 }
 
 /** `total` = companies in the control/app union; `mismatched` = all of them with any mismatch;
@@ -253,6 +278,104 @@ export function compareQ6Group(control: Q6Group | undefined, app: Q6Group | unde
   return {
     controlPresent, appPresent, countsEqual, amountsEqual, signOnly,
     controlOnly: controlPresent && !appPresent, appOnly: appPresent && !controlPresent,
+  };
+}
+
+/** One reference line key (internal only): the TR_LINE_EXP population for one company. */
+export interface Q6ReferenceLine {
+  company_code: string; ebeln: string; ebelp: string;
+}
+
+/** One TR_LEDGER exclusion-reason row for a reference key (internal only). */
+export interface Q6ReferenceReason {
+  company_code: string; ebeln: string; ebelp: string; excl_reason?: string | null;
+}
+
+// Catalogue-like tokens only (the ledger reasons in docs/test-evidence/sql/30-ledger.sql:19-22 are
+// 'unknown category', 'negative net', 'no PO rate', 'history currency'): letters, spaces, '-' and
+// '_' with no digits, so a reason carrying a value (a document number, an amount) can never pass
+// through verbatim -- it reads as OTHER instead.
+const CATALOGUE_TOKEN = /^[A-Za-z][A-Za-z0-9 _-]*$/;
+const catalogueName = (value: unknown, empty: string): string => {
+  const text = String(value ?? '').trim();
+  if (!text) return empty;
+  return text.length <= 64 && CATALOGUE_TOKEN.test(text) && !/\d/.test(text) ? text : 'OTHER';
+};
+const STATE_TOKEN = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const stateName = (value: unknown): string => {
+  const text = String(value ?? '').trim().toUpperCase();
+  return text.length <= 32 && STATE_TOKEN.test(text) && !/\d/.test(text) ? text : 'UNKNOWN';
+};
+
+const sortedCounts = (counts: Map<string, number>): Record<string, number> =>
+  Object.fromEntries([...counts.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+/**
+ * Line-level key comparison for one mismatching company (pure, internal keys only): app side is the
+ * company's poLedger lines (document_key/line_key, the EBELN/EBELP pair), reference side is the
+ * caller's TR_LINE_EXP keys for the same company/year cohort. App lines without a document/line key
+ * cannot form a key and are skipped, never guessed into one. For each distinct reference-only key the
+ * TR_LEDGER reason (first non-empty reason rows win) is bucketed by catalogue name; for each distinct
+ * app-only key the first app line's item state (else document category, else UNKNOWN) is bucketed.
+ * Duplicate counts are rows beyond the first per key, on each side separately.
+ */
+export function compareQ6LineKeys(
+  company: string,
+  appLines: Q6LedgerLine[],
+  referenceLines: Q6ReferenceLine[],
+  referenceReasons: Q6ReferenceReason[] = [],
+): Q6LineKeyCounts {
+  const appKeys: string[] = [];
+  const appStateByKey = new Map<string, string>();
+  for (const line of appLines) {
+    if (String(line.company_code) !== company) continue;
+    if (line.document_key === undefined || line.line_key === undefined) continue;
+    const key = keyOf(company, line.document_key, line.line_key);
+    appKeys.push(key);
+    if (!appStateByKey.has(key)) {
+      appStateByKey.set(key, line.item_state !== undefined && String(line.item_state).trim() !== ''
+        ? stateName(line.item_state)
+        : line.document_category !== undefined && String(line.document_category).trim() !== ''
+          ? stateName(line.document_category)
+          : 'UNKNOWN');
+    }
+  }
+  const referenceKeys = referenceLines
+    .filter((line) => String(line.company_code) === company)
+    .map((line) => keyOf(company, line.ebeln, line.ebelp));
+  const reasonByKey = new Map<string, string>();
+  for (const row of referenceReasons) {
+    if (String(row.company_code) !== company) continue;
+    const key = keyOf(company, row.ebeln, row.ebelp);
+    if (!reasonByKey.has(key) || (reasonByKey.get(key) === 'INCLUDED' && row.excl_reason)) {
+      reasonByKey.set(key, catalogueName(row.excl_reason, 'INCLUDED'));
+    }
+  }
+  const appSet = new Set(appKeys);
+  const referenceSet = new Set(referenceKeys);
+  const byReason = new Map<string, number>();
+  const byState = new Map<string, number>();
+  let common = 0;
+  for (const key of referenceSet) {
+    if (appSet.has(key)) { common += 1; continue; }
+    const reason = reasonByKey.get(key) ?? 'INCLUDED';
+    byReason.set(reason, (byReason.get(reason) ?? 0) + 1);
+  }
+  let appOnly = 0;
+  for (const key of appSet) {
+    if (referenceSet.has(key)) continue;
+    appOnly += 1;
+    const state = appStateByKey.get(key) ?? 'UNKNOWN';
+    byState.set(state, (byState.get(state) ?? 0) + 1);
+  }
+  return {
+    common,
+    appOnly,
+    referenceOnly: referenceSet.size - common,
+    appDuplicates: keyCounts(appKeys).duplicates,
+    referenceDuplicates: keyCounts(referenceKeys).duplicates,
+    referenceOnlyByReason: sortedCounts(byReason),
+    appOnlyByState: sortedCounts(byState),
   };
 }
 
@@ -528,8 +651,13 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   // Step 0b probe: each reference relation this run needs must exist and be readable (COUNT over no
   // rows). A failure is BLOCKED naming the exact relation -- never a silent zero, never a near-miss.
   const needed: Record<Section, string[]> = {
-    // Q6 reads configured relations (like Q5's dpc_counts), not JOD_TESTREF, so it probes none here.
-    q3: ['TR_LEDGER'], q2: ['TR_PO_HIST_EV', 'TR_LEDGER_EV'], q4: ['EXP_PAID'], q5: [], q6: [],
+    // Q6's group comparison reads configured relations (like Q5's dpc_counts), but its mismatching-
+    // company lineKeys read the reference per-line population: TR_LINE_EXP (the included lines the
+    // committed_build/open_build control views CTL_NET are built over, docs/runbooks/
+    // oracle-control-views.sql:12-18; TR_LINE_EXP itself is TR_LEDGER restricted to
+    // EXCL_REASON IS NULL, docs/test-evidence/sql/40-line-exp.sql:19) for the keys, and TR_LEDGER
+    // for the reference-only exclusion reasons. Both are probed like every other section's relations.
+    q3: ['TR_LEDGER'], q2: ['TR_PO_HIST_EV', 'TR_LEDGER_EV'], q4: ['EXP_PAID'], q5: [], q6: ['TR_LINE_EXP', 'TR_LEDGER'],
   };
   const probeOk: Record<string, boolean> = {};
   for (const section of args.sections) {
@@ -889,7 +1017,7 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   // name is hardcoded here. Amounts stay in-process; output is company, basis names, counts and
   // booleans only, except the all-companies `diffs` entries, which also carry the currency code
   // itself as an allowed group key.
-  if (args.sections.includes('q6')) {
+  if (args.sections.includes('q6') && probeOk.TR_LINE_EXP && probeOk.TR_LEDGER) {
     try {
       const { configuredControls } = await import('./controls.ts');
       const { plainRelation } = await import('./loader.ts');
@@ -970,6 +1098,35 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
           ledger.lines as Q6LedgerLine[],
           maxReportedCompanies,
         );
+        // Line-level key counts for each reported mismatching company (same capped list, never for a
+        // matching company): reference keys from TR_LINE_EXP -- the included population CTL_NET
+        // (committed_build/open_build) counts, docs/runbooks/oracle-control-views.sql:12-18 over
+        // TR_LEDGER WHERE EXCL_REASON IS NULL (docs/test-evidence/sql/40-line-exp.sql:19) --
+        // restricted to the company and the load year (SUBSTR(DOC_DATE,1,4), the Q3 TR_LEDGER
+        // precedent), against that company's poLedger lines already read. One capped, timed-out
+        // SELECT per mismatching company; keys never leave the process, only the counts do.
+        for (const entry of companies.first) {
+          const referenceRows = await q('q6:linekeys-reference', selectRows(db,
+            `SELECT EBELN AS ebeln, EBELP AS ebelp FROM ${ref('TR_LINE_EXP')} WHERE BUKRS = ${lit(entry.company)} AND SUBSTR(DOC_DATE, 1, 4) = ${lit(year)} LIMIT ${rowCap + 1}`,
+            ['ebeln', 'ebelp']));
+          if (referenceRows.length > rowCap) throw new BlockedError('q6:linekeys-row-cap', 'reference line keys exceed the row cap');
+          const referenceLines: Q6ReferenceLine[] = referenceRows.map((r) => ({
+            company_code: entry.company, ebeln: String(r.ebeln), ebelp: String(r.ebelp),
+          }));
+          let referenceReasons: Q6ReferenceReason[] = [];
+          const prelim = compareQ6LineKeys(entry.company, ledger.lines as Q6LedgerLine[], referenceLines);
+          if (prelim.referenceOnly > 0) {
+            const reasonRows = await q('q6:linekeys-reasons', selectRows(db,
+              `SELECT EBELN AS ebeln, EBELP AS ebelp, EXCL_REASON AS excl_reason FROM ${ref('TR_LEDGER')} WHERE BUKRS = ${lit(entry.company)} AND SUBSTR(DOC_DATE, 1, 4) = ${lit(year)} LIMIT ${rowCap + 1}`,
+              ['ebeln', 'ebelp', 'excl_reason']));
+            if (reasonRows.length > rowCap) throw new BlockedError('q6:linekeys-row-cap', 'reference exclusion reasons exceed the row cap');
+            referenceReasons = reasonRows.map((r) => ({
+              company_code: entry.company, ebeln: String(r.ebeln), ebelp: String(r.ebelp),
+              excl_reason: r.excl_reason === null || r.excl_reason === undefined ? null : String(r.excl_reason),
+            }));
+          }
+          entry.lineKeys = compareQ6LineKeys(entry.company, ledger.lines as Q6LedgerLine[], referenceLines, referenceReasons);
+        }
         if (q6NoCoverage) noteBlocked('q6:no-coverage');
         else if (q6Bad) noteMismatch('q6');
         result.sections.q6 = {
@@ -982,6 +1139,9 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
       const step = error instanceof BlockedError ? error.step : 'q6';
       noteBlocked(step); result.sections.q6 = { status: 'BLOCKED', step, ...(error instanceof BlockedError ? { truncated: true } : {}) };
     }
+  } else if (args.sections.includes('q6')) {
+    const failed = needed.q6.find((n) => !probeOk[n]) ?? needed.q6[0];
+    result.sections.q6 = { status: 'BLOCKED', step: `probe:${failed}` };
   }
 
   const exitCode: ExitCode = blockedStep ? 2 : mismatch ? 1 : 0;

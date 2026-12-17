@@ -4,7 +4,7 @@ import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems } from './po-reconciliation.ts';
 import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
 import type { ControlMarker } from './measures/openCommitment.ts';
-import { calculateCommitmentAgeing, type CommitmentAgeingOptions, type CommitmentAgeingResult } from './measures/commitmentAgeing.ts';
+import { calculateCommitmentAgeing, calculateCommitmentAgeingByCompany, type CommitmentAgeingOptions, type CommitmentAgeingResult } from './measures/commitmentAgeing.ts';
 import { tcurxCompleteForLoad } from './source-values.ts';
 import { rawCurrencyPlaces } from './problem-values.ts';
 
@@ -66,13 +66,20 @@ async function writeCommitmentAgeing(
   if ('date_from' in options || 'date_to' in options) {
     throw new Error('Commitment ageing publication requires a full-period canonical ledger');
   }
-  calculateCommitmentAgeing(rows, options);
+  // One pass over the ledger serves the validation here, the full result and every per-company
+  // slice below. The declared precisions used here are checked against this load before anything
+  // is written (every used currency must declare the load's places), so the result calculated from
+  // them is the result the effective decimals would give; re-running it per company used to pay
+  // the full validation-and-bucketing cost once per company on top of the full run.
+  const calculated = calculateCommitmentAgeingByCompany(rows, options);
+  const rowCompanies = new Set(rows.map((row) => row.company_code));
+  const controlCompanies = new Set(options.controls.map((control) => control.company_code));
+  const progressCompanies = new Set(options.progress_controls.map((control) => control.company_code));
   for (const company of options.companies) {
     // An all-listed company has no canonical row and may have no source control: the listed rows explain
     // the emptiness (ruling 5). A genuinely empty company still refuses.
-    if (!options.empty_explained && (!rows.some((row) => row.company_code === company) ||
-        !options.controls.some((control) => control.company_code === company) ||
-        !options.progress_controls.some((control) => control.company_code === company))) {
+    if (!options.empty_explained && (!rowCompanies.has(company) ||
+        !controlCompanies.has(company) || !progressCompanies.has(company))) {
       throw new Error('Commitment ageing company requires canonical rows and 4.4 source controls');
     }
   }
@@ -91,14 +98,15 @@ async function writeCommitmentAgeing(
       throw new Error('Commitment ageing company currency does not match this load');
     }
   }
-  // Declared decimals are kept for currencies only listed rows name (an all-listed ledger has no valued
-  // row to declare them): each used currency is still checked against the load below.
-  const effectiveDecimals: Record<string, number> = { ...options.currency_decimals };
+  // Each currency a valued row uses is checked against the load below, so the precisions the
+  // calculation above ran with are the load's own; a mismatch still refuses before anything is written.
   const usedByCompany = new Map<string, string>();
+  const usedCurrencies = new Set<string>();
   for (const row of rows) for (const currency of [row.currency_document, row.currency_local]) {
+    usedCurrencies.add(currency);
     if (!usedByCompany.has(currency)) usedByCompany.set(currency, row.company_code);
   }
-  for (const currency of new Set(rows.flatMap((row) => [row.currency_document, row.currency_local]))) {
+  for (const currency of usedCurrencies) {
     // TCURX split (F7): the reference and malformed failures are named RunProblems; only a declared
     // precision that disagrees with the load stays this measure's own error.
     const actual = rawCurrencyPlaces(currency, placesMap, tcurxComplete,
@@ -106,32 +114,28 @@ async function writeCommitmentAgeing(
     if (options.currency_decimals[currency] !== actual) {
       throw new Error('Commitment ageing currency precision does not match this load');
     }
-    effectiveDecimals[currency] = actual;
   }
   for (const row of rows) if (localCurrencies.get(row.company_code) !== row.currency_local ||
     options.company_currencies[row.company_code] !== row.currency_local) {
     throw new Error('Commitment ageing canonical company currency does not match this load');
   }
 
-  const fullOptions = { ...options, currency_decimals: effectiveDecimals };
-  const full = calculateCommitmentAgeing(rows, fullOptions);
-  const perCompany = options.companies.map((company_code) => ({ company_code,
-    result: calculateCommitmentAgeing(rows, { ...fullOptions, companies: [company_code] }) }));
-  const included = perCompany.reduce((sum, item) => sum + item.result.included_lines, 0);
-  const outside = perCompany.reduce((sum, item) => sum + item.result.lines_outside_window, 0);
+  const full = calculated.full;
+  const perCompany = calculated.companies;
+  const included = perCompany.reduce((sum, item) => sum + item.included_lines, 0);
+  const outside = perCompany.reduce((sum, item) => sum + item.lines_outside_window, 0);
   if (included !== full.included_lines || outside !== full.lines_outside_window) {
     throw new Error('Commitment ageing company counts do not reconcile to the selected population');
   }
   const result: CommitmentAgeingPublication = {
-    coverage: perCompany.map(({ company_code, result: ageing }) => ({
-      company_code, business_date: ageing.business_date, time_zone: ageing.time_zone,
-      metric_revision: ageing.metric_revision, max_lookback_days: ageing.max_lookback_days,
+    coverage: perCompany.map(({ company_code, business_date, time_zone, metric_revision, max_lookback_days,
+      included_lines, lines_outside_window, lines_truncated }) => ({
+      company_code, business_date, time_zone, metric_revision, max_lookback_days,
       categories: JSON.stringify(options.settings.categories), included_states: JSON.stringify(options.settings.included_states),
-      included_lines: ageing.included_lines, lines_outside_window: ageing.lines_outside_window,
-      lines_truncated: ageing.lines_truncated,
+      included_lines, lines_outside_window, lines_truncated,
     })),
     groups: full.groups,
-    lines: perCompany.flatMap(({ result: ageing }) => ageing.lines).sort((a, b) =>
+    lines: perCompany.flatMap(({ lines }) => lines).sort((a, b) =>
       (a.company_code < b.company_code ? -1 : a.company_code > b.company_code ? 1 : 0) ||
       (a.document_key < b.document_key ? -1 : a.document_key > b.document_key ? 1 : 0) ||
       (a.line_key < b.line_key ? -1 : a.line_key > b.line_key ? 1 : 0)),

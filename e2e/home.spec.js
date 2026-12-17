@@ -51,6 +51,8 @@ const fiscalRows = [
   { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 3, basis: 'DOCUMENT', currency: 'BHD', origin: 'NON_PO', total: '25.000', lines: 1 },
   { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 1, basis: 'LOCAL', currency: 'JPY', origin: 'PO', total: '300.000', lines: 2 },
 ];
+// The Home order key is namespaced by host; Playwright runs on localhost.
+const ORDER_KEY = 'jones-one:v3:home-order:localhost';
 
 async function serve(route, body) {
   await route.fulfill(body?.status
@@ -289,6 +291,14 @@ for (const theme of ['light', 'dark']) {
       const violations = await home.evaluate(async (el) => (await axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target), failures: nodes.map((node) => node.failureSummary) })));
       expect(violations, `${theme} at ${width}px`).toEqual([]);
     }
+    // The open Customize Home dialog is scanned in both themes at the narrow width.
+    await page.getByRole('button', { name: 'Customize Home' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Customize Home' });
+    await expect(dialog).toBeVisible();
+    const dialogViolations = await dialog.evaluate(async (el) => (await axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target), failures: nodes.map((node) => node.failureSummary) })));
+    expect(dialogViolations, `${theme} Customize Home dialog at 320px`).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
   });
 }
 
@@ -736,7 +746,7 @@ test('Customize Home reorders sections with Save, announces moves, keeps focus a
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
   expect(await sectionOrder()).toEqual(['insights', 'figures', 'attention', 'areas']);
-  expect(await page.evaluate(() => JSON.parse(globalThis.localStorage.getItem('jod-v3-home-order'))))
+  expect(await page.evaluate((key) => JSON.parse(globalThis.localStorage.getItem(key)), ORDER_KEY))
     .toEqual({ version: 1, order: ['insights', 'figures', 'attention', 'areas'] });
 
   // No measure was refetched and scope and in-panel filter are unchanged.
@@ -776,7 +786,7 @@ test('Customize Home Cancel, Close, Escape and Reset discard the draft, and corr
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
     expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);
-    expect(await page.evaluate(() => globalThis.localStorage.getItem('jod-v3-home-order'))).toBeNull();
+    expect(await page.evaluate((key) => globalThis.localStorage.getItem(key), ORDER_KEY)).toBeNull();
   };
   await discard('cancel');
   await discard('close');
@@ -789,13 +799,29 @@ test('Customize Home Cancel, Close, Escape and Reset discard the draft, and corr
   await expect(dialog.getByRole('status')).toHaveText('Default order restored in the draft.');
   expect(await draftOrder()).toEqual(['Key figures', 'Trends and breakdowns', 'Needs You', 'Business areas']);
   expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);
-  expect(await page.evaluate(() => globalThis.localStorage.getItem('jod-v3-home-order'))).toBeNull();
+  expect(await page.evaluate((key) => globalThis.localStorage.getItem(key), ORDER_KEY)).toBeNull();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
 
+  // Reset then Save restores the default order and clears the saved key.
+  await trigger.click();
+  await dialog.getByRole('button', { name: 'Move Business areas up' }).click();
+  await dialog.getByRole('button', { name: 'Save layout' }).click();
+  await expect(trigger).toBeFocused();
+  expect(await sectionOrder()).toEqual(['figures', 'insights', 'areas', 'attention']);
+  expect(await page.evaluate((key) => JSON.parse(globalThis.localStorage.getItem(key)), ORDER_KEY))
+    .toEqual({ version: 1, order: ['figures', 'insights', 'areas', 'attention'] });
+  await trigger.click();
+  await dialog.getByRole('button', { name: 'Reset to default' }).click();
+  await dialog.getByRole('button', { name: 'Save layout' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);
+  expect(await page.evaluate((key) => globalThis.localStorage.getItem(key), ORDER_KEY)).toBeNull();
+
   // Wrong version/shape in storage is ignored by the home-layout fallback.
-  await page.evaluate(() => globalThis.localStorage.setItem('jod-v3-home-order', '{"version":99,"order":"nope"}'));
+  await page.evaluate((key) => globalThis.localStorage.setItem(key, '{"version":99,"order":"nope"}'), ORDER_KEY);
   await page.reload();
   await openHome(page);
   expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);

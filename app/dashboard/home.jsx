@@ -49,7 +49,17 @@ const FISCAL_COLUMNS = ['version', 'company_code', 'fiscal_year', 'fiscal_period
 const FISCAL_ORDER = ['company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin'];
 const FISCAL_PAGE = 200;
 // V3 "Customize Home" order: four fixed section slots, saved in this browser only.
-const ORDER_KEY = 'jod-v3-home-order';
+// The key is namespaced by host so two deployments on one browser profile do
+// not share a layout. The browser profile is the user preference identity; it
+// stores layout order only, never emails or financial data.
+function orderStorageKey() {
+  try {
+    const host = window.location?.hostname;
+    return `jones-one:v3:home-order:${typeof host === 'string' && host ? host : 'local'}`;
+  } catch {
+    return 'jones-one:v3:home-order:local';
+  }
+}
 const SECTION_LABELS = {
   figures: 'Key figures',
   insights: 'Trends and breakdowns',
@@ -797,7 +807,8 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
   const [committed, setCommitted] = useState({ ...EMPTY_SUMMARY });
   const [openCommitment, setOpenCommitment] = useState({ ...EMPTY_SUMMARY });
   const [trend, setTrend] = useState({ loading: true, loadingMore: false, data: null, error: null });
-  const [order, setOrder] = useState(() => loadOrder(browserStorage(), ORDER_KEY).order);
+  const storageKey = orderStorageKey();
+  const [order, setOrder] = useState(() => loadOrder(browserStorage(), storageKey).order);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [draftOrder, setDraftOrder] = useState(order);
   const [layoutStatus, setLayoutStatus] = useState(LAYOUT_NOTE);
@@ -945,8 +956,8 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
     const next = normalizeOrder(draftOrder);
     setOrder(next);
     const storage = browserStorage();
-    if (next.every((id, index) => id === DEFAULT_ORDER[index])) clearOrder(storage, ORDER_KEY);
-    else saveOrder(storage, ORDER_KEY, next);
+    if (next.every((id, index) => id === DEFAULT_ORDER[index])) clearOrder(storage, storageKey);
+    else saveOrder(storage, storageKey, next);
     closeCustomize();
   }
 
@@ -1046,8 +1057,9 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
             );
           }
           if (id === 'attention') {
-            // Needs you keeps its published-check gate; the slot still takes
-            // part in the saved order, with no visible panel when no count.
+            // Needs you keeps its existing published-check count gate; the
+            // section wrapper still participates in the order when its
+            // content is gated off (no visible panel when no count).
             return (
               <div data-home-section="attention" key={id} hidden={!needsYouVisible}>
                 {needsYouVisible && (

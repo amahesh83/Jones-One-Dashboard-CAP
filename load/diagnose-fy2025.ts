@@ -188,6 +188,27 @@ export interface Q6BasisSummary {
   controlOnlyGroups: number; appOnlyGroups: number;
 }
 
+/** Default cap on companies reported in the all-companies Q6 summary (totals are always exact). */
+export const Q6_MAX_REPORTED_COMPANIES = 40;
+
+/** Value-free per-basis slice of the all-companies Q6 summary: booleans and counts only. */
+export interface Q6CompanyBasisSummary {
+  groups: number; countsEqual: boolean; amountsEqual: boolean;
+  signOnlyGroups: number; controlOnlyGroups: number; appOnlyGroups: number;
+}
+
+export interface Q6CompanySummary {
+  company: string;
+  committed: Record<'DOCUMENT' | 'LOCAL', Q6CompanyBasisSummary>;
+  open: Record<'DOCUMENT' | 'LOCAL', Q6CompanyBasisSummary>;
+}
+
+/** `total` = companies in the control/app union; `mismatched` = all of them with any mismatch;
+ * `first` = at most the cap, in sorted company order. No amounts, currencies or keys, ever. */
+export interface Q6CompaniesSummary {
+  total: number; mismatched: number; first: Q6CompanySummary[];
+}
+
 const tryDecimal = (value: unknown): Decimal | null => {
   try { return parseDecimal(String(value)); } catch { return null; }
 };
@@ -323,6 +344,74 @@ export function compareQ6Groups(controlGroups: Q6Group[], appGroups: Q6Group[], 
   return out;
 }
 
+const emptyQ6CompanyBasis = (): Q6CompanyBasisSummary => ({
+  groups: 0, countsEqual: false, amountsEqual: false,
+  signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+});
+
+/**
+ * All-companies Q6 summary (value-free): for every company in the union of the control groups and
+ * the app canonical groups (sorted), compare each measure (committed/open) against the app unsigned
+ * net on both bases. The comparison is pre-cohort (no cohort restriction), like the measures'
+ * `verifyControls`: every control row counts, so a company whose control rows diverge for any
+ * reason -- the failure the all-company build net checks hit while SA01 passes -- is named here.
+ * Only the first `maxReportedCompanies` mismatching companies are listed; `total`/`mismatched`
+ * always carry the exact counts. A basis absent on both sides for a company reads as not-equal
+ * (groups 0), never as a match. Pure: callers pass groups/lines already read, so this adds no reads.
+ */
+export function summarizeQ6Companies(
+  controls: { committed: Q6Group[]; open: Q6Group[] },
+  appLines: Q6LedgerLine[],
+  maxReportedCompanies: number = Q6_MAX_REPORTED_COMPANIES,
+): Q6CompaniesSummary {
+  const companies = new Set<string>();
+  for (const groups of [controls.committed, controls.open]) {
+    for (const group of groups) {
+      const company = String(group.company_code ?? '');
+      if (company) companies.add(company);
+    }
+  }
+  for (const line of appLines) {
+    const company = String(line.company_code ?? '');
+    if (company) companies.add(company);
+  }
+  const sorted = [...companies].sort();
+  const first: Q6CompanySummary[] = [];
+  let mismatched = 0;
+  for (const company of sorted) {
+    const appGroups = netBuildContributions(appLines, company);
+    const entry: Q6CompanySummary = {
+      company,
+      committed: { DOCUMENT: emptyQ6CompanyBasis(), LOCAL: emptyQ6CompanyBasis() },
+      open: { DOCUMENT: emptyQ6CompanyBasis(), LOCAL: emptyQ6CompanyBasis() },
+    };
+    let companyMismatch = false;
+    for (const measure of ['committed', 'open'] as const) {
+      const summary = compareQ6Groups(controls[measure], appGroups, company);
+      for (const basis of ['DOCUMENT', 'LOCAL'] as const) {
+        const basisSummary = summary[basis];
+        if (basisSummary) {
+          entry[measure][basis] = {
+            groups: basisSummary.groups,
+            countsEqual: basisSummary.countsEqual,
+            amountsEqual: basisSummary.amountsEqual,
+            signOnlyGroups: basisSummary.signOnlyGroups,
+            controlOnlyGroups: basisSummary.controlOnlyGroups,
+            appOnlyGroups: basisSummary.appOnlyGroups,
+          };
+        }
+        const picked = entry[measure][basis];
+        if (!picked.countsEqual || !picked.amountsEqual) companyMismatch = true;
+      }
+    }
+    if (companyMismatch) {
+      mismatched += 1;
+      if (first.length < maxReportedCompanies) first.push(entry);
+    }
+  }
+  return { total: sorted.length, mismatched, first };
+}
+
 const sumDecimal = (values: unknown[]): Decimal => values.reduce<Decimal>((total, v) => {
   if (v === null || v === undefined || String(v).trim() === '') return total;
   try { return addDecimal(total, parseDecimal(String(v))); } catch { return total; }
@@ -337,7 +426,7 @@ const monthOf = (posting: unknown): string => {
 /** Quoted literal for the interpolated SQL below; every interpolated value passed the validators above. */
 const lit = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 
-export interface DiagnosticOptions { refPrefix?: string; rowCap?: number }
+export interface DiagnosticOptions { refPrefix?: string; rowCap?: number; maxReportedCompanies?: number }
 
 export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: DiagnosticOptions = {}) {
   const { SELECT } = (cds as any).ql;
@@ -345,6 +434,8 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   if (!/^([A-Za-z0-9_"]+\.)?$/.test(prefix)) throw new IdentityError('invalid reference schema prefix');
   const rowCap = opts.rowCap ?? ROW_CAP;
   if (!Number.isInteger(rowCap) || rowCap < 0) throw new IdentityError('invalid row cap');
+  const maxReportedCompanies = opts.maxReportedCompanies ?? Q6_MAX_REPORTED_COMPANIES;
+  if (!Number.isInteger(maxReportedCompanies) || maxReportedCompanies < 0) throw new IdentityError('invalid max reported companies');
   const ref = (name: string) => `${prefix}${name}`;
   const q = <T>(label: string, query: Promise<T>) => withTimeout(query, args.timeoutMs, label);
   const category = CATEGORY_NAME[args.categoryCode];
@@ -806,12 +897,30 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
           if (!summaries.length) q6NoCoverage = true;
           else if (summaries.some((s) => !s.countsEqual || !s.amountsEqual)) q6Bad = true;
         }
+        // All-companies summary, additional to (and never changing) the requested company's
+        // comparison above: the measures' build net checks cover every company, so a company other
+        // than the requested one can be the diverging one while this company passes. Reuses the
+        // control rows and ledger lines already read -- no extra DB reads, and the row cap above
+        // still guards only the requested company's lines.
+        const allControls = (name: string): Q6Group[] => rowsByName[name]
+          .map((r: any) => ({
+            company_code: String(r.company_code),
+            basis: String(r.basis), currency: String(r.currency),
+            count: Number(r.count), total: String(r.total),
+            ...(r.category !== undefined ? { category: String(r.category) } : {}),
+            ...(r.period !== undefined ? { period: String(r.period) } : {}),
+          }));
+        const companies = summarizeQ6Companies(
+          { committed: allControls('committed_build'), open: allControls('open_build') },
+          ledger.lines as Q6LedgerLine[],
+          maxReportedCompanies,
+        );
         if (q6NoCoverage) noteBlocked('q6:no-coverage');
         else if (q6Bad) noteMismatch('q6');
         result.sections.q6 = {
           status: q6NoCoverage ? 'BLOCKED' : q6Bad ? 'MISMATCH' : 'PASS',
           ...(q6NoCoverage ? { step: 'q6:no-coverage' } : {}),
-          company: args.company, year, cohort, controls: controlsInfo, measures,
+          company: args.company, year, cohort, controls: controlsInfo, measures, companies,
         };
       }
     } catch (error) {

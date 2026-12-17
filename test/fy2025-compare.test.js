@@ -692,6 +692,76 @@ test("Q6: the row cap applies to the requested company's ledger lines, not the w
   }
 });
 
+test('Q6 all-companies: exactly the mismatching companies are listed, value-free, and the cap only trims the list', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db, { waers: 'GBP' });
+  for (const company of ['SA02', 'SA03']) {
+    await db.run(INSERT.into('jod.raw.T001').entries({ load_id, source: SOURCE, MANDT: '300', BUKRS: company, WAERS: 'GBP' }));
+  }
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: SOURCE, CURRKEY: 'GBP', CURRDEC: 2 }));
+  // One valued ledger line each (NETWR 100.00, document and local currency GBP), like the PASS case above.
+  await seedPo(db, load_id, { items: ['00010'] }); // SA01: matches both controls exactly
+  await seedPo(db, load_id, { ebeln: '4500009005', company: 'SA02', items: ['00010'] }); // SA02: count differs
+  await seedPo(db, load_id, { ebeln: '4500009006', company: 'SA03', items: ['00010'] }); // SA03: amount differs only
+  await db.run('CREATE TABLE Q6_COMMITTED_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  await db.run('CREATE TABLE Q6_OPEN_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+    await db.run(`INSERT INTO ${table} VALUES `
+      + "('SA01','DOCUMENT','GBP',1,'100.00'),('SA01','LOCAL','GBP',1,'100.00'),"
+      + "('SA02','DOCUMENT','GBP',2,'100.00'),('SA02','LOCAL','GBP',2,'100.00'),"
+      + "('SA03','DOCUMENT','GBP',1,'99.00'),('SA03','LOCAL','GBP',1,'99.00')");
+  }
+  const columns = { company_code: 'COMP', basis: 'BAS', currency: 'CCY', count: 'N_LINES', total: 'NET_TOT' };
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {
+    committed_build: { relation: 'Q6_COMMITTED_T', columns },
+    open_build: { relation: 'Q6_OPEN_T', columns },
+  } } };
+  try {
+    const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    // The requested company's own comparison still drives the status: SA01 matches, so this is a PASS
+    // even though other companies diverge (exactly the live situation this summary exists to explain).
+    assert.equal(exitCode, 0, JSON.stringify(result));
+    assert.equal(result.sections.q6.status, 'PASS');
+    assert.equal(result.sections.q6.measures.committed.preCohort.DOCUMENT.amountsEqual, true, 'per-company fields intact');
+    const companies = result.sections.q6.companies;
+    assert.equal(companies.total, 3, 'SA01, SA02 and SA03 are the control/app union');
+    assert.equal(companies.mismatched, 2);
+    assert.deepEqual(companies.first.map((c) => c.company), ['SA02', 'SA03'], 'only the mismatching companies, sorted; matching SA01 is not listed');
+    assert.deepEqual(companies.first[0].committed.DOCUMENT, {
+      groups: 1, countsEqual: false, amountsEqual: true,
+      signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+    }, 'SA02: count mismatch, amount still equal');
+    assert.deepEqual(companies.first[0].open.LOCAL, {
+      groups: 1, countsEqual: false, amountsEqual: true,
+      signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+    });
+    assert.deepEqual(companies.first[1].committed.DOCUMENT, {
+      groups: 1, countsEqual: true, amountsEqual: false,
+      signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+    }, 'SA03: amount-only mismatch, counts still equal');
+    assert.deepEqual(companies.first[1].open.LOCAL, {
+      groups: 1, countsEqual: true, amountsEqual: false,
+      signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+    });
+    const text = JSON.stringify(companies);
+    for (const forbidden of ['GBP', '100.00', '99.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO, '4500009005', '4500009006']) {
+      assert.ok(!text.includes(forbidden), `all-companies output must not contain ${forbidden}`);
+    }
+    // The injected cap trims only the reported list; the exact totals survive.
+    const capped = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '', maxReportedCompanies: 1 });
+    assert.equal(capped.result.sections.q6.companies.total, 3);
+    assert.equal(capped.result.sections.q6.companies.mismatched, 2);
+    assert.deepEqual(capped.result.sections.q6.companies.first.map((c) => c.company), ['SA02']);
+    await assert.rejects(
+      runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '', maxReportedCompanies: -1 }),
+      IdentityError,
+    );
+  } finally {
+    cds.env.jod = saved;
+  }
+});
+
 test('output carries no document keys or amounts', async () => {
   const db = await emptyDb();
   const { load_id, run_id } = await seedIdentity(db);

@@ -18,7 +18,10 @@
 //   itself as an allowed group key (still never an amount, period or document key). The Q6
 //   mismatching-company `lineKeys` counts are likewise counts only (no currency at all): the
 //   reference-only split carries TR_LEDGER exclusion-reason names and the app-only split carries
-//   app ledger state names, both sanitized to catalogue-like tokens inside this process.
+//   app ledger state names, both sanitized to catalogue-like tokens inside this process. The
+//   app-only keys are additionally split by the TR_LEDGER reason for the same company/EBELN/EBELP
+//   key (INCLUDED when present with no reason, NOT_IN_LEDGER when no TR_LEDGER row exists), so a
+//   reference exclusion can be told apart from a key the reference never held -- counts only.
 // - Identity is exact: --run must resolve to exactly one Runs row and its load to exactly one Loads
 //   row. There is no fallback to "latest" anywhere. Absence is never read as zero.
 // - It runs no build: the app canonical ledger count is reported `unavailable`, never derived here.
@@ -229,13 +232,17 @@ export interface Q6CompanyBasisSummary {
  * is not a plain catalogue-like token (no digits, so it cannot carry a document number or amount)
  * reads as OTHER, so only the reason name can ever leave the process. `appOnlyByState` splits the
  * app-only keys by the app ledger line's item state (or its document category when no usable state
- * rides along, else UNKNOWN), likewise sanitized.
+ * rides along, else UNKNOWN), likewise sanitized. `appOnlyByReferenceReason` splits the app-only
+ * keys by the TR_LEDGER exclusion reason for the same company/EBELN/EBELP key (null reads as
+ * INCLUDED, exactly as above), or NOT_IN_LEDGER when no TR_LEDGER row exists for the key at all --
+ * so an app-only line the reference excluded is told apart from one it never held.
  */
 export interface Q6LineKeyCounts {
   common: number; appOnly: number; referenceOnly: number;
   appDuplicates: number; referenceDuplicates: number;
   referenceOnlyByReason: Record<string, number>;
   appOnlyByState: Record<string, number>;
+  appOnlyByReferenceReason: Record<string, number>;
 }
 
 export interface Q6CompanySummary {
@@ -316,7 +323,9 @@ const sortedCounts = (counts: Map<string, number>): Record<string, number> =>
  * caller's TR_LINE_EXP keys for the same company/year cohort. App lines without a document/line key
  * cannot form a key and are skipped, never guessed into one. For each distinct reference-only key the
  * TR_LEDGER reason (first non-empty reason rows win) is bucketed by catalogue name; for each distinct
- * app-only key the first app line's item state (else document category, else UNKNOWN) is bucketed.
+ * app-only key the first app line's item state (else document category, else UNKNOWN) is bucketed, and
+ * the same key's TR_LEDGER reason is bucketed too (INCLUDED for a present null reason, NOT_IN_LEDGER
+ * when `referenceReasons` holds no row at all for the key).
  * Duplicate counts are rows beyond the first per key, on each side separately.
  */
 export function compareQ6LineKeys(
@@ -355,6 +364,7 @@ export function compareQ6LineKeys(
   const referenceSet = new Set(referenceKeys);
   const byReason = new Map<string, number>();
   const byState = new Map<string, number>();
+  const byReferenceReason = new Map<string, number>();
   let common = 0;
   for (const key of referenceSet) {
     if (appSet.has(key)) { common += 1; continue; }
@@ -367,6 +377,8 @@ export function compareQ6LineKeys(
     appOnly += 1;
     const state = appStateByKey.get(key) ?? 'UNKNOWN';
     byState.set(state, (byState.get(state) ?? 0) + 1);
+    const referenceReason = reasonByKey.has(key) ? reasonByKey.get(key)! : 'NOT_IN_LEDGER';
+    byReferenceReason.set(referenceReason, (byReferenceReason.get(referenceReason) ?? 0) + 1);
   }
   return {
     common,
@@ -376,6 +388,7 @@ export function compareQ6LineKeys(
     referenceDuplicates: keyCounts(referenceKeys).duplicates,
     referenceOnlyByReason: sortedCounts(byReason),
     appOnlyByState: sortedCounts(byState),
+    appOnlyByReferenceReason: sortedCounts(byReferenceReason),
   };
 }
 
@@ -1104,7 +1117,10 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
         // TR_LEDGER WHERE EXCL_REASON IS NULL (docs/test-evidence/sql/40-line-exp.sql:19) --
         // restricted to the company and the load year (SUBSTR(DOC_DATE,1,4), the Q3 TR_LEDGER
         // precedent), against that company's poLedger lines already read. One capped, timed-out
-        // SELECT per mismatching company; keys never leave the process, only the counts do.
+        // SELECT per mismatching company; keys never leave the process, only the counts do. The
+        // same bounded TR_LEDGER read (same company/year, below) also serves the app-only keys'
+        // reference-reason split, so an appOnly-only divergence costs exactly one extra read and
+        // a divergence with reference-only keys costs none at all.
         for (const entry of companies.first) {
           const referenceRows = await q('q6:linekeys-reference', selectRows(db,
             `SELECT EBELN AS ebeln, EBELP AS ebelp FROM ${ref('TR_LINE_EXP')} WHERE BUKRS = ${lit(entry.company)} AND SUBSTR(DOC_DATE, 1, 4) = ${lit(year)} LIMIT ${rowCap + 1}`,
@@ -1115,7 +1131,7 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
           }));
           let referenceReasons: Q6ReferenceReason[] = [];
           const prelim = compareQ6LineKeys(entry.company, ledger.lines as Q6LedgerLine[], referenceLines);
-          if (prelim.referenceOnly > 0) {
+          if (prelim.referenceOnly > 0 || prelim.appOnly > 0) {
             const reasonRows = await q('q6:linekeys-reasons', selectRows(db,
               `SELECT EBELN AS ebeln, EBELP AS ebelp, EXCL_REASON AS excl_reason FROM ${ref('TR_LEDGER')} WHERE BUKRS = ${lit(entry.company)} AND SUBSTR(DOC_DATE, 1, 4) = ${lit(year)} LIMIT ${rowCap + 1}`,
               ['ebeln', 'ebelp', 'excl_reason']));

@@ -330,7 +330,7 @@ export default function RunPanel() {
         )}
         {confirmingRebuild && (
           <div className="run-confirm" role="group" aria-label="Confirm rebuilding and republishing">
-            <p>This rebuilds every measure from the load already kept in the dashboard, without reading SAP again. Measures whose totals match are republished; the others keep their last good version. It takes a while, and only one run can go at a time.</p>
+            <p>This rebuilds the measures that need it from the load already kept in the dashboard, without reading SAP again. Measures whose totals match are republished; the others keep their last good version. It takes a while, and only one run can go at a time.</p>
             <button type="button" autoFocus disabled={starting} onClick={rebuild}>{starting ? 'Starting…' : 'Yes, rebuild and republish'}</button>
             <button type="button" disabled={starting} onClick={() => { refocusRebuild.current = true; setConfirmingRebuild(false); }}>Cancel</button>
           </div>

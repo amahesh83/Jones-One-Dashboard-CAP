@@ -18,13 +18,14 @@ const finished = {
 };
 
 async function mockRuns(page, { status = 200, rows = [finished] } = {}) {
-  const state = { rows, polls: 0, started: 0, csrf: 0 };
+  const state = { rows, polls: 0, started: 0, csrf: 0, bodies: [] };
   await page.route(/\/odata\/v4\/run\/runs\(\)/, async (route) => {
     state.polls += 1;
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(status === 200 ? { value: state.rows } : { error: { message: 'no' } }) });
   });
   await page.route(/\/odata\/v4\/run\/runNow/, async (route) => {
     state.started += 1;
+    state.bodies.push(route.request().postDataJSON());
     if (state.conflict) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'RunInProgress', message: 'A run is already in progress' } }) });
     state.rows = [running({ percent: 0, eta_seconds: null, rows_loaded: 0, tables_done: 0, last_table: null, last_slice: null, last_at: null }), ...state.rows];
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: 'run-2' }) });
@@ -161,6 +162,7 @@ test('Start run asks first, then starts, and the new run shows at once', async (
   await panel.getByRole('button', { name: 'Yes, start the run' }).click();
   await expect(panel.getByText('Running', { exact: true })).toBeVisible();
   expect(state.started).toBe(1);
+  expect(state.bodies).toEqual([{}]);
   expect(state.csrf).toBeGreaterThan(0);
   await expect(panel.getByRole('button', { name: 'Start run now' })).toBeDisabled();
 });

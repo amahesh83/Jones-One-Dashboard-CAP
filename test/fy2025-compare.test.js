@@ -409,6 +409,28 @@ test('probe reports every probed relation, and the Q2 section step names only th
   assert.deepEqual(result.probe, { TR_PO_HIST_EV: 'OK', TR_LEDGER_EV: 'BLOCKED' });
   assert.equal(result.blockedStep, 'probe:TR_LEDGER_EV');
   assert.equal(result.sections.q2.step, 'probe:TR_LEDGER_EV');
+  assert.equal(result.sections.probe, undefined, 'a probe failure must not add a spurious sections.probe entry');
+  assert.deepEqual(Object.keys(result.sections), ['q2'], 'sections holds only q-section entries');
+});
+
+test('a capped read over the row cap is BLOCKED truncated, never a partial PASS', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  for (const ebeln of [PO, PO2, '4500009003']) await seedPo(db, load_id, { ebeln, items: ['00010'] });
+  await refLedger(db, [
+    { ebeln: PO, ebelp: '00010' },
+    { ebeln: PO2, ebelp: '00010' },
+    { ebeln: '4500009003', ebelp: '00010' },
+  ]);
+  // Injectable cap of 2 against 3 seeded kept headers: the capped read returns cap+1 rows.
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q3']]), { refPrefix: '', rowCap: 2 });
+  assert.equal(exitCode, 2, JSON.stringify(result));
+  assert.equal(result.status, 'BLOCKED');
+  assert.equal(result.blockedStep, 'q3:row-cap');
+  assert.equal(result.sections.q3.status, 'BLOCKED');
+  assert.equal(result.sections.q3.step, 'q3:row-cap');
+  assert.equal(result.sections.q3.truncated, true);
+  assert.equal(result.sections.q3.keptDistinct, undefined, 'no partial population is reported past the cap');
 });
 
 test('--basis is not accepted: Q2 always reports both bases', () => {

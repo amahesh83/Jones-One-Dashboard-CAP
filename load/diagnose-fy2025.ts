@@ -170,12 +170,14 @@ const monthOf = (posting: unknown): string => {
 /** Quoted literal for the interpolated SQL below; every interpolated value passed the validators above. */
 const lit = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 
-export interface DiagnosticOptions { refPrefix?: string }
+export interface DiagnosticOptions { refPrefix?: string; rowCap?: number }
 
 export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: DiagnosticOptions = {}) {
   const { SELECT } = (cds as any).ql;
   const prefix = opts.refPrefix ?? '"JOD_TESTREF".';
   if (!/^([A-Za-z0-9_"]+\.)?$/.test(prefix)) throw new IdentityError('invalid reference schema prefix');
+  const rowCap = opts.rowCap ?? ROW_CAP;
+  if (!Number.isInteger(rowCap) || rowCap < 0) throw new IdentityError('invalid row cap');
   const ref = (name: string) => `${prefix}${name}`;
   const q = <T>(label: string, query: Promise<T>) => withTimeout(query, args.timeoutMs, label);
   const category = CATEGORY_NAME[args.categoryCode];
@@ -183,7 +185,12 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   const result: Record<string, any> = { slice: 'fy2025-compare', status: 'PASS', identity: null, sections: {} };
   let blockedStep: string | null = null;
   let mismatch = false;
-  const noteBlocked = (step: string) => { blockedStep ??= step; result.sections[step.split(':')[0]] = { status: 'BLOCKED', step }; };
+  const noteBlocked = (step: string) => {
+    blockedStep ??= step;
+    // Probe failures record only the actual `probe:<relation>` step (in `blockedStep`/`result.probe`
+    // and the owning section's step); `sections` holds only q3/q2/q4/q5 entries, never a `probe` section.
+    if (!step.startsWith('probe:')) result.sections[step.split(':')[0]] = { status: 'BLOCKED', step };
+  };
   const noteMismatch = (section: string) => { mismatch = true; };
 
   // Step 0: exact identity (run -> load -> source/client), then the company must exist in that load.
@@ -235,8 +242,8 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   if (args.sections.includes('q3') && probeOk.TR_LEDGER) {
     try {
       const headers: any[] = await q('q3:kept-headers', db.run(SELECT.from('jod.raw.EKKO').columns('EBELN', 'BSTYP', 'BEDAT')
-        .where({ ...scoped, BUKRS: args.company, BSTYP: args.categoryCode }).limit(ROW_CAP + 1)));
-      if (headers.length > ROW_CAP) throw new BlockedError('q3:row-cap', 'kept headers exceed the row cap');
+        .where({ ...scoped, BUKRS: args.company, BSTYP: args.categoryCode }).limit(rowCap + 1)));
+      if (headers.length > rowCap) throw new BlockedError('q3:row-cap', 'kept headers exceed the row cap');
       const cohort = headers.filter((h) => String(h.BEDAT ?? '').startsWith(year) && String(h.BSTYP) === args.categoryCode);
       const keptKeys: string[] = [];
       for (let at = 0; at < cohort.length; at += 500) {
@@ -246,9 +253,9 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
         for (const item of items) keptKeys.push(keyOf(args.company, item.EBELN, item.EBELP));
       }
       const refRows = await q('q3:reference', selectRows(db,
-        `SELECT EBELN AS ebeln, EBELP AS ebelp, CATEGORY AS category, EXCL_REASON AS excl_reason, DOC_DATE AS doc_date FROM ${ref('TR_LEDGER')} WHERE BUKRS = ${lit(args.company)} AND CATEGORY = ${lit(category)} AND SUBSTR(DOC_DATE, 1, 4) = ${lit(year)} LIMIT ${ROW_CAP + 1}`,
+        `SELECT EBELN AS ebeln, EBELP AS ebelp, CATEGORY AS category, EXCL_REASON AS excl_reason, DOC_DATE AS doc_date FROM ${ref('TR_LEDGER')} WHERE BUKRS = ${lit(args.company)} AND CATEGORY = ${lit(category)} AND SUBSTR(DOC_DATE, 1, 4) = ${lit(year)} LIMIT ${rowCap + 1}`,
         ['ebeln', 'ebelp', 'category', 'excl_reason', 'doc_date']));
-      if (refRows.length > ROW_CAP) throw new BlockedError('q3:row-cap', 'reference ledger exceeds the row cap');
+      if (refRows.length > rowCap) throw new BlockedError('q3:row-cap', 'reference ledger exceeds the row cap');
       const inYear = refRows;
       const referenceKeys = inYear.map((r) => keyOf(args.company, r.ebeln, r.ebelp));
       const split: Record<string, number> = {};
@@ -288,15 +295,15 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
       });
       const periodCode = args.period.replace('-', '');
       const preRows = await q('q2:reference-pre', selectRows(db,
-        `SELECT h.EBELN AS ebeln, h.EBELP AS ebelp, h.ZEKKN AS zekkn, h.GJAHR AS gjahr, h.BELNR AS belnr, h.BUZEI AS buzei, h.VGABE AS vgabe, l.CCY_DOC AS ccy_doc, l.CCY_LOCAL AS ccy_local, h.GR_DOC AS gr_doc, h.GR_LOCAL AS gr_local FROM ${ref('TR_PO_HIST_EV')} h JOIN ${ref('TR_LEDGER_EV')} l ON l.BUKRS = h.BUKRS AND l.EBELN = h.EBELN AND l.EBELP = h.EBELP WHERE h.VGABE = '1' AND l.BUKRS = ${lit(args.company)} AND l.CATEGORY = ${lit(category)} AND SUBSTR(h.BUDAT, 1, 6) = ${lit(periodCode)} LIMIT ${ROW_CAP + 1}`,
+        `SELECT h.EBELN AS ebeln, h.EBELP AS ebelp, h.ZEKKN AS zekkn, h.GJAHR AS gjahr, h.BELNR AS belnr, h.BUZEI AS buzei, h.VGABE AS vgabe, l.CCY_DOC AS ccy_doc, l.CCY_LOCAL AS ccy_local, h.GR_DOC AS gr_doc, h.GR_LOCAL AS gr_local FROM ${ref('TR_PO_HIST_EV')} h JOIN ${ref('TR_LEDGER_EV')} l ON l.BUKRS = h.BUKRS AND l.EBELN = h.EBELN AND l.EBELP = h.EBELP WHERE h.VGABE = '1' AND l.BUKRS = ${lit(args.company)} AND l.CATEGORY = ${lit(category)} AND SUBSTR(h.BUDAT, 1, 6) = ${lit(periodCode)} LIMIT ${rowCap + 1}`,
         ['ebeln', 'ebelp', 'zekkn', 'gjahr', 'belnr', 'buzei', 'vgabe', 'ccy_doc', 'ccy_local', 'gr_doc', 'gr_local']));
-      if (preRows.length > ROW_CAP) throw new BlockedError('q2:row-cap', 'pre-exclusion reference exceeds the row cap');
+      if (preRows.length > rowCap) throw new BlockedError('q2:row-cap', 'pre-exclusion reference exceeds the row cap');
       const [periodYear, periodMonth] = args.period.split('-').map(Number);
       const periodEnd = new Date(Date.UTC(periodYear, periodMonth, 0)).toISOString().slice(0, 10);
       const counted: any[] = await q('q2:counted', db.run(SELECT.from('jod.core.ReceivedEvents')
         .columns('amount_document', 'currency_document', 'amount_local', 'currency_local', 'posting_date')
-        .where({ load_id: identity.load, company_code: args.company, posting_date: { between: `${args.period}-01`, and: periodEnd } }).limit(ROW_CAP + 1)));
-      if (counted.length > ROW_CAP) throw new BlockedError('q2:row-cap', 'counted receipts exceed the row cap');
+        .where({ load_id: identity.load, company_code: args.company, posting_date: { between: `${args.period}-01`, and: periodEnd } }).limit(rowCap + 1)));
+      if (counted.length > rowCap) throw new BlockedError('q2:row-cap', 'counted receipts exceed the row cap');
       const bases: Record<string, any> = {};
       let q2Bad = false;
       let q2Blocked = false;
@@ -367,17 +374,17 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
       const prevYear = String(yearNum - 1).padStart(4, '0');
       const nextYear = String(yearNum + 1).padStart(4, '0');
       const appRows: any[] = await q('q4:app-in-year', db.run(SELECT.from('jod.core.PaidLines').columns('entry_class', 'source_year', 'month')
-        .where({ load_id: identity.load, company_code: args.company, month: { between: `${year}-01`, and: `${year}-12` } }).limit(ROW_CAP + 1)));
-      if (appRows.length > ROW_CAP) throw new BlockedError('q4:row-cap', 'in-year Paid lines exceed the row cap');
+        .where({ load_id: identity.load, company_code: args.company, month: { between: `${year}-01`, and: `${year}-12` } }).limit(rowCap + 1)));
+      if (appRows.length > rowCap) throw new BlockedError('q4:row-cap', 'in-year Paid lines exceed the row cap');
       const appBefore: any[] = await q('q4:app-cross-before', db.run(SELECT.from('jod.core.PaidLines').columns('month')
-        .where({ load_id: identity.load, company_code: args.company, month: { between: '1000-01', and: `${prevYear}-12` } }).limit(ROW_CAP + 1)));
+        .where({ load_id: identity.load, company_code: args.company, month: { between: '1000-01', and: `${prevYear}-12` } }).limit(rowCap + 1)));
       const appAfter: any[] = await q('q4:app-cross-after', db.run(SELECT.from('jod.core.PaidLines').columns('month')
-        .where({ load_id: identity.load, company_code: args.company, month: { between: `${nextYear}-01`, and: '9999-12' } }).limit(ROW_CAP + 1)));
-      if (appBefore.length > ROW_CAP || appAfter.length > ROW_CAP) throw new BlockedError('q4:row-cap', 'cross-year Paid lines exceed the row cap');
+        .where({ load_id: identity.load, company_code: args.company, month: { between: `${nextYear}-01`, and: '9999-12' } }).limit(rowCap + 1)));
+      if (appBefore.length > rowCap || appAfter.length > rowCap) throw new BlockedError('q4:row-cap', 'cross-year Paid lines exceed the row cap');
       const oracleRows = await q('q4:oracle-in-year', selectRows(db,
-        `SELECT PAY_CLASS AS pay_class, PERIOD AS period, EVENTS AS events FROM ${ref('EXP_PAID')} WHERE BUKRS = ${lit(args.company)} AND SUBSTR(PERIOD, 1, 4) = ${lit(year)} LIMIT ${ROW_CAP + 1}`,
+        `SELECT PAY_CLASS AS pay_class, PERIOD AS period, EVENTS AS events FROM ${ref('EXP_PAID')} WHERE BUKRS = ${lit(args.company)} AND SUBSTR(PERIOD, 1, 4) = ${lit(year)} LIMIT ${rowCap + 1}`,
         ['pay_class', 'period', 'events']));
-      if (oracleRows.length > ROW_CAP) throw new BlockedError('q4:row-cap', 'in-year oracle Paid rows exceed the row cap');
+      if (oracleRows.length > rowCap) throw new BlockedError('q4:row-cap', 'in-year oracle Paid rows exceed the row cap');
       const oracleCrossYear = await q('q4:oracle-cross-year', selectCount(db,
         `SELECT COALESCE(SUM(EVENTS), 0) AS events FROM ${ref('EXP_PAID')} WHERE BUKRS = ${lit(args.company)} AND SUBSTR(PERIOD, 1, 4) <> ${lit(year)}`));
       const countBy = (rows: any[], get: (r: any) => string, value: (r: any) => number) => {
@@ -471,8 +478,8 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
       // UNRELEASED, else ACTIVE. Non-PO categories and HELD/BLOCKED/UNRELEASED lines are excluded
       // before counting; the filters are stated in the output population below.
       const headers: any[] = await q('q5:headers', db.run(SELECT.from('jod.raw.EKKO').columns('EBELN', 'BSTYP', 'BEDAT', 'MEMORY', 'FRGRL')
-        .where({ ...scoped, BUKRS: args.company, BSTYP: 'F' }).limit(ROW_CAP + 1)));
-      if (headers.length > ROW_CAP) throw new BlockedError('q5:row-cap', 'PO headers exceed the row cap');
+        .where({ ...scoped, BUKRS: args.company, BSTYP: 'F' }).limit(rowCap + 1)));
+      if (headers.length > rowCap) throw new BlockedError('q5:row-cap', 'PO headers exceed the row cap');
       const cohort = headers.filter((h) => String(h.BEDAT ?? '').startsWith(year) && String(h.BSTYP) === 'F');
       const headerByEbeln = new Map(cohort.map((h) => [String(h.EBELN), h]));
       const itemState = (item: any): string => {

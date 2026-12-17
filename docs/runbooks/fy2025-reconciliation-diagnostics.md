@@ -546,8 +546,10 @@ What it does, in order:
    `TR_LEDGER` cohort projected to the same company/PO/item keys: kept/reference distinct counts,
    common, kept-only, reference-only, duplicates per side, then the reference included/excluded
    split. The app's canonical ledger count is reported `unavailable` - this diagnostic runs no build.
-4. **Q2 next** (`--sections q2`): for the known failing Received group (defaults
-   `2025-04`/`DOCUMENT`/`GBP`), the listed receipt keys for the exact run
+4. **Q2 next** (`--sections q2`): for the known failing Received group (CLI defaults as shown by
+   `--help`/`parseArgs`: `--period 2025-04`, `--currency GBP` for the DOCUMENT basis; the LOCAL basis
+   uses the company currency from `T001.WAERS`; both bases are always reported and there is no
+   `--basis` flag), the listed receipt keys for the exact run
    (`history_currency_mismatch` RunProblems, parsed in-process) are checked against the
    pre-exclusion reference set (`TR_PO_HIST_EV` joined `TR_LEDGER_EV`, selected category only):
    pre/listed/post counts, listed-once/missing/duplicate matches per basis, and separate

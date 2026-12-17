@@ -174,6 +174,39 @@ test('a valued ledger with no selected status refuses at the build, not only at 
     /No lifecycle statuses from the source/);
 });
 
+// The shape a HANA driver answers in: upper-case column names, counts as strings, decimal amounts at
+// the CORE column's nine places, codes padded, fields reordered. The live stage refused this read-back.
+function hanaShapedDb(db) {
+  return {
+    run: async (...args) => {
+      const rows = await db.run(...args);
+      if (!Array.isArray(rows) || !/LifecycleStatusGroups|LifecycleDownPayments/.test(JSON.stringify(args[0] ?? ''))) return rows;
+      return rows.map((row) => Object.fromEntries(Object.entries(row).reverse().map(([key, value]) => [
+        key.toUpperCase(),
+        key === 'load_id' ? value
+          : key === 'line_count' || key === 'count' ? String(value)
+            : key === 'document_net' ? Number(value).toFixed(9)
+              : typeof value === 'string' ? `${value}  ` : value,
+      ])));
+    },
+    tx: (...args) => db.tx(...args),
+  };
+}
+
+test('lifecycle staging accepts HANA-shaped CORE read-backs (upper-case keys, padded codes, string counts and 9-place amounts)', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const expected = await build(app.db, load_id);
+  const staged = await stageLifecycle(hanaShapedDb(app.db), load_id, expected);
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  await publishLifecycle(app.db, staged.version);
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.mart.LifecycleStatusGroups').where({ version: staged.version }));
+  assert.ok(rows.length > 0);
+  const downPayments = await app.db.run(cds.ql.SELECT.from('jod.mart.LifecycleDownPayments').where({ version: staged.version }));
+  assert.deepEqual(downPayments.map(({ company_code, count }) => [company_code, Number(count)]), [['S001', 1]]);
+});
+
 test('lifecycle staging rejects status groups that differ from the calculated result', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);

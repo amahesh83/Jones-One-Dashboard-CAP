@@ -585,7 +585,7 @@ export async function main(argv: string[]): Promise<ExitCode> {
     process.stdout.write(`${JSON.stringify({ slice: 'fy2025-compare', status: 'IDENTITY_ERROR', reason: e.message })}\n`);
     return 3;
   }
-  (cds as any).model = (cds as any).compile.for.nodejs(await (cds as any).load('db'));
+  (cds as any).model = (cds as any).compile.for.nodejs(await (cds as any).load('*'));
   const db = await (cds as any).connect.to('db');
   db.model ??= (cds as any).model;
   try {

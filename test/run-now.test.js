@@ -880,6 +880,15 @@ test('Lifecycle PO-line statuses are built from the ledger and checked against t
   assert.ok(rows.length > 0 && rows.every((r) => r.group_kind === 'PO_LINE'), 'no payment statuses are built');
   assert.equal(rows.filter((r) => r.dimension === 'DELIVERY').reduce((n, r) => n + r.line_count, 0), figures.lifecycle_statuses.filter((r) => r[2] === 'DELIVERY').reduce((n, r) => n + r[5], 0));
 
+  // The deleted line (4500000002, net 50.000, consumed 20.000) is CANCELLED at its net in both dimensions:
+  // the source sums ACTIVE+DELETED (CTL_LIFECYCLE) and EXP_LIFECYCLE carries SG*NET_DOC, never CONS_DOC.
+  for (const dimension of ['DELIVERY', 'INVOICE']) {
+    const cancelled = figures.lifecycle_statuses.find((r) => r[2] === dimension && r[3] === 'CANCELLED');
+    assert.deepEqual([cancelled[5], Number(cancelled[6])], [1, 50], `${dimension} CANCELLED carries the net, not the consumed 20.000`);
+    const published = rows.find((r) => r.dimension === dimension && r.status === 'CANCELLED');
+    assert.deepEqual([Number(published.line_count), Number(published.document_net)], [1, 50]);
+  }
+
   // One line in the wrong status in the source, or a net that differs, keeps the version off and names the group.
   const refuse = async (changed, pattern) => {
     const bad = await withFactor();
@@ -892,6 +901,39 @@ test('Lifecycle PO-line statuses are built from the ledger and checked against t
   await refuse({ ...figures, lifecycle_statuses: figures.lifecycle_statuses.map((r, i) => (i ? r : [...r.slice(0, 5), r[5] + 1, r[6]])) }, new RegExp(`Lifecycle statuses differ from the source for: ${first[0]} PO ${first[2]} ${first[3]} ${first[4]}`));
   await refuse({ ...figures, lifecycle_statuses: figures.lifecycle_statuses.map((r, i) => (i ? r : [...r.slice(0, 6), r[6] + 1])) }, /Lifecycle statuses differ from the source/);
   await refuse({ ...figures, lifecycle_statuses: figures.lifecycle_statuses.slice(1) }, /Lifecycle statuses differ from the source/);
+
+  // The refusal carries a value-free diagnostic: differing groups and line counts by dimension/status,
+  // split into app-only, source-only, count-mismatch and net-mismatch, with no amount anywhere in it.
+  // That split is what tells a stale source table (source-only / short source lines) from a rule fault.
+  const problemOf = async (changed) => {
+    const bad = await withFactor();
+    const refused = await run(bad, await set(bad, changed));
+    assert.equal(refused.measures[0].status, 'build-failed');
+    assert.equal(await activeVersion(bad, 'lifecycle'), null);
+    return refused.measures[0].problem;
+  };
+  const noAmounts = (problem) => assert.doesNotMatch(problem.split('[diagnostic')[1] ?? '', /\d+\.\d+/, 'the diagnostic carries no amounts');
+
+  const countProblem = await problemOf({ ...figures, lifecycle_statuses: figures.lifecycle_statuses.map((r, i) => (i ? r : [...r.slice(0, 5), r[5] + 1, r[6]])) });
+  assert.match(countProblem, new RegExp(`\\[diagnostic \\(counts only, no amounts\\): ${first[2]}/${first[3]} groups=1 appOnly=0 sourceOnly=0 countMismatch=1 netMismatch=0 appLines=${first[5]} sourceLines=${first[5] + 1}\\]`));
+  noAmounts(countProblem);
+
+  const netProblem = await problemOf({ ...figures, lifecycle_statuses: figures.lifecycle_statuses.map((r, i) => (i ? r : [...r.slice(0, 6), '999999999'])) });
+  assert.match(netProblem, new RegExp(`\\[diagnostic \\(counts only, no amounts\\): ${first[2]}/${first[3]} groups=1 appOnly=0 sourceOnly=0 countMismatch=0 netMismatch=1 appLines=${first[5]} sourceLines=${first[5]}\\]`));
+  assert.doesNotMatch(netProblem, /999999999/, 'the mismatched amount itself is never printed');
+  noAmounts(netProblem);
+
+  // A company the app load does not have, with a present-but-zero source group (2 lines totalling 0):
+  // zero is not absent on either side, so this still refuses as source-only.
+  const missingProblem = await problemOf({ ...figures, lifecycle_statuses: [...figures.lifecycle_statuses, ['S999', 'PO', 'DELIVERY', 'NOT_DELIVERED', 'BHD', 2, '0.000']] });
+  assert.match(missingProblem, /Lifecycle statuses differ from the source for: S999 PO DELIVERY NOT_DELIVERED BHD/);
+  assert.match(missingProblem, /\[diagnostic \(counts only, no amounts\): DELIVERY\/NOT_DELIVERED groups=1 appOnly=0 sourceOnly=1 countMismatch=0 netMismatch=0 appLines=0 sourceLines=2\]/);
+  noAmounts(missingProblem);
+
+  // A group the app has but the source lacks (zero-vs-absent on the app side) is app-only, also refused.
+  const absentProblem = await problemOf({ ...figures, lifecycle_statuses: figures.lifecycle_statuses.slice(1) });
+  assert.match(absentProblem, new RegExp(`\\[diagnostic \\(counts only, no amounts\\): ${first[2]}/${first[3]} groups=1 appOnly=1 sourceOnly=0 countMismatch=0 netMismatch=0 appLines=${first[5]} sourceLines=0\\]`));
+  noAmounts(absentProblem);
 });
 
 test('the ageing settings in the run are the ones in config/commitment-ageing.json', () => {

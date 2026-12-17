@@ -85,6 +85,20 @@ not run SQL), in this order, substituting `<YEAR>`:
    `CTL_COMMITTED`, `CTL_PO_COUNTS`, `CTL_ALLOC`, `CTL_LIFECYCLE`) over the rebuilt `TR_LINE_EXP`/`TR_ALLOC`/
    `EXP_LIFECYCLE`
 
+**`EXP_LIFECYCLE` is a materialized table, not a view over `TR_LINE_EXP`** (`50-expected-po-side.sql`, from
+`TR_LINE_EXP`, which is `TR_LEDGER` over `TR_PO_HIST`). Rebuilding `TR_PO_HIST`/`TR_LEDGER`/`TR_LINE_EXP`
+(steps 1–2) does not refresh it, and recreating `CTL_LIFECYCLE` over the old table still reads stale rows:
+single-year scope changed both the `BAD` history-currency exclusion and every line's `REC_DOC`/`INV_DOC`
+progress, so status groups flip (e.g. to `NOT_DELIVERED`) and lines the app now includes are missing. The
+17 Dec morning report (#58, 7797916244) records the `TR_*` rebuild and `CTL_NET`/`CTL_PROGRESS`/`CTL_OPEN`/
+`CTL_COMMITTED`/`CTL_PO_COUNTS` recreated, with Q6 passing all 17 companies, but no `EXP_LIFECYCLE` rebuild
+and no `CTL_LIFECYCLE` recreation — consistent with Lifecycle alone failing first at
+`AE01 PO DELIVERY NOT_DE…` (AE01 was a pre-rebuild Q6 mismatch company with app-only lines). Owner-run fix:
+re-run the `EXP_LIFECYCLE` statement (step 3) against the rebuilt `TR_LINE_EXP`, recreate `CTL_LIFECYCLE`
+(step 6), then rebuild Lifecycle alone. No app rule change is indicated: the app decision tables
+(`srv/measures/lifecycle.ts`) and the `EXP_LIFECYCLE` CASE rules agree group for group, including a deleted
+line carrying its signed net (not its consumed value) under `CANCELLED`.
+
 **Backup/rollback:** the previous definitions are recoverable from git (the SQL files are versioned). In
 HANA, before rebuilding, keep the old tables under `<NAME>_BAK_<date>` — for each table `<NAME>` to be
 rebuilt, run in the owner session (shown for `TR_PO_HIST`; repeat with each name):

@@ -35,6 +35,9 @@
 // SourceNotPublished) the card/panel shows the dash and "Not published yet".
 import { useEffect, useRef, useState } from 'react';
 import { dated, text } from './api.js';
+import {
+  DEFAULT_ORDER, clearOrder, loadOrder, moveSection, normalizeOrder, saveOrder,
+} from './home-layout.js';
 import styles from './home-styles.js';
 
 const INVOICED = 'odata/v4/invoiced/';
@@ -45,7 +48,16 @@ const FISCAL = 'odata/v4/fiscal-periods/';
 const FISCAL_COLUMNS = ['version', 'company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin', 'total', 'lines'];
 const FISCAL_ORDER = ['company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin'];
 const FISCAL_PAGE = 200;
-const HIDDEN_KEY = 'jod-home-hidden-panels';
+// V3 "Customize Home" order: four fixed section slots, saved in this browser only.
+const ORDER_KEY = 'jod-v3-home-order';
+const SECTION_LABELS = {
+  figures: 'Key figures',
+  insights: 'Trends and breakdowns',
+  attention: 'Needs You',
+  areas: 'Business areas',
+};
+const LAYOUT_NOTE = 'Changes apply only after Save layout.';
+const DEFAULT_LAYOUT_NOTE = 'Default order restored in the draft.';
 
 const DEFAULT_AREAS = [
   { id: 'procurement', name: 'Procurement', blurb: 'Purchase orders, commitments, receipts and ageing.' },
@@ -751,12 +763,13 @@ function CompanyPanel({ pair, onOpen, onRefresh }) {
   );
 }
 
-function readHiddenPanels() {
+// Accessing window.localStorage itself can throw when storage is blocked; the
+// home-layout helpers accept a missing or throwing store and fall back safely.
+function browserStorage() {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(HIDDEN_KEY) ?? '[]');
-    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+    return window.localStorage;
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -784,7 +797,13 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
   const [committed, setCommitted] = useState({ ...EMPTY_SUMMARY });
   const [openCommitment, setOpenCommitment] = useState({ ...EMPTY_SUMMARY });
   const [trend, setTrend] = useState({ loading: true, loadingMore: false, data: null, error: null });
-  const [hiddenPanels, setHiddenPanels] = useState(readHiddenPanels);
+  const [order, setOrder] = useState(() => loadOrder(browserStorage(), ORDER_KEY).order);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [draftOrder, setDraftOrder] = useState(order);
+  const [layoutStatus, setLayoutStatus] = useState(LAYOUT_NOTE);
+  const customizeTrigger = useRef(null);
+  const customizeDialog = useRef(null);
+  const pendingMoveFocus = useRef(null);
   const trendController = useRef(null);
 
   const companies = view?.companies ?? '';
@@ -889,28 +908,67 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
     }
   }
 
-  const showPanel = (id) => !hiddenPanels.includes(id);
-  function togglePanel(id, visible) {
-    const next = visible ? hiddenPanels.filter((item) => item !== id) : [...hiddenPanels, id];
-    setHiddenPanels(next);
-    try {
-      window.localStorage.setItem(HIDDEN_KEY, JSON.stringify(next));
-    } catch {
-      // Layout only: if storage is unavailable the toggle still applies now.
-    }
+  const needsYouVisible = needsYouCount > 0;
+
+  // Customize Home dialog: draft order only; Save applies and persists it,
+  // while Cancel, Close and Escape discard the draft. Reordering only moves
+  // the existing sections (same React keys), so no measure is refetched and
+  // the shell scope and in-panel filters are untouched.
+  function openCustomize() {
+    setDraftOrder([...order]);
+    setLayoutStatus(LAYOUT_NOTE);
+    setCustomizeOpen(true);
   }
 
-  const needsYouVisible = needsYouCount > 0;
-  const trendVisible = showPanel('trend');
-  const supplierVisible = showPanel('supplier');
-  const panelChoices = [
-    { id: 'kpis', label: 'Key figures' },
-    { id: 'trend', label: 'Invoice trend' },
-    { id: 'supplier', label: 'Spend by supplier class' },
-    { id: 'company', label: 'Invoiced by company' },
-    ...(needsYouVisible ? [{ id: 'needs', label: 'Needs you' }] : []),
-    { id: 'areas', label: 'Business areas' },
-  ];
+  function closeCustomize() {
+    setCustomizeOpen(false);
+    if (customizeDialog.current?.open) customizeDialog.current.close();
+    customizeTrigger.current?.focus();
+  }
+
+  function moveDraft(id, direction) {
+    const from = draftOrder.indexOf(id);
+    const to = from + direction;
+    if (from === -1 || to < 0 || to >= draftOrder.length) return;
+    const next = moveSection(draftOrder, id, direction);
+    pendingMoveFocus.current = { id, direction };
+    setDraftOrder(next);
+    setLayoutStatus(`${SECTION_LABELS[id]} is now position ${to + 1} of ${next.length}`);
+  }
+
+  function resetDraft() {
+    setDraftOrder([...DEFAULT_ORDER]);
+    setLayoutStatus(DEFAULT_LAYOUT_NOTE);
+  }
+
+  function saveLayout() {
+    const next = normalizeOrder(draftOrder);
+    setOrder(next);
+    const storage = browserStorage();
+    if (next.every((id, index) => id === DEFAULT_ORDER[index])) clearOrder(storage, ORDER_KEY);
+    else saveOrder(storage, ORDER_KEY, next);
+    closeCustomize();
+  }
+
+  useEffect(() => {
+    if (!customizeOpen) return;
+    const dialog = customizeDialog.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, [customizeOpen]);
+
+  // After a move, keep focus on that row's enabled move button: the same
+  // direction when still enabled, else the other enabled button at the edge.
+  useEffect(() => {
+    if (!customizeOpen || !pendingMoveFocus.current) return;
+    const { id, direction } = pendingMoveFocus.current;
+    pendingMoveFocus.current = null;
+    const dialog = customizeDialog.current;
+    if (!dialog) return;
+    const buttons = [...dialog.querySelectorAll(`button[data-move="${id}"]`)];
+    const target = buttons.find((button) => Number(button.dataset.direction) === direction && !button.disabled)
+      ?? buttons.find((button) => !button.disabled);
+    target?.focus();
+  }, [customizeOpen, draftOrder]);
 
   if (!hasScope) {
     return (
@@ -951,85 +1009,123 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
             </p>
             <p className="home-scope-line" role="note"><strong>Synthetic data · not reconciled or certified to SAP.</strong></p>
           </div>
+          <button type="button" className="btn home-customize-trigger" ref={customizeTrigger}
+            onClick={openCustomize}>Customize Home</button>
         </header>
 
-        {showPanel('kpis') && (
-          <section className="home-kpis" aria-label="Key figures">
-            <h2 className="visually-hidden">Key figures</h2>
-            <KpiCard label="Invoiced" reportId="invoiced" dateBasis="posting dates"
-              state={{ loading: invoicedPair.loading, data: invoicedPair.data, error: invoicedPair.error }}
-              selectedLabel={selectedLabel} singleCompany={singleCompany}
-              onOpen={onOpen} onRefresh={refreshAll} />
-            <KpiCard label="Paid" reportId="paid" state={paid} dateBasis="event month"
-              selectedLabel={selectedLabel} singleCompany={singleCompany}
-              onOpen={onOpen} onRefresh={refreshAll} />
-            <KpiCard label="Committed" reportId="committed" state={committed} dateBasis="PO document date"
-              selectedLabel={selectedLabel} singleCompany={singleCompany}
-              onOpen={onOpen} onRefresh={refreshAll} />
-            <KpiCard label="Open Commitment" reportId="open-commitment" state={openCommitment}
-              dateBasis="no date range applies" noDates singleCompany={singleCompany}
-              onOpen={onOpen} onRefresh={refreshAll} />
-          </section>
-        )}
+        {order.map((id) => {
+          if (id === 'figures') {
+            return (
+              <section className="home-kpis" aria-label="Key figures" data-home-section="figures" key={id}>
+                <h2 className="visually-hidden">Key figures</h2>
+                <KpiCard label="Invoiced" reportId="invoiced" dateBasis="posting dates"
+                  state={{ loading: invoicedPair.loading, data: invoicedPair.data, error: invoicedPair.error }}
+                  selectedLabel={selectedLabel} singleCompany={singleCompany}
+                  onOpen={onOpen} onRefresh={refreshAll} />
+                <KpiCard label="Paid" reportId="paid" state={paid} dateBasis="event month"
+                  selectedLabel={selectedLabel} singleCompany={singleCompany}
+                  onOpen={onOpen} onRefresh={refreshAll} />
+                <KpiCard label="Committed" reportId="committed" state={committed} dateBasis="PO document date"
+                  selectedLabel={selectedLabel} singleCompany={singleCompany}
+                  onOpen={onOpen} onRefresh={refreshAll} />
+                <KpiCard label="Open Commitment" reportId="open-commitment" state={openCommitment}
+                  dateBasis="no date range applies" noDates singleCompany={singleCompany}
+                  onOpen={onOpen} onRefresh={refreshAll} />
+              </section>
+            );
+          }
+          if (id === 'insights') {
+            return (
+              <div data-home-section="insights" key={id}>
+                <div className="home-chart-grid">
+                  <TrendPanel state={trend} onOpen={onOpen} onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
+                  <DonutPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
+                </div>
+                <CompanyPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
+              </div>
+            );
+          }
+          if (id === 'attention') {
+            // Needs you keeps its published-check gate; the slot still takes
+            // part in the saved order, with no visible panel when no count.
+            return (
+              <div data-home-section="attention" key={id} hidden={!needsYouVisible}>
+                {needsYouVisible && (
+                  <section className="card home-panel" aria-label="Needs you">
+                    <h2>Needs you</h2>
+                    <p className="home-needs-count">{needsYouCount}</p>
+                    <p className="home-note">
+                      {needsYouCount === 1 ? 'published check needs attention.' : 'published checks need attention.'}
+                    </p>
+                    <button type="button" className="btn" onClick={() => onOpen('needs')}>View Needs you</button>
+                  </section>
+                )}
+              </div>
+            );
+          }
+          return (
+            <section className="card home-panel" aria-label="Business areas" data-home-section="areas" key={id}>
+              <h2>Business areas</h2>
+              <div className="home-areas">
+                {areaList(areas).map((area) => (
+                  // No aria-label: the content names the button with its visible
+                  // name, blurb and "Open area overview" action, so
+                  // label-content-name-mismatch cannot object to the visible "›".
+                  <button type="button" className="card hoverable home-area" key={area.id}
+                    onClick={() => onOpen(`area:${area.id}`)}>
+                    <span className="home-area-name">{area.name}</span>
+                    {area.blurb && <span className="home-area-blurb"> {area.blurb}</span>}
+                    <span className="home-area-open"> Open area <span aria-hidden="true">›</span><span className="visually-hidden"> overview</span></span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          );
+        })}
 
-        {(trendVisible || supplierVisible) && (
-          <div className={`home-chart-grid${trendVisible && supplierVisible ? '' : ' single'}`}>
-            {trendVisible && (
-              <TrendPanel state={trend} onOpen={onOpen} onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
-            )}
-            {supplierVisible && (
-              <DonutPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
-            )}
-          </div>
-        )}
-
-        {showPanel('company') && (
-          <CompanyPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
-        )}
-
-        {needsYouVisible && showPanel('needs') && (
-          <section className="card home-panel" aria-label="Needs you">
-            <h2>Needs you</h2>
-            <p className="home-needs-count">{needsYouCount}</p>
-            <p className="home-note">
-              {needsYouCount === 1 ? 'published check needs attention.' : 'published checks need attention.'}
-            </p>
-            <button type="button" className="btn" onClick={() => onOpen('needs')}>View Needs you</button>
-          </section>
-        )}
-
-        {showPanel('areas') && (
-          <section className="card home-panel" aria-label="Business areas">
-            <h2>Business areas</h2>
-            <div className="home-areas">
-              {areaList(areas).map((area) => (
-                // No aria-label: the content names the button with its visible
-                // name, blurb and "Open area overview" action, so
-                // label-content-name-mismatch cannot object to the visible "›".
-                <button type="button" className="card hoverable home-area" key={area.id}
-                  onClick={() => onOpen(`area:${area.id}`)}>
-                  <span className="home-area-name">{area.name}</span>
-                  {area.blurb && <span className="home-area-blurb"> {area.blurb}</span>}
-                  <span className="home-area-open"> Open area <span aria-hidden="true">›</span><span className="visually-hidden"> overview</span></span>
-                </button>
-              ))}
+        {customizeOpen && (
+          <dialog ref={customizeDialog} className="home-dialog" aria-labelledby="home-customize-title"
+            onCancel={(event) => { event.preventDefault(); closeCustomize(); }}>
+            <div className="home-dialog-head">
+              <div>
+                <h2 id="home-customize-title">Customize Home</h2>
+                <p className="home-dialog-note">Move any section up or down. Your scope and filters stay as they are.</p>
+              </div>
+              <button type="button" className="home-dialog-close" onClick={closeCustomize}>Close</button>
             </div>
-          </section>
+            <ol className="home-order-list">
+              {draftOrder.map((id, index) => (
+                <li className="home-order-row" key={id}>
+                  <span className="home-order-name">
+                    <span className="home-order-num" aria-hidden="true">{index + 1}</span>
+                    {SECTION_LABELS[id]}
+                  </span>
+                  <span className="home-order-actions">
+                    <button type="button" data-move={id} data-direction="-1"
+                      aria-label={`Move ${SECTION_LABELS[id]} up`} disabled={index === 0}
+                      onClick={() => moveDraft(id, -1)}>
+                      <span aria-hidden="true">↑</span>
+                    </button>
+                    <button type="button" data-move={id} data-direction="1"
+                      aria-label={`Move ${SECTION_LABELS[id]} down`} disabled={index === draftOrder.length - 1}
+                      onClick={() => moveDraft(id, 1)}>
+                      <span aria-hidden="true">↓</span>
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <p className="home-dialog-status" role="status" aria-live="polite">{layoutStatus}</p>
+            <p className="home-dialog-note">Saved in this browser only.</p>
+            <div className="home-dialog-foot">
+              <button type="button" className="btn ghost" onClick={resetDraft}>Reset to default</button>
+              <span className="home-dialog-buttons">
+                <button type="button" className="btn ghost" onClick={closeCustomize}>Cancel</button>
+                <button type="button" className="btn primary" onClick={saveLayout}>Save layout</button>
+              </span>
+            </div>
+          </dialog>
         )}
-
-        <details className="card home-customise">
-          <summary>Customise panels</summary>
-          <p className="home-customise-note">Layout only. Hidden panels stay hidden on this device.</p>
-          <div className="home-customise-grid">
-            {panelChoices.map((panel) => (
-              <label key={panel.id}>
-                <input type="checkbox" checked={showPanel(panel.id)}
-                  onChange={(event) => togglePanel(panel.id, event.target.checked)} />
-                Show {panel.label}
-              </label>
-            ))}
-          </div>
-        </details>
 
         <footer className="foot-note">
           <span>Synthetic data · not reconciled or certified to SAP</span>

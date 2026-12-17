@@ -171,6 +171,11 @@ for (const theme of ['light', 'dark']) {
     const donut = page.getByRole('region', { name: 'Spend by supplier class' });
     await expect(donut.getByText('777.123400 BHD')).toBeVisible();
     await expect(donut.getByText(/amounts only, no shares are calculated here/i)).toBeVisible();
+    // Legend buttons keep the exact visible amount in their accessible name
+    // before the action context (label-content-name-mismatch).
+    await expect(donut.getByRole('button', {
+      name: 'Creditor 777.123400 BHD. Open the Invoiced report: S001 Document BHD.',
+    })).toBeVisible();
     // The second returned group is one group selection away, exact as returned.
     await donut.getByRole('button', { name: 'S001 · Local · JPY' }).click();
     await expect(donut.getByText('-125.2500 JPY', { exact: true })).toBeVisible();
@@ -180,6 +185,11 @@ for (const theme of ['light', 'dark']) {
     const company = page.getByRole('region', { name: 'Invoiced by company' });
     await expect(company.getByRole('region', { name: 'Exact invoiced totals (BHD)' })
       .getByRole('cell', { name: '1200.00', exact: true })).toBeVisible();
+    // Bar buttons start their accessible name with the full visible label and
+    // amount, before the action context.
+    await expect(company.getByRole('button', {
+      name: 'S001 · Document · PO 1200.00 BHD. Open the Invoiced report.',
+    })).toBeVisible();
     await company.getByRole('button', { name: 'JPY', exact: true }).click();
     await expect(company.getByRole('region', { name: 'Exact invoiced totals (JPY)' })
       .getByRole('cell', { name: '-125.2500', exact: true })).toBeVisible();
@@ -193,7 +203,7 @@ for (const theme of ['light', 'dark']) {
     await expect(trend.getByRole('heading', { name: 'S001 · Document · BHD · PO' })).toBeVisible();
     await expect(trend.getByText('2026 / 02')).toBeVisible();
     await expect(trend.getByText('No row returned · unknown')).toBeVisible();
-    await expect(trend.getByRole('button', { name: /2026 \/ 01: 80\.000 BHD\. Open the Fiscal Trend report/ })).toBeVisible();
+    await expect(trend.getByRole('button', { name: /2026 \/ 01 80\.000 BHD\. Open the Fiscal Trend report/ })).toBeVisible();
     const trendTable = trend.getByRole('region', { name: 'Exact invoice trend rows' });
     await expect(trendTable.getByRole('row', { name: 'S001 2026 1 DOCUMENT BHD PO 80.000 2' })).toBeVisible();
     await trend.getByRole('button', { name: 'Line', exact: true }).click();

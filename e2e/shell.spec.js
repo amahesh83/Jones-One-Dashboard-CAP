@@ -479,6 +479,13 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
   for (const width of [680, 320]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth), `shell at ${width}px`).toBe(true);
+    // Collapsed to icons, the primary nav buttons keep their accessible names
+    // and still pass axe's button-name and label-content-name-mismatch rules.
+    const primaryNav = page.getByRole('navigation', { name: 'Primary' });
+    for (const name of ['Home', 'Needs you', 'Reports', 'Information', 'Settings']) {
+      await expect(primaryNav.getByRole('button', { name, exact: true })).toBeVisible();
+    }
+    expect(await violations(primaryNav), `primary nav at ${width}px`).toEqual([]);
     const menuButton = page.getByRole('button', { name: 'Open navigation' });
     await expect(menuButton).toBeVisible();
     await menuButton.click();

@@ -24,14 +24,15 @@
 //     is absent or zero the panel is omitted entirely (plan section 4.5: an
 //     unpublished check yields no count, never a design number).
 //
-// Rules kept (plan section 2): the browser only formats. Every money figure
-// below is the exact string the service returned, rendered verbatim; nothing
-// is summed, netted or converted, and currencies are never combined. Chart
-// bar/arc lengths are presentation scaling only (the BigInt magnitude pattern
-// already used by pages/invoiced and pages/fiscal-trend); they never change a
-// displayed figure. Unknown is shown as an em dash, never as zero. When a
-// service is unpublished (424 SourceNotPublished) the card/panel shows the
-// dash and "Not published yet".
+// Rules kept (plan section 2): the browser only formats. Money is never
+// coerced through Number, summed, netted or converted, and currencies are
+// never combined. The four KPI cards show ONE compact primary figure (string
+// rounding display-only); every exact returned string stays verbatim in the
+// card's Details. Chart bar/arc lengths are presentation scaling only (the
+// BigInt magnitude pattern already used by pages/invoiced and
+// pages/fiscal-trend); they never change a displayed figure. Unknown is shown
+// as an em dash, never as zero. When a service is unpublished (424
+// SourceNotPublished) the card/panel shows the dash and "Not published yet".
 import { useEffect, useRef, useState } from 'react';
 import { dated, text } from './api.js';
 import styles from './home-styles.js';
@@ -96,6 +97,30 @@ function maxMagnitude(amounts, scale) {
   return largest;
 }
 
+// Display-only compact amount from the exact decimal string: half-up to two
+// decimals, then a k/m suffix for large magnitudes. String/BigInt only; money
+// never passes through Number(). The unrounded string stays in the title and
+// Details.
+function formatCompactAmount(amount) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(amount).trim());
+  if (!match) return String(amount);
+  const negative = match[1] === '-';
+  const fraction = match[3] ?? '';
+  const cents = BigInt(match[2] + (fraction + '00').slice(0, 2))
+    + ((fraction[2] ?? '0') >= '5' ? 1n : 0n);
+  if (cents === 0n) return '0.00';
+  let suffix = '';
+  let divisor = 1n;
+  if (cents >= 100000000n) { suffix = 'm'; divisor = 1000000n; }
+  else if (cents >= 100000n) { suffix = 'k'; divisor = 1000n; }
+  let rounded = cents;
+  if (divisor > 1n) {
+    const quotient = cents / divisor;
+    rounded = cents % divisor * 2n >= divisor ? quotient + 1n : quotient;
+  }
+  return `${negative ? '-' : ''}${rounded / 100n}.${String(rounded % 100n).padStart(2, '0')}${suffix}`;
+}
+
 // Hundredths of a percent as a plain string, without parsing money text.
 function formatPct(hundredths) {
   return `${hundredths / 100n}.${String(hundredths % 100n).padStart(2, '0')}`;
@@ -154,6 +179,13 @@ function coverageMeta(data, noDates, selectedLabel) {
   return `Version ${version} · Coverage ${coverage}${selectedLabel ? ` · Selected ${selectedLabel}` : ''}`;
 }
 
+// Short, honest date basis per card. A selected range is shown only where it
+// applies (Open Commitment is date-free).
+function dateBasisText(dateBasis, noDates, selectedLabel) {
+  if (noDates) return 'no date range applies';
+  return selectedLabel ? `${dateBasis} (${selectedLabel})` : dateBasis;
+}
+
 // Shared loading / unpublished / error block for a panel. Loading and 424 are
 // role=status; other failures are an alert with a refresh.
 function PanelStatus({ label, state, onRefresh }) {
@@ -172,19 +204,35 @@ function PanelStatus({ label, state, onRefresh }) {
   return null;
 }
 
-// One KPI card. The heading button stretches over the whole card (see
-// home-styles.js .home-kpi-open::after), so the whole card opens the report;
-// the refresh button in an error state sits above that overlay.
-function KpiCard({ label, reportId, state, noDates = false, selectedLabel = null, onOpen, onRefresh }) {
+// One KPI card. The heading button stretches over the card (see
+// home-styles.js .home-kpi-open::after), so the card opens the report; the
+// Details block and the refresh button sit above that overlay.
+//
+// One primary figure only, never a stack: single-company scope shows the LOCAL
+// basis row (company currency), falling back to the first returned row with
+// its basis named. Multi-company and All have no pooled headline: Group EUR
+// has no server contract, so they say so and count the returned currencies.
+// Every returned exact row stays verbatim in Details with version and coverage.
+function KpiCard({
+  label, reportId, state, dateBasis, noDates = false, selectedLabel = null, singleCompany,
+  onOpen, onRefresh,
+}) {
   const data = state.data;
-  const totals = data ? sortedTotals(data.totals) : [];
-  const figuresText = totals.map((item) => `${item.total} ${item.currency}`).join(', ');
+  const returnedTotals = data?.totals ?? [];
+  const totals = data ? sortedTotals(returnedTotals) : [];
+  const localRow = returnedTotals.find((item) => item.basis === 'LOCAL') ?? null;
+  const primary = singleCompany ? (localRow ?? returnedTotals[0] ?? null) : null;
+  const compact = primary ? `${primary.currency} ${formatCompactAmount(primary.total)}` : '';
+  const basisText = dateBasisText(dateBasis, noDates, selectedLabel);
+  const currencyCount = distinctInOrder(totals.map((item) => item.currency)).length;
+  const currenciesText = `${currencyCount} ${currencyCount === 1 ? 'currency' : 'currencies'} returned`;
   const readiness = data ? readinessText(data.readiness) : '';
   const unpublished = isUnpublished(state.error);
+  const openLabel = primary ? `Open ${label} report: ${compact}` : `Open ${label} report`;
   return (
-    <article className="card hoverable kpi home-kpi">
+    <article className="card hoverable kpi home-kpi" data-kpi={reportId}>
       <button type="button" className="home-kpi-open" onClick={() => onOpen(reportId)}
-        aria-label={figuresText ? `Open ${label} report: ${figuresText}` : `Open ${label} report`}>
+        aria-label={openLabel}>
         <span className="kpi-label home-kpi-label">{label}</span>
         <span className="home-kpi-arrow" aria-hidden="true">›</span>
       </button>
@@ -206,22 +254,41 @@ function KpiCard({ label, reportId, state, noDates = false, selectedLabel = null
         </p>
       </>}
       {!state.loading && data && <>
-        {totals.length === 0 && <span className="home-kpi-value">—</span>}
-        {totals.map((item) => (
-          <span className="home-kpi-fig" key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin ?? ''}`}>
-            <span className="home-kpi-value" title={`Exact amount as returned: ${item.total} ${item.currency}`}>
-              {item.total} {item.currency}
-            </span>
-            <span className="home-kpi-sub">
-              {item.company_code} · {basisLabel(item.basis)}{item.origin ? ` · ${originLabel(item.origin)}` : ''} · {item.lines} lines
-            </span>
+        {singleCompany && primary && <>
+          <span className="home-kpi-value" title={`Exact amount as returned: ${primary.total} ${primary.currency}`}>
+            {compact}
           </span>
-        ))}
+          <span className="home-kpi-sub home-kpi-basis">
+            {localRow ? 'Company currency' : basisLabel(primary.basis)} · {primary.currency} · {basisText}
+          </span>
+        </>}
+        {singleCompany && !primary && <>
+          <span className="home-kpi-value">—</span>
+          <span className="home-kpi-sub home-kpi-basis">{basisText}</span>
+        </>}
+        {!singleCompany && <>
+          <span className="home-kpi-reason">Group EUR not available for this selection</span>
+          <span className="home-kpi-sub home-kpi-basis">{currenciesText} · {basisText}</span>
+        </>}
         {readiness && <span className="home-kpi-status">{readiness}</span>}
         {data.not_published?.length > 0 && (
           <span className="home-kpi-status">Not published yet for: {data.not_published.join(', ')}</span>
         )}
-        <span className="home-kpi-meta">{coverageMeta(data, noDates, selectedLabel)}</span>
+        <details className="home-kpi-details">
+          <summary>Details</summary>
+          <div className="home-kpi-details-body">
+            {totals.length === 0 && <p className="home-kpi-none">No exact rows returned for this selection.</p>}
+            {totals.map((item) => (
+              <span className="home-kpi-fig" key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin ?? ''}`}>
+                <span className="home-kpi-exact">{item.total} {item.currency}</span>
+                <span className="home-kpi-sub">
+                  {item.company_code} · {basisLabel(item.basis)}{item.origin ? ` · ${originLabel(item.origin)}` : ''} · {item.lines} lines
+                </span>
+              </span>
+            ))}
+            <span className="home-kpi-meta">{coverageMeta(data, noDates, selectedLabel)}</span>
+          </div>
+        </details>
       </>}
     </article>
   );
@@ -697,6 +764,8 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
 
   const companies = view?.companies ?? '';
   const hasScope = Boolean(companies);
+  const companyCodes = companies === 'all' ? [] : companies.split(',').map((code) => code.trim()).filter(Boolean);
+  const singleCompany = hasScope && companies !== 'all' && companyCodes.length === 1;
   const selectedLabel = view?.from && view?.to ? `${view.from} to ${view.to}` : null;
   const appliedCompanies = companies === 'all' ? 'All accessible companies' : companies.split(',').join(', ');
   const refreshAll = () => setReload((value) => value + 1);
@@ -807,6 +876,8 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
   }
 
   const needsYouVisible = needsYouCount > 0;
+  const trendVisible = showPanel('trend');
+  const supplierVisible = showPanel('supplier');
   const panelChoices = [
     { id: 'kpis', label: 'Key figures' },
     { id: 'trend', label: 'Invoice trend' },
@@ -848,10 +919,10 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
             <p className="eyebrow">HOME</p>
             <h1>Financial overview</h1>
             <p className="home-scope-line">
-              <strong>Applied companies:</strong> {appliedCompanies}. Invoiced, Paid and Committed use the
-              selected posting dates ({selectedLabel ?? 'No posting-date range selected'}); Open Commitment and
-              fiscal periods are date-free, and their coverage is shown in each panel. Each measure has its
-              own version. There is no shared cross-service snapshot.
+              <strong>Applied companies:</strong> {appliedCompanies}. Selected date range: {selectedLabel ?? 'none'}.
+              Invoiced uses posting dates, Paid uses event month and Committed uses PO document date; Open
+              Commitment and fiscal periods are date-free, and their coverage is shown in each panel. Each
+              measure has its own version. There is no shared cross-service snapshot.
             </p>
             <p className="home-scope-line" role="note"><strong>Synthetic data · not reconciled or certified to SAP.</strong></p>
           </div>
@@ -860,24 +931,31 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
         {showPanel('kpis') && (
           <section className="home-kpis" aria-label="Key figures">
             <h2 className="visually-hidden">Key figures</h2>
-            <KpiCard label="Invoiced" reportId="invoiced"
+            <KpiCard label="Invoiced" reportId="invoiced" dateBasis="posting dates"
               state={{ loading: invoicedPair.loading, data: invoicedPair.data, error: invoicedPair.error }}
-              selectedLabel={selectedLabel} onOpen={onOpen} onRefresh={refreshAll} />
-            <KpiCard label="Paid" reportId="paid" state={paid}
-              selectedLabel={selectedLabel} onOpen={onOpen} onRefresh={refreshAll} />
-            <KpiCard label="Committed" reportId="committed" state={committed}
-              selectedLabel={selectedLabel} onOpen={onOpen} onRefresh={refreshAll} />
-            <KpiCard label="Open commitment" reportId="open-commitment" state={openCommitment} noDates
+              selectedLabel={selectedLabel} singleCompany={singleCompany}
+              onOpen={onOpen} onRefresh={refreshAll} />
+            <KpiCard label="Paid" reportId="paid" state={paid} dateBasis="event month"
+              selectedLabel={selectedLabel} singleCompany={singleCompany}
+              onOpen={onOpen} onRefresh={refreshAll} />
+            <KpiCard label="Committed" reportId="committed" state={committed} dateBasis="PO document date"
+              selectedLabel={selectedLabel} singleCompany={singleCompany}
+              onOpen={onOpen} onRefresh={refreshAll} />
+            <KpiCard label="Open Commitment" reportId="open-commitment" state={openCommitment}
+              dateBasis="no date range applies" noDates singleCompany={singleCompany}
               onOpen={onOpen} onRefresh={refreshAll} />
           </section>
         )}
 
-        {showPanel('trend') && (
-          <TrendPanel state={trend} onOpen={onOpen} onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
-        )}
-
-        {showPanel('supplier') && (
-          <DonutPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
+        {(trendVisible || supplierVisible) && (
+          <div className={`home-chart-grid${trendVisible && supplierVisible ? '' : ' single'}`}>
+            {trendVisible && (
+              <TrendPanel state={trend} onOpen={onOpen} onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
+            )}
+            {supplierVisible && (
+              <DonutPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
+            )}
+          </div>
         )}
 
         {showPanel('company') && (

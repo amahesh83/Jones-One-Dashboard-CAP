@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # JOD-MENU: Debug | Find errors in one saved log (scoped; never a mixed recent log)
 # JOD-ARGS: path to a saved log file (empty = newest saved log)
-# Usage: 23-find-errors.sh [logfile] [run-or-task-id]
-# Reads ONE saved log file only. If the file's own header names a run/task id, or an id argument/env is
-# given, only lines carrying that id are judged - an old error in a prior log, or another task's lines in
-# the same stream, cannot condemn this run. With no saved log it falls back to a recent snapshot that is
+# Usage: 23-find-errors.sh [logfile] [task-id|task-name|run-id]
+# Reads ONE saved log file only, and judges only that file (a fresh attempt log is its own scope).
+# Scoping matches real CF v8 shapes: a NUMERIC task id is resolved by EXACT first-column match against
+# a `cf tasks` row found in the same file (or a live `cf tasks` when available) to the task NAME, then
+# scoped to `[APP/TASK/<name>/0]` lines at/after that row's start; a task name scopes by that prefix;
+# any other id scopes by literal text in body lines. The file's own header run_id is used as an auto
+# scope ONLY when it also occurs outside the header lines - so an attempt log is never reduced to its
+# header line with its error body filtered out. With no saved log it falls back to a recent snapshot
 # labelled HISTORICAL/UNSCOPED (it may mix runs) and never reported as a current verdict.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -29,24 +33,70 @@ fi
 say "Reading $scope_label ($(wc -l < "$src") lines)"
 header="$(grep -E '^(JOD-ATTEMPT|run_id=|started_utc=|environment=|git_sha=|deployed_version=|script=)' "$src" | head -n 8 || true)"
 if [ -n "$header" ]; then step "Header of this log (which run this is)"; printf '%s\n' "$header"; fi
-# Default scope: the run/task id named in this file's own header, when lines carry it.
-if [ -z "$scope" ] && [ -n "$header" ]; then
-  hdr_id="$(printf '%s\n' "$header" | sed -n 's/^run_id=//p' | head -n 1)"
-  if [ -n "$hdr_id" ] && grep -Fq "$hdr_id" "$src"; then scope="$hdr_id"; scope_label="$scope_label, scoped to header run_id $hdr_id"; fi
-fi
+
 work="$src"; scoped_tmp=""
-if [ -n "$scope" ]; then
+no_scoped_lines() { # detail hint
+  say "Scoped to $scope in $src: no body lines carry that scope, so no other run's errors are reported as its errors."
+  final_summary MISSING-RESULT scoped-log "$1" "not applicable (read-only)" "$2"
+  [ -n "$scoped_tmp" ] && rm -f "$scoped_tmp"; [ -n "$tmp" ] && rm -f "$tmp"; exit 1
+}
+apply_scope() { # label: build scoped_tmp from the current scope resolution; $work becomes it or exit
   scoped_tmp="$(mktemp)"
-  grep -F "$scope" "$src" > "$scoped_tmp" || true
+  "$@" > "$scoped_tmp" || true
   if [ ! -s "$scoped_tmp" ]; then
-    say "Scoped to $scope in $src: no lines carry that id, so no other run's errors are reported as its errors."
-    final_summary MISSING-RESULT scoped-log "no lines for $scope in $src." "not applicable (read-only)" "Check the id (header above, or 20-status.sh), or stream the log before the run with 22-logs-start.sh."
-    [ -n "$scoped_tmp" ] && rm -f "$scoped_tmp"; [ -n "$tmp" ] && rm -f "$tmp"; exit 1
+    no_scoped_lines "no lines for scope $scope in $src." "Check the id (header above, or 20-status.sh), or stream the log before the run with 22-logs-start.sh."
   fi
   work="$scoped_tmp"
-  say "Scoped to $scope: findings below are from its lines only."
+  say "Scoped to $scope ($scope_label): findings below are from its lines only."
+}
+
+if [ -n "$scope" ]; then
+  case "$scope" in
+    *[!0-9]*)
+      if grep -Fq "[APP/TASK/$scope/0]" "$src"; then
+        scope_label="task name $scope"
+        apply_scope filter_task_log_lines "$src" "$scope" ""
+      else
+        scope_label="literal id $scope in body lines"
+        apply_scope grep -F "$scope" "$src"
+      fi
+      ;;
+    *)
+      # Numeric task id: resolve to the name-keyed prefix via an exact cf tasks row. Never substring-grep.
+      rows_file="$src"; row_tmp=""
+      row="$(task_row_by_id "$src" "$scope" || true)"
+      if [ -z "$row" ] && command -v cf >/dev/null 2>&1; then
+        row_tmp="$(mktemp)"
+        if cf tasks "$JOD_SRV_APP" > "$row_tmp" 2>&1; then row="$(task_row_by_id "$row_tmp" "$scope" || true)"; rows_file="$row_tmp"; fi
+      fi
+      if [ -z "$row" ]; then
+        [ -n "$row_tmp" ] && rm -f "$row_tmp"
+        no_scoped_lines "no cf tasks row with id $scope in $src (exact first-column match) and none could be read live, so its name-keyed log lines cannot be identified without substring guessing." "Use the task name (from 20-status.sh / 27-task-status.sh), or pass the log saved by 27-task-status.sh which contains the cf tasks snapshot."
+      fi
+      tname="$(task_name_of_line "$row")"; tstart="$(task_start_of_line "$row")"
+      tend=""; [ -n "$tstart" ] && tend="$(task_next_start "$rows_file" "$tstart")"
+      [ -n "$row_tmp" ] && rm -f "$row_tmp"
+      scope_label="task $scope (name $tname)"
+      apply_scope filter_task_log_lines "$src" "$tname" "$tstart" "$tend"
+      ;;
+  esac
+elif [ -n "$header" ]; then
+  # Auto-scope only when the header run_id occurs OUTSIDE the header lines. Matching the header line
+  # itself would trivially succeed and filter the whole body out (an attempt log's own errors lost).
+  hdr_id="$(printf '%s\n' "$header" | sed -n 's/^run_id=//p' | head -n 1)"
+  if [ -n "$hdr_id" ] && grep -v '^run_id=' "$src" | grep -Fq "$hdr_id"; then
+    scope="$hdr_id"; scope_label="$scope_label, scoped to header run_id $hdr_id (also present in body lines)"
+    apply_scope grep -F "$scope" "$src"
+  fi
 fi
+
 outcome="$(classify_content "$work")"
+# Safety net: never report empty/UNKNOWN/0 when this file's body contains errors. If scoping left no
+# recognisable outcome but the unscoped body has error markers, judge the whole file instead.
+if [ "$outcome" = "UNKNOWN" ] && grep -Eq "$ERROR_PATTERN" "$src"; then
+  say "The scoped lines carry no outcome, but this file's body contains errors: judging the whole file so they are not hidden."
+  work="$src"; outcome="$(classify_content "$work")"
+fi
 step "Problems (from this log/scope only, last 30)"
 grep -E "$ERROR_PATTERN" "$work" | tail -n 30 | cut -c1-400 || true
 step "Run steps (from this log/scope only, last 15)"

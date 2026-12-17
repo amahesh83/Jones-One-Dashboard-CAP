@@ -21,7 +21,15 @@ line="$(latest_task_line "$srv_tmp" || true)"; if [ -n "$line" ]; then echo "Cur
 step "Current (latest) database deploy task"; snapshot "cf tasks jod-db-deployer" "$db_tmp" cf tasks "$JOD_DB_DEPLOYER_APP"
 line="$(latest_task_line "$db_tmp" || true)"; if [ -n "$line" ]; then echo "Current (latest) jod-db-deployer task: $line"; else echo "Current (latest) jod-db-deployer task: none found"; fi
 step "Services"; snapshot services "$svc_tmp" cf services; cat "$svc_tmp"
-step "Deploy operations (last ones, reference only)"; cf mta-ops 2>&1 | head -n 6 || warn "cf mta-ops unavailable (plugin missing?) - the sections above still stand."
+step "Deploy operations (last ones, reference only)"
+# Capture to a file first, then head the FILE: piping cf into head under pipefail makes cf exit 141
+# (SIGPIPE) whenever it prints more than 6 lines, which used to warn spuriously although cf worked.
+mta_tmp="$(mktemp)"
+cf mta-ops > "$mta_tmp" 2>&1; mta_status=$?
+head -n 6 "$mta_tmp"
+{ echo "--- cf mta-ops (this attempt) ---"; cat "$mta_tmp"; } >> "$JOD_ATTEMPT_LOG"
+if [ "$mta_status" -ne 0 ]; then warn "cf mta-ops unavailable (plugin missing?) - the sections above still stand."; fi
+rm -f "$mta_tmp"
 rm -f "$apps_tmp" "$srv_tmp" "$db_tmp" "$svc_tmp"
 if [ "$fail_status" -ne 0 ]; then
   final_summary FAILED "cf snapshot" "one of the cf calls above exited $fail_status; its section is missing, not empty." "not applicable (read-only)" "Run 01-cf-login.sh, then 20-status.sh again."

@@ -52,7 +52,7 @@ test('scripts that change jod-dev check the target space and ask first', () => {
     const code = read(f);
     if (!CHANGING.some((re) => re.test(code))) continue;
     assert.match(code, /require_cf/, `${f}: no space check`);
-    assert.match(code, /confirm /, `${f}: no confirmation`);
+    assert.match(code, /confirm(_or_stop)? /, `${f}: no confirmation`);
   }
 });
 
@@ -169,13 +169,21 @@ test('the space cannot be overridden from the environment or from .env (review R
 // --- trustworthy output: fresh per-attempt logs, exit-status fidelity, scoped current-task reads (owner handover 17 Dec).
 // Synthetic only: a configurable stand-in `cf` (and `curl`) in a temp folder; no deploy or task is ever run for real.
 
-const TASK_NEW = 'aaaaaaaa-1111-2222-3333-444444444444';
-const TASK_OLD = 'bbbbbbbb-1111-2222-3333-444444444444';
-const TASK_LAUNCHED = 'cccccccc-1111-2222-3333-444444444444';
+// Real CF CLI v8 task shapes (docs/field-evidence.md): numeric task ids (sequence ids, no GUID),
+// `task name:` / `task id:` lines from run-task, and log lines keyed by the non-unique task NAME.
+const TASK_NEW = '3';
+const TASK_OLD = '2';
+const TASK_LAUNCHED = '4';
+const NAME_NEW = 'load-next-20261217T100000-111';
+const NAME_OLD = 'load-next-20261217T090000-999';
+const taskRow = (id, name, state, start) => `${id} ${name} ${state} ${start} node --max-old-space-size=3072 load/task.ts --next`;
+const tasksTable = (...rows) => `id name state start time command\n${rows.join('\n')}\n`;
+const taskLog = (ts, name, body) => `${ts} [APP/TASK/${name}/0] OUT ${body}`;
 
 function makeStub({
   srvTasks = '', dbTasks = '', recentLog = '', apps = 'jod-srv started\njod-approuter started\n',
-  route = 'example.test', deployExit = 0, deploySleep = 0, runTaskExit = 0, curlRoot = '302', curlIndex = '200',
+  route = 'example.test', deployExit = 0, deploySleep = 0, deployCrash = false, runTaskExit = 0,
+  curlRoot = '302', curlIndex = '200', curlExitRoot = 0, curlExitIndex = 0, mtaOpsLines = 1,
 } = {}) {
   const bin = mkdtempSync(join(tmpdir(), 'jod-stub-'));
   const data = join(bin, 'data');
@@ -195,15 +203,15 @@ case "$1" in
   tasks) case "$2" in jod-db-deployer) cat "$d/dbTasks.txt" ;; *) cat "$d/srvTasks.txt" ;; esac ;;
   logs) cat "$d/recentLog.txt" ;;
   services) echo "no services" ;;
-  mta-ops) echo "no operations" ;;
-  deploy) echo "deploy step output"; ${deploySleep ? `sleep ${deploySleep}; ` : ''}exit ${deployExit} ;;
-  run-task) echo "Creating task load-next in app jod-srv"; echo "task guid: ${TASK_LAUNCHED}"; exit ${runTaskExit} ;;
+  mta-ops) i=0; while [ "$i" -lt ${mtaOpsLines} ]; do echo "operation $i"; i=$((i + 1)); done ;;
+  deploy) echo "deploy step output"; ${deployCrash ? `echo '{"jod_event":"run.crash"}'; ` : ''}${deploySleep ? `sleep ${deploySleep}; ` : ''}exit ${deployExit} ;;
+  run-task) tname=""; prev=""; for a in "$@"; do if [ "$prev" = "--name" ]; then tname="$a"; fi; prev="$a"; done; [ -n "$tname" ] || tname="load-next"; echo "Creating task for app jod-srv in org o / space jod-dev as u..."; echo "OK"; echo; echo "Task has been submitted successfully for execution."; echo "task name:   $tname"; echo "task id:     ${TASK_LAUNCHED}"; exit ${runTaskExit} ;;
 esac
 `;
   writeFileSync(join(bin, 'cf'), script);
   writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
-for a in "$@"; do case "$a" in *index.html) printf '%s' '${curlIndex}'; exit 0 ;; esac; done
-printf '%s' '${curlRoot}'
+for a in "$@"; do case "$a" in *index.html) printf '%s' '${curlIndex}'; exit ${curlExitIndex} ;; esac; done
+printf '%s' '${curlRoot}'; exit ${curlExitRoot}
 `);
   chmodSync(join(bin, 'cf'), 0o755);
   chmodSync(join(bin, 'curl'), 0o755);
@@ -277,58 +285,92 @@ test('every attempt gets a fresh log with a header, and a second attempt never r
   assert.doesNotMatch(logs[0].text + logs[1].text, /run\.crash/);
 });
 
-test('task status reports only the current task: a stale FAILED line from an earlier task does not condemn a clean current run', opts, () => {
+test('task status (real CF v8 shapes) reports only the current task: a stale line from an earlier same-name task does not condemn a clean current run', opts, () => {
+  // Both launches share the non-unique name "load-next" (a manual `cf run-task --name load-next`):
+  // numeric ids 3 (current, SUCCEEDED, started 10:00) and 2 (earlier, FAILED, started 09:00). The old
+  // line's timestamp and "exit code 2" both contain digits a substring grep for "3"/"2" would match.
   const stub = makeStub({
-    srvTasks: `id name state\n${TASK_NEW} load-next SUCCEEDED\n${TASK_OLD} load-next FAILED\n`,
-    recentLog: `APP/TASK/${TASK_OLD}/0 FAILED with exit code 2 = refused (lock held)\nAPP/TASK/${TASK_NEW}/0 {"jod_event":"run.end","outcome":"success"}\n`,
+    srvTasks: tasksTable(
+      taskRow(TASK_NEW, 'load-next', 'SUCCEEDED', '2026-12-17T10:00:00Z'),
+      taskRow(TASK_OLD, 'load-next', 'FAILED', '2026-12-17T09:00:00Z'),
+    ),
+    recentLog: `${taskLog('2026-12-17T09:05:00+0000', 'load-next', '{"level":"error","msg":"Error: stale boom"} Exit status 2')}\n${taskLog('2026-12-17T10:05:00+0000', 'load-next', '{"jod_event":"run.end","outcome":"success"}')}\n${taskLog('2026-12-17T10:06:00+0000', 'other-app', 'noise 3 2')}\n`,
   });
   const r = runStubbed('27-task-status.sh', stub);
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, new RegExp(`Current task: ${TASK_NEW}`));
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, new RegExp(`Current task: ${TASK_NEW} \\(name load-next\\)`));
   assert.match(r.stdout, /Result: SUCCESS/);
-  assert.doesNotMatch(r.stdout, new RegExp(`Current task: ${TASK_OLD}`));
-  assert.doesNotMatch(r.stdout, /FAILED with exit code 2 = refused/);
+  assert.doesNotMatch(r.stdout, /stale boom/);
+  assert.doesNotMatch(r.stdout, /Exit status 2/);
+  // Explicit numeric id 2 must resolve to the EARLIER row exactly (not the latest, not a substring hit).
+  const old = runStubbed('27-task-status.sh', stub, { args: [TASK_OLD] });
+  assert.equal(old.status, 1, old.stdout + old.stderr);
+  assert.match(old.stdout, new RegExp(`Current task: ${TASK_OLD} \\(name load-next\\)`));
+  assert.match(old.stdout, /Result: CRASHED/); // its own scoped line carries "Exit status 2"
+  assert.doesNotMatch(old.stdout, /run\.end/);
+  // Unique-name launch (what 26 now creates) scopes by name alone.
+  const unique = makeStub({
+    srvTasks: tasksTable(taskRow(TASK_NEW, NAME_NEW, 'SUCCEEDED', '2026-12-17T10:00:00Z'), taskRow(TASK_OLD, NAME_OLD, 'FAILED', '2026-12-17T09:00:00Z')),
+    recentLog: `${taskLog('2026-12-17T09:05:00+0000', NAME_OLD, '{"level":"error","msg":"Error: old boom"}')}\n${taskLog('2026-12-17T10:05:00+0000', NAME_NEW, '{"jod_event":"run.end","outcome":"success"}')}\n`,
+  });
+  const u = runStubbed('27-task-status.sh', unique, { args: [TASK_NEW] });
+  assert.equal(u.status, 0, u.stdout + u.stderr);
+  assert.match(u.stdout, /Result: SUCCESS/);
+  assert.doesNotMatch(u.stdout, /old boom/);
 });
 
 test('task status reports a current crash (not masked by a later success line) and a current partial', opts, () => {
   const crashStub = makeStub({
-    srvTasks: `id name state\n${TASK_NEW} load-next FAILED\n${TASK_OLD} load-next SUCCEEDED\n`,
-    recentLog: `APP/TASK/${TASK_NEW}/0 {"jod_event":"run.crash"}\nAPP/TASK/${TASK_NEW}/0 {"jod_event":"run.end","outcome":"success"}\nAPP/TASK/${TASK_OLD}/0 ok\n`,
+    srvTasks: tasksTable(taskRow('5', NAME_NEW, 'FAILED', '2026-12-17T11:00:00Z'), taskRow(TASK_OLD, NAME_OLD, 'SUCCEEDED', '2026-12-17T09:00:00Z')),
+    recentLog: `${taskLog('2026-12-17T11:01:00+0000', NAME_NEW, '{"jod_event":"run.crash"}')}\n${taskLog('2026-12-17T11:02:00+0000', NAME_NEW, '{"jod_event":"run.end","outcome":"success"}')}\n${taskLog('2026-12-17T09:01:00+0000', NAME_OLD, 'ok')}\n`,
   });
   const crashed = runStubbed('27-task-status.sh', crashStub);
   assert.notEqual(crashed.status, 0);
   assert.match(crashed.stdout, /Result: CRASHED/);
   const partialStub = makeStub({
-    srvTasks: `id name state\n${TASK_NEW} load-next FAILED\n`,
-    recentLog: `APP/TASK/${TASK_NEW}/0 {"outcome":"partial"}\n`,
+    srvTasks: tasksTable(taskRow(TASK_NEW, NAME_NEW, 'FAILED', '2026-12-17T10:00:00Z')),
+    recentLog: `${taskLog('2026-12-17T10:01:00+0000', NAME_NEW, '{"outcome":"partial"}')}\n`,
   });
   const partial = runStubbed('27-task-status.sh', partialStub, { args: [TASK_NEW] });
-  assert.notEqual(partial.status, 0);
+  assert.equal(partial.status, 3, partial.stdout + partial.stderr);
   assert.match(partial.stdout, /Result: PARTIAL/);
-  const missingStub = makeStub({ srvTasks: 'id name state\n', recentLog: `APP/TASK/${TASK_OLD}/0 FAILED with exit code 2\n` });
+  const missingStub = makeStub({ srvTasks: 'id name state start time command\n', recentLog: `${taskLog('2026-12-17T09:05:00+0000', 'load-next', '{"level":"error","msg":"Error: stale"}')}\n` });
   const missing = runStubbed('27-task-status.sh', missingStub);
-  assert.notEqual(missing.status, 0);
+  assert.equal(missing.status, 1, missing.stdout + missing.stderr);
   assert.match(missing.stdout, /MISSING-RESULT/);
-  assert.doesNotMatch(missing.stdout, /FAILED with exit code 2 = refused/);
+  assert.doesNotMatch(missing.stdout, /stale/);
 });
 
-test('run-task refuses a conflicting active run before launching, and a clean launch is reported as launched (not success)', opts, () => {
-  const busy = makeStub({ srvTasks: `id name state\n${TASK_NEW} load-next RUNNING\n` });
+test('run-task refuses a conflicting active run (exit 2) before launching, and a clean launch is reported as launched with the numeric id from its own output', opts, () => {
+  const busy = makeStub({ srvTasks: tasksTable(taskRow(TASK_NEW, 'load-next', 'RUNNING', '2026-12-17T10:00:00Z')) });
   const refused = runStubbed('26-run-task.sh', busy, { input: 'yes\n' });
-  assert.notEqual(refused.status, 0);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.match(refused.stdout, /Result: REFUSED/);
   assert.doesNotMatch(busy.calls(), /run-task/);
-  const free = makeStub({ srvTasks: `id name state\n${TASK_OLD} load-next SUCCEEDED\n` });
+  // The pre-launch cf tasks snapshot in the attempt log holds the OLD task (id 2, generic name); the
+  // launched id must come from THIS launch's `task id: 4` line, and the launch name must be unique.
+  const free = makeStub({ srvTasks: tasksTable(taskRow(TASK_OLD, 'load-next', 'SUCCEEDED', '2026-12-17T09:00:00Z')) });
   const launched = runStubbed('26-run-task.sh', free, { input: 'yes\n' });
-  assert.equal(launched.status, 0, launched.stderr);
+  assert.equal(launched.status, 0, launched.stdout + launched.stderr);
   assert.match(free.calls(), /run-task jod-srv/);
+  assert.match(free.calls(), /--name load-next-\d{8}T\d{6}-\d+-\d+/);
   assert.match(launched.stdout, /Result: LAUNCHED/);
-  assert.match(launched.stdout, new RegExp(TASK_LAUNCHED));
-  assert.match(launched.stdout, /27-task-status\.sh cccccccc-/);
+  assert.match(launched.stdout, new RegExp(`Task id: ${TASK_LAUNCHED}, task name: load-next-\\d{8}T\\d{6}-`));
+  assert.match(launched.stdout, new RegExp(`27-task-status\\.sh ${TASK_LAUNCHED}\\b`));
+  assert.doesNotMatch(launched.stdout, /did not print a task id/);
   const logs = attemptLogs(free);
   assert.ok(logs.length >= 1, 'a fresh attempt log was written');
-  assert.match(logs[logs.length - 1].text, /Creating task load-next/);
+  assert.match(logs[logs.length - 1].text, /Creating task for app jod-srv/);
+  assert.match(logs[logs.length - 1].text, new RegExp(`task id:\\s+${TASK_LAUNCHED}`));
+  assert.match(logs[logs.length - 1].text, /task_name=load-next-\d{8}T\d{6}-/);
   assert.match(logs[logs.length - 1].text, /run_id=run-task-/);
+  // Declining the confirmation ends with the standard summary and launches nothing.
+  const declinedStub = makeStub({ srvTasks: tasksTable(taskRow(TASK_OLD, 'load-next', 'SUCCEEDED', '2026-12-17T09:00:00Z')) });
+  const declined = runStubbed('26-run-task.sh', declinedStub, { input: 'no\n' });
+  assert.equal(declined.status, 1, declined.stdout + declined.stderr);
+  assert.match(declined.stdout, /Result: REFUSED/);
+  assert.match(declined.stdout, /Stopped at: confirmation/);
+  assert.doesNotMatch(declinedStub.calls(), /run-task/);
 });
 
 function scratchRepo({ builtFrom } = {}) {
@@ -340,7 +382,13 @@ function scratchRepo({ builtFrom } = {}) {
   mkdirSync(join(scratch, 'deploy'), { recursive: true });
   writeFileSync(join(scratch, 'mta_archives', 'jod_1.0.0.mtar'), 'synthetic archive');
   writeFileSync(join(scratch, 'deploy', 'test.mtaext'), 'synthetic extension');
-  if (builtFrom !== undefined) writeFileSync(join(scratch, 'mta_archives', 'BUILT_FROM.txt'), builtFrom);
+  const git = (...a) => execFileSync('git', a, { cwd: scratch, encoding: 'utf8' });
+  git('init', '-q');
+  git('config', 'user.email', 'test@example.test');
+  git('config', 'user.name', 'Synthetic Test');
+  git('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-q', '-m', 'synthetic');
+  if (builtFrom === 'HEAD') writeFileSync(join(scratch, 'mta_archives', 'BUILT_FROM.txt'), `${git('rev-parse', '--short=12', 'HEAD').trim()} 2026-01-01T00:00:00Z\n`);
+  else if (builtFrom !== undefined) writeFileSync(join(scratch, 'mta_archives', 'BUILT_FROM.txt'), builtFrom);
   return { scratch, scriptsDir: copy };
 }
 
@@ -354,20 +402,33 @@ test('deploy without BUILT_FROM.txt fails clearly before deploying instead of pr
   assert.doesNotMatch(stub.calls(), /\bdeploy\b/);
 });
 
-test('deploy preserves the real exit status through tee, reports a timeout, and a clean deploy gets a fresh header log', opts, () => {
-  const failing = scratchRepo({ builtFrom: 'unknown 2026-01-01T00:00:00Z\n' });
+test('deploy refuses a literal "unknown" (or any non-hex) BUILT_FROM.txt token instead of guessing the version', opts, () => {
+  for (const bad of ['unknown 2026-01-01T00:00:00Z\n', 'not-a-commit 2026-01-01T00:00:00Z\n']) {
+    const repo = scratchRepo({ builtFrom: bad });
+    const stub = makeStub();
+    const r = runStubbed('13-deploy.sh', stub, { input: 'yes\n', scriptsDir: repo.scriptsDir });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /Result: MISSING-RESULT/);
+    assert.match(r.stdout, /not a git commit id/);
+    assert.doesNotMatch(stub.calls(), /\bdeploy\b/);
+  }
+});
+
+test('deploy preserves the real exit status through tee, reports a timeout honestly, honours log classification on exit 0, and a clean deploy gets a fresh header log', opts, () => {
+  const failing = scratchRepo({ builtFrom: 'HEAD' });
   const failStub = makeStub({ deployExit: 7 });
   const failed = runStubbed('13-deploy.sh', failStub, { input: 'yes\n', scriptsDir: failing.scriptsDir });
   assert.equal(failed.status, 7, failed.stdout + failed.stderr);
   assert.match(failed.stdout, /Result: FAILED/);
   assert.match(failed.stdout, /exited 7/);
   assert.match(failed.stdout, /Last-good:/);
-  const slow = scratchRepo({ builtFrom: 'unknown 2026-01-01T00:00:00Z\n' });
+  const slow = scratchRepo({ builtFrom: 'HEAD' });
   const slowStub = makeStub({ deploySleep: 3 });
   const timed = runStubbed('13-deploy.sh', slowStub, { input: 'yes\n', env: { JOD_DEPLOY_TIMEOUT_S: '1' }, scriptsDir: slow.scriptsDir });
   assert.equal(timed.status, 124, timed.stdout + timed.stderr);
   assert.match(timed.stdout, /Result: TIMEOUT/);
-  const cleanRepo = scratchRepo({ builtFrom: 'unknown 2026-01-01T00:00:00Z\n' });
+  assert.match(timed.stdout, /timeout wrapper stopped cf deploy after 1s \(exit 124 is from timeout, not from cf deploy\)/);
+  const cleanRepo = scratchRepo({ builtFrom: 'HEAD' });
   const cleanStub = makeStub();
   const ok = runStubbed('13-deploy.sh', cleanStub, { input: 'yes\n', scriptsDir: cleanRepo.scriptsDir });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
@@ -376,77 +437,158 @@ test('deploy preserves the real exit status through tee, reports a timeout, and 
   assert.ok(logs.length >= 1);
   assert.match(logs[0].text, /run_id=deploy-/);
   assert.match(logs[0].text, /deploy step output/);
-  assert.match(logs[0].text, /deployed_version=unknown/);
+  assert.match(logs[0].text, /deployed_version=[0-9a-f]{12}/);
+  // Exit 0 with a crash marker in the deploy log: classification wins over the bare exit code.
+  const crashRepo = scratchRepo({ builtFrom: 'HEAD' });
+  const crashStub = makeStub({ deployCrash: true });
+  const crash = runStubbed('13-deploy.sh', crashStub, { input: 'yes\n', scriptsDir: crashRepo.scriptsDir });
+  assert.equal(crash.status, 0, crash.stdout + crash.stderr);
+  assert.match(crash.stdout, /Result: CRASHED/);
+  assert.doesNotMatch(crash.stdout, /Result: SUCCESS/);
+  // Declining ends with the standard summary and deploys nothing.
+  const declineRepo = scratchRepo({ builtFrom: 'HEAD' });
+  const declineStub = makeStub();
+  const declined = runStubbed('13-deploy.sh', declineStub, { input: 'no\n', scriptsDir: declineRepo.scriptsDir });
+  assert.equal(declined.status, 1, declined.stdout + declined.stderr);
+  assert.match(declined.stdout, /Result: REFUSED/);
+  assert.match(declined.stdout, /Stopped at: confirmation/);
+  assert.doesNotMatch(declineStub.calls(), /\bdeploy\b/);
 });
 
-test('after-deploy fails on an unhealthy app and on a failed database deploy task, and passes when all checks pass', opts, () => {
-  const healthy = makeStub({
-    dbTasks: `id name state\ndddddddd-1 db SUCCEEDED\n`,
-    recentLog: '{"jod_event":"app.start"}\nBootstrap done\n',
-  });
+test('after-deploy fails on an unhealthy app, a failed database deploy task, a stopped app, a missing bootstrap line and an unanswered route; passes (and logs route/curl) when all checks pass', opts, () => {
+  const dbOk = tasksTable(taskRow('7', 'jod-db-deploy', 'SUCCEEDED', '2026-12-17T08:00:00Z'));
+  const bootLog = '{"jod_event":"app.start"}\nBootstrap done\n';
   const curlEnv = (s) => ({ JOD_CURL_BIN: posixPath(join(s.bin, 'curl')) });
+  const healthy = makeStub({ dbTasks: dbOk, recentLog: bootLog });
   const ok = runStubbed('14-after-deploy.sh', healthy, { env: curlEnv(healthy) });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.match(ok.stdout, /Result: SUCCESS/);
   assert.match(ok.stdout, /Last-good:/);
-  const unhealthy = makeStub({
-    dbTasks: `id name state\ndddddddd-1 db SUCCEEDED\n`,
-    recentLog: '{"jod_event":"app.start"}\nBootstrap done\n',
-    curlRoot: '503', curlIndex: '503',
-  });
+  const okLogs = attemptLogs(healthy);
+  assert.ok(okLogs.length >= 1);
+  assert.match(okLogs[0].text, /route lookup: jod-approuter -> example\.test/);
+  assert.match(okLogs[0].text, /curl example\.test\/ -> 302 \(curl exit 0\)/);
+  assert.match(okLogs[0].text, /curl example\.test\/index\.html -> 200 \(curl exit 0\)/);
+  const unhealthy = makeStub({ dbTasks: dbOk, recentLog: bootLog, curlRoot: '503', curlIndex: '503' });
   const bad = runStubbed('14-after-deploy.sh', unhealthy, { env: curlEnv(unhealthy) });
-  assert.notEqual(bad.status, 0);
+  assert.equal(bad.status, 1, bad.stdout + bad.stderr);
   assert.match(bad.stdout, /Result: FAILED/);
   assert.match(bad.stdout, /Stopped at:/);
-  const dbFailed = makeStub({
-    dbTasks: `id name state\ndddddddd-1 db FAILED\n`,
-    recentLog: '{"jod_event":"app.start"}\nBootstrap done\n',
-  });
+  const dbFailed = makeStub({ dbTasks: tasksTable(taskRow('7', 'jod-db-deploy', 'FAILED', '2026-12-17T08:00:00Z')), recentLog: bootLog });
   const dbBad = runStubbed('14-after-deploy.sh', dbFailed, { env: curlEnv(dbFailed) });
-  assert.notEqual(dbBad.status, 0);
+  assert.equal(dbBad.status, 1, dbBad.stdout + dbBad.stderr);
   assert.match(dbBad.stdout, /Result: FAILED/);
   assert.match(dbBad.stdout, /jod-db-deployer/);
+  const appDown = makeStub({ dbTasks: dbOk, recentLog: bootLog, apps: 'jod-srv stopped\njod-approuter started\n' });
+  const appBad = runStubbed('14-after-deploy.sh', appDown, { env: curlEnv(appDown) });
+  assert.equal(appBad.status, 1, appBad.stdout + appBad.stderr);
+  assert.match(appBad.stdout, /Result: FAILED/);
+  assert.match(appBad.stdout, /Stopped at: apps/);
+  assert.match(appBad.stdout, /jod-srv is not shown started/);
+  const noBoot = makeStub({ dbTasks: dbOk, recentLog: '{"jod_event":"something.else"}\nno start line here\n' });
+  const bootBad = runStubbed('14-after-deploy.sh', noBoot, { env: curlEnv(noBoot) });
+  assert.equal(bootBad.status, 1, bootBad.stdout + bootBad.stderr);
+  assert.match(bootBad.stdout, /Result: FAILED/);
+  assert.match(bootBad.stdout, /Stopped at: bootstrap/);
+  const noAnswer = makeStub({ dbTasks: dbOk, recentLog: bootLog, curlRoot: '000', curlIndex: '000', curlExitRoot: 7, curlExitIndex: 7 });
+  const routeBad = runStubbed('14-after-deploy.sh', noAnswer, { env: curlEnv(noAnswer) });
+  assert.equal(routeBad.status, 1, routeBad.stdout + routeBad.stderr);
+  assert.match(routeBad.stdout, /Result: FAILED/);
+  assert.match(routeBad.stdout, /gave no answer \(curl exit 7, code 000\)/);
+  const noAnswerLogs = attemptLogs(noAnswer);
+  assert.match(noAnswerLogs[0].text, /curl example\.test\/ -> 000 \(curl exit 7\)/);
 });
 
-test('find-errors reads only the named current log/scope: an old error in a prior log does not condemn a clean current run', opts, () => {
+test('find-errors reads only the named current log/scope (real CF v8 shapes): an old error elsewhere does not condemn a clean current run', opts, () => {
   const stub = makeStub();
   const logDir = join(stub.bin, 'jod-logs');
   mkdirSync(logDir, { recursive: true });
-  const oldLog = join(logDir, 'jod-srv-old.log');
-  const newLog = join(logDir, 'jod-srv-new.log');
-  writeFileSync(oldLog, 'run_id=old-run\n{"level":"error","msg":"Error: old boom"}\n');
-  writeFileSync(newLog, `run_id=${TASK_NEW}\nAPP/TASK/${TASK_NEW}/0 {"jod_event":"run.end","outcome":"success"}\nAPP/TASK/${TASK_OLD}/0 {"level":"error","msg":"Error: other task boom"}\n`);
-  const clean = spawnSync('bash', [join(dir, '23-find-errors.sh'), newLog], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
-  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
-  assert.match(clean.stdout, /Outcome \(this log\/scope only\): SUCCESS/);
-  assert.doesNotMatch(clean.stdout, /other task boom/);
-  const scoped = spawnSync('bash', [join(dir, '23-find-errors.sh'), newLog, TASK_NEW], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
-  assert.equal(scoped.status, 0, scoped.stdout + scoped.stderr);
-  assert.match(scoped.stdout, /Outcome \(this log\/scope only\): SUCCESS/);
-  assert.doesNotMatch(scoped.stdout, /other task boom/);
+  const runFind = (file, ...args) => spawnSync('bash', [join(dir, '23-find-errors.sh'), file, ...args], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
+  // A streamed log (22-logs-start.sh shape): lines keyed by task NAME, no header. Scoping by the
+  // current task's unique name keeps the other task's error out.
+  const streamLog = join(logDir, 'jod-srv-stream.log');
+  writeFileSync(streamLog, `${taskLog('2026-12-17T10:05:00+0000', NAME_NEW, '{"jod_event":"run.end","outcome":"success"}')}\n${taskLog('2026-12-17T09:05:00+0000', NAME_OLD, '{"level":"error","msg":"Error: other task boom"}')}\n`);
+  const byName = runFind(streamLog, NAME_NEW);
+  assert.equal(byName.status, 0, byName.stdout + byName.stderr);
+  assert.match(byName.stdout, /Outcome \(this log\/scope only\): SUCCESS/);
+  assert.doesNotMatch(byName.stdout, /other task boom/);
+  // A 27-style attempt log: header + cf tasks snapshot rows + same-name log lines from two launches.
+  // A NUMERIC id resolves by exact row match to the name, then the start-time window drops the stale line.
+  const snapshotLog = join(logDir, 'task-status-1.log');
+  writeFileSync(snapshotLog, [
+    'JOD-ATTEMPT header', 'run_id=task-status-20261217T100500-9-9', '--- cf tasks snapshot (this attempt) ---',
+    taskRow(TASK_NEW, 'load-next', 'SUCCEEDED', '2026-12-17T10:00:00Z'),
+    taskRow(TASK_OLD, 'load-next', 'FAILED', '2026-12-17T09:00:00Z'),
+    taskLog('2026-12-17T09:05:00+0000', 'load-next', '{"level":"error","msg":"Error: stale same-name boom"}'),
+    taskLog('2026-12-17T10:05:00+0000', 'load-next', '{"jod_event":"run.end","outcome":"success"}'),
+    '',
+  ].join('\n'));
+  const byId = runFind(snapshotLog, TASK_NEW);
+  assert.equal(byId.status, 0, byId.stdout + byId.stderr);
+  assert.match(byId.stdout, /Outcome \(this log\/scope only\): SUCCESS/);
+  assert.doesNotMatch(byId.stdout, /stale same-name boom/);
   const crashLog = join(logDir, 'jod-srv-crash.log');
-  writeFileSync(crashLog, `APP/TASK/${TASK_NEW}/0 {"jod_event":"run.crash"}\n`);
-  const crashed = spawnSync('bash', [join(dir, '23-find-errors.sh'), crashLog, TASK_NEW], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
-  assert.notEqual(crashed.status, 0);
+  writeFileSync(crashLog, `${taskLog('2026-12-17T10:01:00+0000', NAME_NEW, '{"jod_event":"run.crash"}')}\n`);
+  const crashed = runFind(crashLog, NAME_NEW);
+  assert.equal(crashed.status, 1, crashed.stdout + crashed.stderr);
   assert.match(crashed.stdout, /CRASHED/);
+  // Header run_id also present in body lines (an app run id in JSON): auto-scope still applies.
+  const runIdLog = join(logDir, 'jod-srv-run.log');
+  writeFileSync(runIdLog, 'run_id=run-123\n{"run_id":"run-123","jod_event":"run.end","outcome":"success"}\n{"run_id":"other","level":"error","msg":"Error: other run boom"}\n');
+  const autoScoped = runFind(runIdLog);
+  assert.equal(autoScoped.status, 0, autoScoped.stdout + autoScoped.stderr);
+  assert.match(autoScoped.stdout, /Outcome \(this log\/scope only\): SUCCESS/);
+  assert.doesNotMatch(autoScoped.stdout, /other run boom/);
 });
 
-test('status shows only the current task per app, and the recent-log snapshot is labelled historical unless scoped by id', opts, () => {
+test('find-errors on an attempt log judges its body: a header run_id that occurs only in the header never hides body errors', opts, () => {
+  const stub = makeStub();
+  const logDir = join(stub.bin, 'jod-logs');
+  mkdirSync(logDir, { recursive: true });
+  const attemptLog = join(logDir, 'after-deploy-1.log');
+  writeFileSync(attemptLog, [
+    'JOD-ATTEMPT header',
+    'run_id=after-deploy-20261217T100000-4242-77',
+    'started_utc=2026-12-17T10:00:00Z',
+    'environment=space=jod-dev app=jod-srv',
+    'jod-approuter started',
+    '{"level":"error","msg":"Error: boom in body"}',
+    '',
+  ].join('\n'));
+  const r = spawnSync('bash', [join(dir, '23-find-errors.sh'), attemptLog], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /Error: boom in body/);
+  assert.match(r.stdout, /Outcome \(this log\/scope only\): FAILED/);
+  assert.doesNotMatch(r.stdout, /Outcome \(this log\/scope only\): UNKNOWN/);
+});
+
+test('status shows only the current task per app (no SIGPIPE warning), and the recent-log snapshot is labelled historical unless scoped by numeric id', opts, () => {
   const stub = makeStub({
-    srvTasks: `id name state\n${TASK_NEW} load-next SUCCEEDED\n${TASK_OLD} load-next FAILED\n`,
-    dbTasks: `id name state\ndddddddd-1 db FAILED\n`,
-    recentLog: `APP/TASK/${TASK_OLD}/0 FAILED with exit code 2 = refused\nAPP/TASK/${TASK_NEW}/0 hello\n`,
+    srvTasks: tasksTable(
+      taskRow(TASK_NEW, 'load-next', 'SUCCEEDED', '2026-12-17T10:00:00Z'),
+      taskRow(TASK_OLD, 'load-next', 'FAILED', '2026-12-17T09:00:00Z'),
+    ),
+    dbTasks: tasksTable(taskRow('7', 'jod-db-deploy', 'FAILED', '2026-12-17T08:00:00Z')),
+    recentLog: `${taskLog('2026-12-17T09:05:00+0000', 'load-next', '{"level":"error","msg":"Error: stale"} Exit status 2')}\n${taskLog('2026-12-17T10:05:00+0000', 'load-next', '{"jod_event":"run.end","outcome":"success"}')}\n`,
+    mtaOpsLines: 30,
   });
   const status = runStubbed('20-status.sh', stub);
-  assert.equal(status.status, 0, status.stderr);
-  assert.match(status.stdout, new RegExp(`Current \\(latest\\) jod-srv task: ${TASK_NEW}`));
+  assert.equal(status.status, 0, status.stdout + status.stderr);
+  assert.match(status.stdout, new RegExp(`Current \\(latest\\) jod-srv task: ${TASK_NEW} load-next SUCCEEDED`));
   assert.doesNotMatch(status.stdout, new RegExp(`^${TASK_OLD} `, 'm'));
-  assert.match(status.stdout, /Current \(latest\) jod-db-deployer task: dddddddd-1 .*FAILED/);
+  assert.match(status.stdout, /Current \(latest\) jod-db-deployer task: 7 jod-db-deploy FAILED/);
+  assert.doesNotMatch(status.stdout, /cf mta-ops unavailable/);
   const recent = runStubbed('21-logs-recent.sh', stub);
-  assert.equal(recent.status, 0, recent.stderr);
+  assert.equal(recent.status, 0, recent.stdout + recent.stderr);
   assert.match(recent.stdout, /HISTORICAL\/UNSCOPED/);
+  // Numeric scope: id 3 resolves by exact row to the same-name window - the stale 09:05 line stays out.
   const scoped = runStubbed('21-logs-recent.sh', stub, { args: [TASK_NEW] });
-  assert.equal(scoped.status, 0, scoped.stderr);
-  assert.match(scoped.stdout, new RegExp(`Scoped to ${TASK_NEW}`));
-  assert.doesNotMatch(scoped.stdout, /FAILED with exit code 2 = refused/);
+  assert.equal(scoped.status, 0, scoped.stdout + scoped.stderr);
+  assert.match(scoped.stdout, new RegExp(`Scoped to task ${TASK_NEW} \\(name load-next\\)`));
+  assert.match(scoped.stdout, /run\.end/);
+  assert.doesNotMatch(scoped.stdout, /stale/);
+  assert.doesNotMatch(scoped.stdout, /Exit status 2/);
+  const byName = runStubbed('21-logs-recent.sh', stub, { args: ['load-next'] });
+  assert.equal(byName.status, 0, byName.stdout + byName.stderr);
+  assert.match(byName.stdout, /Scoped to load-next/);
 });

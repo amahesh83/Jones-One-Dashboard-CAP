@@ -463,7 +463,7 @@ function TrendPanel({ state, onOpen, onRefresh, onLoadMore }) {
                 return (
                   <button type="button" className="home-bar-row" key={`${group.key}|${periodKey(row)}`}
                     title={exact}
-                    aria-label={`${periodLabel(row)}: ${row.total} ${row.currency}. Open the Fiscal Trend report: `
+                    aria-label={`${periodLabel(row)} ${row.total} ${row.currency}. Open the Fiscal Trend report: `
                       + `${group.company_code} ${basisLabel(group.basis)} ${group.currency} ${originLabel(group.origin)}.`}
                     onClick={() => onOpen('fiscal-trend')}>
                     <span className="home-bar-label">{periodLabel(row)}</span>
@@ -583,7 +583,7 @@ function DonutPanel({ pair, onOpen, onRefresh }) {
               {group.buckets.map((bucket, index) => (
                 <li key={bucket.bucket}>
                   <button type="button" title={`Exact amount as returned: ${bucket.amount} ${group.currency}`}
-                    aria-label={`${BUCKET_LABELS[bucket.bucket] ?? bucket.bucket}: ${bucket.amount} ${group.currency}. `
+                    aria-label={`${BUCKET_LABELS[bucket.bucket] ?? bucket.bucket} ${bucket.amount} ${group.currency}. `
                       + `Open the Invoiced report: ${group.company_code} ${basisLabel(group.basis)} ${group.currency}.`}
                     onClick={() => onOpen('invoiced')}>
                     <span className="home-dot" aria-hidden="true"
@@ -634,7 +634,7 @@ function CompanyPanel({ pair, onOpen, onRefresh }) {
               <button type="button" className="home-bar-row"
                 key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin}`}
                 title={`Exact amount as returned: ${item.total} ${item.currency}`}
-                aria-label={`${item.company_code} · ${basisLabel(item.basis)} · ${originLabel(item.origin)}: `
+                aria-label={`${item.company_code} · ${basisLabel(item.basis)} · ${originLabel(item.origin)} `
                   + `${item.total} ${item.currency}. Open the Invoiced report.`}
                 onClick={() => onOpen('invoiced')}>
                 <span className="home-bar-label">{item.company_code} · {basisLabel(item.basis)} · {originLabel(item.origin)}</span>
@@ -900,11 +900,14 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
             <h2>Business areas</h2>
             <div className="home-areas">
               {areaList(areas).map((area) => (
+                // No aria-label: the content names the button with its visible
+                // name, blurb and "Open area overview" action, so
+                // label-content-name-mismatch cannot object to the visible "›".
                 <button type="button" className="card hoverable home-area" key={area.id}
-                  aria-label={`${area.name}${area.blurb ? ` ${area.blurb}` : ''} Open area overview`} onClick={() => onOpen(`area:${area.id}`)}>
+                  onClick={() => onOpen(`area:${area.id}`)}>
                   <span className="home-area-name">{area.name}</span>
                   {area.blurb && <span className="home-area-blurb"> {area.blurb}</span>}
-                  <span className="home-area-open" aria-hidden="true"> Open area ›</span>
+                  <span className="home-area-open"> Open area <span aria-hidden="true">›</span><span className="visually-hidden"> overview</span></span>
                 </button>
               ))}
             </div>

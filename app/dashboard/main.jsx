@@ -510,15 +510,16 @@ function App({ pages }) {
             return (
               <button key={item.id} className={`nav-link${active ? ' active' : ''}`}
                 type="button"
-                // No aria-label without a badge: the name then comes from the
-                // label text alone and axe label-content-name-mismatch passes
-                // (with aria-label present, axe counts even the aria-hidden
-                // ⓘ glyph as visible text the name must contain — UI-20D).
-                // The explicit spaces keep the badge state's visible text
-                // space-separated so its descriptive aria-label passes too.
-                aria-label={badgeCount ? `${item.label}, ${badgeCount} incomplete-origin group${badgeCount === 1 ? '' : 's'}` : undefined}
+                // The visible label is aria-hidden: it is display:none at narrow
+                // sidebar widths, so it leaves the accessibility tree when
+                // collapsed to icons, and the icon glyph is decorative. A
+                // visually-hidden span carries the stable accessible name
+                // (including the badge phrase), and no aria-label is present
+                // for axe label-content-name-mismatch to compare against the
+                // decorative glyph (UI-20D).
                 onClick={() => navigateById(item.id)} aria-current={active ? 'page' : undefined}>
-                <span className="nav-icon" aria-hidden="true">{item.icon}</span>{' '}<span className="nav-label">{item.label}</span>{badgeCount > 0 && <>{' '}<span className="badge illus" aria-hidden="true">{badgeCount}</span></>}
+                <span className="nav-icon" aria-hidden="true">{item.icon}</span>{' '}<span className="nav-label" aria-hidden="true">{item.label}</span>{badgeCount > 0 && <>{' '}<span className="badge illus" aria-hidden="true">{badgeCount}</span></>}
+                <span className="visually-hidden">{badgeCount ? `${item.label}, ${badgeCount} incomplete-origin group${badgeCount === 1 ? '' : 's'}` : item.label}</span>
               </button>
             );
           })}

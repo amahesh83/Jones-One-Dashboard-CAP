@@ -5,6 +5,7 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
+import { IDENTITY, identityProblems } from './identity.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
@@ -13,7 +14,6 @@ const FIELDS = ['version', 'company_code', 'currency', 'chain_id', 'purchase_ord
   'vendor_code', 'flags', 'certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable',
   'retention_held', 'paid', 'still_to_pay', 'contributing_row_keys'];
 const ORDER = 'company_code,currency,chain_id';
-const IDENTITY = ['company_code', 'currency', 'chain_id'];
 const MEASURES = [
   ['certified_period', 'Certified this period'],
   ['certified_running_total', 'Certified running total'],
@@ -57,23 +57,6 @@ async function readPage(companies, skip, version, signal, slice) {
     throw conflict('Chain rows did not come from one known version.');
   }
   return { rows: value, version: rowVersion, more: value.length === PAGE_SIZE };
-}
-
-// A chain is identified by its company, currency and chain id. A row without them, or the same identity twice,
-// must not be presented as two chains or as a complete list.
-function identityProblems(rows) {
-  const seen = new Map();
-  const missing = [];
-  const duplicates = new Set();
-  for (const row of rows) {
-    const blank = IDENTITY.filter((field) => row[field] === null || row[field] === undefined || String(row[field]).trim() === '');
-    if (!row.purchase_order) blank.push('purchase_order');
-    if (blank.length) missing.push(blank.join(', '));
-    const key = IDENTITY.map((field) => String(row[field])).join('|');
-    if (seen.has(key)) duplicates.add(key);
-    seen.set(key, true);
-  }
-  return { missing, duplicates: [...duplicates] };
 }
 
 function isVersionConflict(failure) {

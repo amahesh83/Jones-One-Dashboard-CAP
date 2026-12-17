@@ -97,27 +97,37 @@ function maxMagnitude(amounts, scale) {
   return largest;
 }
 
-// Display-only compact amount from the exact decimal string: half-up to two
-// decimals, then a k/m suffix for large magnitudes. String/BigInt only; money
-// never passes through Number(). The unrounded string stays in the title and
-// Details.
+// Display-only compact amount from the exact decimal string: one half-up
+// rounding to two decimals at the chosen k/m scale. The suffix comes from the
+// unrounded magnitude, promoting to the next suffix when the rounded result
+// reaches it (for example 999995 -> 1.00m, 999994.995 -> 999.99k). String and
+// BigInt only; money never passes through Number(). The unrounded string stays
+// in the title and Details.
 function formatCompactAmount(amount) {
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(amount).trim());
   if (!match) return String(amount);
   const negative = match[1] === '-';
   const fraction = match[3] ?? '';
-  const cents = BigInt(match[2] + (fraction + '00').slice(0, 2))
-    + ((fraction[2] ?? '0') >= '5' ? 1n : 0n);
-  if (cents === 0n) return '0.00';
+  const magnitude = BigInt(match[2] + fraction);
+  if (magnitude === 0n) return '0.00';
+  const scale = 10n ** BigInt(fraction.length);
+  const roundHundredths = (divisor) => {
+    const numerator = magnitude * 100n;
+    const denominator = scale * divisor;
+    const quotient = numerator / denominator;
+    return numerator % denominator * 2n >= denominator ? quotient + 1n : quotient;
+  };
   let suffix = '';
   let divisor = 1n;
-  if (cents >= 100000000n) { suffix = 'm'; divisor = 1000000n; }
-  else if (cents >= 100000n) { suffix = 'k'; divisor = 1000n; }
-  let rounded = cents;
-  if (divisor > 1n) {
-    const quotient = cents / divisor;
-    rounded = cents % divisor * 2n >= divisor ? quotient + 1n : quotient;
+  if (magnitude >= 1000000n * scale) { suffix = 'm'; divisor = 1000000n; }
+  else if (magnitude >= 1000n * scale) { suffix = 'k'; divisor = 1000n; }
+  let rounded = roundHundredths(divisor);
+  while (rounded >= 100000n && suffix !== 'm') {
+    suffix = suffix === '' ? 'k' : 'm';
+    divisor *= 1000n;
+    rounded = roundHundredths(divisor);
   }
+  if (rounded === 0n) return '0.00';
   return `${negative ? '-' : ''}${rounded / 100n}.${String(rounded % 100n).padStart(2, '0')}${suffix}`;
 }
 
@@ -208,11 +218,15 @@ function PanelStatus({ label, state, onRefresh }) {
 // home-styles.js .home-kpi-open::after), so the card opens the report; the
 // Details block and the refresh button sit above that overlay.
 //
-// One primary figure only, never a stack: single-company scope shows the LOCAL
-// basis row (company currency), falling back to the first returned row with
-// its basis named. Multi-company and All have no pooled headline: Group EUR
-// has no server contract, so they say so and count the returned currencies.
-// Every returned exact row stays verbatim in Details with version and coverage.
+// One primary figure only, never a stack. Single-company scope presents the
+// company-currency figure only when exactly one returned LOCAL row covers that
+// basis and currency. Several LOCAL rows (for example Invoiced returns one per
+// origin) are never summed or reduced to one origin: the card says no single
+// LOCAL row exists and Details lists each origin-labelled row. With no LOCAL
+// row, the first returned row is shown as a basis+origin subtotal. Multi-company
+// and All have no pooled headline: Group EUR has no server contract, so they
+// say so and count the returned currencies. Every returned exact row stays
+// verbatim in Details with version and coverage.
 function KpiCard({
   label, reportId, state, dateBasis, noDates = false, selectedLabel = null, singleCompany,
   onOpen, onRefresh,
@@ -220,8 +234,11 @@ function KpiCard({
   const data = state.data;
   const returnedTotals = data?.totals ?? [];
   const totals = data ? sortedTotals(returnedTotals) : [];
-  const localRow = returnedTotals.find((item) => item.basis === 'LOCAL') ?? null;
-  const primary = singleCompany ? (localRow ?? returnedTotals[0] ?? null) : null;
+  const localRows = returnedTotals.filter((item) => item.basis === 'LOCAL');
+  const singleLocalRow = localRows.length === 1 ? localRows[0] : null;
+  const fallbackRow = localRows.length === 0 ? returnedTotals[0] ?? null : null;
+  const primary = singleCompany ? (singleLocalRow ?? fallbackRow) : null;
+  const ambiguousLocal = singleCompany && localRows.length > 1;
   const compact = primary ? `${primary.currency} ${formatCompactAmount(primary.total)}` : '';
   const basisText = dateBasisText(dateBasis, noDates, selectedLabel);
   const currencyCount = distinctInOrder(totals.map((item) => item.currency)).length;
@@ -259,10 +276,18 @@ function KpiCard({
             {compact}
           </span>
           <span className="home-kpi-sub home-kpi-basis">
-            {localRow ? 'Company currency' : basisLabel(primary.basis)} · {primary.currency} · {basisText}
+            {singleLocalRow
+              ? `Company currency · ${primary.currency} · ${basisText}`
+              : `${basisLabel(primary.basis)} subtotal${primary.origin ? ` (${originLabel(primary.origin)})` : ''} · ${primary.currency} · ${basisText}`}
           </span>
         </>}
-        {singleCompany && !primary && <>
+        {singleCompany && !primary && ambiguousLocal && <>
+          <span className="home-kpi-reason">No single returned LOCAL row - see Details</span>
+          <span className="home-kpi-sub home-kpi-basis">
+            {localRows.length} LOCAL rows returned · {basisText}
+          </span>
+        </>}
+        {singleCompany && !primary && !ambiguousLocal && <>
           <span className="home-kpi-value">—</span>
           <span className="home-kpi-sub home-kpi-basis">{basisText}</span>
         </>}
@@ -275,7 +300,7 @@ function KpiCard({
           <span className="home-kpi-status">Not published yet for: {data.not_published.join(', ')}</span>
         )}
         <details className="home-kpi-details">
-          <summary>Details</summary>
+          <summary aria-label={`${label} details`}>Details</summary>
           <div className="home-kpi-details-body">
             {totals.length === 0 && <p className="home-kpi-none">No exact rows returned for this selection.</p>}
             {totals.map((item) => (

@@ -58,25 +58,27 @@ async function serve(route, body) {
     : { json: body });
 }
 
+const bodyOf = async (value) => (typeof value === 'function' ? value() : value);
+
 async function routes(page, {
   summary = invoice, paidBody = paid, committedBody = committed, openBody = openSummary,
   supplierSpend = supplier, periods = fiscalRows, onSupplier, onPaid, record = {},
 } = {}) {
   await page.route('**/odata/v4/invoiced/summary**', async (route) => {
     record.invoiceUrl = route.request().url();
-    await serve(route, summary);
+    await serve(route, await bodyOf(summary));
   });
   await page.route('**/odata/v4/paid/summary**', async (route) => {
     record.paidUrl = route.request().url();
-    await serve(route, onPaid ? await onPaid() : paidBody);
+    await serve(route, onPaid ? await onPaid() : await bodyOf(paidBody));
   });
   await page.route('**/odata/v4/committed/summary**', async (route) => {
     record.committedUrl = route.request().url();
-    await serve(route, committedBody);
+    await serve(route, await bodyOf(committedBody));
   });
   await page.route('**/odata/v4/open-commitment/summary**', async (route) => {
     record.openUrl = route.request().url();
-    await serve(route, openBody);
+    await serve(route, await bodyOf(openBody));
   });
   await page.route('**/odata/v4/invoiced/supplierSpend**', async (route) => {
     record.supplierUrl = route.request().url();
@@ -185,6 +187,10 @@ for (const theme of ['light', 'dark']) {
     await expect(paidCard.getByText('Company currency · JPY · event month (2026-01-01 to 2026-03-31)')).toBeVisible();
     await expect(committedCard.getByText('Company currency · JPY · PO document date (2026-01-01 to 2026-03-31)')).toBeVisible();
     await expect(openCard.getByText('Company currency · JPY · no date range applies')).toBeVisible();
+    await expect(invoicedCard.locator('summary')).toHaveAttribute('aria-label', 'Invoiced details');
+    await expect(paidCard.locator('summary')).toHaveAttribute('aria-label', 'Paid details');
+    await expect(committedCard.locator('summary')).toHaveAttribute('aria-label', 'Committed details');
+    await expect(openCard.locator('summary')).toHaveAttribute('aria-label', 'Open Commitment details');
 
     for (const card of [invoicedCard, paidCard, committedCard, openCard]) await openDetails(card);
     await expect(invoicedCard.getByText('1200.00 BHD')).toBeVisible();
@@ -312,9 +318,14 @@ test('empty service results stay unknown rather than displaying zero', async ({ 
   await expect(kpis.getByText('No data returned for this selection')).toHaveCount(4);
   await expect(kpis.locator('.home-kpi-value')).toHaveText(['—', '—', '—', '—']);
   await expect(kpis.locator('[data-kpi="paid"] .home-kpi-value')).toHaveText('—');
+  for (const id of ['invoiced', 'paid', 'committed', 'open-commitment']) await openDetails(kpiCard(page, id));
   // The dated cards say coverage is unavailable (never a null date range);
   // Open Commitment is date-free instead.
   await expect(kpis.getByText(/Coverage unavailable/)).toHaveCount(3);
+  await expect(kpiCard(page, 'invoiced').getByText(/Version 22 · Coverage unavailable · Selected/)).toBeVisible();
+  await expect(kpiCard(page, 'paid').getByText(/Version 32 · Coverage unavailable · Selected/)).toBeVisible();
+  await expect(kpiCard(page, 'committed').getByText(/Version 36 · Coverage unavailable · Selected/)).toBeVisible();
+  await expect(kpiCard(page, 'open-commitment').getByText('Version 37 · No date range applies')).toBeVisible();
   await expect(kpis.getByText(/coverage: null|Coverage null/i)).toHaveCount(0);
   await expect(page.getByText('No supplier class amounts in this scope.')).toBeVisible();
   await expect(page.getByText(/No invoiced totals were returned for this selection\. An empty response does not establish a zero total\./)).toBeVisible();
@@ -475,11 +486,38 @@ test('single-company card falls back to the first returned row with its basis na
   await expect(invoicedCard.locator('.home-kpi-value')).toHaveText('BHD 1.20k');
   await expect(invoicedCard.locator('.home-kpi-value'))
     .toHaveAttribute('title', 'Exact amount as returned: 1200.00 BHD');
-  await expect(invoicedCard.getByText('Document · BHD · posting dates (2026-01-01 to 2026-03-31)')).toBeVisible();
+  await expect(invoicedCard.getByText('Document subtotal (PO) · BHD · posting dates (2026-01-01 to 2026-03-31)')).toBeVisible();
   await openDetails(invoicedCard);
   await expect(invoicedCard.getByText('1200.00 BHD')).toBeVisible();
   await expect(invoicedCard.getByText(/S001 · Document · PO · 2 lines/)).toBeVisible();
   await expect(kpis.locator('.home-kpi-value')).toHaveCount(4);
+});
+
+test('Invoiced card does not present one LOCAL origin subtotal as the company-currency total', async ({ page }) => {
+  await routes(page, {
+    summary: {
+      ...invoice,
+      totals: [
+        { company_code: 'S001', basis: 'LOCAL', currency: 'JPY', origin: 'PO', total: '100.0000', lines: 2 },
+        { company_code: 'S001', basis: 'LOCAL', currency: 'JPY', origin: 'NON_PO', total: '50.0000', lines: 1 },
+      ],
+    },
+  });
+  await openHome(page);
+  const kpis = page.getByRole('region', { name: 'Key figures' });
+  const invoicedCard = kpiCard(page, 'invoiced');
+  await expect(kpis.getByRole('button', { name: 'Open Invoiced report', exact: true })).toBeVisible();
+  await expect(invoicedCard.locator('.home-kpi-reason'))
+    .toHaveText('No single returned LOCAL row - see Details');
+  await expect(invoicedCard.locator('.home-kpi-value')).toHaveCount(0);
+  await expect(invoicedCard.getByText('2 LOCAL rows returned · posting dates (2026-01-01 to 2026-03-31)')).toBeVisible();
+  await expect(invoicedCard).not.toContainText('Company currency');
+  await expect(invoicedCard).not.toContainText('150');
+  await openDetails(invoicedCard);
+  await expect(invoicedCard.getByText('100.0000 JPY')).toBeVisible();
+  await expect(invoicedCard.getByText('50.0000 JPY')).toBeVisible();
+  await expect(invoicedCard.getByText(/S001 · Local · PO · 2 lines/)).toBeVisible();
+  await expect(invoicedCard.getByText(/S001 · Local · No PO · 1 lines/)).toBeVisible();
 });
 
 test('compact KPI figures round exact decimal strings half-up without Number coercion', async ({ page }) => {
@@ -518,6 +556,47 @@ test('compact KPI figures round exact decimal strings half-up without Number coe
   const paidCard = kpiCard(page, 'paid');
   await openDetails(paidCard);
   await expect(paidCard.getByText('1.005 BHD')).toBeVisible();
+});
+
+test('compact KPI figures round once and promote suffixes at exact boundaries', async ({ page }) => {
+  let summaryBody = invoice;
+  let paidBody = paid;
+  let committedBody = committed;
+  let openBody = openSummary;
+  await routes(page, {
+    summary: () => summaryBody,
+    onPaid: async () => paidBody,
+    committedBody: () => committedBody,
+    openBody: () => openBody,
+  });
+  const localOnly = (base, total) => ({
+    ...base,
+    totals: [{ company_code: 'S001', basis: 'LOCAL', currency: 'BHD', total, lines: 1 }],
+  });
+  const rounds = [
+    {
+      bodies: { summary: '1004.9995', paid: '1234999.995', committed: '999995', open: '999994.995' },
+      expected: { invoiced: 'BHD 1.00k', paid: 'BHD 1.23m', committed: 'BHD 1.00m', 'open-commitment': 'BHD 999.99k' },
+    },
+    {
+      bodies: { summary: '999.995', paid: '0', committed: '999999.995', open: '1000000' },
+      expected: { invoiced: 'BHD 1.00k', paid: 'BHD 0.00', committed: 'BHD 1.00m', 'open-commitment': 'BHD 1.00m' },
+    },
+  ];
+  for (const round of rounds) {
+    summaryBody = localOnly(invoice, round.bodies.summary);
+    paidBody = localOnly(paid, round.bodies.paid);
+    committedBody = localOnly(committed, round.bodies.committed);
+    openBody = localOnly(openSummary, round.bodies.open);
+    await openHome(page);
+    for (const [id, expected] of Object.entries(round.expected)) {
+      await expect(kpiCard(page, id).locator('.home-kpi-value')).toHaveText(expected);
+    }
+  }
+  await expect(kpiCard(page, 'paid').locator('.home-kpi-value'))
+    .toHaveAttribute('title', 'Exact amount as returned: 0 BHD');
+  await openDetails(kpiCard(page, 'paid'));
+  await expect(kpiCard(page, 'paid').getByText('0 BHD')).toBeVisible();
 });
 
 test('1440x900 fits four equal KPI cards and the first trend chart without page scrolling', async ({ page }) => {
@@ -573,6 +652,22 @@ test('1024px keeps the KPI cards readable in a 2x2 grid and 390px stacks without
   expect(Math.abs(twoByTwo[2].y - twoByTwo[3].y)).toBeLessThan(1);
   expect(twoByTwo[2].y).toBeGreaterThan(twoByTwo[0].y + 10);
   for (const box of twoByTwo) expect(box.width).toBeGreaterThanOrEqual(250);
+  const valuesAt1024 = await kpis.locator('article.home-kpi').evaluateAll((elements) => elements.map((element) => {
+    const card = element.getBoundingClientRect();
+    const value = element.querySelector('.home-kpi-value');
+    const rect = value.getBoundingClientRect();
+    return {
+      text: value.textContent,
+      fontSize: Number.parseFloat(globalThis.getComputedStyle(value).fontSize),
+      inside: rect.left >= card.left - 0.5 && rect.right <= card.right + 0.5
+        && rect.top >= card.top - 0.5 && rect.bottom <= card.bottom + 0.5,
+    };
+  }));
+  expect(valuesAt1024).toHaveLength(4);
+  for (const value of valuesAt1024) {
+    expect(value.inside, `${value.text} inside its card at 1024px`).toBe(true);
+    expect(value.fontSize).toBeGreaterThanOrEqual(18);
+  }
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 
   await page.setViewportSize({ width: 390, height: 844 });

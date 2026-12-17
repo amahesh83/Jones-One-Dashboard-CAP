@@ -9,6 +9,53 @@ const files = ['load', 'srv', 'setup', 'db'].flatMap((d) => { try { return walk(
 // db.run(`...`), tx.run('...'), and db.run(sql) with a plain variable.
 const SQL_TEXT = /\.run\(\s*(`|'|"|sql\b)/;
 
+// Strip `--` comments outside single-quoted string literals ('' is an escaped quote), so a `--`
+// inside a literal is not treated as a comment start and the rest of that line is kept.
+const stripSqlComments = (text) => {
+  let sql = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      sql += ch;
+      if (ch === "'") {
+        if (text[i + 1] === "'") { sql += text[i + 1]; i++; } else inString = false;
+      }
+    } else if (ch === "'") {
+      inString = true;
+      sql += ch;
+    } else if (ch === '-' && text[i + 1] === '-') {
+      while (i < text.length && text[i] !== '\n') i++;
+      if (i < text.length) sql += '\n';
+    } else {
+      sql += ch;
+    }
+  }
+  return sql;
+};
+
+// Count parentheses outside single-quoted string literals ('' is an escaped quote).
+const parenCounts = (sql) => {
+  let open = 0;
+  let close = 0;
+  let inString = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (inString) {
+      if (ch === "'") {
+        if (sql[i + 1] === "'") i++; else inString = false;
+      }
+    } else if (ch === "'") {
+      inString = true;
+    } else if (ch === '(') {
+      open++;
+    } else if (ch === ')') {
+      close++;
+    }
+  }
+  return { open, close };
+};
+
 test('SQL text is sent only through load/sql.ts', () => {
   const offenders = [];
   for (const file of files) {
@@ -34,9 +81,11 @@ test('PO-history reference SQL is scoped to the loader event year (single-year s
     const text = readFileSync(new URL(`../docs/test-evidence/sql/${f}`, import.meta.url), 'utf8');
     // Strip -- comments first: both headers mention the predicate, so matching the raw text would
     // still pass if the real WHERE predicate were removed (review MAJOR on PR #254).
-    const sql = text.split('\n').map((line) => line.replace(/--.*$/, '')).join('\n');
+    const sql = stripSqlComments(text);
     assert.match(sql, /WHERE[^\n]*h\.VGABE IN \('1', '2'\)[^\n]*AND h\.GJAHR = '<YEAR>'/, `${f} must scope its EKBE read with h.GJAHR = '<YEAR>' in the WHERE clause`);
     assert.match(sql, /WHERE[^\n]*h\.VGABE IN \('1', '2'\)/, `${f} must keep the VGABE 1/2 history read`);
+    const { open, close } = parenCounts(sql);
+    assert.equal(close, open, `${f} must have balanced parentheses in its comment-stripped SQL (open ${open}, close ${close})`);
   }
 });
 

@@ -53,7 +53,7 @@ CREATE TABLE <REF>.TR_PO_HIST_EV AS (
               END AS GR_LOCAL
   FROM <SRC>.EKBE h
   JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
-  WHERE h.MANDT = '<CLIENT>' AND h.VGABE IN ('1', '2') AND h.GJAHR = '<YEAR>'));
+  WHERE h.MANDT = '<CLIENT>' AND h.VGABE IN ('1', '2') AND h.GJAHR = '<YEAR>');
 
 -- Exclusion reason only (the full ledger is a cohort measure).
 CREATE TABLE <REF>.TR_LEDGER_EV AS (

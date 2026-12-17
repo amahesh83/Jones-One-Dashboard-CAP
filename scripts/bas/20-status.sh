@@ -1,11 +1,30 @@
 #!/usr/bin/env bash
 # JOD-MENU: Debug | Status of apps, tasks and services (read-only)
+# Shows, per app, only the CURRENT (latest) task row - earlier rows are history, not a verdict. Snapshots
+# are taken into a fresh attempt log first; a failed cf call fails this script with its real exit status.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 require_cf
-step "Apps"; cf apps
-step "jod-srv detail (memory and CPU are the current figures)"; cf app "$JOD_SRV_APP" | sed -n '1,25p'
-step "Tasks on jod-srv (load runs started with 26-run-task.sh)"; cf tasks "$JOD_SRV_APP" 2>&1 | head -n 8
-step "Database deploy tasks"; cf tasks "$JOD_DB_DEPLOYER_APP" 2>&1 | head -n 6
-step "Services"; cf services
-step "Deploy operations (last ones)"; cf mta-ops 2>&1 | head -n 6 || true
+begin_attempt status "apps, current tasks, services" "20-status.sh"
+fail_status=0
+snapshot() { # label outfile command... : run, save to attempt log, print; record first failure
+  local label="$1" out="$2"; shift 2
+  "$@" > "$out" 2>&1; local s=$?
+  { echo "--- $label (this attempt) ---"; cat "$out"; } >> "$JOD_ATTEMPT_LOG"
+  if [ "$s" -ne 0 ]; then [ "$fail_status" = "0" ] && fail_status="$s"; warn "$label failed (exit $s). See $JOD_ATTEMPT_LOG."; fi
+  return 0
+}
+apps_tmp="$(mktemp)"; srv_tmp="$(mktemp)"; db_tmp="$(mktemp)"; svc_tmp="$(mktemp)"
+step "Apps"; snapshot apps "$apps_tmp" cf apps; cat "$apps_tmp"
+step "Current (latest) task on jod-srv"; snapshot "cf tasks jod-srv" "$srv_tmp" cf tasks "$JOD_SRV_APP"
+line="$(latest_task_line "$srv_tmp" || true)"; if [ -n "$line" ]; then echo "Current (latest) jod-srv task: $line"; else echo "Current (latest) jod-srv task: none found (no task has been started, or cf tasks gave no recognisable row)"; fi
+step "Current (latest) database deploy task"; snapshot "cf tasks jod-db-deployer" "$db_tmp" cf tasks "$JOD_DB_DEPLOYER_APP"
+line="$(latest_task_line "$db_tmp" || true)"; if [ -n "$line" ]; then echo "Current (latest) jod-db-deployer task: $line"; else echo "Current (latest) jod-db-deployer task: none found"; fi
+step "Services"; snapshot services "$svc_tmp" cf services; cat "$svc_tmp"
+step "Deploy operations (last ones, reference only)"; cf mta-ops 2>&1 | head -n 6 || warn "cf mta-ops unavailable (plugin missing?) - the sections above still stand."
+rm -f "$apps_tmp" "$srv_tmp" "$db_tmp" "$svc_tmp"
+if [ "$fail_status" -ne 0 ]; then
+  final_summary FAILED "cf snapshot" "one of the cf calls above exited $fail_status; its section is missing, not empty." "not applicable (read-only)" "Run 01-cf-login.sh, then 20-status.sh again."
+  exit "$fail_status"
+fi
+final_summary SNAPSHOT none "read-only snapshot; the current task per app is printed above (earlier task rows were excluded as history)." "not applicable (read-only)" "For one task's own log lines by id: bash scripts/bas/27-task-status.sh <task-id>"

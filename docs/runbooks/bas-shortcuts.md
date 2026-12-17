@@ -35,8 +35,8 @@ Wait for READY FOR REDEPLOY on issue #58 for the commit you will deploy. Then:
 | 3 | `11-install.sh` | `npm ci` |
 | 4 | `12-build.sh` | `mbt build`; keeps the last archive as `jod_1.0.0.previous.mtar` and notes the commit |
 | 5 | `02-preflight.sh` | Read-only checks (main, clean, Node, mbt, mtaext, archive, space) |
-| 6 | `13-deploy.sh` | `cf deploy mta_archives/jod_1.0.0.mtar -e deploy/test.mtaext --version-rule ALL`; asks for `yes`; refuses another space |
-| 7 | `14-after-deploy.sh` | Apps started, database task SUCCEEDED, bootstrap line, `/` and `/index.html` answer |
+| 6 | `13-deploy.sh` | `cf deploy mta_archives/jod_1.0.0.mtar -e deploy/test.mtaext --version-rule ALL`; asks for `yes`; refuses another space; fails before deploying if `BUILT_FROM.txt` is absent (the version cannot be proven) |
+| 7 | `14-after-deploy.sh` | Apps started, latest database task SUCCEEDED, bootstrap line present, `/` and `/index.html` not 5xx; **fails non-zero if any check fails or is missing** |
 | | `16-deploy-everything.sh` | Steps 2, 3, 4, 6, 7 in one go (still asks before the deploy) |
 | | `15-rollback.sh` | Redeploys the previous archive; asks first |
 
@@ -48,13 +48,27 @@ Wait for READY FOR REDEPLOY on issue #58 for the commit you will deploy. Then:
 | 2 | `22-logs-start.sh` | Saves the app log to `~/jod-logs/` before the run (the recent log keeps only a few lines) |
 | 3 | `28-print-run-snippet.sh canary <code>` or `28-print-run-snippet.sh rebuild [received,paid]` | Prints the console snippet for Run now (a canary, a resume, or a rebuild of every measure / the named measures). Paste it in the signed-in app tab (type `allow pasting` first). Run now needs your browser session, so a terminal cannot start it |
 | 3b | `26-run-task.sh next` | Only if `jod.load.execution` is `task`: starts the load as a 4 GB CF task (`cf run-task ... -m 4G -k 2G`, from `cf-task-run.md`); asks first |
-| 4 | `27-task-status.sh`, `20-status.sh` | Task state and exit code (0 done, 1 failed, 2 refused, 3 partial), app memory, services |
-| 5 | `23-find-errors.sh` | Problem lines, run steps and highest memory from the saved log |
+| 4 | `27-task-status.sh [task-id]`, `20-status.sh` | Only the **current** task (the id you pass, else the latest `cf tasks` row): its state, its own log lines, and its outcome — success, partial (3), crashed/failed (1), still active, or missing result. `20` shows the current task per app only |
+| 5 | `23-find-errors.sh [logfile] [run-or-task-id]` | Problem lines, run steps and highest memory from **one** saved log, scoped to the given id (or the id in that log's header). An old error in a different log cannot condemn this run |
 | 6 | `32-print-sql.sh` | The Database Explorer queries for load log, run and measures (run them in the browser; the schema name is yours to fill in) |
 | 7 | `29-debug-bundle.sh` | One text file with commit, apps, tasks, problems and settings, to paste into the thread |
 | | `24-logs-stop.sh` | Stops only the log stream these scripts started |
 | | `30-restart-app.sh` | `cf restart jod-srv`; asks first. Cuts off a run that lives inside the app |
 | | `31-run-checks.sh` | `npm run lint`, `typecheck`, `test` here |
+
+## Reading the output: what you can trust (17 Dec hardening)
+
+Output used to be able to mislead: a stale "FAILED with exit code 2" line from an earlier task could sit next to a clean current run, and a deploy could report "commit unknown". The rules now:
+
+| Rule | How |
+|---|---|
+| Every attempt has its own fresh log | `13`, `14`, `20`, `21`, `26` and `27` first create a **new** file in `~/jod-logs/` (never an old file reused or appended to) and write one header into it: run id, UTC start, space/app, exact git SHA (`git rev-parse HEAD`), deployed version from `BUILT_FROM.txt`. The action's output is captured into that file **before** the action runs. Old logs are never deleted |
+| Real exit status survives pipelines | `pipefail` everywhere; deploy/launch output goes through `tee` into the attempt log and the first pipeline status (`PIPESTATUS`) is the script's exit status — never through `tail`. A deploy that times out (default 900 s, `JOD_DEPLOY_TIMEOUT_S`) exits 124. Missing `BUILT_FROM.txt`, a missing task row, a missing bootstrap line or a 5xx route all fail clearly instead of guessing |
+| Partial ≠ crash ≠ success | A task/run is classified from **its own** log only: `SUCCESS`, `PARTIAL` (exit 3), `CRASHED`, `FAILED`, `REFUSED` (2, lock held), `TIMEOUT` (124), `MISSING-RESULT`. A crash marker is reported even if a later line says success. `26` reports `LAUNCHED` — launching is not the load succeeding |
+| Scoped reads only | `27-task-status.sh <id>` (and `21-logs-recent.sh <id>`, `23-find-errors.sh <file> <id>`) show only lines carrying that id; with no id, `27` uses the latest `cf tasks` row. `20-status.sh` prints only the latest task row per app. Anything that cannot be scoped is labelled **HISTORICAL/UNSCOPED** (the unscoped recent log, or the newest saved log) and is not a verdict on the current run |
+| Simple ending | Scripts that act end with: `Result:`, `Stopped at:`, `Why:`, `Last-good:` (whether the last-good version stayed live — after a failed deploy that is *not confirmed*, check `20`/`14` before trusting either version), `Next:`, plus run id and attempt-log path. No stack trace |
+
+`16-deploy-everything.sh` still stops at the first failing step, now including a failed deploy, a timeout, or a failed `14` health check.
 
 ## Safety rules built in
 

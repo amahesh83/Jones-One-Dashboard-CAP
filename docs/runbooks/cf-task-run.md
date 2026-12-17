@@ -25,6 +25,12 @@ with `jod.load`), and its own memory. The code is the same: `load/task.ts` calls
 Exit codes (CF shows non-zero as a FAILED task, which is what an alert watches): `0` published or nothing queued, `1` failed,
 `2` refused (a live run holds the lock, request not queued, bad arguments), `3` partial (some measures not published).
 
+Checking a task in BAS: `26-run-task.sh` launches and reports `LAUNCHED` with the task id (and refuses to launch while another task is
+`RUNNING`/`PENDING`); it does not mean the load succeeded. `27-task-status.sh <task-id>` then reports **only that task** — its row and
+only log lines carrying its id — classified as success, partial, crashed or failed. An unscoped recent log (`21-logs-recent.sh` with no
+id) is labelled historical and is never used as a verdict, so a stale exit-code-2 line from an earlier task cannot condemn a clean run.
+Every attempt writes a fresh log (run id, UTC start, space, exact git SHA, deployed version) under `~/jod-logs/`.
+
 A claim takes the run lock in the same transaction that marks the run running, so a request is claimed once, and never while a live
 run holds the lock. The task writes the same heartbeat, progress rows and crash reason as an inline run, and a crash handler fails
 only its own run.

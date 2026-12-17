@@ -906,6 +906,7 @@ test('Q6 lineKeys (pure): exact common/only/duplicates and reason/state splits, 
     common: 2, appOnly: 2, referenceOnly: 3, appDuplicates: 1, referenceDuplicates: 1,
     referenceOnlyByReason: { INCLUDED: 1, OTHER: 1, 'history currency': 1 },
     appOnlyByState: { ACTIVE: 1, DELETED: 1 },
+    appOnlyByReferenceReason: { NOT_IN_LEDGER: 2 },
   });
   const text = JSON.stringify(counts);
   for (const forbidden of ['4500007771', '4500007776', '4500007778', '98765.43', 'GBP', 'EUR', '2025-03']) {
@@ -965,6 +966,7 @@ test('Q6 lineKeys: mismatching company on synthetic sqlite carries exact counts;
       common: 2, appOnly: 1, referenceOnly: 2, appDuplicates: 0, referenceDuplicates: 0,
       referenceOnlyByReason: { INCLUDED: 1, 'history currency': 1 },
       appOnlyByState: { DELETED: 1 },
+      appOnlyByReferenceReason: { NOT_IN_LEDGER: 1 },
     });
     const text = JSON.stringify(companies.first[0].lineKeys);
     for (const forbidden of ['4500008801', '4500008802', '4500008803', '4500008804', '100.00', '999.00', 'GBP', 'EUR']) {
@@ -976,6 +978,92 @@ test('Q6 lineKeys: mismatching company on synthetic sqlite carries exact counts;
     assert.equal(blocked.exitCode, 2, JSON.stringify(blocked.result));
     assert.equal(blocked.result.sections.q6.status, 'BLOCKED');
     assert.equal(blocked.result.sections.q6.step, 'probe:TR_LINE_EXP');
+  } finally {
+    cds.env.jod = saved;
+  }
+});
+
+test('Q6 lineKeys appOnlyByReferenceReason (pure): TR_LEDGER reason, INCLUDED for null, NOT_IN_LEDGER when absent, digit-bearing reads OTHER', () => {
+  const line = (ebeln) => ({
+    company_code: 'SA01', document_category: 'PO', document_date: '2025-03-15',
+    net_document: '98765.43', currency_document: 'GBP', net_local: '1.00', currency_local: 'EUR',
+    document_key: ebeln, line_key: '00010', item_state: 'ACTIVE',
+  });
+  const counts = compareQ6LineKeys('SA01',
+    [line('4500009911'), line('4500009912'), line('4500009913'), line('4500009914')],
+    [],
+    [
+      { company_code: 'SA01', ebeln: '4500009911', ebelp: '00010', excl_reason: 'history currency' },
+      { company_code: 'SA01', ebeln: '4500009912', ebelp: '00010', excl_reason: null },
+      // 4500009913 has no TR_LEDGER row at all
+      { company_code: 'SA01', ebeln: '4500009914', ebelp: '00010', excl_reason: 'history currency 4500009914' },
+    ]);
+  assert.equal(counts.appOnly, 4);
+  assert.deepEqual(counts.appOnlyByReferenceReason, { INCLUDED: 1, NOT_IN_LEDGER: 1, OTHER: 1, 'history currency': 1 });
+  const text = JSON.stringify(counts);
+  for (const forbidden of ['4500009911', '4500009912', '4500009913', '4500009914', '98765.43', 'GBP', 'EUR', '2025-03']) {
+    assert.ok(!text.includes(forbidden), `appOnlyByReferenceReason output must not contain ${forbidden}`);
+  }
+});
+
+test('Q6 lineKeys: app-only keys split by reference reason on synthetic sqlite; matching company unaffected', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db, { waers: 'GBP' });
+  await db.run(INSERT.into('jod.raw.T001').entries({ load_id, source: SOURCE, MANDT: '300', BUKRS: 'SA02', WAERS: 'GBP' }));
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: SOURCE, CURRKEY: 'GBP', CURRDEC: 2 }));
+  // SA01 matches both controls exactly. SA02 has 1 common key plus 3 app-only keys, and no
+  // reference-only keys at all -- so the TR_LEDGER read below happens only because appOnly > 0.
+  await seedPo(db, load_id, { items: ['00010'] });
+  await seedPo(db, load_id, { ebeln: '4500008901', company: 'SA02', items: ['00010'] }); // common
+  await seedPo(db, load_id, { ebeln: '4500008902', company: 'SA02', items: ['00010'] }); // app-only, excluded in reference
+  await seedPo(db, load_id, { ebeln: '4500008903', company: 'SA02', items: ['00010'] }); // app-only, included (null reason)
+  await seedPo(db, load_id, { ebeln: '4500008904', company: 'SA02', items: ['00010'] }); // app-only, never in TR_LEDGER
+  await db.run('CREATE TABLE Q6_COMMITTED_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  await db.run('CREATE TABLE Q6_OPEN_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+    await db.run(`INSERT INTO ${table} VALUES `
+      + "('SA01','DOCUMENT','GBP',1,'100.00'),('SA01','LOCAL','GBP',1,'100.00'),"
+      + "('SA02','DOCUMENT','GBP',9,'999.00'),('SA02','LOCAL','GBP',9,'999.00')");
+  }
+  await refLineExp(db, [{ bukrs: 'SA02', ebeln: '4500008901', ebelp: '00010' }]);
+  await refLedger(db, [
+    { bukrs: 'SA02', ebeln: '4500008902', ebelp: '00010', excl: 'history currency' },
+    { bukrs: 'SA02', ebeln: '4500008903', ebelp: '00010' }, // NULL reason -> INCLUDED
+    // 4500008904 deliberately absent from TR_LEDGER -> NOT_IN_LEDGER
+  ]);
+  const columns = { company_code: 'COMP', basis: 'BAS', currency: 'CCY', count: 'N_LINES', total: 'NET_TOT' };
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {
+    committed_build: { relation: 'Q6_COMMITTED_T', columns },
+    open_build: { relation: 'Q6_OPEN_T', columns },
+  } } };
+  try {
+    const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.equal(exitCode, 0, JSON.stringify(result));
+    const companies = result.sections.q6.companies;
+    assert.equal(companies.total, 2);
+    assert.equal(companies.mismatched, 1);
+    assert.deepEqual(companies.first.map((c) => c.company), ['SA02'], 'matching SA01 is not listed and unaffected');
+    assert.deepEqual(companies.first[0].lineKeys, {
+      common: 1, appOnly: 3, referenceOnly: 0, appDuplicates: 0, referenceDuplicates: 0,
+      referenceOnlyByReason: {},
+      appOnlyByState: { ACTIVE: 3 },
+      appOnlyByReferenceReason: { INCLUDED: 1, NOT_IN_LEDGER: 1, 'history currency': 1 },
+    });
+    const text = JSON.stringify(companies.first[0].lineKeys);
+    for (const forbidden of ['4500008901', '4500008902', '4500008903', '4500008904', '100.00', '999.00', 'GBP', 'EUR']) {
+      assert.ok(!text.includes(forbidden), `lineKeys output must not contain ${forbidden}`);
+    }
+    // A digit-bearing reference reason for the previously-absent key is sanitized to OTHER on
+    // the same sqlite path, never carried verbatim.
+    await refLedger(db, [{ bukrs: 'SA02', ebeln: '4500008904', ebelp: '00010', excl: 'history currency 4500008904' }]);
+    const sanitized = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.deepEqual(sanitized.result.sections.q6.companies.first[0].lineKeys.appOnlyByReferenceReason,
+      { INCLUDED: 1, OTHER: 1, 'history currency': 1 });
+    const sanitizedText = JSON.stringify(sanitized.result.sections.q6.companies.first[0].lineKeys);
+    for (const forbidden of ['4500008904', 'history currency 4500008904', '999.00']) {
+      assert.ok(!sanitizedText.includes(forbidden), `sanitized lineKeys output must not contain ${forbidden}`);
+    }
   } finally {
     cds.env.jod = saved;
   }

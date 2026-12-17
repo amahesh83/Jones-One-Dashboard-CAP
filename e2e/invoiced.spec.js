@@ -157,3 +157,127 @@ test('tabs switch panels, a bar slice filters rows on the server, and the drawer
   await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(card.getByRole('heading', { name: 'Invoiced by company' })).toBeVisible();
 });
+
+test('a direct month slice link shows the month chip, filters rows and Clear month keeps the company scope', async ({ page }) => {
+  const linesUrls = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/odata/v4/invoiced/Lines?')) linesUrls.push(request.url());
+  });
+  await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const monthChip = page.locator('.invoiced-month-chip');
+  await expect(monthChip).toBeVisible();
+  await expect(monthChip).toContainText('January 2026');
+  await expect(monthChip.getByRole('button', { name: 'Clear month' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('Applied company scope: S001');
+
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
+  await expect.poll(() => linesUrls.some((url) => new URL(url).searchParams.get('$filter')
+    === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31')).toBe(true);
+  const filteredUrl = new URL(linesUrls.find((url) => new URL(url).searchParams.get('$filter')
+    === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31'));
+  expect(filteredUrl.searchParams.get('companies')).toBe('S001');
+  expect(filteredUrl.searchParams.get('expected_version')).toMatch(/^\d+$/);
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
+    .toBe('#/report/invoiced/rows?slice=month=2026-01');
+
+  const cleared = page.waitForResponse((response) => {
+    if (response.request().method() !== 'GET' || !response.url().includes('/odata/v4/invoiced/Lines?')) return false;
+    return new URL(response.url()).searchParams.get('$filter') === null;
+  });
+  await monthChip.getByRole('button', { name: 'Clear month' }).click();
+  expect(new URL((await cleared).url()).searchParams.get('companies')).toBe('S001');
+  await expect(page.locator('.invoiced-month-chip')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('Applied company scope: S001');
+  await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/report/invoiced/rows');
+  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
+});
+
+test('a month slice outside the global posting-date range shows an honest no-match state without widening the scope', async ({ page }) => {
+  const linesRequests = [];
+  const summaryUrls = [];
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, async (route) => {
+    summaryUrls.push(route.request().url());
+    await route.fulfill({ json: {
+      readiness: 'ready', version: 12, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [],
+      totals: [{ company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.000000', lines: 1 }],
+    } });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({
+    json: { version: 12, not_published: [], groups: [] },
+  }));
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, (route) => {
+    linesRequests.push(route.request().url());
+    return route.fulfill({ json: { value: [] } });
+  });
+  await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByLabel('Posted from').fill('2026-02-01');
+  await page.getByLabel('Posted to').fill('2026-02-28');
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  await expect(page.locator('.invoiced-month-chip')).toContainText('January 2026');
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByText('No invoice lines: January 2026 is outside the selected posting-date range 2026-02-01 to 2026-02-28. The scope is not widened.')).toBeVisible();
+  await expect.poll(() => summaryUrls.length).toBe(1);
+  expect(summaryUrls[0]).toContain('date_from=2026-02-01');
+  expect(summaryUrls[0]).toContain('date_to=2026-02-28');
+  expect(summaryUrls[0]).not.toContain('2026-01-01');
+  expect(linesRequests).toEqual([]);
+});
+
+test('a late Lines response from the previous slice cannot overwrite the new slice', async ({ page }) => {
+  let releaseOld;
+  let startOld;
+  let oldFinished;
+  const oldGate = new Promise((resolve) => { releaseOld = resolve; });
+  const oldStarted = new Promise((resolve) => { startOld = resolve; });
+  const oldHandlerFinished = new Promise((resolve) => { oldFinished = resolve; });
+  const row = (document_key) => ({
+    company_code: 'S001', posting_date: '2026-01-15', document_key, line_key: '1',
+    net_document: '10.00', currency_document: 'BHD', net_local: '1.00', currency_local: 'BHD',
+  });
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => route.fulfill({ json: {
+    readiness: 'ready', version: 13, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [],
+    totals: [{ company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.00', lines: 1 }],
+  } }));
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({
+    json: { version: 13, not_published: [], groups: [] },
+  }));
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, async (route) => {
+    const filter = new URL(route.request().url()).searchParams.get('$filter') ?? '';
+    if (filter.includes('2026-01-01')) {
+      startOld();
+      await oldGate;
+      try {
+        await route.fulfill({ json: { value: [row('OLD-LATE-ROW')] } });
+      } catch { /* the obsolete request is expected to be aborted when the slice changes */ }
+      oldFinished();
+      return;
+    }
+    await route.fulfill({ json: { value: [row('NEW-ROW')] } });
+  });
+  await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  await oldStarted;
+
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced/rows?slice=month%3D2026-03'; });
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(page.locator('.invoiced-month-chip')).toContainText('March 2026');
+  await expect(rows.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+  releaseOld();
+  await oldHandlerFinished;
+  await expect(rows.getByText('OLD-LATE-ROW')).toHaveCount(0);
+  await expect(rows.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+});

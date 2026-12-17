@@ -407,6 +407,21 @@ function App({ pages }) {
   };
   const navigateTo = (nextRoute, moveFocus = false) => navigateToHash(buildHash(nextRoute), moveFocus);
 
+  // Report pages that bind their tab and slice to the route call this with the
+  // full next state. A no-op never writes the hash, and a new state pushes a
+  // history entry through the router helper so browser Back returns to the
+  // previous tab/slice. The company scope stays in shell state and is never
+  // part of the hash.
+  const updateReportRoute = (next) => {
+    if (route.name !== 'report' || !selectedPage) return;
+    const nextTab = next?.tab === 'rows' || next?.tab === 'exports' ? next.tab : null;
+    const nextSlice = typeof next?.slice === 'string' && next.slice !== '' ? next.slice : null;
+    const currentTab = route.tab ?? null;
+    const currentSlice = route.slice ?? null;
+    if (nextTab === currentTab && nextSlice === currentSlice) return;
+    navigateTo({ name: 'report', id: route.id, tab: nextTab, slice: nextSlice });
+  };
+
   const toggleArea = (id) => setExpandedAreas((previous) => {
     const next = new Set(previous);
     if (next.has(id)) next.delete(id);
@@ -658,7 +673,10 @@ function App({ pages }) {
           ) : selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
-              ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById} />
+              ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById}
+                routeTab={route.name === 'report' ? route.tab ?? null : null}
+                routeSlice={route.name === 'report' ? route.slice ?? null : null}
+                onRouteState={route.name === 'report' ? updateReportRoute : undefined} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
                 <button type="button" className="button button-primary" onClick={openScopePopover}>Choose scope</button></div>}
           </div>}

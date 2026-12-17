@@ -13,7 +13,9 @@
 // - One company, one year, one failing Received group at a time; queries run one at a time, each with
 //   a short timeout. Keys and amounts are read only inside this process (joins, anti-joins, sums);
 //   the output carries group keys, counts and booleans only -- never a document key or an amount.
-//   Q6 output likewise carries only the company code, basis names, counts and booleans -- never an
+//   The Q2 `money` detail decomposes the counted-vs-expected residual into a counted part and a
+//   listed part (see the Q2 block below); its internal sums never leave the process either -- only
+//   booleans, signs and counts are reported. Q6 output likewise carries only the company code, basis names, counts and booleans -- never an
 //   amount; the sole exception is the all-companies `diffs`, which also carries the currency code
 //   itself as an allowed group key (still never an amount, period or document key). The Q6
 //   mismatching-company `lineKeys` counts are likewise counts only (no currency at all): the
@@ -782,17 +784,83 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
         // approved rule): its expected money is the pre total unchanged, so a listed local leg left
         // in it is exactly the unexplained residual the publish gate holds on.
         const preSum = sumDecimal(pre.map((r) => basis === 'DOCUMENT' ? r.gr_doc : r.gr_local));
-        const expected = basis === 'DOCUMENT'
-          ? subtractDecimal(preSum, sumDecimal(groupListed.map((l) => l.amountDocument)))
-          : preSum;
+        const listedAppSum = sumDecimal(groupListed.map((l) => l.amountDocument));
+        const expected = basis === 'DOCUMENT' ? subtractDecimal(preSum, listedAppSum) : preSum;
         const countedSum = sumDecimal(groupCounted.map((c) => basis === 'DOCUMENT' ? c.amount_document : c.amount_local));
         const moneyMatch = groupCounted.length === 0 ? null : compareDecimal(expected, countedSum) === 0;
+        // Money residual detail (internal sums only; only the booleans/sign/counts below leave the
+        // process). Same objects and rules as above, no re-derivation: source side is the same `pre`
+        // rows, app side is the same `groupCounted`, listed side is the same `groupListed`.
+        //   sourceListed   = source amount of the pre rows whose key is listed (the complement of
+        //                    `post`, so sourceCounted is exactly the post-exclusion source sum)
+        //   sourceCounted  = sourceTotalPre - sourceListed
+        //   listedApplied  = the listed subtraction the basis rule actually applies (DOCUMENT:
+        //                    listedAppSum; LOCAL: zero, its count-only rule -- a listed problem carries
+        //                    no local leg, only amount_document)
+        //   appVsSourceCounted = appCounted - sourceCounted (internal delta)
+        //   listedVsSource     = listedApplied - sourceListed (internal delta)
+        // countedMoneyMatch compares appCounted to sourceCounted (absent counted is never a match,
+        // mirroring moneyMatch's null); listedMoneyMatch compares listedApplied to sourceListed
+        // (equivalently expected to sourceCounted): expected = sourceCounted - listedVsSource, so
+        // the residual taken as counted minus expected (appCounted - expected) splits into a counted
+        // part (appVsSourceCounted) and a listed part (+listedVsSource): a false moneyMatch with
+        // countedMoneyMatch true and listedMoneyMatch false is the listed leg, not the counted
+        // receipts. residualSign/appOverCounted report the sign of appVsSourceCounted.
+        // Per-receipt aggregates cover the listed receipts matched exactly once in pre (the `once`
+        // population): each is paired with its sole source row, diff = applied listed amount minus
+        // source amount (per receipt, applied is amountDocument on DOCUMENT and zero on LOCAL, as
+        // above; an unparseable amount reads as zero, exactly as sumDecimal above treats it). The
+        // VGABE bucket is the matched source row's vgabe; the current pre read is VGABE='1' only, so
+        // vgabe2/other read 0 by construction until that read broadens.
+        const sourceListedRows = pre.filter((r, i) => listedKeySet.has(preKeys[i]));
+        const sourceListed = sumDecimal(sourceListedRows.map((r) => basis === 'DOCUMENT' ? r.gr_doc : r.gr_local));
+        // Internal names for the sums above (never output): appTotal/appCounted are the same
+        // countedSum, sourceTotalPre is the same preSum.
+        const appTotal = countedSum;
+        const sourceTotalPre = preSum;
+        const appCounted = countedSum;
+        const sourceCounted = subtractDecimal(sourceTotalPre, sourceListed);
+        const listedApplied = basis === 'DOCUMENT' ? listedAppSum : ZERO;
+        const appVsSourceCounted = subtractDecimal(appCounted, sourceCounted);
+        const listedVsSource = subtractDecimal(listedApplied, sourceListed);
+        const countedCmp = compareDecimal(appTotal, sourceCounted);
+        const preByKey = new Map<string, any>();
+        for (let i = 0; i < pre.length; i += 1) if (!preByKey.has(preKeys[i])) preByKey.set(preKeys[i], pre[i]);
+        let receiptsWithAppAmount = 0;
+        let receiptsWithZeroAppAmount = 0;
+        const sumDiffBySign = { positive: 0, negative: 0, zero: 0 };
+        const listedByVgabe = { vgabe1: 0, vgabe2: 0, other: 0 };
+        const listedAppAmountNonzeroByVgabe = { vgabe1: 0, vgabe2: 0 };
+        for (const l of groupListed) {
+          if ((preCount.get(l.key) ?? 0) !== 1) continue;
+          const applied = basis === 'DOCUMENT' ? tryDecimal(l.amountDocument) ?? ZERO : ZERO;
+          const nonzero = applied.coefficient !== 0n;
+          if (nonzero) receiptsWithAppAmount += 1; else receiptsWithZeroAppAmount += 1;
+          const sourceRow = preByKey.get(l.key);
+          const sourceAmt = tryDecimal(basis === 'DOCUMENT' ? sourceRow.gr_doc : sourceRow.gr_local) ?? ZERO;
+          const diffCmp = compareDecimal(subtractDecimal(applied, sourceAmt), ZERO);
+          if (diffCmp > 0) sumDiffBySign.positive += 1;
+          else if (diffCmp < 0) sumDiffBySign.negative += 1;
+          else sumDiffBySign.zero += 1;
+          const vgabe = String(sourceRow.vgabe ?? '');
+          if (vgabe === '1') { listedByVgabe.vgabe1 += 1; if (nonzero) listedAppAmountNonzeroByVgabe.vgabe1 += 1; }
+          else if (vgabe === '2') { listedByVgabe.vgabe2 += 1; if (nonzero) listedAppAmountNonzeroByVgabe.vgabe2 += 1; }
+          else listedByVgabe.other += 1;
+        }
+        const money = {
+          countedMoneyMatch: groupCounted.length > 0 && compareDecimal(appVsSourceCounted, ZERO) === 0,
+          listedMoneyMatch: compareDecimal(listedVsSource, ZERO) === 0,
+          appOverCounted: countedCmp > 0,
+          residualSign: countedCmp > 0 ? 'app_higher' : countedCmp < 0 ? 'source_higher' : 'equal',
+          receiptsWithAppAmount, receiptsWithZeroAppAmount, sumDiffBySign,
+          listedByVgabe, listedAppAmountNonzeroByVgabe,
+        };
         const bad = missing > 0 || duplicated > 0 || moneyMatch === false || (moneyMatch === null && post > 0);
         if (bad) q2Bad = true;
         bases[basis] = {
           currency, pre: pre.length, listed: groupListed.length, post,
           preDuplicates: keyCounts(preKeys).duplicates, listedOnce: once, listedMissing: missing, listedDuplicated: duplicated,
-          countedState: groupCounted.length === 0 ? 'absent' : 'present', moneyMatch,
+          countedState: groupCounted.length === 0 ? 'absent' : 'present', moneyMatch, money,
         };
       }
       if (q2Blocked) noteBlocked('q2:company-currency');

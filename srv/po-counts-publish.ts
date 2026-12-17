@@ -10,23 +10,99 @@ function coverageControls(rows: PoCountResult['coverage']): CoverageControl[] {
 }
 
 // The CORE read-back and the calculated result are the same rows in two shapes: a database driver may
-// answer an Integer as a string, a Date column as a JS Date, and a CHAR/NVARCHAR code with padding, and
-// neither side's field order says anything. Canonicalize both sides the same way before comparing:
-// counts as numbers (coverage source rows included — they were once left raw, so a string answer from
-// the driver read as a different row), dates as ISO days, codes trimmed, fields in a fixed order.
-// Counts are exact integers here — PO counts carry no amounts, so there is nothing to round.
+// answer a column in upper case, an Integer as a string, a Date column as a JS Date or ISO timestamp,
+// and a CHAR/NVARCHAR code with padding, and neither side's field order says anything. Canonicalize
+// both sides the same way before comparing: keys in lower case (a case-colliding duplicate key is an
+// invalid marker, never last-wins), counts as exact safe integers (an invalid or blank count stays
+// an invalid marker, never Number('') = 0 or NaN = JSON null), dates as UTC ISO days parsed from the
+// full timestamp with zone-less times taken as UTC, codes trimmed, fields in a fixed order. Counts are
+// exact integers here — PO counts carry no amounts, so there is nothing to round.
 const INTEGER_FIELDS = new Set(['po_headers', 'po_lines', 'po_count', 'f07_source_rows', 'vendor_source_rows']);
 const DATE_FIELDS = new Set(['date_from', 'date_to']);
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|[+-]\d{2}:?\d{2})?$/;
+
+const invalid = (value: unknown): { invalid: string } => ({
+  invalid: `${typeof value}:${value === undefined ? 'undefined' : String(value)}`,
+});
+
+function validCalendarDay(year: string, month: string, day: string): boolean {
+  const parsed = new Date(`${year}-${month}-${day}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === `${year}-${month}-${day}`;
+}
+
+function canonicalInteger(value: unknown): number | { invalid: string } {
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : invalid(value);
+  if (typeof value === 'bigint') {
+    return value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(value) : invalid(value);
+  }
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (/^[+-]?\d+$/.test(text)) {
+      const parsed = Number(text);
+      if (Number.isSafeInteger(parsed)) return parsed;
+    }
+  }
+  return invalid(value);
+}
+
+function canonicalDate(value: unknown): string | { invalid: string } {
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : invalid(value);
+  }
+  if (typeof value === 'string') {
+    const dateOnly = DATE_ONLY.exec(value);
+    if (dateOnly) {
+      const [, year, month, day] = dateOnly;
+      return validCalendarDay(year, month, day) ? value : invalid(value);
+    }
+    const stamp = TIMESTAMP.exec(value);
+    if (stamp) {
+      const [, year, month, day, hour, minute, second = '00', fraction = '', zone] = stamp;
+      if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59 || !validCalendarDay(year, month, day)) {
+        return invalid(value);
+      }
+      const millis = (fraction + '000').slice(0, 3);
+      let offset = 'Z';
+      if (zone && zone !== 'Z' && zone !== 'z') {
+        const digits = zone.slice(1).replace(':', '');
+        if (Number(digits.slice(0, 2)) > 23 || Number(digits.slice(2, 4)) > 59) return invalid(value);
+        offset = `${zone[0]}${digits.slice(0, 2)}:${digits.slice(2, 4)}`;
+      }
+      const iso = `${year}-${month}-${day}T${hour}:${minute}:${second}.${millis}${offset}`;
+      const parsed = new Date(iso);
+      return Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : invalid(value);
+    }
+  }
+  return invalid(value);
+}
 
 export function canonicalPoCountRow(row: any): Record<string, unknown> {
-  const { load_id: _load, ...fields } = row;
+  const fields: Record<string, unknown> = {};
+  const collisions = new Map<string, unknown[]>();
+  for (const [rawKey, value] of Object.entries(row)) {
+    const key = rawKey.toLowerCase();
+    if (key === 'load_id') continue;
+    if (Object.prototype.hasOwnProperty.call(fields, key)) {
+      const values = collisions.get(key) ?? [fields[key]];
+      values.push(value);
+      collisions.set(key, values);
+    } else {
+      fields[key] = value;
+    }
+  }
   const result: Record<string, unknown> = {};
-  for (const key of Object.keys(fields).sort()) {
+  for (const key of [...new Set([...Object.keys(fields), ...collisions.keys()])].sort()) {
+    if (collisions.has(key)) {
+      result[key] = { collision: collisions.get(key)!.map(invalid) };
+      continue;
+    }
     const value = fields[key];
     if (DATE_FIELDS.has(key)) {
-      result[key] = value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+      result[key] = canonicalDate(value);
     } else if (INTEGER_FIELDS.has(key)) {
-      result[key] = Number(value);
+      result[key] = canonicalInteger(value);
     } else if (typeof value === 'string') {
       result[key] = value.trim();
     } else {

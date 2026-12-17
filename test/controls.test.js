@@ -52,6 +52,16 @@ test('an unknown or null period_filter value is refused clearly and reads nothin
   }
 });
 
+test("configuredControls: period_filter 'none' is refused on a filter-only mapping and reads nothing", async () => {
+  const buildColumns = { company_code: 'BUKRS', period: 'PERIOD', basis: 'BASIS', currency: 'CCY', count: 'LINES', total: 'AMOUNT' };
+  const controls = configuredControls({
+    committed_build: { relation: 'CTL_PAID', columns: buildColumns, period_filter: 'none' },
+  });
+  const c = context();
+  await assert.rejects(controls.read('committed_build', c), /Control period_filter 'none' needs the period column/);
+  assert.equal(c.sqls.length, 0);
+});
+
 test('configuredControls: an opt-out mapping keeps every month while a default mapping stays filtered', async () => {
   const controls = configuredControls({
     invoiced: { relation: 'CTL_PAID', columns },

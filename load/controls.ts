@@ -62,7 +62,7 @@ export interface RelationMap {
    * `none` keeps every period, for a relation whose period is an event month (Paid): only the year filter is skipped.
    * When the control set needs `period`, the period column is still selected, grouped by and returned; when it does
    * not (a filter-only mapping such as `committed_build`), the period column is not selected or grouped, so `none`
-   * there drops the year limit and adds all periods together.
+   * there is refused rather than adding all periods together.
    * Any other value, including null, is refused.
    */
   period_filter?: 'load-year' | 'none';
@@ -94,6 +94,8 @@ export async function controlRows(c: ControlContext, map: RelationMap, needs: st
   if (periodFilter !== 'load-year' && periodFilter !== 'none') throw new Error(`Control period_filter must be load-year or none, not ${JSON.stringify(map.period_filter)}`);
   const year = /^\d{4}$/.test(c.year) ? c.year : 'x';
   const where = map.columns.period && periodFilter === 'load-year' ? ` WHERE ${map.columns.period} LIKE '${year}%'` : '';
+  // A set that does not need `period` drops it from select/grouping, so 'none' would sum every period into one group.
+  if (periodFilter === 'none' && !needs.includes('period')) throw new Error("Control period_filter 'none' needs the period column");
   const rows = await selectQuoted(c.db,
     `SELECT ${select.join(', ')} FROM ${relation}${where} GROUP BY ${keys.map((n) => map.columns[n]).join(', ')} ORDER BY ${keys.map((_, i) => i + 1).join(', ')}`, shown);
   return rows.map((r) => {

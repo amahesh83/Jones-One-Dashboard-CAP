@@ -113,6 +113,27 @@ test('output keys always follow SLICE_KEYS order', () => {
   );
 });
 
+test('serializeSlice drops invalid values and unknown keys while keeping valid siblings', () => {
+  assert.equal(
+    serializeSlice({ month: '2025-13', company: 'IE01', currency: 'eur' }),
+    'company=IE01',
+  );
+  assert.equal(
+    serializeSlice({
+      month: '2025-13',
+      company: 'IE01',
+      basis: 'LOCAL',
+      currency: 'eur',
+      origin: 'PO',
+      bucket: 'B'.repeat(25),
+      unknown: 'value',
+    }),
+    'company=IE01;basis=LOCAL;origin=PO',
+  );
+  assert.equal(serializeSlice({ month: '2025-02' }), 'month=2025-02');
+  assert.equal(serializeSlice({ unknown: 'value' }), '');
+});
+
 test('prototype pollution attempts never become own keys', () => {
   const text = '__proto__=x;constructor=y;prototype=z;month=2025-04';
   const parsed = parseSlice(text);
@@ -168,6 +189,30 @@ test('clearSliceKey returns a copy without one key', () => {
     'origin',
     'bucket',
   ]);
+});
+
+test('clearSliceKey drops prototype payloads and invalid values', () => {
+  const payload = JSON.parse(
+    '{"__proto__":{"polluted":true},"constructor":"x","prototype":"y",' +
+      '"month":"2025-13","company":"IE01","basis":"LOCAL","currency":"eur","unknown":"value"}',
+  );
+  const cleared = clearSliceKey(payload, 'basis');
+  assert.deepEqual(cleared, { company: 'IE01' });
+  assert.deepEqual(Object.keys(cleared), ['company']);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleared, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleared, 'constructor'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleared, 'prototype'), false);
+  assert.equal(Object.getPrototypeOf(cleared), Object.prototype);
+  assert.equal({}.polluted, undefined);
+
+  const cleaned = clearSliceKey(
+    parseSlice(
+      '__proto__=x;constructor=y;prototype=z;month=2025-07;currency=USD;bucket=bad-value',
+    ),
+    'month',
+  );
+  assert.deepEqual(cleaned, { currency: 'USD' });
+  assert.equal({}.polluted, undefined);
 });
 
 test('sliceMonthRange handles January, February leap/non-leap and December', () => {

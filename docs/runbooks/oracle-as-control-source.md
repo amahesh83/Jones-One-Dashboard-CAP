@@ -75,8 +75,9 @@ not run SQL), in this order, substituting `<YEAR>`:
 1. `20-po-hist.sql` → `TR_PO_HIST`
 2. `30-ledger.sql` → `TR_LEDGER`; `40-line-exp.sql` → `TR_LINE_EXP`
 3. `50-expected-po-side.sql` → `EXP_COMMITTED`, `EXP_OPEN_COMMITMENT`, `EXP_PO_COUNTS`, `EXP_AGEING`,
-   `EXP_RECEIVED`, `EXP_VENDOR_PO`, `EXP_LIFECYCLE`, `EXP_TIMING`
-4. `80-allocation-fiscal-payables.sql` → `TR_ALLOC`, `EXP_ALLOCATION` (built on `TR_LINE_EXP`)
+   `EXP_RECEIVED`, `EXP_VENDOR_PO`, `EXP_LIFECYCLE`, `EXP_TIMING`, `EXP_PEOPLE`, `EXP_PR_COUNTS`
+4. `80-allocation-fiscal-payables.sql` → `TR_ALLOC`, `EXP_ALLOCATION`, `EXP_FISCAL`, `EXP_DESCRIPTIONS`,
+   `EXP_PAYABLES_AGEING` (built on `TR_LINE_EXP`)
 5. `62-event-basis.sql` → `TR_PO_HIST_EV`, `TR_LEDGER_EV`, `EXP_RECEIVED_EV`, `EXP_TIMING_EV`
    (`TR_PO_LINE_EV` is rebuilt by the same file but its text is unchanged), then re-apply
    `apply/EXP_RECEIVED_EV_PRE.sql` if that view is in use

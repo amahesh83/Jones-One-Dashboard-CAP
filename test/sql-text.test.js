@@ -32,8 +32,11 @@ test('PO-history reference SQL is scoped to the loader event year (single-year s
   // reference relations feeding the history-currency (BAD) rollup must read the same scoped input.
   for (const f of ['20-po-hist.sql', '62-event-basis.sql']) {
     const text = readFileSync(new URL(`../docs/test-evidence/sql/${f}`, import.meta.url), 'utf8');
-    assert.match(text, /h\.GJAHR = '<YEAR>'/, `${f} must scope its EKBE read with h.GJAHR = '<YEAR>'`);
-    assert.match(text, /h\.VGABE IN \('1', '2'\)/, `${f} must keep the VGABE 1/2 history read`);
+    // Strip -- comments first: both headers mention the predicate, so matching the raw text would
+    // still pass if the real WHERE predicate were removed (review MAJOR on PR #254).
+    const sql = text.split('\n').map((line) => line.replace(/--.*$/, '')).join('\n');
+    assert.match(sql, /WHERE[^\n]*h\.VGABE IN \('1', '2'\)[^\n]*AND h\.GJAHR = '<YEAR>'/, `${f} must scope its EKBE read with h.GJAHR = '<YEAR>' in the WHERE clause`);
+    assert.match(sql, /WHERE[^\n]*h\.VGABE IN \('1', '2'\)/, `${f} must keep the VGABE 1/2 history read`);
   }
 });
 

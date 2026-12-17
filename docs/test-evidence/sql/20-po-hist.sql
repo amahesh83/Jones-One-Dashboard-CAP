@@ -1,7 +1,8 @@
 -- 20-po-hist.sql: goods-receipt and invoice-receipt history (EKBE VGABE 1 and 2) for the FY2025 PO cohort.
 -- NOTE (single-year scope, owner decision 17 Dec 2026: "history limited to a single year, same year scope
--- only for all - this is testing; production loads full data"): the cohort is "POs dated in <YEAR>"
--- (10-po-line.sql, BEDAT filter). Keep the join to TR_PO_LINE so the cohort stays the same.
+-- only for all - this is testing; production loads full data"): the cohort is whatever
+-- 10-po-line.sql selects (it hardcodes BEDAT between '20250101' and '20251231'); the event-year
+-- filter added here is `AND h.GJAHR = '<YEAR>'`. Keep the join to TR_PO_LINE so the cohort stays the same.
 -- WHY the GJAHR predicate: the app loader loads EKBE by GJAHR = load year (load/plan.ts:63, mandtYear,
 -- applied to EKBE at load/plan.ts:187). Without `AND h.GJAHR = '<YEAR>'` this reference would see
 -- later-year invoice/receipt history the app never loads in a single-year load, and would wrongly exclude

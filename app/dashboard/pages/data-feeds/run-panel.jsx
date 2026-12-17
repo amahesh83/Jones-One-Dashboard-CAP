@@ -216,10 +216,21 @@ export default function RunPanel() {
   const [hidden, setHidden] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [confirming, setConfirming] = useState(false);
+  const [confirmingRebuild, setConfirmingRebuild] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState(null);
+  const [startError, setStartError] = useState(null); // { action: 'start' | 'rebuild', message }
+  const rebuildTrigger = useRef(null);
+  const refocusRebuild = useRef(false);
   const signature = useRef(null); // what the last answer said about the run in progress: a change resets the polling pace
   const failed = useRef(false);
+
+  // After Cancel closes the rebuild confirm, put focus back on the button that opened it.
+  useEffect(() => {
+    if (!confirmingRebuild && refocusRebuild.current) {
+      refocusRebuild.current = false;
+      rebuildTrigger.current?.focus();
+    }
+  }, [confirmingRebuild]);
 
   const load = useCallback(async (signal) => {
     try {
@@ -268,21 +279,26 @@ export default function RunPanel() {
     return () => { clearTimeout(timer); controller.abort(); };
   }, [running, load]);
 
-  async function start() {
+  async function submitRun(action, payload) {
     setStarting(true); setStartError(null);
     try {
-      await actionWithCsrf(SERVICE, `${SERVICE}runNow`, {});
-      setConfirming(false);
+      await actionWithCsrf(SERVICE, `${SERVICE}runNow`, payload);
+      setConfirming(false); setConfirmingRebuild(false);
       await load();
     } catch (failure) {
-      setStartError(failure.code === 'RunInProgress' || failure.status === 409
-        ? 'A run is already going. Wait for it to finish.' : failure.message);
-      setConfirming(false);
+      setStartError({
+        action,
+        message: failure.code === 'RunInProgress' || failure.status === 409
+          ? 'A run is already going. Wait for it to finish.' : failure.message,
+      });
+      setConfirming(false); setConfirmingRebuild(false);
       await load();
     } finally {
       setStarting(false);
     }
   }
+  const start = () => submitRun('start', {});
+  const rebuild = () => submitRun('rebuild', { rebuild: true });
 
   if (hidden) return null;
   const latest = runs?.[0];
@@ -297,7 +313,11 @@ export default function RunPanel() {
             <h2>Latest run</h2>
           </div>
           <div>
-            {!confirming && <button type="button" disabled={running || starting || !runs} onClick={() => setConfirming(true)}>Start run now</button>}
+            {!confirming && !confirmingRebuild && <button type="button" disabled={running || starting || !runs} onClick={() => setConfirming(true)}>Start run now</button>}
+            {!confirming && !confirmingRebuild && (
+              <button ref={rebuildTrigger} type="button" disabled={running || starting || !runs}
+                onClick={() => setConfirmingRebuild(true)}>Rebuild &amp; republish</button>
+            )}
             {' '}<button type="button" onClick={() => load()}>Refresh</button>
           </div>
         </div>
@@ -308,7 +328,18 @@ export default function RunPanel() {
             <button type="button" disabled={starting} onClick={() => setConfirming(false)}>Cancel</button>
           </div>
         )}
-        {startError && <p role="alert" className="run-warn">Could not start the run: {startError}</p>}
+        {confirmingRebuild && (
+          <div className="run-confirm" role="group" aria-label="Confirm rebuilding and republishing">
+            <p>This rebuilds the measures that need it from the load already kept in the dashboard, without reading SAP again. Measures whose totals match are republished; the others keep their last good version. It takes a while, and only one run can go at a time.</p>
+            <button type="button" autoFocus disabled={starting} onClick={rebuild}>{starting ? 'Starting…' : 'Yes, rebuild and republish'}</button>
+            <button type="button" disabled={starting} onClick={() => { refocusRebuild.current = true; setConfirmingRebuild(false); }}>Cancel</button>
+          </div>
+        )}
+        {startError && (
+          <p role="alert" className="run-warn">
+            {startError.action === 'rebuild' ? 'Could not start the rebuild: ' : 'Could not start the run: '}{startError.message}
+          </p>
+        )}
         {error && <p role="alert" className="run-warn">Run status could not be read: {error.message}. It will keep trying while a run is going.</p>}
         {!runs && !error && <p role="status">Loading run status…</p>}
         {runs && !latest && <p role="status">No run has been started yet.</p>}

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { IdentityError, main, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic } from '../load/diagnose-fy2025.ts';
+import { compareQ6Group, compareQ6Groups, IdentityError, main, netBuildContributions, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic } from '../load/diagnose-fy2025.ts';
 import { receivedExceptionRecord } from '../srv/received-exceptions.ts';
 
 const model = await cds.load('db');
@@ -459,6 +459,147 @@ test('main() loads the compiled model like the task entry (cds.load(\'*\'), not 
   } finally {
     cds.load = originalLoad;
     cds.connect.to = originalConnectTo;
+  }
+});
+
+// --- Q6: control-aggregation comparison (synthetic control/app groups only, internal amounts) ---
+const q6Group = (extra = {}) => ({
+  company_code: 'SA01', basis: 'DOCUMENT', currency: 'GBP', count: 2, total: '12345.67',
+  category: 'PO', period: '2025-03', ...extra,
+});
+
+test('Q6 (a): equal counts and amounts give true booleans, per group and in the per-basis summary', () => {
+  const control = [q6Group()];
+  const app = [q6Group({ total: '12345.670' })]; // exact decimal compare: same value, other scale
+  assert.deepEqual(compareQ6Group(control[0], app[0]), {
+    controlPresent: true, appPresent: true, countsEqual: true, amountsEqual: true,
+    signOnly: false, controlOnly: false, appOnly: false,
+  });
+  const summary = compareQ6Groups(control, app, 'SA01').DOCUMENT;
+  assert.equal(summary.groups, 1);
+  assert.equal(summary.countsEqual, true);
+  assert.equal(summary.amountsEqual, true);
+  assert.equal(summary.countsEqualGroups, 1);
+  assert.equal(summary.amountsEqualGroups, 1);
+  assert.equal(summary.signOnlyGroups, 0);
+});
+
+test('Q6 (b): equal counts with a differing amount is countsEqual true and amountsEqual false', () => {
+  const cmp = compareQ6Group(q6Group(), q6Group({ total: '12340.67' }));
+  assert.equal(cmp.countsEqual, true);
+  assert.equal(cmp.amountsEqual, false);
+  assert.equal(cmp.signOnly, false);
+  const summary = compareQ6Groups([q6Group()], [q6Group({ total: '12340.67' })], 'SA01').DOCUMENT;
+  assert.equal(summary.countsEqualGroups, 1);
+  assert.equal(summary.amountsEqualGroups, 0);
+  assert.equal(summary.countsEqual, true);
+  assert.equal(summary.amountsEqual, false);
+});
+
+test('Q6 (c): absolute-equal amounts with opposite signs are a sign-only difference', () => {
+  const cmp = compareQ6Group(q6Group({ total: '-12345.67' }), q6Group());
+  assert.equal(cmp.countsEqual, true);
+  assert.equal(cmp.amountsEqual, false);
+  assert.equal(cmp.signOnly, true);
+  const summary = compareQ6Groups([q6Group({ total: '-12345.67' })], [q6Group()], 'SA01').DOCUMENT;
+  assert.equal(summary.signOnlyGroups, 1);
+  assert.equal(summary.amountsEqualGroups, 0);
+});
+
+test('Q6 (d): control-only and app-only groups are detected on each side', () => {
+  assert.equal(compareQ6Group(q6Group(), undefined).controlOnly, true);
+  assert.equal(compareQ6Group(undefined, q6Group()).appOnly, true);
+  const summary = compareQ6Groups(
+    [q6Group(), q6Group({ currency: 'EUR', count: 1, total: '10.00' })],
+    [q6Group(), q6Group({ currency: 'USD', count: 1, total: '10.00' })],
+    'SA01',
+  ).DOCUMENT;
+  assert.equal(summary.groups, 3);
+  assert.equal(summary.controlOnlyGroups, 1);
+  assert.equal(summary.appOnlyGroups, 1);
+  assert.equal(summary.countsEqual, false);
+  assert.equal(summary.amountsEqual, false);
+});
+
+test('Q6 (e): a non-PO category in the control is detected pre-cohort and gone post-cohort', () => {
+  const control = [
+    q6Group({ count: 1, total: '100.00' }),
+    q6Group({ count: 1, total: '50.00', category: 'CONTRACT' }), // contamination, same basis/currency
+  ];
+  const app = [q6Group({ count: 1, total: '100.00' })];
+  const pre = compareQ6Groups(control, app, 'SA01').DOCUMENT;
+  assert.equal(pre.amountsEqual, false, 'pre-cohort the contaminated control does not match');
+  assert.equal(pre.countsEqual, false);
+  const post = compareQ6Groups(control, app, 'SA01', { year: '2025', category: 'PO' }).DOCUMENT;
+  assert.equal(post.amountsEqual, true, 'post-cohort the non-PO group is restricted out');
+  assert.equal(post.countsEqual, true);
+  assert.equal(post.groups, 1);
+});
+
+test('Q6 (f): summaries and group comparisons carry no amounts, currencies, or keys', () => {
+  const control = [q6Group({ total: '-12345.67' }), q6Group({ currency: 'EUR', total: '777.00' })];
+  const app = [q6Group()];
+  const serialized = JSON.stringify({
+    summary: compareQ6Groups(control, app, 'SA01'),
+    postCohort: compareQ6Groups(control, app, 'SA01', { year: '2025', category: 'PO' }),
+    group: compareQ6Group(control[0], app[0]),
+    controlOnly: compareQ6Group(control[1], undefined),
+  });
+  for (const forbidden of ['12345.67', '-12345.67', '777.00', 'GBP', 'EUR', PO, RECEIPT]) {
+    assert.ok(!serialized.includes(forbidden), `Q6 output must not contain ${forbidden}`);
+  }
+});
+
+test('Q6: the app canonical net groups replicate the measures build aggregation (unsigned net, both legs)', () => {
+  // One valued PO line plus one contract line, in another company too: per committed.ts:132-142 /
+  // openCommitment.ts:161-175 the build net counts each line once per leg at its unsigned net.
+  const lines = [
+    { company_code: 'SA01', document_category: 'PO', document_date: '2025-03-15', net_document: '100.00', currency_document: 'GBP', net_local: '110.00', currency_local: 'EUR' },
+    { company_code: 'SA01', document_category: 'CONTRACT', document_date: '2025-04-15', net_document: '50.00', currency_document: 'GBP', net_local: '55.00', currency_local: 'EUR' },
+    { company_code: 'SA02', document_category: 'PO', document_date: '2025-03-15', net_document: '9.00', currency_document: 'GBP', net_local: '9.00', currency_local: 'EUR' },
+  ];
+  const app = netBuildContributions(lines, 'SA01');
+  assert.equal(app.length, 4, 'two SA01 lines x DOCUMENT/LOCAL legs; SA02 stays out');
+  const summary = compareQ6Groups(
+    [
+      { company_code: 'SA01', basis: 'DOCUMENT', currency: 'GBP', count: 2, total: '150.00' },
+      { company_code: 'SA01', basis: 'LOCAL', currency: 'EUR', count: 2, total: '165.00' },
+    ],
+    app, 'SA01',
+  );
+  assert.equal(summary.DOCUMENT.amountsEqual, true);
+  assert.equal(summary.LOCAL.amountsEqual, true);
+  const post = compareQ6Groups(
+    [
+      { company_code: 'SA01', basis: 'DOCUMENT', currency: 'GBP', count: 2, total: '150.00' },
+      { company_code: 'SA01', basis: 'LOCAL', currency: 'EUR', count: 2, total: '165.00' },
+    ],
+    app, 'SA01', { year: '2025', category: 'PO' },
+  );
+  assert.equal(post.DOCUMENT.amountsEqual, false, 'post-cohort drops the CONTRACT app line too');
+});
+
+test('Q6 is opt-in: default sections stay q3,q2,q4,q5 and q6 parses only when asked', () => {
+  assert.deepEqual(argsFor(randomUUID()).sections, ['q3', 'q2', 'q4', 'q5']);
+  assert.deepEqual(argsFor(randomUUID(), [['--sections', 'q6']]).sections, ['q6']);
+  assert.throws(() => argsFor(randomUUID(), [['--sections', 'q7']]), IdentityError);
+});
+
+test('Q6: unconfigured build controls are BLOCKED naming the control, never a zero comparison', async () => {
+  const db = await emptyDb();
+  const { run_id } = await seedIdentity(db);
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {} } };
+  try {
+    const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.equal(exitCode, 2, JSON.stringify(result));
+    assert.equal(result.sections.q6.status, 'BLOCKED');
+    assert.equal(result.sections.q6.step, 'q6:committed_build');
+    assert.equal(result.sections.q6.controls.committed_build.configured, false);
+    assert.equal(result.sections.q6.controls.open_build.configured, false);
+    assert.ok(!JSON.stringify(result.sections.q6).includes('GBP'));
+  } finally {
+    cds.env.jod = saved;
   }
 });
 

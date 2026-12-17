@@ -72,6 +72,10 @@ CREATE VIEW <REF>.CTL_ALLOC AS (
 
 -- lifecycle_statuses: delivery and invoice status per PO line, from the oracle's own status table (EXP_LIFECYCLE), with the
 -- states ACTIVE and DELETED added together (the app's default selection) and category PO.
+-- WARNING: EXP_LIFECYCLE is a materialized table built from TR_LINE_EXP (50-expected-po-side.sql), not a live view
+-- over it. Rebuilding TR_PO_HIST/TR_LEDGER/TR_LINE_EXP does not refresh EXP_LIFECYCLE, and recreating this view
+-- over the old table still reads stale statuses after a history-scope change. Rebuild EXP_LIFECYCLE first
+-- (oracle-as-control-source.md step 3), then recreate this view (step 6).
 CREATE VIEW <REF>.CTL_LIFECYCLE AS (
   SELECT BUKRS, CATEGORY, DIM, STATUS, CCY, SUM(LINES) AS LINES, SUM(NET_SIGNED) AS AMOUNT
   FROM <REF>.EXP_LIFECYCLE WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS, CATEGORY, DIM, STATUS, CCY);

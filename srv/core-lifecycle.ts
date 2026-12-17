@@ -120,11 +120,42 @@ export async function buildLifecycleFromLoad(
     if (theirs.has(k)) throw new Error('Lifecycle source statuses repeat a group');
     theirs.set(k, row);
   }
-  const differing = [...new Set([...ours.keys(), ...theirs.keys()])].filter((k) => {
+  const differingKeys = [...new Set([...ours.keys(), ...theirs.keys()])].filter((k) => {
     const a = ours.get(k); const b = theirs.get(k);
     return !a || !b || a.line_count !== Number(b.lines) || !sameAmount(a.document_net, String(b.total));
-  }).map((k) => JSON.parse(k).join(' '));
-  if (differing.length) throw new Error(`Lifecycle statuses differ from the source for: ${differing.slice(0, 10).join('; ')}${differing.length > 10 ? ` and ${differing.length - 10} more` : ''}`);
+  });
+  if (differingKeys.length) {
+    // Value-free diagnostic (counts only, never an amount): differing groups by dimension/status, split
+    // into app-only, source-only, line-count and net mismatches, with each side's line total. A stale
+    // materialized source table (EXP_LIFECYCLE, built from an older TR_LINE_EXP) shows up as source-only
+    // groups or short source line counts; a rule fault shows up as counts/net mismatching inside shared
+    // groups. The refusal itself is unchanged.
+    const buckets = new Map<string, { dimension: string; status: string; groups: number; appOnly: number;
+      sourceOnly: number; countMismatch: number; netMismatch: number; appLines: number; sourceLines: number }>();
+    for (const k of differingKeys) {
+      const [, , dimension, status] = JSON.parse(k) as string[];
+      const bucketKey = JSON.stringify([dimension, status]);
+      const bucket = buckets.get(bucketKey) ?? { dimension, status, groups: 0, appOnly: 0, sourceOnly: 0,
+        countMismatch: 0, netMismatch: 0, appLines: 0, sourceLines: 0 };
+      const a = ours.get(k); const b = theirs.get(k);
+      bucket.groups += 1;
+      if (!a) bucket.sourceOnly += 1;
+      else if (!b) bucket.appOnly += 1;
+      else {
+        if (a.line_count !== Number(b.lines)) bucket.countMismatch += 1;
+        if (!sameAmount(a.document_net, String(b.total))) bucket.netMismatch += 1;
+      }
+      bucket.appLines += a?.line_count ?? 0;
+      bucket.sourceLines += b ? Number(b.lines) : 0;
+      buckets.set(bucketKey, bucket);
+    }
+    const diagnostic = [...buckets.values()]
+      .sort((x, y) => x.dimension.localeCompare(y.dimension) || x.status.localeCompare(y.status))
+      .map((b) => `${b.dimension}/${b.status} groups=${b.groups} appOnly=${b.appOnly} sourceOnly=${b.sourceOnly} countMismatch=${b.countMismatch} netMismatch=${b.netMismatch} appLines=${b.appLines} sourceLines=${b.sourceLines}`)
+      .join('; ');
+    const differing = differingKeys.map((k) => JSON.parse(k).join(' '));
+    throw new Error(`Lifecycle statuses differ from the source for: ${differing.slice(0, 10).join('; ')}${differing.length > 10 ? ` and ${differing.length - 10} more` : ''} [diagnostic (counts only, no amounts): ${diagnostic}]`);
+  }
   const entries = groups.map((group) => ({ load_id, group_kind: 'PO_LINE', company_code: group.company_code,
     category: group.category, dimension: group.dimension, status: group.status, currency: group.currency,
     line_count: group.line_count, document_net: group.document_net }));

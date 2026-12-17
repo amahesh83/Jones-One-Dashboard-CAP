@@ -25,13 +25,14 @@ function expectedControls(result: LifecycleResult): LifecycleControl[] {
   return [...totals.values()] as unknown as ControlTotal[];
 }
 
-// The CORE read-back and the calculated result are the same rows in two shapes: a HANA driver may
-// answer a column in upper case, an Integer as a string, a Decimal at the column's nine places,
-// and a CHAR/NVARCHAR code with padding; field order says nothing. Canonicalize both sides the same
-// way: keys in lower case (a case-colliding duplicate key is an invalid marker, never last-wins),
-// counts as exact safe integers (invalid values keep a typed marker of their own, never 0 or null),
-// amounts as normalized plain decimals at the CORE column's 9-place grid, codes trimmed, fields in
-// a fixed order. Canonicalization never makes two different values compare equal.
+// The CORE read-back and the calculated result are the same rows in two shapes: the HANA service reads
+// a Decimal column back as nine-place text (Currency precision in the calculated result), and a driver
+// may answer a column in upper case, an Integer as a string, or a code with padding; field order says
+// nothing. Canonicalize both sides the same way: keys in lower case (a case-colliding duplicate key is
+// an invalid marker, never last-wins), counts as exact safe integers (invalid values keep a typed marker
+// of their own, never 0 or null), amounts as injective normalized plain decimals (whole and fraction
+// separately, no rounding), codes trimmed, fields in a fixed order. Canonicalization never makes two
+// different values compare equal.
 const TEXT_FIELDS = new Set(['group_kind', 'company_code', 'category', 'dimension', 'status', 'currency']);
 
 const invalid = (value: unknown): { invalid: string } => ({
@@ -57,21 +58,28 @@ function canonicalInteger(value: unknown): number | { invalid: string } {
 function canonicalDecimal(value: unknown): string | { invalid: string } {
   let text: string;
   if (typeof value === 'number') {
-    // The CORE column is Decimal(28, 9): a driver that hands back a JS number reached that grid.
-    if (!Number.isFinite(value) || Math.abs(value) >= 1e21) return invalid(value);
-    text = value.toFixed(9);
+    if (!Number.isFinite(value)) return invalid(value);
+    // String(value) is the exact JS value in plain decimal text whenever the engine writes it so;
+    // a number whose text needs an exponent is only accepted if the 9-place column grid round-trips
+    // to the same double, so a value beyond the grid is refused rather than rounded into another one.
+    text = String(value);
+    if (!/^[+-]?\d+(?:\.\d+)?$/.test(text)) {
+      if (Math.abs(value) >= 1e21) return invalid(value);
+      const fixed = value.toFixed(9);
+      if (Number(fixed) !== value) return invalid(value);
+      text = fixed;
+    }
   } else if (typeof value === 'string') {
     text = value.trim();
   } else return invalid(value);
-  if (text.length > 64 || !/^[+-]?\d+(?:\.\d+)?$/.test(text)) return invalid(value);
-  const [, sign, whole, fraction = ''] = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(text)!;
-  let digits = `${whole}${fraction}`.replace(/^0+(?=\d)/, '');
-  if (/^0+$/.test(digits)) return '0';
-  let scale = fraction.length;
-  while (scale > 0 && digits.endsWith('0')) { digits = digits.slice(0, -1); scale -= 1; }
-  const wholePart = digits.length > scale ? digits.slice(0, digits.length - scale) : '0';
-  const fractionPart = scale > 0 ? digits.slice(digits.length - scale) : '';
-  return `${sign === '-' ? '-' : ''}${wholePart}${fractionPart ? `.${fractionPart}` : ''}`;
+  if (text.length > 64) return invalid(value);
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(text);
+  if (!match) return invalid(value);
+  const [, sign, wholeRaw, fractionRaw = ''] = match;
+  const whole = wholeRaw.replace(/^0+(?=\d)/, '');
+  const fraction = fractionRaw.replace(/0+$/, '');
+  if (whole === '0' && fraction === '') return '0';
+  return `${sign === '-' ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
 }
 
 export function canonicalLifecycleRow(row: any): Record<string, unknown> {
@@ -119,11 +127,13 @@ export function stageLifecycle(db: any, load_id: string, expected: LifecyclePubl
       line_count: group.invoice_count, document_net: group.document_net })),
   ];
   return stageMeasure(db, 'lifecycle', load_id, expectedControls(expected) as unknown as ControlTotal[], async () => {
-    const rows = (await db.run(SELECT.from('jod.core.LifecycleStatusGroups').where({ load_id }))).map(canonicalLifecycleRow);
-    const downPayments = (await db.run(SELECT.from('jod.core.LifecycleDownPayments').where({ load_id }))).map(canonicalLifecycleRow);
-    if (!lifecycleRowsMatch(rows, expectedRows)) {
+    const rawRows = await db.run(SELECT.from('jod.core.LifecycleStatusGroups').where({ load_id }));
+    const rawDownPayments = await db.run(SELECT.from('jod.core.LifecycleDownPayments').where({ load_id }));
+    if (!lifecycleRowsMatch(rawRows, expectedRows)) {
       throw new Error('Lifecycle status groups do not match the calculated result');
     }
+    const rows = rawRows.map(canonicalLifecycleRow);
+    const downPayments = rawDownPayments.map(canonicalLifecycleRow);
     const sort = (a: any, b: any) => JSON.stringify(a).localeCompare(JSON.stringify(b));
     const expectedDownPayments = expected.down_payments
       .map((row) => canonicalLifecycleRow({ company_code: row.company_code, count: row.count })).sort(sort);

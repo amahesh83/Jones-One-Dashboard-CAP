@@ -42,9 +42,10 @@ Both source ledgers must be complete and bounded before statuses are returned. P
 
 The stage compares the CORE status groups (and down-payment counts) with the calculated result after
 canonicalizing both sides the same way: field names in lower case, counts as exact safe integers, amounts as
-normalized plain decimals on the CORE column's nine-place grid, codes trimmed, fields in a fixed order. A driver
-that answers upper-case column names, string counts, padded codes or nine-place decimal text therefore cannot
-read as a different row; a genuinely different count, amount, status or group still refuses.
+injective normalized plain decimals (whole and fraction separately, no rounding), codes trimmed, fields in a
+fixed order. A driver that answers a Decimal at the column's nine places, string counts, upper-case field names
+or padded codes therefore cannot read as a different row; a genuinely different count, amount, status or group
+still refuses.
 
 ## Parity
 

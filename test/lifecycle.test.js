@@ -279,7 +279,7 @@ test('4.8 applies invoice-date bounds to documents and payment-date bounds to do
   assert.deepEqual(downPaymentDate.down_payments, [{ company_code: 'S001', count: 1 }]);
 });
 
-test('stage canonicalization reads HANA-shaped CORE rows as the calculated rows, value for value', () => {
+test('stage canonicalization reads equivalent CORE row shapes as the calculated rows, value for value', () => {
   const group = { group_kind: 'PO_LINE', company_code: 'S001', category: 'PO', dimension: 'DELIVERY',
     status: 'PARTIALLY_DELIVERED', currency: 'BHD', line_count: 5, document_net: '70.000' };
   const hana = { LOAD_ID: 'abc', DOCUMENT_NET: '70.000000000', LINE_COUNT: '5', CURRENCY: 'BHD ',
@@ -299,6 +299,16 @@ test('stage canonicalization reads HANA-shaped CORE rows as the calculated rows,
   }
   assert.equal(lifecycleRowsMatch([{ ...group, line_count: 'abc' }], [{ ...group, line_count: 'def' }]), false);
   assert.equal(lifecycleRowsMatch([{ ...group, line_count: 1.5 }], [{ ...group, line_count: '1.5' }]), false);
+  // Decimal canonicalization keeps whole and fraction digits distinct: amounts below 1 never alias.
+  for (const [left, right] of [
+    ['0.001', '0.1'], ['0.01', '0.1'], ['0.000000001', '0.1'],
+    ['-0.001', '-0.1'], ['-0.001', '0.001'], [70.0000000001, '70'],
+  ]) {
+    assert.equal(lifecycleRowsMatch([{ ...group, document_net: left }], [{ ...group, document_net: right }]),
+      false, `${left} is not ${right}`);
+  }
+  assert.equal(lifecycleRowsMatch([{ ...group, document_net: 1e-9 }], [{ ...group, document_net: '0.000000001' }]), true);
+  assert.equal(lifecycleRowsMatch([{ ...group, document_net: '-0.0' }], [{ ...group, document_net: '0' }]), true);
   // Keys differing only by case never silently overwrite each other (last-wins): a collision is invalid.
   assert.equal(lifecycleRowsMatch([{ ...hana, company_code: 'S001' }], [group]), false);
 });

@@ -174,8 +174,9 @@ test('a valued ledger with no selected status refuses at the build, not only at 
     /No lifecycle statuses from the source/);
 });
 
-// The shape a HANA driver answers in: upper-case column names, counts as strings, decimal amounts at
-// the CORE column's nine places, codes padded, fields reordered. The live stage refused this read-back.
+// A driver read-back shape: upper-case column names, counts as strings, decimal amounts at the CORE
+// column's nine places, codes padded, fields reordered. The stage must compare value for value, never
+// by the raw representation a driver happens to return.
 function hanaShapedDb(db) {
   return {
     run: async (...args) => {
@@ -193,7 +194,7 @@ function hanaShapedDb(db) {
   };
 }
 
-test('lifecycle staging accepts HANA-shaped CORE read-backs (upper-case keys, padded codes, string counts and 9-place amounts)', async (t) => {
+test('lifecycle staging accepts equivalent driver-shaped CORE read-backs (upper-case keys, padded codes, string counts and 9-place amounts)', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   const load_id = await seedLoad(app.db);

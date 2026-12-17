@@ -40,6 +40,13 @@ Both source ledgers must be complete and bounded before statuses are returned. P
 
 `UNKNOWN` is an explicit delivery/invoice status accepted by the vocabulary. The current canonical ledgers require complete progress flags, values, currencies, and source controls, so no producer emits `UNKNOWN` yet. A whole ledger whose completeness cannot be established is rejected/unavailable; a dimension must not be relabelled `NOT_DELIVERED`, `NOT_INVOICED`, or `UNPAID` when its facts are unknown. Payment has no `UNKNOWN` status in the reference vocabulary; incomplete payment publication is unavailable. Services and limits remain `NOT_DELIVERED` if their canonical line has no received value because the current PO-line model has no GR-expected flag; this known source-model limit is not guessed around here.
 
+The stage compares the CORE status groups (and down-payment counts) with the calculated result after
+canonicalizing both sides the same way: field names in lower case, counts as exact safe integers, amounts as
+injective normalized plain decimals (whole and fraction separately, no rounding), codes trimmed, fields in a
+fixed order. A driver that answers a Decimal at the column's nine places, string counts, upper-case field names
+or padded codes therefore cannot read as a different row; a genuinely different count, amount, status or group
+still refuses.
+
 ## Parity
 
 `parity/lifecycle/` checks independent delivery and invoice statuses, their precedence, return sign and currency grouping, payment outcomes, reversals, non-cash settlement, down payments, PO/non-PO sharing, and explicit UNKNOWN vocabulary behavior against the reference at commit `0446c8235969bc92adc828580976dcfe87aaba07` (`datastore/lifecycle.py`, `tests/test_lifecycle.py`, `docs/metric-definitions.md` B8).

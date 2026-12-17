@@ -171,12 +171,15 @@ test('the space cannot be overridden from the environment or from .env (review R
 
 // Real CF CLI v8 task shapes (docs/field-evidence.md): numeric task ids (sequence ids, no GUID),
 // `task name:` / `task id:` lines from run-task, and log lines keyed by the non-unique task NAME.
+// `cf tasks` start times are RFC1123 (`Thu, 17 Dec 2026 10:00:00 UTC`; CLI v8.7.9 tasks_command.go
+// formats with time.RFC1123), never ISO: taskRow converts its ISO shorthand argument to that real
+// shape (an argument already in RFC1123 is passed through unchanged).
 const TASK_NEW = '3';
 const TASK_OLD = '2';
 const TASK_LAUNCHED = '4';
 const NAME_NEW = 'load-next-20261217T100000-111';
 const NAME_OLD = 'load-next-20261217T090000-999';
-const taskRow = (id, name, state, start) => `${id} ${name} ${state} ${start} node --max-old-space-size=3072 load/task.ts --next`;
+const taskRow = (id, name, state, start) => `${id} ${name} ${state} ${/^[A-Z][a-z]{2},/.test(start) ? start : new Date(start).toUTCString().replace(/ GMT$/, ' UTC')} node --max-old-space-size=3072 load/task.ts --next`;
 const tasksTable = (...rows) => `id name state start time command\n${rows.join('\n')}\n`;
 const taskLog = (ts, name, body) => `${ts} [APP/TASK/${name}/0] OUT ${body}`;
 
@@ -317,6 +320,43 @@ test('task status (real CF v8 shapes) reports only the current task: a stale lin
   assert.equal(u.status, 0, u.stdout + u.stderr);
   assert.match(u.stdout, /Result: SUCCESS/);
   assert.doesNotMatch(u.stdout, /old boom/);
+});
+
+test('real RFC1123 cf tasks rows: scoping task 3 in 27/21/23 excludes the earlier same-name stale "Exit status 2", and a plain FAILED task is FAILED not CRASHED', opts, () => {
+  // Literal real v8.7.9 rows: task 3 (current, FAILED, Thu 10:00 UTC) and task 2 (earlier, FAILED,
+  // Thu 09:00 UTC), same non-unique name. The 09:05 line is task 2's stale crash line; task 3's own
+  // 10:05 line is a plain failure with no crash marker.
+  const rows = tasksTable(
+    taskRow(TASK_NEW, 'load-next', 'FAILED', 'Thu, 17 Dec 2026 10:00:00 UTC'),
+    taskRow(TASK_OLD, 'load-next', 'FAILED', 'Thu, 17 Dec 2026 09:00:00 UTC'),
+  );
+  const logLines = `${taskLog('2026-12-17T09:05:00+0000', 'load-next', '{"level":"error","msg":"Error: stale boom"} Exit status 2')}\n${taskLog('2026-12-17T10:05:00+0000', 'load-next', '{"level":"error","msg":"Error: current boom"}')}\n`;
+  const stub = makeStub({ srvTasks: rows, recentLog: logLines });
+  for (const args of [[], [TASK_NEW]]) {
+    const r = runStubbed('27-task-status.sh', stub, { args });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /Result: FAILED/);
+    assert.doesNotMatch(r.stdout, /Result: CRASHED/);
+    assert.match(r.stdout, /current boom/);
+    assert.doesNotMatch(r.stdout, /stale boom/);
+    assert.doesNotMatch(r.stdout, /Exit status 2/);
+  }
+  const recent = runStubbed('21-logs-recent.sh', stub, { args: [TASK_NEW] });
+  assert.equal(recent.status, 0, recent.stdout + recent.stderr);
+  assert.match(recent.stdout, /current boom/);
+  assert.doesNotMatch(recent.stdout, /stale boom/);
+  assert.doesNotMatch(recent.stdout, /Exit status 2/);
+  const logDir = join(stub.bin, 'jod-logs');
+  mkdirSync(logDir, { recursive: true });
+  const snapLog = join(logDir, 'task-status-rfc1123.log');
+  writeFileSync(snapLog, rows + logLines);
+  const found = spawnSync('bash', [join(dir, '23-find-errors.sh'), snapLog, TASK_NEW], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
+  assert.equal(found.status, 1, found.stdout + found.stderr);
+  assert.match(found.stdout, /Outcome \(this log\/scope only\): FAILED/);
+  assert.doesNotMatch(found.stdout, /CRASHED/);
+  assert.match(found.stdout, /current boom/);
+  assert.doesNotMatch(found.stdout, /stale boom/);
+  assert.doesNotMatch(found.stdout, /Exit status 2/);
 });
 
 test('task status reports a current crash (not masked by a later success line) and a current partial', opts, () => {
@@ -553,6 +593,16 @@ test('find-errors on an attempt log judges its body: a header run_id that occurs
     'environment=space=jod-dev app=jod-srv',
     'jod-approuter started',
     '{"level":"error","msg":"Error: boom in body"}',
+    // The final_summary block every completed attempt log carries: its `Run ID:` footer line holds
+    // the header id too, and must not trigger header auto-scoping that filters the body away.
+    'finished_utc=2026-12-17T10:05:00Z',
+    'Result: FAILED',
+    'Stopped at: after-deploy',
+    'Why: boom in body',
+    'Last-good: unchanged',
+    'Next: fix and retry',
+    'Run ID: after-deploy-20261217T100000-4242-77',
+    `Attempt log: ${attemptLog}`,
     '',
   ].join('\n'));
   const r = spawnSync('bash', [join(dir, '23-find-errors.sh'), attemptLog], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
@@ -560,6 +610,59 @@ test('find-errors on an attempt log judges its body: a header run_id that occurs
   assert.match(r.stdout, /Error: boom in body/);
   assert.match(r.stdout, /Outcome \(this log\/scope only\): FAILED/);
   assert.doesNotMatch(r.stdout, /Outcome \(this log\/scope only\): UNKNOWN/);
+});
+
+test('find-errors on a COMPLETED attempt log (with the final_summary Run ID footer) judges its body: PARTIAL stays PARTIAL, and a SUCCESS summary still shows body problems', opts, () => {
+  const stub = makeStub();
+  const logDir = join(stub.bin, 'jod-logs');
+  mkdirSync(logDir, { recursive: true });
+  const runFind = (file) => spawnSync('bash', [join(dir, '23-find-errors.sh'), file], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
+  // Exactly the shape final_summary leaves behind: header, body, finished_utc + Result block with
+  // `Run ID: <header id>` and `Attempt log: <path>` footer lines.
+  const completed = (name, id, body, result) => {
+    const file = join(logDir, name);
+    writeFileSync(file, [
+      'JOD-ATTEMPT header', `run_id=${id}`, 'started_utc=2026-12-17T10:00:00Z',
+      'environment=space=jod-dev app=jod-srv', 'git_sha=0123456789ab', 'deployed_version=0123456789ab',
+      ...body,
+      'finished_utc=2026-12-17T10:05:00Z', `Result: ${result}`, 'Stopped at: deploy', 'Why: synthetic',
+      'Last-good: unchanged', 'Next: synthetic', `Run ID: ${id}`, `Attempt log: ${file}`, '',
+    ].join('\n'));
+    return file;
+  };
+  const partial = runFind(completed('deploy-partial.log', 'deploy-20261217T100000-1-1', ['{"outcome":"partial"}'], 'PARTIAL'));
+  assert.equal(partial.status, 3, partial.stdout + partial.stderr);
+  assert.match(partial.stdout, /Outcome \(this log\/scope only\): PARTIAL/);
+  assert.doesNotMatch(partial.stdout, /Outcome \(this log\/scope only\): UNKNOWN/);
+  // Summary says SUCCESS but the body carries a problem: the problem is shown, not hidden by scoping.
+  const successWithProblem = runFind(completed('after-success.log', 'after-deploy-20261217T100000-2-2', ['{"level":"error","msg":"Error: body problem"}', '{"jod_event":"run.end","outcome":"success"}'], 'SUCCESS'));
+  assert.equal(successWithProblem.status, 1, successWithProblem.stdout + successWithProblem.stderr);
+  assert.match(successWithProblem.stdout, /Error: body problem/);
+  assert.match(successWithProblem.stdout, /Outcome \(this log\/scope only\): FAILED/);
+  assert.doesNotMatch(successWithProblem.stdout, /Outcome \(this log\/scope only\): UNKNOWN/);
+  const cleanSuccess = runFind(completed('after-clean.log', 'after-deploy-20261217T100000-3-3', ['{"jod_event":"run.end","outcome":"success"}'], 'SUCCESS'));
+  assert.equal(cleanSuccess.status, 0, cleanSuccess.stdout + cleanSuccess.stderr);
+  assert.match(cleanSuccess.stdout, /Outcome \(this log\/scope only\): SUCCESS/);
+});
+
+test('find-errors explicit scope wins over the whole-file safety net: scope A with no outcome marker is UNKNOWN and never borrows task B error (unscoped still catches it)', opts, () => {
+  const stub = makeStub();
+  const logDir = join(stub.bin, 'jod-logs');
+  mkdirSync(logDir, { recursive: true });
+  const file = join(logDir, 'ab.log');
+  writeFileSync(file, `${taskLog('2026-12-17T10:05:00+0000', 'load-next-A', 'started ok')}\n${taskLog('2026-12-17T10:06:00+0000', 'load-next-B', '{"level":"error","msg":"Error: other task boom"}')}\n`);
+  const runFind = (...args) => spawnSync('bash', [join(dir, '23-find-errors.sh'), file, ...args], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
+  const scoped = runFind('load-next-A');
+  assert.equal(scoped.status, 0, scoped.stdout + scoped.stderr);
+  assert.match(scoped.stdout, /Outcome \(this log\/scope only\): UNKNOWN/);
+  assert.match(scoped.stdout, /are not borrowed/);
+  assert.doesNotMatch(scoped.stdout, /other task boom/);
+  assert.doesNotMatch(scoped.stdout, /Outcome \(this log\/scope only\): FAILED/);
+  // Unscoped, the safety net still applies: the same file's error is reported.
+  const unscoped = runFind();
+  assert.equal(unscoped.status, 1, unscoped.stdout + unscoped.stderr);
+  assert.match(unscoped.stdout, /other task boom/);
+  assert.match(unscoped.stdout, /Outcome \(this log\/scope only\): FAILED/);
 });
 
 test('status shows only the current task per app (no SIGPIPE warning), and the recent-log snapshot is labelled historical unless scoped by numeric id', opts, () => {

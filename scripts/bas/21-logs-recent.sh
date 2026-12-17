@@ -61,7 +61,7 @@ case "$scope" in
     if [ -z "$row" ]; then
       missing_scoped "no cf tasks row with id $scope (exact first-column match) in this snapshot, so its log lines cannot be identified without substring guessing." "" "Check the id with 20-status.sh, or start the log stream (22-logs-start.sh) before the run."
     fi
-    tname="$(task_name_of_line "$row")"; tstart="$(task_start_of_line "$row")"
+    tname="$(task_name_of_line "$row")"; tstart="$(task_start_epoch_of_line "$row")"
     tend=""; [ -n "$tstart" ] && tend="$(task_next_start "$tasks_tmp" "$tstart")"
     filter_task_log_lines "$tmp" "$tname" "$tstart" "$tend" > "$scoped_tmp" || true
     if [ -s "$scoped_tmp" ]; then

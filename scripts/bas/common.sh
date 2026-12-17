@@ -159,39 +159,139 @@ has_active_task() { grep -Eq '(^|[[:space:]])(PENDING|RUNNING)([[:space:]]|$)' "
 # EXACTLY (awk '$1 == id') - never by substring, so id 2 cannot match a line merely containing the digit.
 # Task log lines are keyed by the NON-UNIQUE task name: `<ts> [APP/TASK/<task-name>/0] OUT ...`.
 # 26 therefore launches with a UNIQUE name per attempt, and log scoping below also applies the row's
-# start time as a window when the row carries an ISO timestamp, so an earlier same-name task's lines
-# (e.g. a stale "Exit status 2") are excluded.
+# start time as a window, so an earlier same-name task's lines (e.g. a stale "Exit status 2") are
+# excluded. Real `cf tasks` start times are RFC1123 (`Thu, 17 Dec 2026 10:00:00 UTC`; CLI v8.7.9
+# `tasks_command.go` formats with `t.Format(time.RFC1123)`), NEVER ISO - so the window parses
+# RFC1123 (ISO rows are still accepted, cheaply) and compares EPOCH seconds against each log
+# line's own timestamp, whose UTC offset (`+0000`, `Z`, ...) is honoured. Pure bash/awk civil-date
+# arithmetic below: no `date -d`, whose dialect differs between GNU/BSD/macOS.
 task_row_by_id() { awk -v id="$2" -v re="$TASK_STATE_RE" '$1 == id && $0 ~ re {print; exit}' "$1"; }
 task_row_by_name() { awk -v n="$2" -v re="$TASK_STATE_RE" '$2 == n && $0 ~ re {print; exit}' "$1"; }
 task_name_of_line() { printf '%s\n' "$1" | awk '{print $2}'; }
 task_name_row_id() { awk -v n="$2" -v re="$TASK_STATE_RE" '$2 == n && $0 ~ re {print $1; exit}' "$1"; }
-task_start_of_line() { printf '%s\n' "$1" | grep -Eo '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}' | head -n 1 || true; }
 
-# task_next_start TASKSFILE START_ISO -> earliest ISO start in the file strictly after START_ISO, or
-# empty. Used as the exclusive upper bound of a task's log window: a same-name later task's lines
-# (which a lower bound alone would still include when scoping an older task) start no earlier than it.
-task_next_start() {
-  awk -v s="$2" -v re="$TASK_STATE_RE" '
-    $1 ~ /^[0-9]+$/ && $0 ~ re && match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}/) {
-      t = substr($0, RSTART, 19)
-      if (t > s && (best == "" || t < best)) best = t
-    }
-    END { if (best != "") print best }' "$1"
+# _jod_epoch Y M D H MIN S OFFSET_EAST_S -> epoch seconds (days-from-civil, Hinnant's algorithm).
+_jod_epoch() {
+  local y=$((10#$1)) mo=$((10#$2)) d=$((10#$3)) h=$((10#$4)) mi=$((10#$5)) s=$((10#$6)) off="${7:-0}"
+  local yy=$y; [ "$mo" -le 2 ] && yy=$((yy - 1))
+  local era=$(( yy >= 0 ? yy : yy - 399 )); era=$((era / 400))
+  local yoe=$((yy - era * 400))
+  local mp=$((mo > 2 ? mo - 3 : mo + 9))
+  local doy=$(((153 * mp + 2) / 5 + d - 1))
+  local doe=$((yoe * 365 + yoe / 4 - yoe / 100 + doy))
+  local days=$((era * 146097 + doe - 719468))
+  printf '%s\n' $((days * 86400 + h * 3600 + mi * 60 + s - off))
 }
 
-# filter_task_log_lines LOGFILE TASK_NAME [START_ISO [END_ISO]] -> only lines for that one task:
+# jod_epoch_from_iso TS -> epoch seconds, or nothing. TS: YYYY-MM-DD[T ]HH:MM:SS[.frac][Z|+HHMM|+HH:MM].
+jod_epoch_from_iso() {
+  local ts="$1" zone="" off=0 sign=1 znum=""
+  local re='^([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?[[:space:]]*$'
+  if [[ $ts =~ $re ]]; then
+    zone="${BASH_REMATCH[8]:-Z}"
+    if [ "$zone" != "Z" ]; then
+      [ "${zone:0:1}" = "-" ] && sign=-1
+      znum="${zone:1}"; znum="${znum//:/}"
+      off=$((sign * (10#${znum:0:2} * 3600 + 10#${znum:2:2} * 60)))
+    fi
+    _jod_epoch "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}" "${BASH_REMATCH[6]}" "$off"
+  fi
+}
+
+# jod_epoch_from_rfc1123 TS -> epoch seconds, or nothing. TS: `Thu, 17 Dec 2026 10:00:00 UTC`
+# (UTC/GMT, or a numeric +HHMM/-HHMM zone). This is the real `cf tasks` start-time shape.
+jod_epoch_from_rfc1123() {
+  local ts="$1" mon="" zone="" off=0 sign=1 znum=""
+  local re='^[A-Z][a-z]{2},[[:space:]]([0-9]{2})[[:space:]]([A-Z][a-z]{2})[[:space:]]([0-9]{4})[[:space:]]([0-9]{2}):([0-9]{2}):([0-9]{2})[[:space:]](UTC|GMT|[+-][0-9]{4})$'
+  if [[ $ts =~ $re ]]; then
+    case "${BASH_REMATCH[2]}" in
+      Jan) mon=01 ;; Feb) mon=02 ;; Mar) mon=03 ;; Apr) mon=04 ;; May) mon=05 ;; Jun) mon=06 ;;
+      Jul) mon=07 ;; Aug) mon=08 ;; Sep) mon=09 ;; Oct) mon=10 ;; Nov) mon=11 ;; Dec) mon=12 ;;
+      *) return 0 ;;
+    esac
+    zone="${BASH_REMATCH[7]}"
+    case "$zone" in
+      UTC|GMT) off=0 ;;
+      *)
+        [ "${zone:0:1}" = "-" ] && sign=-1
+        znum="${zone:1}"
+        off=$((sign * (10#${znum:0:2} * 3600 + 10#${znum:2:2} * 60)))
+        ;;
+    esac
+    _jod_epoch "${BASH_REMATCH[3]}" "$mon" "${BASH_REMATCH[1]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}" "${BASH_REMATCH[6]}" "$off"
+  fi
+}
+
+# task_start_epoch_of_line LINE -> epoch seconds of the row's start time (RFC1123 first - the real
+# shape - then ISO), or nothing. `task_start_of_line` is kept as an alias returning the same epoch.
+task_start_epoch_of_line() {
+  local line="$1" e="" rfc="" iso=""
+  rfc="$(printf '%s\n' "$line" | grep -Eo '[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} (UTC|GMT|[+-][0-9]{4})' | head -n 1 || true)"
+  [ -n "$rfc" ] && e="$(jod_epoch_from_rfc1123 "$rfc")"
+  if [ -z "$e" ]; then
+    iso="$(printf '%s\n' "$line" | grep -Eo '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:?[0-9]{2})?' | head -n 1 || true)"
+    [ -n "$iso" ] && e="$(jod_epoch_from_iso "$iso")"
+  fi
+  [ -n "$e" ] && printf '%s\n' "$e"
+  return 0
+}
+task_start_of_line() { task_start_epoch_of_line "$@"; }
+
+# task_next_start TASKSFILE START_EPOCH -> earliest start (epoch) in the file strictly after START,
+# or empty. An ISO start bound is converted first. Used as the exclusive upper bound of a task's
+# log window: a same-name later task's lines (which a lower bound alone would still include when
+# scoping an older task) start no earlier than it.
+task_next_start() {
+  local file="$1" start="$2" best="" line="" t=""
+  case "$start" in *[!0-9-]*|'') start="$(jod_epoch_from_iso "$start")" ;; esac
+  [ -n "$start" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ ^[0-9]+([[:space:]]|$) ]] || continue
+    [[ $line =~ (^|[[:space:]])(PENDING|RUNNING|SUCCEEDED|FAILED|CANCELLED)([[:space:]]|$) ]] || continue
+    t="$(task_start_epoch_of_line "$line")"
+    [ -n "$t" ] || continue
+    if [ "$t" -gt "$start" ] && { [ -z "$best" ] || [ "$t" -lt "$best" ]; }; then best="$t"; fi
+  done < "$file"
+  [ -n "$best" ] && printf '%s\n' "$best"
+  return 0
+}
+
+# filter_task_log_lines LOGFILE TASK_NAME [START_EPOCH [END_EPOCH]] -> only lines for that one task:
 # exact `[APP/TASK/<name>/0]` prefix, and (when bounds are given and a line carries a timestamp)
-# at/after START_ISO and before END_ISO. Lines without a timestamp are kept (name is already exact).
+# at/after START and before END, compared in epoch seconds (the line's own UTC offset honoured).
+# ISO bounds are converted first, so older callers passing ISO still work. Lines without a
+# timestamp are kept (name is already exact).
 filter_task_log_lines() {
   local log="$1" name="$2" start="${3:-}" end="${4:-}"
+  if [ -n "$start" ] && ! [[ $start =~ ^-?[0-9]+$ ]]; then start="$(jod_epoch_from_iso "$start")"; fi
+  if [ -n "$end" ] && ! [[ $end =~ ^-?[0-9]+$ ]]; then end="$(jod_epoch_from_iso "$end")"; fi
   awk -v name="$name" -v start="$start" -v end="$end" '
-    BEGIN { gsub(/ /, "T", start); gsub(/ /, "T", end) }
+    function dcivil(y, m, d,    era, yoe, mp, doy, doe) {
+      if (m <= 2) y -= 1
+      era = int((y >= 0 ? y : y - 399) / 400); yoe = y - era * 400
+      mp = (m > 2 ? m - 3 : m + 9)
+      doy = int((153 * mp + 2) / 5) + d - 1
+      doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
+      return era * 146097 + doe - 719468
+    }
+    function epoch_at(pos,    y, mo, d, h, mi, s, rest, off, sign) {
+      y = substr($0, pos, 4) + 0; mo = substr($0, pos + 5, 2) + 0; d = substr($0, pos + 8, 2) + 0
+      h = substr($0, pos + 11, 2) + 0; mi = substr($0, pos + 14, 2) + 0; s = substr($0, pos + 17, 2) + 0
+      rest = substr($0, pos + 19); off = 0
+      if (match(rest, /^\.[0-9]+/)) rest = substr(rest, RLENGTH + 1)
+      if (substr(rest, 1, 1) == "+" || substr(rest, 1, 1) == "-") {
+        sign = (substr(rest, 1, 1) == "-") ? -1 : 1
+        if (substr(rest, 4, 1) == ":") off = sign * (substr(rest, 2, 2) * 3600 + substr(rest, 5, 2) * 60)
+        else off = sign * (substr(rest, 2, 2) * 3600 + substr(rest, 4, 2) * 60)
+      }
+      return dcivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s - off
+    }
     index($0, "[APP/TASK/" name "/0]") == 0 { next }
     {
       if ((start != "" || end != "") && match($0, /[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}/)) {
-        ts = substr($0, RSTART, 19); gsub(/ /, "T", ts)
-        if (start != "" && ts < start) next
-        if (end != "" && ts >= end) next
+        ep = epoch_at(RSTART)
+        if (start != "" && ep < start) next
+        if (end != "" && ep >= end) next
       }
       print
     }' "$log"

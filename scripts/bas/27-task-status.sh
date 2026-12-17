@@ -4,7 +4,8 @@
 # Reports ONLY the current task (named numeric id matched EXACTLY against the cf tasks id column, else
 # the latest row) and only ITS log lines. Real CF v8 log lines are keyed by task NAME, not id:
 # `[APP/TASK/<task-name>/0]`, and names were not unique for manual launches, so lines are also limited
-# to the task row's start time when the row carries one. An old "exit code 2" line from an earlier
+# to the task row's start time (real `cf tasks` rows carry it in RFC1123, e.g. `Thu, 17 Dec 2026
+# 10:00:00 UTC`, parsed to epoch in common.sh). An old "exit code 2" line from an earlier
 # same-name task therefore cannot condemn a clean current run. Snapshot + scoped lines go to a fresh log.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -48,13 +49,13 @@ if [ -z "$current_line" ]; then
   rm -f "$tasks_tmp" "$logs_tmp" "$scoped_tmp"; exit 1
 fi
 state="$(task_state_of "$current_line")"
-start_iso="$(task_start_of_line "$current_line")"
+start_epoch="$(task_start_epoch_of_line "$current_line")"
 echo "Current task: $want_id (name $want_name)"
 echo "State: ${state:-unknown}"
 echo "$current_line"
 
-end_iso=""; [ -n "$start_iso" ] && end_iso="$(task_next_start "$tasks_tmp" "$start_iso")"
-filter_task_log_lines "$logs_tmp" "$want_name" "$start_iso" "$end_iso" > "$scoped_tmp" || true
+end_epoch=""; [ -n "$start_epoch" ] && end_epoch="$(task_next_start "$tasks_tmp" "$start_epoch")"
+filter_task_log_lines "$logs_tmp" "$want_name" "$start_epoch" "$end_epoch" > "$scoped_tmp" || true
 step "Log lines for current task $want_id (name $want_name) only"
 if [ -s "$scoped_tmp" ]; then
   tail -n 30 "$scoped_tmp" | cut -c1-300

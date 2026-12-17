@@ -7,8 +7,12 @@
 # a `cf tasks` row found in the same file (or a live `cf tasks` when available) to the task NAME, then
 # scoped to `[APP/TASK/<name>/0]` lines at/after that row's start; a task name scopes by that prefix;
 # any other id scopes by literal text in body lines. The file's own header run_id is used as an auto
-# scope ONLY when it also occurs outside the header lines - so an attempt log is never reduced to its
-# header line with its error body filtered out. With no saved log it falls back to a recent snapshot
+# scope ONLY when it also occurs in body lines - excluding both the `run_id=` header line AND the
+# final_summary footer lines (`Run ID: <id>`, `Attempt log: <path>`) that every completed attempt log
+# carries, so a finished attempt log is never reduced to header+footer with its body filtered out.
+# An EXPLICIT scope always wins: the whole-file safety net below applies only to the auto/unscoped
+# case, and an explicit scope with no outcome marker reports UNKNOWN for that scope only (another
+# task's error in the same file is never borrowed). With no saved log it falls back to a recent snapshot
 # labelled HISTORICAL/UNSCOPED (it may mix runs) and never reported as a current verdict.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -50,6 +54,7 @@ apply_scope() { # label: build scoped_tmp from the current scope resolution; $wo
   say "Scoped to $scope ($scope_label): findings below are from its lines only."
 }
 
+explicit_scope=0; [ -n "$scope" ] && explicit_scope=1
 if [ -n "$scope" ]; then
   case "$scope" in
     *[!0-9]*)
@@ -73,7 +78,7 @@ if [ -n "$scope" ]; then
         [ -n "$row_tmp" ] && rm -f "$row_tmp"
         no_scoped_lines "no cf tasks row with id $scope in $src (exact first-column match) and none could be read live, so its name-keyed log lines cannot be identified without substring guessing." "Use the task name (from 20-status.sh / 27-task-status.sh), or pass the log saved by 27-task-status.sh which contains the cf tasks snapshot."
       fi
-      tname="$(task_name_of_line "$row")"; tstart="$(task_start_of_line "$row")"
+      tname="$(task_name_of_line "$row")"; tstart="$(task_start_epoch_of_line "$row")"
       tend=""; [ -n "$tstart" ] && tend="$(task_next_start "$rows_file" "$tstart")"
       [ -n "$row_tmp" ] && rm -f "$row_tmp"
       scope_label="task $scope (name $tname)"
@@ -81,27 +86,34 @@ if [ -n "$scope" ]; then
       ;;
   esac
 elif [ -n "$header" ]; then
-  # Auto-scope only when the header run_id occurs OUTSIDE the header lines. Matching the header line
-  # itself would trivially succeed and filter the whole body out (an attempt log's own errors lost).
+  # Auto-scope only when the header run_id occurs in BODY lines: exclude the `run_id=` header line
+  # AND the final_summary footer (`Run ID: <id>` / `Attempt log: <path>`, appended to every completed
+  # attempt log by final_summary in common.sh). Matching either would trivially succeed and filter
+  # the whole body out (an attempt log's own errors/outcome lost).
   hdr_id="$(printf '%s\n' "$header" | sed -n 's/^run_id=//p' | head -n 1)"
-  if [ -n "$hdr_id" ] && grep -v '^run_id=' "$src" | grep -Fq "$hdr_id"; then
+  if [ -n "$hdr_id" ] && grep -v -e '^run_id=' -e '^Run ID:' -e '^Attempt log:' "$src" | grep -Fq "$hdr_id"; then
     scope="$hdr_id"; scope_label="$scope_label, scoped to header run_id $hdr_id (also present in body lines)"
     apply_scope grep -F "$scope" "$src"
   fi
 fi
 
 outcome="$(classify_content "$work")"
-# Safety net: never report empty/UNKNOWN/0 when this file's body contains errors. If scoping left no
-# recognisable outcome but the unscoped body has error markers, judge the whole file instead.
-if [ "$outcome" = "UNKNOWN" ] && grep -Eq "$ERROR_PATTERN" "$src"; then
+findings_from="this log/scope only"
+# Safety net (auto/unscoped ONLY): never report empty/UNKNOWN/0 when this file's body contains errors.
+# An EXPLICIT scope wins over it: if the explicitly scoped lines carry no outcome marker, report
+# UNKNOWN for that scope with an explicit note - another task's/run's error elsewhere in the same
+# file is never borrowed and reported as this scope's outcome.
+if [ "$outcome" = "UNKNOWN" ] && [ "$explicit_scope" = "1" ]; then
+  say "Scoped to $scope: the scoped lines carry no recognised outcome marker, so the outcome is UNKNOWN for this scope only. Errors belonging to other tasks/runs in this file are not borrowed as this scope's errors."
+elif [ "$outcome" = "UNKNOWN" ] && grep -Eq "$ERROR_PATTERN" "$src"; then
   say "The scoped lines carry no outcome, but this file's body contains errors: judging the whole file so they are not hidden."
-  work="$src"; outcome="$(classify_content "$work")"
+  work="$src"; outcome="$(classify_content "$work")"; findings_from="the whole file (auto/unscoped fallback above)"
 fi
-step "Problems (from this log/scope only, last 30)"
+step "Problems (from $findings_from, last 30)"
 grep -E "$ERROR_PATTERN" "$work" | tail -n 30 | cut -c1-400 || true
-step "Run steps (from this log/scope only, last 15)"
+step "Run steps (from $findings_from, last 15)"
 grep -E 'jod_event":"run\.(start|end|measure)' "$work" | tail -n 15 | cut -c1-300 || true
-step "Memory: highest rss_mb seen in this log/scope (the app has 512 MB; a task has 4 GB)"
+step "Memory: highest rss_mb seen in $findings_from (the app has 512 MB; a task has 4 GB)"
 grep -o '"rss_mb":[0-9.]*' "$work" | cut -d: -f2 | sort -n | tail -n 1 | sed 's/^/  /' || true
 [ -n "$scoped_tmp" ] && rm -f "$scoped_tmp"
 [ -n "$tmp" ] && rm -f "$tmp"

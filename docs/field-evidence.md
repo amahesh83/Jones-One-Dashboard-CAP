@@ -254,13 +254,15 @@ No live BTP access was made for this record.
 | Output | Real shape | Consequence for the BAS scripts |
 |---|---|---|
 | `cf run-task <app> --name X ...` | Prints `task name:   X` and a **numeric** `task id:     3` (the task sequence id). There is no GUID / `task guid:` line. | `26-run-task.sh` parses that numeric id from the launch's own output only; nothing is scraped from a whole log that also holds an earlier `cf tasks` snapshot |
-| `cf tasks <app>` | Table rows `id name state start time command`, numeric first column | Rows are matched by exact first column (`awk '$1 == id'`); substring-grepping a numeric id also matches digits inside timestamps and other rows |
-| `cf logs <app> --recent` task lines | `<timestamp> [APP/TASK/<task-name>/0] OUT ...`, keyed by task **name**, which is not unique across launches | `26-run-task.sh` launches with a unique name per attempt (`load-next-<UTC timestamp>-<pid>-<random>`); `27`/`21`/`23` scope by the exact `[APP/TASK/<name>/0]` prefix, plus the task row's start time as a window when the row carries an ISO timestamp, so an earlier same-name task's lines are excluded |
+| `cf tasks <app>` | Table rows `id name state start time command`, numeric first column; the start time is **RFC1123** (`Thu, 17 Dec 2026 10:00:00 UTC` - CLI v8.7.9 `command/v7/tasks_command.go` formats it with `t.Format(time.RFC1123)`), never ISO | Rows are matched by exact first column (`awk '$1 == id'`); substring-grepping a numeric id also matches digits inside timestamps and other rows. The start window parses the RFC1123 time to epoch seconds (ISO rows still accepted) - an ISO-only parser never matches a real row |
+| `cf logs <app> --recent` task lines | `<timestamp> [APP/TASK/<task-name>/0] OUT ...`, keyed by task **name**, which is not unique across launches; log timestamps carry their own UTC offset | `26-run-task.sh` launches with a unique name per attempt (`load-next-<UTC timestamp>-<pid>-<random>`); `27`/`21`/`23` scope by the exact `[APP/TASK/<name>/0]` prefix, plus the task row's RFC1123 start time as an epoch window (each log line's offset honoured), so an earlier same-name task's lines are excluded |
 
 ## Search record (CF shapes above)
 
 Sources: Cloud Foundry task documentation and CLI v8 `run-task`/`tasks` reference output quoted in
-the PR #248 review (comment 7793938708). Live verification in BAS is still the owner's first real run.
+the PR #248 reviews (comments 7793938708 and 7794639662; the latter cites CLI v8.7.9
+`command/v7/tasks_command.go` `t.Format(time.RFC1123)` for the `cf tasks` start-time shape above).
+Live verification in BAS is still the owner's first real run.
 
 **Search record for this evidence slice:** checked this file first; then the reference commit's
 `docs/metric-definitions.md`, `docs/data-dictionary-tst-first-run.md`,

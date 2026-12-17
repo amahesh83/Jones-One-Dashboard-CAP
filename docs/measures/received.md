@@ -60,3 +60,5 @@ F7 keeps the STOPs: malformed values (currency, date, amount), blank amounts, am
 ## Parity
 
 Synthetic events and expected values are in `parity/received/`. They include document rounding before foreign conversion, indirect rates with non-unit factors, same-currency lines carrying an unused rate, zero BPMNG, and a credit rounded to zero. Expected event strings follow the reference collector's `unsigned_zero` normalization. The calculation is a pure event valuation; inclusion/category/date filtering and SAP field extraction belong to the later load/wiring step. Reference tests: `tests/test_po_line_publish.py` (goods receipt valuation, zero handling, and rate cases), `tests/test_money_publish_guard.py` (currency rounding).
+
+Independent benchmark SQL (owner-run, read-only, NOT APPLIED): [received-benchmark.sql](../runbooks/received-benchmark.sql).

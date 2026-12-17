@@ -192,6 +192,7 @@ function AppliedScope({ view, summary, coverage }) {
           Data version {summary.version} · supplier-class request pinned to this version · published coverage: {coverage}
         </p>
       )}
+      <p className="supplier-classes-synthetic" role="note">Synthetic calculation · not certified or reconciled to SAP</p>
     </section>
   );
 }
@@ -314,7 +315,6 @@ function Page({ view }) {
 
   const overview = (
     <>
-      <p className="supplier-classes-synthetic" role="note">Synthetic calculation · not certified or reconciled to SAP</p>
       {statusBlock}
       {summary && (
         <p role="note" className="supplier-classes-hint">
@@ -379,10 +379,11 @@ function Page({ view }) {
       {statusBlock}
       <p role="note" className="supplier-classes-hint">
         Supplier-class buckets have no export function in the Invoiced service. The Invoiced export covers invoice Lines,
-        not supplier-class buckets, so no export file is created on this page.
+        not supplier-class buckets, so no export file is created on this page. Use the Invoiced report&apos;s Exports tab
+        for invoice Lines.
       </p>
       <p>
-        <a className="btn ghost sm" href="#/report/invoiced/exports">Open the Invoiced report exports</a>
+        <a className="btn ghost sm" href="#/report/invoiced">Open the Invoiced report</a>
       </p>
     </section>
   );

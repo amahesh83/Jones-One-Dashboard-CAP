@@ -197,13 +197,14 @@ test('Spend by supplier class names companies the service has not loaded yet', a
   await expect(panel.getByText('777.123400 BHD')).toBeVisible();
 });
 
-test('Spend by supplier class keeps the exact class rows on Rows and points Exports at the Invoiced exports', async ({ page }) => {
+test('Spend by supplier class keeps the exact class rows on Rows and points Exports at the Invoiced report', async ({ page }) => {
   await mockInvoiced(page);
   const panel = await openSupplierClasses(page);
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
 
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByText('Synthetic calculation · not certified or reconciled to SAP')).toBeVisible();
   await expect(panel.getByText(
     'Showing 4 supplier class rows in 2 groups, as returned. All rows are shown; there is no paging.',
   )).toBeVisible();
@@ -217,8 +218,8 @@ test('Spend by supplier class keeps the exact class rows on Rows and points Expo
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByText(/Invoiced export covers invoice Lines,\s+not supplier-class buckets/)).toBeVisible();
-  await expect(panel.getByRole('link', { name: 'Open the Invoiced report exports' }))
-    .toHaveAttribute('href', '#/report/invoiced/exports');
+  await expect(panel.getByRole('link', { name: 'Open the Invoiced report' }))
+    .toHaveAttribute('href', '#/report/invoiced');
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Export Excel' })).toHaveCount(0);
 });

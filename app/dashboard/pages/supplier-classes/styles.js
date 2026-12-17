@@ -12,7 +12,7 @@ export default `
 .supplier-classes-error { color: var(--error-text); font-size: 11px; line-height: 1.5; }
 .supplier-classes-error .btn { margin-left: 6px; }
 .supplier-classes-chips { margin-bottom: var(--s4); }
-.report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
+.supplier-classes .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 .supplier-classes-chart-card { min-width: 0; margin: 0 0 16px; padding: 15px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .supplier-classes-chart-card h2 { margin: 0 0 5px; font-size: 14px; }
 .supplier-classes-chart { display: grid; gap: 7px; margin-top: 10px; }

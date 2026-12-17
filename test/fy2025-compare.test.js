@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { IdentityError, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic } from '../load/diagnose-fy2025.ts';
+import { IdentityError, main, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic } from '../load/diagnose-fy2025.ts';
 import { receivedExceptionRecord } from '../srv/received-exceptions.ts';
 
 const model = await cds.load('db');
@@ -435,6 +435,31 @@ test('a capped read over the row cap is BLOCKED truncated, never a partial PASS'
 
 test('--basis is not accepted: Q2 always reports both bases', () => {
   assert.throws(() => parseArgs(['--run', randomUUID(), '--company', 'SA01', '--basis', 'DOCUMENT']), IdentityError);
+});
+
+test('main() loads the compiled model like the task entry (cds.load(\'*\'), not \'db\')', async () => {
+  // The deployed droplet has the compiled model, not db/ sources, so cds.load('db') crashes there
+  // (load/task.ts main() uses cds.load('*') then compile.for.nodejs + connect.to('db'), the same path
+  // asserted here by stubbing cds.load/connect on the shared cds singleton main() uses).
+  const originalLoad = cds.load;
+  const originalConnectTo = cds.connect.to;
+  const loadArgs = [];
+  cds.load = async (...loadCallArgs) => {
+    loadArgs.push(loadCallArgs[0]);
+    return originalLoad.apply(cds, loadCallArgs);
+  };
+  cds.connect.to = async () => ({
+    run: async () => { throw new Error('synthetic: no database behind the stub'); },
+    disconnect: async () => undefined,
+  });
+  try {
+    const code = await main(['--run', randomUUID(), '--company', 'SA01', '--year', '2025', '--sections', 'q3']);
+    assert.equal(code, 2, 'the stub database fails the identity read as BLOCKED, after the model load');
+    assert.deepEqual(loadArgs, ['*'], 'main() must load the compiled model the way load/task.ts does');
+  } finally {
+    cds.load = originalLoad;
+    cds.connect.to = originalConnectTo;
+  }
 });
 
 test('output carries no document keys or amounts', async () => {

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { IdentityError, main, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic } from '../load/diagnose-fy2025.ts';
+import { compareQ6Group, compareQ6Groups, IdentityError, main, netBuildContributions, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic, summarizeQ6Companies } from '../load/diagnose-fy2025.ts';
 import { receivedExceptionRecord } from '../srv/received-exceptions.ts';
 
 const model = await cds.load('db');
@@ -459,6 +459,415 @@ test('main() loads the compiled model like the task entry (cds.load(\'*\'), not 
   } finally {
     cds.load = originalLoad;
     cds.connect.to = originalConnectTo;
+  }
+});
+
+// --- Q6: control-aggregation comparison (synthetic control/app groups only, internal amounts) ---
+const q6Group = (extra = {}) => ({
+  company_code: 'SA01', basis: 'DOCUMENT', currency: 'GBP', count: 2, total: '12345.67',
+  category: 'PO', period: '2025-03', ...extra,
+});
+
+test('Q6 (a): equal counts and amounts give true booleans, per group and in the per-basis summary', () => {
+  const control = [q6Group()];
+  const app = [q6Group({ total: '12345.670' })]; // exact decimal compare: same value, other scale
+  assert.deepEqual(compareQ6Group(control[0], app[0]), {
+    controlPresent: true, appPresent: true, countsEqual: true, amountsEqual: true,
+    signOnly: false, controlOnly: false, appOnly: false,
+  });
+  const summary = compareQ6Groups(control, app, 'SA01').DOCUMENT;
+  assert.equal(summary.groups, 1);
+  assert.equal(summary.countsEqual, true);
+  assert.equal(summary.amountsEqual, true);
+  assert.equal(summary.countsEqualGroups, 1);
+  assert.equal(summary.amountsEqualGroups, 1);
+  assert.equal(summary.signOnlyGroups, 0);
+});
+
+test('Q6 (b): equal counts with a differing amount is countsEqual true and amountsEqual false', () => {
+  const cmp = compareQ6Group(q6Group(), q6Group({ total: '12340.67' }));
+  assert.equal(cmp.countsEqual, true);
+  assert.equal(cmp.amountsEqual, false);
+  assert.equal(cmp.signOnly, false);
+  const summary = compareQ6Groups([q6Group()], [q6Group({ total: '12340.67' })], 'SA01').DOCUMENT;
+  assert.equal(summary.countsEqualGroups, 1);
+  assert.equal(summary.amountsEqualGroups, 0);
+  assert.equal(summary.countsEqual, true);
+  assert.equal(summary.amountsEqual, false);
+});
+
+test('Q6 (c): absolute-equal amounts with opposite signs are a sign-only difference', () => {
+  const cmp = compareQ6Group(q6Group({ total: '-12345.67' }), q6Group());
+  assert.equal(cmp.countsEqual, true);
+  assert.equal(cmp.amountsEqual, false);
+  assert.equal(cmp.signOnly, true);
+  const summary = compareQ6Groups([q6Group({ total: '-12345.67' })], [q6Group()], 'SA01').DOCUMENT;
+  assert.equal(summary.signOnlyGroups, 1);
+  assert.equal(summary.amountsEqualGroups, 0);
+});
+
+test('Q6 (d): control-only and app-only groups are detected on each side', () => {
+  assert.equal(compareQ6Group(q6Group(), undefined).controlOnly, true);
+  assert.equal(compareQ6Group(undefined, q6Group()).appOnly, true);
+  const summary = compareQ6Groups(
+    [q6Group(), q6Group({ currency: 'EUR', count: 1, total: '10.00' })],
+    [q6Group(), q6Group({ currency: 'USD', count: 1, total: '10.00' })],
+    'SA01',
+  ).DOCUMENT;
+  assert.equal(summary.groups, 3);
+  assert.equal(summary.controlOnlyGroups, 1);
+  assert.equal(summary.appOnlyGroups, 1);
+  assert.equal(summary.countsEqual, false);
+  assert.equal(summary.amountsEqual, false);
+});
+
+test('Q6 (e): a non-PO category in the control is detected pre-cohort and gone post-cohort', () => {
+  const control = [
+    q6Group({ count: 1, total: '100.00' }),
+    q6Group({ count: 1, total: '50.00', category: 'CONTRACT' }), // contamination, same basis/currency
+  ];
+  const app = [q6Group({ count: 1, total: '100.00' })];
+  const pre = compareQ6Groups(control, app, 'SA01').DOCUMENT;
+  assert.equal(pre.amountsEqual, false, 'pre-cohort the contaminated control does not match');
+  assert.equal(pre.countsEqual, false);
+  const post = compareQ6Groups(control, app, 'SA01', { year: '2025', category: 'PO' }).DOCUMENT;
+  assert.equal(post.amountsEqual, true, 'post-cohort the non-PO group is restricted out');
+  assert.equal(post.countsEqual, true);
+  assert.equal(post.groups, 1);
+});
+
+test('Q6 (f): summaries and group comparisons carry no amounts, currencies, or keys', () => {
+  const control = [q6Group({ total: '-12345.67' }), q6Group({ currency: 'EUR', total: '777.00' })];
+  const app = [q6Group()];
+  const serialized = JSON.stringify({
+    summary: compareQ6Groups(control, app, 'SA01'),
+    postCohort: compareQ6Groups(control, app, 'SA01', { year: '2025', category: 'PO' }),
+    group: compareQ6Group(control[0], app[0]),
+    controlOnly: compareQ6Group(control[1], undefined),
+  });
+  for (const forbidden of ['12345.67', '-12345.67', '777.00', 'GBP', 'EUR', PO, RECEIPT]) {
+    assert.ok(!serialized.includes(forbidden), `Q6 output must not contain ${forbidden}`);
+  }
+});
+
+test('Q6: the app canonical net groups replicate the measures build aggregation (unsigned net, both legs)', () => {
+  // One valued PO line plus one contract line, in another company too: per committed.ts:132-142 /
+  // openCommitment.ts:161-175 the build net counts each line once per leg at its unsigned net.
+  const lines = [
+    { company_code: 'SA01', document_category: 'PO', document_date: '2025-03-15', net_document: '100.00', currency_document: 'GBP', net_local: '110.00', currency_local: 'EUR' },
+    { company_code: 'SA01', document_category: 'CONTRACT', document_date: '2025-04-15', net_document: '50.00', currency_document: 'GBP', net_local: '55.00', currency_local: 'EUR' },
+    { company_code: 'SA02', document_category: 'PO', document_date: '2025-03-15', net_document: '9.00', currency_document: 'GBP', net_local: '9.00', currency_local: 'EUR' },
+  ];
+  const app = netBuildContributions(lines, 'SA01');
+  assert.equal(app.length, 4, 'two SA01 lines x DOCUMENT/LOCAL legs; SA02 stays out');
+  const summary = compareQ6Groups(
+    [
+      { company_code: 'SA01', basis: 'DOCUMENT', currency: 'GBP', count: 2, total: '150.00' },
+      { company_code: 'SA01', basis: 'LOCAL', currency: 'EUR', count: 2, total: '165.00' },
+    ],
+    app, 'SA01',
+  );
+  assert.equal(summary.DOCUMENT.amountsEqual, true);
+  assert.equal(summary.LOCAL.amountsEqual, true);
+  const post = compareQ6Groups(
+    [
+      { company_code: 'SA01', basis: 'DOCUMENT', currency: 'GBP', count: 2, total: '150.00' },
+      { company_code: 'SA01', basis: 'LOCAL', currency: 'EUR', count: 2, total: '165.00' },
+    ],
+    app, 'SA01', { year: '2025', category: 'PO' },
+  );
+  assert.equal(post.DOCUMENT.amountsEqual, false, 'post-cohort drops the CONTRACT app line too');
+});
+
+test('Q6 is opt-in: default sections stay q3,q2,q4,q5 and q6 parses only when asked', () => {
+  assert.deepEqual(argsFor(randomUUID()).sections, ['q3', 'q2', 'q4', 'q5']);
+  assert.deepEqual(argsFor(randomUUID(), [['--sections', 'q6']]).sections, ['q6']);
+  assert.throws(() => argsFor(randomUUID(), [['--sections', 'q7']]), IdentityError);
+});
+
+test('Q6: unconfigured build controls are BLOCKED naming the control, never a zero comparison', async () => {
+  const db = await emptyDb();
+  const { run_id } = await seedIdentity(db);
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {} } };
+  try {
+    const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.equal(exitCode, 2, JSON.stringify(result));
+    assert.equal(result.sections.q6.status, 'BLOCKED');
+    assert.equal(result.sections.q6.step, 'q6:committed_build');
+    assert.equal(result.sections.q6.controls.committed_build.configured, false);
+    assert.equal(result.sections.q6.controls.open_build.configured, false);
+    assert.ok(!JSON.stringify(result.sections.q6).includes('GBP'));
+  } finally {
+    cds.env.jod = saved;
+  }
+});
+
+test('Q6: configured build controls on synthetic sqlite give PASS then MISMATCH, value-free', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db, { waers: 'GBP' });
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: SOURCE, CURRKEY: 'GBP', CURRDEC: 2 }));
+  await seedPo(db, load_id, { items: ['00010', '00020'] }); // two valued lines, NETWR 100.00 each, PO currency = company currency
+  await db.run('CREATE TABLE Q6_COMMITTED_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  await db.run('CREATE TABLE Q6_OPEN_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+    await db.run(`INSERT INTO ${table} VALUES ('SA01','DOCUMENT','GBP',2,'200.00'),('SA01','LOCAL','GBP',2,'200.00'),('SA02','DOCUMENT','GBP',9,'999.00')`);
+  }
+  const columns = { company_code: 'COMP', basis: 'BAS', currency: 'CCY', count: 'N_LINES', total: 'NET_TOT' };
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {
+    committed_build: { relation: 'Q6_COMMITTED_T', columns },
+    open_build: { relation: 'Q6_OPEN_T', columns },
+  } } };
+  try {
+    const pass = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.equal(pass.exitCode, 0, JSON.stringify(pass.result));
+    assert.equal(pass.result.sections.q6.status, 'PASS');
+    assert.equal(pass.result.sections.q6.controls.committed_build.configured, true);
+    assert.equal(pass.result.sections.q6.controls.open_build.configured, true);
+    assert.equal(pass.result.sections.q6.controls.committed_build.relationRows, 3, 'SA02 group is counted in the relation but filtered out of the comparison');
+    assert.equal(pass.result.sections.q6.measures.committed.preCohort.DOCUMENT.amountsEqual, true);
+    assert.equal(pass.result.sections.q6.measures.committed.postCohort.LOCAL.countsEqual, true);
+    assert.equal(pass.result.sections.q6.measures.open.preCohort.DOCUMENT.amountsEqual, true);
+    const passText = JSON.stringify(pass.result.sections.q6);
+    // `measures` stay currency-free; the currency code may appear only as a `companies.diffs`
+    // group key (SA02 diverges there), never as an amount anywhere.
+    const passMeasures = JSON.stringify(pass.result.sections.q6.measures);
+    assert.ok(!passMeasures.includes('GBP'), 'configured Q6 measures output must not contain GBP');
+    for (const forbidden of ['200.00', '999.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO]) {
+      assert.ok(!passText.includes(forbidden), `configured Q6 PASS output must not contain ${forbidden}`);
+    }
+    await db.run("UPDATE Q6_COMMITTED_T SET NET_TOT = '199.00' WHERE COMP = 'SA01' AND BAS = 'DOCUMENT'");
+    const bad = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.equal(bad.exitCode, 1, JSON.stringify(bad.result));
+    assert.equal(bad.result.status, 'MISMATCH');
+    assert.equal(bad.result.sections.q6.status, 'MISMATCH');
+    assert.equal(bad.result.sections.q6.measures.committed.preCohort.DOCUMENT.countsEqual, true);
+    assert.equal(bad.result.sections.q6.measures.committed.preCohort.DOCUMENT.amountsEqual, false);
+    assert.equal(bad.result.sections.q6.measures.open.preCohort.DOCUMENT.amountsEqual, true, 'the untouched open_build control still matches');
+    const badText = JSON.stringify(bad.result.sections.q6);
+    const badMeasures = JSON.stringify(bad.result.sections.q6.measures);
+    assert.ok(!badMeasures.includes('GBP'), 'configured Q6 measures output must not contain GBP');
+    for (const forbidden of ['199.00', '200.00', '999.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO]) {
+      assert.ok(!badText.includes(forbidden), `configured Q6 MISMATCH output must not contain ${forbidden}`);
+    }
+  } finally {
+    cds.env.jod = saved;
+  }
+});
+
+test("Q6: the row cap applies to the requested company's ledger lines, not the whole cohort", async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db, { waers: 'GBP' });
+  await db.run(INSERT.into('jod.raw.T001').entries({ load_id, source: SOURCE, MANDT: '300', BUKRS: 'SA02', WAERS: 'GBP' }));
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: SOURCE, CURRKEY: 'GBP', CURRDEC: 2 }));
+  await seedPo(db, load_id, { items: ['00010'] }); // SA01: 1 valued ledger line
+  await seedPo(db, load_id, { ebeln: '4500009004', company: 'SA02', items: ['00010', '00020', '00030'] }); // SA02: 3 valued lines
+  await db.run('CREATE TABLE Q6_COMMITTED_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  await db.run('CREATE TABLE Q6_OPEN_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+    await db.run(`INSERT INTO ${table} VALUES ('SA01','DOCUMENT','GBP',1,'100.00'),('SA01','LOCAL','GBP',1,'100.00')`);
+  }
+  const columns = { company_code: 'COMP', basis: 'BAS', currency: 'CCY', count: 'N_LINES', total: 'NET_TOT' };
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {
+    committed_build: { relation: 'Q6_COMMITTED_T', columns },
+    open_build: { relation: 'Q6_OPEN_T', columns },
+  } } };
+  try {
+    // rowCap 2 against 4 ledger lines in total: SA01's own 1 line is under the cap, so the whole-cohort
+    // count must not block it (this is the live q6:row-cap failure this guards).
+    const pass = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '', rowCap: 2 });
+    assert.equal(pass.exitCode, 0, JSON.stringify(pass.result));
+    assert.equal(pass.result.sections.q6.status, 'PASS');
+    // SA02's own 3 lines exceed the same cap, so it is still BLOCKED on its own lines.
+    for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+      await db.run(`DELETE FROM ${table}`);
+      await db.run(`INSERT INTO ${table} VALUES ('SA02','DOCUMENT','GBP',3,'300.00'),('SA02','LOCAL','GBP',3,'300.00')`);
+    }
+    const sa02Args = parseArgs(['--run', run_id, '--company', 'SA02', '--year', '2025', '--sections', 'q6']);
+    const blocked = await runDiagnostic(db, sa02Args, { refPrefix: '', rowCap: 2 });
+    assert.equal(blocked.exitCode, 2, JSON.stringify(blocked.result));
+    assert.equal(blocked.result.status, 'BLOCKED');
+    assert.equal(blocked.result.blockedStep, 'q6:row-cap');
+    assert.equal(blocked.result.sections.q6.status, 'BLOCKED');
+    assert.equal(blocked.result.sections.q6.step, 'q6:row-cap');
+    assert.equal(blocked.result.sections.q6.truncated, true);
+  } finally {
+    cds.env.jod = saved;
+  }
+});
+
+test('Q6 all-companies: exactly the mismatching companies are listed, value-free, and the cap only trims the list', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db, { waers: 'GBP' });
+  for (const company of ['SA02', 'SA03']) {
+    await db.run(INSERT.into('jod.raw.T001').entries({ load_id, source: SOURCE, MANDT: '300', BUKRS: company, WAERS: 'GBP' }));
+  }
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: SOURCE, CURRKEY: 'GBP', CURRDEC: 2 }));
+  // One valued ledger line each (NETWR 100.00, document and local currency GBP), like the PASS case above.
+  await seedPo(db, load_id, { items: ['00010'] }); // SA01: matches both controls exactly
+  await seedPo(db, load_id, { ebeln: '4500009005', company: 'SA02', items: ['00010'] }); // SA02: count differs
+  await seedPo(db, load_id, { ebeln: '4500009006', company: 'SA03', items: ['00010'] }); // SA03: amount differs only
+  await db.run('CREATE TABLE Q6_COMMITTED_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  await db.run('CREATE TABLE Q6_OPEN_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+    await db.run(`INSERT INTO ${table} VALUES `
+      + "('SA01','DOCUMENT','GBP',1,'100.00'),('SA01','LOCAL','GBP',1,'100.00'),"
+      + "('SA02','DOCUMENT','GBP',2,'100.00'),('SA02','LOCAL','GBP',2,'100.00'),"
+      + "('SA03','DOCUMENT','GBP',1,'99.00'),('SA03','LOCAL','GBP',1,'99.00')");
+  }
+  const columns = { company_code: 'COMP', basis: 'BAS', currency: 'CCY', count: 'N_LINES', total: 'NET_TOT' };
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {
+    committed_build: { relation: 'Q6_COMMITTED_T', columns },
+    open_build: { relation: 'Q6_OPEN_T', columns },
+  } } };
+  try {
+    const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    // The requested company's own comparison still drives the status: SA01 matches, so this is a PASS
+    // even though other companies diverge (exactly the live situation this summary exists to explain).
+    assert.equal(exitCode, 0, JSON.stringify(result));
+    assert.equal(result.sections.q6.status, 'PASS');
+    assert.equal(result.sections.q6.measures.committed.preCohort.DOCUMENT.amountsEqual, true, 'per-company fields intact');
+    const companies = result.sections.q6.companies;
+    assert.equal(companies.total, 3, 'SA01, SA02 and SA03 are the control/app union');
+    assert.equal(companies.mismatched, 2);
+    assert.deepEqual(companies.first.map((c) => c.company), ['SA02', 'SA03'], 'only the mismatching companies, sorted; matching SA01 is not listed');
+    assert.deepEqual(companies.first[0].committed.DOCUMENT, {
+      groups: 1, countsEqual: false, amountsEqual: true,
+      signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+      diffs: [{
+        currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 2, appCount: 1,
+        countsEqual: false, amountsEqual: true, signOnly: false,
+      }],
+    }, 'SA02: count mismatch, amount still equal, first diverging group carries counts only');
+    assert.deepEqual(companies.first[0].open.LOCAL, {
+      groups: 1, countsEqual: false, amountsEqual: true,
+      signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+      diffs: [{
+        currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 2, appCount: 1,
+        countsEqual: false, amountsEqual: true, signOnly: false,
+      }],
+    });
+    assert.deepEqual(companies.first[1].committed.DOCUMENT, {
+      groups: 1, countsEqual: true, amountsEqual: false,
+      signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+      diffs: [{
+        currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 1,
+        countsEqual: true, amountsEqual: false, signOnly: false,
+      }],
+    }, 'SA03: amount-only mismatch, counts still equal');
+    assert.deepEqual(companies.first[1].open.LOCAL, {
+      groups: 1, countsEqual: true, amountsEqual: false,
+      signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+      diffs: [{
+        currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 1,
+        countsEqual: true, amountsEqual: false, signOnly: false,
+      }],
+    });
+    const text = JSON.stringify(companies);
+    // The currency code is an allowed group key inside `diffs`; amounts, relation names and
+    // document keys must never appear.
+    assert.ok(text.includes('"currency":"GBP"'), 'currency code is allowed as the diff group key');
+    for (const forbidden of ['100.00', '99.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO, '4500009005', '4500009006']) {
+      assert.ok(!text.includes(forbidden), `all-companies output must not contain ${forbidden}`);
+    }
+    // The injected cap trims only the reported list; the exact totals survive.
+    const capped = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '', maxReportedCompanies: 1 });
+    assert.equal(capped.result.sections.q6.companies.total, 3);
+    assert.equal(capped.result.sections.q6.companies.mismatched, 2);
+    assert.deepEqual(capped.result.sections.q6.companies.first.map((c) => c.company), ['SA02']);
+    await assert.rejects(
+      runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '', maxReportedCompanies: -1 }),
+      IdentityError,
+    );
+  } finally {
+    cds.env.jod = saved;
+  }
+});
+
+test('Q6 all-companies diffs: count-only and amount-only diverging groups listed with counts and booleans only', () => {
+  const line = (company_code, currency_document, net_document, net_local) => ({
+    company_code, document_category: 'PO', document_date: '2025-03-15',
+    net_document, currency_document, net_local, currency_local: 'EUR',
+  });
+  const appLines = [
+    line('XX01', 'GBP', '50.00', '55.00'),
+    line('XX01', 'GBP', '50.00', '55.00'),
+    line('XX01', 'USD', '98765.43', '111.00'),
+    line('XX01', 'CHF', '33.33', '44.00'),
+    line('XX02', 'GBP', '10.00', '11.00'),
+  ];
+  const ctrl = (company_code, basis, currency, count, total) => ({ company_code, basis, currency, count, total });
+  const committed = [
+    // XX01 committed: GBP count-only, USD amount-only, CHF sign-only; LOCAL agrees exactly.
+    ctrl('XX01', 'DOCUMENT', 'GBP', 1, '100.00'),
+    ctrl('XX01', 'DOCUMENT', 'USD', 1, '98765.44'),
+    ctrl('XX01', 'DOCUMENT', 'CHF', 1, '-33.33'),
+    ctrl('XX01', 'LOCAL', 'EUR', 4, '265.00'),
+    ctrl('XX02', 'DOCUMENT', 'GBP', 1, '10.00'),
+    ctrl('XX02', 'LOCAL', 'EUR', 1, '11.00'),
+  ];
+  const open = [
+    ctrl('XX01', 'DOCUMENT', 'GBP', 2, '100.00'),
+    ctrl('XX01', 'DOCUMENT', 'USD', 1, '98765.43'),
+    ctrl('XX01', 'DOCUMENT', 'CHF', 1, '33.33'),
+    ctrl('XX01', 'LOCAL', 'EUR', 4, '265.00'),
+    ctrl('XX02', 'DOCUMENT', 'GBP', 1, '10.00'),
+    ctrl('XX02', 'LOCAL', 'EUR', 1, '11.00'),
+  ];
+  const summary = summarizeQ6Companies({ committed, open }, appLines);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.mismatched, 1);
+  assert.deepEqual(summary.first.map((c) => c.company), ['XX01'], 'matching XX02 is not listed, so carries no diffs');
+  const [xx01] = summary.first;
+  assert.deepEqual(xx01.committed.DOCUMENT.diffs, [
+    { currency: 'CHF', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 1, countsEqual: true, amountsEqual: false, signOnly: true },
+    { currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 2, countsEqual: false, amountsEqual: true, signOnly: false },
+    { currency: 'USD', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 1, countsEqual: true, amountsEqual: false, signOnly: false },
+  ], 'sorted by currency; count-only, amount-only and sign-only groups each keep their booleans');
+  assert.deepEqual(xx01.committed.LOCAL.diffs, [], 'an agreeing basis in a mismatching company has no diffs');
+  assert.deepEqual(xx01.open.DOCUMENT.diffs, []);
+  assert.deepEqual(xx01.open.LOCAL.diffs, []);
+  for (const entry of xx01.committed.DOCUMENT.diffs) {
+    assert.deepEqual(Object.keys(entry).sort(),
+      ['amountsEqual', 'appCount', 'appGroups', 'controlCount', 'controlGroups', 'countsEqual', 'currency', 'signOnly'],
+      'a diff carries exactly the counts/booleans group-key shape, no amount field');
+  }
+  const text = JSON.stringify(summary);
+  assert.ok(text.includes('"currency":"GBP"'), 'the currency code itself is the allowed group key');
+  for (const forbidden of ['98765.43', '98765.44', '-33.33', '33.33', '265.00', '100.00', '2025-03', PO, RECEIPT]) {
+    assert.ok(!text.includes(forbidden), `diffs output must not contain ${forbidden}`);
+  }
+});
+
+test('Q6 all-companies diffs: at most 3 groups sorted by currency, only-on-one-side groups report 1/0', () => {
+  const ctrl = (basis, currency, count, total) => ({ company_code: 'XX03', basis, currency, count, total });
+  const appLines = [{
+    company_code: 'XX03', document_category: 'PO', document_date: '2025-03-15',
+    net_document: '70.00', currency_document: 'AED', net_local: '71.00', currency_local: 'EUR',
+  }];
+  const committed = [
+    ctrl('DOCUMENT', 'AUD', 7, '10.00'),
+    ctrl('DOCUMENT', 'CAD', 1, '10.00'),
+    ctrl('DOCUMENT', 'DKK', 1, '10.00'),
+    ctrl('DOCUMENT', 'GBP', 1, '10.00'),
+    ctrl('DOCUMENT', 'USD', 1, '10.00'),
+  ];
+  const open = [ctrl('DOCUMENT', 'AED', 1, '70.00'), ctrl('LOCAL', 'EUR', 1, '71.00')];
+  const summary = summarizeQ6Companies({ committed, open }, appLines);
+  assert.equal(summary.mismatched, 1);
+  const diffs = summary.first[0].committed.DOCUMENT.diffs;
+  assert.equal(diffs.length, 3, 'capped at 3 diverging groups');
+  assert.deepEqual(diffs, [
+    { currency: 'AED', controlGroups: 0, appGroups: 1, controlCount: 0, appCount: 1, countsEqual: false, amountsEqual: false, signOnly: false },
+    { currency: 'AUD', controlGroups: 1, appGroups: 0, controlCount: 7, appCount: 0, countsEqual: false, amountsEqual: false, signOnly: false },
+    { currency: 'CAD', controlGroups: 1, appGroups: 0, controlCount: 1, appCount: 0, countsEqual: false, amountsEqual: false, signOnly: false },
+  ], 'deterministic currency order; app-only and control-only groups state 1/0 with their count');
+  const text = JSON.stringify(summary);
+  for (const forbidden of ['10.00', '70.00', '71.00', '2025-03']) {
+    assert.ok(!text.includes(forbidden), `diffs output must not contain ${forbidden}`);
   }
 });
 

@@ -582,7 +582,8 @@ What it does, in order:
 
 What it reads: `jod.load.Runs`, `jod.raw.Loads`, `jod.raw.T001`, `jod.raw.EKKO/EKPO/EKKN`,
 `jod.load.RunProblems`, `jod.core.ReceivedEvents`, `jod.core.PaidLines`, the configured `dpc_counts`
-relation (if configured), and the `JOD_TESTREF` reference relations above. It connects with
+relation (if configured), the configured `committed_build`/`open_build` relations and the read-only
+PO ledger (Q6 only, see the Q6 section below), and the `JOD_TESTREF` reference relations above. It connects with
 `cds.connect.to('db')` from the existing runtime configuration/binding only - it reads no credential
 itself, loads only the `db` model, and **never starts the normal app startup path** (no
 `srv/server.ts` bootstrap, no web endpoint).
@@ -609,3 +610,70 @@ or a company not in the kept load). `BLOCKED` carries `blockedStep` naming the e
 that could not be verified. If the bound runtime cannot read the reference side, that is the
 reported result - the fallback is an owner-authorized aggregate-only run in the correct context,
 not another rebuild.
+
+## Q6 - control-aggregation comparison (opt-in section, prepared not authorized)
+
+Q6 exists because the app-side diagnostic proved Q3 membership exactly equal for SA01 (kept
+15,772 = reference 15,772, no diffs) while the shared PO build net controls still differ - so the
+mismatch sits in what the mapped control aggregates (amounts/grain/sign), not in missing PO rows.
+Q6 compares those aggregations directly. It is **opt-in**: `--sections q6` only. The default
+sections stay `q3,q2,q4,q5`, so default runs stay short and unchanged.
+
+```
+node load/diagnose-fy2025.ts --run <uuid> --company SA01 --year 2025 --sections q6
+```
+
+**Live execution needs authorization.** Preparing and synthetically verifying Q6 authorizes no live
+run: a live run needs Mahesh's explicit authorization of this exact plan, as for every other section
+above. Nothing here runs it.
+
+What Q6 reads (SELECT only, one company, the identity/ROW_CAP/timeout rules above reused):
+
+- The configured `committed_build` and `open_build` relations, through the same `ControlSource` the
+  measures use - `configuredControls(cds.env.jod.load.controls)` from `load/controls.ts`, which is
+  exactly `runConfig().controls` (`srv/run-service.ts:15-22`). No relation name is hardcoded in the
+  diagnostic; an unconfigured control is `BLOCKED` (`q6:committed_build` / `q6:open_build`), never a
+  zero comparison. For each control it also reports the relation's row count and the number of
+  distinct group keys (counts only; the relation name never leaves the process).
+- The app canonical unsigned-net groups for the company, from the read-only PO ledger
+  (`srv/po-ledger.ts`, the valued lines both builds verify), aggregated exactly as the build-control
+  checks aggregate: per ledger line, per DOCUMENT/LOCAL leg, count +1 and total += the unsigned net
+  (`srv/measures/committed.ts:132-142` and the identical net aggregation at
+  `srv/measures/openCommitment.ts:161-175`).
+
+What it compares, per (company, basis, currency) group - internally only - and then reports as
+booleans and counts per basis (`groups`, `countsEqualGroups`, `amountsEqualGroups`,
+`signOnlyGroups`, `controlOnlyGroups`, `appOnlyGroups`, plus `countsEqual`/`amountsEqual`
+booleans): counts equal, amounts exactly equal (exact decimal compare like `sameAmount`), present
+on one side only, and sign-only differences (absolute values equal, signs differ). It reports the
+comparison twice: **pre-cohort** (all of the company's groups, both sides) and **post-cohort**
+(both sides restricted to the documented app cohort - document year = load year, category = the
+selected category, default PO). A mapped `period` is year-filtered by `controlRows` and dropped
+upstream, so it is absent on the control side; an **unmapped** `period` is absent without any
+year filtering, and an unmapped `category` is simply unknown. Absent cohort fields are unknown
+and pass through, never guessed - so the documented "document year = load year" restriction
+holds on the control side only when `period` is mapped or the relation is itself year-scoped.
+A control that carries other categories/periods
+shows up pre-cohort and disappears post-cohort, which is exactly the grain/contamination question
+Q6 was built to answer. The section verdict is `MISMATCH` (exit 1) when either comparison is not
+fully equal for any basis/control, `BLOCKED` (exit 2) when a control is unconfigured or neither
+side has any group for a control, and `PASS` only when both comparisons fully match.
+
+Canonical-grain contract: Q6 aggregates to the app's canonical grain (company, basis, currency)
+by **summing** any extra mapped dimensions (e.g. a mapped `category`) that split one canonical
+group; duplicate canonical keys after that summing are still counted and reported (the
+`summaries` group counts, and `relationRows` vs `distinctGroupKeys` in the section output).
+Note the build differs: `verifyControls` rejects duplicate expected keys, so a control exposing
+extra keys is aggregated here but would be refused by the build.
+
+Listed-rows contract: Q6 compares the app's **raw counted lines** only - no listed-row
+adjustments or markers are applied. A `MISMATCH` may therefore be explained by listed rows
+(e.g. a mapped control relation that still includes listed lines such as a negative net or a
+blank PO currency) even where the measure's own check passes by adjustment. Cross-check with
+Q2 and the exception/listed counts before concluding a control defect.
+
+Value-free contract (stricter than the other sections): Q6 output prints only the company code
+(e.g. `SA01`), basis names, counts and booleans. It never prints a control amount, a currency, a
+category-split amount, or any document key - group keys stay inside the process and only their
+comparison outcomes leave it. Amounts are compared in-process at exact decimal precision; no
+tolerance is invented.

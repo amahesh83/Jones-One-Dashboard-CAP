@@ -13,9 +13,14 @@
 // - One company, one year, one failing Received group at a time; queries run one at a time, each with
 //   a short timeout. Keys and amounts are read only inside this process (joins, anti-joins, sums);
 //   the output carries group keys, counts and booleans only -- never a document key or an amount.
+//   Q6 output likewise carries only the company code, basis names, counts and booleans -- never an
+//   amount; the sole exception is the all-companies `diffs`, which also carries the currency code
+//   itself as an allowed group key (still never an amount, period or document key).
 // - Identity is exact: --run must resolve to exactly one Runs row and its load to exactly one Loads
 //   row. There is no fallback to "latest" anywhere. Absence is never read as zero.
 // - It runs no build: the app canonical ledger count is reported `unavailable`, never derived here.
+//   Q6 (opt-in, off by default) reads the PO ledger read-only and aggregates its unsigned net groups
+//   exactly as the measures' build-control checks do; it still writes nothing and runs no build.
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import cds from '@sap/cds';
@@ -27,7 +32,7 @@ const CATEGORY_NAME: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHE
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO: Decimal = { coefficient: 0n, scale: 0 };
 
-export type Section = 'q3' | 'q2' | 'q4' | 'q5';
+export type Section = 'q3' | 'q2' | 'q4' | 'q5' | 'q6';
 export type ExitCode = 0 | 1 | 2 | 3; // 0 PASS, 1 MISMATCH, 2 BLOCKED, 3 identity error
 
 export interface DiagnosticArgs {
@@ -45,7 +50,8 @@ export interface DiagnosticArgs {
  */
 export const ROW_CAP = 100000;
 
-const usage = 'Usage: node load/diagnose-fy2025.ts --run <uuid> --company <code> [--year YYYY] [--period YYYY-MM] [--currency CCC] [--category F] [--timeout-ms N] [--sections q3,q2,q4,q5] [--out file]';
+// Default sections stay q3,q2,q4,q5: q6 is opt-in only (`--sections q6`) so default runs stay short.
+const usage = 'Usage: node load/diagnose-fy2025.ts --run <uuid> --company <code> [--year YYYY] [--period YYYY-MM] [--currency CCC] [--category F] [--timeout-ms N] [--sections q3,q2,q4,q5|q6] [--out file]';
 
 export class IdentityError extends Error { code = 3 as ExitCode }
 export class BlockedError extends Error {
@@ -81,8 +87,8 @@ export function parseArgs(argv: string[]): DiagnosticArgs {
   const timeoutMs = Number(take('--timeout-ms') ?? '30000');
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) throw new IdentityError(`--timeout-ms must be 1000..120000. ${usage}`);
   const sections = (take('--sections') ?? 'q3,q2,q4,q5').split(',').map((s) => s.trim()) as Section[];
-  if (!sections.length || sections.some((s) => !['q3', 'q2', 'q4', 'q5'].includes(s)) || new Set(sections).size !== sections.length) {
-    throw new IdentityError(`--sections must be a subset of q3,q2,q4,q5. ${usage}`);
+  if (!sections.length || sections.some((s) => !['q3', 'q2', 'q4', 'q5', 'q6'].includes(s)) || new Set(sections).size !== sections.length) {
+    throw new IdentityError(`--sections must be a subset of q3,q2,q4,q5,q6 (default q3,q2,q4,q5; q6 opt-in). ${usage}`);
   }
   return { runId, company: company.toUpperCase(), year, period, currency, categoryCode, timeoutMs, sections, out: take('--out') };
 }
@@ -156,6 +162,310 @@ function compareKeySets(kept: string[], reference: string[]) {
   };
 }
 
+/**
+ * Q6 (control-aggregation comparison): internal-only group shape. Amounts carried here never leave
+ * the process; every exported summary is counts and booleans per basis only, except the
+ * all-companies `diffs`, which also carry the currency code as an allowed group key.
+ */
+export interface Q6Group {
+  company_code: string; basis: string; currency: string; count: number; total: string;
+  category?: string; period?: string;
+}
+
+export interface Q6LedgerLine {
+  company_code: string; document_category: string; document_date: string;
+  net_document: string; currency_document: string; net_local: string; currency_local: string;
+}
+
+export interface Q6GroupComparison {
+  controlPresent: boolean; appPresent: boolean;
+  countsEqual: boolean; amountsEqual: boolean; signOnly: boolean;
+  controlOnly: boolean; appOnly: boolean;
+}
+
+export interface Q6BasisSummary {
+  groups: number; controlGroups: number; appGroups: number;
+  countsEqual: boolean; amountsEqual: boolean;
+  countsEqualGroups: number; amountsEqualGroups: number; signOnlyGroups: number;
+  controlOnlyGroups: number; appOnlyGroups: number;
+}
+
+/** Default cap on companies reported in the all-companies Q6 summary (totals are always exact). */
+export const Q6_MAX_REPORTED_COMPANIES = 40;
+
+/** Cap on diverging groups reported per measure/basis in the all-companies Q6 summary. */
+export const Q6_MAX_DIFFS_PER_BASIS = 3;
+
+/**
+ * One diverging Q6 group (counts and booleans only): `currency` is the allowed group key;
+ * `controlGroups`/`appGroups` are 1/0 when the group exists on only one side (its count then
+ * sits on that side and is 0 on the other). No amount, period or document key is ever carried.
+ */
+export interface Q6GroupDiff {
+  currency: string; controlGroups: number; appGroups: number;
+  controlCount: number; appCount: number;
+  countsEqual: boolean; amountsEqual: boolean; signOnly: boolean;
+}
+
+/** Value-free per-basis slice of the all-companies Q6 summary: booleans and counts only,
+ * plus at most `Q6_MAX_DIFFS_PER_BASIS` diverging groups (`diffs`, sorted by currency). */
+export interface Q6CompanyBasisSummary {
+  groups: number; countsEqual: boolean; amountsEqual: boolean;
+  signOnlyGroups: number; controlOnlyGroups: number; appOnlyGroups: number;
+  diffs: Q6GroupDiff[];
+}
+
+export interface Q6CompanySummary {
+  company: string;
+  committed: Record<'DOCUMENT' | 'LOCAL', Q6CompanyBasisSummary>;
+  open: Record<'DOCUMENT' | 'LOCAL', Q6CompanyBasisSummary>;
+}
+
+/** `total` = companies in the control/app union; `mismatched` = all of them with any mismatch;
+ * `first` = at most the cap, in sorted company order. No amounts, periods or document keys, ever;
+ * a currency code appears only as the group key inside a `diffs` entry. */
+export interface Q6CompaniesSummary {
+  total: number; mismatched: number; first: Q6CompanySummary[];
+}
+
+const tryDecimal = (value: unknown): Decimal | null => {
+  try { return parseDecimal(String(value)); } catch { return null; }
+};
+
+/**
+ * Per-group Q6 booleans (internal): exact decimal amount equality like `sameAmount`
+ * (srv/invoiced.ts:337: compareDecimal(parseDecimal(a), parseDecimal(b)) === 0). A sign-only
+ * difference is absolute values equal with opposite signs on a nonzero amount. An unparseable
+ * amount is never equal and never sign-only.
+ */
+export function compareQ6Group(control: Q6Group | undefined, app: Q6Group | undefined): Q6GroupComparison {
+  const controlPresent = control !== undefined;
+  const appPresent = app !== undefined;
+  const countsEqual = controlPresent && appPresent && Number(control!.count) === Number(app!.count);
+  const controlAmount = controlPresent ? tryDecimal(control!.total) : null;
+  const appAmount = appPresent ? tryDecimal(app!.total) : null;
+  const amountsEqual = controlAmount !== null && appAmount !== null && compareDecimal(controlAmount, appAmount) === 0;
+  const signOnly = !amountsEqual && controlAmount !== null && appAmount !== null
+    && controlAmount.coefficient !== 0n
+    && compareDecimal({ coefficient: controlAmount.coefficient < 0n ? -controlAmount.coefficient : controlAmount.coefficient, scale: controlAmount.scale },
+      { coefficient: appAmount.coefficient < 0n ? -appAmount.coefficient : appAmount.coefficient, scale: appAmount.scale }) === 0
+    && (controlAmount.coefficient < 0n) !== (appAmount.coefficient < 0n);
+  return {
+    controlPresent, appPresent, countsEqual, amountsEqual, signOnly,
+    controlOnly: controlPresent && !appPresent, appOnly: appPresent && !controlPresent,
+  };
+}
+
+/**
+ * The app canonical unsigned-net contributions Q6 compares, replicating the build-control
+ * aggregations exactly: srv/measures/committed.ts:132-142 (`verifyControls` actual: per row, per
+ * DOCUMENT/LOCAL leg, count + 1 and total += the unsigned net) and the identical net aggregation in
+ * srv/measures/openCommitment.ts:161-175 (`actualNet`). Category and document month ride along
+ * (internal only) so the post-cohort comparison can apply the documented year/category cohort.
+ */
+export function netBuildContributions(lines: Q6LedgerLine[], company: string): Q6Group[] {
+  const rows: Q6Group[] = [];
+  for (const line of lines) {
+    if (String(line.company_code) !== company) continue;
+    const period = /^\d{4}-\d{2}/.test(String(line.document_date ?? '')) ? String(line.document_date).slice(0, 7) : undefined;
+    for (const [basis, currency, net] of [
+      ['DOCUMENT', line.currency_document, line.net_document],
+      ['LOCAL', line.currency_local, line.net_local],
+    ] as const) {
+      rows.push({
+        company_code: company, basis, currency: String(currency), count: 1, total: String(net),
+        category: String(line.document_category), ...(period ? { period } : {}),
+      });
+    }
+  }
+  return rows;
+}
+
+interface Q6Collapsed { basis: string; currency: string; count: number; total: Decimal | null }
+
+// A mapped period is year-filtered by `controlRows` and dropped from its output, so it is absent
+// here; an unmapped period is absent without any year filtering, and an unmapped category is
+// simply unknown. Absent cohort fields are unknown and pass the cohort test, never guessed --
+// only a field actually present on the row is restricted by the cohort.
+const inQ6Cohort = (row: Q6Group, cohort?: { year: string; category: string }): boolean =>
+  cohort === undefined
+  || ((row.category === undefined || row.category === cohort.category)
+    && (row.period === undefined || row.period.startsWith(cohort.year)));
+
+function collapseQ6Groups(groups: Q6Group[], company: string, cohort?: { year: string; category: string }): Map<string, Q6Collapsed> {
+  const collapsed = new Map<string, Q6Collapsed>();
+  for (const row of groups) {
+    if (String(row.company_code) !== company || !inQ6Cohort(row, cohort)) continue;
+    const key = keyOf(row.basis, row.currency);
+    const found = collapsed.get(key) ?? { basis: String(row.basis), currency: String(row.currency), count: 0, total: ZERO };
+    const amount = tryDecimal(row.total);
+    found.count += Number(row.count) || 0;
+    // An unparseable amount poisons the collapsed total (never equal, never sign-only); never guessed.
+    found.total = found.total !== null && amount !== null ? addDecimal(found.total, amount) : null;
+    collapsed.set(key, found);
+  }
+  return collapsed;
+}
+
+// Exact decimal text for a collapsed total, internal only (never printed).
+const toFixedQ6 = (value: Decimal): string => {
+  const sign = value.coefficient < 0n ? '-' : '';
+  const digits = (value.coefficient < 0n ? -value.coefficient : value.coefficient).toString().padStart(value.scale + 1, '0');
+  return value.scale === 0 ? `${sign}${digits}` : `${sign}${digits.slice(0, -value.scale)}.${digits.slice(-value.scale)}`;
+};
+
+/**
+ * Q6 summary per basis (value-free): collapses each side to company/basis/currency groups (summing
+ * counts and exact-decimal amounts in-process), then counts groups by comparison outcome. With
+ * `cohort`, both sides are first restricted to the documented app year/category cohort, so a control
+ * holding other categories/periods shows up pre-cohort and not post-cohort.
+ *
+ * Canonical-grain contract: Q6 aggregates to the app's canonical grain (company, basis, currency)
+ * by SUMMING any extra mapped dimensions (e.g. a mapped `category`) that split one canonical
+ * group; duplicate canonical keys after that summing are counted and reported in the summaries
+ * (and in `relationRows` vs `distinctGroupKeys` in the section output). Note the build differs:
+ * `verifyControls` (srv/measures/committed.ts:152, openCommitment.ts likewise) rejects duplicate
+ * expected keys, so a control exposing extra keys is aggregated here but would be refused by the
+ * build.
+ */
+export function compareQ6Groups(controlGroups: Q6Group[], appGroups: Q6Group[], company: string,
+  cohort?: { year: string; category: string }): Record<string, Q6BasisSummary> {
+  const control = collapseQ6Groups(controlGroups, company, cohort);
+  const app = collapseQ6Groups(appGroups, company, cohort);
+  const bases = [...new Set([...control.values(), ...app.values()].map((g) => g.basis))].sort();
+  const out: Record<string, Q6BasisSummary> = {};
+  for (const basis of bases) {
+    const controlKeys = [...control.keys()].filter((k) => control.get(k)!.basis === basis);
+    const appKeys = [...app.keys()].filter((k) => app.get(k)!.basis === basis);
+    const summary: Q6BasisSummary = {
+      groups: 0, controlGroups: controlKeys.length, appGroups: appKeys.length,
+      countsEqual: false, amountsEqual: false,
+      countsEqualGroups: 0, amountsEqualGroups: 0, signOnlyGroups: 0,
+      controlOnlyGroups: 0, appOnlyGroups: 0,
+    };
+    for (const key of new Set([...controlKeys, ...appKeys])) {
+      const c = control.get(key);
+      const a = app.get(key);
+      const cmp = compareQ6Group(
+        c ? { company_code: company, basis: c.basis, currency: c.currency, count: c.count, total: c.total !== null ? toFixedQ6(c.total) : 'invalid' } : undefined,
+        a ? { company_code: company, basis: a.basis, currency: a.currency, count: a.count, total: a.total !== null ? toFixedQ6(a.total) : 'invalid' } : undefined);
+      summary.groups += 1;
+      if (cmp.countsEqual) summary.countsEqualGroups += 1;
+      if (cmp.amountsEqual) summary.amountsEqualGroups += 1;
+      if (cmp.signOnly) summary.signOnlyGroups += 1;
+      if (cmp.controlOnly) summary.controlOnlyGroups += 1;
+      if (cmp.appOnly) summary.appOnlyGroups += 1;
+    }
+    summary.countsEqual = summary.groups > 0 && summary.countsEqualGroups === summary.groups;
+    summary.amountsEqual = summary.groups > 0 && summary.amountsEqualGroups === summary.groups;
+    out[basis] = summary;
+  }
+  return out;
+}
+
+/**
+ * The diverging groups of one basis (pre-cohort, like the all-companies summary), sorted by
+ * currency and capped at `Q6_MAX_DIFFS_PER_BASIS`: the first diverging groups, described with
+ * counts and booleans only. A group present on one side only reports `controlGroups`/`appGroups`
+ * 1/0, its count on that side and 0 on the other. Amounts stay in-process (via `compareQ6Group`).
+ */
+function q6GroupDiffs(controlGroups: Q6Group[], appGroups: Q6Group[], company: string, basis: string): Q6GroupDiff[] {
+  const control = collapseQ6Groups(controlGroups, company);
+  const app = collapseQ6Groups(appGroups, company);
+  const currencies = [...new Set([...control.values(), ...app.values()]
+    .filter((g) => g.basis === basis).map((g) => g.currency))].sort();
+  const diffs: Q6GroupDiff[] = [];
+  for (const currency of currencies) {
+    const key = keyOf(basis, currency);
+    const c = control.get(key);
+    const a = app.get(key);
+    const toGroup = (g: Q6Collapsed | undefined): Q6Group | undefined =>
+      (g ? { company_code: company, basis: g.basis, currency: g.currency, count: g.count, total: g.total !== null ? toFixedQ6(g.total) : 'invalid' } : undefined);
+    const cmp = compareQ6Group(toGroup(c), toGroup(a));
+    if (cmp.countsEqual && cmp.amountsEqual) continue;
+    diffs.push({
+      currency,
+      controlGroups: c ? 1 : 0, appGroups: a ? 1 : 0,
+      controlCount: c ? c.count : 0, appCount: a ? a.count : 0,
+      countsEqual: cmp.countsEqual, amountsEqual: cmp.amountsEqual, signOnly: cmp.signOnly,
+    });
+    if (diffs.length >= Q6_MAX_DIFFS_PER_BASIS) break;
+  }
+  return diffs;
+}
+
+const emptyQ6CompanyBasis = (): Q6CompanyBasisSummary => ({
+  groups: 0, countsEqual: false, amountsEqual: false,
+  signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0, diffs: [],
+});
+
+/**
+ * All-companies Q6 summary (value-free): for every company in the union of the control groups and
+ * the app canonical groups (sorted), compare each measure (committed/open) against the app unsigned
+ * net on both bases. The comparison is pre-cohort (no cohort restriction), like the measures'
+ * `verifyControls`: every control row counts, so a company whose control rows diverge for any
+ * reason -- the failure the all-company build net checks hit while SA01 passes -- is named here.
+ * Only the first `maxReportedCompanies` mismatching companies are listed; `total`/`mismatched`
+ * always carry the exact counts. Each listed company's per-measure/per-basis slice also carries
+ * `diffs`: the first diverging groups (at most `Q6_MAX_DIFFS_PER_BASIS`, sorted by currency) with
+ * counts and booleans only -- a basis that agrees carries an empty array. A basis absent on both
+ * sides for a company reads as not-equal (groups 0), never as a match. Pure: callers pass
+ * groups/lines already read, so this adds no reads.
+ */
+export function summarizeQ6Companies(
+  controls: { committed: Q6Group[]; open: Q6Group[] },
+  appLines: Q6LedgerLine[],
+  maxReportedCompanies: number = Q6_MAX_REPORTED_COMPANIES,
+): Q6CompaniesSummary {
+  const companies = new Set<string>();
+  for (const groups of [controls.committed, controls.open]) {
+    for (const group of groups) {
+      const company = String(group.company_code ?? '');
+      if (company) companies.add(company);
+    }
+  }
+  for (const line of appLines) {
+    const company = String(line.company_code ?? '');
+    if (company) companies.add(company);
+  }
+  const sorted = [...companies].sort();
+  const first: Q6CompanySummary[] = [];
+  let mismatched = 0;
+  for (const company of sorted) {
+    const appGroups = netBuildContributions(appLines, company);
+    const entry: Q6CompanySummary = {
+      company,
+      committed: { DOCUMENT: emptyQ6CompanyBasis(), LOCAL: emptyQ6CompanyBasis() },
+      open: { DOCUMENT: emptyQ6CompanyBasis(), LOCAL: emptyQ6CompanyBasis() },
+    };
+    let companyMismatch = false;
+    for (const measure of ['committed', 'open'] as const) {
+      const summary = compareQ6Groups(controls[measure], appGroups, company);
+      for (const basis of ['DOCUMENT', 'LOCAL'] as const) {
+        const basisSummary = summary[basis];
+        if (basisSummary) {
+          entry[measure][basis] = {
+            groups: basisSummary.groups,
+            countsEqual: basisSummary.countsEqual,
+            amountsEqual: basisSummary.amountsEqual,
+            signOnlyGroups: basisSummary.signOnlyGroups,
+            controlOnlyGroups: basisSummary.controlOnlyGroups,
+            appOnlyGroups: basisSummary.appOnlyGroups,
+            diffs: q6GroupDiffs(controls[measure], appGroups, company, basis),
+          };
+        }
+        const picked = entry[measure][basis];
+        if (!picked.countsEqual || !picked.amountsEqual) companyMismatch = true;
+      }
+    }
+    if (companyMismatch) {
+      mismatched += 1;
+      if (first.length < maxReportedCompanies) first.push(entry);
+    }
+  }
+  return { total: sorted.length, mismatched, first };
+}
+
 const sumDecimal = (values: unknown[]): Decimal => values.reduce<Decimal>((total, v) => {
   if (v === null || v === undefined || String(v).trim() === '') return total;
   try { return addDecimal(total, parseDecimal(String(v))); } catch { return total; }
@@ -170,7 +480,7 @@ const monthOf = (posting: unknown): string => {
 /** Quoted literal for the interpolated SQL below; every interpolated value passed the validators above. */
 const lit = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 
-export interface DiagnosticOptions { refPrefix?: string; rowCap?: number }
+export interface DiagnosticOptions { refPrefix?: string; rowCap?: number; maxReportedCompanies?: number }
 
 export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: DiagnosticOptions = {}) {
   const { SELECT } = (cds as any).ql;
@@ -178,6 +488,8 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   if (!/^([A-Za-z0-9_"]+\.)?$/.test(prefix)) throw new IdentityError('invalid reference schema prefix');
   const rowCap = opts.rowCap ?? ROW_CAP;
   if (!Number.isInteger(rowCap) || rowCap < 0) throw new IdentityError('invalid row cap');
+  const maxReportedCompanies = opts.maxReportedCompanies ?? Q6_MAX_REPORTED_COMPANIES;
+  if (!Number.isInteger(maxReportedCompanies) || maxReportedCompanies < 0) throw new IdentityError('invalid max reported companies');
   const ref = (name: string) => `${prefix}${name}`;
   const q = <T>(label: string, query: Promise<T>) => withTimeout(query, args.timeoutMs, label);
   const category = CATEGORY_NAME[args.categoryCode];
@@ -188,7 +500,7 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   const noteBlocked = (step: string) => {
     blockedStep ??= step;
     // Probe failures record only the actual `probe:<relation>` step (in `blockedStep`/`result.probe`
-    // and the owning section's step); `sections` holds only q3/q2/q4/q5 entries, never a `probe` section.
+    // and the owning section's step); `sections` holds only q-section entries, never a `probe` section.
     if (!step.startsWith('probe:')) result.sections[step.split(':')[0]] = { status: 'BLOCKED', step };
   };
   const noteMismatch = (section: string) => { mismatch = true; };
@@ -216,7 +528,8 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   // Step 0b probe: each reference relation this run needs must exist and be readable (COUNT over no
   // rows). A failure is BLOCKED naming the exact relation -- never a silent zero, never a near-miss.
   const needed: Record<Section, string[]> = {
-    q3: ['TR_LEDGER'], q2: ['TR_PO_HIST_EV', 'TR_LEDGER_EV'], q4: ['EXP_PAID'], q5: [],
+    // Q6 reads configured relations (like Q5's dpc_counts), not JOD_TESTREF, so it probes none here.
+    q3: ['TR_LEDGER'], q2: ['TR_PO_HIST_EV', 'TR_LEDGER_EV'], q4: ['EXP_PAID'], q5: [], q6: [],
   };
   const probeOk: Record<string, boolean> = {};
   for (const section of args.sections) {
@@ -565,6 +878,109 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
     } catch (error) {
       const step = error instanceof BlockedError ? error.step : 'q5';
       noteBlocked(step); result.sections.q5 = { status: 'BLOCKED', step, ...(error instanceof BlockedError ? { truncated: true } : {}) };
+    }
+  }
+
+  // Q6 (opt-in only; the default sections stay q3,q2,q4,q5 so default runs stay short): compare the
+  // configured committed_build/open_build control aggregations against the app canonical unsigned-net
+  // groups, per company/basis/currency, pre-cohort and post-cohort. The control side is read through
+  // the same ControlSource the measures use: `configuredControls` over `cds.env.jod.load.controls`,
+  // which is exactly `runConfig().controls` (srv/run-service.ts:15-22, esp. line 19) -- no relation
+  // name is hardcoded here. Amounts stay in-process; output is company, basis names, counts and
+  // booleans only, except the all-companies `diffs` entries, which also carry the currency code
+  // itself as an allowed group key.
+  if (args.sections.includes('q6')) {
+    try {
+      const { configuredControls } = await import('./controls.ts');
+      const { plainRelation } = await import('./loader.ts');
+      const { poLedger } = await import('../srv/po-ledger.ts');
+      const maps = (cds as any).env?.jod?.load?.controls ?? {};
+      const names = ['committed_build', 'open_build'] as const;
+      const controlsInfo: Record<string, any> = {};
+      for (const name of names) controlsInfo[name] = maps[name] ? { state: 'configured', configured: true } : { state: 'absent', configured: false };
+      const missing = names.find((name) => !maps[name]);
+      if (missing) {
+        const step = `q6:${missing}`;
+        noteBlocked(step);
+        result.sections.q6 = { status: 'BLOCKED', step, company: args.company, year, controls: controlsInfo };
+      } else {
+        const source = configuredControls(maps);
+        const ctx = { db, load_id: identity.load, year, client: identity.client, run_id: args.runId };
+        const rowsByName: Record<string, any[]> = {};
+        for (const name of names) {
+          const rows: any[] = await q(`q6:${name}`, source.read(name, ctx));
+          if (rows.length > rowCap) throw new BlockedError('q6:row-cap', 'control groups exceed the row cap');
+          rowsByName[name] = rows;
+          // Relation row count only (aggregate COUNT over the configured relation); the name and any
+          // group key never leave the process.
+          const relationRows = await q(`q6:${name}-rows`, selectCount(db, `SELECT COUNT(*) AS n FROM ${plainRelation(maps[name].relation)}`));
+          controlsInfo[name] = {
+            state: 'configured', configured: true, relationRows,
+            distinctGroupKeys: rows.length,
+            companyGroupKeys: rows.filter((r: any) => String(r.company_code) === args.company).length,
+          };
+        }
+        // App canonical side: the read-only PO ledger for the load year (the same valued lines both
+        // builds verify), aggregated as the unsigned build net -- see netBuildContributions. The cap is
+        // checked after the read (neither `poLedger` nor `controlRows` above carries a SQL LIMIT for
+        // these reads) and only `--timeout-ms` bounds the read itself, unlike the SQL-side
+        // `limit(rowCap + 1)` bound used in Q3/Q4/Q5. `poLedger` has no company filter, so the read is
+        // the same whole-year cohort the measures read (bounded by the kept load and the per-query
+        // timeout); filter to the requested company first (the predicate netBuildContributions uses),
+        // so the cap guards only the lines Q6 actually uses for this company.
+        const ledger = await q('q6:ledger', poLedger(db, identity.load, year));
+        const companyLines = (ledger.lines as Q6LedgerLine[]).filter((line) => String(line.company_code) === args.company);
+        if (companyLines.length > rowCap) throw new BlockedError('q6:row-cap', 'PO ledger lines exceed the row cap');
+        const appGroups = netBuildContributions(companyLines, args.company);
+        const cohort = { year, category };
+        const measures: Record<string, any> = {};
+        let q6Bad = false;
+        let q6NoCoverage = false;
+        for (const [measure, name] of [['committed', 'committed_build'], ['open', 'open_build']] as const) {
+          const controlGroups: Q6Group[] = rowsByName[name]
+            .filter((r: any) => String(r.company_code) === args.company)
+            .map((r: any) => ({
+              company_code: args.company, basis: String(r.basis), currency: String(r.currency),
+              count: Number(r.count), total: String(r.total),
+              ...(r.category !== undefined ? { category: String(r.category) } : {}),
+              ...(r.period !== undefined ? { period: String(r.period) } : {}),
+            }));
+          const preCohort = compareQ6Groups(controlGroups, appGroups, args.company);
+          const postCohort = compareQ6Groups(controlGroups, appGroups, args.company, cohort);
+          measures[measure] = { preCohort, postCohort };
+          const summaries = [...Object.values(preCohort), ...Object.values(postCohort)];
+          if (!summaries.length) q6NoCoverage = true;
+          else if (summaries.some((s) => !s.countsEqual || !s.amountsEqual)) q6Bad = true;
+        }
+        // All-companies summary, additional to (and never changing) the requested company's
+        // comparison above: the measures' build net checks cover every company, so a company other
+        // than the requested one can be the diverging one while this company passes. Reuses the
+        // control rows and ledger lines already read -- no extra DB reads, and the row cap above
+        // still guards only the requested company's lines.
+        const allControls = (name: string): Q6Group[] => rowsByName[name]
+          .map((r: any) => ({
+            company_code: String(r.company_code),
+            basis: String(r.basis), currency: String(r.currency),
+            count: Number(r.count), total: String(r.total),
+            ...(r.category !== undefined ? { category: String(r.category) } : {}),
+            ...(r.period !== undefined ? { period: String(r.period) } : {}),
+          }));
+        const companies = summarizeQ6Companies(
+          { committed: allControls('committed_build'), open: allControls('open_build') },
+          ledger.lines as Q6LedgerLine[],
+          maxReportedCompanies,
+        );
+        if (q6NoCoverage) noteBlocked('q6:no-coverage');
+        else if (q6Bad) noteMismatch('q6');
+        result.sections.q6 = {
+          status: q6NoCoverage ? 'BLOCKED' : q6Bad ? 'MISMATCH' : 'PASS',
+          ...(q6NoCoverage ? { step: 'q6:no-coverage' } : {}),
+          company: args.company, year, cohort, controls: controlsInfo, measures, companies,
+        };
+      }
+    } catch (error) {
+      const step = error instanceof BlockedError ? error.step : 'q6';
+      noteBlocked(step); result.sections.q6 = { status: 'BLOCKED', step, ...(error instanceof BlockedError ? { truncated: true } : {}) };
     }
   }
 

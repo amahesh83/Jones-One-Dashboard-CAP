@@ -31,11 +31,21 @@ export type Section = 'q3' | 'q2' | 'q4' | 'q5';
 export type ExitCode = 0 | 1 | 2 | 3; // 0 PASS, 1 MISMATCH, 2 BLOCKED, 3 identity error
 
 export interface DiagnosticArgs {
-  runId: string; company: string; year?: string; period: string; basis: 'DOCUMENT' | 'LOCAL';
+  runId: string; company: string; year?: string; period: string;
   currency: string; categoryCode: string; timeoutMs: number; sections: Section[]; out?: string;
 }
 
-const usage = 'Usage: node load/diagnose-fy2025.ts --run <uuid> --company <code> [--year YYYY] [--period YYYY-MM] [--basis DOCUMENT|LOCAL] [--currency CCC] [--category F] [--timeout-ms N] [--sections q3,q2,q4,q5] [--out file]';
+/**
+ * Row cap for every whole-company read (QUESTION on PR #243): one company in one year is a few
+ * thousand PO lines / receipts (docs/test-evidence/sql/50-expected-po-side.sql records 4,035 PO
+ * lines), so 100,000 rows is >20x the expected volume. Filters are pushed into SQL wherever the
+ * stored format is proven (category, event month/period, posting-date range, PO-number blocks);
+ * a read that still exceeds the cap is BLOCKED with `truncated: true`, never silently passed on a
+ * partial population.
+ */
+export const ROW_CAP = 100000;
+
+const usage = 'Usage: node load/diagnose-fy2025.ts --run <uuid> --company <code> [--year YYYY] [--period YYYY-MM] [--currency CCC] [--category F] [--timeout-ms N] [--sections q3,q2,q4,q5] [--out file]';
 
 export class IdentityError extends Error { code = 3 as ExitCode }
 export class BlockedError extends Error {
@@ -53,7 +63,7 @@ export function parseArgs(argv: string[]): DiagnosticArgs {
     if (value === undefined || value.startsWith('--')) throw new IdentityError(`${flag} needs a value. ${usage}`);
     return value;
   };
-  const known = new Set(['--run', '--company', '--year', '--period', '--basis', '--currency', '--category', '--timeout-ms', '--sections', '--out', '--help']);
+  const known = new Set(['--run', '--company', '--year', '--period', '--currency', '--category', '--timeout-ms', '--sections', '--out', '--help']);
   for (let i = 0; i < argv.length; i += 2) if (!known.has(argv[i])) throw new IdentityError(`Unknown or misplaced argument. ${usage}`);
 
   const runId = take('--run') ?? '';
@@ -64,8 +74,6 @@ export function parseArgs(argv: string[]): DiagnosticArgs {
   if (year !== undefined && !/^\d{4}$/.test(year)) throw new IdentityError(`--year must be four digits. ${usage}`);
   const period = take('--period') ?? '2025-04';
   if (!/^\d{4}-\d{2}$/.test(period)) throw new IdentityError(`--period must be YYYY-MM. ${usage}`);
-  const basis = (take('--basis') ?? 'DOCUMENT') as DiagnosticArgs['basis'];
-  if (basis !== 'DOCUMENT' && basis !== 'LOCAL') throw new IdentityError(`--basis must be DOCUMENT or LOCAL. ${usage}`);
   const currency = take('--currency') ?? 'GBP';
   if (!/^[A-Z]{3}$/.test(currency)) throw new IdentityError(`--currency must be a three-letter code. ${usage}`);
   const categoryCode = take('--category') ?? 'F';
@@ -76,7 +84,7 @@ export function parseArgs(argv: string[]): DiagnosticArgs {
   if (!sections.length || sections.some((s) => !['q3', 'q2', 'q4', 'q5'].includes(s)) || new Set(sections).size !== sections.length) {
     throw new IdentityError(`--sections must be a subset of q3,q2,q4,q5. ${usage}`);
   }
-  return { runId, company: company.toUpperCase(), year, period, basis, currency, categoryCode, timeoutMs, sections, out: take('--out') };
+  return { runId, company: company.toUpperCase(), year, period, currency, categoryCode, timeoutMs, sections, out: take('--out') };
 }
 
 /** One query at a time, bounded: a slow query fails its step instead of hanging the diagnostic. */
@@ -210,6 +218,7 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
       try {
         await q(`probe:${name}`, selectCount(db, `SELECT COUNT(*) AS n FROM ${ref(name)} WHERE 1 = 0`));
         probeOk[name] = true;
+        result.probe = { ...(result.probe ?? {}), [name]: 'OK' };
       } catch {
         probeOk[name] = false;
         noteBlocked(`probe:${name}`);
@@ -217,7 +226,7 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
       }
     }
   }
-  if (args.sections.length) result.probe = result.probe ?? Object.fromEntries(Object.keys(probeOk).map((n) => [n, 'OK']));
+  if (args.sections.length && result.probe === undefined) result.probe = {};
 
   const year = identity.year;
   const scoped = { load_id: identity.load, source: identity.source, MANDT: identity.client };
@@ -226,7 +235,8 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   if (args.sections.includes('q3') && probeOk.TR_LEDGER) {
     try {
       const headers: any[] = await q('q3:kept-headers', db.run(SELECT.from('jod.raw.EKKO').columns('EBELN', 'BSTYP', 'BEDAT')
-        .where({ ...scoped, BUKRS: args.company })));
+        .where({ ...scoped, BUKRS: args.company, BSTYP: args.categoryCode }).limit(ROW_CAP + 1)));
+      if (headers.length > ROW_CAP) throw new BlockedError('q3:row-cap', 'kept headers exceed the row cap');
       const cohort = headers.filter((h) => String(h.BEDAT ?? '').startsWith(year) && String(h.BSTYP) === args.categoryCode);
       const keptKeys: string[] = [];
       for (let at = 0; at < cohort.length; at += 500) {
@@ -236,9 +246,10 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
         for (const item of items) keptKeys.push(keyOf(args.company, item.EBELN, item.EBELP));
       }
       const refRows = await q('q3:reference', selectRows(db,
-        `SELECT EBELN AS ebeln, EBELP AS ebelp, CATEGORY AS category, EXCL_REASON AS excl_reason, DOC_DATE AS doc_date FROM ${ref('TR_LEDGER')} WHERE BUKRS = ${lit(args.company)} AND CATEGORY = ${lit(category)}`,
+        `SELECT EBELN AS ebeln, EBELP AS ebelp, CATEGORY AS category, EXCL_REASON AS excl_reason, DOC_DATE AS doc_date FROM ${ref('TR_LEDGER')} WHERE BUKRS = ${lit(args.company)} AND CATEGORY = ${lit(category)} AND SUBSTR(DOC_DATE, 1, 4) = ${lit(year)} LIMIT ${ROW_CAP + 1}`,
         ['ebeln', 'ebelp', 'category', 'excl_reason', 'doc_date']));
-      const inYear = refRows.filter((r) => String(r.doc_date ?? '').replaceAll('-', '').startsWith(year));
+      if (refRows.length > ROW_CAP) throw new BlockedError('q3:row-cap', 'reference ledger exceeds the row cap');
+      const inYear = refRows;
       const referenceKeys = inYear.map((r) => keyOf(args.company, r.ebeln, r.ebelp));
       const split: Record<string, number> = {};
       for (const row of inYear) {
@@ -254,7 +265,8 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
         canonical: 'unavailable', canonicalReason: 'not derived: this diagnostic runs no build',
       };
     } catch (error) {
-      noteBlocked('q3'); result.sections.q3 = { status: 'BLOCKED', step: 'q3' };
+      const step = error instanceof BlockedError ? error.step : 'q3';
+      noteBlocked(step); result.sections.q3 = { status: 'BLOCKED', step, ...(error instanceof BlockedError ? { truncated: true } : {}) };
     }
   } else if (args.sections.includes('q3')) result.sections.q3 = { status: 'BLOCKED', step: 'probe:TR_LEDGER' };
 
@@ -276,16 +288,21 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
       });
       const periodCode = args.period.replace('-', '');
       const preRows = await q('q2:reference-pre', selectRows(db,
-        `SELECT h.EBELN AS ebeln, h.EBELP AS ebelp, h.ZEKKN AS zekkn, h.GJAHR AS gjahr, h.BELNR AS belnr, h.BUZEI AS buzei, h.VGABE AS vgabe, l.CCY_DOC AS ccy_doc, l.CCY_LOCAL AS ccy_local, h.GR_DOC AS gr_doc, h.GR_LOCAL AS gr_local FROM ${ref('TR_PO_HIST_EV')} h JOIN ${ref('TR_LEDGER_EV')} l ON l.BUKRS = h.BUKRS AND l.EBELN = h.EBELN AND l.EBELP = h.EBELP WHERE h.VGABE = '1' AND l.BUKRS = ${lit(args.company)} AND l.CATEGORY = ${lit(category)} AND SUBSTR(h.BUDAT, 1, 6) = ${lit(periodCode)}`,
+        `SELECT h.EBELN AS ebeln, h.EBELP AS ebelp, h.ZEKKN AS zekkn, h.GJAHR AS gjahr, h.BELNR AS belnr, h.BUZEI AS buzei, h.VGABE AS vgabe, l.CCY_DOC AS ccy_doc, l.CCY_LOCAL AS ccy_local, h.GR_DOC AS gr_doc, h.GR_LOCAL AS gr_local FROM ${ref('TR_PO_HIST_EV')} h JOIN ${ref('TR_LEDGER_EV')} l ON l.BUKRS = h.BUKRS AND l.EBELN = h.EBELN AND l.EBELP = h.EBELP WHERE h.VGABE = '1' AND l.BUKRS = ${lit(args.company)} AND l.CATEGORY = ${lit(category)} AND SUBSTR(h.BUDAT, 1, 6) = ${lit(periodCode)} LIMIT ${ROW_CAP + 1}`,
         ['ebeln', 'ebelp', 'zekkn', 'gjahr', 'belnr', 'buzei', 'vgabe', 'ccy_doc', 'ccy_local', 'gr_doc', 'gr_local']));
+      if (preRows.length > ROW_CAP) throw new BlockedError('q2:row-cap', 'pre-exclusion reference exceeds the row cap');
+      const [periodYear, periodMonth] = args.period.split('-').map(Number);
+      const periodEnd = new Date(Date.UTC(periodYear, periodMonth, 0)).toISOString().slice(0, 10);
       const counted: any[] = await q('q2:counted', db.run(SELECT.from('jod.core.ReceivedEvents')
         .columns('amount_document', 'currency_document', 'amount_local', 'currency_local', 'posting_date')
-        .where({ load_id: identity.load, company_code: args.company })));
+        .where({ load_id: identity.load, company_code: args.company, posting_date: { between: `${args.period}-01`, and: periodEnd } }).limit(ROW_CAP + 1)));
+      if (counted.length > ROW_CAP) throw new BlockedError('q2:row-cap', 'counted receipts exceed the row cap');
       const bases: Record<string, any> = {};
       let q2Bad = false;
+      let q2Blocked = false;
       for (const basis of ['DOCUMENT', 'LOCAL'] as const) {
         const currency = basis === 'DOCUMENT' ? args.currency : companyCurrency;
-        if (!currency) { bases[basis] = { status: 'BLOCKED', step: 'q2:company-currency' }; q2Bad = true; continue; }
+        if (!currency) { bases[basis] = { status: 'BLOCKED', step: 'q2:company-currency' }; q2Blocked = true; continue; }
         const pre = preRows.filter((r) => String(basis === 'DOCUMENT' ? r.ccy_doc : r.ccy_local) === currency);
         const preKeys = pre.map((r) => keyOf(r.ebeln, r.ebelp, r.zekkn, r.vgabe, r.gjahr, r.belnr, r.buzei));
         const preCount = new Map<string, number>();
@@ -317,44 +334,112 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
           countedState: groupCounted.length === 0 ? 'absent' : 'present', moneyMatch,
         };
       }
-      if (q2Bad) noteMismatch('q2');
+      if (q2Blocked) noteBlocked('q2:company-currency');
+      else if (q2Bad) noteMismatch('q2');
       result.sections.q2 = {
-        status: q2Bad ? 'MISMATCH' : 'PASS', company: args.company, period: args.period, category, bases,
+        status: q2Blocked ? 'BLOCKED' : q2Bad ? 'MISMATCH' : 'PASS',
+        ...(q2Blocked ? { step: 'q2:company-currency' } : {}),
+        company: args.company, period: args.period, category, bases,
       };
     } catch (error) {
-      noteBlocked('q2'); result.sections.q2 = { status: 'BLOCKED', step: 'q2' };
+      const step = error instanceof BlockedError ? error.step : 'q2';
+      noteBlocked(step); result.sections.q2 = { status: 'BLOCKED', step, ...(error instanceof BlockedError ? { truncated: true } : {}) };
     }
-  } else if (args.sections.includes('q2')) result.sections.q2 = { status: 'BLOCKED', step: 'probe:TR_PO_HIST_EV/TR_LEDGER_EV' };
+  } else if (args.sections.includes('q2')) {
+    const failed = needed.q2.find((n) => !probeOk[n]) ?? needed.q2[0];
+    result.sections.q2 = { status: 'BLOCKED', step: `probe:${failed}` };
+  }
 
   // Q4 minimal: Paid class counts (app vs oracle) and cross-year coverage, aggregate only.
+  // Scope (stated explicitly): the EVENT month/period in the load year, on both sides -- app
+  // `month` (YYYY-MM, String(7) in db/core-paid.cds) and oracle `PERIOD` (YYYYMM) filtered to the
+  // same year in SQL. A FY2025 source item cleared in FY2026 is therefore out of scope on BOTH
+  // sides and reported only in the cross-year counts, never as a false mismatch. Absent is kept
+  // distinct from present-with-zero per class and per side: absent+absent is no coverage (BLOCKED),
+  // an explicit oracle zero row against a missing app class is a MISMATCH. The old EXP_PAID
+  // (docs/test-evidence/sql/65-paid.sql) computes only VENDOR_PAYMENT/DOWN_PAYMENT; classes it
+  // does not compute (NON_CASH_21, UNCLASSIFIED) are coverage-unknown (`not_computed`), never
+  // read as zero and never a count mismatch.
   if (args.sections.includes('q4') && probeOk.EXP_PAID) {
     try {
-      const appRows: any[] = await q('q4:app', db.run(SELECT.from('jod.core.PaidLines').columns('entry_class', 'source_year', 'month')
-        .where({ load_id: identity.load, company_code: args.company })));
-      const oracleRows = await q('q4:oracle', selectRows(db,
-        `SELECT PAY_CLASS AS pay_class, PERIOD AS period, EVENTS AS events FROM ${ref('EXP_PAID')} WHERE BUKRS = ${lit(args.company)}`,
+      const scope = 'event_month_in_load_year';
+      const yearNum = Number(year);
+      const prevYear = String(yearNum - 1).padStart(4, '0');
+      const nextYear = String(yearNum + 1).padStart(4, '0');
+      const appRows: any[] = await q('q4:app-in-year', db.run(SELECT.from('jod.core.PaidLines').columns('entry_class', 'source_year', 'month')
+        .where({ load_id: identity.load, company_code: args.company, month: { between: `${year}-01`, and: `${year}-12` } }).limit(ROW_CAP + 1)));
+      if (appRows.length > ROW_CAP) throw new BlockedError('q4:row-cap', 'in-year Paid lines exceed the row cap');
+      const appBefore: any[] = await q('q4:app-cross-before', db.run(SELECT.from('jod.core.PaidLines').columns('month')
+        .where({ load_id: identity.load, company_code: args.company, month: { between: '1000-01', and: `${prevYear}-12` } }).limit(ROW_CAP + 1)));
+      const appAfter: any[] = await q('q4:app-cross-after', db.run(SELECT.from('jod.core.PaidLines').columns('month')
+        .where({ load_id: identity.load, company_code: args.company, month: { between: `${nextYear}-01`, and: '9999-12' } }).limit(ROW_CAP + 1)));
+      if (appBefore.length > ROW_CAP || appAfter.length > ROW_CAP) throw new BlockedError('q4:row-cap', 'cross-year Paid lines exceed the row cap');
+      const oracleRows = await q('q4:oracle-in-year', selectRows(db,
+        `SELECT PAY_CLASS AS pay_class, PERIOD AS period, EVENTS AS events FROM ${ref('EXP_PAID')} WHERE BUKRS = ${lit(args.company)} AND SUBSTR(PERIOD, 1, 4) = ${lit(year)} LIMIT ${ROW_CAP + 1}`,
         ['pay_class', 'period', 'events']));
+      if (oracleRows.length > ROW_CAP) throw new BlockedError('q4:row-cap', 'in-year oracle Paid rows exceed the row cap');
+      const oracleCrossYear = await q('q4:oracle-cross-year', selectCount(db,
+        `SELECT COALESCE(SUM(EVENTS), 0) AS events FROM ${ref('EXP_PAID')} WHERE BUKRS = ${lit(args.company)} AND SUBSTR(PERIOD, 1, 4) <> ${lit(year)}`));
       const countBy = (rows: any[], get: (r: any) => string, value: (r: any) => number) => {
         const map = new Map<string, number>();
         for (const r of rows) map.set(get(r), (map.get(get(r)) ?? 0) + value(r));
         return Object.fromEntries([...map.entries()].sort());
       };
-      const inYearPeriod = (p: unknown) => String(p ?? '').replace('-', '').startsWith(year);
       const appClasses = countBy(appRows, (r) => String(r.entry_class), () => 1);
-      const oracleClasses = countBy(oracleRows.filter((r) => inYearPeriod(r.period)), (r) => String(r.pay_class), (r) => Number(r.events) || 0);
-      const classes = [...new Set([...Object.keys(appClasses), ...Object.keys(oracleClasses)])].sort();
-      const classCountsOk = classes.every((c) => (appClasses[c] ?? 0) === (oracleClasses[c] ?? 0));
-      const appCrossYear = appRows.filter((r) => String(r.source_year) !== year).length;
-      const oracleCrossYear = oracleRows.filter((r) => !inYearPeriod(r.period)).reduce((n, r) => n + (Number(r.events) || 0), 0);
-      const bad = !classCountsOk;
-      if (bad) noteMismatch('q4');
+      const oracleClasses = countBy(oracleRows, (r) => String(r.pay_class), (r) => Number(r.events) || 0);
+      const oracleByClass = new Map<string, { rows: number; events: number }>();
+      for (const r of oracleRows) {
+        const c = String(r.pay_class);
+        const cur = oracleByClass.get(c) ?? { rows: 0, events: 0 };
+        cur.rows += 1; cur.events += Number(r.events) || 0;
+        oracleByClass.set(c, cur);
+      }
+      const oracleComputedClasses = ['VENDOR_PAYMENT', 'DOWN_PAYMENT']; // 65-paid.sql computes only these two
+      const knownClasses = ['VENDOR_PAYMENT', 'DOWN_PAYMENT', 'NON_CASH_21', 'UNCLASSIFIED'];
+      const allClasses = [...new Set([...knownClasses, ...Object.keys(appClasses), ...Object.keys(oracleClasses)])].sort();
+      const perClass: Record<string, any> = {};
+      const uncoveredAppClasses: string[] = [];
+      let coveredMismatch = false;
+      let coveredAbsentBoth = false;
+      for (const c of allClasses) {
+        const appPresent = c in appClasses;
+        const oracleEntry = oracleByClass.get(c);
+        const oraclePresent = oracleEntry !== undefined;
+        const covered = oracleComputedClasses.includes(c) || oraclePresent;
+        const appState = appPresent ? 'present' : 'absent';
+        const oracleState = !oraclePresent
+          ? (covered ? 'absent' : 'not_computed')
+          : (oracleEntry.events === 0 ? 'present_zero' : 'present');
+        perClass[c] = {
+          appState, appCount: appClasses[c] ?? 0, oracleState, oracleCount: oracleEntry?.events ?? 0, covered,
+        };
+        if (covered) {
+          if (!appPresent && !oraclePresent) coveredAbsentBoth = true;
+          else if (!appPresent || !oraclePresent) coveredMismatch = true;
+          else if (appClasses[c] !== oracleEntry!.events) coveredMismatch = true;
+        } else if (appPresent) uncoveredAppClasses.push(c);
+      }
+      const classesMatch = !coveredMismatch && !coveredAbsentBoth;
+      const appCrossYear = appBefore.length + appAfter.length;
+      const appState = appRows.length ? 'present' : 'absent';
+      const oracleState = oracleRows.length
+        ? (oracleRows.reduce((n, r) => n + (Number(r.events) || 0), 0) === 0 ? 'present_zero' : 'present')
+        : 'absent';
+      const blocked = !coveredMismatch && coveredAbsentBoth;
+      if (coveredMismatch) noteMismatch('q4');
+      if (blocked) noteBlocked('q4:no-coverage');
       result.sections.q4 = {
-        status: bad ? 'MISMATCH' : 'PASS', company: args.company, year,
-        appClasses, oracleClasses, classesMatch: classCountsOk,
+        status: coveredMismatch ? 'MISMATCH' : blocked ? 'BLOCKED' : 'PASS',
+        ...(blocked ? { step: 'q4:no-coverage' } : {}),
+        company: args.company, year, scope, appState, oracleState,
+        oracleCoverage: uncoveredAppClasses.length ? 'partial' : 'full',
+        oracleComputedClasses, uncoveredAppClasses, perClass,
+        appClasses, oracleClasses, classesMatch,
         appCrossYearEvents: appCrossYear, oracleCrossYearEvents: oracleCrossYear,
       };
-    } catch {
-      noteBlocked('q4'); result.sections.q4 = { status: 'BLOCKED', step: 'q4' };
+    } catch (error) {
+      const step = error instanceof BlockedError ? error.step : 'q4';
+      noteBlocked(step); result.sections.q4 = { status: 'BLOCKED', step, ...(error instanceof BlockedError ? { truncated: true } : {}) };
     }
   } else if (args.sections.includes('q4')) result.sections.q4 = { status: 'BLOCKED', step: 'probe:EXP_PAID' };
 
@@ -379,20 +464,37 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
       }
       dpc = { ...dpc, company: args.company };
 
-      const headers: any[] = await q('q5:headers', db.run(SELECT.from('jod.raw.EKKO').columns('EBELN', 'BSTYP', 'BEDAT')
-        .where({ ...scoped, BUKRS: args.company })));
-      const cohort = headers.filter((h) => String(h.BEDAT ?? '').startsWith(year) && String(h.BSTYP) in CATEGORY_NAME);
-      const itemRows: any[] = [];
+      // Eligible population, exactly the app allocation's (srv/core-allocation.ts:219
+      // buildAllocationFromLoad): document_category PO (BSTYP 'F') and item_state ACTIVE or
+      // DELETED. The state is the ledger's own derivation (srv/po-ledger.ts:269): LOEKZ 'L' ->
+      // DELETED, else MEMORY 'X' -> HELD, else LOEKZ 'S' -> BLOCKED, else FRGRL 'X' ->
+      // UNRELEASED, else ACTIVE. Non-PO categories and HELD/BLOCKED/UNRELEASED lines are excluded
+      // before counting; the filters are stated in the output population below.
+      const headers: any[] = await q('q5:headers', db.run(SELECT.from('jod.raw.EKKO').columns('EBELN', 'BSTYP', 'BEDAT', 'MEMORY', 'FRGRL')
+        .where({ ...scoped, BUKRS: args.company, BSTYP: 'F' }).limit(ROW_CAP + 1)));
+      if (headers.length > ROW_CAP) throw new BlockedError('q5:row-cap', 'PO headers exceed the row cap');
+      const cohort = headers.filter((h) => String(h.BEDAT ?? '').startsWith(year) && String(h.BSTYP) === 'F');
+      const headerByEbeln = new Map(cohort.map((h) => [String(h.EBELN), h]));
+      const itemState = (item: any): string => {
+        const loekz = String(item.LOEKZ ?? '');
+        const header = headerByEbeln.get(String(item.EBELN));
+        return loekz === 'L' ? 'DELETED' : header?.MEMORY === 'X' ? 'HELD' : loekz === 'S' ? 'BLOCKED' : header?.FRGRL === 'X' ? 'UNRELEASED' : 'ACTIVE';
+      };
+      const fetchedItems: any[] = [];
       for (let at = 0; at < cohort.length; at += 500) {
         const block = cohort.slice(at, at + 500).map((h) => String(h.EBELN));
-        const items: any[] = await q('q5:items', db.run(SELECT.from('jod.raw.EKPO').columns('EBELN', 'EBELP').where({ ...scoped, EBELN: { in: block } })));
-        itemRows.push(...items);
+        const items: any[] = await q('q5:items', db.run(SELECT.from('jod.raw.EKPO').columns('EBELN', 'EBELP', 'LOEKZ').where({ ...scoped, EBELN: { in: block } })));
+        fetchedItems.push(...items);
       }
+      const itemRows = fetchedItems.filter((item) => ['ACTIVE', 'DELETED'].includes(itemState(item)));
+      const ineligibleLines = fetchedItems.length - itemRows.length;
+      // Batch EKKN by distinct PO number (srv/core-allocation.ts:237-241), never by item slice:
+      // a PO whose items straddle a slice would otherwise have every account row fetched twice.
       const accountRows: any[] = [];
-      for (let at = 0; at < itemRows.length; at += 500) {
-        const docs = [...new Set(itemRows.slice(at, at + 500).map((r) => String(r.EBELN)))];
+      const documents = [...new Set(itemRows.map((r) => String(r.EBELN)))].sort();
+      for (let at = 0; at < documents.length; at += 500) {
         const rows: any[] = await q('q5:accounts', db.run(SELECT.from('jod.raw.EKKN').columns('EBELN', 'EBELP', 'MENGE', 'VPROZ', 'NETWR')
-          .where({ ...scoped, EBELN: { in: docs } })));
+          .where({ ...scoped, EBELN: { in: documents.slice(at, at + 500) } })));
         accountRows.push(...rows);
       }
       const byLine = new Map<string, any[]>();
@@ -448,10 +550,14 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
       result.sections.q5 = {
         status: dpcBlocked ? 'BLOCKED' : allocBad ? 'MISMATCH' : 'PASS',
         ...(dpcBlocked ? { step: 'q5:dpc_counts' } : {}),
-        dpc, allocation: { company: args.company, lines: itemRows.length, byDistribution, reasons },
+        dpc, allocation: {
+          company: args.company, lines: itemRows.length, ineligibleLines, byDistribution, reasons,
+          population: { company: args.company, year, category: 'PO', bstyp: 'F', states: ['ACTIVE', 'DELETED'] },
+        },
       };
-    } catch {
-      noteBlocked('q5'); result.sections.q5 = { status: 'BLOCKED', step: 'q5' };
+    } catch (error) {
+      const step = error instanceof BlockedError ? error.step : 'q5';
+      noteBlocked(step); result.sections.q5 = { status: 'BLOCKED', step, ...(error instanceof BlockedError ? { truncated: true } : {}) };
     }
   }
 

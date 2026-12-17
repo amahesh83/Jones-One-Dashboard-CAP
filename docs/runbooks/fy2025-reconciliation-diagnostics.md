@@ -523,7 +523,7 @@ How it will eventually be run (one company, one year, one failing Received group
 
 ```
 node load/diagnose-fy2025.ts --run <uuid> --company SA01 --year 2025
-node load/diagnose-fy2025.ts --run <uuid> --company SA01 --year 2025 --period 2025-04 --basis DOCUMENT --currency GBP
+node load/diagnose-fy2025.ts --run <uuid> --company SA01 --year 2025 --period 2025-04 --currency GBP   # Q2 always reports both bases; there is no --basis flag
 node load/diagnose-fy2025.ts --run <uuid> --company SA01 --year 2025 --sections q3   # one slice at a time
 node load/diagnose-fy2025.ts --run <uuid> --company SA01 --year 2025 --out result.json
 ```
@@ -536,9 +536,11 @@ What it does, in order:
    **aborts on absence or ambiguity - there is no fallback to "latest" anywhere**.
 2. **Step 0b probe.** Each reference relation the selected sections need (`TR_LEDGER`,
    `TR_PO_HIST_EV`, `TR_LEDGER_EV`, `EXP_PAID` in `JOD_TESTREF`) is probed with a bounded COUNT over
-   no rows. A failure is `BLOCKED` naming the exact relation (the [258]-style surface); it is never
-   read as zero and no near-miss relation is substituted. `TR_LINE_EXP` is post-exclusion, so it is
-   deliberately **not** used as the pre-exclusion cohort.
+   no rows. `result.probe` reports **every** probed relation (`OK`/`BLOCKED`), not only failures.
+   A failure is `BLOCKED` naming the exact relation (the [258]-style surface, e.g.
+   `probe:TR_LEDGER_EV` when only that relation fails); it is never read as zero and no near-miss
+   relation is substituted. `TR_LINE_EXP` is post-exclusion, so it is deliberately **not** used as
+   the pre-exclusion cohort.
 3. **Q3 first** (`--sections q3`): kept RAW cohort (EKKO `BEDAT` in the year + EKPO, pinned company,
    selected category - default `BSTYP=F`/PO, so a non-PO category cannot leak) vs the pre-exclusion
    `TR_LEDGER` cohort projected to the same company/PO/item keys: kept/reference distinct counts,
@@ -551,12 +553,30 @@ What it does, in order:
    pre/listed/post counts, listed-once/missing/duplicate matches per basis, and separate
    DOCUMENT/LOCAL money-equality **booleans** (aggregates compared in-process, never exported).
    The LOCAL rule is unchanged: count-only subtraction, so a residual shows up as `moneyMatch: false`.
-   Absent counted rows are reported `absent` with a null boolean, never as a zero match.
-5. **Q4/Q5 minimal** (`--sections q4,q5`): Paid class counts (app `PaidLines` vs `EXP_PAID`) and
-   cross-year event counts; DPC configured-relation coverage per company (`rows` / `absent` /
-   `verified_zero` - a zero is explicit only from a configured zero row, absence is never zero);
-   Allocation per-company counts by selected share basis (SINGLE/PERCENT/QUANTITY/VALUE) and
-   zero/negative/blank/malformed reason. Aggregate counts only.
+   Absent counted rows are reported `absent` with a null boolean, never as a zero match. A blank
+   company currency (`T001.WAERS`) blocks the LOCAL basis as `BLOCKED` (step
+   `q2:company-currency`, exit 2), never as a money mismatch — a missing privilege/relation/currency
+   is blocked, not mismatched.
+5. **Q4/Q5 minimal** (`--sections q4,q5`):
+   - **Q4 scope is stated in the output (`event_month_in_load_year`): app `month` and oracle
+     `PERIOD` are both filtered to the load year in SQL, so a FY2025 source item cleared in FY2026
+     is out of scope on both sides and appears only in `appCrossYearEvents` /
+     `oracleCrossYearEvents`, never as a false mismatch.** Absent is distinct from present-with-zero
+     per class and per side (`appState`/`oracleState`/`perClass`): app absent + oracle absent is
+     no coverage (`BLOCKED`, step `q4:no-coverage`, never a PASS on matched zeros), and an explicit
+     oracle zero row against a missing app class is a `MISMATCH`. The old `EXP_PAID` computes only
+     `VENDOR_PAYMENT`/`DOWN_PAYMENT`; `NON_CASH_21`/`UNCLASSIFIED` app classes are reported as
+     coverage-unknown (`oracleState: 'not_computed'`, `uncoveredAppClasses`, `oracleCoverage:
+     'partial'`) — missing classes are unknown coverage, not zero and not a count mismatch.
+   - DPC configured-relation coverage per company (`rows` / `absent` / `verified_zero` - a zero is
+     explicit only from a configured zero row, absence is never zero);
+   - Allocation per-company counts by selected share basis (SINGLE/PERCENT/QUANTITY/VALUE) and
+     zero/negative/blank/malformed reason, over the **eligible population only**: PO category
+     (`BSTYP=F`) lines in `ACTIVE`/`DELETED` item state (the app allocation's selection,
+     `srv/core-allocation.ts` `buildAllocationFromLoad`; state derived as in `srv/po-ledger.ts`), with the filters
+     stated in `allocation.population` and `ineligibleLines` counted separately. `EKKN` rows are
+     fetched batched by **distinct PO number**, never by item slice, so a PO straddling a batch
+     boundary is never fetched twice. Aggregate counts only.
 
 What it reads: `jod.load.Runs`, `jod.raw.Loads`, `jod.raw.T001`, `jod.raw.EKKO/EKPO/EKKN`,
 `jod.load.RunProblems`, `jod.core.ReceivedEvents`, `jod.core.PaidLines`, the configured `dpc_counts`
@@ -569,6 +589,17 @@ What it never does: no writes anywhere (SELECT only; nothing is written to RAW/C
 Now, no publish, no grant change, last-good is undisturbed); no key or amount export (output is
 group keys, counts, booleans and the exact blocked step); no full-year first probe (one company
 slice, queries one at a time, each bounded by `--timeout-ms`, default 30000, range 1000-120000).
+
+Bounded reads (PR #243 QUESTION): filters are pushed into SQL wherever the stored format is proven
+— `BSTYP` on the header reads, `SUBSTR(DOC_DATE,1,4)`/`SUBSTR(PERIOD,1,4)` year filters and the
+Q2 `SUBSTR(BUDAT,1,6)` period filter on the reference side, the `posting_date` range on counted
+receipts, the `month` range on Paid lines, and PO-number blocks for `EKPO`/`EKKN`. Every
+whole-company read is additionally capped at `ROW_CAP` (100,000 rows): one company in one year is a
+few thousand PO lines/receipts (4,035 PO lines recorded for the default PO/ACTIVE selection in
+`docs/test-evidence/sql/50-expected-po-side.sql`), so the cap is >20x the expected volume for one
+company; a read exceeding it is `BLOCKED` (`<section>:row-cap`, `truncated: true`), never a silent
+partial-population PASS. `EXP_PAID` is already grouped by period/class, so its row count is bounded
+by periods × classes for the company.
 
 Output is one value-free JSON object on stdout (and optionally `--out <file>`), with exit codes:
 **0 PASS, 1 MISMATCH, 2 BLOCKED, 3 identity error** (bad arguments, unknown/ambiguous run or load,

@@ -30,27 +30,31 @@ async function emptyDb() {
 
 const argsFor = (runId, extra = []) => parseArgs(['--run', runId, '--company', 'SA01', '--year', '2025', ...extra.flatMap(([k, v]) => [k, v])]);
 
-async function seedIdentity(db) {
+async function seedIdentity(db, { waers = 'EUR' } = {}) {
   const load_id = randomUUID();
   const run_id = randomUUID();
   await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source: SOURCE, client: '300', loaded_at: new Date().toISOString() }));
   await db.run(INSERT.into('jod.load.Runs').entries({
     run_id, load_id, year: '2025', status: 'partial', requested_by: 'test', started_at: new Date().toISOString(),
   }));
-  await db.run(INSERT.into('jod.raw.T001').entries({ load_id, source: SOURCE, MANDT: '300', BUKRS: 'SA01', WAERS: 'EUR' }));
+  await db.run(INSERT.into('jod.raw.T001').entries({ load_id, source: SOURCE, MANDT: '300', BUKRS: 'SA01', WAERS: waers }));
   return { load_id, run_id };
 }
 
-async function seedPo(db, load_id, { ebeln = PO, bstyp = 'F', company = 'SA01', bedat = '20250301', items = ['00010'] } = {}) {
+async function seedPo(db, load_id, { ebeln = PO, bstyp = 'F', company = 'SA01', bedat = '20250301', items = ['00010'], memory = '', frgrl = '', loekz = '' } = {}) {
   await db.run(INSERT.into('jod.raw.EKKO').entries({
-    load_id, source: SOURCE, MANDT: '300', EBELN: ebeln, BUKRS: company, BSTYP: bstyp, BEDAT: bedat, WAERS: 'GBP',
+    load_id, source: SOURCE, MANDT: '300', EBELN: ebeln, BUKRS: company, BSTYP: bstyp, BEDAT: bedat, WAERS: 'GBP', MEMORY: memory, FRGRL: frgrl,
   }));
   for (const ebelp of items) {
     await db.run(INSERT.into('jod.raw.EKPO').entries({
-      load_id, source: SOURCE, MANDT: '300', EBELN: ebeln, EBELP: ebelp, NETWR: '100.00', NETPR: '10.00', PEINH: 1,
+      load_id, source: SOURCE, MANDT: '300', EBELN: ebeln, EBELP: ebelp, NETWR: '100.00', NETPR: '10.00', PEINH: 1, LOEKZ: loekz,
     }));
   }
 }
+
+const chunkInsert = async (db, entity, rows, size = 200) => {
+  for (let at = 0; at < rows.length; at += size) await db.run(INSERT.into(entity).entries(rows.slice(at, at + size)));
+};
 
 const refLedger = (db, rows) => db.run(`INSERT INTO TR_LEDGER VALUES ${rows.map((r) => `('${r.bukrs ?? 'SA01'}','${r.ebeln}','${r.ebelp}','${r.category ?? 'PO'}',${r.excl ? `'${r.excl}'` : 'NULL'},'GBP','EUR','${r.doc ?? '20250301'}')`).join(',')}`);
 const refHist = (db, rows) => db.run(`INSERT INTO TR_PO_HIST_EV VALUES ${rows.map((r) => `('SA01','${r.ebeln}','${r.ebelp ?? '00010'}','00','1','2025','${r.belnr}','0001','20250410','${r.doc}','${r.local}')`).join(',')}`);
@@ -263,6 +267,152 @@ test('Q4/Q5 minimal: Paid class counts match and allocation reasons are counted 
   } finally {
     cds.env.jod = saved;
   }
+});
+
+test('Q5: EKKN batching by distinct PO never double-counts a PO straddling the 500-item slice', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  const itemRows = []; const accountRows = [];
+  for (const ebeln of [PO, PO2]) {
+    const items = Array.from({ length: 400 }, (_, i) => String((i + 1) * 10).padStart(5, '0'));
+    await seedPo(db, load_id, { ebeln, items });
+    for (const ebelp of items) {
+      itemRows.push(ebelp);
+      accountRows.push({ load_id, source: SOURCE, MANDT: '300', EBELN: ebeln, EBELP: ebelp, ZEKKN: '00', MENGE: '1.000', VPROZ: '100.0', NETWR: '100.00' });
+    }
+  }
+  await chunkInsert(db, 'jod.raw.EKKN', accountRows);
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q5']]), { refPrefix: '' });
+  assert.equal(exitCode, 2, 'q5 is BLOCKED only on absent dpc_counts; allocation counts must still be exact');
+  assert.equal(result.sections.q5.allocation.lines, 800);
+  assert.deepEqual(result.sections.q5.allocation.byDistribution, { SINGLE: 800 }, 'no PO account row fetched twice');
+  assert.equal(result.sections.q5.allocation.reasons.single, 800);
+  assert.equal(result.sections.q5.allocation.reasons.positive_only, 0);
+});
+
+test('Q5: population is the eligible PO / ACTIVE+DELETED lines only, and the filters are documented in output', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  const cases = [
+    { ebeln: '4500009101' }, // PO ACTIVE -> included
+    { ebeln: '4500009102', loekz: 'L' }, // PO DELETED -> included
+    { ebeln: '4500009103', memory: 'X' }, // PO HELD -> excluded
+    { ebeln: '4500009104', frgrl: 'X' }, // PO UNRELEASED -> excluded
+    { ebeln: '4500009105', loekz: 'S' }, // PO BLOCKED -> excluded
+    { ebeln: '4500009106', bstyp: 'K' }, // CONTRACT ACTIVE -> excluded
+  ];
+  for (const c of cases) await seedPo(db, load_id, c);
+  await chunkInsert(db, 'jod.raw.EKKN', cases.map((c) => ({
+    load_id, source: SOURCE, MANDT: '300', EBELN: c.ebeln, EBELP: '00010', ZEKKN: '00', MENGE: '1.000', VPROZ: '100.0', NETWR: '100.00',
+  })));
+  const { result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q5']]), { refPrefix: '' });
+  const alloc = result.sections.q5.allocation;
+  assert.equal(alloc.lines, 2, 'only ACTIVE and DELETED PO lines are allocated');
+  assert.deepEqual(alloc.byDistribution, { SINGLE: 2 });
+  assert.equal(alloc.population.category, 'PO');
+  assert.equal(alloc.population.bstyp, 'F');
+  assert.deepEqual(alloc.population.states, ['ACTIVE', 'DELETED']);
+  assert.equal(alloc.population.year, '2025');
+  assert.equal(alloc.population.company, 'SA01');
+});
+
+const paidLine = (load_id, extra) => ({
+  load_id, company_code: 'SA01', basis: 'DOCUMENT', currency: 'GBP', month: '2025-04', entry_class: 'VENDOR_PAYMENT',
+  source_year: '2025', payment_key: 'P1', line_key: '001', event_key: 'E1', amount: '5.00', ...extra,
+});
+
+test('Q4: app absent and oracle absent is no coverage (BLOCKED), never a PASS on matched zeros', async () => {
+  const db = await emptyDb();
+  const { run_id } = await seedIdentity(db);
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q4']]), { refPrefix: '' });
+  assert.equal(exitCode, 2, JSON.stringify(result));
+  assert.equal(result.status, 'BLOCKED');
+  assert.equal(result.sections.q4.status, 'BLOCKED');
+  assert.equal(result.sections.q4.appState, 'absent');
+  assert.equal(result.sections.q4.oracleState, 'absent');
+  assert.equal(result.sections.q4.classesMatch, false);
+});
+
+test('Q4: an explicit oracle zero row against a missing app class is a MISMATCH, not a matched zero', async () => {
+  const db = await emptyDb();
+  const { run_id } = await seedIdentity(db);
+  await db.run("INSERT INTO EXP_PAID VALUES ('SA01','202504','VENDOR_PAYMENT','DOCUMENT','GBP',0),('SA01','202504','DOWN_PAYMENT','DOCUMENT','GBP',0)");
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q4']]), { refPrefix: '' });
+  assert.equal(exitCode, 1, JSON.stringify(result));
+  assert.equal(result.sections.q4.status, 'MISMATCH');
+  assert.equal(result.sections.q4.appState, 'absent');
+  assert.equal(result.sections.q4.oracleState, 'present_zero');
+  assert.equal(result.sections.q4.perClass.VENDOR_PAYMENT.oracleState, 'present_zero');
+  assert.equal(result.sections.q4.perClass.VENDOR_PAYMENT.appState, 'absent');
+});
+
+test('Q4: comparison scope is the event month in the load year on both sides; cross-year clearing is reported, not a false mismatch', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  await db.run(INSERT.into('jod.core.PaidLines').entries([
+    paidLine(load_id, {}),
+    paidLine(load_id, { entry_class: 'DOWN_PAYMENT', payment_key: 'P2', event_key: 'E2' }),
+    paidLine(load_id, { month: '2026-01', payment_key: 'P9', event_key: 'E9' }), // FY2025 source cleared in FY2026
+  ]));
+  await db.run("INSERT INTO EXP_PAID VALUES ('SA01','202504','VENDOR_PAYMENT','DOCUMENT','GBP',1),('SA01','202504','DOWN_PAYMENT','DOCUMENT','GBP',1),('SA01','202601','VENDOR_PAYMENT','DOCUMENT','GBP',1)");
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q4']]), { refPrefix: '' });
+  const q4 = result.sections.q4;
+  assert.equal(q4.scope, 'event_month_in_load_year');
+  assert.equal(q4.appCrossYearEvents, 1);
+  assert.equal(q4.oracleCrossYearEvents, 1);
+  assert.equal(q4.classesMatch, true, 'like-for-like in-year counts match');
+  assert.equal(exitCode, 0, JSON.stringify(result));
+  assert.equal(q4.status, 'PASS');
+});
+
+test('Q4: classes the old EXP_PAID does not compute are coverage-unknown, not a count mismatch', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  await db.run(INSERT.into('jod.core.PaidLines').entries([
+    paidLine(load_id, {}),
+    paidLine(load_id, { entry_class: 'DOWN_PAYMENT', payment_key: 'P3', event_key: 'E3' }),
+    paidLine(load_id, { entry_class: 'NON_CASH_21', payment_key: 'P4', event_key: 'E4' }),
+  ]));
+  await db.run("INSERT INTO EXP_PAID VALUES ('SA01','202504','VENDOR_PAYMENT','DOCUMENT','GBP',1),('SA01','202504','DOWN_PAYMENT','DOCUMENT','GBP',1)");
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q4']]), { refPrefix: '' });
+  const q4 = result.sections.q4;
+  assert.equal(exitCode, 0, JSON.stringify(result));
+  assert.equal(q4.classesMatch, true, 'covered classes match; uncovered classes are not counted as mismatches');
+  assert.deepEqual(q4.uncoveredAppClasses, ['NON_CASH_21']);
+  assert.equal(q4.perClass.NON_CASH_21.oracleState, 'not_computed');
+  assert.equal(q4.perClass.NON_CASH_21.appState, 'present');
+  assert.equal(q4.oracleCoverage, 'partial');
+});
+
+test('Q2: a blank company currency blocks the LOCAL basis as BLOCKED (exit 2), not a MISMATCH', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db, { waers: '' });
+  await seedPo(db, load_id, {});
+  await seedListed(db, run_id, {});
+  await refLedgerEv(db, [{ ebeln: PO }]);
+  await refHist(db, [{ ebeln: PO, belnr: RECEIPT, doc: '10.00', local: '100.00' }]);
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q2']]), { refPrefix: '' });
+  assert.equal(exitCode, 2, JSON.stringify(result));
+  assert.equal(result.status, 'BLOCKED');
+  assert.equal(result.blockedStep, 'q2:company-currency');
+  assert.equal(result.sections.q2.status, 'BLOCKED');
+  assert.equal(result.sections.q2.bases.LOCAL.status, 'BLOCKED');
+});
+
+test('probe reports every probed relation, and the Q2 section step names only the failed relation', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  await seedPo(db, load_id, {});
+  await db.run('DROP TABLE TR_LEDGER_EV');
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q2']]), { refPrefix: '' });
+  assert.equal(exitCode, 2);
+  assert.deepEqual(result.probe, { TR_PO_HIST_EV: 'OK', TR_LEDGER_EV: 'BLOCKED' });
+  assert.equal(result.blockedStep, 'probe:TR_LEDGER_EV');
+  assert.equal(result.sections.q2.step, 'probe:TR_LEDGER_EV');
+});
+
+test('--basis is not accepted: Q2 always reports both bases', () => {
+  assert.throws(() => parseArgs(['--run', randomUUID(), '--company', 'SA01', '--basis', 'DOCUMENT']), IdentityError);
 });
 
 test('output carries no document keys or amounts', async () => {

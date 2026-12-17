@@ -121,8 +121,8 @@ const refuse = (message: string): Error => new Error(`Received exception reconci
  *   on BOTH sides. It carries no amount and preserves the company/month for the publish guard.
  * A group is removed only when the subtraction of a listed receipt left it with no lines and no money: a
  * source group that arrived at zero (or was never touched) stays, so the stage's differences() reports it
- * as only in source instead of it vanishing. A repeated source group is refused here, before any map can
- * collapse it, so differences()'s own duplicate guard is never bypassed by this adjustment. An absent
+ * as only in source instead of it vanishing. A repeated source or actual group is refused here, before any
+ * map can collapse it, so differences()'s own duplicate guard is never bypassed by this adjustment. An absent
  * source group, or one with no line left to subtract, is refused with a message naming the group --
  * never a silently failed version. With no source totals nothing is adjusted: the stage still refuses
  * "No control totals from the source".
@@ -138,7 +138,14 @@ export function reconcileReceived(
     if (wanted.has(key)) throw refuse(`the source repeats control group ${groupLabel(row)}`);
     wanted.set(key, { ...row });
   }
-  const found = new Map(actual.map((row) => [groupId(row), { ...row }]));
+  // Actual repeats are refused too, never collapsed by the map below: a duplicate group on the counted
+  // side must not silently disappear and make the reconciled sides look equal.
+  const found = new Map<string, ReceivedControlLine>();
+  for (const row of actual) {
+    const key = groupId(row);
+    if (found.has(key)) throw refuse(`the actual repeats control group ${groupLabel(row)}`);
+    found.set(key, { ...row });
+  }
   const markers = new Map<string, ReceivedControlLine>();
   // The groups a listed receipt was actually subtracted from: only these may be removed when emptied.
   const subtracted = new Set<string>();

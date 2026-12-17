@@ -20,8 +20,10 @@
 --   Grain:     one row per (BUKRS, PERIOD, BASIS, CCY) -- EXACTLY the grain the app compares
 --              (load/controls.ts:29 PERIOD_SHAPE; runbook oracle-as-control-source.md Received row).
 --   Columns:   BUKRS, PERIOD, BASIS, CCY, LINES, AMOUNT (the six mapped control columns), plus
---              two diagnostic count columns HIST_CURR_LINES and BLANK_DOC_LINES (below; aggregate
---              per grain row, never extra grain, never mapped -- see the mapping note).
+--              four diagnostic count columns (below; never extra grain, never mapped -- see the
+--              mapping note): HIST_CURR_LINES, NO_RATE_LINES and
+--              BLANK_DOC_LINES size the app's listed-receipt reasons; STRUCTURAL_STOP_LINES is the
+--              whole-population blank-company count (repeated on every row, never a grain).
 --   PERIOD:    SUBSTRING(BUDAT,1,6) = YYYYMM (62-event-basis.sql:69). load/controls.ts accepts
 --              YYYYMM or YYYY-MM: controlRows filters PERIOD LIKE '<load_year>%' (:83) and then
 --              rewrites ^YYYYMM$ to YYYY-MM (:90-91), matching receivedTotals, which slices the
@@ -49,33 +51,55 @@
 --              (load/controls.ts:83), as with EXP_RECEIVED_EV (62-event-basis.sql:66-67). Rows
 --              with a blank or '00000000' BUDAT are excluded by the guard in STEP 1 (mirroring the
 --              'no posting period' structural stop, received-pre-exclusion-control.sql:94); those
---              structural rows belong to that file's Q3 diagnostic, not to this control.
+--              structural rows belong to that file's Q3 diagnostic, not to this control. The same
+--              applies to a blank/NULL BUKRS: a receipt with no usable company is a structural
+--              stop (received-pre-exclusion-control.sql:25-26, Q3 'no company' at :93), so STEP 1
+--              filters it out of every control group -- it is never grouped under a blank company
+--              -- and counted instead in STRUCTURAL_STOP_LINES (below) and validation V5.
 --
--- Diagnostic columns (per grain row, count of the group's pre-exclusion VGABE='1' rows):
---   HIST_CURR_LINES:  history currency blank or <> the line's CCY_LOCAL -- the app's per-receipt
---              'history_currency_mismatch' listing predicate (srv/core-received.ts:239); the
---              oracle ledger's BAD flag is the same idea per line (62-event-basis.sql:56) but is
---              NOT reused here because the app judges per receipt. On LOCAL rows this is the count
---              the app-side rule can take out count-only: reconcileReceived subtracts one LOCAL
---              line (and NO local amount, ever) per listed receipt (srv/received-exceptions.ts:
---              117-119,172-173). This column is evidence for that subtraction, not the subtraction
---              itself: the app subtracts from its own exception list, never from this column, and
---              a nonzero LOCAL money residual stays a hold, never fabricated away.
---   BLANK_DOC_LINES:  CCY_DOC blank. Always 0 on DOCUMENT rows (blank-ccy rows have no DOCUMENT
---              group, per Q1's filter received-pre-exclusion-control.sql:46). On LOCAL rows it
---              sizes the blank-currency receipts the app does NOT subtract from LOCAL at all (it
---              makes the UNVALUED marker instead, srv/received-exceptions.ts:162-171), so a LOCAL
---              gap of exactly this size is explained, not a counted-money residual.
+-- Diagnostic columns (per grain row, count of the group's pre-exclusion VGABE='1' rows; the app's
+-- per-receipt classification is precedence-ordered at srv/core-received.ts:220,236,239, and the
+-- flags below mirror that precedence so each receipt lands in at most one of the first three):
+--   HIST_CURR_LINES:  the app's 'history_currency_mismatch' predicate WITH its precedence guards:
+--              history currency blank or <> the line's CCY_LOCAL (:239), counted only when neither
+--              'blank_po_currency' (:220, CCY_DOC blank) nor 'no_po_rate' (:236, CCY_DOC <> CCY_LOCAL
+--              with no usable factor/rate) already took the receipt. The no-rate guard uses the
+--              oracle's own shape (FFACT IS NULL OR RATE IS NULL OR RATE = 0, 62-event-basis.sql:44).
+--              One component of the LOCAL count-only subtraction (next column is the other): the app
+--              subtracts one LOCAL line (and NO local amount, ever) for every listed receipt EXCEPT
+--              blank_po_currency (srv/received-exceptions.ts:117-119,172-173). These columns are
+--              evidence for that subtraction, not the subtraction itself: the app subtracts from its
+--              own exception list, never from these columns, and a nonzero LOCAL money residual
+--              stays a hold, never fabricated away.
+--   NO_RATE_LINES:  the app's 'no_po_rate' component of that same LOCAL subtraction: CCY_DOC
+--              non-blank, CCY_DOC <> CCY_LOCAL, and FFACT IS NULL OR RATE IS NULL OR RATE = 0
+--              (62-event-basis.sql:44, the shape srv/core-received.ts:236 judges from TCURF/WKURS).
+--              On LOCAL rows, HIST_CURR_LINES + NO_RATE_LINES sizes the listed receipts the app
+--              takes out count-only; neither column carries money.
+--   BLANK_DOC_LINES:  CCY_DOC blank (the app's 'blank_po_currency'). Always 0 on DOCUMENT rows
+--              (blank-ccy rows have no DOCUMENT group, per Q1's filter
+--              received-pre-exclusion-control.sql:46). On LOCAL rows it sizes the blank-currency
+--              receipts the app does NOT subtract from LOCAL at all (it makes the UNVALUED marker
+--              instead, srv/received-exceptions.ts:162-171), so a LOCAL gap of exactly this size is
+--              explained, not a counted-money residual.
+--   STRUCTURAL_STOP_LINES:  NOT a per-grain count. It is the whole-population count of
+--              pre-exclusion VGABE='1' PO rows with a blank/NULL BUKRS (over the same BUDAT guard
+--              as the view), repeated identically on every row via the one-row structural CTE.
+--              Never sum it across rows. Those rows are filtered out of LINES/AMOUNT entirely (see
+--              Windows above: structural stops, never grouped); this column and validation V5 only make
+--              them visible. A nonzero value means such receipts exist and STOP per the contract's
+--              Q3 'no company' -- it is a finding to record, not a group to explain away.
 --
 -- Mapping note -- what the owner must set in jod.load.controls (deploy config, never in git with
 -- real values; shape per docs/runbooks/oracle-as-control-source.md:22-27):
 --   "received":{"relation":"\"<REF>\".\"EXP_RECEIVED_EV_PRE\"",
 --     "columns":{"company_code":"BUKRS","period":"PERIOD","basis":"BASIS","currency":"CCY",
 --                "lines":"LINES","total":"AMOUNT"}}
--- Map ONLY those six columns. Do not map HIST_CURR_LINES / BLANK_DOC_LINES: they are not logical
--- control names, controlRows refuses unlisted logical names (load/controls.ts:64-71), and they
--- exist for the STEP 2 validation queries only. Because PERIOD is mapped, the app reads the load
--- year only and sums repeated groups (load/controls.ts:83-85); the view emits one row per grain,
+-- Map ONLY those six columns. Do not map HIST_CURR_LINES / NO_RATE_LINES / BLANK_DOC_LINES /
+-- STRUCTURAL_STOP_LINES: they are not logical control names, controlRows refuses unlisted logical
+-- names (load/controls.ts:64-71), and they exist for the STEP 2 validation queries only. Because
+-- PERIOD is mapped, the app reads the load year only and sums repeated groups (load/controls.ts:
+-- 83-85); the view emits one row per grain,
 -- so no summing is expected. The runtime user needs SELECT on <REF> (owner grants it; runbook:33).
 -- Pointing `received` at this view REPLACES the EXP_RECEIVED_EV mapping: keep the old mapping in
 -- the session notes so the run can be pointed back (STEP 0 / rollback below).
@@ -113,11 +137,16 @@
 --          is a diagnostic split, not a prediction of the app total. For the #58 litmus group the
 --          two happen to share the shape pre 7 / listed-or-excluded 5 / post 2 -- V2 verifies it
 --          in-session; a difference there is a finding to record, not a reason to edit the counts.
---   TODO-5 (HIST_CURR_LINES vs the app list): the predicate mirrors srv/core-received.ts:239 with
---          an explicit blank guard (TRIM(HSWAE) = ''); HANA TRIM/blank semantics and the app's
---          sapBlank may disagree on exotic blanks. Verify against the app's listed
---          history_currency_mismatch count for the #58 group (listed total 5 across ALL codes --
---          the comment does not split the code, so HIST_CURR_LINES = 5 is NOT asserted here).
+--   TODO-5 (diagnostic flags vs the app list): HIST_CURR_FLAG now mirrors the app's precedence
+--          exactly in shape -- blank_po_currency (:220) and no_po_rate (:236) guard it, as at :239
+--          -- and NO_RATE_FLAG mirrors :236 via the oracle's FFACT/RATE shape (62-event-basis.sql:
+--          44) in place of the app's TCURF-as-of-PO-date match and WKURS checks. Remaining gaps:
+--          HANA TRIM/blank semantics vs the app's sapBlank, a blank WKURS's representation in the
+--          numeric RATE column, and the app's ambiguous-factor STOP (core-received.ts:230-235),
+--          which no flag here models. Verify against the app's listed counts by code for the #58
+--          group (listed total 5 across ALL codes there -- the comment does not split the code, so
+--          neither HIST_CURR_LINES = 5 nor any single component is asserted here; the LOCAL check
+--          is HIST_CURR_LINES + NO_RATE_LINES against the app's non-blank listed count).
 
 -- ===== STEP 0 (run FIRST, in the owner session): capture any previous definition =====
 -- Replace the '<REF>' string literal with the real reference schema name. Keep the output in the
@@ -129,33 +158,53 @@ WHERE SCHEMA_NAME = '<REF>' AND VIEW_NAME = 'EXP_RECEIVED_EV_PRE';
 
 -- ===== STEP 1 (owner instruction only): the pre-exclusion control view itself =====
 CREATE OR REPLACE VIEW <REF>.EXP_RECEIVED_EV_PRE AS
-WITH universe AS (
+WITH universe_all AS (
   SELECT l.BUKRS AS BUKRS,
          SUBSTRING(h.BUDAT, 1, 6) AS PERIOD,
          l.CCY_DOC AS CCY_DOC,
          l.CCY_LOCAL AS CCY_LOCAL,
          h.GR_DOC AS GR_DOC,
          h.GR_LOCAL AS GR_LOCAL,
-         CASE WHEN h.HSWAE IS NULL OR TRIM(h.HSWAE) = '' OR h.HSWAE <> l.CCY_LOCAL
+         CASE WHEN l.CCY_DOC IS NULL OR TRIM(l.CCY_DOC) = '' THEN 1 ELSE 0 END AS BLANK_DOC_FLAG,
+         CASE WHEN l.CCY_DOC IS NOT NULL AND TRIM(l.CCY_DOC) <> ''
+                   AND l.CCY_DOC <> l.CCY_LOCAL
+                   AND (l.FFACT IS NULL OR l.RATE IS NULL OR l.RATE = 0)
+              THEN 1 ELSE 0 END AS NO_RATE_FLAG,
+         CASE WHEN l.CCY_DOC IS NOT NULL AND TRIM(l.CCY_DOC) <> ''
+                   AND NOT (l.CCY_DOC <> l.CCY_LOCAL
+                            AND (l.FFACT IS NULL OR l.RATE IS NULL OR l.RATE = 0))
+                   AND (h.HSWAE IS NULL OR TRIM(h.HSWAE) = '' OR h.HSWAE <> l.CCY_LOCAL)
               THEN 1 ELSE 0 END AS HIST_CURR_FLAG,
-         CASE WHEN l.CCY_DOC IS NULL OR TRIM(l.CCY_DOC) = '' THEN 1 ELSE 0 END AS BLANK_DOC_FLAG
+         CASE WHEN l.BUKRS IS NULL OR TRIM(l.BUKRS) = '' THEN 1 ELSE 0 END AS STRUCT_FLAG
   FROM <REF>.TR_PO_HIST_EV h
   JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
   WHERE h.VGABE = '1'
     AND l.CATEGORY = 'PO'
     AND h.BUDAT IS NOT NULL AND TRIM(h.BUDAT) <> '' AND h.BUDAT <> '00000000'
+),
+structural AS (
+  SELECT COUNT(*) AS STRUCTURAL_STOP_LINES FROM universe_all WHERE STRUCT_FLAG = 1
+),
+universe AS (
+  SELECT BUKRS, PERIOD, CCY_DOC, CCY_LOCAL, GR_DOC, GR_LOCAL,
+         HIST_CURR_FLAG, NO_RATE_FLAG, BLANK_DOC_FLAG
+  FROM universe_all
+  WHERE STRUCT_FLAG = 0
 )
 SELECT BUKRS, PERIOD, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY,
        COUNT(*) AS LINES, SUM(GR_DOC) AS AMOUNT,
-       SUM(HIST_CURR_FLAG) AS HIST_CURR_LINES, SUM(BLANK_DOC_FLAG) AS BLANK_DOC_LINES
-FROM universe
+       SUM(HIST_CURR_FLAG) AS HIST_CURR_LINES, SUM(NO_RATE_FLAG) AS NO_RATE_LINES,
+       SUM(BLANK_DOC_FLAG) AS BLANK_DOC_LINES,
+       MAX(s.STRUCTURAL_STOP_LINES) AS STRUCTURAL_STOP_LINES
+FROM universe CROSS JOIN structural s
 WHERE CCY_DOC IS NOT NULL AND TRIM(CCY_DOC) <> ''
 GROUP BY BUKRS, PERIOD, CCY_DOC
 UNION ALL
 SELECT BUKRS, PERIOD, 'LOCAL', CCY_LOCAL,
        COUNT(*), SUM(GR_LOCAL),
-       SUM(HIST_CURR_FLAG), SUM(BLANK_DOC_FLAG)
-FROM universe
+       SUM(HIST_CURR_FLAG), SUM(NO_RATE_FLAG), SUM(BLANK_DOC_FLAG),
+       MAX(s.STRUCTURAL_STOP_LINES)
+FROM universe CROSS JOIN structural s
 WHERE CCY_LOCAL IS NOT NULL AND TRIM(CCY_LOCAL) <> ''
 GROUP BY BUKRS, PERIOD, CCY_LOCAL;
 
@@ -166,21 +215,31 @@ GROUP BY BUKRS, PERIOD, CCY_LOCAL;
 -- V1. Pre / ledger-post / ledger-excluded per company, period, basis, currency, recomputed from
 -- the _EV relations with the TR_LEDGER_EV split (62-event-basis.sql:53-64,69-75). PRE_LINES must
 -- equal the view's LINES group by group (checked as a set in V3b). POST_LINES_LEDGER/EXCLUDED_*
--- are the oracle ledger's split -- see TODO-4 before comparing them with any app total.
+-- are the oracle ledger's split -- see TODO-4 before comparing them with any app total. Blank/
+-- NULL BUKRS rows are excluded exactly as in the view (structural stops, never grouped); their
+-- count is V5, not a row here.
 WITH pop AS (
   SELECT l.BUKRS AS BUKRS,
          SUBSTRING(h.BUDAT, 1, 6) AS PERIOD,
          l.CCY_DOC AS CCY_DOC,
          l.CCY_LOCAL AS CCY_LOCAL,
          e.EXCL_REASON AS EXCL_REASON,
-         CASE WHEN h.HSWAE IS NULL OR TRIM(h.HSWAE) = '' OR h.HSWAE <> l.CCY_LOCAL
-              THEN 1 ELSE 0 END AS HIST_CURR_FLAG,
-         CASE WHEN l.CCY_DOC IS NULL OR TRIM(l.CCY_DOC) = '' THEN 1 ELSE 0 END AS BLANK_DOC_FLAG
+         CASE WHEN l.CCY_DOC IS NULL OR TRIM(l.CCY_DOC) = '' THEN 1 ELSE 0 END AS BLANK_DOC_FLAG,
+         CASE WHEN l.CCY_DOC IS NOT NULL AND TRIM(l.CCY_DOC) <> ''
+                   AND l.CCY_DOC <> l.CCY_LOCAL
+                   AND (l.FFACT IS NULL OR l.RATE IS NULL OR l.RATE = 0)
+              THEN 1 ELSE 0 END AS NO_RATE_FLAG,
+         CASE WHEN l.CCY_DOC IS NOT NULL AND TRIM(l.CCY_DOC) <> ''
+                   AND NOT (l.CCY_DOC <> l.CCY_LOCAL
+                            AND (l.FFACT IS NULL OR l.RATE IS NULL OR l.RATE = 0))
+                   AND (h.HSWAE IS NULL OR TRIM(h.HSWAE) = '' OR h.HSWAE <> l.CCY_LOCAL)
+              THEN 1 ELSE 0 END AS HIST_CURR_FLAG
   FROM <REF>.TR_PO_HIST_EV h
   JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
   JOIN <REF>.TR_LEDGER_EV e ON e.EBELN = h.EBELN AND e.EBELP = h.EBELP
   WHERE h.VGABE = '1'
     AND l.CATEGORY = 'PO'
+    AND l.BUKRS IS NOT NULL AND TRIM(l.BUKRS) <> ''
     AND h.BUDAT IS NOT NULL AND TRIM(h.BUDAT) <> '' AND h.BUDAT <> '00000000'
 )
 SELECT BUKRS, PERIOD, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY,
@@ -188,6 +247,7 @@ SELECT BUKRS, PERIOD, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY,
        SUM(CASE WHEN EXCL_REASON IS NULL THEN 1 ELSE 0 END) AS POST_LINES_LEDGER,
        SUM(CASE WHEN EXCL_REASON IS NOT NULL THEN 1 ELSE 0 END) AS EXCLUDED_LINES,
        SUM(HIST_CURR_FLAG) AS HIST_CURR_LINES,
+       SUM(NO_RATE_FLAG) AS NO_RATE_LINES,
        SUM(BLANK_DOC_FLAG) AS BLANK_DOC_LINES
 FROM pop
 WHERE CCY_DOC IS NOT NULL AND TRIM(CCY_DOC) <> ''
@@ -198,6 +258,7 @@ SELECT BUKRS, PERIOD, 'LOCAL', CCY_LOCAL,
        SUM(CASE WHEN EXCL_REASON IS NULL THEN 1 ELSE 0 END),
        SUM(CASE WHEN EXCL_REASON IS NOT NULL THEN 1 ELSE 0 END),
        SUM(HIST_CURR_FLAG),
+       SUM(NO_RATE_FLAG),
        SUM(BLANK_DOC_FLAG)
 FROM pop
 WHERE CCY_LOCAL IS NOT NULL AND TRIM(CCY_LOCAL) <> ''
@@ -208,18 +269,26 @@ ORDER BY 1, 2, 3, 4;
 -- in-session (counts only; the comment records no amounts and none are selected):
 --   DOCUMENT/GBP: pre 7, listed 5, post 2 (money mismatch unexplained there -- see TODO-3)
 --   LOCAL:        pre 959, listed 5, post 954
--- Here "post/excluded" are the LEDGER split (TODO-4); HISTORY/BLANK columns size the app-side
--- listed reasons that can be seen from these relations. EXPECTED_SHAPE flags the DOCUMENT row
--- only; every row's counts are returned for the record, flags or not.
+-- Here "post/excluded" are the LEDGER split (TODO-4); the diagnostic columns size the app-side
+-- listed reasons (same precedence flags as the view; on LOCAL rows HIST_CURR_LINES + NO_RATE_LINES
+-- is the non-blank listed component -- see TODO-5). EXPECTED_SHAPE flags the DOCUMENT row only;
+-- every row's counts are returned for the record, flags or not.
 WITH pop AS (
   SELECT l.BUKRS AS BUKRS,
          SUBSTRING(h.BUDAT, 1, 6) AS PERIOD,
          l.CCY_DOC AS CCY_DOC,
          l.CCY_LOCAL AS CCY_LOCAL,
          e.EXCL_REASON AS EXCL_REASON,
-         CASE WHEN h.HSWAE IS NULL OR TRIM(h.HSWAE) = '' OR h.HSWAE <> l.CCY_LOCAL
-              THEN 1 ELSE 0 END AS HIST_CURR_FLAG,
-         CASE WHEN l.CCY_DOC IS NULL OR TRIM(l.CCY_DOC) = '' THEN 1 ELSE 0 END AS BLANK_DOC_FLAG
+         CASE WHEN l.CCY_DOC IS NULL OR TRIM(l.CCY_DOC) = '' THEN 1 ELSE 0 END AS BLANK_DOC_FLAG,
+         CASE WHEN l.CCY_DOC IS NOT NULL AND TRIM(l.CCY_DOC) <> ''
+                   AND l.CCY_DOC <> l.CCY_LOCAL
+                   AND (l.FFACT IS NULL OR l.RATE IS NULL OR l.RATE = 0)
+              THEN 1 ELSE 0 END AS NO_RATE_FLAG,
+         CASE WHEN l.CCY_DOC IS NOT NULL AND TRIM(l.CCY_DOC) <> ''
+                   AND NOT (l.CCY_DOC <> l.CCY_LOCAL
+                            AND (l.FFACT IS NULL OR l.RATE IS NULL OR l.RATE = 0))
+                   AND (h.HSWAE IS NULL OR TRIM(h.HSWAE) = '' OR h.HSWAE <> l.CCY_LOCAL)
+              THEN 1 ELSE 0 END AS HIST_CURR_FLAG
   FROM <REF>.TR_PO_HIST_EV h
   JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
   JOIN <REF>.TR_LEDGER_EV e ON e.EBELN = h.EBELN AND e.EBELP = h.EBELP
@@ -235,6 +304,7 @@ g AS (
          SUM(CASE WHEN EXCL_REASON IS NULL THEN 1 ELSE 0 END) AS POST_LINES,
          SUM(CASE WHEN EXCL_REASON IS NOT NULL THEN 1 ELSE 0 END) AS EXCLUDED_LINES,
          SUM(HIST_CURR_FLAG) AS HIST_CURR_LINES,
+         SUM(NO_RATE_FLAG) AS NO_RATE_LINES,
          SUM(BLANK_DOC_FLAG) AS BLANK_DOC_LINES
   FROM pop
   WHERE CCY_DOC IS NOT NULL AND TRIM(CCY_DOC) <> ''
@@ -245,13 +315,14 @@ g AS (
          SUM(CASE WHEN EXCL_REASON IS NULL THEN 1 ELSE 0 END),
          SUM(CASE WHEN EXCL_REASON IS NOT NULL THEN 1 ELSE 0 END),
          SUM(HIST_CURR_FLAG),
+         SUM(NO_RATE_FLAG),
          SUM(BLANK_DOC_FLAG)
   FROM pop
   WHERE CCY_LOCAL IS NOT NULL AND TRIM(CCY_LOCAL) <> ''
   GROUP BY BUKRS, PERIOD, CCY_LOCAL
 )
 SELECT BUKRS, PERIOD, BASIS, CCY, PRE_LINES, POST_LINES, EXCLUDED_LINES,
-       HIST_CURR_LINES, BLANK_DOC_LINES,
+       HIST_CURR_LINES, NO_RATE_LINES, BLANK_DOC_LINES,
        CASE WHEN BASIS = 'DOCUMENT' AND CCY = 'GBP'
                  AND PRE_LINES = 7 AND POST_LINES = 2 AND EXCLUDED_LINES = 5
             THEN 'EXPECTED_SHAPE' ELSE 'OTHER' END AS SHAPE_FLAG
@@ -267,7 +338,8 @@ HAVING COUNT(*) > 1;
 
 -- V3b. View LINES vs the recomputed pre-exclusion count (V1 population), both directions.
 -- Each query returns ONE count row; expect 0 and 0. Counts only, no group keys leave the session
--- beyond the mismatch total the owner chooses to record.
+-- beyond the mismatch total the owner chooses to record. Both sides exclude blank/NULL BUKRS
+-- (V5 counts those), so no NULL-company group can appear as a mismatch here.
 WITH pop AS (
   SELECT l.BUKRS AS BUKRS,
          SUBSTRING(h.BUDAT, 1, 6) AS PERIOD,
@@ -277,6 +349,7 @@ WITH pop AS (
   JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
   WHERE h.VGABE = '1'
     AND l.CATEGORY = 'PO'
+    AND l.BUKRS IS NOT NULL AND TRIM(l.BUKRS) <> ''
     AND h.BUDAT IS NOT NULL AND TRIM(h.BUDAT) <> '' AND h.BUDAT <> '00000000'
 ),
 pre AS (
@@ -305,6 +378,7 @@ WITH pop AS (
   JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
   WHERE h.VGABE = '1'
     AND l.CATEGORY = 'PO'
+    AND l.BUKRS IS NOT NULL AND TRIM(l.BUKRS) <> ''
     AND h.BUDAT IS NOT NULL AND TRIM(h.BUDAT) <> '' AND h.BUDAT <> '00000000'
 ),
 pre AS (
@@ -325,8 +399,11 @@ LEFT JOIN <REF>.EXP_RECEIVED_EV_PRE v
 WHERE v.BUKRS IS NULL;
 
 -- V3c. The #58 group as the VIEW holds it (counts only): expect DOCUMENT/GBP LINES 7 and the
--- LOCAL row LINES 959; HIST_CURR_LINES / BLANK_DOC_LINES explain the listed side (TODO-5).
-SELECT BUKRS, PERIOD, BASIS, CCY, LINES, HIST_CURR_LINES, BLANK_DOC_LINES
+-- LOCAL row LINES 959; HIST_CURR_LINES + NO_RATE_LINES (LOCAL) and BLANK_DOC_LINES explain the
+-- listed side (TODO-5). STRUCTURAL_STOP_LINES here is the repeated whole-population total (V5),
+-- not an SA01 count -- do not sum it across rows.
+SELECT BUKRS, PERIOD, BASIS, CCY, LINES, HIST_CURR_LINES, NO_RATE_LINES, BLANK_DOC_LINES,
+       STRUCTURAL_STOP_LINES
 FROM <REF>.EXP_RECEIVED_EV_PRE
 WHERE BUKRS = 'SA01' AND PERIOD = '202504'
 ORDER BY BASIS, CCY;
@@ -334,16 +411,31 @@ ORDER BY BASIS, CCY;
 -- V4. Blank-document-currency diagnostic (contract Q2 shape, count only, NOT part of the view):
 -- receipts with no DOCUMENT group, per company and period. The app carries these as its
 -- synthesised UNVALUED/XXX marker (received-pre-exclusion-control.sql:55-73); this query only
--- sizes them in-session so a LOCAL gap can be attributed (see BLANK_DOC_LINES above).
+-- sizes them in-session so a LOCAL gap can be attributed (see BLANK_DOC_LINES above). Blank/NULL
+-- BUKRS rows are excluded (structural stops, counted in V5), so no blank-company group forms here.
 SELECT l.BUKRS AS BUKRS, SUBSTRING(h.BUDAT, 1, 6) AS PERIOD, COUNT(*) AS BLANK_DOC_LINES
 FROM <REF>.TR_PO_HIST_EV h
 JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
 WHERE h.VGABE = '1'
   AND l.CATEGORY = 'PO'
+  AND l.BUKRS IS NOT NULL AND TRIM(l.BUKRS) <> ''
   AND (l.CCY_DOC IS NULL OR TRIM(l.CCY_DOC) = '')
   AND h.BUDAT IS NOT NULL AND TRIM(h.BUDAT) <> '' AND h.BUDAT <> '00000000'
 GROUP BY l.BUKRS, SUBSTRING(h.BUDAT, 1, 6)
 ORDER BY 1, 2;
+
+-- V5. Structural-stop diagnostic: pre-exclusion VGABE='1' PO receipts with a blank/NULL BUKRS,
+-- over the same BUDAT guard as the view (one count row; counts only). These rows are filtered out
+-- of the view's control groups and of V1-V4 (never grouped under a blank company) and STOP per
+-- the contract's Q3 'no company' (received-pre-exclusion-control.sql:93). Expect this count to
+-- equal STRUCTURAL_STOP_LINES on any view row (e.g. V3c); a nonzero value is a finding to record.
+SELECT COUNT(*) AS STRUCTURAL_STOP_LINES
+FROM <REF>.TR_PO_HIST_EV h
+JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
+WHERE h.VGABE = '1'
+  AND l.CATEGORY = 'PO'
+  AND (l.BUKRS IS NULL OR TRIM(l.BUKRS) = '')
+  AND h.BUDAT IS NOT NULL AND TRIM(h.BUDAT) <> '' AND h.BUDAT <> '00000000';
 
 -- ===== Rollback (owner session only) =====
 -- Valid ONLY if STEP 0 returned no row (the view did not exist before STEP 1):

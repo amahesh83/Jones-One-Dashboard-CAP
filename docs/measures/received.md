@@ -42,7 +42,7 @@ Rows with no usable company, period or currency are structural stops or orphans,
 
 ### Post-exclusion pitfall: double subtraction
 
-If the control relation is already post-exclusion (the listed receipts are already gone), subtracting them again double-subtracts. The reconciliation must refuse that by name (`over-subtracts source group ...`), never pass silently and never drop the group. A group absent from the source refuses too and is never treated as zero; a group present with zero is kept and distinguished from an absent one. Each listed receipt is taken out exactly once: a repeated listed record cannot increase the reconciled counts -- it is refused when the group has no line left, and otherwise leaves a mismatch that fails the stage, never a pass.
+If the control relation is already post-exclusion (the listed receipts are already gone), subtracting them again double-subtracts. The reconciliation must refuse that by name (`over-subtracts source group ...`), never pass silently and never drop the group. A group absent from the source refuses too and is never treated as zero; a group present with zero is kept and distinguished from an absent one. Each listed receipt is taken out exactly once: a repeated listed record cannot increase the reconciled counts -- it is refused when the group has no line left, and otherwise leaves a mismatch that fails the stage, never a pass. A repeated source or actual control group is refused before any map can collapse it, never silently deduplicated.
 
 ## Data-quality closures (F4)
 

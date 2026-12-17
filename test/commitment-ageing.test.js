@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { calculateCommitmentAgeing, commitmentAgeBucket } from '../srv/measures/commitmentAgeing.ts';
+import { calculateOpenCommitment } from '../srv/measures/openCommitment.ts';
+import { addDecimal, compareDecimal, parseDecimal } from '../srv/measures/decimal.ts';
 
 const folder = new URL('../parity/commitment-ageing/', import.meta.url);
 const scenario = JSON.parse(readFileSync(new URL('../parity/open-commitment/input/scenario.json', import.meta.url), 'utf8'));
@@ -83,6 +85,85 @@ test('5,000 line-list cap never trims ageing aggregates or included counts', () 
   assert.equal(capped.groups.find(({ basis, bucket }) => basis === 'DOCUMENT' && bucket === '31-60').lines, 5_003);
   assert.equal(capped.groups.find(({ basis, bucket }) => basis === 'DOCUMENT' && bucket === '31-60').open_commitment,
     '350795.250');
+});
+
+test('a line open only on the local basis ages in LOCAL and adds up to open commitment (issue #58)', () => {
+  const rows = [{
+    company_code: 'BH02', document_key: '5000000100', line_key: '00010',
+    document_date: '2026-01-20', document_category: 'PO', item_state: 'ACTIVE', return_item: 'N',
+    net_document: '100.00', currency_document: 'EUR', net_local: '50.000', currency_local: 'BHD',
+    consumed_document: '', consumed_local: '',
+    delivery_completed: 'N', final_invoice: 'N', invoice_expected: 'Y',
+    received_document: '0.00', received_local: '0.000',
+    // Document over-invoiced so its open value floors to zero; local still open by 30.000 BHD.
+    invoiced_document: '120.00', invoiced_local: '20.000',
+  }];
+  const ledger = {
+    currency_decimals: { EUR: 2, BHD: 3 }, company_currencies: { BH02: 'BHD' },
+    controls: [
+      { basis: 'DOCUMENT', company_code: 'BH02', currency: 'EUR', count: 1, total: '100.00' },
+      { basis: 'LOCAL', company_code: 'BH02', currency: 'BHD', count: 1, total: '50.000' },
+    ],
+    progress_controls: [
+      { basis: 'DOCUMENT', company_code: 'BH02', currency: 'EUR', received: '0.00', invoiced: '120.00' },
+      { basis: 'LOCAL', company_code: 'BH02', currency: 'BHD', received: '0.000', invoiced: '20.000' },
+    ],
+    settings: { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] },
+    companies: ['BH02'],
+  };
+  const ageing = { ...config };
+  const result = calculateCommitmentAgeing(rows,
+    { ...ledger, business_date: '2026-02-15', time_zone: 'Europe/London', ageing });
+  assert.deepEqual([result.included_lines, result.lines_outside_window], [1, 0]);
+  const localGroup = result.groups.find(({ basis }) => basis === 'LOCAL');
+  assert.deepEqual([localGroup.bucket, localGroup.open_commitment, localGroup.lines], ['0-30', '30.000', 1]);
+  const documentGroup = result.groups.find(({ basis }) => basis === 'DOCUMENT');
+  assert.deepEqual([documentGroup.open_commitment, documentGroup.lines], ['0.00', 1]);
+  assert.equal(result.lines[0].open_document, '0.00');
+  assert.equal(result.lines[0].open_local, '30.000');
+  // The build's final check sums buckets per company/basis/currency and compares with the source
+  // open commitment groups; they must agree for LOCAL even when DOCUMENT is zero.
+  const sumByGroup = (groups, amount) => {
+    const totals = new Map();
+    for (const group of groups) {
+      const key = `${group.company_code}/${group.basis}/${group.currency}`;
+      totals.set(key, addDecimal(totals.get(key) ?? parseDecimal('0'), parseDecimal(group[amount])));
+    }
+    return totals;
+  };
+  const open = calculateOpenCommitment(rows, ledger);
+  const ours = sumByGroup(result.groups, 'open_commitment');
+  const theirs = sumByGroup(open, 'total');
+  assert.deepEqual([...ours.keys()].sort(), [...theirs.keys()].sort());
+  assert.deepEqual([...ours.keys()].filter((key) =>
+    compareDecimal(ours.get(key), theirs.get(key)) !== 0), []);
+  // A line closed on both bases stays out of the buckets and the drill-through list.
+  const zeroBothRows = [...rows, {
+    ...rows[0], document_key: '5000000101',
+    net_document: '10.00', invoiced_document: '12.00', net_local: '5.000', invoiced_local: '6.000',
+  }];
+  const zeroBothLedger = {
+    ...ledger,
+    controls: [
+      { basis: 'DOCUMENT', company_code: 'BH02', currency: 'EUR', count: 2, total: '110.00' },
+      { basis: 'LOCAL', company_code: 'BH02', currency: 'BHD', count: 2, total: '55.000' },
+    ],
+    progress_controls: [
+      { basis: 'DOCUMENT', company_code: 'BH02', currency: 'EUR', received: '0.00', invoiced: '132.00' },
+      { basis: 'LOCAL', company_code: 'BH02', currency: 'BHD', received: '0.000', invoiced: '26.000' },
+    ],
+  };
+  const zeroBoth = calculateCommitmentAgeing(zeroBothRows,
+    { ...zeroBothLedger, business_date: '2026-02-15', time_zone: 'Europe/London', ageing });
+  assert.deepEqual([zeroBoth.included_lines, zeroBoth.lines.length], [1, 1]);
+  assert.ok(!zeroBoth.lines.some(({ document_key }) => document_key === '5000000101'));
+  assert.deepEqual(zeroBoth.groups.map(({ basis, lines }) => [basis, lines]), [['DOCUMENT', 1], ['LOCAL', 1]]);
+  assert.deepEqual(zeroBoth.groups.map(({ basis, open_commitment }) => [basis, open_commitment]),
+    [['DOCUMENT', '0.00'], ['LOCAL', '30.000']]);
+  // Outside the look-back window the local-only line is still an open line: counted, never dropped silently.
+  const old = calculateCommitmentAgeing(rows,
+    { ...ledger, business_date: '2028-02-15', time_zone: 'Europe/London', ageing });
+  assert.deepEqual([old.included_lines, old.lines_outside_window, old.groups.length], [0, 1, 0]);
 });
 
 test('configuration requires the workspace business date, valid time zone, and fixed ageing policy', () => {

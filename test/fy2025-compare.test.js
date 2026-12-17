@@ -218,6 +218,126 @@ test('Q2: a listed key present twice in the pre set is a duplicate match, not a 
   assert.equal(result.sections.q2.bases.DOCUMENT.preDuplicates, 1);
 });
 
+// Q2 money detail: same objects as the reconciliation (pre / listed / counted), internal sums
+// decomposed into counted-vs-source-post and listed-applied-vs-source-listed. Only booleans, a
+// sign and counts leave the process. DOCUMENT applied listed leg is amount_document; LOCAL applies
+// zero (count-only rule, a listed problem carries no local leg), so LOCAL listedMoneyMatch is
+// false whenever a listed local leg exists even when the counted receipts match source-post.
+
+test('Q2 money: a positive residual (app counted above source-post) is app_higher, listed leg matches', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  await seedPo(db, load_id, {});
+  await seedListed(db, run_id, { amount: '10.00' });
+  await refLedgerEv(db, [{ ebeln: PO }]);
+  await refHist(db, [
+    { ebeln: PO, belnr: RECEIPT, doc: '10.00', local: '100.00' },
+    { ebeln: PO, belnr: RECEIPT2, doc: '20.00', local: '200.00' },
+  ]);
+  await countedReceipt(db, load_id, { doc: '25.00', local: '250.00' }); // +5.00 / +50.00 over source-post
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q2']]), { refPrefix: '' });
+  assert.equal(exitCode, 1);
+  assert.deepEqual(result.sections.q2.bases.DOCUMENT.money, {
+    countedMoneyMatch: false, listedMoneyMatch: true, appOverCounted: true, residualSign: 'app_higher',
+    receiptsWithAppAmount: 1, receiptsWithZeroAppAmount: 0,
+    sumDiffBySign: { positive: 0, negative: 0, zero: 1 },
+    listedByVgabe: { vgabe1: 1, vgabe2: 0, other: 0 },
+    listedAppAmountNonzeroByVgabe: { vgabe1: 1, vgabe2: 0 },
+  });
+  assert.deepEqual(result.sections.q2.bases.LOCAL.money, {
+    countedMoneyMatch: false, listedMoneyMatch: false, appOverCounted: true, residualSign: 'app_higher',
+    receiptsWithAppAmount: 0, receiptsWithZeroAppAmount: 1,
+    sumDiffBySign: { positive: 0, negative: 1, zero: 0 },
+    listedByVgabe: { vgabe1: 1, vgabe2: 0, other: 0 },
+    listedAppAmountNonzeroByVgabe: { vgabe1: 0, vgabe2: 0 },
+  });
+  assert.equal(result.sections.q2.bases.DOCUMENT.moneyMatch, false);
+});
+
+test('Q2 money: a negative residual (app counted below source-post) is source_higher, not app-over', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  await seedPo(db, load_id, {});
+  await seedListed(db, run_id, { amount: '10.00' });
+  await refLedgerEv(db, [{ ebeln: PO }]);
+  await refHist(db, [
+    { ebeln: PO, belnr: RECEIPT, doc: '10.00', local: '100.00' },
+    { ebeln: PO, belnr: RECEIPT2, doc: '20.00', local: '200.00' },
+  ]);
+  await countedReceipt(db, load_id, { doc: '15.00', local: '150.00' }); // -5.00 / -50.00 under source-post
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q2']]), { refPrefix: '' });
+  assert.equal(exitCode, 1);
+  assert.deepEqual(result.sections.q2.bases.DOCUMENT.money, {
+    countedMoneyMatch: false, listedMoneyMatch: true, appOverCounted: false, residualSign: 'source_higher',
+    receiptsWithAppAmount: 1, receiptsWithZeroAppAmount: 0,
+    sumDiffBySign: { positive: 0, negative: 0, zero: 1 },
+    listedByVgabe: { vgabe1: 1, vgabe2: 0, other: 0 },
+    listedAppAmountNonzeroByVgabe: { vgabe1: 1, vgabe2: 0 },
+  });
+  assert.equal(result.sections.q2.bases.LOCAL.money.residualSign, 'source_higher');
+  assert.equal(result.sections.q2.bases.LOCAL.money.appOverCounted, false);
+  assert.equal(result.sections.q2.bases.LOCAL.money.countedMoneyMatch, false);
+  assert.equal(result.sections.q2.bases.DOCUMENT.moneyMatch, false);
+});
+
+test('Q2 money: exact counted match is equal on DOCUMENT; LOCAL still flags only the listed leg', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  await seedPo(db, load_id, {});
+  await seedListed(db, run_id, { amount: '10.00' });
+  await refLedgerEv(db, [{ ebeln: PO }]);
+  await refHist(db, [
+    { ebeln: PO, belnr: RECEIPT, doc: '10.00', local: '100.00' },
+    { ebeln: PO, belnr: RECEIPT2, doc: '20.00', local: '200.00' },
+  ]);
+  await countedReceipt(db, load_id, {}); // defaults doc 20.00 / local 200.00 = source-post exactly
+  const { result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q2']]), { refPrefix: '' });
+  assert.equal(result.sections.q2.bases.DOCUMENT.moneyMatch, true);
+  assert.deepEqual(result.sections.q2.bases.DOCUMENT.money, {
+    countedMoneyMatch: true, listedMoneyMatch: true, appOverCounted: false, residualSign: 'equal',
+    receiptsWithAppAmount: 1, receiptsWithZeroAppAmount: 0,
+    sumDiffBySign: { positive: 0, negative: 0, zero: 1 },
+    listedByVgabe: { vgabe1: 1, vgabe2: 0, other: 0 },
+    listedAppAmountNonzeroByVgabe: { vgabe1: 1, vgabe2: 0 },
+  });
+  // LOCAL counted matches source-post, but the count-only rule applies no listed subtraction.
+  assert.equal(result.sections.q2.bases.LOCAL.moneyMatch, false);
+  assert.deepEqual(result.sections.q2.bases.LOCAL.money, {
+    countedMoneyMatch: true, listedMoneyMatch: false, appOverCounted: false, residualSign: 'equal',
+    receiptsWithAppAmount: 0, receiptsWithZeroAppAmount: 1,
+    sumDiffBySign: { positive: 0, negative: 1, zero: 0 },
+    listedByVgabe: { vgabe1: 1, vgabe2: 0, other: 0 },
+    listedAppAmountNonzeroByVgabe: { vgabe1: 0, vgabe2: 0 },
+  });
+});
+
+test('Q2 money: a zero-app-amount listed receipt is counted as zero, negative diff, listed-only cause', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  await seedPo(db, load_id, {});
+  await seedListed(db, run_id, { amount: '0.00' });
+  await refLedgerEv(db, [{ ebeln: PO }]);
+  await refHist(db, [
+    { ebeln: PO, belnr: RECEIPT, doc: '10.00', local: '100.00' },
+    { ebeln: PO, belnr: RECEIPT2, doc: '20.00', local: '200.00' },
+  ]);
+  await countedReceipt(db, load_id, {}); // counted matches source-post exactly
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q2']]), { refPrefix: '' });
+  assert.equal(exitCode, 1);
+  assert.equal(result.sections.q2.bases.DOCUMENT.moneyMatch, false, 'zero listed leg leaves expected above counted');
+  assert.deepEqual(result.sections.q2.bases.DOCUMENT.money, {
+    countedMoneyMatch: true, listedMoneyMatch: false, appOverCounted: false, residualSign: 'equal',
+    receiptsWithAppAmount: 0, receiptsWithZeroAppAmount: 1,
+    sumDiffBySign: { positive: 0, negative: 1, zero: 0 },
+    listedByVgabe: { vgabe1: 1, vgabe2: 0, other: 0 },
+    listedAppAmountNonzeroByVgabe: { vgabe1: 0, vgabe2: 0 },
+  });
+  const text = JSON.stringify(result.sections.q2.bases);
+  for (const forbidden of [PO, PO2, RECEIPT, RECEIPT2, '10.00', '20.00', '100.00', '200.00', '0.00']) {
+    assert.ok(!text.includes(forbidden), `Q2 money output must not contain ${forbidden}`);
+  }
+});
+
 test('a missing reference relation is BLOCKED (exit 2) naming the relation, never PASS', async () => {
   const db = await emptyDb();
   const { load_id, run_id } = await seedIdentity(db);

@@ -22,10 +22,10 @@
 --   UNVALUED/XXX marker, never with an amount (Q2).
 -- * Where the LOCAL excluded contribution is not independently known under the approved rule, LOCAL is
 --   taken out by count only; it is NEVER derived from the PO rate, DMBTR or the company currency.
--- * Structural stops or orphans without a usable company, period or currency are counted separately
---   (Q3), never folded into the control groups of Q1/Q2 or into the listed-receipt exceptions.
+-- * Structural stops or orphans without a usable company, period or currency are counted separately (Q3), never folded
+--   into Q1/Q2 groups or the listed-receipt exceptions; blank/NULL BUKRS excluded from Q1/Q2, counted only in Q3 ('no company').
 
--- Q1. Pre-exclusion control totals, every PO line included whatever the ledger's exclusion reason.
+-- Q1. Pre-exclusion control totals, every PO line included whatever the ledger's exclusion reason (blank/NULL BUKRS excluded: structural).
 -- No client bind is used in Q1/Q2: <REF>.TR_PO_HIST_EV and <REF>.TR_PO_LINE_EV are built for one
 -- client (the '<CLIENT>' filter at creation, as in 62-event-basis.sql), so they are already
 -- client-scoped. Bind the kept load's posting window (:date_from/:date_to, YYYYMMDD) and use the
@@ -37,7 +37,7 @@ WITH universe AS (
   FROM <REF>.TR_PO_HIST_EV h
   JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
   WHERE h.VGABE = '1'
-    AND l.CATEGORY IN ('PO')
+    AND l.CATEGORY IN ('PO') AND l.BUKRS IS NOT NULL AND TRIM(l.BUKRS) <> ''
     AND h.BUDAT BETWEEN :date_from AND :date_to
 )
 SELECT BUKRS, SUBSTRING(BUDAT,1,6) AS PERIOD, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY,
@@ -52,7 +52,7 @@ WHERE CCY_LOCAL IS NOT NULL AND TRIM(CCY_LOCAL) <> ''
 GROUP BY BUKRS, SUBSTRING(BUDAT,1,6), CCY_LOCAL
 ORDER BY 1, 2, 3, 4;
 
--- Q2. Blank document currency: count-only UNVALUED/XXX markers, no amount.
+-- Q2. Blank document currency: count-only UNVALUED/XXX markers, no amount (blank/NULL BUKRS excluded: structural, Q3).
 -- There is no DOCUMENT currency group on either side, so the marker carries lines only. Its LOCAL leg
 -- is never valued from the PO rate: where the LOCAL excluded contribution is not independently known
 -- under the approved rule, only its line is taken out and any LOCAL money residual is left to the
@@ -62,7 +62,7 @@ WITH universe AS (
   FROM <REF>.TR_PO_HIST_EV h
   JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
   WHERE h.VGABE = '1'
-    AND l.CATEGORY IN ('PO')
+    AND l.CATEGORY IN ('PO') AND l.BUKRS IS NOT NULL AND TRIM(l.BUKRS) <> ''
     AND h.BUDAT BETWEEN :date_from AND :date_to
 )
 SELECT BUKRS, SUBSTRING(BUDAT,1,6) AS PERIOD, 'UNVALUED' AS BASIS, 'XXX' AS CCY,

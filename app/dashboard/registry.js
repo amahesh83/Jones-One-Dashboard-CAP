@@ -3,10 +3,10 @@
 // tests can import it directly.
 //
 // Facts are taken from the page code under app/dashboard/pages/* and the read-only V3 route
-// contract inventory. Every entry has every field; unknown or inapplicable values are null,
-// an empty array or 'unsupported' rather than a guess. Readiness is 'ready' only for an
-// implemented and tested page, 'upcoming' only for a screen that does not exist yet (none of
-// the registered page folders) and 'held' only for a documented hold (none here).
+// contract inventory. Every entry has every field; unknown or inapplicable values are null or
+// an empty array rather than a guess. Readiness is 'ready' only for an implemented and tested
+// page, 'upcoming' only for a screen that does not exist yet (none of the registered page
+// folders) and 'held' only for a documented hold (none here).
 //
 // drill flags:
 //   overview  - an Overview-level control or figure filters/drills the row data (in-page slice)
@@ -537,25 +537,22 @@ export function entriesByArea(area) {
   return entries.filter((entry) => entry.area === area);
 }
 
+const lookup = (value) => registryById.get(value) ?? byPath.get(value) ?? byAlias.get(value) ?? null;
+
 /**
  * Resolve a page id, canonical route path (#/report/<id> or #/admin/<id>) or alias to its
- * canonical entry. Also accepts the parsed /rows and /exports report subpaths and a ?slice=
- * query by stripping them before matching. Returns null for anything unknown.
+ * canonical entry. A query string and a trailing /rows or /exports subpath are stripped from
+ * ids, paths and aliases alike before matching; a report-only subpath never resolves to an
+ * admin entry. Returns null for anything unknown.
  */
 export function resolveAlias(pathOrId) {
   if (typeof pathOrId !== 'string' || pathOrId === '') return null;
-  if (registryById.has(pathOrId)) return registryById.get(pathOrId);
-  if (byPath.has(pathOrId)) return byPath.get(pathOrId);
-  if (byAlias.has(pathOrId)) return byAlias.get(pathOrId);
   const withoutQuery = pathOrId.split('?')[0];
-  if (withoutQuery !== pathOrId) {
-    if (byPath.has(withoutQuery)) return byPath.get(withoutQuery);
-    if (byAlias.has(withoutQuery)) return byAlias.get(withoutQuery);
-  }
-  const tabMatch = /^(#\/(?:report|admin)\/[^/]+)\/(?:rows|exports)$/.exec(withoutQuery);
-  if (tabMatch) {
-    if (byPath.has(tabMatch[1])) return byPath.get(tabMatch[1]);
-    if (byAlias.has(tabMatch[1])) return byAlias.get(tabMatch[1]);
-  }
-  return null;
+  if (withoutQuery === '') return null;
+  const direct = lookup(withoutQuery);
+  if (direct) return direct;
+  const tabMatch = /^(.+)\/(?:rows|exports)$/.exec(withoutQuery);
+  if (!tabMatch) return null;
+  const target = lookup(tabMatch[1]);
+  return target && target.kind !== 'admin' ? target : null;
 }

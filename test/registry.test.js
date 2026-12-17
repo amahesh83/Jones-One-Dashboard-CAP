@@ -17,16 +17,25 @@ import {
 
 const pagesDir = fileURLToPath(new URL('../app/dashboard/pages', import.meta.url));
 
-// JSX page modules cannot be imported in Node, so the default export id is read as text
+// JSX page modules cannot be imported in Node, so the default export fields are read as text
 // (same technique as test/pages.test.js). This is what maps folder `timing` to id
 // `invoice-timing` without hard-coding it here.
-const folderPageIds = () => pageFolders(pagesDir).map((folder) => {
+const folderPageExports = () => pageFolders(pagesDir).map((folder) => {
   const source = readFileSync(join(pagesDir, folder, 'index.jsx'), 'utf8');
   const at = source.indexOf('export default');
   assert.notEqual(at, -1, `${folder}: no default export`);
-  const id = /\bid\s*:\s*'([^']+)'/.exec(source.slice(at))?.[1] ?? null;
+  const tail = source.slice(at);
+  const field = (pattern) => tail.match(pattern)?.[1] ?? null;
+  const id = field(/\bid\s*:\s*'([^']+)'/);
   assert.ok(id, `${folder}: default export has no id`);
-  return { folder, id };
+  const label = field(/\btitle\s*:\s*'([^']+)'/);
+  assert.ok(label, `${folder}: default export has no title`);
+  const kind = field(/\bkind\s*:\s*'([^']+)'/);
+  assert.ok(kind, `${folder}: default export has no kind`);
+  const areaMatch = /\barea\s*:\s*(?:'([^']+)'|null)/.exec(tail);
+  assert.ok(areaMatch, `${folder}: default export has no readable area`);
+  const area = areaMatch[1] ?? null;
+  return { folder, id, label, kind, area };
 });
 
 const REQUIRED_FIELDS = [
@@ -39,14 +48,18 @@ const CURRENCY_MODES = new Set(['DOCUMENT', 'LOCAL']);
 const EXPORT_FORMATS = new Set(['csv', 'xlsx']);
 
 test('every folder from pageFolders() has exactly one entry, and every entry id has a folder', () => {
-  const pages = folderPageIds();
+  const pages = folderPageExports();
   const folderIds = pages.map((page) => page.id);
   assert.equal(new Set(folderIds).size, folderIds.length, 'page ids are unique across folders');
   assert.equal(entries.length, pages.length, 'registry entry count matches page folder count');
-  for (const { folder, id } of pages) {
+  for (const { folder, id, label, kind, area } of pages) {
     const matches = entries.filter((entry) => entry.id === id);
     assert.equal(matches.length, 1, `${folder}: exactly one entry for page id ${id}`);
-    assert.equal(registryById.get(id), matches[0], `${folder}: registryById points at the entry`);
+    const entry = matches[0];
+    assert.equal(registryById.get(id), entry, `${folder}: registryById points at the entry`);
+    assert.equal(entry.label, label, `${folder} (${id}): label matches the page export title`);
+    assert.equal(entry.kind, kind, `${folder} (${id}): kind matches the page export kind`);
+    assert.equal(entry.area, area, `${folder} (${id}): area matches the page export area`);
   }
   for (const entry of entries) {
     assert.ok(folderIds.includes(entry.id), `${entry.id}: has a page folder`);
@@ -183,6 +196,16 @@ test('helpers behave: unknown ids, area grouping and alias resolution', () => {
     '/rows subpath resolves to the report entry');
   assert.equal(resolveAlias('#/report/invoiced?slice=x'), entryFor('invoiced'),
     '?slice= query resolves to the report entry');
+  assert.equal(resolveAlias('invoiced?slice=x'), entryFor('invoiced'),
+    'bare id with ?slice= query resolves the same way as the path form');
+  assert.equal(resolveAlias('invoiced/rows'), entryFor('invoiced'),
+    'bare id with /rows subpath resolves the same way as the path form');
+  assert.equal(resolveAlias('#/report/invoiced/rows?slice=x'), entryFor('invoiced'),
+    'report subpath and query together resolve to the report entry');
   assert.equal(resolveAlias('#/admin/data-feeds'), entryFor('data-feeds'),
     'admin path resolves to the admin entry');
+  assert.equal(resolveAlias('#/admin/data-feeds/rows'), null,
+    'report-only /rows subpath never resolves to an admin entry');
+  assert.equal(resolveAlias('#/admin/data-feeds/exports'), null,
+    'report-only /exports subpath never resolves to an admin entry');
 });

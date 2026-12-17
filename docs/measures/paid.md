@@ -38,7 +38,7 @@ Amounts are exact decimal strings. Vendor payment is positive; a reversal is neg
 
 ## Fiscal-year scope and the four classes
 
-Owner decision recorded in issue #58 on 17 December 2026 (02:44 UTC): the fiscal-year view attributes every event by its **event date** (payment posting date for down payments and explicit partial payments, clearing date for ordinary cleared payments, reversal date for a reversal), never by the source document year. Cash vendor payments stay in `VENDOR_PAYMENT`; posting-key-21 and other cleared lines stay in `NON_CASH_21` and `UNCLASSIFIED`; down payments stay in `DOWN_PAYMENT` and out of the Paid total. Signs are as above: `VENDOR_PAYMENT`/`DOWN_PAYMENT` are positive and a reversal is negative on its own date; `NON_CASH_21` is debit plus, credit minus; `UNCLASSIFIED` is credit plus, debit minus. The independent oracle restatement is `docs/test-evidence/sql/apply/CTL_PAID_FOUR_CLASSES.sql` (event-month `PERIOD` from `EVT_DATE`, same four classes and signs). Missing reference coverage (no class rows for a class) is reported, never zero-filled; absent or differing class controls hold Paid off.
+Owner decision recorded in issue #58, comment posted 2026-12-17T02:44:42Z UTC: the fiscal-year view attributes every event by its **event date** (payment posting date for down payments and explicit partial payments, clearing date for ordinary cleared payments, reversal date for a reversal), never by the source document year. Cash vendor payments stay in `VENDOR_PAYMENT`; posting-key-21 and other cleared lines stay in `NON_CASH_21` and `UNCLASSIFIED`; down payments stay in `DOWN_PAYMENT` and out of the Paid total. Signs are as above: `VENDOR_PAYMENT`/`DOWN_PAYMENT` are positive and a reversal is negative on its own date; `NON_CASH_21` is debit plus, credit minus; `UNCLASSIFIED` is credit plus, debit minus. The independent oracle restatement is `docs/test-evidence/sql/apply/CTL_PAID_FOUR_CLASSES.sql` (event-month `PERIOD` from `EVT_DATE`, same four classes and signs). Missing reference coverage (no class rows for a class) is reported, never zero-filled; absent or differing class controls hold Paid off.
 
 ## Parity cases
 
@@ -54,3 +54,4 @@ When Paid is staged, the class check compares the exact set of company, event mo
 
 - Verify the production source mapping for BSIK/BSAK fields, posting key 21 and payment document types with owner-run TST/QAS evidence.
 - Reconcile gross Paid and down-payment classes to Finance; verify net components before exposing `PAID_NET`.
+- Event-date fiscal-year reporting is not yet end-to-end: `load/controls.ts:83` still filters mapped controls to `PERIOD LIKE '<load year>%'` and `load/plan.ts:63` still supplies rows by `GJAHR` (a separate slice; the oracle SQL flags this as TODO).

@@ -30,6 +30,15 @@ const emptyClassDiagnostic = (): ClassDiagnosticCounts => ({
   groups: 0, onlySource: 0, onlyApp: 0, countMismatch: 0, amountMismatch: 0, sourceLines: 0, appLines: 0,
 });
 
+const PAID_CLASS_LABELS = new Set(['VENDOR_PAYMENT', 'DOWN_PAYMENT', 'NON_CASH_21', 'UNCLASSIFIED']);
+
+// A mis-mapped reference relation could put any business value in the class or basis columns:
+// only the fixed Paid rule labels may reach the run log, everything else is 'OTHER'.
+const diagnosticLabel = (value: unknown): string =>
+  typeof value === 'string' && PAID_CLASS_LABELS.has(value) ? value : 'OTHER';
+const diagnosticBasis = (value: unknown): string =>
+  value === 'DOCUMENT' || value === 'LOCAL' ? value : 'OTHER';
+
 /**
  * Why the Paid class controls differ, as counts only. It never prints an amount, company code,
  * currency, month or document key: fixed rule labels (entry class and basis) and counts are enough
@@ -44,7 +53,7 @@ function paidClassDiagnostic(classes: Map<string, PaidClassActual>, wantedClasse
   for (const key of keys) {
     const source = wantedClasses.get(key);
     const app = classes.get(key);
-    const label = `${(source ?? app)!.entry_class}/${(source ?? app)!.basis}`;
+    const label = `${diagnosticLabel((source ?? app)!.entry_class)}/${diagnosticBasis((source ?? app)!.basis)}`;
     const counts = byClass.get(label) ?? emptyClassDiagnostic();
     for (const bucket of [all, counts]) {
       bucket.groups += 1;

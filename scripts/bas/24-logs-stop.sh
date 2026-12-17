@@ -6,6 +6,12 @@ set -uo pipefail
 pidfile="$JOD_LOG_DIR/stream.pid"
 [ -f "$pidfile" ] || { ok "No stream was started by these scripts."; exit 0; }
 pid="$(cat "$pidfile")"
-if kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o args= | grep -q 'cf logs'; then kill "$pid"; ok "Stopped process $pid"; else ok "It was not running."; fi
+# Capture ps output, then test it: piping ps into a quiet grep under pipefail can SIGPIPE the producer.
+running=0
+if kill -0 "$pid" 2>/dev/null; then
+  args="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+  case "$args" in *'cf logs'*) running=1 ;; esac
+fi
+if [ "$running" = "1" ]; then kill "$pid"; ok "Stopped process $pid"; else ok "It was not running."; fi
 rm -f "$pidfile"
 echo "Log kept: $(latest_log)"

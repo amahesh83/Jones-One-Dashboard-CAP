@@ -25,6 +25,16 @@ with `jod.load`), and its own memory. The code is the same: `load/task.ts` calls
 Exit codes (CF shows non-zero as a FAILED task, which is what an alert watches): `0` published or nothing queued, `1` failed,
 `2` refused (a live run holds the lock, request not queued, bad arguments), `3` partial (some measures not published).
 
+Checking a task in BAS: `26-run-task.sh` launches and reports `LAUNCHED` with the numeric task id and task name (and refuses to launch while another task is
+`RUNNING`/`PENDING`, exit 2); it does not mean the load succeeded. Real `cf` v8 facts (see `docs/field-evidence.md`): `cf run-task` prints
+`task name:` and a numeric `task id:` (no GUID), `cf tasks` ids are numeric, and task log lines are keyed by the task **name**
+(`[APP/TASK/<name>/0]`), which is not unique across launches. So `26` gives every launch a unique name (`load-next-<UTC timestamp>-…`) and
+`27-task-status.sh <task-id>` reports **only that task** — its exact `cf tasks` row (id matched on the first column only) and only log
+lines under that task's name at/after its start — classified as success, partial, crashed or failed. An unscoped recent log
+(`21-logs-recent.sh` with no id) is labelled historical and is never used as a verdict, so a stale exit-code-2 line from an earlier
+same-name task cannot condemn a clean run. Every attempt writes a fresh log (run id, UTC start, space, exact git SHA, deployed version)
+under `~/jod-logs/`.
+
 A claim takes the run lock in the same transaction that marks the run running, so a request is claimed once, and never while a live
 run holds the lock. The task writes the same heartbeat, progress rows and crash reason as an inline run, and a crash handler fails
 only its own run.

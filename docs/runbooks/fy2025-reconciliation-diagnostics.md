@@ -648,12 +648,29 @@ booleans): counts equal, amounts exactly equal (exact decimal compare like `same
 on one side only, and sign-only differences (absolute values equal, signs differ). It reports the
 comparison twice: **pre-cohort** (all of the company's groups, both sides) and **post-cohort**
 (both sides restricted to the documented app cohort - document year = load year, category = the
-selected category, default PO; a field already filtered upstream by `controlRows`, such as a mapped
-period or an unmapped category, passes through). A control that carries other categories/periods
+selected category, default PO). A mapped `period` is year-filtered by `controlRows` and dropped
+upstream, so it is absent on the control side; an **unmapped** `period` is absent without any
+year filtering, and an unmapped `category` is simply unknown. Absent cohort fields are unknown
+and pass through, never guessed - so the documented "document year = load year" restriction
+holds on the control side only when `period` is mapped or the relation is itself year-scoped.
+A control that carries other categories/periods
 shows up pre-cohort and disappears post-cohort, which is exactly the grain/contamination question
 Q6 was built to answer. The section verdict is `MISMATCH` (exit 1) when either comparison is not
 fully equal for any basis/control, `BLOCKED` (exit 2) when a control is unconfigured or neither
 side has any group for a control, and `PASS` only when both comparisons fully match.
+
+Canonical-grain contract: Q6 aggregates to the app's canonical grain (company, basis, currency)
+by **summing** any extra mapped dimensions (e.g. a mapped `category`) that split one canonical
+group; duplicate canonical keys after that summing are still counted and reported (the
+`summaries` group counts, and `relationRows` vs `distinctGroupKeys` in the section output).
+Note the build differs: `verifyControls` rejects duplicate expected keys, so a control exposing
+extra keys is aggregated here but would be refused by the build.
+
+Listed-rows contract: Q6 compares the app's **raw counted lines** only - no listed-row
+adjustments or markers are applied. A `MISMATCH` may therefore be explained by listed rows
+(e.g. a mapped control relation that still includes listed lines such as a negative net or a
+blank PO currency) even where the measure's own check passes by adjustment. Cross-check with
+Q2 and the exception/listed counts before concluding a control defect.
 
 Value-free contract (stricter than the other sections): Q6 output prints only the company code
 (e.g. `SA01`), basis names, counts and booleans. It never prints a control amount, a currency, a

@@ -603,6 +603,53 @@ test('Q6: unconfigured build controls are BLOCKED naming the control, never a ze
   }
 });
 
+test('Q6: configured build controls on synthetic sqlite give PASS then MISMATCH, value-free', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db, { waers: 'GBP' });
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: SOURCE, CURRKEY: 'GBP', CURRDEC: 2 }));
+  await seedPo(db, load_id, { items: ['00010', '00020'] }); // two valued lines, NETWR 100.00 each, PO currency = company currency
+  await db.run('CREATE TABLE Q6_COMMITTED_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  await db.run('CREATE TABLE Q6_OPEN_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+    await db.run(`INSERT INTO ${table} VALUES ('SA01','DOCUMENT','GBP',2,'200.00'),('SA01','LOCAL','GBP',2,'200.00'),('SA02','DOCUMENT','GBP',9,'999.00')`);
+  }
+  const columns = { company_code: 'COMP', basis: 'BAS', currency: 'CCY', count: 'N_LINES', total: 'NET_TOT' };
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {
+    committed_build: { relation: 'Q6_COMMITTED_T', columns },
+    open_build: { relation: 'Q6_OPEN_T', columns },
+  } } };
+  try {
+    const pass = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.equal(pass.exitCode, 0, JSON.stringify(pass.result));
+    assert.equal(pass.result.sections.q6.status, 'PASS');
+    assert.equal(pass.result.sections.q6.controls.committed_build.configured, true);
+    assert.equal(pass.result.sections.q6.controls.open_build.configured, true);
+    assert.equal(pass.result.sections.q6.controls.committed_build.relationRows, 3, 'SA02 group is counted in the relation but filtered out of the comparison');
+    assert.equal(pass.result.sections.q6.measures.committed.preCohort.DOCUMENT.amountsEqual, true);
+    assert.equal(pass.result.sections.q6.measures.committed.postCohort.LOCAL.countsEqual, true);
+    assert.equal(pass.result.sections.q6.measures.open.preCohort.DOCUMENT.amountsEqual, true);
+    const passText = JSON.stringify(pass.result.sections.q6);
+    for (const forbidden of ['GBP', '200.00', '999.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO]) {
+      assert.ok(!passText.includes(forbidden), `configured Q6 PASS output must not contain ${forbidden}`);
+    }
+    await db.run("UPDATE Q6_COMMITTED_T SET NET_TOT = '199.00' WHERE COMP = 'SA01' AND BAS = 'DOCUMENT'");
+    const bad = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '' });
+    assert.equal(bad.exitCode, 1, JSON.stringify(bad.result));
+    assert.equal(bad.result.status, 'MISMATCH');
+    assert.equal(bad.result.sections.q6.status, 'MISMATCH');
+    assert.equal(bad.result.sections.q6.measures.committed.preCohort.DOCUMENT.countsEqual, true);
+    assert.equal(bad.result.sections.q6.measures.committed.preCohort.DOCUMENT.amountsEqual, false);
+    assert.equal(bad.result.sections.q6.measures.open.preCohort.DOCUMENT.amountsEqual, true, 'the untouched open_build control still matches');
+    const badText = JSON.stringify(bad.result.sections.q6);
+    for (const forbidden of ['GBP', '199.00', '200.00', '999.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO]) {
+      assert.ok(!badText.includes(forbidden), `configured Q6 MISMATCH output must not contain ${forbidden}`);
+    }
+  } finally {
+    cds.env.jod = saved;
+  }
+});
+
 test('output carries no document keys or amounts', async () => {
   const db = await emptyDb();
   const { load_id, run_id } = await seedIdentity(db);

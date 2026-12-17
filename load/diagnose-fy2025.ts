@@ -243,8 +243,10 @@ export function netBuildContributions(lines: Q6LedgerLine[], company: string): Q
 
 interface Q6Collapsed { basis: string; currency: string; count: number; total: Decimal | null }
 
-// A field absent on a row was already filtered upstream (controlRows year-filters a mapped period and
-// drops it; an unmapped category cannot be present), so absence passes the cohort test, never guessed.
+// A mapped period is year-filtered by `controlRows` and dropped from its output, so it is absent
+// here; an unmapped period is absent without any year filtering, and an unmapped category is
+// simply unknown. Absent cohort fields are unknown and pass the cohort test, never guessed --
+// only a field actually present on the row is restricted by the cohort.
 const inQ6Cohort = (row: Q6Group, cohort?: { year: string; category: string }): boolean =>
   cohort === undefined
   || ((row.category === undefined || row.category === cohort.category)
@@ -277,6 +279,14 @@ const toFixedQ6 = (value: Decimal): string => {
  * counts and exact-decimal amounts in-process), then counts groups by comparison outcome. With
  * `cohort`, both sides are first restricted to the documented app year/category cohort, so a control
  * holding other categories/periods shows up pre-cohort and not post-cohort.
+ *
+ * Canonical-grain contract: Q6 aggregates to the app's canonical grain (company, basis, currency)
+ * by SUMMING any extra mapped dimensions (e.g. a mapped `category`) that split one canonical
+ * group; duplicate canonical keys after that summing are counted and reported in the summaries
+ * (and in `relationRows` vs `distinctGroupKeys` in the section output). Note the build differs:
+ * `verifyControls` (srv/measures/committed.ts:152, openCommitment.ts likewise) rejects duplicate
+ * expected keys, so a control exposing extra keys is aggregated here but would be refused by the
+ * build.
  */
 export function compareQ6Groups(controlGroups: Q6Group[], appGroups: Q6Group[], company: string,
   cohort?: { year: string; category: string }): Record<string, Q6BasisSummary> {
@@ -765,8 +775,10 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
           };
         }
         // App canonical side: the read-only PO ledger for the load year (the same valued lines both
-        // builds verify), aggregated as the unsigned build net -- see netBuildContributions. The whole
-        // ledger is capped and time-bounded like every other read here; only this company's lines are used.
+        // builds verify), aggregated as the unsigned build net -- see netBuildContributions. The cap is
+        // checked after the read (neither `poLedger` nor `controlRows` above carries a SQL LIMIT for
+        // these reads) and only `--timeout-ms` bounds the read itself, unlike the SQL-side
+        // `limit(rowCap + 1)` bound used in Q3/Q4/Q5; only this company's lines are used.
         const ledger = await q('q6:ledger', poLedger(db, identity.load, year));
         if (ledger.lines.length > rowCap) throw new BlockedError('q6:row-cap', 'PO ledger lines exceed the row cap');
         const appGroups = netBuildContributions(ledger.lines as Q6LedgerLine[], args.company);

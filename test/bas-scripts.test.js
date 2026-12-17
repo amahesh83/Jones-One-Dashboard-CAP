@@ -646,19 +646,66 @@ test('find-errors on a COMPLETED attempt log (with the final_summary Run ID foot
 });
 
 test('no BAS script pipes into a quiet grep under pipefail (SIGPIPE would silently flip the test)', opts, () => {
+  // Drop shell comments, whole-line and trailing alike, so a commented example never trips the guard
+  // (and a real pipeline hiding after code on the same line still does). A `#` starts a comment only
+  // outside quotes and at a word boundary, so `${x#pat}`, `$#` and a `#` inside a quoted string survive.
+  const stripComment = (line) => {
+    let single = false;
+    let double = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (c === '\\' && !single) { i++; continue; }
+      if (c === "'" && !double) single = !single;
+      else if (c === '"' && !single) double = !double;
+      else if (c === '#' && !single && !double && (i === 0 || /[\s;|&()]/.test(line[i - 1]))) return line.slice(0, i);
+    }
+    return line;
+  };
+  // A grep is quiet when any flag token before its first operand carries -q (alone or in a cluster
+  // such as -Fq/-qF/-Eq) or is --quiet/--silent, in any order and with other flags around it
+  // (`grep -F -q`, `grep --quiet -F`): grep then exits on the first match and stops reading stdin,
+  // so under pipefail the producer can die with SIGPIPE (141) and flip the test. File-operand
+  // greps that are not fed by a pipe (`grep -q pat file`) are not flagged.
+  const argShortFlags = new Set(['A', 'B', 'C', 'D', 'e', 'f', 'm']);
+  const argLongFlags = new Set(['--after-context', '--before-context', '--context', '--max-count', '--label', '--file', '--exclude', '--include', '--exclude-dir', '--include-dir']);
+  const pipedQuietGrep = (raw) => {
+    const code = raw.split('\n').map(stripComment).join('\n').replace(/\\\n/g, ' ');
+    const re = /(?<!\|)\|&?\s*(?:env\s+)?(?:[^\s|;&()]*\/)?grep\b/g;
+    while (re.exec(code) !== null) {
+      const tokens = code.slice(re.lastIndex).split(/\s+/).filter(Boolean);
+      for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i];
+        if (t === '--') break;
+        if (t.startsWith('--')) {
+          if (/^--(quiet|silent)(=|$)/.test(t)) return true;
+          if (!t.includes('=') && argLongFlags.has(t)) i++;
+          continue;
+        }
+        if (!t.startsWith('-') || t === '-') break;
+        const cluster = t.slice(1);
+        let takesNext = false;
+        for (let j = 0; j < cluster.length; j++) {
+          if (cluster[j] === 'q') return true;
+          if (argShortFlags.has(cluster[j])) { takesNext = j === cluster.length - 1; break; }
+        }
+        if (takesNext) i++;
+      }
+    }
+    return false;
+  };
   for (const f of [...numbered, 'common.sh', 'menu.sh']) {
-    const code = read(f).split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
-    assert.doesNotMatch(code, /\|\s*grep\s+-[A-Za-z]*q/, `${f}: producer piped into grep -q under pipefail`);
+    assert.equal(pipedQuietGrep(read(f)), false, `${f}: producer piped into a quiet grep under pipefail`);
   }
 });
 
-test('find-errors auto-scope on a log larger than the pipe buffer (no SIGPIPE skip): header id in body scopes and the other run error stays out; header/footer-only id on a large log never scopes', opts, () => {
+test('find-errors auto-scope on a log larger than the pipe buffer (no SIGPIPE skip): header id in the body scopes and the other run error stays out (fails pre-fix); header/footer-only id never scopes (passes before and after, pinning that the footer must never scope)', opts, () => {
   const stub = makeStub();
   const logDir = join(stub.bin, 'jod-logs');
   mkdirSync(logDir, { recursive: true });
   const runFind = (file) => spawnSync('bash', [join(dir, '23-find-errors.sh'), file], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
-  // >130 KB of filler after the early lines: larger than the pipe buffer, so the old
-  // filter-then-quiet-grep pipeline died with SIGPIPE (141) and auto-scope was skipped.
+  // >130 KB of filler after the early lines: larger than the pipe buffer. This direction
+  // (header id in the body) fails on the pre-fix scripts, where the old filter-then-quiet-grep
+  // pipeline died with SIGPIPE (141) and auto-scope was skipped.
   const filler = Array.from({ length: 30000 }, (_, i) => `filler line ${i} padding padding padding padding`).join('\n');
   const id = 'after-deploy-20261217T100000-1-1';
   const big = join(logDir, 'big-body-id.log');
@@ -678,7 +725,9 @@ test('find-errors auto-scope on a log larger than the pipe buffer (no SIGPIPE sk
   assert.match(scoped.stdout, /Outcome \(this log\/scope only\): SUCCESS/);
   assert.doesNotMatch(scoped.stdout, /other boom/);
   // Id only in header/footer on a large log: auto-scope must NOT trigger, so the body is judged
-  // whole-file and its own error is reported (never hidden behind header+footer).
+  // whole-file and its own error is reported (never hidden behind header+footer). This direction
+  // passes on the pre-fix scripts too, by construction (there is no id in the body either way);
+  // its job is to pin that the footer must never scope, guarding against an over-broad fix.
   const footerOnly = join(logDir, 'big-footer-only.log');
   writeFileSync(footerOnly, [
     `run_id=${id}`,

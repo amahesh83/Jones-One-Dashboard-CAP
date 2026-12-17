@@ -650,6 +650,48 @@ test('Q6: configured build controls on synthetic sqlite give PASS then MISMATCH,
   }
 });
 
+test("Q6: the row cap applies to the requested company's ledger lines, not the whole cohort", async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db, { waers: 'GBP' });
+  await db.run(INSERT.into('jod.raw.T001').entries({ load_id, source: SOURCE, MANDT: '300', BUKRS: 'SA02', WAERS: 'GBP' }));
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: SOURCE, CURRKEY: 'GBP', CURRDEC: 2 }));
+  await seedPo(db, load_id, { items: ['00010'] }); // SA01: 1 valued ledger line
+  await seedPo(db, load_id, { ebeln: '4500009004', company: 'SA02', items: ['00010', '00020', '00030'] }); // SA02: 3 valued lines
+  await db.run('CREATE TABLE Q6_COMMITTED_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  await db.run('CREATE TABLE Q6_OPEN_T (COMP TEXT, BAS TEXT, CCY TEXT, N_LINES INTEGER, NET_TOT TEXT)');
+  for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+    await db.run(`INSERT INTO ${table} VALUES ('SA01','DOCUMENT','GBP',1,'100.00'),('SA01','LOCAL','GBP',1,'100.00')`);
+  }
+  const columns = { company_code: 'COMP', basis: 'BAS', currency: 'CCY', count: 'N_LINES', total: 'NET_TOT' };
+  const saved = cds.env.jod;
+  cds.env.jod = { load: { controls: {
+    committed_build: { relation: 'Q6_COMMITTED_T', columns },
+    open_build: { relation: 'Q6_OPEN_T', columns },
+  } } };
+  try {
+    // rowCap 2 against 4 ledger lines in total: SA01's own 1 line is under the cap, so the whole-cohort
+    // count must not block it (this is the live q6:row-cap failure this guards).
+    const pass = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q6']]), { refPrefix: '', rowCap: 2 });
+    assert.equal(pass.exitCode, 0, JSON.stringify(pass.result));
+    assert.equal(pass.result.sections.q6.status, 'PASS');
+    // SA02's own 3 lines exceed the same cap, so it is still BLOCKED on its own lines.
+    for (const table of ['Q6_COMMITTED_T', 'Q6_OPEN_T']) {
+      await db.run(`DELETE FROM ${table}`);
+      await db.run(`INSERT INTO ${table} VALUES ('SA02','DOCUMENT','GBP',3,'300.00'),('SA02','LOCAL','GBP',3,'300.00')`);
+    }
+    const sa02Args = parseArgs(['--run', run_id, '--company', 'SA02', '--year', '2025', '--sections', 'q6']);
+    const blocked = await runDiagnostic(db, sa02Args, { refPrefix: '', rowCap: 2 });
+    assert.equal(blocked.exitCode, 2, JSON.stringify(blocked.result));
+    assert.equal(blocked.result.status, 'BLOCKED');
+    assert.equal(blocked.result.blockedStep, 'q6:row-cap');
+    assert.equal(blocked.result.sections.q6.status, 'BLOCKED');
+    assert.equal(blocked.result.sections.q6.step, 'q6:row-cap');
+    assert.equal(blocked.result.sections.q6.truncated, true);
+  } finally {
+    cds.env.jod = saved;
+  }
+});
+
 test('output carries no document keys or amounts', async () => {
   const db = await emptyDb();
   const { load_id, run_id } = await seedIdentity(db);

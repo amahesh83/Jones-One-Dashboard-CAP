@@ -778,10 +778,14 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
         // builds verify), aggregated as the unsigned build net -- see netBuildContributions. The cap is
         // checked after the read (neither `poLedger` nor `controlRows` above carries a SQL LIMIT for
         // these reads) and only `--timeout-ms` bounds the read itself, unlike the SQL-side
-        // `limit(rowCap + 1)` bound used in Q3/Q4/Q5; only this company's lines are used.
+        // `limit(rowCap + 1)` bound used in Q3/Q4/Q5. `poLedger` has no company filter, so the read is
+        // the same whole-year cohort the measures read (bounded by the kept load and the per-query
+        // timeout); filter to the requested company first (the predicate netBuildContributions uses),
+        // so the cap guards only the lines Q6 actually uses for this company.
         const ledger = await q('q6:ledger', poLedger(db, identity.load, year));
-        if (ledger.lines.length > rowCap) throw new BlockedError('q6:row-cap', 'PO ledger lines exceed the row cap');
-        const appGroups = netBuildContributions(ledger.lines as Q6LedgerLine[], args.company);
+        const companyLines = (ledger.lines as Q6LedgerLine[]).filter((line) => String(line.company_code) === args.company);
+        if (companyLines.length > rowCap) throw new BlockedError('q6:row-cap', 'PO ledger lines exceed the row cap');
+        const appGroups = netBuildContributions(companyLines, args.company);
         const cohort = { year, category };
         const measures: Record<string, any> = {};
         let q6Bad = false;

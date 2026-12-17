@@ -73,6 +73,15 @@ test('a repeated source group is refused before anything is subtracted, never de
     /refused: the source repeats control group S001 2026-01 DOCUMENT BHD/);
 });
 
+test('a repeated actual group is refused, never silently collapsed into a passing pair', () => {
+  // Old code built the actual map directly: two identical actual rows collapsed to one, so a
+  // duplicated counted group compared equal to a single source group. Refuse instead.
+  assert.throws(() => reconcileReceived([total()], [total(), total()], []),
+    /refused: the actual repeats control group S001 2026-01 DOCUMENT BHD/);
+  assert.throws(() => reconcileReceived([total()], [total(), total({ total: '10.500' })], [exception({ code: 'blank_po_currency' })]),
+    /refused: the actual repeats control group S001 2026-01 DOCUMENT BHD/);
+});
+
 test('a receipt with no PO currency exchanges a count-only UNVALUED/XXX marker on both sides', () => {
   const reconciled = reconcileReceived(
     [total()], [total({ lines: 1, total: '1.500' })],
@@ -112,6 +121,41 @@ test('a post-exclusion source refuses the listed subtraction instead of double-s
   assert.throws(() => reconcileReceived(
     [total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '6' })], actual, [exception()]),
   /refused: no_po_rate receipt 5000000001\/0001 on PO 4500000001\/00010 has no source group S001 2026-01 DOCUMENT BHD/);
+});
+
+// Issue #58 group shape (synthetic keys, no real documents): DOCUMENT GBP and LOCAL SAR with
+// 7 pre-exclusion receipts = 5 listed history-currency receipts + 2 counted. Dropping the 5 listed
+// receipts exactly once leaves the 2 counted rows; DOCUMENT money reconciles exactly, while LOCAL
+// keeps its listed local contribution by the count-only rule (a hold, never fabricated away).
+test('issue #58 shape: 5 listed receipts of 7 are subtracted once; DOCUMENT reconciles and LOCAL stays count-only', () => {
+  const listedAmounts = ['10.00', '20.00', '30.00', '40.00', '50.00'];
+  const listed = listedAmounts.map((amount, index) => exception({
+    code: 'history_currency_mismatch', company_code: 'Z001', currency_document: 'GBP',
+    amount_document: amount, currency_local: 'SAR', posting_date: '2026-01-15',
+    receipt_key: `510000005${index}`, receipt_line: '0003', line_key: '00030', document_key: '4900000058',
+  }));
+  const source = [
+    total({ company_code: 'Z001', period: '2026-01', currency: 'GBP', lines: 7, total: '157.50' }),
+    total({ company_code: 'Z001', period: '2026-01', basis: 'LOCAL', currency: 'SAR', lines: 7, total: '1575.00' }),
+  ];
+  const counted = [
+    total({ company_code: 'Z001', period: '2026-01', currency: 'GBP', lines: 2, total: '7.50' }),
+    total({ company_code: 'Z001', period: '2026-01', basis: 'LOCAL', currency: 'SAR', lines: 2, total: '75.00' }),
+  ];
+  const reconciled = reconcileReceived(source, counted, listed);
+  const document = reconciled.expected.find((row) => row.basis === 'DOCUMENT');
+  const local = reconciled.expected.find((row) => row.basis === 'LOCAL');
+  assert.deepEqual([document.lines, document.total], [2, '7.500000'],
+    'DOCUMENT subtracts each listed line and document contribution exactly once');
+  assert.deepEqual([local.lines, local.total], [2, '1575.00'],
+    'LOCAL subtracts only the listed lines: its listed local money stays as the unexplained residual');
+  assert.deepEqual(reconciled.actual.map((row) => [row.basis, row.lines, row.total]), [
+    ['DOCUMENT', 2, '7.50'], ['LOCAL', 2, '75.00'],
+  ]);
+  // An unexplained DOCUMENT source residual (as issue #58 reports) is not hidden by the subtraction:
+  // expected stays 0.01 above the counted total and the stage would hold.
+  const off = reconcileReceived([{ ...source[0], total: '157.51' }, source[1]], counted, listed);
+  assert.notDeepEqual(off.expected.find((row) => row.basis === 'DOCUMENT'), counted[0]);
 });
 
 // Handover §4 P1.5: the pre-exclusion source holds each listed receipt once, so one subtraction per

@@ -193,15 +193,19 @@ function calculateAgeing(
       return difference.coefficient < 0n ? ZERO : difference;
     };
     const document = open(documentLimit, row.invoiced_document);
+    const local = open(localLimit, row.invoiced_local);
+    // Open commitment totals each basis independently, so a line whose document open value floors
+    // to zero can still carry a positive local open value. Gating the whole line on the document
+    // basis dropped those LOCAL amounts from the buckets (issue #58: BH02/LOCAL/BHD, DK01/LOCAL/...).
+    const openOnEitherBasis = document.coefficient > 0n || local.coefficient > 0n;
     const company = byCompany.get(row.company_code)!;
-    if (document.coefficient <= 0n || age < 0 || age > options.ageing.max_lookback_days) {
-      if (document.coefficient > 0n && (age < 0 || age > options.ageing.max_lookback_days)) {
+    if (!openOnEitherBasis || age < 0 || age > options.ageing.max_lookback_days) {
+      if (openOnEitherBasis && (age < 0 || age > options.ageing.max_lookback_days)) {
         outside += 1;
         company.outside += 1;
       }
       continue;
     }
-    const local = open(localLimit, row.invoiced_local);
     const bucket = age <= firstBound ? buckets[0] : age <= secondBound ? buckets[1] : age <= thirdBound ? buckets[2] : buckets[3];
     const category = row.document_category as 'PO' | 'SCHEDULING_AGREEMENT';
     const sign = row.return_item === 'Y' ? -1n : 1n;

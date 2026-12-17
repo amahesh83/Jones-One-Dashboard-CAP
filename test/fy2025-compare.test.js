@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { compareQ6Group, compareQ6Groups, IdentityError, main, netBuildContributions, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic } from '../load/diagnose-fy2025.ts';
+import { compareQ6Group, compareQ6Groups, IdentityError, main, netBuildContributions, parseArgs, parseReceiptProblemValue, resolveIdentity, runDiagnostic, summarizeQ6Companies } from '../load/diagnose-fy2025.ts';
 import { receivedExceptionRecord } from '../srv/received-exceptions.ts';
 
 const model = await cds.load('db');
@@ -630,7 +630,11 @@ test('Q6: configured build controls on synthetic sqlite give PASS then MISMATCH,
     assert.equal(pass.result.sections.q6.measures.committed.postCohort.LOCAL.countsEqual, true);
     assert.equal(pass.result.sections.q6.measures.open.preCohort.DOCUMENT.amountsEqual, true);
     const passText = JSON.stringify(pass.result.sections.q6);
-    for (const forbidden of ['GBP', '200.00', '999.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO]) {
+    // `measures` stay currency-free; the currency code may appear only as a `companies.diffs`
+    // group key (SA02 diverges there), never as an amount anywhere.
+    const passMeasures = JSON.stringify(pass.result.sections.q6.measures);
+    assert.ok(!passMeasures.includes('GBP'), 'configured Q6 measures output must not contain GBP');
+    for (const forbidden of ['200.00', '999.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO]) {
       assert.ok(!passText.includes(forbidden), `configured Q6 PASS output must not contain ${forbidden}`);
     }
     await db.run("UPDATE Q6_COMMITTED_T SET NET_TOT = '199.00' WHERE COMP = 'SA01' AND BAS = 'DOCUMENT'");
@@ -642,7 +646,9 @@ test('Q6: configured build controls on synthetic sqlite give PASS then MISMATCH,
     assert.equal(bad.result.sections.q6.measures.committed.preCohort.DOCUMENT.amountsEqual, false);
     assert.equal(bad.result.sections.q6.measures.open.preCohort.DOCUMENT.amountsEqual, true, 'the untouched open_build control still matches');
     const badText = JSON.stringify(bad.result.sections.q6);
-    for (const forbidden of ['GBP', '199.00', '200.00', '999.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO]) {
+    const badMeasures = JSON.stringify(bad.result.sections.q6.measures);
+    assert.ok(!badMeasures.includes('GBP'), 'configured Q6 measures output must not contain GBP');
+    for (const forbidden of ['199.00', '200.00', '999.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO]) {
       assert.ok(!badText.includes(forbidden), `configured Q6 MISMATCH output must not contain ${forbidden}`);
     }
   } finally {
@@ -731,21 +737,40 @@ test('Q6 all-companies: exactly the mismatching companies are listed, value-free
     assert.deepEqual(companies.first[0].committed.DOCUMENT, {
       groups: 1, countsEqual: false, amountsEqual: true,
       signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
-    }, 'SA02: count mismatch, amount still equal');
+      diffs: [{
+        currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 2, appCount: 1,
+        countsEqual: false, amountsEqual: true, signOnly: false,
+      }],
+    }, 'SA02: count mismatch, amount still equal, first diverging group carries counts only');
     assert.deepEqual(companies.first[0].open.LOCAL, {
       groups: 1, countsEqual: false, amountsEqual: true,
       signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+      diffs: [{
+        currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 2, appCount: 1,
+        countsEqual: false, amountsEqual: true, signOnly: false,
+      }],
     });
     assert.deepEqual(companies.first[1].committed.DOCUMENT, {
       groups: 1, countsEqual: true, amountsEqual: false,
       signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+      diffs: [{
+        currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 1,
+        countsEqual: true, amountsEqual: false, signOnly: false,
+      }],
     }, 'SA03: amount-only mismatch, counts still equal');
     assert.deepEqual(companies.first[1].open.LOCAL, {
       groups: 1, countsEqual: true, amountsEqual: false,
       signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+      diffs: [{
+        currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 1,
+        countsEqual: true, amountsEqual: false, signOnly: false,
+      }],
     });
     const text = JSON.stringify(companies);
-    for (const forbidden of ['GBP', '100.00', '99.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO, '4500009005', '4500009006']) {
+    // The currency code is an allowed group key inside `diffs`; amounts, relation names and
+    // document keys must never appear.
+    assert.ok(text.includes('"currency":"GBP"'), 'currency code is allowed as the diff group key');
+    for (const forbidden of ['100.00', '99.00', 'Q6_COMMITTED_T', 'Q6_OPEN_T', PO, '4500009005', '4500009006']) {
       assert.ok(!text.includes(forbidden), `all-companies output must not contain ${forbidden}`);
     }
     // The injected cap trims only the reported list; the exact totals survive.
@@ -759,6 +784,90 @@ test('Q6 all-companies: exactly the mismatching companies are listed, value-free
     );
   } finally {
     cds.env.jod = saved;
+  }
+});
+
+test('Q6 all-companies diffs: count-only and amount-only diverging groups listed with counts and booleans only', () => {
+  const line = (company_code, currency_document, net_document, net_local) => ({
+    company_code, document_category: 'PO', document_date: '2025-03-15',
+    net_document, currency_document, net_local, currency_local: 'EUR',
+  });
+  const appLines = [
+    line('XX01', 'GBP', '50.00', '55.00'),
+    line('XX01', 'GBP', '50.00', '55.00'),
+    line('XX01', 'USD', '98765.43', '111.00'),
+    line('XX01', 'CHF', '33.33', '44.00'),
+    line('XX02', 'GBP', '10.00', '11.00'),
+  ];
+  const ctrl = (company_code, basis, currency, count, total) => ({ company_code, basis, currency, count, total });
+  const committed = [
+    // XX01 committed: GBP count-only, USD amount-only, CHF sign-only; LOCAL agrees exactly.
+    ctrl('XX01', 'DOCUMENT', 'GBP', 1, '100.00'),
+    ctrl('XX01', 'DOCUMENT', 'USD', 1, '98765.44'),
+    ctrl('XX01', 'DOCUMENT', 'CHF', 1, '-33.33'),
+    ctrl('XX01', 'LOCAL', 'EUR', 4, '265.00'),
+    ctrl('XX02', 'DOCUMENT', 'GBP', 1, '10.00'),
+    ctrl('XX02', 'LOCAL', 'EUR', 1, '11.00'),
+  ];
+  const open = [
+    ctrl('XX01', 'DOCUMENT', 'GBP', 2, '100.00'),
+    ctrl('XX01', 'DOCUMENT', 'USD', 1, '98765.43'),
+    ctrl('XX01', 'DOCUMENT', 'CHF', 1, '33.33'),
+    ctrl('XX01', 'LOCAL', 'EUR', 4, '265.00'),
+    ctrl('XX02', 'DOCUMENT', 'GBP', 1, '10.00'),
+    ctrl('XX02', 'LOCAL', 'EUR', 1, '11.00'),
+  ];
+  const summary = summarizeQ6Companies({ committed, open }, appLines);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.mismatched, 1);
+  assert.deepEqual(summary.first.map((c) => c.company), ['XX01'], 'matching XX02 is not listed, so carries no diffs');
+  const [xx01] = summary.first;
+  assert.deepEqual(xx01.committed.DOCUMENT.diffs, [
+    { currency: 'CHF', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 1, countsEqual: true, amountsEqual: false, signOnly: true },
+    { currency: 'GBP', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 2, countsEqual: false, amountsEqual: true, signOnly: false },
+    { currency: 'USD', controlGroups: 1, appGroups: 1, controlCount: 1, appCount: 1, countsEqual: true, amountsEqual: false, signOnly: false },
+  ], 'sorted by currency; count-only, amount-only and sign-only groups each keep their booleans');
+  assert.deepEqual(xx01.committed.LOCAL.diffs, [], 'an agreeing basis in a mismatching company has no diffs');
+  assert.deepEqual(xx01.open.DOCUMENT.diffs, []);
+  assert.deepEqual(xx01.open.LOCAL.diffs, []);
+  for (const entry of xx01.committed.DOCUMENT.diffs) {
+    assert.deepEqual(Object.keys(entry).sort(),
+      ['amountsEqual', 'appCount', 'appGroups', 'controlCount', 'controlGroups', 'countsEqual', 'currency', 'signOnly'],
+      'a diff carries exactly the counts/booleans group-key shape, no amount field');
+  }
+  const text = JSON.stringify(summary);
+  assert.ok(text.includes('"currency":"GBP"'), 'the currency code itself is the allowed group key');
+  for (const forbidden of ['98765.43', '98765.44', '-33.33', '33.33', '265.00', '100.00', '2025-03', PO, RECEIPT]) {
+    assert.ok(!text.includes(forbidden), `diffs output must not contain ${forbidden}`);
+  }
+});
+
+test('Q6 all-companies diffs: at most 3 groups sorted by currency, only-on-one-side groups report 1/0', () => {
+  const ctrl = (basis, currency, count, total) => ({ company_code: 'XX03', basis, currency, count, total });
+  const appLines = [{
+    company_code: 'XX03', document_category: 'PO', document_date: '2025-03-15',
+    net_document: '70.00', currency_document: 'AED', net_local: '71.00', currency_local: 'EUR',
+  }];
+  const committed = [
+    ctrl('DOCUMENT', 'AUD', 7, '10.00'),
+    ctrl('DOCUMENT', 'CAD', 1, '10.00'),
+    ctrl('DOCUMENT', 'DKK', 1, '10.00'),
+    ctrl('DOCUMENT', 'GBP', 1, '10.00'),
+    ctrl('DOCUMENT', 'USD', 1, '10.00'),
+  ];
+  const open = [ctrl('DOCUMENT', 'AED', 1, '70.00'), ctrl('LOCAL', 'EUR', 1, '71.00')];
+  const summary = summarizeQ6Companies({ committed, open }, appLines);
+  assert.equal(summary.mismatched, 1);
+  const diffs = summary.first[0].committed.DOCUMENT.diffs;
+  assert.equal(diffs.length, 3, 'capped at 3 diverging groups');
+  assert.deepEqual(diffs, [
+    { currency: 'AED', controlGroups: 0, appGroups: 1, controlCount: 0, appCount: 1, countsEqual: false, amountsEqual: false, signOnly: false },
+    { currency: 'AUD', controlGroups: 1, appGroups: 0, controlCount: 7, appCount: 0, countsEqual: false, amountsEqual: false, signOnly: false },
+    { currency: 'CAD', controlGroups: 1, appGroups: 0, controlCount: 1, appCount: 0, countsEqual: false, amountsEqual: false, signOnly: false },
+  ], 'deterministic currency order; app-only and control-only groups state 1/0 with their count');
+  const text = JSON.stringify(summary);
+  for (const forbidden of ['10.00', '70.00', '71.00', '2025-03']) {
+    assert.ok(!text.includes(forbidden), `diffs output must not contain ${forbidden}`);
   }
 });
 

@@ -56,6 +56,14 @@ export interface RelationMap {
   relation: string;
   /** Logical name to column name in that relation. `period` may be `YYYYMM` or `YYYY-MM`. Rows of one group are added. */
   columns: Record<string, string>;
+  /**
+   * Whether a mapped `period` column limits the rows to the load's year.
+   * `load-year` (the default when omitted) keeps only rows whose period starts with the load's year.
+   * `none` keeps every period, for a relation whose period is an event month (Paid): the period column is still
+   * selected and grouped by, only the year filter is skipped.
+   * Any other value is refused.
+   */
+  period_filter?: 'load-year' | 'none';
 }
 
 const COLUMN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -79,8 +87,11 @@ export async function controlRows(c: ControlContext, map: RelationMap, needs: st
   // Aliases are quoted so that HANA keeps their case (unquoted names come back in capitals).
   const select = [...keys.map((n) => `${map.columns[n]} AS "${n}"`),
     ...shown.filter((n) => SUMMED.has(n)).map((n) => `CAST(SUM(${map.columns[n]}) AS NVARCHAR(40)) AS "${n}"`)];
+  // Deployment config is untrusted shape: accept only the two known values, never widen silently.
+  const periodFilter: string = map.period_filter ?? 'load-year';
+  if (periodFilter !== 'load-year' && periodFilter !== 'none') throw new Error(`Control period_filter must be load-year or none, not ${JSON.stringify(map.period_filter)}`);
   const year = /^\d{4}$/.test(c.year) ? c.year : 'x';
-  const where = map.columns.period ? ` WHERE ${map.columns.period} LIKE '${year}%'` : '';
+  const where = map.columns.period && periodFilter === 'load-year' ? ` WHERE ${map.columns.period} LIKE '${year}%'` : '';
   const rows = await selectQuoted(c.db,
     `SELECT ${select.join(', ')} FROM ${relation}${where} GROUP BY ${keys.map((n) => map.columns[n]).join(', ')} ORDER BY ${keys.map((_, i) => i + 1).join(', ')}`, shown);
   return rows.map((r) => {

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { calculatePoCounts, calculateVendorPoCounts } from '../srv/measures/po-counts.ts';
 import { vendorCountsDiffer } from '../srv/core-po-counts.ts';
+import { canonicalPoCountRow, poCountRowsMatch, poCountsMismatchDiagnostic } from '../srv/po-counts-publish.ts';
 import { parseCsv } from '../srv/measures/csv.ts';
 
 const folder = new URL('../parity/po-counts/', import.meta.url);
@@ -148,4 +149,40 @@ test('vendor counts add up to the checked PO headers, with a PO that has only de
   // A PO counted under two vendors, or a PO dropped from the vendor counts, breaks the sum.
   assert.deepEqual(vendorCountsDiffer(lines, options, groups, [...vendors, { company_code: 'S001', vendor_code: 'C', currency: 'EUR', po_count: 1 }]), ['S001']);
   assert.deepEqual(vendorCountsDiffer(lines, options, groups, vendors.slice(1)), ['S001']);
+});
+
+test('stage canonicalization reads HANA-shaped CORE rows as the calculated rows, value for value', () => {
+  // A driver may answer counts as strings, a Date column as a JS Date, codes padded, fields reordered.
+  // PO counts carry no amounts, so exact integer canonicalization is the whole rounding story.
+  const coverage = { company_code: 'S001', date_from: '2025-01-01', date_to: '2025-12-31', f07_source_rows: 12, vendor_source_rows: 9 };
+  const hanaCoverage = { vendor_source_rows: '9', date_to: new Date('2025-12-31T00:00:00.000Z'), f07_source_rows: '12',
+    date_from: new Date('2025-01-01T00:00:00.000Z'), company_code: 'S001  ' };
+  assert.deepEqual(canonicalPoCountRow(hanaCoverage), canonicalPoCountRow(coverage));
+  assert.equal(poCountRowsMatch([hanaCoverage], [coverage]), true);
+  const vendor = { company_code: 'S001', vendor_code: 'NO_SUPPLIER', currency: 'EUR', po_count: 3 };
+  assert.equal(poCountRowsMatch([{ po_count: '3', currency: 'EUR ', vendor_code: 'NO_SUPPLIER  ', company_code: 'S001' }], [vendor]), true);
+  // Canonicalization is not a weakening: a different count still differs, whichever shape it arrives in.
+  assert.equal(poCountRowsMatch([{ ...coverage, f07_source_rows: '13' }], [coverage]), false);
+  assert.equal(poCountRowsMatch([{ ...vendor, po_count: 4 }], [vendor]), false);
+});
+
+test('mismatch diagnostic counts groups by category and duplicates, never printing codes or values', () => {
+  const expected = {
+    coverage: [{ company_code: 'S001', date_from: '2025-01-01', date_to: '2025-12-31', f07_source_rows: 12, vendor_source_rows: 9 }],
+    groups: [{ company_code: 'S001', po_headers: 2, po_lines: 3 }, { company_code: 'S002', po_headers: 1, po_lines: 1 }],
+    vendor_po_counts: [
+      { company_code: 'S001', vendor_code: 'SECRET_VENDOR', currency: 'EUR', po_count: 777 },
+      { company_code: 'S001', vendor_code: 'SECRET_VENDOR', currency: 'EUR', po_count: 777 },
+    ],
+  };
+  const core = {
+    coverage: expected.coverage,
+    groups: [{ company_code: 'S001', po_headers: 2, po_lines: 3 }],
+    vendors: [{ company_code: 'S001', vendor_code: 'SECRET_VENDOR', currency: 'EUR', po_count: 999 }],
+  };
+  const diagnostic = poCountsMismatchDiagnostic(core, expected);
+  assert.match(diagnostic, /coverage: coreRows=1 calcRows=1 onlyCore=0 onlyCalc=0 differing=0 dupCore=0 dupCalc=0/);
+  assert.match(diagnostic, /groups: coreRows=1 calcRows=2 onlyCore=0 onlyCalc=1 differing=0 dupCore=0 dupCalc=0/);
+  assert.match(diagnostic, /vendors: coreRows=1 calcRows=2 onlyCore=0 onlyCalc=0 differing=1 dupCore=0 dupCalc=1/);
+  assert.doesNotMatch(diagnostic, /SECRET_VENDOR|777|999|S001|S002/);
 });

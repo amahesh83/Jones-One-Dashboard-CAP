@@ -208,3 +208,82 @@ test('PO counts require independent source controls and refuse an incomplete ven
   const stored = await app.db.run(cds.ql.SELECT.from('jod.core.PoCountCoverage').where({ load_id }));
   assert.deepEqual(stored, []);
 });
+
+// One synthetic ledger carrying the three value shapes real data mixes: the same document key in two
+// companies (separate counts), a PO whose only line is deleted (in F07 headers, out of vendor counts),
+// and a blank vendor (the NO_SUPPLIER bucket).
+const scenarioLine = (company_code, document_key, item_state, vendor_code) => ({
+  company_code, document_key, line_key: '10', document_date: '2025-01-10',
+  document_category: 'PO', item_state, vendor_code, currency: 'EUR',
+});
+const scenarioLines = [
+  scenarioLine('S001', 'DUP', 'ACTIVE', 'V1'),
+  scenarioLine('S002', 'DUP', 'ACTIVE', 'V1'),
+  scenarioLine('S001', 'DEL', 'DELETED', 'V2'),
+  scenarioLine('S001', 'BLANK', 'ACTIVE', ''),
+];
+const scenarioControls = {
+  f07: [control('S001', 3), control('S002', 1)], vendors: [control('S001', 3), control('S002', 1)],
+};
+const scenarioVendorOptions = { ...vendorOptions, vendors: ['V1', 'V2', 'NO_SUPPLIER'] };
+
+test('CORE equals calculated for the sentinel, cross-company duplicate and deleted-only shapes together', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildPoCounts(app.db, load_id, scenarioLines, scenarioLines, options, scenarioVendorOptions, scenarioControls);
+  assert.deepEqual(result.groups, [
+    { company_code: 'S001', po_headers: 3, po_lines: 3 },
+    { company_code: 'S002', po_headers: 1, po_lines: 1 },
+  ]);
+  assert.deepEqual(result.vendor_po_counts.map((row) => [row.company_code, row.vendor_code, row.currency, row.po_count]), [
+    ['S001', 'NO_SUPPLIER', 'EUR', 1], ['S001', 'V1', 'EUR', 1], ['S002', 'V1', 'EUR', 1],
+  ]);
+  const staged = await stagePoCounts(app.db, load_id, result);
+  assert.equal(staged.status, 'checked');
+  await publishPoCounts(app.db, staged.version);
+});
+
+// The shape a different driver answers in: counts as strings, dates as JS Dates, codes padded, fields
+// reordered. The stage must still see the calculated rows — this is the read-back the live (HANA) stage
+// refused, which no SQLite-shaped test could show.
+function hanaShapedDb(db) {
+  return {
+    run: async (...args) => {
+      const rows = await db.run(...args);
+      if (!Array.isArray(rows) || !/PoCountCoverage|PoCountGroups|VendorPoCountGroups/.test(JSON.stringify(args[0] ?? ''))) return rows;
+      return rows.map((row) => Object.fromEntries(Object.entries(row).reverse().map(([key, value]) => [key,
+        typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? new Date(`${value.slice(0, 10)}T00:00:00.000Z`)
+          : typeof value === 'number' ? String(value)
+            : typeof value === 'string' ? `${value}  ` : value])));
+    },
+    tx: (...args) => db.tx(...args),
+  };
+}
+
+test('the stage accepts HANA-shaped CORE read-backs (string counts, Date objects, padded codes)', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildPoCounts(app.db, load_id, scenarioLines, scenarioLines, options, scenarioVendorOptions, scenarioControls);
+  const staged = await stagePoCounts(hanaShapedDb(app.db), load_id, result);
+  assert.equal(staged.status, 'checked');
+});
+
+test('a tampered CORE row still refuses the stage, with a counts-only diagnostic and no codes or values', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildPoCounts(app.db, load_id, scenarioLines, scenarioLines, options, scenarioVendorOptions, scenarioControls);
+  await app.db.run(cds.ql.UPDATE('jod.core.VendorPoCountGroups').set({ po_count: 999 })
+    .where({ load_id, company_code: 'S001', vendor_code: 'V1', currency: 'EUR' }));
+  await app.db.run(cds.ql.DELETE.from('jod.core.PoCountGroups').where({ load_id, company_code: 'S002' }));
+  await assert.rejects(stagePoCounts(app.db, load_id, result), (error) => {
+    assert.match(error.message, /^PO count CORE rows differ from the calculated results \(/);
+    assert.match(error.message, /coverage: coreRows=2 calcRows=2 onlyCore=0 onlyCalc=0 differing=0 dupCore=0 dupCalc=0/);
+    assert.match(error.message, /groups: coreRows=1 calcRows=2 onlyCore=0 onlyCalc=1 differing=0 dupCore=0 dupCalc=0/);
+    assert.match(error.message, /vendors: coreRows=3 calcRows=3 onlyCore=0 onlyCalc=0 differing=1 dupCore=0 dupCalc=0/);
+    assert.doesNotMatch(error.message, /V1|V2|NO_SUPPLIER|EUR|999|Synthetic/);
+    return true;
+  });
+});

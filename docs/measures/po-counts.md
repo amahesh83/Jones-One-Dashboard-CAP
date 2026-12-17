@@ -43,6 +43,13 @@ CORE/MART publication, scoped OData reads, and exports are implemented. Publicat
 independent row-count controls for both inputs and includes every eligible vendor group; SAP mapping
 and reconciliation remain separate work.
 
+The stage compares the CORE rows with the calculated result after canonicalizing both sides the same
+way (counts as numbers — coverage source rows included — dates as ISO days, codes trimmed, fields in a
+fixed order), so a driver that answers counts as strings, dates as Date objects, or codes padded cannot
+read as a different row. PO counts carry no amounts, so there is nothing to round. A refusal reports
+counts only (rows and groups per dataset, split into only-in-CORE, only-in-calculated, differing and
+duplicate keys); it never prints a vendor code or a row value.
+
 ## Scope note
 
 The build plan assigns both F07 company header/line counts and unique POs per vendor to step 4.7

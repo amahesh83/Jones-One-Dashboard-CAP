@@ -59,9 +59,11 @@ export interface RelationMap {
   /**
    * Whether a mapped `period` column limits the rows to the load's year.
    * `load-year` (the default when omitted) keeps only rows whose period starts with the load's year.
-   * `none` keeps every period, for a relation whose period is an event month (Paid): the period column is still
-   * selected and grouped by, only the year filter is skipped.
-   * Any other value is refused.
+   * `none` keeps every period, for a relation whose period is an event month (Paid): only the year filter is skipped.
+   * When the control set needs `period`, the period column is still selected, grouped by and returned; when it does
+   * not (a filter-only mapping such as `committed_build`), the period column is not selected or grouped, so `none`
+   * there drops the year limit and adds all periods together.
+   * Any other value, including null, is refused.
    */
   period_filter?: 'load-year' | 'none';
 }
@@ -72,7 +74,7 @@ const AMOUNT = new Set(['total', 'AMT_DOCCUR_NET', 'received', 'invoiced']); // 
 const LOGICAL = new Set([...PERIOD_SHAPE, 'entry_class', 'count', 'chain_rows', 'document_rows', 'segment_rows',
   'BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET', 'received', 'invoiced', 'po_headers', 'po_lines', 'account_rows', 'assigned_lines', 'invoices', 'ambiguous', 'category', 'dimension', 'status']);
 
-/** Reads and groups a relation (rows of one group are added), limited to the load's year when it has a period. Never reads RAW. */
+/** Reads and groups a relation (rows of one group are added), limited to the load's year when it has a period and `period_filter` is `load-year` (the default). Never reads RAW. */
 export async function controlRows(c: ControlContext, map: RelationMap, needs: string[]): Promise<Record<string, any>[]> {
   const relation = plainRelation(map.relation);
   const logical = Object.keys(map.columns);
@@ -88,7 +90,7 @@ export async function controlRows(c: ControlContext, map: RelationMap, needs: st
   const select = [...keys.map((n) => `${map.columns[n]} AS "${n}"`),
     ...shown.filter((n) => SUMMED.has(n)).map((n) => `CAST(SUM(${map.columns[n]}) AS NVARCHAR(40)) AS "${n}"`)];
   // Deployment config is untrusted shape: accept only the two known values, never widen silently.
-  const periodFilter: string = map.period_filter ?? 'load-year';
+  const periodFilter: string = map.period_filter === undefined ? 'load-year' : map.period_filter;
   if (periodFilter !== 'load-year' && periodFilter !== 'none') throw new Error(`Control period_filter must be load-year or none, not ${JSON.stringify(map.period_filter)}`);
   const year = /^\d{4}$/.test(c.year) ? c.year : 'x';
   const where = map.columns.period && periodFilter === 'load-year' ? ` WHERE ${map.columns.period} LIKE '${year}%'` : '';

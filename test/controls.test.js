@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { controlsFromRelation } from '../load/controls.ts';
+import { configuredControls, controlsFromRelation } from '../load/controls.ts';
 
 const model = await cds.load('db');
 const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
@@ -43,9 +43,26 @@ test("period_filter 'none' drops only the LIKE; period is still selected, groupe
   assert.equal(unfiltered.sqls[0], filtered.sqls[0].replace(" WHERE PERIOD LIKE '2026%'", ''), 'only the year filter differs');
 });
 
-test('an unknown period_filter value is refused clearly and reads nothing', async () => {
-  const c = context();
-  await assert.rejects(controlsFromRelation(c, { relation: 'CTL_PAID', columns, period_filter: 'all' }),
-    /Control period_filter must be load-year or none, not "all"/);
-  assert.equal(c.sqls.length, 0);
+test('an unknown or null period_filter value is refused clearly and reads nothing', async () => {
+  for (const [value, shown] of [['all', '"all"'], [null, 'null']]) {
+    const c = context();
+    await assert.rejects(controlsFromRelation(c, { relation: 'CTL_PAID', columns, period_filter: value }),
+      new RegExp(`Control period_filter must be load-year or none, not ${shown.replace(/"/g, '\\"')}`));
+    assert.equal(c.sqls.length, 0);
+  }
+});
+
+test('configuredControls: an opt-out mapping keeps every month while a default mapping stays filtered', async () => {
+  const controls = configuredControls({
+    invoiced: { relation: 'CTL_PAID', columns },
+    paid: { relation: 'CTL_PAID', columns, period_filter: 'none' },
+  });
+  const invoiced = context();
+  const defaultRows = await controls.read('invoiced', invoiced);
+  assert.deepEqual(defaultRows.map((r) => r.period), ['2026-01', '2026-02', '2026-12']);
+  assert.match(invoiced.sqls[0], / WHERE PERIOD LIKE '2026%' /);
+  const paid = context();
+  const optedOutRows = await controls.read('paid', paid);
+  assert.deepEqual(optedOutRows.map((r) => r.period), ['2024-12', '2025-12', '2026-01', '2026-02', '2026-12']);
+  assert.doesNotMatch(paid.sqls[0], /WHERE/);
 });

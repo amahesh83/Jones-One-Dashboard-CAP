@@ -44,7 +44,7 @@ cleared in 2026, a 2024 item cleared in 2025, a cross-year reversal). Each mappi
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
-| `period_filter` | `"load-year"` or `"none"` | `"load-year"` | `"load-year"` keeps only periods that start with the load year. `"none"` skips only that year filter: the `period` column is still selected, grouped by and returned, so every event month comes through. Any other value is refused with an error |
+| `period_filter` | `"load-year"` or `"none"` | `"load-year"` | `"load-year"` keeps only periods that start with the load year. `"none"` skips only that year filter. When the control set needs `period` (Paid's `paid` and `paid_classes` do), the `period` column is still selected, grouped by and returned, so every event month comes through. For a set that does not ask for `period` (a filter-only mapping such as `committed_build`), the period column is only used for the year filter, so with `"none"` it is not selected or grouped and all periods add together: do not set `"none"` there. Any other value, including null, is refused with an error |
 
 Set `"period_filter": "none"` on `paid` and `paid_classes` only; every other mapping keeps the
 default (omit the key or use `"load-year"`). Example, with names only and no values:

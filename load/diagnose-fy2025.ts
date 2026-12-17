@@ -13,8 +13,9 @@
 // - One company, one year, one failing Received group at a time; queries run one at a time, each with
 //   a short timeout. Keys and amounts are read only inside this process (joins, anti-joins, sums);
 //   the output carries group keys, counts and booleans only -- never a document key or an amount.
-//   Q6 is stricter still: its output carries only the company code, basis names, counts and booleans
-//   (never a currency or an amount); group keys stay inside the process.
+//   Q6 output likewise carries only the company code, basis names, counts and booleans -- never an
+//   amount; the sole exception is the all-companies `diffs`, which also carries the currency code
+//   itself as an allowed group key (still never an amount, period or document key).
 // - Identity is exact: --run must resolve to exactly one Runs row and its load to exactly one Loads
 //   row. There is no fallback to "latest" anywhere. Absence is never read as zero.
 // - It runs no build: the app canonical ledger count is reported `unavailable`, never derived here.
@@ -162,8 +163,9 @@ function compareKeySets(kept: string[], reference: string[]) {
 }
 
 /**
- * Q6 (control-aggregation comparison): internal-only group shape. Amounts and currencies carried here
- * never leave the process; every exported summary is counts and booleans per basis only.
+ * Q6 (control-aggregation comparison): internal-only group shape. Amounts carried here never leave
+ * the process; every exported summary is counts and booleans per basis only, except the
+ * all-companies `diffs`, which also carry the currency code as an allowed group key.
  */
 export interface Q6Group {
   company_code: string; basis: string; currency: string; count: number; total: string;
@@ -191,10 +193,26 @@ export interface Q6BasisSummary {
 /** Default cap on companies reported in the all-companies Q6 summary (totals are always exact). */
 export const Q6_MAX_REPORTED_COMPANIES = 40;
 
-/** Value-free per-basis slice of the all-companies Q6 summary: booleans and counts only. */
+/** Cap on diverging groups reported per measure/basis in the all-companies Q6 summary. */
+export const Q6_MAX_DIFFS_PER_BASIS = 3;
+
+/**
+ * One diverging Q6 group (counts and booleans only): `currency` is the allowed group key;
+ * `controlGroups`/`appGroups` are 1/0 when the group exists on only one side (its count then
+ * sits on that side and is 0 on the other). No amount, period or document key is ever carried.
+ */
+export interface Q6GroupDiff {
+  currency: string; controlGroups: number; appGroups: number;
+  controlCount: number; appCount: number;
+  countsEqual: boolean; amountsEqual: boolean; signOnly: boolean;
+}
+
+/** Value-free per-basis slice of the all-companies Q6 summary: booleans and counts only,
+ * plus at most `Q6_MAX_DIFFS_PER_BASIS` diverging groups (`diffs`, sorted by currency). */
 export interface Q6CompanyBasisSummary {
   groups: number; countsEqual: boolean; amountsEqual: boolean;
   signOnlyGroups: number; controlOnlyGroups: number; appOnlyGroups: number;
+  diffs: Q6GroupDiff[];
 }
 
 export interface Q6CompanySummary {
@@ -204,7 +222,8 @@ export interface Q6CompanySummary {
 }
 
 /** `total` = companies in the control/app union; `mismatched` = all of them with any mismatch;
- * `first` = at most the cap, in sorted company order. No amounts, currencies or keys, ever. */
+ * `first` = at most the cap, in sorted company order. No amounts, periods or document keys, ever;
+ * a currency code appears only as the group key inside a `diffs` entry. */
 export interface Q6CompaniesSummary {
   total: number; mismatched: number; first: Q6CompanySummary[];
 }
@@ -344,9 +363,40 @@ export function compareQ6Groups(controlGroups: Q6Group[], appGroups: Q6Group[], 
   return out;
 }
 
+/**
+ * The diverging groups of one basis (pre-cohort, like the all-companies summary), sorted by
+ * currency and capped at `Q6_MAX_DIFFS_PER_BASIS`: the first diverging groups, described with
+ * counts and booleans only. A group present on one side only reports `controlGroups`/`appGroups`
+ * 1/0, its count on that side and 0 on the other. Amounts stay in-process (via `compareQ6Group`).
+ */
+function q6GroupDiffs(controlGroups: Q6Group[], appGroups: Q6Group[], company: string, basis: string): Q6GroupDiff[] {
+  const control = collapseQ6Groups(controlGroups, company);
+  const app = collapseQ6Groups(appGroups, company);
+  const currencies = [...new Set([...control.values(), ...app.values()]
+    .filter((g) => g.basis === basis).map((g) => g.currency))].sort();
+  const diffs: Q6GroupDiff[] = [];
+  for (const currency of currencies) {
+    const key = keyOf(basis, currency);
+    const c = control.get(key);
+    const a = app.get(key);
+    const toGroup = (g: Q6Collapsed | undefined): Q6Group | undefined =>
+      (g ? { company_code: company, basis: g.basis, currency: g.currency, count: g.count, total: g.total !== null ? toFixedQ6(g.total) : 'invalid' } : undefined);
+    const cmp = compareQ6Group(toGroup(c), toGroup(a));
+    if (cmp.countsEqual && cmp.amountsEqual) continue;
+    diffs.push({
+      currency,
+      controlGroups: c ? 1 : 0, appGroups: a ? 1 : 0,
+      controlCount: c ? c.count : 0, appCount: a ? a.count : 0,
+      countsEqual: cmp.countsEqual, amountsEqual: cmp.amountsEqual, signOnly: cmp.signOnly,
+    });
+    if (diffs.length >= Q6_MAX_DIFFS_PER_BASIS) break;
+  }
+  return diffs;
+}
+
 const emptyQ6CompanyBasis = (): Q6CompanyBasisSummary => ({
   groups: 0, countsEqual: false, amountsEqual: false,
-  signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0,
+  signOnlyGroups: 0, controlOnlyGroups: 0, appOnlyGroups: 0, diffs: [],
 });
 
 /**
@@ -356,8 +406,11 @@ const emptyQ6CompanyBasis = (): Q6CompanyBasisSummary => ({
  * `verifyControls`: every control row counts, so a company whose control rows diverge for any
  * reason -- the failure the all-company build net checks hit while SA01 passes -- is named here.
  * Only the first `maxReportedCompanies` mismatching companies are listed; `total`/`mismatched`
- * always carry the exact counts. A basis absent on both sides for a company reads as not-equal
- * (groups 0), never as a match. Pure: callers pass groups/lines already read, so this adds no reads.
+ * always carry the exact counts. Each listed company's per-measure/per-basis slice also carries
+ * `diffs`: the first diverging groups (at most `Q6_MAX_DIFFS_PER_BASIS`, sorted by currency) with
+ * counts and booleans only -- a basis that agrees carries an empty array. A basis absent on both
+ * sides for a company reads as not-equal (groups 0), never as a match. Pure: callers pass
+ * groups/lines already read, so this adds no reads.
  */
 export function summarizeQ6Companies(
   controls: { committed: Q6Group[]; open: Q6Group[] },
@@ -398,6 +451,7 @@ export function summarizeQ6Companies(
             signOnlyGroups: basisSummary.signOnlyGroups,
             controlOnlyGroups: basisSummary.controlOnlyGroups,
             appOnlyGroups: basisSummary.appOnlyGroups,
+            diffs: q6GroupDiffs(controls[measure], appGroups, company, basis),
           };
         }
         const picked = entry[measure][basis];
@@ -832,8 +886,9 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
   // groups, per company/basis/currency, pre-cohort and post-cohort. The control side is read through
   // the same ControlSource the measures use: `configuredControls` over `cds.env.jod.load.controls`,
   // which is exactly `runConfig().controls` (srv/run-service.ts:15-22, esp. line 19) -- no relation
-  // name is hardcoded here. Amounts/currencies stay in-process; output is company, basis names,
-  // counts and booleans only.
+  // name is hardcoded here. Amounts stay in-process; output is company, basis names, counts and
+  // booleans only, except the all-companies `diffs` entries, which also carry the currency code
+  // itself as an allowed group key.
   if (args.sections.includes('q6')) {
     try {
       const { configuredControls } = await import('./controls.ts');

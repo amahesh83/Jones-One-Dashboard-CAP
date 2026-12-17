@@ -54,4 +54,4 @@ When Paid is staged, the class check compares the exact set of company, event mo
 
 - Verify the production source mapping for BSIK/BSAK fields, posting key 21 and payment document types with owner-run TST/QAS evidence.
 - Reconcile gross Paid and down-payment classes to Finance; verify net components before exposing `PAID_NET`.
-- Event-date fiscal-year reporting is not yet end-to-end: `load/controls.ts:83` still filters mapped controls to `PERIOD LIKE '<load year>%'` and `load/plan.ts:63` still supplies rows by `GJAHR` (a separate slice; the oracle SQL flags this as TODO).
+- Event-date fiscal-year reporting is not yet end-to-end: `load/plan.ts:63` still supplies rows by `GJAHR`; `load/controls.ts` now takes `period_filter: "none"` on a mapping (set it on `paid` and `paid_classes`) so Paid's event-month controls are not cut to the load year, and the oracle SQL still flags this as TODO.

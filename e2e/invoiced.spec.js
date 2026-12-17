@@ -160,9 +160,64 @@ test('tabs switch panels, a bar slice filters rows on the server, and the drawer
 
 test('a direct month slice link shows the month chip, filters rows and Clear month keeps the company scope', async ({ page }) => {
   const linesUrls = [];
+  const summaryUrls = [];
   page.on('request', (request) => {
     if (request.url().includes('/odata/v4/invoiced/Lines?')) linesUrls.push(request.url());
+    if (request.url().includes('/odata/v4/invoiced/summary(')) summaryUrls.push(request.url());
   });
+  await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByLabel('Posted from').fill('2026-01-01');
+  await page.getByLabel('Posted to').fill('2026-02-28');
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const scope = page.getByRole('region', { name: 'Applied scope' });
+  const monthChip = page.locator('.invoiced-month-chip');
+  await expect(monthChip).toBeVisible();
+  await expect(monthChip).toContainText('January 2026');
+  await expect(monthChip.getByRole('button', { name: 'Clear month' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(scope).toContainText('Applied company scope: S001');
+  await expect(scope).toContainText('Applied invoice posting-date range: 2026-01-01 to 2026-02-28 (inclusive)');
+  await expect(scope).toContainText('Currency basis: Document and local, shown separately per currency.');
+
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
+  // The month slice narrows the server filter to January only inside the global range.
+  await expect.poll(() => linesUrls.some((url) => new URL(url).searchParams.get('$filter')
+    === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31')).toBe(true);
+  const filteredUrl = new URL(linesUrls.find((url) => new URL(url).searchParams.get('$filter')
+    === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31'));
+  expect(filteredUrl.searchParams.get('companies')).toBe('S001');
+  expect(filteredUrl.searchParams.get('expected_version')).toMatch(/^\d+$/);
+  await expect.poll(() => summaryUrls.length).toBe(1);
+  expect(summaryUrls[0]).toContain('date_from=2026-01-01');
+  expect(summaryUrls[0]).toContain('date_to=2026-02-28');
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
+    .toBe('#/report/invoiced/rows?slice=month=2026-01');
+
+  const cleared = page.waitForResponse((response) => {
+    if (response.request().method() !== 'GET' || !response.url().includes('/odata/v4/invoiced/Lines?')) return false;
+    return new URL(response.url()).searchParams.get('$filter')
+      === 'posting_date ge 2026-01-01 and posting_date le 2026-02-28';
+  });
+  await monthChip.getByRole('button', { name: 'Clear month' }).click();
+  const clearedUrl = new URL((await cleared).url());
+  expect(clearedUrl.searchParams.get('companies')).toBe('S001');
+  expect(clearedUrl.searchParams.get('$filter')).toBe('posting_date ge 2026-01-01 and posting_date le 2026-02-28');
+  await expect(page.locator('.invoiced-month-chip')).toHaveCount(0);
+  // Company scope, global posting period and currency basis are untouched.
+  await expect(scope).toContainText('Applied company scope: S001');
+  await expect(scope).toContainText('Applied invoice posting-date range: 2026-01-01 to 2026-02-28 (inclusive)');
+  await expect(scope).toContainText('Currency basis: Document and local, shown separately per currency.');
+  await expect.poll(() => summaryUrls.length).toBe(1);
+  await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/report/invoiced/rows');
+  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
+});
+
+test('browser Back and Forward restore the report tab, slice chip and filtered rows', async ({ page }) => {
   await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   await openScope(page);
@@ -170,35 +225,39 @@ test('a direct month slice link shows the month chip, filters rows and Clear mon
   await page.getByRole('button', { name: 'Show' }).click();
 
   const monthChip = page.locator('.invoiced-month-chip');
-  await expect(monthChip).toBeVisible();
-  await expect(monthChip).toContainText('January 2026');
-  await expect(monthChip.getByRole('button', { name: 'Clear month' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('Applied company scope: S001');
-
   const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(monthChip).toContainText('January 2026');
   await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
-  await expect.poll(() => linesUrls.some((url) => new URL(url).searchParams.get('$filter')
-    === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31')).toBe(true);
-  const filteredUrl = new URL(linesUrls.find((url) => new URL(url).searchParams.get('$filter')
-    === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31'));
-  expect(filteredUrl.searchParams.get('companies')).toBe('S001');
-  expect(filteredUrl.searchParams.get('expected_version')).toMatch(/^\d+$/);
+
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
+  await expect(monthChip).toContainText('January 2026');
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
+    .toBe('#/report/invoiced/exports?slice=month=2026-01');
+
+  const restoredLines = page.waitForResponse((response) => response.request().method() === 'GET'
+    && response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31');
+  await page.goBack();
+  await restoredLines;
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(monthChip).toContainText('January 2026');
+  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
   await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
     .toBe('#/report/invoiced/rows?slice=month=2026-01');
 
-  const cleared = page.waitForResponse((response) => {
-    if (response.request().method() !== 'GET' || !response.url().includes('/odata/v4/invoiced/Lines?')) return false;
-    return new URL(response.url()).searchParams.get('$filter') === null;
-  });
-  await monthChip.getByRole('button', { name: 'Clear month' }).click();
-  expect(new URL((await cleared).url()).searchParams.get('companies')).toBe('S001');
-  await expect(page.locator('.invoiced-month-chip')).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('Applied company scope: S001');
-  await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/report/invoiced/rows');
-  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
+  await expect(monthChip).toContainText('January 2026');
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
+    .toBe('#/report/invoiced/exports?slice=month=2026-01');
 });
 
+// scope.jsx marks each date input required while the other has a value, so the
+// shell cannot submit a one-sided posting-date range; only complete pairs reach postingBounds.
 test('a month slice outside the global posting-date range shows an honest no-match state without widening the scope', async ({ page }) => {
   const linesRequests = [];
   const summaryUrls = [];

@@ -50,6 +50,52 @@ on `JOD_PILOT` (grant by the owner; PR #128 runbook).
 | Fiscal periods | `invoiced` (the same monthly set as Invoiced; no new view) | the Invoiced mapping above | **Ready once Invoiced is.** For a company whose fiscal year variant is a calendar-month one (K4 by default; the list is `CALENDAR_VARIANTS` in `srv/core-fiscal.ts`) a fiscal period is a calendar month, so the source's monthly Invoiced totals check every period total. Any other variant, or none, refuses the run naming the company and the variant. The first real run therefore shows which variants the FY2025 companies use; a new variant needs its period table (T009/T009B, not loaded). `PERIV` is now part of the T001 load. Special periods 13 to 16 stay empty because the posting period of a document is not loaded |
 | Lifecycle (PO-line half) | `open_build` and `open_progress` (the Open Commitment sets) and `lifecycle_statuses` (per company, category, dimension DELIVERY or INVOICE, status, document currency: lines and signed net) | `EXP_LIFECYCLE` has these groups but also splits by `ITEM_STATE` | **Needs one view** (`CTL_LIFECYCLE` in `oracle-control-views.sql`: category PO, states ACTIVE and DELETED, states added together). Statuses are checked outside group by group, so a wrong status rule shows up as the named group. The **payment half is not built**: it needs an invoice ledger and a payment ledger from FI (payment-to-invoice link, complete companies, its own controls), so the payment statuses and down-payment counts stay empty and that part of the Lifecycle screen shows no data |
 
+## Single-year history scope (owner decision, 17 Dec 2026)
+
+Decision: "history limited to a single year, same year scope only for all — this is testing; production loads
+full data". The reference relations are year-scoped to match the loader: the app loads EKBE by
+`GJAHR` = load year (`load/plan.ts:63`, applied to EKBE at `load/plan.ts:187`), so `20-po-hist.sql`
+(`TR_PO_HIST`) and the `TR_PO_HIST_EV` read in `62-event-basis.sql` now carry `AND h.GJAHR = '<YEAR>'`
+(`<YEAR>` = load/event year, replaced by hand like `<REF>`/`<SRC>`/`<CLIENT>`). Without it the reference
+sees later-year invoice/receipt history the app never loads and wrongly excludes lines for history currency
+(the `BAD` rollup in `30-ledger.sql` / `TR_LEDGER_EV` in `62-event-basis.sql`). Production's full-history
+load is not affected; this scopes only the test reference. Other EKBE reads were checked and deliberately
+not scoped: `10-po-line.sql` already filters the cohort by `BEDAT` to the load year (`20250101`–`20251231`
+hardcoded there); `60-invoiced-nonpo.sql`
+(`TR_INV`) treats each EKBE row as its own invoiced line with no history-currency rollup, and the run reads
+only the load year's periods, so extra years cannot exclude an in-year line there;
+`received-pre-exclusion-control.sql` Q3 deliberately classifies EKBE rows against `:load_year` (window
+orphans inside/outside the year), which a `<YEAR>` predicate would destroy. `50-expected-po-side.sql` and
+the `apply/EXP_RECEIVED_EV_PRE.sql` view read `TR_PO_HIST(_EV)`/`TR_LEDGER_EV`, so they pick the scope up
+on rebuild with no text change.
+
+**Owner-run step needed:** re-run the oracle SQL in an owner-authorized session after this change (agents do
+not run SQL), in this order, substituting `<YEAR>`:
+
+1. `20-po-hist.sql` → `TR_PO_HIST`
+2. `30-ledger.sql` → `TR_LEDGER`; `40-line-exp.sql` → `TR_LINE_EXP`
+3. `50-expected-po-side.sql` → `EXP_COMMITTED`, `EXP_OPEN_COMMITMENT`, `EXP_PO_COUNTS`, `EXP_AGEING`,
+   `EXP_RECEIVED`, `EXP_VENDOR_PO`, `EXP_LIFECYCLE`, `EXP_TIMING`, `EXP_PEOPLE`, `EXP_PR_COUNTS`
+4. `80-allocation-fiscal-payables.sql` → `TR_ALLOC`, `EXP_ALLOCATION`, `EXP_FISCAL`, `EXP_DESCRIPTIONS`,
+   `EXP_PAYABLES_AGEING` (built on `TR_LINE_EXP`)
+5. `62-event-basis.sql` → `TR_PO_HIST_EV`, `TR_LEDGER_EV`, `EXP_RECEIVED_EV`, `EXP_TIMING_EV`
+   (`TR_PO_LINE_EV` is rebuilt by the same file but its text is unchanged), then re-apply
+   `apply/EXP_RECEIVED_EV_PRE.sql` if that view is in use
+6. Recreate/refresh the `CTL_*` views in `oracle-control-views.sql` (`CTL_NET`, `CTL_PROGRESS`, `CTL_OPEN`,
+   `CTL_COMMITTED`, `CTL_PO_COUNTS`, `CTL_ALLOC`, `CTL_LIFECYCLE`) over the rebuilt `TR_LINE_EXP`/`TR_ALLOC`/
+   `EXP_LIFECYCLE`
+
+**Backup/rollback:** the previous definitions are recoverable from git (the SQL files are versioned). In
+HANA, before rebuilding, keep the old tables under `<NAME>_BAK_<date>` — for each table `<NAME>` to be
+rebuilt, run in the owner session (shown for `TR_PO_HIST`; repeat with each name):
+
+```sql
+CREATE TABLE <REF>.TR_PO_HIST_BAK_20261217 AS SELECT * FROM <REF>.TR_PO_HIST;
+```
+
+Rollback is dropping the rebuilt relation and renaming the backup back (owner session only); do not drop a
+`_BAK_` table until the rebuilt controls have been compared.
+
 ## What would let Paid publish (a HANA step for later)
 
 Paid is built and staged on every run but cannot publish against the oracle today, because the app checks four entry classes and the

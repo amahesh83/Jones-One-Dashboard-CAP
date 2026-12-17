@@ -801,9 +801,10 @@ export async function runDiagnostic(db: any, args: DiagnosticArgs, opts: Diagnos
         //   listedVsSource     = listedApplied - sourceListed (internal delta)
         // countedMoneyMatch compares appCounted to sourceCounted (absent counted is never a match,
         // mirroring moneyMatch's null); listedMoneyMatch compares listedApplied to sourceListed
-        // (equivalently expected to sourceCounted). So counted-vs-expected residual splits into a
-        // counted part (appVsSourceCounted) and a listed part (-listedVsSource): a false moneyMatch
-        // with countedMoneyMatch true and listedMoneyMatch false is the listed leg, not the counted
+        // (equivalently expected to sourceCounted): expected = sourceCounted - listedVsSource, so
+        // the residual taken as counted minus expected (appCounted - expected) splits into a counted
+        // part (appVsSourceCounted) and a listed part (+listedVsSource): a false moneyMatch with
+        // countedMoneyMatch true and listedMoneyMatch false is the listed leg, not the counted
         // receipts. residualSign/appOverCounted report the sign of appVsSourceCounted.
         // Per-receipt aggregates cover the listed receipts matched exactly once in pre (the `once`
         // population): each is paired with its sole source row, diff = applied listed amount minus

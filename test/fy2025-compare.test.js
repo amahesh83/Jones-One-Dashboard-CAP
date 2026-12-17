@@ -338,6 +338,36 @@ test('Q2 money: a zero-app-amount listed receipt is counted as zero, negative di
   }
 });
 
+test('Q2 money: a listed applied amount above its source amount is a positive diff, listed-only cause', async () => {
+  const db = await emptyDb();
+  const { load_id, run_id } = await seedIdentity(db);
+  await seedPo(db, load_id, {});
+  await seedListed(db, run_id, { amount: '15.00' }); // +5.00 over the DOCUMENT source leg (10.00 below)
+  await refLedgerEv(db, [{ ebeln: PO }]);
+  await refHist(db, [
+    { ebeln: PO, belnr: RECEIPT, doc: '10.00', local: '100.00' },
+    { ebeln: PO, belnr: RECEIPT2, doc: '20.00', local: '200.00' },
+  ]);
+  await countedReceipt(db, load_id, {}); // counted matches source-post exactly (20.00 / 200.00)
+  const { exitCode, result } = await runDiagnostic(db, argsFor(run_id, [['--sections', 'q2']]), { refPrefix: '' });
+  assert.equal(exitCode, 1);
+  assert.equal(result.sections.q2.bases.DOCUMENT.moneyMatch, false, 'over-applied listed leg leaves expected below counted');
+  assert.deepEqual(result.sections.q2.bases.DOCUMENT.money, {
+    countedMoneyMatch: true, listedMoneyMatch: false, appOverCounted: false, residualSign: 'equal',
+    receiptsWithAppAmount: 1, receiptsWithZeroAppAmount: 0,
+    sumDiffBySign: { positive: 1, negative: 0, zero: 0 },
+    listedByVgabe: { vgabe1: 1, vgabe2: 0, other: 0 },
+    listedAppAmountNonzeroByVgabe: { vgabe1: 1, vgabe2: 0 },
+  });
+  assert.deepEqual(result.sections.q2.bases.LOCAL.money, {
+    countedMoneyMatch: true, listedMoneyMatch: false, appOverCounted: false, residualSign: 'equal',
+    receiptsWithAppAmount: 0, receiptsWithZeroAppAmount: 1,
+    sumDiffBySign: { positive: 0, negative: 1, zero: 0 },
+    listedByVgabe: { vgabe1: 1, vgabe2: 0, other: 0 },
+    listedAppAmountNonzeroByVgabe: { vgabe1: 0, vgabe2: 0 },
+  });
+});
+
 test('a missing reference relation is BLOCKED (exit 2) naming the relation, never PASS', async () => {
   const db = await emptyDb();
   const { load_id, run_id } = await seedIdentity(db);

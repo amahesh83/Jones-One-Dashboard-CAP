@@ -288,3 +288,80 @@ test('load errors have a retry action and recover cleanly', async ({ page }) => 
   await expect(panel.getByRole('row', { name: /EKKO/ })).toBeVisible();
   expect(requests).toHaveLength(2);
 });
+
+const runningRun = () => ({
+  run_id: 'run-live', started_at: new Date().toISOString(), finished_at: null, requested_by: 'admin', year: '2025',
+  status: 'running', load_id: null, problem: '', measures: [], progress: { phase: 'building', percent: null, eta_seconds: null, basis: null, rows_loaded: 0, tables_done: 20, tables_total: 20, last_table: null, last_slice: null, last_at: new Date().toISOString() },
+});
+
+async function mockRunPanel(page, { rows = [] } = {}) {
+  const state = { rows, posts: [], csrf: 0, conflict: false };
+  await page.route(/\/odata\/v4\/run\/runs\(\)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: state.rows }) }));
+  await page.route(/\/odata\/v4\/run\/runNow/, async (route) => {
+    state.posts.push(route.request().postDataJSON());
+    if (state.conflict) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'RunInProgress', message: 'A run is already in progress' } }) });
+    state.rows = [runningRun(), ...state.rows];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: 'run-live' }) });
+  });
+  await page.route(/\/odata\/v4\/run\/$/, (route) => {
+    state.csrf += 1;
+    return route.fulfill({ status: 200, headers: { 'x-csrf-token': 'tok' }, contentType: 'application/json', body: '{}' });
+  });
+  await page.route(/\/odata\/v4\/feeds\/feeds\(\)/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }) }));
+  return state;
+}
+
+async function openRunPanel(page) {
+  await mockMyAccess(page);
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('tab', { name: 'Run & publish' }).click();
+  return page.getByRole('region', { name: 'Run now and progress' });
+}
+
+test('Rebuild & republish asks first, Cancel posts nothing, and confirming posts only the rebuild flag', async ({ page }) => {
+  const state = await mockRunPanel(page, { rows: [] });
+  const panel = await openRunPanel(page);
+  const rebuildButton = panel.getByRole('button', { name: 'Rebuild & republish' });
+  await expect(rebuildButton).toBeEnabled();
+  await rebuildButton.click();
+  const confirm = panel.getByRole('group', { name: 'Confirm rebuilding and republishing' });
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toContainText('without reading SAP again');
+  await expect(confirm).toContainText('keep their last good version');
+  await expect(confirm).toContainText('only one run can go at a time');
+  await expect(confirm.getByRole('button', { name: 'Yes, rebuild and republish' })).toBeFocused();
+  expect(state.posts).toHaveLength(0);
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(rebuildButton).toBeFocused();
+  expect(state.posts).toHaveLength(0);
+
+  await rebuildButton.click();
+  await panel.getByRole('button', { name: 'Yes, rebuild and republish' }).click();
+  await expect.poll(() => state.posts.length).toBe(1);
+  expect(state.posts[0]).toEqual({ rebuild: true });
+  expect(state.csrf).toBeGreaterThan(0);
+  await expect(panel.getByRole('button', { name: 'Rebuild & republish' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Start run now' })).toBeDisabled();
+});
+
+test('Rebuild & republish is disabled while a run is going and reports a refused start in plain words', async ({ page }) => {
+  const state = await mockRunPanel(page, { rows: [runningRun()] });
+  const panel = await openRunPanel(page);
+  await expect(panel.getByRole('button', { name: 'Rebuild & republish' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Start run now' })).toBeDisabled();
+
+  state.rows = [];
+  state.conflict = true;
+  await panel.getByRole('button', { name: 'Refresh' }).click();
+  await expect(panel.getByRole('button', { name: 'Rebuild & republish' })).toBeEnabled();
+  await panel.getByRole('button', { name: 'Rebuild & republish' }).click();
+  await panel.getByRole('button', { name: 'Yes, rebuild and republish' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Could not start the rebuild: A run is already going. Wait for it to finish.');
+  expect(state.posts).toEqual([{ rebuild: true }]);
+});

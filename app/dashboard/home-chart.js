@@ -6,7 +6,10 @@
 // 0..100 space, returned as fixed two-decimal strings so no money passes
 // through Number and unit tests can assert exact positions.
 
-const DECIMAL_PATTERN = /^(-?)(\d+)(?:\.(\d+))?$/;
+// Exact server decimal strings carry no thousands separators; well-formed comma
+// grouping is accepted so a separator-formatted value stays exact instead of
+// silently becoming a gap, while malformed grouping still returns null.
+const DECIMAL_PATTERN = /^(-?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?$/;
 
 // Parse an exact decimal string into an absolute BigInt magnitude and a scale.
 // Returns null for anything else (including null gaps and JS numbers) so a gap
@@ -16,7 +19,8 @@ export function parseDecimal(value) {
   const match = DECIMAL_PATTERN.exec(value.trim());
   if (!match) return null;
   const fraction = match[3] ?? '';
-  const magnitude = BigInt(`${match[2]}${fraction}`);
+  const whole = match[2].replaceAll(',', '');
+  const magnitude = BigInt(`${whole}${fraction}`);
   const negative = match[1] === '-' && magnitude !== 0n;
   return { negative, magnitude, scale: fraction.length };
 }
@@ -71,9 +75,7 @@ export function hasDrawableValues(rows) {
   return Array.isArray(rows) && rows.some((row) => row && hasValue(row.value));
 }
 
-// Common exact scale and vertical domain, always including the zero baseline.
-// Top is the largest positive magnitude (or 0), bottom the most negative (or 0).
-export function chartDomain(rows) {
+function rawDomain(rows) {
   const list = Array.isArray(rows) ? rows : [];
   const scale = decimalScale(list.map((row) => row?.value));
   let top = 0n;
@@ -85,6 +87,22 @@ export function chartDomain(rows) {
     if (magnitude < bottom) bottom = magnitude;
   }
   return { scale, top, bottom };
+}
+
+// Common exact scale and vertical domain, always including the zero baseline.
+// Mixed signs use the returned extremes (zero-anchored). An all-negative
+// series uses a symmetric domain [-m, +m] so zero sits mid-axis; an all-zero
+// series uses a presentation-only 0..1 unit scale so its three ticks stay
+// distinct instead of stacking at one point. Data values are never altered.
+export function chartDomain(rows) {
+  const raw = rawDomain(rows);
+  if (raw.top === 0n && raw.bottom === 0n) {
+    return { scale: raw.scale, top: 10n ** BigInt(raw.scale), bottom: 0n };
+  }
+  if (raw.top === 0n && raw.bottom < 0n) {
+    return { scale: raw.scale, top: -raw.bottom, bottom: raw.bottom };
+  }
+  return raw;
 }
 
 // Vertical coordinate in hundredths of a percent (0 = top, 10000 = bottom).
@@ -116,37 +134,37 @@ export function yCoordinate(magnitude, domain) {
 }
 
 // Y-axis ticks (max, half, 0), each with its exact label and position.
-// The max label is the returned maximum value string verbatim; half is an
-// exact decimal (one extra place when the maximum is odd) with trailing zeros
-// trimmed; zero is always "0".
+// The max label is the returned maximum value string verbatim when a positive
+// value exists; symmetric all-negative and all-zero fallback domains derive
+// its exact scale bound. Half is exact (one extra decimal place when needed)
+// and trims only trailing fractional zeros, never rounding; zero is always "0".
 export function axisTicks(rows) {
   const list = Array.isArray(rows) ? rows : [];
+  const raw = rawDomain(list);
   const domain = chartDomain(list);
   let maxMagnitude = 0n;
   let maxLabel = '0';
   for (const row of list) {
-    const magnitude = decimalMagnitude(row?.value, domain.scale);
+    const magnitude = decimalMagnitude(row?.value, raw.scale);
     if (magnitude !== null && magnitude > maxMagnitude) {
       maxMagnitude = magnitude;
       maxLabel = String(row.value).trim();
     }
   }
-  let halfLabel = '0';
-  if (domain.top > 0n) {
-    // top * 5 at scale + 1 is exact half of top / 10^scale.
-    halfLabel = formatDecimal(domain.top * 5n, domain.scale + 1, { trim: true });
+  if (raw.top === 0n) {
+    maxLabel = raw.bottom < 0n
+      ? formatDecimal(-raw.bottom, raw.scale, { trim: true })
+      : formatDecimal(domain.top, domain.scale, { trim: true });
   }
+  const halfLabel = formatDecimal(domain.top * 5n, domain.scale + 1, { trim: true });
   const maxY = coordString(yHundredths(domain.top, domain));
   const zeroY = coordString(yHundredths(0n, domain));
-  let halfY = zeroY;
-  if (domain.top > 0n) {
-    const doubled = {
-      scale: domain.scale + 1,
-      top: domain.top * 10n,
-      bottom: domain.bottom * 10n,
-    };
-    halfY = coordString(yHundredths(domain.top * 5n, doubled));
-  }
+  const doubled = {
+    scale: domain.scale + 1,
+    top: domain.top * 10n,
+    bottom: domain.bottom * 10n,
+  };
+  const halfY = coordString(yHundredths(domain.top * 5n, doubled));
   return {
     max: { label: maxLabel, y: maxY },
     half: { label: halfLabel, y: halfY },

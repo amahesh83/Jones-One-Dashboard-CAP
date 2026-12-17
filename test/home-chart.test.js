@@ -1,3 +1,6 @@
+// The JSX wiring (gap-button omission, aria-hidden SVG, table drill, and the
+// prefers-reduced-motion / forced-colors rules) is covered by the e2e suite
+// once HomeChart is wired into Home; these tests cover the pure helpers only.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -24,7 +27,17 @@ test('parseDecimal keeps exact decimal strings and refuses non-strings', () => {
   assert.deepEqual(parseDecimal('-12.50'), { negative: true, magnitude: 1250n, scale: 2 });
   assert.deepEqual(parseDecimal('-0.00'), { negative: false, magnitude: 0n, scale: 2 });
   assert.deepEqual(parseDecimal('0'), { negative: false, magnitude: 0n, scale: 0 });
-  for (const input of [null, undefined, '', 'abc', '1e3', '1,000', '12.', '.5', 12, 12.5]) {
+  for (const input of [null, undefined, '', 'abc', '1e3', '12.', '.5', 12, 12.5]) {
+    assert.equal(parseDecimal(input), null);
+  }
+  // Well-formed thousands separators stay exact rather than becoming a gap.
+  assert.deepEqual(parseDecimal('1,234.50'), {
+    negative: false, magnitude: 123450n, scale: 2,
+  });
+  assert.deepEqual(parseDecimal('-1,234,567.89'), {
+    negative: true, magnitude: 123456789n, scale: 2,
+  });
+  for (const input of ['1,23', ',123', '12,34,567', '1,2345', '-1,23.45']) {
     assert.equal(parseDecimal(input), null);
   }
 });
@@ -37,6 +50,9 @@ test('decimalMagnitude uses BigInt only and never rounds or truncates', () => {
   assert.equal(decimalMagnitude('0.00'), 0n);
   assert.equal(decimalMagnitude('-0.00'), 0n);
   assert.equal(decimalMagnitude('12.345', 2), null);
+  assert.equal(decimalMagnitude('1,234.50'), 123450n);
+  assert.equal(decimalMagnitude('-1,234,567.89'), -123456789n);
+  assert.equal(decimalMagnitude('1,23.45'), null);
   assert.equal(decimalMagnitude(null), null);
   assert.equal(decimalMagnitude('not-a-number'), null);
   assert.equal(
@@ -78,14 +94,22 @@ test('hasValue and hasDrawableValues distinguish gaps from zero', () => {
   assert.equal(hasDrawableValues(null), false);
 });
 
-test('chartDomain includes zero and the negative extreme', () => {
+test('chartDomain includes zero and normalises all-zero and all-negative series', () => {
   assert.deepEqual(chartDomain([
     row('a', '2025-01', '10.00'),
     row('b', '2025-02', null),
     row('c', '2025-03', '-5.50'),
   ]), { scale: 2, top: 1000n, bottom: -550n });
-  assert.deepEqual(chartDomain([row('a', '2025-01', null)]), { scale: 0, top: 0n, bottom: 0n });
-  assert.deepEqual(chartDomain([row('a', '2025-01', '-3.25')]), { scale: 2, top: 0n, bottom: -325n });
+  // No drawable values: presentation-only 0..1 fallback at the current scale.
+  assert.deepEqual(chartDomain([row('a', '2025-01', null)]), { scale: 0, top: 1n, bottom: 0n });
+  // All-negative: symmetric around zero so the baseline sits mid-axis.
+  assert.deepEqual(chartDomain([row('a', '2025-01', '-3.25')]), {
+    scale: 2, top: 325n, bottom: -325n,
+  });
+  // All-zero: presentation-only zero-anchored 0..1 fallback keeps ticks distinct.
+  assert.deepEqual(chartDomain([row('a', '2025-01', '0.00')]), {
+    scale: 2, top: 100n, bottom: 0n,
+  });
 });
 
 test('axisTicks labels max, half and zero with exact values and positions', () => {
@@ -120,19 +144,34 @@ test('axisTicks keeps zero above the bottom when negative values exist', () => {
   });
 });
 
-test('axisTicks does not invent a maximum when no positive value exists', () => {
-  const negatives = axisTicks([row('a', '2025-01', '-10.00')]);
-  assert.equal(negatives.max.label, '0');
-  assert.equal(negatives.half.label, '0');
-  assert.equal(negatives.zero.label, '0');
-  assert.equal(negatives.zero.y, '0.00');
+test('axisTicks keeps all-negative ticks distinct on a symmetric domain', () => {
+  const single = axisTicks([row('a', '2025-01', '-10.00')]);
+  assert.deepEqual(single, {
+    max: { label: '10', y: '0.00' },
+    half: { label: '5', y: '25.00' },
+    zero: { label: '0', y: '50.00' },
+  });
 
+  const series = axisTicks([
+    row('a', '2025-01', '-10'),
+    row('b', '2025-02', '-20'),
+  ]);
+  assert.deepEqual(series, {
+    max: { label: '20', y: '0.00' },
+    half: { label: '10', y: '25.00' },
+    zero: { label: '0', y: '50.00' },
+  });
+});
+
+test('axisTicks keeps all-zero ticks distinct on a zero-anchored fallback domain', () => {
   const zeros = axisTicks([row('a', '2025-01', '0.00')]);
   assert.deepEqual(zeros, {
-    max: { label: '0', y: '100.00' },
-    half: { label: '0', y: '100.00' },
+    max: { label: '1', y: '0.00' },
+    half: { label: '0.5', y: '50.00' },
     zero: { label: '0', y: '100.00' },
   });
+  assert.notEqual(zeros.max.y, zeros.half.y);
+  assert.notEqual(zeros.half.y, zeros.zero.y);
 });
 
 test('pointPositions keep gaps as gaps and never place a point for them', () => {

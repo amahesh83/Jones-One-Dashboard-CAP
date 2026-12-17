@@ -35,7 +35,7 @@ const STYLES = `
 .home-chart-point { position: absolute; z-index: 1; width: 16px; height: 16px; padding: 0; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface, var(--panel-solid)); transform: translate(-50%, -50%); cursor: pointer; }
 .home-chart-point:hover { background: var(--accent-soft); }
 .home-chart-point.negative { border-color: var(--warn); }
-.home-chart-bar { position: absolute; z-index: 1; min-height: 3px; padding: 0; border: 0; border-radius: 3px 3px 0 0; background: var(--accent); cursor: pointer; }
+.home-chart-bar { position: absolute; z-index: 1; padding: 0; border: 0; border-radius: 3px 3px 0 0; background: var(--accent); cursor: pointer; }
 .home-chart-bar:hover { background: var(--accent-strong, var(--accent2)); }
 .home-chart-bar.negative { border-radius: 0 0 3px 3px; background: var(--warn); }
 .home-chart-point:focus-visible, .home-chart-bar:focus-visible, .home-chart-open:focus-visible, .home-chart-details summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; z-index: 3; }

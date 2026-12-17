@@ -10,23 +10,63 @@ function coverageControls(rows: PoCountResult['coverage']): CoverageControl[] {
 }
 
 // The CORE read-back and the calculated result are the same rows in two shapes: a database driver may
-// answer an Integer as a string, a Date column as a JS Date, and a CHAR/NVARCHAR code with padding, and
-// neither side's field order says anything. Canonicalize both sides the same way before comparing:
-// counts as numbers (coverage source rows included — they were once left raw, so a string answer from
-// the driver read as a different row), dates as ISO days, codes trimmed, fields in a fixed order.
-// Counts are exact integers here — PO counts carry no amounts, so there is nothing to round.
+// answer a column in upper case, an Integer as a string, a Date column as a JS Date or ISO timestamp,
+// and a CHAR/NVARCHAR code with padding, and neither side's field order says anything. Canonicalize
+// both sides the same way before comparing: keys in lower case, counts as exact safe integers (an
+// invalid or blank count stays an invalid marker, never Number('') = 0 or NaN = JSON null), dates as
+// ISO days, codes trimmed, fields in a fixed order. Counts are exact integers here — PO counts carry
+// no amounts, so there is nothing to round.
 const INTEGER_FIELDS = new Set(['po_headers', 'po_lines', 'po_count', 'f07_source_rows', 'vendor_source_rows']);
 const DATE_FIELDS = new Set(['date_from', 'date_to']);
 
+const invalid = (value: unknown): { invalid: string } => ({
+  invalid: `${typeof value}:${value === undefined ? 'undefined' : String(value)}`,
+});
+
+function canonicalInteger(value: unknown): number | { invalid: string } {
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : invalid(value);
+  if (typeof value === 'bigint') {
+    return value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(value) : invalid(value);
+  }
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (/^[+-]?\d+$/.test(text)) {
+      const parsed = Number(text);
+      if (Number.isSafeInteger(parsed)) return parsed;
+    }
+  }
+  return invalid(value);
+}
+
+function canonicalDate(value: unknown): string | { invalid: string } {
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : invalid(value);
+  }
+  if (typeof value === 'string') {
+    const match = /^(\d{4}-\d{2}-\d{2})(?:$|[T ])/.exec(value);
+    if (match) {
+      const day = match[1];
+      const parsed = new Date(`${day}T00:00:00.000Z`);
+      if (Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day) return day;
+    }
+  }
+  return invalid(value);
+}
+
 export function canonicalPoCountRow(row: any): Record<string, unknown> {
-  const { load_id: _load, ...fields } = row;
+  const fields: Record<string, unknown> = {};
+  for (const [rawKey, value] of Object.entries(row)) {
+    const key = rawKey.toLowerCase();
+    if (key !== 'load_id') fields[key] = value;
+  }
   const result: Record<string, unknown> = {};
   for (const key of Object.keys(fields).sort()) {
     const value = fields[key];
     if (DATE_FIELDS.has(key)) {
-      result[key] = value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+      result[key] = canonicalDate(value);
     } else if (INTEGER_FIELDS.has(key)) {
-      result[key] = Number(value);
+      result[key] = canonicalInteger(value);
     } else if (typeof value === 'string') {
       result[key] = value.trim();
     } else {

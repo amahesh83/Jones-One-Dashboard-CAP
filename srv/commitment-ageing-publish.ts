@@ -6,21 +6,51 @@ import type { CommitmentAgeingPublication } from './core-commitment-ageing.ts';
 
 type CoverageControl = Omit<ControlTotal, 'basis'> & { basis: string };
 
+// A row read back from the database can arrive with its columns in a different order, a Date
+// column as a JS Date or ISO timestamp, a Boolean as true/false or 1/0, and an Integer as a
+// string; the calculated rows are plain objects in the measure's own field order. Canonicalize
+// both sides by field name and in a fixed key order so only the values are compared.
+const DECIMAL_FIELDS = new Set(['open_commitment', 'open_document', 'open_local']);
+const NUMBER_FIELDS = new Set(['age_days', 'included_lines', 'lines_outside_window', 'max_lookback_days', 'lines']);
+const DATE_FIELDS = new Set(['business_date', 'document_date']);
+const BOOLEAN_FIELDS = new Set(['lines_truncated']);
+
+function canonicalDate(value: unknown): string {
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : String(value);
+  }
+  return String(value).slice(0, 10);
+}
+
+function canonicalValue(field: string, value: unknown): unknown {
+  if (value === null || value === undefined) return null;
+  if (DECIMAL_FIELDS.has(field)) return toFixedDecimal(parseDecimal(String(value)), 6);
+  if (NUMBER_FIELDS.has(field)) return Number(value);
+  if (DATE_FIELDS.has(field)) return canonicalDate(value);
+  if (BOOLEAN_FIELDS.has(field)) {
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'number') return value !== 0;
+    if (typeof value === 'string') return value === 'true' || value === '1';
+    return value;
+  }
+  return value;
+}
+
+function canonicalRow(row: any): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (key.toLowerCase() === 'load_id') continue;
+    fields[key] = value;
+  }
+  const result: Record<string, unknown> = {};
+  for (const key of Object.keys(fields).sort()) result[key] = canonicalValue(key, fields[key]);
+  return result;
+}
+
 function matches(actual: any[], expected: any[]): boolean {
-  const canonical = (row: any) => {
-    const { load_id: _load, ...fields } = row;
-    const decimals = ['open_commitment', 'open_document', 'open_local'];
-    const numbers = ['age_days', 'included_lines', 'lines_outside_window', 'max_lookback_days', 'lines'];
-    const result = { ...fields };
-    if (result.document_date !== undefined) result.document_date = String(result.document_date).slice(0, 10);
-    for (const name of decimals) if (result[name] !== undefined) result[name] = toFixedDecimal(parseDecimal(String(result[name])), 6);
-    for (const name of numbers) if (result[name] !== undefined) {
-      result[name] = Number(result[name]);
-    }
-    return result;
-  };
-  const sort = (a: any, b: any) => JSON.stringify(a).localeCompare(JSON.stringify(b));
-  return JSON.stringify(actual.map(canonical).sort(sort)) === JSON.stringify(expected.map(canonical).sort(sort));
+  const canonical = (rows: any[]) => rows.map(canonicalRow)
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return JSON.stringify(canonical(actual)) === JSON.stringify(canonical(expected));
 }
 
 function totals(groups: CommitmentAgeingPublication['groups'], coverage: CommitmentAgeingPublication['coverage']): CoverageControl[] {

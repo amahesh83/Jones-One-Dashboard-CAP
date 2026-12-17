@@ -180,10 +180,26 @@ test('stage canonicalization is exact for invalid/blank counts and dates, never 
   assert.notEqual(canonicalBlank, 0);
   assert.notDeepEqual(canonicalPoCountRow({ ...coverage, f07_source_rows: 'abc' }).f07_source_rows,
     canonicalPoCountRow({ ...coverage, f07_source_rows: 'def' }).f07_source_rows);
-  // An ISO timestamp still ends at its ISO day, but a malformed date no longer slices to a matching day.
+  // An ISO timestamp still ends at its UTC day, but a malformed date no longer slices to a matching day.
   assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-01T00:00:00.000Z' }], [coverage]), true);
   assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-01junk' }], [coverage]), false);
   assert.equal(poCountRowsMatch([{ ...coverage, date_to: new Date('not a date') }], [coverage]), false);
+  for (const bad of ['2025-01-01Tjunk', '2025-01-01T99:99:99Z', '2025-01-01 junk', '2025-01-01 ', '2025-02-30T00:00:00Z']) {
+    assert.equal(poCountRowsMatch([{ ...coverage, date_from: bad }], [coverage]), false, `${bad} is not a valid timestamp`);
+  }
+  // The whole timestamp is parsed as an instant: zone offsets and zone-less times (UTC) resolve to
+  // the same UTC day as the equivalent Date object.
+  const nextDay = { ...coverage, date_from: '2025-01-02' };
+  const sameInstant = new Date('2025-01-02T04:00:00.000Z');
+  assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-01T23:00:00-05:00' }], [nextDay]), true);
+  assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-01T23:00:00-05:00' }], [{ ...coverage, date_from: sameInstant }]), true);
+  assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-02 04:00:00' }], [nextDay]), true);
+  assert.equal(canonicalPoCountRow({ ...coverage, date_from: '2025-01-01T23:00:00-05:00' }).date_from, '2025-01-02');
+  // Keys differing only by case never silently overwrite each other (last-wins): a collision is invalid.
+  assert.equal(poCountRowsMatch([{ company_code: 'S001', PO_COUNT: 4, po_count: 4 }], [{ company_code: 'S001', po_count: 4 }]), false);
+  assert.equal(poCountRowsMatch([{ company_code: 'S001', PO_COUNT: 3, po_count: 4 }], [{ company_code: 'S001', po_count: 4 }]), false);
+  assert.deepEqual(canonicalPoCountRow({ company_code: 'S001', PO_COUNT: 3, po_count: 4 }).po_count,
+    { collision: [{ invalid: 'number:3' }, { invalid: 'number:4' }] });
 });
 
 test('stage canonicalization accepts HANA upper-case column names as the model row keys', () => {

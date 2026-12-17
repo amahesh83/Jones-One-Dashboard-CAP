@@ -645,6 +645,56 @@ test('find-errors on a COMPLETED attempt log (with the final_summary Run ID foot
   assert.match(cleanSuccess.stdout, /Outcome \(this log\/scope only\): SUCCESS/);
 });
 
+test('no BAS script pipes into a quiet grep under pipefail (SIGPIPE would silently flip the test)', opts, () => {
+  for (const f of [...numbered, 'common.sh', 'menu.sh']) {
+    const code = read(f).split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+    assert.doesNotMatch(code, /\|\s*grep\s+-[A-Za-z]*q/, `${f}: producer piped into grep -q under pipefail`);
+  }
+});
+
+test('find-errors auto-scope on a log larger than the pipe buffer (no SIGPIPE skip): header id in body scopes and the other run error stays out; header/footer-only id on a large log never scopes', opts, () => {
+  const stub = makeStub();
+  const logDir = join(stub.bin, 'jod-logs');
+  mkdirSync(logDir, { recursive: true });
+  const runFind = (file) => spawnSync('bash', [join(dir, '23-find-errors.sh'), file], { encoding: 'utf8', env: { ...process.env, HOME: stub.bin } });
+  // >130 KB of filler after the early lines: larger than the pipe buffer, so the old
+  // filter-then-quiet-grep pipeline died with SIGPIPE (141) and auto-scope was skipped.
+  const filler = Array.from({ length: 30000 }, (_, i) => `filler line ${i} padding padding padding padding`).join('\n');
+  const id = 'after-deploy-20261217T100000-1-1';
+  const big = join(logDir, 'big-body-id.log');
+  writeFileSync(big, [
+    `run_id=${id}`,
+    `{"run_id":"${id}","jod_event":"run.end","outcome":"success"}`,
+    '{"run_id":"other-run","level":"error","msg":"Error: other boom"}',
+    filler,
+    `Run ID: ${id}`,
+    `Attempt log: ${big}`,
+    '',
+  ].join('\n'));
+  assert.ok(readFileSync(big, 'utf8').length > 130 * 1024, 'synthetic log must exceed the pipe buffer');
+  const scoped = runFind(big);
+  assert.equal(scoped.status, 0, scoped.stdout + scoped.stderr);
+  assert.match(scoped.stdout, new RegExp(`Scoped to ${id.replace(/[-]/g, '\\-')} \\(explicit file .*scoped to header run_id ${id.replace(/[-]/g, '\\-')}`));
+  assert.match(scoped.stdout, /Outcome \(this log\/scope only\): SUCCESS/);
+  assert.doesNotMatch(scoped.stdout, /other boom/);
+  // Id only in header/footer on a large log: auto-scope must NOT trigger, so the body is judged
+  // whole-file and its own error is reported (never hidden behind header+footer).
+  const footerOnly = join(logDir, 'big-footer-only.log');
+  writeFileSync(footerOnly, [
+    `run_id=${id}`,
+    '{"level":"error","msg":"Error: large body boom"}',
+    filler,
+    `Run ID: ${id}`,
+    `Attempt log: ${footerOnly}`,
+    '',
+  ].join('\n'));
+  const unscoped = runFind(footerOnly);
+  assert.equal(unscoped.status, 1, unscoped.stdout + unscoped.stderr);
+  assert.doesNotMatch(unscoped.stdout, /scoped to header run_id/);
+  assert.match(unscoped.stdout, /Error: large body boom/);
+  assert.match(unscoped.stdout, /Outcome \(this log\/scope only\): FAILED/);
+});
+
 test('find-errors explicit scope wins over the whole-file safety net: scope A with no outcome marker is UNKNOWN and never borrows task B error (unscoped still catches it)', opts, () => {
   const stub = makeStub();
   const logDir = join(stub.bin, 'jod-logs');

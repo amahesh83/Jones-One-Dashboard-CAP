@@ -91,7 +91,14 @@ elif [ -n "$header" ]; then
   # attempt log by final_summary in common.sh). Matching either would trivially succeed and filter
   # the whole body out (an attempt log's own errors/outcome lost).
   hdr_id="$(printf '%s\n' "$header" | sed -n 's/^run_id=//p' | head -n 1)"
-  if [ -n "$hdr_id" ] && grep -v -e '^run_id=' -e '^Run ID:' -e '^Attempt log:' "$src" | grep -Fq "$hdr_id"; then
+  # Single awk pass (never filter-then-quiet-grep in a pipeline): under pipefail a log larger than the
+  # pipe buffer made grep -Fq exit early, grep -v died with SIGPIPE (141), and auto-scope was
+  # silently skipped. awk reads the file itself, so there is no pipeline to break.
+  if [ -n "$hdr_id" ] && awk -v id="$hdr_id" '
+    /^run_id=/ || /^Run ID:/ || /^Attempt log:/ { next }
+    index($0, id) { found = 1; exit }
+    END { exit(found ? 0 : 1) }
+  ' "$src"; then
     scope="$hdr_id"; scope_label="$scope_label, scoped to header run_id $hdr_id (also present in body lines)"
     apply_scope grep -F "$scope" "$src"
   fi

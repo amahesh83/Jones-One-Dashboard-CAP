@@ -27,6 +27,16 @@ test('the guard itself recognises the shapes it is meant to stop', () => {
   for (const fine of ['await db.run(SELECT.from(x))', 'await selectCount(db, `SELECT COUNT(*) AS n`)', 'await tx.run(INSERT.into(x))']) assert.doesNotMatch(fine, SQL_TEXT, fine);
 });
 
+test('PO-history reference SQL is scoped to the loader event year (single-year scope)', () => {
+  // Owner decision 17 Dec 2026: the app loads EKBE by GJAHR = load year (load/plan.ts:63,187), so the
+  // reference relations feeding the history-currency (BAD) rollup must read the same scoped input.
+  for (const f of ['20-po-hist.sql', '62-event-basis.sql']) {
+    const text = readFileSync(new URL(`../docs/test-evidence/sql/${f}`, import.meta.url), 'utf8');
+    assert.match(text, /h\.GJAHR = '<YEAR>'/, `${f} must scope its EKBE read with h.GJAHR = '<YEAR>'`);
+    assert.match(text, /h\.VGABE IN \('1', '2'\)/, `${f} must keep the VGABE 1/2 history read`);
+  }
+});
+
 const { selectCount, selectQuoted, selectRows } = await import('../load/sql.ts');
 const fake = (rows) => ({ run: async () => rows });
 

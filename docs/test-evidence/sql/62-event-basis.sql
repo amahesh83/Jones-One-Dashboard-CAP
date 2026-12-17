@@ -1,6 +1,12 @@
 -- 62-event-basis.sql: Received and Timing on the EVENT basis (receipts and invoices posted in 2025, any PO year).
 -- Needs the pilot EKBE reloaded by its own posting year 2025 (all GJAHR 2025 rows, PR 119 amendment) and EKKO/EKPO
--- loaded for every PO those EKBE rows reference. Written to separate *_EV tables: the cohort-basis oracle
+-- loaded for every PO those EKBE rows reference. The TR_PO_HIST_EV read also carries `AND h.GJAHR = '<YEAR>'`
+-- explicitly (single-year scope, owner decision 17 Dec 2026, as in 20-po-hist.sql): TR_PO_HIST_EV feeds the
+-- TR_LEDGER_EV history-currency (BAD) rollup and the EXP_RECEIVED_EV / EXP_TIMING_EV controls, so it must read
+-- the same GJAHR-scoped input as the loader (load/plan.ts:63,187) even if <SRC>.EKBE ever holds other years;
+-- the pilot reload alone is no longer the only guard. TR_PO_LINE_EV deliberately stays unfiltered by BEDAT
+-- (any PO year) - that is the event-basis cohort, not the history scope. '<YEAR>' is a placeholder like
+-- <REF>/<SRC>/<CLIENT>, replaced by hand before running. Written to separate *_EV tables: the cohort-basis oracle
 -- (POs dated 2025, tables without _EV) is not changed. Committed, Open, Ageing and Lifecycle are PO-cohort measures
 -- and stay on the cohort tables (an older PO would show a wrong open value with only its 2025 history).
 -- Timing caveat: the goods receipt of an older PO may be posted before 2025 and is then not loaded (row KIND UNKNOWN).
@@ -47,7 +53,7 @@ CREATE TABLE <REF>.TR_PO_HIST_EV AS (
               END AS GR_LOCAL
   FROM <SRC>.EKBE h
   JOIN <REF>.TR_PO_LINE_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP
-  WHERE h.MANDT = '<CLIENT>' AND h.VGABE IN ('1', '2'));
+  WHERE h.MANDT = '<CLIENT>' AND h.VGABE IN ('1', '2') AND h.GJAHR = '<YEAR>'));
 
 -- Exclusion reason only (the full ledger is a cohort measure).
 CREATE TABLE <REF>.TR_LEDGER_EV AS (
@@ -64,7 +70,7 @@ CREATE TABLE <REF>.TR_LEDGER_EV AS (
   FROM <REF>.TR_PO_LINE_EV l LEFT JOIN h ON h.EBELN = l.EBELN AND h.EBELP = l.EBELP);
 
 -- Same statements as EXP_RECEIVED and EXP_TIMING in 50-expected-po-side.sql, over the *_EV tables.
--- The app filters FY2025; periods outside 2025 are present only if EKBE holds them.
+-- The app filters FY2025; the '<YEAR>' predicate above keeps other years out of TR_PO_HIST_EV entirely.
 CREATE TABLE <REF>.EXP_RECEIVED_EV AS (
   SELECT l.BUKRS, SUBSTRING(h.BUDAT,1,6) AS PERIOD, l.CATEGORY, 'DOCUMENT' AS BASIS, l.CCY_DOC AS CCY, COUNT(*) AS EVENTS, SUM(h.GR_DOC) AS AMOUNT
   FROM <REF>.TR_PO_HIST_EV h JOIN <REF>.TR_LEDGER_EV l ON l.EBELN = h.EBELN AND l.EBELP = h.EBELP

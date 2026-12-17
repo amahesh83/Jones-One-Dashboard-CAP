@@ -419,7 +419,14 @@ function App({ pages }) {
     const currentTab = route.tab ?? null;
     const currentSlice = route.slice ?? null;
     if (nextTab === currentTab && nextSlice === currentSlice) return;
-    navigateTo({ name: 'report', id: route.id, tab: nextTab, slice: nextSlice });
+    const nextRoute = { name: 'report', id: route.id, tab: nextTab, slice: nextSlice };
+    // Update the shell route with the user's action immediately: browser Back
+    // can arrive before the hashchange for this action is dispatched, and the
+    // restored URL must still change route props so the page leaves its local
+    // optimistic tab/slice. Direct links and Back/Forward still arrive through
+    // the hashchange handler.
+    setRoute(nextRoute);
+    navigateTo(nextRoute);
   };
 
   const toggleArea = (id) => setExpandedAreas((previous) => {

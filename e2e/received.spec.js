@@ -81,6 +81,8 @@ async function openScope(page) {
 async function openReceived(page, { dates = true } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/received'; });
+  await expect(page.getByRole('heading', { name: 'Received', exact: true })).toBeVisible();
   await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   if (dates) {
@@ -88,7 +90,6 @@ async function openReceived(page, { dates = true } = {}) {
     await page.getByLabel('Posted to').fill('2025-01-31');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/received'; });
   await expect(page.getByRole('region', { name: 'Received report' })).toBeVisible();
 }
 
@@ -262,6 +263,23 @@ test('a version change during pagination or export withholds the prior Received 
   await expect(panel.getByRole('alert')).toContainText('Previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+});
+
+test('a rows version conflict withholds the stale export on the Exports tab', async ({ page }) => {
+  await mockReceived(page, { rows: createEvents(201), failNextPageOnce: true });
+  await openReceived(page);
+  const panel = page.getByRole('region', { name: 'Received report' });
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('row', { name: 'S001 2025-01-15 4500000000 00010 2025 5100000000 000001 00 125.000000 EUR 137.500000 USD' })).toBeVisible();
+  await rows.getByRole('button', { name: 'Next page' }).click();
+  await expect(rows.getByRole('alert')).toContainText('The data has changed since this view was loaded.');
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+  const conflict = panel.getByRole('alert');
+  await expect(conflict).toContainText('Previous values are withheld');
+  await conflict.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
 });
 
 test('a row drawer slice filters rows on the server and clearing it restores the date filter', async ({ page }) => {

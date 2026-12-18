@@ -140,6 +140,27 @@ function RowObserver({ row, onObserve }) {
   return null;
 }
 
+// ReportRows owns its request error state (including a 409 VersionChanged on
+// paging or sorting) without a callback. Watch its error surface so the
+// page can withhold the Exports tab's stale-version export as soon as the
+// version conflict is known.
+function RowsVersionWatch({ onConflict, children }) {
+  const rootRef = useRef(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return undefined;
+    const check = () => {
+      const alert = root.querySelector('.report-rows-error');
+      if (alert && alert.textContent.includes('The data has changed since this view was loaded')) onConflict();
+    };
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    return () => observer.disconnect();
+  }, [onConflict]);
+  return <div ref={rootRef}>{children}</div>;
+}
+
 function eventsColumns(onOpenRow, onSlice, onObserve) {
   return EVENTS_COLUMNS.map((column) => {
     if (column.key === 'company_code') {
@@ -288,6 +309,7 @@ function Page({ view }) {
   const [selectedRow, setSelectedRow] = useState(null);
   const [observed, setObserved] = useState({ companies: [], currencies: [] });
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, EVENTS_SORT));
+  const [rowsConflict, setRowsConflict] = useState(false);
   const probeRequest = useRef(null);
 
   useEffect(() => {
@@ -324,11 +346,14 @@ function Page({ view }) {
 
   function refresh() {
     setActionError(null);
+    setRowsConflict(false);
     setSelectedRow(null);
     setObserved({ companies: [], currencies: [] });
     setProbe({ status: 'loading', version: null, error: null });
     setReload((value) => value + 1);
   }
+
+  const noteRowsConflict = useCallback(() => { setRowsConflict(true); }, []);
 
   function handleError(failure) {
     setActionError(failure);
@@ -391,38 +416,39 @@ function Page({ view }) {
 
   const basePredicates = postingPredicates(view);
   const renderRows = (paged) => (
-    <ReportRows
-      key={reload}
-      ariaLabel={paged ? 'Rows' : 'First received events'}
-      heading={paged ? 'Rows' : 'First received events'}
-      tableLabel="Received events table"
-      tableClassName="received-table"
-      columns={eventsColumns(setSelectedRow, applySlice, observeRow)}
-      rowKey={(row) => `${row.company_code}|${row.document_key}|${row.line_key}|${row.year_key}|${row.receipt_key}|${row.receipt_line}|${row.account_assignment}`}
-      service={SERVICE}
-      entity="Events"
-      params={[
-        ['companies', view.companies],
-        ['expected_version', probe.version],
-      ]}
-      basePredicates={basePredicates}
-      filterFields={filterFields}
-      filters={appliedFilters}
-      onApplyFilters={applyRowFilters}
-      onClearFilters={clearRowFilters}
-      filterHint={EVENTS_FILTER_HINT}
-      showFilters={paged}
-      sortSpec={EVENTS_SORT}
-      sort={rowsSort}
-      onSortChange={setRowsSort}
-      paged={paged}
-      emptyMessage={EMPTY_MESSAGE}
-      loadingMessage="Loading received events…"
-      errorMessage="Received events could not be loaded"
-      onRefresh={refresh}
-      onOpenRow={setSelectedRow}
-      onShowAllRows={paged ? undefined : () => setTab('rows')}
-    />
+    <RowsVersionWatch key={reload} onConflict={noteRowsConflict}>
+      <ReportRows
+        ariaLabel={paged ? 'Rows' : 'First received events'}
+        heading={paged ? 'Rows' : 'First received events'}
+        tableLabel="Received events table"
+        tableClassName="received-table"
+        columns={eventsColumns(setSelectedRow, applySlice, observeRow)}
+        rowKey={(row) => `${row.company_code}|${row.document_key}|${row.line_key}|${row.year_key}|${row.receipt_key}|${row.receipt_line}|${row.account_assignment}`}
+        service={SERVICE}
+        entity="Events"
+        params={[
+          ['companies', view.companies],
+          ['expected_version', probe.version],
+        ]}
+        basePredicates={basePredicates}
+        filterFields={filterFields}
+        filters={appliedFilters}
+        onApplyFilters={applyRowFilters}
+        onClearFilters={clearRowFilters}
+        filterHint={EVENTS_FILTER_HINT}
+        showFilters={paged}
+        sortSpec={EVENTS_SORT}
+        sort={rowsSort}
+        onSortChange={setRowsSort}
+        paged={paged}
+        emptyMessage={EMPTY_MESSAGE}
+        loadingMessage="Loading received events…"
+        errorMessage="Received events could not be loaded"
+        onRefresh={refresh}
+        onOpenRow={setSelectedRow}
+        onShowAllRows={paged ? undefined : () => setTab('rows')}
+      />
+    </RowsVersionWatch>
   );
 
   const overview = (
@@ -439,16 +465,23 @@ function Page({ view }) {
       {dataReady && renderRows(true)}
     </>
   );
+  const rowsConflictNotice = rowsConflict && !error ? (
+    <p role="alert" className="received-error">
+      The data version changed while this report was loading, paging or exporting. Previous values are withheld.{' '}
+      <button type="button" onClick={refresh}>Refresh report</button>
+    </p>
+  ) : null;
   const exportsPanel = (
     <>
       {status}
-      {dataReady && probe.version !== null ? (
+      {rowsConflictNotice}
+      {dataReady && !rowsConflict && probe.version !== null ? (
         <section aria-label="Exports">
           <h2>Exports</h2>
           <p className="received-exports-note">Exports cover the company scope and posting dates in the scope bar above. A Rows slice does not change the export.</p>
           <Exports view={view} version={probe.version} onError={handleError} />
         </section>
-      ) : dataReady ? (
+      ) : dataReady && !rowsConflict ? (
         <p role="status">Exports are available when a versioned event list is shown for this scope. Change the scope and choose Show again.</p>
       ) : null}
     </>

@@ -118,6 +118,7 @@ async function openScope(page) {
 async function openPaid(page, { dates = true, allCompanies = false } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/paid'; });
   await openScope(page);
   if (allCompanies) {
     await page.getByLabel('All companies I can access').check();
@@ -129,7 +130,6 @@ async function openPaid(page, { dates = true, allCompanies = false } = {}) {
     await page.getByLabel('Posted to').fill('2026-02-20');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/paid'; });
   await expect(page.getByRole('region', { name: 'Paid report' })).toBeVisible();
 }
 
@@ -172,7 +172,10 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   expect(firstPage).toHaveLength(1);
   expect(firstPage[0].search.get('companies')).toBe('S001');
   expect(firstPage[0].search.get('$filter')).toBe("month ge '2026-01' and month le '2026-02'");
-  expect(firstPage[0].search.get('$select') ?? '').not.toContain('company_name');
+  // The query never asks for withheld name fields: no $select is sent, and
+  // company_name appears in no request parameter.
+  expect(firstPage[0].search.has('$select')).toBe(false);
+  expect(decodeURIComponent(firstPage[0].search.toString())).not.toContain('company_name');
   expect(firstPage[0].search.get('$orderby')).toBe('company_code,month,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
   expect(firstPage[0].search.has('expected_version')).toBe(false);
 

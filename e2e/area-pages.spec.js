@@ -600,7 +600,8 @@ test('Group finance shows Company comparison with both services, unavailable con
   await expect(fiscal.getByText('200.00')).toBeVisible();
   await expect(fiscal.getByText(/Service: fiscal-periods\/Periods/)).toBeVisible();
   await expect(fiscal.getByText(/Data version 7/)).toBeVisible();
-  await expect(fiscal.getByText(/S001 · Document · PO · BHD/).first()).toBeVisible();
+  await expect(fiscal.getByText(/S001 · Document · PO · BHD · 2026 \/ 01/)).toBeVisible();
+  await expect(fiscal.getByText(/S001 · Document · PO · BHD · 2026 \/ 02/)).toBeVisible();
   const fiscalHow = fiscal.locator('details.area-how');
   await expect(fiscalHow.getByText('How this is calculated')).toBeVisible();
   await fiscalHow.locator('summary').click();

@@ -204,13 +204,17 @@ function itemsForDescriptor(descriptor, payload) {
   if (descriptor.kind === 'entity') {
     const rows = Array.isArray(payload.rows) ? payload.rows : [];
     return rows.map((row) => ({
-      // Include basis and origin only when the entity returns them (for example fiscal periods);
-      // the other entity reads have neither field and keep their company/currency label.
+      // Include basis, origin and fiscal period only when the entity returns them (for example
+      // fiscal periods); the other entity reads have none of these fields and keep their
+      // company/currency label.
       label: joinLabel(
         row.company_code,
         row.basis ? basisLabel(row.basis) : null,
         row.origin ? originLabel(row.origin) : null,
         row.currency,
+        row.fiscal_year && row.fiscal_period !== undefined && row.fiscal_period !== null
+          ? `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`
+          : null,
       ),
       value: valueText(row[descriptor.field]),
       currency: row.currency ?? '',

@@ -930,3 +930,59 @@ test('Home invoice trend refuses special periods and months outside the posting-
   await expect(page.getByRole('heading', { name: 'Financial overview', exact: true })).toBeVisible();
   expect(linesUrls).toEqual([]);
 });
+
+test('Home inline filter bar keeps the draft separate, validates dates and shows Group EUR unavailable', async ({ page }) => {
+  const record = await routes(page);
+  let invoiceRequests = 0;
+  page.on('request', (request) => {
+    if (request.url().includes('/odata/v4/invoiced/summary(')) invoiceRequests += 1;
+  });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await expect(bar).toBeVisible();
+  await expect(bar.getByText('Company', { exact: true }).first()).toBeVisible();
+  await expect(bar.getByText('Period', { exact: true }).first()).toBeVisible();
+  await expect(bar.getByText('Currency', { exact: true }).first()).toBeVisible();
+
+  // No company is pre-selected, All is an explicit choice and Show waits for one.
+  await expect(bar.getByRole('checkbox', { name: 'All companies I can access' })).not.toBeChecked();
+  await expect(bar.getByRole('button', { name: /Show/ })).toBeDisabled();
+  // Group EUR is unavailable with a plain reason; Document currency stays in reports.
+  await expect(bar.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
+  await expect(bar.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
+  await expect(bar.getByRole('radio', { name: 'Document currency' })).toHaveCount(0);
+
+  // Editing the draft changes neither the applied scope nor the requests.
+  await bar.getByRole('checkbox', { name: 'S001' }).check();
+  await expect(bar.getByRole('button', { name: /Show/ })).toBeEnabled();
+  await bar.getByLabel('Posted from').fill('2026-02-01');
+  await expect(bar.getByRole('alert')).toContainText('Enter both From and To dates');
+  await bar.getByLabel('Posted to').fill('2026-01-31');
+  await expect(bar.getByRole('alert')).toContainText('From date must be on or before');
+  await bar.getByRole('button', { name: /Show/ }).click();
+  expect(invoiceRequests).toBe(0);
+  await expect(page.getByText(/Applied companies:/)).toHaveCount(0);
+  await expect(bar).toContainText('Not selected');
+  await bar.getByLabel('Posted from').fill('2026-01-01');
+  await bar.getByLabel('Posted to').fill('2026-03-31');
+  await expect(bar.getByRole('alert')).toHaveCount(0);
+  await bar.getByRole('button', { name: /Show/ }).click();
+  await expect(page.getByText('Applied companies: S001.')).toBeVisible();
+  await expect(page.getByText(/Selected date range: 2026-01-01 to 2026-03-31\./)).toBeVisible();
+  await expect(bar).toContainText('S001');
+  await expect(bar).toContainText('2026-01-01 to 2026-03-31 (inclusive)');
+  await expect(bar).toContainText('Company currency');
+  await expect.poll(() => invoiceRequests).toBe(1);
+  expect(record.invoiceUrl).toContain("companies='S001'");
+
+  // A later draft edit stays unapplied and does not refetch until Show.
+  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  await bar.getByLabel('Posted from').fill('2026-02-01');
+  await bar.getByLabel('Posted to').fill('2026-02-28');
+  await expect(bar).toContainText('2026-01-01 to 2026-03-31 (inclusive)');
+  expect(invoiceRequests).toBe(1);
+  await expect(bar.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
+  await bar.getByRole('button', { name: 'Close filters' }).click();
+  await expect(bar.getByLabel('Posted from')).toHaveCount(0);
+});

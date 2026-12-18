@@ -109,6 +109,12 @@ async function routes(page, { onInvoiced } = {}) {
     record.dpcGroupsUrl = route.request().url();
     await route.fulfill({ json: dpcGroups });
   });
+  await page.route('**/odata/v4/payables-ageing/Coverage**', async (route) => {
+    await route.fulfill({ json: { value: [] } });
+  });
+  await page.route('**/odata/v4/payables-ageing/Groups**', async (route) => {
+    await route.fulfill({ json: { value: [] } });
+  });
   return record;
 }
 
@@ -180,14 +186,15 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   // (the fixture's LOCAL NON_PO row is not, per the Document-basis filter noted above).
   await expect(frontDoor.getByRole('button', { name: 'S001 · No PO: 250.00 BHD. Open the Invoiced report.' })).toBeVisible();
 
-  // Upcoming payables work is named with its missing dependency and owner, never a fake figure.
-  const overdue = page.getByRole('region', { name: 'Open & overdue invoices' });
-  await expect(overdue.getByRole('heading', { level: 2, name: 'Open & overdue invoices' })).toBeVisible();
-  await expect(overdue.getByText('Upcoming', { exact: true })).toBeVisible();
-  await expect(overdue.getByText(/The payables-ageing read service \(OData PayablesAgeingService\) and report page are not published/)).toBeVisible();
-  await expect(overdue.getByText(/Finance decision 0\.9 \(invoice-age basis\) is undecided/)).toBeVisible();
-  await expect(overdue.getByText(/owner assignment pending/)).toBeVisible();
-  await expect(overdue.locator('.big, .kpi-value, .area-supporting-metrics')).toHaveCount(0);
+  // The Payables front door names open invoice ageing honestly: a published report linked from
+  // its own section, with no due/overdue claim and no fake figure.
+  const ageing = page.getByRole('region', { name: 'Open invoice ageing' });
+  await expect(ageing.getByRole('heading', { level: 2, name: 'Open invoice ageing' })).toBeVisible();
+  await expect(ageing.locator('.area-section-desc')).toContainText('aged by posting date into whole-day buckets');
+  await expect(ageing.locator('.area-section-desc')).not.toContainText(/due|overdue/i);
+  await expect(ageing.getByText('Upcoming', { exact: true })).toHaveCount(0);
+  await expect(ageing.locator('.big, .kpi-value, .area-supporting-metrics')).toHaveCount(0);
+  await expect(ageing.getByRole('button', { name: 'View invoice ageing — the Payables Ageing report' })).toBeVisible();
 
   const account = page.getByRole('region', { name: 'Supplier account detail' });
   await expect(account.getByRole('heading', { level: 2, name: 'Supplier account detail' })).toBeVisible();
@@ -231,8 +238,8 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   await expect(reports.getByRole('button', { name: 'Open Invoiced report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Paid report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Invoice Timing report' })).toBeVisible();
-  // The two Upcoming destinations already shown in their Payables sections are not listed twice.
-  await expect(reports.locator('.area-coming-later button').filter({ hasText: 'Supplier invoice ageing' })).toHaveCount(0);
+  await expect(reports.getByRole('button', { name: 'Open Payables Ageing report' })).toBeVisible();
+  // The Upcoming destination already shown in its Payables section is not listed twice.
   await expect(reports.locator('.area-coming-later button').filter({ hasText: 'Supplier account detail' })).toHaveCount(0);
   await reports.getByRole('button', { name: 'Open Paid report' }).click();
   await expect(page).toHaveURL(/#\/report\/paid/);
@@ -265,6 +272,13 @@ test('Payables front-door figures open their exact report with the current scope
   const frontDoor = page.getByRole('region', { name: 'Supplier invoices & payments' });
   await frontDoor.getByRole('button', { name: /Open report — the Invoiced report/ }).click();
   await expect(page).toHaveURL(/#\/report\/invoiced/);
+  await expect(scope).toContainText('S001');
+
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'Payables' })).toBeVisible();
+  await page.getByRole('region', { name: 'Open invoice ageing' })
+    .getByRole('button', { name: 'View invoice ageing — the Payables Ageing report' }).click();
+  await expect(page).toHaveURL(/#\/report\/payables-ageing/);
   await expect(scope).toContainText('S001');
 
   await page.goBack();

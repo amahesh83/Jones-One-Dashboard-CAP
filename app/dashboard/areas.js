@@ -67,16 +67,12 @@ export const AREAS = [
           ],
         },
         {
-          id: 'open-overdue-invoices',
-          title: 'Open & overdue invoices',
-          description: 'How much is still unpaid and how old it is, using invoice age from posting date. Due dates are not extracted yet, so no overdue figure is shown.',
-          upcoming: [
-            {
-              id: 'upcoming-invoice-ageing',
-              title: 'Supplier invoice ageing',
-              dependency: 'The payables-ageing read service (OData PayablesAgeingService) and report page are not published; the measure is synthetic only, Finance decision 0.9 (invoice-age basis) is undecided, and SAP source mapping is not certified.',
-              owner: 'owner assignment pending',
-            },
+          id: 'open-invoice-ageing',
+          title: 'Open invoice ageing',
+          description: 'How old open supplier invoices are, using invoice age from posting date. Amounts stay separate by company, basis, currency and age bucket; no combined total is shown.',
+          definitionIds: ['payables-ageing'],
+          links: [
+            { label: 'View invoice ageing', reportId: 'payables-ageing', ariaLabel: 'View invoice ageing — the Payables Ageing report' },
           ],
         },
         {

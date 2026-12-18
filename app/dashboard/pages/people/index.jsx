@@ -1,5 +1,6 @@
 // Published People aggregates: company coverage and exact creator-class groups, read from the live version.
 // Amounts are displayed as the exact returned text and are never parsed, rounded or summed.
+import { ReportFrame } from '../../report-frame.jsx';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useState } from 'react';
 import styles from './styles.js';
@@ -136,10 +137,25 @@ function GroupsTable({ rows }) {
   </>;
 }
 
+function AppliedScope({ view, data }) {
+  const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
+  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  return (
+    <section className="people-scope panel" aria-label="Applied scope">
+      <p>Applied company scope: <strong>{companies}</strong></p>
+      <p>The global dashboard date range ({dashboardDates}) does not filter this publication; each company&apos;s published period is shown in coverage.</p>
+      {data && <p className="people-version">{data.version === null
+        ? 'No row version was returned for this company scope. Publication state is unknown.'
+        : `Data version ${data.version}`}</p>}
+    </section>
+  );
+}
+
 function Page({ view }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
+  const [tab, setTab] = useState('overview');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -154,43 +170,93 @@ function Page({ view }) {
   }, [view, reload]);
 
   const versionChanged = isVersionConflict(error);
-  const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
   const unavailable = data ? data.coverage.filter((row) => row.state !== 'available') : [];
-  return <section className="people" aria-label="People report">
-    <style>{styles}</style>
-    <div className="people-intro">
-      <p className="eyebrow">OPERATIONS</p>
-      <p className="people-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
-      <p>PR and PO documents are grouped by company, document kind, creator classification and document currency. Business classification figures are a floor; amounts stay in the document currency.</p>
-      <p>The global dashboard date range ({dashboardDates}) does not filter this publication; each company's published period is shown in coverage.</p>
-      <p>Applied company scope: <strong>{companies}</strong></p>
-    </div>
-    {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="people-error">
+  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && (
+    <p role="alert" className="people-error">
       {versionChanged ? 'The publication version changed while this report was loading. Previous values are withheld. '
         : `People could not be loaded: ${error.message}. `}
       {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
-    </p>}
-    {!data && !error && <p role="status" className="people-status">Loading People aggregates…</p>}
-    {data && <>
-      <p className="people-version">{data.version === null
-        ? 'No row version was returned for this company scope. Publication state is unknown.'
-        : `Data version ${data.version}`}</p>
-      <section className="people-section" aria-labelledby="people-coverage-heading">
-        <h2 id="people-coverage-heading">Coverage by company</h2>
-        <CoverageTable rows={data.coverage} />
-        {unavailable.length > 0 && <p className="people-warning">
-          Classification is not available for {unavailable.map((row) => valueText(row.company_code)).join(', ')}.
-          Only coverage counts are shown for {unavailable.length === 1 ? 'that company' : 'those companies'}; no zero class figures are inferred.
-        </p>}
-      </section>
-      <section className="people-section" aria-labelledby="people-groups-heading">
-        <h2 id="people-groups-heading">Groups by document kind, classification and currency</h2>
+    </p>
+  );
+  const loading = !data && !error ? <p role="status" className="people-status">Loading People aggregates…</p> : null;
+  const hasRows = Boolean(data && (data.coverage.length > 0 || data.groups.length > 0));
+
+  const overview = (
+    <>
+      <p className="people-note" role="note">
+        <span className="people-synthetic">Synthetic calculation · not reconciled or certified to SAP</span>
+        {' '}PR and PO documents are grouped by company, document kind, creator classification and document currency.
+        Business classification figures are a floor; amounts stay in the document currency.
+      </p>
+      {status}
+      {loading}
+      {data && <>
+        {hasRows && (
+          <p className="people-summary">
+            Coverage returned {data.coverage.length} company row(s); Groups returned {data.groups.length} group row(s)
+            from the same publication version. No combined total is calculated here.
+          </p>
+        )}
+        <section className="people-section" aria-labelledby="people-coverage-heading">
+          <h2 id="people-coverage-heading">Coverage by company</h2>
+          <CoverageTable rows={data.coverage} />
+          {unavailable.length > 0 && <p className="people-warning">
+            Classification is not available for {unavailable.map((row) => valueText(row.company_code)).join(', ')}.
+            Only coverage counts are shown for {unavailable.length === 1 ? 'that company' : 'those companies'}; no zero class figures are inferred.
+          </p>}
+        </section>
+      </>}
+    </>
+  );
+
+  const rowsPanel = (
+    <section className="people-section" aria-label="Rows">
+      <h2>Groups by document kind, classification and currency</h2>
+      {status}
+      {loading}
+      {data && <>
         <p className="people-legend">Amounts are shown exactly as published in the document currency. Rows are not rounded, converted, or summed across rows or currencies; no combined total is shown. Business classification figures are a floor: creators the identity map does not name as a person stay unclassified and are not counted in business.</p>
+        {data.groups.length > 0 && (
+          <p className="people-count">Showing {data.groups.length} group row(s) returned for this scope.</p>
+        )}
         <GroupsTable rows={data.groups} />
-      </section>
-    </>}
-  </section>;
+      </>}
+    </section>
+  );
+
+  const exportsPanel = (
+    <section className="people-section" aria-label="Exports">
+      <h2>Exports</h2>
+      <p role="status" className="people-status">Exports are not available for People. The People service declares no export functions, so no CSV or Excel file can be produced from this screen.</p>
+    </section>
+  );
+
+  return (
+    <div className="people">
+      <style>{styles}</style>
+      <ReportFrame
+        ariaLabel="People report"
+        eyebrow="Procurement / report"
+        definition="PR and PO documents grouped by company, document kind, creator classification and document currency. Business classification figures are a floor; amounts stay in the document currency."
+        scopeBar={<AppliedScope view={view} data={data} />}
+        headline={(
+          <span className="txt">
+            <span className="cap">People</span>
+            <span className="big">—</span>
+            <span className="cap">No single headline figure: exact amounts stay by company, document kind, classification and currency.</span>
+          </span>
+        )}
+        tab={tab}
+        onTabChange={setTab}
+        overview={overview}
+        rows={rowsPanel}
+        exports={exportsPanel}
+        footNote={data && data.version !== null
+          ? <>Source: PeopleService · Version {data.version} · Read only · subject to reconciliation</>
+          : 'Source: PeopleService · Read only · subject to reconciliation'}
+      />
+    </div>
+  );
 }
 
 export default { id: 'people', title: 'People', order: 85, area: 'procurement', kind: 'report', Page };

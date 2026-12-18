@@ -22,6 +22,13 @@ import {
   pointPositions,
 } from './home-chart.js';
 
+function scrollTableWithKeyboard(event) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  event.currentTarget.scrollLeft += (event.key === 'ArrowRight' ? 1 : -1)
+    * Math.round(event.currentTarget.clientWidth * 0.8);
+}
+
 const STYLES = `
 .home-chart { min-width: 0; color: var(--text); font-size: 11px; }
 .home-chart-body { display: grid; grid-template-columns: max-content minmax(0, 1fr); grid-template-rows: 200px auto; column-gap: var(--s2, 8px); row-gap: 4px; align-items: stretch; }
@@ -48,7 +55,8 @@ const STYLES = `
 .home-chart-details summary { width: max-content; min-height: 24px; color: var(--muted); font-weight: 600; cursor: pointer; }
 .home-chart-details summary:hover { color: var(--text); }
 .home-chart-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; margin-top: var(--s2, 8px); }
-.home-chart-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.home-chart-table-wrap:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.home-chart-table { width: 100%; min-width: 320px; border-collapse: collapse; font-size: 11px; }
 .home-chart-table th, .home-chart-table td { padding: 6px 8px; border-bottom: 1px solid var(--line, var(--border)); text-align: left; white-space: nowrap; }
 .home-chart-table thead th { color: var(--muted); font-size: 10px; font-weight: 700; }
 .home-chart-table tbody th { font-weight: 600; font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; }
@@ -72,7 +80,7 @@ const STYLES = `
   .home-chart-bar { background: ButtonText; }
   .home-chart-bar.negative { background: Mark; }
   .home-chart-open { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
-  .home-chart-point:focus-visible, .home-chart-bar:focus-visible, .home-chart-open:focus-visible, .home-chart-details summary:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
+  .home-chart-point:focus-visible, .home-chart-bar:focus-visible, .home-chart-open:focus-visible, .home-chart-details summary:focus-visible, .home-chart-table-wrap:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
 }
 `;
 
@@ -161,7 +169,7 @@ export function HomeChart({ rows, mode = 'line', currency, onOpen, emptyReason }
         </div>
         <details className="home-chart-details">
           <summary>View exact chart amounts</summary>
-          <div className="home-chart-table-wrap">
+          <div className="home-chart-table-wrap" role="region" aria-label="Exact invoice trend rows" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
             <table className="home-chart-table">
               <caption className="visually-hidden">Exact invoice amounts by month as returned</caption>
               <thead>

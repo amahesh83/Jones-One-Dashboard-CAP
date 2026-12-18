@@ -312,8 +312,13 @@ for (const theme of ['light', 'dark']) {
         await table.press('ArrowRight');
         expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
       }
-      // The HomeChart exact-values table stays available on narrow screens.
-      await expect(home.locator('.home-chart-details summary')).toBeVisible();
+      // The HomeChart exact-values table also scrolls horizontally with the arrow keys.
+      const trendTable = home.locator('.home-chart-table-wrap');
+      await expect(trendTable).toBeVisible();
+      await trendTable.evaluate((el) => { el.scrollLeft = 0; });
+      await trendTable.focus();
+      await trendTable.press('ArrowRight');
+      expect(await trendTable.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
       const violations = await home.evaluate(async (el) => (await axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target), failures: nodes.map((node) => node.failureSummary) })));
       expect(violations, `${theme} at ${width}px`).toEqual([]);
     }

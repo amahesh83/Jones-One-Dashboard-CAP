@@ -454,6 +454,7 @@ function chartRowsOf(group) {
       };
     }
     const { row } = entry;
+    // Month and exact amount only: line counts belong to the Invoiced report's Rows.
     return {
       key: periodKey(row),
       label: periodLabel(row),

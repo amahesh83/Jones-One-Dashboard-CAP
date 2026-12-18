@@ -359,7 +359,7 @@ function Page({ view }) {
       <ReportRows
         ariaLabel="Company PO count rows"
         heading={null}
-        tableLabel="Company PO counts table"
+        tableLabel="PO header and eligible line counts by company with service publication coverage"
         tableClassName="plain-table po-counts-table"
         columns={COMPANY_COLUMNS}
         rowKey={companyRowKey}
@@ -387,7 +387,7 @@ function Page({ view }) {
       <ReportRows
         ariaLabel="Vendor PO count rows"
         heading={null}
-        tableLabel="Vendor PO counts table"
+        tableLabel="Distinct ordered PO counts by company, vendor code and currency with service publication coverage"
         tableClassName="plain-table po-counts-table"
         columns={VENDOR_COLUMNS}
         rowKey={vendorRowKey}

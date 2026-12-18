@@ -88,13 +88,13 @@ async function openScope(page) {
 
 async function openPoCounts(page) {
   await page.goto('/');
+  await page.evaluate(() => { globalThis.location.hash = '#/report/po-counts'; });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-01-31');
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/po-counts'; });
   await expect(page.getByRole('region', { name: 'Purchase order counts' })).toBeVisible();
 }
 
@@ -263,8 +263,8 @@ test('PO counts shared rows tables sort on the server with stable tie-breaks and
   const requests = await mockPoCounts(page);
   await openPoCounts(page);
   const panel = page.getByRole('region', { name: 'Purchase order counts' });
-  const companyTable = panel.getByRole('region', { name: 'Company PO counts table' });
-  const vendorTable = panel.getByRole('region', { name: 'Vendor PO counts table' });
+  const companyTable = panel.getByRole('region', { name: 'Company PO count rows' });
+  const vendorTable = panel.getByRole('region', { name: 'Vendor PO count rows' });
 
   await expect(panel.getByText('Showing 1–1 of 1 rows')).toBeVisible();
   await expect(panel.getByText('Showing 1–3 of 3 rows')).toBeVisible();

@@ -124,6 +124,7 @@ const FETCHERS = {
     const payload = summaryPayload(spend, 'Supplier classes pinned to the Invoiced summary version');
     payload.meta.coveredFrom = summary.covered_from ?? null;
     payload.meta.coveredTo = summary.covered_to ?? null;
+    payload.meta.readiness = spend.readiness ?? summary.readiness ?? null;
     payload.meta.notPublished = spend.not_published ?? [];
     return payload;
   },
@@ -260,14 +261,14 @@ function barsForChart(descriptor, payload) {
       currency: row.currency ?? '',
     }));
     const unit = descriptor.valueKind === 'count'
-      ? (currency ? `Count · ${currency}` : 'Count')
+      ? (currency ? `PO count · currency ${currency} (not spend)` : 'PO count (not spend)')
       : `Amount in ${currency}`;
     const notes = [];
     if (currencies.some((value) => value !== currency)) {
       notes.push('Only the first currency is charted here; the other currencies are in the report.');
     }
     if (descriptor.field === 'po_count' && rows.some((row) => row.vendor_code)) {
-      notes.push('Not ranked by PO count: rows are ordered by company, vendor and currency and capped at the first 200 returned rows.');
+      notes.push('This is a sample, not a ranking. Not ranked by PO count: rows are ordered by company, vendor and currency and capped at the first 200 returned rows. Purchase order counts are not spend.');
     }
     return { bars, unit, extraNote: notes.join(' ') };
   }

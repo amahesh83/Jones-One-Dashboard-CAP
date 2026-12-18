@@ -3,9 +3,9 @@
 // Home and the Reports library replace them.
 //
 // `sources` (UI-14) describes, per area, WHAT the area overview fetches and shows. The original
-// shape is a `headline` descriptor, up to five `kpis` and up to three `charts`. Payables uses the
-// `sections` shape instead: ordered sections, each with a title, a plain-English description (from
-// the Reports library definitions where one exists), and its own `figures` / `charts` / `supporting`
+// shape is a `headline` descriptor, up to five `kpis` and up to three `charts`. Payables and
+// Suppliers use the `sections` shape instead: ordered sections, each with a title, a plain-English
+// description (from the Reports library definitions where one exists), and its own `figures` / `charts` / `supporting`
 // detail / `upcoming` entries. Each descriptor names a `call` key — a service-read key the area page
 // maps to a fetcher (see area-page.jsx FETCHERS) — a `reportId` the figure links into, and the
 // field/basis/bucket to display when the call kind needs one. A descriptor with `definitionId` also
@@ -25,8 +25,9 @@
 // (confirmed on review): Projects has no "DPC groups by status" read, so its charts show Groups
 // period/amount measures by company; Group finance's fiscal chart uses the fiscal-periods Periods
 // entity read rather than a fiscal-periods/compare function; and entity reads are capped at the
-// first 200 returned rows (notes on those fetchers say so), so Suppliers' PO-count chart is not
-// ranked by count. Titles and notes on the page state these limits rather than implying them away.
+// first 200 returned rows (notes on those fetchers say so), so Suppliers' PO-count chart is a
+// sample of the first returned rows, never ranked by count. Titles and notes on the page state
+// these limits rather than implying them away.
 export const AREAS = [
   {
     id: 'procurement', name: 'Procurement', icon: '▣', blurb: 'Purchase orders, receipts and commitments across the selected companies.', order: 1,
@@ -131,22 +132,35 @@ export const AREAS = [
     },
   },
   {
-    // Supplier figures link to the Spend by supplier class report (UI-12), which reads the same
-    // supplierSpend groups; the PO-count chart links to Suppliers by PO count (UI-12).
+    // Suppliers' front door is one "Supplier activity" section: spend by supplier class and PO
+    // counts are kept as separate breakdowns (a PO count is not spend and is never added to it).
+    // Supplier figures link to Spend by supplier class (UI-12); the PO-count sample links to
+    // Suppliers by PO count (UI-12). Vendor 360 is upcoming until a combined vendor service/page
+    // supplies spend, commitments and activity, and never shows a faked profile.
     id: 'suppliers', name: 'Suppliers', icon: '▧', blurb: 'Spend and purchase order activity grouped by supplier.', order: 4,
     sources: {
-      headline: { label: 'Invoiced by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierSpend' },
-      kpis: [
-        { label: 'Creditor', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'CREDITOR' },
-        { label: 'Subcontractor', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'SUBCONTRACTOR' },
-        { label: 'Internal employee', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'INTERNAL_EMPLOYEE' },
-        { label: 'Intercompany', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'INTERCOMPANY' },
-        { label: 'Unclassified', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierBucket', bucket: 'UNCLASSIFIED' },
-      ],
-      charts: [
-        { title: 'Spend by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierClasses', featured: true },
-        { title: 'Invoiced by company', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierCompany' },
-        { title: 'PO count by supplier (first returned rows)', reportId: 'supplier-po-counts', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count' },
+      sections: [
+        {
+          id: 'supplier-activity',
+          title: 'Supplier activity',
+          description: 'Spend by supplier class and purchase order counts are separate supplier breakdowns; a purchase order count is not spend, and the two are never added together.',
+          definitionIds: ['supplier-classes', 'supplier-po-counts'],
+          figures: [
+            { label: 'Invoiced by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierSpend', definitionId: 'supplier-classes' },
+          ],
+          charts: [
+            { title: 'Spend by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierClasses', featured: true, definitionId: 'supplier-classes' },
+            { title: 'PO count by supplier (first returned rows)', reportId: 'supplier-po-counts', reportTitle: 'Suppliers by PO count', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count', definitionId: 'supplier-po-counts' },
+          ],
+          upcoming: [
+            {
+              id: 'upcoming-vendors-360',
+              title: 'Vendor 360',
+              dependency: 'A combined vendor service/page covering spend, commitments and activity is not published yet; PO counts alone do not make a vendor profile.',
+              owner: 'owner assignment pending',
+            },
+          ],
+        },
       ],
     },
   },

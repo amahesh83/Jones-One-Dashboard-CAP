@@ -85,12 +85,12 @@ async function openScope(page) {
 
 async function openCommitted(page, { companies = ['S001', 'S002'], dates = true } = {}) {
   await page.goto('/'); await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/committed'; });
   await openScope(page);
   if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
   else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
   if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-01-31'); }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/committed'; });
   await expect(page.getByRole('region', { name: 'Committed report' })).toBeVisible();
 }
 
@@ -190,7 +190,12 @@ test('empty Committed rows stay unknown while an observed zero row remains visib
   const panel = page.getByRole('region', { name: 'Committed report' });
   await expect(panel.getByText('No Committed row version was returned for this empty scope.')).toBeVisible();
   await expect(panel.getByText(/does not establish a zero committed amount/)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Committed rows table' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByText(/does not establish a zero committed amount/)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Committed rows table' })).toHaveCount(0);
+  expect(mock.requests.filter(({ path, query }) => path.endsWith('/Lines') && query.get('$count') === 'true')).toHaveLength(0);
   await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();

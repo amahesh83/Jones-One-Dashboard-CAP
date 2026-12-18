@@ -223,50 +223,58 @@ function Page({ view }) {
   if (effectiveSlice?.company_code) {
     basePredicates.push(`company_code eq ${odataLiteral(effectiveSlice.company_code)}`);
   }
-  const renderRows = (paged) => (
-    <ReportRows
-      ariaLabel="Committed rows"
-      heading={paged ? 'Rows' : ''}
-      tableLabel="Committed rows table"
-      tableClassName="plain-table committed-table"
-      columns={LINES_COLUMNS}
-      rowKey={(row) => `${row.company_code}|${row.document_date}|${row.document_key}|${row.line_key}`}
-      service={SERVICE}
-      entity="Lines"
-      params={[['companies', view.companies], ['expected_version', probe.version]]}
-      basePredicates={basePredicates}
-      filterFields={filterFields}
-      filters={rowFilters}
-      onApplyFilters={applyFilters}
-      onClearFilters={() => setRowFilters({})}
-      filterHint={LINES_FILTER_HINT}
-      showFilters={paged}
-      sortSpec={LINES_SORT}
-      sort={rowsSort}
-      onSortChange={setRowsSort}
-      paged={paged}
-      blocked={Boolean(period?.invalid)}
-      blockedMessage="Choose a complete, forward-moving dashboard date range for PO document dates."
-      emptyMessage="No Committed rows were returned for this scope. This does not establish a zero committed amount."
-      loadingMessage="Loading Committed rows…"
-      errorMessage="Committed rows could not be loaded"
-      onRefresh={reloadReport}
-      onShowAllRows={paged ? undefined : () => setTab('rows')}
-    />
+  const noRowsStatus = (
+    <p role="status" className="committed-status">
+      No Committed rows were returned for this scope. This does not establish a zero committed amount.
+    </p>
   );
+  const renderRows = (paged) => {
+    if (!probe || probe.version === null) return null;
+    return (
+      <ReportRows
+        ariaLabel="Committed rows"
+        heading={paged ? 'Rows' : ''}
+        tableLabel="Committed rows table"
+        tableClassName="plain-table committed-table"
+        columns={LINES_COLUMNS}
+        rowKey={(row) => `${row.company_code}|${row.document_date}|${row.document_key}|${row.line_key}`}
+        service={SERVICE}
+        entity="Lines"
+        params={[['companies', view.companies], ['expected_version', probe.version]]}
+        basePredicates={basePredicates}
+        filterFields={filterFields}
+        filters={rowFilters}
+        onApplyFilters={applyFilters}
+        onClearFilters={() => setRowFilters({})}
+        filterHint={LINES_FILTER_HINT}
+        showFilters={paged}
+        sortSpec={LINES_SORT}
+        sort={rowsSort}
+        onSortChange={setRowsSort}
+        paged={paged}
+        blocked={Boolean(period?.invalid)}
+        blockedMessage="Choose a complete, forward-moving dashboard date range for PO document dates."
+        emptyMessage="No Committed rows were returned for this scope. This does not establish a zero committed amount."
+        loadingMessage="Loading Committed rows…"
+        errorMessage="Committed rows could not be loaded"
+        onRefresh={reloadReport}
+        onShowAllRows={paged ? undefined : () => setTab('rows')}
+      />
+    );
+  };
   const overview = (
     <>
       {status}
-      {probe && <>
+      {probe && (probe.version === null ? noRowsStatus : <>
         <p className="committed-table-hint">Preview of the first page of rows from the server; the Rows tab shows every page.</p>
         {renderRows(false)}
-      </>}
+      </>)}
     </>
   );
   const rowsPanel = (
     <>
       {status}
-      {probe && renderRows(true)}
+      {probe && (probe.version === null ? noRowsStatus : renderRows(true))}
     </>
   );
   const exportsPanel = (

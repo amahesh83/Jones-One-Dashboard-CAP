@@ -153,7 +153,7 @@ function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
   const [scopeDraft, setScopeDraft] = useState(() => scopeDraftFromView(null));
-  const [filterEditing, setFilterEditing] = useState(true);
+  const [filterOpenSignal, setFilterOpenSignal] = useState(0);
   const [error, setError] = useState(null);
   // Admin gate (UI-5): roles from companies/myAccess(), fetched once after the
   // companies fetch succeeds. roles null is "not checked yet"; a 401/403 denial
@@ -674,6 +674,7 @@ function App({ pages }) {
     if (returnFocus) requestAnimationFrame(() => scopeButtonRef.current?.focus());
   };
   const applyScope = (next) => {
+    const fromPopover = scopeOpen;
     const normalized = {
       companies: next.companies,
       from: next.from ?? '',
@@ -682,14 +683,15 @@ function App({ pages }) {
     };
     setView(normalized);
     setScopeDraft(scopeDraftFromView(normalized));
-    setFilterEditing(false);
     setScopeRun((run) => run + 1);
     setScopeOpen(false);
     // Home, area and Needs you render the scoped view themselves, so
     // applying a scope there stays on the route instead of jumping to the
     // first report.
     if (!selectedPage && reportPages[0] && route.name !== 'home' && route.name !== 'area' && route.name !== 'needs') navigateById(reportPages[0].id);
-    requestAnimationFrame(() => scopeButtonRef.current?.focus());
+    // Only the top-bar popover returns focus to the scope button; the modal
+    // filter dialog returns focus to its own opener in FilterBar.
+    if (fromPopover) requestAnimationFrame(() => scopeButtonRef.current?.focus());
   };
 
   // Home uses one target convention: a page id, 'needs', or 'area:<id>'.
@@ -714,12 +716,7 @@ function App({ pages }) {
       onDraftChange={setScopeDraft}
       onApply={applyScope}
       meta={filterMeta}
-      editing={filterEditing}
-      onEditingChange={(next) => {
-        setFilterEditing(next);
-        if (next && scopeOpen) setScopeOpen(false);
-      }}
-      hideEditor={scopeOpen}
+      openSignal={filterOpenSignal}
     />
   ) : null;
 
@@ -845,10 +842,12 @@ function App({ pages }) {
           </div>
           <div className="topbar-actions">
             {showScope && <div className="scope-control" ref={scopeControlRef}>
-              <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
-                aria-controls="scope-popover" onClick={() => setScopeOpen(!scopeOpen)}>
-                <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
-              </button>
+              {route.name !== 'home' && (
+                <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
+                  aria-controls="scope-popover" onClick={() => setScopeOpen(!scopeOpen)}>
+                  <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
+                </button>
+              )}
               {scopeOpen && <div ref={scopePopoverRef} className="scope-popover panel" id="scope-popover" role="dialog" aria-label="Report scope" tabIndex={-1}>
                 <div className="scope-popover-head"><div><p className="eyebrow">REPORT CONTROLS</p><h2>Choose your scope</h2>
                   <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
@@ -960,7 +959,11 @@ function App({ pages }) {
             ...registered.filter((page) => page.kind === 'admin' && adminPageAllowed(page.id, roles)).map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
             ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
             { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
-            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => { openScopePopover(); setPaletteOpen(false); } }] : []),
+            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => {
+              if (route.name === 'home') setFilterOpenSignal((value) => value + 1);
+              else openScopePopover();
+              setPaletteOpen(false);
+            } }] : []),
           ].filter((item) => item.label.toLowerCase().includes(search.toLowerCase())).map((item) => <button key={`${item.detail}-${item.label}`} type="button" onClick={item.action}>
             <span>{item.label}</span><small>{item.detail}</small><span aria-hidden="true">↵</span></button>)}</div>
           <div className="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> to navigate <kbd>Esc</kbd> to close</div>

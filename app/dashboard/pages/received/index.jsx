@@ -82,7 +82,7 @@ function EventsTable({ events, onOpenRow, onSlice }) {
   }
   return (
     <>
-      <p className="received-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus. Activate a company code to filter rows on the server by that company and document currency; activate a PO document to see its line facts.</p>
+      <p className="received-table-hint">Activate a company code to filter rows on the server by that company and document currency; activate a PO document to see its line facts.</p>
       <div className="received-table-wrap" role="region" aria-label="Received events table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
         <table className="received-table">
           <caption className="visually-hidden">Synthetic goods receipt events with document and local currency amounts shown separately</caption>

@@ -170,6 +170,28 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   expect(pages[1].search.get('$skip')).toBe('200');
   expect(pages[1].search.get('expected_version')).toBe('8');
 
+  // At desktop width the frame table genuinely fits (no horizontal scroll
+  // wrapper), so its column headers stick below the top bar as the page scrolls.
+  const groupsWrap = panel.getByRole('region', { name: 'Open Commitment groups table' });
+  await expect(groupsWrap).not.toHaveClass(/report-frame-table-scroll-x/);
+  const companyHeader = panel.getByRole('columnheader', { name: 'Company' });
+  await groupsWrap.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+  await page.evaluate(() => globalThis.scrollBy(0, 300));
+  const sticky = await companyHeader.evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    const rect = node.getBoundingClientRect();
+    const topbar = globalThis.document.querySelector('.topbar')?.getBoundingClientRect();
+    return {
+      position: style.position,
+      top: rect.top,
+      topbarBottom: topbar ? topbar.bottom : 0,
+    };
+  });
+  expect(sticky.position).toBe('sticky');
+  expect(sticky.top).toBeGreaterThanOrEqual(sticky.topbarBottom - 1);
+  expect(sticky.top).toBeLessThan(sticky.topbarBottom + 40);
+  await page.evaluate(() => globalThis.scrollTo(0, 0));
+
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     const dimensions = await panel.evaluate((element) => ({ width: element.clientWidth, scrollWidth: element.scrollWidth }));
@@ -187,6 +209,10 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   }
   expect(await violations(panel)).toEqual([]);
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await page.waitForFunction(() => {
+    const tab = globalThis.document.querySelector('.report-frame .tab.active');
+    return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+  });
   expect(await violations(panel)).toEqual([]);
 
   await page.getByRole('tab', { name: 'Exports' }).click();

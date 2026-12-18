@@ -109,11 +109,12 @@ function loadExpandedAreas() {
   try {
     const parsed = JSON.parse(localStorage.getItem(TREE_KEY) ?? '[]');
     if (!Array.isArray(parsed)) return new Set();
-    const ids = new Set();
+    // The rail shows one open group at a time; a legacy or tampered list of
+    // several ids resolves to its first valid area.
     for (const id of parsed) {
-      if (typeof id === 'string' && areaById.has(id)) ids.add(id);
+      if (typeof id === 'string' && areaById.has(id)) return new Set([id]);
     }
-    return ids;
+    return new Set();
   } catch {
     return new Set();
   }
@@ -121,7 +122,7 @@ function loadExpandedAreas() {
 
 function saveExpandedAreas(ids) {
   try {
-    localStorage.setItem(TREE_KEY, JSON.stringify([...ids]));
+    localStorage.setItem(TREE_KEY, JSON.stringify([...ids].slice(0, 1)));
   } catch {
     // Expanded groups are a convenience only; storage may be unavailable.
   }
@@ -398,15 +399,14 @@ function App({ pages }) {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // The area of the open area/report starts expanded while the other groups
-  // the user opened stay as they are. Opened groups persist across navigation
-  // and reloads; a blocked or corrupt storage entry falls back to none open.
+  // Only the active area group stays open: navigation to an area or report
+  // expands that group and collapses every other one, so the rail never turns
+  // into a long scrolling list. A corrupt storage entry falls back to none.
   useEffect(() => {
     if (!currentAreaId || !areaById.has(currentAreaId)) return;
     setExpandedAreas((previous) => {
-      if (previous.has(currentAreaId)) return previous;
-      const next = new Set(previous);
-      next.add(currentAreaId);
+      if (previous.size === 1 && previous.has(currentAreaId)) return previous;
+      const next = new Set([currentAreaId]);
       saveExpandedAreas(next);
       return next;
     });
@@ -535,7 +535,7 @@ function App({ pages }) {
         }
       }
       if (menuOpen && event.key === 'Tab' && window.matchMedia('(max-width: 680px)').matches) {
-        const controls = [...(sidebarRef.current?.querySelectorAll('button:not([disabled])') || [])]
+        const controls = [...(sidebarRef.current?.querySelectorAll('button:not([disabled]), a[href]') || [])]
           .filter((control) => control.getClientRects().length);
         const firstTreeControl = sidebarRef.current?.querySelector('.report-nav .area-toggle, .report-nav .area-name');
         // The tree disclosure sits between the primary nav and the tree. The
@@ -616,9 +616,7 @@ function App({ pages }) {
   };
 
   const toggleArea = (id) => setExpandedAreas((previous) => {
-    const next = new Set(previous);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    const next = previous.has(id) ? new Set() : new Set([id]);
     saveExpandedAreas(next);
     return next;
   });
@@ -767,6 +765,9 @@ function App({ pages }) {
             <span className="tree-caret" aria-hidden="true">{treeOpen ? '▾' : '▸'}</span>
             <span>REPORTS BY AREA</span><span className="reports-count">{treePages.length}</span>
           </button>
+          <a className="all-reports-link" href="#/reports" onClick={() => setMenuOpen(false)}>
+            <span>All reports</span><span aria-hidden="true">→</span>
+          </a>
           {!treeOpen && activeTreeLabel && (
             <p className="tree-active-summary" aria-current="page" title={activeTreeLabel}>
               <span className="tree-active-dot" aria-hidden="true" />

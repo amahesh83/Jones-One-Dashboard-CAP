@@ -62,7 +62,7 @@ button.po-count-chart-slice:focus-visible { outline: 3px solid color-mix(in srgb
 .po-count-chart-value { color: var(--text-muted-strong); text-align: right; font-variant-numeric: tabular-nums; }
 .po-count-chart-track { grid-column: 1 / -1; display: block; height: 8px; overflow: hidden; border-radius: 5px; background: var(--line); }
 .po-count-chart-track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
-.po-overview-table-wrap { max-width: 100%; min-width: 0; margin: 10px 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+.po-overview-table-wrap { max-width: 100%; min-width: 0; margin: 10px 0; overflow-x: visible; }
 .po-overview-table { width: max-content; min-width: 100%; border-collapse: collapse; color: var(--text); font-size: 12px; }
 .po-overview-table th, .po-overview-table td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .po-overview-table th { color: var(--text-muted-strong); font-size: 12px; }
@@ -80,4 +80,8 @@ button.po-count-chart-slice:focus-visible { outline: 3px solid color-mix(in srgb
 }
 @media (max-width: 480px) { .po-count-chart-grid { grid-template-columns: 1fr; } }
 @media (max-width: 380px) { .po-overview-card, .po-overview-unavailable, .po-overview-section { padding: 11px 9px; } }
+@media (max-width: 680px) {
+  .po-overview-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
+}
+@media (max-width: 1100px) { .po-overview-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 `;

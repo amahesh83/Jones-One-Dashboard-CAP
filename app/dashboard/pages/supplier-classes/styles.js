@@ -25,7 +25,7 @@ export default `
 .supplier-classes-legend li { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .supplier-classes-legend b { margin-left: auto; color: var(--text); font-variant-numeric: tabular-nums; }
 .supplier-classes-table-hint { margin: 0 0 7px; color: var(--muted); font-size: 9px; line-height: 1.4; }
-.supplier-classes-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
+.supplier-classes-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .supplier-classes-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .supplier-classes-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .supplier-classes-table th, .supplier-classes-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
@@ -37,7 +37,9 @@ export default `
   .supplier-classes-synthetic { font-size: 11px; }
   .supplier-classes-chart-card { padding: 12px 9px; }
   .supplier-classes-bar-row { grid-template-columns: minmax(84px, 1fr) minmax(58px, .9fr) minmax(65px, .8fr); gap: 6px; font-size: 10px; }
+  .supplier-classes-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
   .supplier-classes-table { min-width: 620px; font-size: 10px; }
   .supplier-classes-table th, .supplier-classes-table td { padding: 7px; }
 }
+@media (max-width: 1100px) { .supplier-classes-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 `;

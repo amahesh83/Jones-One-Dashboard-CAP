@@ -74,11 +74,16 @@ button.home-bar-row:hover { border-color: var(--accent); background: var(--panel
 .home-legend .home-dot { width: 10px; height: 10px; }
 .home-legend-amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home-table-hint { margin: 8px 0 6px; color: var(--text-muted-strong); font-size: 9px; }
-.home-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; margin-top: var(--s3); }
+.home-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; margin-top: var(--s3); }
 .home-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .home-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .home-table th, .home-table td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
-.home-table thead th { color: var(--text-muted-strong); font-size: 10px; font-weight: 700; }
+.home-table thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; color: var(--text-muted-strong); font-size: 10px; font-weight: 700; background: var(--panel-solid); }
+.home .home-chart-table-wrap { overflow-x: visible; }
+.home .home-chart-table thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); }
+@media (max-width: 1100px) {
+  .home-table-wrap, .home .home-chart-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
+}
 .home-table .amount { text-align: right; font-variant-numeric: tabular-nums; }
 .home-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s3); }
 .home-area { display: block; width: 100%; text-align: left; cursor: pointer; font: inherit; }

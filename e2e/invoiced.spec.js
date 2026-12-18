@@ -45,8 +45,11 @@ test('card, explanation, rows and export', async ({ page }) => {
 
   const rows = page.getByRole('region', { name: 'Rows' });
   await expect(rows.getByRole('row')).toHaveCount(6); // the heading and five lines
+  // The paged rows table no longer tells users to focus and scroll it.
+  await expect(rows.getByText(/Focus and scroll this table/)).toHaveCount(0);
 
-  // The rows wrapper is a keyboard-focusable scroll region at narrow widths.
+  // The rows wrapper is a keyboard-focusable scroll region at narrow widths;
+  // it never adds a vertical scrollbar duplicating the page scroll.
   const rowsTable = page.getByRole('region', { name: 'Invoiced rows table' });
   for (const width of [680, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -58,7 +61,11 @@ test('card, explanation, rows and export', async ({ page }) => {
       scrollWidth: element.scrollWidth,
       clientWidth: element.clientWidth,
       scrollLeft: element.scrollLeft,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
     }));
+    expect(dimensions.scrollHeight, `invoiced rows vertical fit at ${width}px`)
+      .toBeLessThanOrEqual(dimensions.clientHeight + 1);
     if (width === 320) expect(dimensions.scrollWidth).toBeGreaterThan(dimensions.clientWidth);
     if (dimensions.scrollWidth > dimensions.clientWidth) {
       expect(dimensions.scrollLeft, `invoiced rows scroll at ${width}px`).toBeGreaterThan(0);
@@ -377,6 +384,30 @@ test('Rows sorts on the server with aria-sort and pages with a truthful total an
   await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 1 of 3');
   await expect(rows.getByRole('button', { name: 'Previous page' })).toBeDisabled();
   await expect(rows.getByRole('button', { name: 'Next page' })).toBeEnabled();
+
+  // At desktop width the table fits, so it has no horizontal scroll region;
+  // its column headers stick below the top bar while the page scrolls.
+  const rowsTableRegion = rows.getByRole('region', { name: 'Invoiced rows table' });
+  await expect(rowsTableRegion).not.toHaveClass(/report-rows-scroll-x/);
+  const companyHeader = rows.getByRole('columnheader', { name: 'Company' });
+  await rowsTableRegion.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+  await page.evaluate(() => globalThis.scrollBy(0, 300));
+  const sticky = await companyHeader.evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    const rect = node.getBoundingClientRect();
+    const topbar = globalThis.document.querySelector('.topbar')?.getBoundingClientRect();
+    return {
+      position: style.position,
+      top: rect.top,
+      topbarBottom: topbar ? topbar.bottom : 0,
+      backgroundColor: style.backgroundColor,
+    };
+  });
+  expect(sticky.position).toBe('sticky');
+  expect(sticky.top).toBeGreaterThanOrEqual(sticky.topbarBottom - 1);
+  expect(sticky.top).toBeLessThan(sticky.topbarBottom + 40);
+  expect(sticky.backgroundColor).toMatch(/^rgb\(/);
+  await page.evaluate(() => globalThis.scrollTo(0, 0));
   expect(requests[0].searchParams.get('$orderby')).toBe('company_code,posting_date,document_key,line_key');
   expect(requests[0].searchParams.get('$top')).toBe('50');
   expect(requests[0].searchParams.get('$skip')).toBe('0');

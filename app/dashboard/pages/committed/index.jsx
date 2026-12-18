@@ -72,7 +72,6 @@ function LinesTable({ rows }) {
     return <p role="status" className="committed-status">No Committed rows were returned for this scope. This does not establish a zero committed amount.</p>;
   }
   return <>
-    <p className="committed-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
     <div className="committed-table-wrap" role="region" aria-label="Committed rows table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
       <table className="committed-table">
         <caption className="visually-hidden">Committed rows by company and inclusive PO document date, with document and local values shown separately</caption>

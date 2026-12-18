@@ -748,7 +748,6 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       heading="Rows"
       tableLabel="Invoiced rows table"
       tableClassName="plain-table invoiced-rows-table"
-      scrollHint="Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus."
       columns={linesColumns(setSelectedRow)}
       rowKey={(row) => `${row.company_code} ${row.document_key} ${row.line_key}`}
       service={SERVICE}

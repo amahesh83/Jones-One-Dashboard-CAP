@@ -336,7 +336,7 @@ function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, on
               <td colSpan={AGE_COLUMN_COUNT} id={factsId}>
                 <div className="po-overview-age-facts">
                   <p><strong>Group facts:</strong> {valueText(row.lines)} {String(row.lines) === '1' ? 'line' : 'lines'} in age bucket {valueText(row.bucket)}; open commitment {valueText(row.open_commitment)} {valueText(row.currency)} on {valueText(row.basis)} basis.</p>
-                  <p>Detail shows the matching published line list for this company. PO item text, supplier, quantities and invoice/receipt history are not published in this mart, and the per-company line list is capped at 5,000 rows.</p>
+                  <p>Detail shows the matching published line list for this company. PO item text, supplier, quantities and invoice/receipt history are not published in this mart, and the per-company line list is capped.</p>
                 </div>
               </td>
             </tr>}
@@ -1060,7 +1060,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
               <div><dt>Outside-window lines</dt><dd>{valueText(coverage.lines_outside_window)}</dd></div>
               <div><dt>Line list truncated</dt><dd>{coverage.lines_truncated ? 'Yes' : 'No'}</dd></div>
             </dl> : <p role="status" className="po-overview-status">No coverage was returned for this group; publication state is unknown.</p>}
-            {coverage?.lines_truncated && <p className="po-overview-hint">The published line list for this company is capped at 5,000 rows; lines beyond the sorted prefix are not available in this detail.</p>}
+            {coverage?.lines_truncated && <p className="po-overview-hint">The published line list for this company is capped; lines beyond the sorted prefix are not available in this detail.</p>}
             <p className="po-overview-hint">Shows the published commitment-ageing line list only. PO item text, supplier, quantities and invoice/receipt history are not published in this data.</p>
           </section>
           <section className="po-overview-card" aria-label="Matching PO ageing lines">

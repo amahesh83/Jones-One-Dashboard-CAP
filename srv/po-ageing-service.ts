@@ -8,7 +8,8 @@ import { chosenCompanies, namesAllowed, refuse } from './scope.ts';
 import { checkVersion, liveVersion } from './summary.ts';
 
 const MEASURE = 'commitment-ageing';
-const MAX_LINE_ROWS = 5000;
+// config/commitment-ageing.json row_cap; test/po-ageing-key.test.js keeps the two equal.
+export const LINE_ROW_CAP = 5000;
 const NOT_FOUND = 'Ageing group not found';
 
 // Keep in step with app/dashboard/po-ageing-key.js: the packaged srv bundle
@@ -106,6 +107,7 @@ async function detail(db: any, req: any) {
   const user = req.user;
   const data = req.data ?? {};
 
+  // Refused reads fail before any scoped read and write no query audit row: nothing was read or disclosed.
   const companies = await chosenCompanies(db, user.id, data.companies);
   const group = decodeGroupKey(data.group);
   if (!group) return notFound();
@@ -145,7 +147,7 @@ async function detail(db: any, req: any) {
       bucket: group.bucket, [currencyColumn]: group.currency,
     })
     .orderBy('document_key', 'line_key')
-    .limit(MAX_LINE_ROWS));
+    .limit(LINE_ROW_CAP));
 
   const answer: Record<string, unknown> = {
     version: live.version,

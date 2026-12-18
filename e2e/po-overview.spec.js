@@ -641,6 +641,74 @@ test('ageing group journey: View those POs opens the detail route and Back resto
   expect(mock.reads.some((read) => read.key === 'poAgeingDetail')).toBe(true);
 });
 
+test('browser Back from ageing detail restores filters, expanded group, sort, page, scroll and focus', async ({ page }) => {
+  const manyGroups = Array.from({ length: 30 }, (_, i) => ({
+    version: 12, company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', category: 'PO',
+    bucket: `B${String(i).padStart(2, '0')}`, open_commitment: `${i}.000000`, lines: 1,
+  }));
+  const mock = await mockServices(page, {
+    data: { ...fixtures, ageGroups: manyGroups },
+    onDetail: (url) => {
+      const request = detailRequest(url);
+      return request?.group ? { json: detailForGroup(request.group) } : null;
+    },
+  });
+  await openOverview(page);
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+  await panel.getByRole('region', { name: 'PO count coverage' })
+    .getByRole('button', { name: /S001 2 documents, Distinct eligible PO documents/ }).click();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
+
+  const ageing = page.getByRole('region', { name: 'Age of open POs' });
+  await ageing.getByLabel('Sort age groups').selectOption('bucket');
+  await ageing.getByRole('button', { name: 'Next page' }).click();
+  await expect(ageing.getByText('Page 2 of 2')).toBeVisible();
+  await ageing.getByRole('button', { name: 'Expand group S001 DOCUMENT EUR PO B25' }).click();
+  await expect(ageing.getByText(/Group facts:/)).toBeVisible();
+  const viewButton = ageing.getByRole('button', { name: 'View those POs for S001 DOCUMENT EUR PO B25' });
+  await viewButton.scrollIntoViewIfNeeded();
+  await viewButton.focus();
+  expect(await page.evaluate(() => globalThis.scrollY)).toBeGreaterThan(0);
+  await viewButton.click();
+
+  const detail = page.getByRole('region', { name: 'PO ageing detail' });
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('region', { name: 'Ageing line list' })
+    .getByRole('cell', { name: '4500000099', exact: true })).toBeVisible();
+  const saved = await page.evaluate(() => {
+    const storage = globalThis.sessionStorage;
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key?.startsWith('jod-po-overview-age-list:')) return JSON.parse(storage.getItem(key));
+    }
+    return null;
+  });
+  expect(saved).toMatchObject({
+    tab: 'rows',
+    filters: { company_code: 'S001', label: 'Company S001' },
+    sort: 'bucket',
+    page: 1,
+  });
+  expect(saved.expandedGroup).toBeTruthy();
+  expect(saved.focusTarget).toMatch(/^po-age-view:/);
+  expect(saved.scroll).toBeGreaterThan(0);
+
+  await page.goBack();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
+  const restored = page.getByRole('region', { name: 'Age of open POs' });
+  await expect(restored.getByLabel('Sort age groups')).toHaveValue('bucket');
+  await expect(restored.getByText('Page 2 of 2')).toBeVisible();
+  await expect(restored.getByText(/Group facts:/)).toBeVisible();
+  await expect(restored.getByRole('button', { name: 'Collapse group S001 DOCUMENT EUR PO B25' }))
+    .toHaveAttribute('aria-expanded', 'true');
+  await expect(restored.getByRole('button', { name: 'View those POs for S001 DOCUMENT EUR PO B25' })).toBeFocused();
+  await expect.poll(() => page.evaluate(() => globalThis.scrollY)).toBe(saved.scroll);
+  expect(decodeURIComponent(await page.evaluate(() => globalThis.location.hash))).not.toContain('ageGroup=');
+  expect(mock.reads.some((read) => read.key === 'poAgeingDetail')).toBe(true);
+});
+
 test('a copied ageing link rechecks company access and fails generically for another company', async ({ page }) => {
   const key = encodeGroupKey({
     measure: 'commitment-ageing', company_code: 'S002', basis: 'DOCUMENT', currency: 'EUR',

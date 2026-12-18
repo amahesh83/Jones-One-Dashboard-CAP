@@ -19,24 +19,46 @@ const vendorRows = [
   { version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31', vendor_code: 'V200', currency: 'EUR', po_count: 7 },
 ];
 
-async function mockPoCounts(page, { failPinnedVendorOnce = false } = {}) {
+async function mockPoCounts(page, { failPinnedVendorOnce = false, omitCount = false, vendorData = vendorRows } = {}) {
   const requests = [];
   let failed = false;
   await page.route(/\/odata\/v4\/po-counts\//, async (route) => {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);
     requests.push({ path, search: url.searchParams });
-    if (path.endsWith('/Companies')) {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: companyRows }) });
-      return;
-    }
-    if (path.endsWith('/Vendors')) {
-      if (failPinnedVendorOnce && !failed && url.searchParams.get('expected_version') === '7') {
+    if (path.endsWith('/Companies') || path.endsWith('/Vendors')) {
+      const vendor = path.endsWith('/Vendors');
+      if (vendor && failPinnedVendorOnce && !failed && url.searchParams.get('expected_version') === '7') {
         failed = true;
         await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published version changed' } }) });
         return;
       }
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: vendorRows }) });
+      let rows = vendor ? vendorData : companyRows;
+      const filter = url.searchParams.get('$filter');
+      if (filter) {
+        const match = /company_code eq '([^']*)'/.exec(filter);
+        if (match) rows = rows.filter((row) => row.company_code === match[1]);
+      }
+      const orderBy = url.searchParams.get('$orderby');
+      if (orderBy) {
+        const keys = orderBy.split(',').map((part) => {
+          const [field, direction] = part.trim().split(/\s+/);
+          return { field, descending: direction === 'desc' };
+        });
+        rows = [...rows].sort((left, right) => {
+          for (const { field, descending } of keys) {
+            if (left[field] === right[field]) continue;
+            return (left[field] < right[field] ? -1 : 1) * (descending ? -1 : 1);
+          }
+          return 0;
+        });
+      }
+      const total = rows.length;
+      const skip = Number(url.searchParams.get('$skip') ?? 0);
+      const top = Number(url.searchParams.get('$top') ?? 200);
+      const body = { value: rows.slice(skip, skip + top) };
+      if (!omitCount && url.searchParams.get('$count') === 'true') body['@odata.count'] = total;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
       return;
     }
     if (path.includes('/exportCompanies(')) {
@@ -66,13 +88,13 @@ async function openScope(page) {
 
 async function openPoCounts(page) {
   await page.goto('/');
+  await page.evaluate(() => { globalThis.location.hash = '#/report/po-counts'; });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-01-31');
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/po-counts'; });
   await expect(page.getByRole('region', { name: 'Purchase order counts' })).toBeVisible();
 }
 
@@ -124,10 +146,10 @@ test('PO counts keep headers, lines, vendor currencies and service coverage dist
     const dimensions = await panel.evaluate((element) => ({
       width: element.clientWidth,
       scrollWidth: element.scrollWidth,
-      table: element.querySelector('.po-counts-table-wrap'),
+      table: element.querySelector('.report-rows-table-wrap'),
     }));
     expect(dimensions.scrollWidth, `PO counts page at ${width}px`).toBeLessThanOrEqual(dimensions.width);
-    for (const table of await panel.locator('.po-counts-table-wrap').all()) {
+    for (const table of await panel.locator('.report-rows-table-wrap').all()) {
       const scrollWidth = await table.evaluate((element) => element.scrollWidth);
       const clientWidth = await table.evaluate((element) => element.clientWidth);
       expect(scrollWidth).toBeGreaterThan(clientWidth);
@@ -214,10 +236,9 @@ test('tabs keep exports separate and a company bar slice filters Companies and V
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2025-01-01 – 2025-01-31 23 145' })).toBeVisible();
-  await expect.poll(() => requests
+  await expect.poll(() => [...new Set(requests
     .filter(({ path, search }) => (path.endsWith('/Companies') || path.endsWith('/Vendors')) && search.get('$filter')?.includes("company_code eq 'S001'"))
-    .map(({ path }) => path.split('/').at(-1))
-    .sort()).toEqual(['Companies', 'Vendors']);
+    .map(({ path }) => path.split('/').at(-1)))].sort()).toEqual(['Companies', 'Vendors']);
   const slicedVendors = requests.filter(({ path, search }) => path.endsWith('/Vendors') && search.get('$filter')?.includes("company_code eq 'S001'"));
   expect(slicedVendors.length).toBeGreaterThan(0);
 
@@ -236,4 +257,74 @@ test('tabs keep exports separate and a company bar slice filters Companies and V
 
   await page.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('button', { name: 'Export CSV for company counts' })).toBeVisible();
+});
+
+test('PO counts shared rows tables sort on the server with stable tie-breaks and show totals only from @odata.count', async ({ page }) => {
+  const requests = await mockPoCounts(page);
+  await openPoCounts(page);
+  const panel = page.getByRole('region', { name: 'Purchase order counts' });
+  const companyTable = panel.getByRole('region', { name: 'Company PO count rows' });
+  const vendorTable = panel.getByRole('region', { name: 'Vendor PO count rows' });
+
+  await expect(panel.getByText('Showing 1–1 of 1 rows')).toBeVisible();
+  await expect(panel.getByText('Showing 1–3 of 3 rows')).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: /vendor name/i })).toHaveCount(0);
+
+  const tableReads = requests.filter(({ path, search }) => (path.endsWith('/Companies') || path.endsWith('/Vendors'))
+    && search.get('$count') === 'true');
+  expect(tableReads.length).toBeGreaterThanOrEqual(2);
+  for (const { search } of tableReads) {
+    expect(search.get('companies')).toBe('S001');
+    expect(search.get('expected_version')).toBe('7');
+    expect(search.get('$top')).toBe('50');
+    expect(search.get('$skip')).toBe('0');
+  }
+  const companyRead = tableReads.find(({ path }) => path.endsWith('/Companies'));
+  const vendorRead = tableReads.find(({ path }) => path.endsWith('/Vendors'));
+  expect(companyRead.search.get('$orderby')).toBe('company_code');
+  expect(vendorRead.search.get('$orderby')).toBe('company_code,vendor_code,currency');
+  await expect(companyTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(vendorTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+
+  await companyTable.getByRole('button', { name: 'PO headers' }).click();
+  await expect.poll(() => requests.filter(({ path, search }) => path.endsWith('/Companies')
+    && search.get('$orderby') === 'po_headers,company_code').length).toBeGreaterThan(0);
+  await expect(companyTable.getByRole('columnheader', { name: 'PO headers' })).toHaveAttribute('aria-sort', 'ascending');
+  await companyTable.getByRole('button', { name: 'PO headers' }).click();
+  await expect.poll(() => requests.filter(({ path, search }) => path.endsWith('/Companies')
+    && search.get('$orderby') === 'po_headers desc,company_code').length).toBeGreaterThan(0);
+  await expect(companyTable.getByRole('columnheader', { name: 'PO headers' })).toHaveAttribute('aria-sort', 'descending');
+
+  await vendorTable.getByRole('button', { name: 'Distinct ORDERED POs' }).click();
+  await expect.poll(() => requests.filter(({ path, search }) => path.endsWith('/Vendors')
+    && search.get('$orderby') === 'po_count,company_code,vendor_code,currency').length).toBeGreaterThan(0);
+  await expect(vendorTable.getByRole('columnheader', { name: 'Distinct ORDERED POs' })).toHaveAttribute('aria-sort', 'ascending');
+});
+
+test('PO counts tables never invent a total when the server returns no @odata.count', async ({ page }) => {
+  await mockPoCounts(page, { omitCount: true });
+  await openPoCounts(page);
+  const panel = page.getByRole('region', { name: 'Purchase order counts' });
+  await expect(panel.getByRole('row', { name: 'S001 V200 EUR 2025-01-01 – 2025-01-31 7' })).toBeVisible();
+  await expect(panel.getByText('Showing 3 rows on page 1')).toBeVisible();
+  await expect(panel.getByText(/of 3 rows/)).toHaveCount(0);
+});
+
+test('PO counts rows pages on the server with the real @odata.count total', async ({ page }) => {
+  const manyVendors = Array.from({ length: 60 }, (_, index) => ({
+    version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31',
+    vendor_code: `V${String(index + 1).padStart(3, '0')}`, currency: 'EUR', po_count: index + 1,
+  }));
+  const requests = await mockPoCounts(page, { vendorData: manyVendors });
+  await openPoCounts(page);
+  const panel = page.getByRole('region', { name: 'Purchase order counts' });
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const vendorTable = panel.getByRole('region', { name: 'Vendor PO count rows' });
+  await expect(vendorTable.getByText('Showing 1–50 of 60 rows')).toBeVisible();
+  await expect(vendorTable.getByText('Page 1 of 2')).toBeVisible();
+  await vendorTable.getByRole('button', { name: 'Next page' }).click();
+  await expect(vendorTable.getByText('Showing 51–60 of 60 rows')).toBeVisible();
+  await expect(vendorTable.getByRole('row', { name: 'S001 V060 EUR 2025-01-01 – 2025-01-31 60' })).toBeVisible();
+  expect(requests.some(({ path, search }) => path.endsWith('/Vendors')
+    && search.get('$count') === 'true' && search.get('$skip') === '50')).toBe(true);
 });

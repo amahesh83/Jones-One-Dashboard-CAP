@@ -1,14 +1,13 @@
 export default `
 .invoiced-by-company { min-width: 0; }
-.invoiced-by-company-head h2 { margin: 0 0 6px; font-size: 19px; }
-.invoiced-by-company-head .eyebrow { margin: 0 0 6px; }
-.invoiced-by-company-definition { max-width: 720px; margin: 0 0 14px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.invoiced-by-company .report-frame { min-width: 0; }
 .invoiced-by-company-scope { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; margin: 0 0 14px; padding: 11px 14px; }
 .invoiced-by-company-scope p { margin: 0; color: var(--text); font-size: 12px; line-height: 1.5; }
 .invoiced-by-company-scope strong { font-weight: 700; }
 .invoiced-by-company-scope-basis { color: var(--muted); }
 .invoiced-by-company-meta, .invoiced-by-company-hint, .invoiced-by-company-partial,
-.invoiced-by-company-status, .invoiced-by-company-eur-note { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.invoiced-by-company-status, .invoiced-by-company-eur-note, .invoiced-by-company-row-count,
+.invoiced-by-company-exports-note { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .invoiced-by-company-error { color: var(--bad); font-size: 11px; line-height: 1.5; }
 .invoiced-by-company-error button { min-height: 30px; padding: 0 9px; border: 1px solid var(--border2); border-radius: 7px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 10px; font-weight: 600; }
 .invoiced-by-company-chips { margin-bottom: 10px; }

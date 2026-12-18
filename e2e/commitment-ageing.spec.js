@@ -84,21 +84,38 @@ async function mockAgeing(page, options = {}) {
   return { requests, initial, later, pendingExport, sliceGate };
 }
 
+async function openFilterDialog(page) {
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(filterDialog).toBeVisible();
+  return filterDialog;
+}
+
 async function openScope(page) {
-  const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await expect(bar).toBeVisible();
+  await expect(page.locator('.scope-summary')).toHaveCount(0);
+  return openFilterDialog(page);
 }
 
 async function openAgeing(page, companies = ['S001', 'S002'], dates = true) {
   await page.goto('/'); await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await openScope(page);
-  if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
-  else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
-  if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-03-31'); }
-  await page.getByRole('button', { name: 'Show' }).click();
+  const dialog = await openScope(page);
+  if (!companies.length) {
+    await dialog.getByRole('radio', { name: 'All companies' }).check();
+  } else {
+    await dialog.getByRole('radio', { name: 'Selected companies' }).check();
+    for (const company of companies) await dialog.getByRole('checkbox', { name: company }).check();
+  }
+  if (dates) {
+    await dialog.getByLabel('Period').selectOption('Custom');
+    await dialog.getByLabel('Posted from').fill('2026-01-01');
+    await dialog.getByLabel('Posted to').fill('2026-03-31');
+  }
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
   await page.evaluate(() => { globalThis.location.hash = '#/report/commitment-ageing'; });
   await expect(page.getByRole('region', { name: 'Commitment Ageing report' })).toBeVisible();
 }
@@ -272,8 +289,12 @@ test('empty scope has unknown version; an observed zero is shown as a row', asyn
   await expect(panel.getByText(/No row version was returned for this empty scope/)).toBeVisible();
   await expect(panel.getByText(/No coverage rows were returned/)).toBeVisible(); await expect(panel.getByText(/No age-bucket groups were returned/)).toBeVisible();
   await expect(panel.getByRole('button', { name: /CSV|Excel/ })).toHaveCount(0); await expect(panel.getByText('$0')).toHaveCount(0);
-  await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
-  await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
+  const dialog = await openFilterDialog(page);
+  await dialog.getByRole('radio', { name: 'Selected companies' }).check();
+  await dialog.getByRole('checkbox', { name: 'S001' }).uncheck();
+  await dialog.getByRole('checkbox', { name: 'S002' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(panel.getByText('Data version 12')).toBeVisible(); await expect(panel.getByRole('row', { name: 'S002 LOCAL GBP NB 61-90 0.000000 1' })).toBeVisible();
   await expect(panel.getByRole('figure', { name: 'S002 · LOCAL · GBP · NB' }).getByText('0.000000 GBP')).toBeVisible();
   expect(mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'))).toHaveLength(4);
@@ -329,8 +350,12 @@ test('changing company scope cancels a pending later page', async ({ page }) => 
   const mock = await mockAgeing(page, { groups, holdNextPage: true }); await openAgeing(page, ['S001'], false);
   const panel = page.getByRole('region', { name: 'Commitment Ageing report' }); await page.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('region', { name: 'Commitment Ageing groups rows', exact: true }).getByRole('button', { name: 'Next page' }).click(); await mock.later.started;
-  await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
-  await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
+  const dialog = await openFilterDialog(page);
+  await dialog.getByRole('radio', { name: 'Selected companies' }).check();
+  await dialog.getByRole('checkbox', { name: 'S001' }).uncheck();
+  await dialog.getByRole('checkbox', { name: 'S002' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => globalThis.abortedAgeingPages)).toEqual(['50']);
   await expect(panel.getByText('Applied company scope: S002')).toBeVisible(); await expect(panel.getByRole('row', { name: /S002 DOCUMENT JPY NB 91\+/ })).toBeVisible();
   expect(mock.requests.filter(({ path }) => path.endsWith('/Coverage')).at(-1).query.get('companies')).toBe('S002'); mock.later.release();

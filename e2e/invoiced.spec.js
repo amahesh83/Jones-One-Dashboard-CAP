@@ -1,4 +1,4 @@
-// Smoke test: choose companies, see the card, its explanation and the rows, and export them.
+// Smoke test: choose companies, see the card, its standard notes and calculation, the rows, and export them.
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
@@ -34,8 +34,14 @@ test('card, explanation, rows and export', async ({ page }) => {
   await expect(card.getByRole('cell', { name: 'BHD' }).first()).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Invoiced', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(card.getByText(/PO and non-PO origins stay separate/)).toBeVisible();
+  await expect(card.getByText('How is this calculated?')).toHaveCount(1);
   await card.getByText('How is this calculated?').click();
   await expect(card.getByText(/Data version 1,/)).toBeVisible();
+  await expect(card.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(card.getByText(/down payments are not invoices/i)).toBeVisible();
+  await expect(card.getByText('Date rule', { exact: true })).toBeVisible();
+  await expect(card.getByText('As of', { exact: true })).toBeVisible();
 
   const rows = page.getByRole('region', { name: 'Rows' });
   await expect(rows.getByRole('row')).toHaveCount(6); // the heading and five lines

@@ -82,7 +82,7 @@ export const REPORT_NOTES = {
       valuation: 'Each goods receipt event is valued at the current PO price (quantity times PO net price divided by price unit), not the SAP-posted receipt value; document and local currencies are kept separate with no fallback field or fallback rate. Credits subtract and debits add.',
       exclusions: 'A receipt that cannot be valued (blank PO currency, no usable PO rate, or receipt history currency not the company currency) is listed, never counted and never silently dropped; a line outside the PO ledger eligibility or listed as unknown category is out.',
       dateRule: 'Posting date; the optional scope range filters posting_date inclusively, and exports use the same scope dates.',
-      asOf: NOT_AVAILABLE,
+      asOf: 'Published data version (Events.version).',
     },
   },
   'po-counts': {

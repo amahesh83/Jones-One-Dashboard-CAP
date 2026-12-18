@@ -729,9 +729,11 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
   }
 }
 
-/* Shared hover timing (160-240ms) */
+/* Shared hover timing (160-240ms). Chips set foreground and background from
+   theme tokens, so they change colour instantly with the theme rather than
+   animating through an intermediate low-contrast pair. */
 .nav-link, .report-link, .area-name, .area-toggle, .button, .icon-button, .btn,
-.chip, .tab, .report-card, .upcoming-link, .admin-hub-list button,
+.tab, .report-card, .upcoming-link, .admin-hub-list button,
 .palette-results button, .supplier-class-error button, .po-counts-exports button,
 .received-exports button, .open-commitment-exports button, .data-table tbody tr {
   transition:

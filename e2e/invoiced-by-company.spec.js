@@ -378,3 +378,58 @@ test('a generic failure shows an alert with Refresh report and retrying loads th
   await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document EUR PO 42.50 2' })).toBeVisible();
   expect(attempts).toBe(2);
 });
+
+test('Rows tab shows the full summary totals table with a visible row count and makes no new read', async ({ page }) => {
+  const invoicedRequests = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/odata/v4/invoiced/')) invoicedRequests.push(request.url());
+  });
+  const totals = [
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '-9007199254740993.125', lines: 1 },
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'NON_PO', total: '9007199254740993.126', lines: 1 },
+    { company_code: 'S001', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '55.50', lines: 3 },
+  ];
+  await mockSummary(page, {
+    readiness: 'ready', version: 1, covered_from: '2026-01-01', covered_to: '2026-01-31',
+    not_published: [], totals,
+  });
+  const panel = await openReport(page);
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  await expect(panel.getByRole('table')).toHaveCount(1);
+
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByText('Showing 3 summary row(s) from the published summary.')).toBeVisible();
+  const table = panel.getByRole('region', { name: 'Rows' }).getByRole('table');
+  await expect(table.getByRole('row')).toHaveCount(totals.length + 1);
+  for (const item of totals) {
+    const cells = [item.company_code, basisLabel(item.basis), item.currency,
+      originLabel(item.origin), item.total, String(item.lines)];
+    await expect(table.getByRole('row', { name: cells.join(' ') })).toBeVisible();
+  }
+  await expect.poll(() => invoicedRequests.length).toBe(1);
+  expect(invoicedRequests[0]).toContain('/odata/v4/invoiced/summary(');
+});
+
+test('Exports tab states the summary has no export and points to the Invoiced Lines export', async ({ page }) => {
+  await mockSummary(page, {
+    readiness: 'ready', version: 1, covered_from: '2026-01-01', covered_to: '2026-01-31',
+    not_published: [],
+    totals: [
+      { company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '42.50', lines: 2 },
+    ],
+  });
+  const panel = await openReport(page);
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('heading', { name: 'Exports' })).toBeVisible();
+  await expect(panel.getByText(/The Invoiced summary service declares no export function/)).toBeVisible();
+  const link = panel.getByRole('link', { name: 'Invoiced report' });
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute('href', '#/report/invoiced');
+  await expect(panel.getByRole('button', { name: /Export CSV|Export Excel/ })).toHaveCount(0);
+});

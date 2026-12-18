@@ -33,6 +33,9 @@ const FRAME_STYLES = `
 .report-frame-drawer .drawer-body h3:first-child { margin-top: 0; }
 .report-frame-drawer .facts span { color: var(--muted); }
 .report-frame-foot { margin-top: var(--s6); }
+/* Column headers stay with the page's one vertical scroll inside the table
+   region; wrappers that genuinely need horizontal scrolling keep only that. */
+.report-frame table thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); }
 `;
 
 export function ReportFrame({

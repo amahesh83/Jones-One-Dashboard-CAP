@@ -262,6 +262,12 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await page.goForward();
   await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
 
+  // The rail's explicit All reports link opens the grouped Reports library.
+  await expect(page.getByRole('link', { name: 'All reports' })).toHaveAttribute('href', '#/reports');
+  await page.getByRole('link', { name: 'All reports' }).click();
+  await expect(page).toHaveURL(/#\/reports$/);
+  await expect(page.getByRole('heading', { name: 'Reports', exact: true, level: 1 })).toBeVisible();
+
   await page.evaluate(() => { globalThis.location.hash = '#/no-such-page'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
@@ -561,18 +567,19 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await expect(page).toHaveURL(/#\/area\/suppliers$/);
   await expect(reportsNav.getByRole('button', { name: 'Suppliers', exact: true })).toHaveAttribute('aria-current', 'page');
 
-  // A report route auto-expands its parent, keeps the group the user opened
-  // and marks the exact report current.
+  // A report route auto-expands its parent, collapses every other group and
+  // marks the exact report current.
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Expand Suppliers reports' })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: 'Collapse Payables reports' })).toHaveAttribute('aria-expanded', 'true');
   await expect(reportsNav.getByRole('button', { name: 'Invoiced', exact: true })).toHaveAttribute('aria-current', 'page');
 
-  // Opened groups persist across a reload.
+  // The active group stays open across a reload; the others stay collapsed.
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Expand Suppliers reports' })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: 'Collapse Payables reports' })).toHaveAttribute('aria-expanded', 'true');
 
   // Collapsing the desktop tree still shows the active parent and page.
@@ -587,16 +594,26 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await expect(reportsNav).toBeVisible();
   await expect(reportsNav.getByRole('button', { name: 'Invoiced', exact: true })).toHaveAttribute('aria-current', 'page');
 
-  // All groups open: the long tree scrolls inside the rail, not the page.
-  for (const area of ['Procurement', 'Projects & subcontracts', 'Group finance']) {
-    await page.getByRole('button', { name: `Expand ${area} reports` }).click();
-  }
+  // Only one group is open at a time: opening another collapses the rest.
+  await page.getByRole('button', { name: 'Expand Procurement reports' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse Procurement reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Expand Payables reports' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#area-reports-payables')).toHaveCount(0);
+
+  // The rail and its tree have no scrollbar of their own: they scroll with
+  // the page, which owns the one vertical scroll.
   const scrollState = await reportsNav.evaluate((node) => {
     const style = globalThis.getComputedStyle(node);
-    return { overflowY: style.overflowY, scrollHeight: node.scrollHeight, clientHeight: node.clientHeight };
+    const sidebar = node.closest('.sidebar');
+    return {
+      navOverflowY: style.overflowY,
+      sidebarOverflowY: sidebar ? globalThis.getComputedStyle(sidebar).overflowY : null,
+      sidebarPosition: sidebar ? globalThis.getComputedStyle(sidebar).position : null,
+    };
   });
-  expect(scrollState.overflowY).toBe('auto');
-  expect(scrollState.scrollHeight).toBeGreaterThan(scrollState.clientHeight);
+  expect(['auto', 'scroll']).not.toContain(scrollState.navOverflowY);
+  expect(['auto', 'scroll']).not.toContain(scrollState.sidebarOverflowY);
+  expect(scrollState.sidebarPosition).not.toBe('fixed');
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 
   // Corrupt storage falls back safely instead of breaking the rail.
@@ -628,6 +645,73 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await page.keyboard.press('Enter');
   await expect(page.getByRole('navigation', { name: 'Registered reports' })).toBeVisible();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+});
+
+test('scope picker and company list add no nested scroll and keep opaque surfaces in both themes', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.addScriptTag({ content: axe.source });
+
+  // The desktop rail sits in the page flow, not as a fixed nested scroller.
+  const rail = page.locator('.sidebar');
+  expect(await rail.evaluate((node) => globalThis.getComputedStyle(node).position)).not.toBe('fixed');
+  const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
+  expect(['auto', 'scroll']).not.toContain(
+    await reportsNav.evaluate((node) => globalThis.getComputedStyle(node).overflowY),
+  );
+
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.company-list')).toBeVisible();
+
+  // The scope picker is an opaque surface, not glass over report text.
+  const popoverSurface = await scopePopover.evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    return {
+      backgroundColor: style.backgroundColor,
+      backgroundImage: style.backgroundImage,
+      backdropFilter: style.backdropFilter || style.webkitBackdropFilter || 'none',
+    };
+  });
+  expect(popoverSurface.backgroundColor).toMatch(/^rgb\(/);
+  expect(popoverSurface.backgroundImage).toBe('none');
+  expect(popoverSurface.backdropFilter).toBe('none');
+
+  // The company list grows inside the popover's single scroll context; it
+  // has no separate scrollbar or clipped max height of its own.
+  const listBox = await scopePopover.locator('.company-list').evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    return {
+      overflowX: style.overflowX,
+      overflowY: style.overflowY,
+      maxHeight: style.maxHeight,
+      scrollHeight: node.scrollHeight,
+      clientHeight: node.clientHeight,
+    };
+  });
+  expect(['auto', 'scroll']).not.toContain(listBox.overflowX);
+  expect(['auto', 'scroll']).not.toContain(listBox.overflowY);
+  expect(listBox.maxHeight).toBe('none');
+  expect(listBox.scrollHeight).toBeLessThanOrEqual(listBox.clientHeight + 1);
+  const inputSurface = await scopePopover.getByLabel('Search companies')
+    .evaluate((node) => globalThis.getComputedStyle(node).backgroundColor);
+  expect(inputSurface).toMatch(/^rgb\(/);
+
+  expect(await violations(scopePopover)).toEqual([]);
+
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await page.waitForFunction(() => {
+    const popover = globalThis.document.querySelector('.scope-popover');
+    return popover && globalThis.getComputedStyle(popover).backgroundColor === 'rgb(24, 40, 61)';
+  });
+  expect(await violations(scopePopover)).toEqual([]);
+  await page.keyboard.press('Escape');
 });
 
 test('snapshot report shows its as-of date beside the title and marks unsupported period and currency not applied', async ({ page }) => {

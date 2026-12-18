@@ -74,7 +74,7 @@ const CALC = {
   ],
   receipt: [
     'Valuation: each included goods receipt event is valued at the current PO price and converted with the PO rate; credits subtract. Document and local currency amounts stay separate.',
-    'Exclusions: receipts that cannot be valued are listed rather than counted, and only lines eligible in the PO ledger are included.',
+    'Exclusions: receipt events are limited to the configured PO categories (default purchase orders) and goods receipts on lines the PO ledger does not exclude as unknown category. Negative net and history currency on the PO line do not drop a receipt. Receipts that cannot be valued (blank PO currency, no usable PO rate, or a history currency mismatch) are listed rather than counted.',
     'Date rule: posting date, using the dashboard date range on the Received report. This page itself does not load receipt rows.',
   ],
   lifecycle: [
@@ -259,7 +259,7 @@ function EmptyNote({ slice }) {
   </p>;
 }
 
-function Card({ name, title, level = 2, note, asOf, calculation, state, retry, preview, rowCounts, slice, children }) {
+function Card({ name, title, level = 2, note, asOf, calculation, state, retry, preview, rowCounts, slice, loadingName, children }) {
   const conflict = state.error && isConflict(state.error.error);
   const unpublished = state.error?.error?.code === 'SourceNotPublished';
   const Heading = level === 3 ? 'h3' : 'h2';
@@ -272,7 +272,7 @@ function Card({ name, title, level = 2, note, asOf, calculation, state, retry, p
       {asOfText && <p className="po-overview-asof">{asOfText}</p>}
     </div>
     {calculation && <HowCalculated lines={calculation} />}
-    {state.loading && <p role="status" className="po-overview-status">Loading {name.toLowerCase()}…</p>}
+    {state.loading && <p role="status" className="po-overview-status">Loading {loadingName ?? name.toLowerCase()}…</p>}
     {unpublished && state.error.kind === 'load' ? <UnpublishedStatus /> : state.error && <p role="alert" className="po-overview-error">
       {unpublished ? 'The publication is no longer available. Previous values and exports are withheld. '
         : conflict ? 'This service version changed. Its previous values and exports are withheld. '
@@ -302,6 +302,19 @@ function ageingAsOf(state) {
   const dates = [...new Set((state.data.coverage?.rows ?? []).map((row) => row.business_date).filter(Boolean))];
   if (!dates.length) return 'As of: no business date returned';
   return `As of ${dates.join(', ')} (workspace business date${dates.length > 1 ? 's' : ''})`;
+}
+
+function countsCoverage(state) {
+  if (state.loading) return 'Service coverage: loading publication coverage dates…';
+  if (state.error || !state.data) return 'Service coverage: — (no as-of date is returned)';
+  const rows = state.data.rows ?? [];
+  const ranges = [...new Set(rows
+    .filter((row) => row.date_from || row.date_to)
+    .map((row) => `${row.date_from ?? 'not returned'} to ${row.date_to ?? 'not returned'}`))];
+  if (!ranges.length) return 'Service coverage: no coverage dates returned (no as-of date is returned)';
+  const shown = ranges.slice(0, 3).join('; ');
+  const extra = ranges.length > 3 ? `; plus ${ranges.length - 3} more coverage ranges in the table` : '';
+  return `Service coverage: ${shown}${extra} (publication coverage dates, not an as-of date)`;
 }
 
 function FrontDoorHeadline({ states }) {
@@ -501,7 +514,7 @@ function Page({ view }) {
 
   const countsCard = <Card name="PO count coverage" title="PO counts"
     note="Distinct purchase orders and their eligible lines by company, plus distinct ordered purchase orders by supplier and currency, kept separate. This page shows the company counts only; supplier counts are on the PO counts report, and the header count is distinct documents in the eligible line population, not stand-alone purchase order header rows."
-    calculation={CALC.counts} state={states.counts} retry={retry}
+    asOf={countsCoverage} calculation={CALC.counts} state={states.counts} retry={retry}
     preview={(data) => firstPage(data.rows, 'company row', 'company rows')}
     rowCounts={(data) => data.rows.length} slice={slice}>
     {(data) => countsContent(data)}
@@ -516,7 +529,8 @@ function Page({ view }) {
     {(data) => commitmentContent(data)}
   </Card>;
 
-  const ageingCard = <Card name="Commitment Ageing" title="Age of open POs" level={3}
+  const ageingCard = <Card name="Age of open POs" title="Age of open POs" level={3}
+    loadingName="age of open POs"
     note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. The supporting PO line list is not available yet, so this page cannot yet open those POs.`}
     asOf={ageingAsOf} calculation={CALC.ageing} state={states.ageing} retry={retry}
     preview={(data) => `Coverage: ${firstPage(data.coverage.rows, 'company row', 'company rows')} Groups: ${firstPage(data.groups.rows, 'age group', 'age groups')}`}

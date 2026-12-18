@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // Invoiced by company (Group finance): per-company invoiced totals from the
 // published summary only. Amounts arrive as exact decimal text and are shown
@@ -13,6 +14,7 @@ import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const PREFIX = 'invoiced-by-company';
+const INVOICED_BY_COMPANY_NOTES = notesFor('invoiced-by-company');
 
 async function readSummary(view, signal) {
   const response = await fetch(`${SERVICE}summary(companies=${text(view.companies)}${dated(view)})`, { signal });
@@ -307,13 +309,24 @@ function Page({ view }) {
     </>
   ) : null;
 
+  const calculation = [
+    ...calculationLines(INVOICED_BY_COMPANY_NOTES),
+    ...(data ? [{
+      label: 'Data version',
+      text: covered !== 'unavailable'
+        ? `Data version ${version}, covering ${covered}.`
+        : `Data version ${version}; published coverage is unavailable.`,
+    }] : []),
+  ];
+
   return (
     <div className={PREFIX}>
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Invoiced by company report"
         eyebrow="Group finance / report"
-        definition="Supplier invoices by company, one basis and currency at a time. PO and No PO amounts stay separate bars; nothing is converted and nothing is combined across companies or currencies."
+        definition={INVOICED_BY_COMPANY_NOTES.definition}
+        calculation={calculation}
         scopeBar={<AppliedScope view={view} />}
         headline={headline}
         tab={tab}

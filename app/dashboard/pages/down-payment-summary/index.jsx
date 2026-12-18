@@ -1,10 +1,12 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
+const DOWN_PAYMENT_SUMMARY_NOTES = notesFor('down-payment-summary');
 const PAGE_SIZE = 200;
 const COLUMNS = {
   Coverage: ['version', 'company_code', 'period_from', 'period_through', 'running_from', 'running_through', 'chain_rows', 'document_rows', 'segment_rows'],
@@ -393,13 +395,21 @@ function Page({ view }) {
     </>
   );
 
+  const calculation = [
+    ...calculationLines(DOWN_PAYMENT_SUMMARY_NOTES),
+    ...(data && data.version !== null && data.version !== undefined
+      ? [{ label: 'Data version', text: `Data version ${data.version}.` }]
+      : []),
+  ];
+
   return (
     <>
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Down Payment Chains summary"
         eyebrow="Projects & subcontracts / report"
-        definition="Down Payment Chains by company and currency, with the Certified running total shown separately from the period measures."
+        definition={DOWN_PAYMENT_SUMMARY_NOTES.definition}
+        calculation={calculation}
         scopeBar={(
           <div className="dpc-intro">
             <p className="dpc-synthetic">Synthetic summary · source mapping unverified · not reconciled or certified to SAP</p>

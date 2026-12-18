@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // Spend by supplier class inside ReportFrame: the applied scope, the headlined
 // selected group (chips, class bars and exact table) on Overview, the same
@@ -15,6 +16,7 @@ import { dated, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
+const SUPPLIER_CLASSES_NOTES = notesFor('supplier-classes');
 
 const SUPPLIER_CLASSES = [
   ['CREDITOR', 'Creditor'],
@@ -401,13 +403,24 @@ function Page({ view }) {
     </>
   ) : null;
 
+  const calculation = [
+    ...calculationLines(SUPPLIER_CLASSES_NOTES),
+    ...(summary ? [{
+      label: 'Data version',
+      text: coverage !== 'unavailable'
+        ? `Data version ${summary.version}, covering ${coverage}.`
+        : `Data version ${summary.version}; published coverage is unavailable.`,
+    }] : []),
+  ];
+
   return (
     <div className="supplier-classes">
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Spend by supplier class"
         eyebrow="Suppliers / report"
-        definition="Supplier invoices by supplier class, exactly as returned by the Invoiced service. Amounts stay separate by company, basis and currency; each currency is shown on its own."
+        definition={SUPPLIER_CLASSES_NOTES.definition}
+        calculation={calculation}
         scopeBar={<AppliedScope view={view} summary={summary} coverage={coverage} />}
         headline={headline}
         tab={tab}

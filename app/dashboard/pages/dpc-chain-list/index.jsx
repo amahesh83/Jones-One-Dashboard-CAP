@@ -2,6 +2,7 @@
 // paged, with its separate period measures and Certified running total. Reads are pinned to the version the
 // first page returned, so a publication mid-read withholds the rows instead of mixing two versions.
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
@@ -9,6 +10,7 @@ import { IDENTITY, identityProblems } from './identity.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
+const DPC_CHAIN_LIST_NOTES = notesFor('dpc-chain-list');
 const PAGE_SIZE = 200;
 const FIELDS = ['version', 'company_code', 'currency', 'chain_id', 'purchase_order', 'purchase_order_item',
   'vendor_code', 'flags', 'certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable',
@@ -357,13 +359,21 @@ function Page({ view }) {
     </>
   );
 
+  const calculation = [
+    ...calculationLines(DPC_CHAIN_LIST_NOTES),
+    ...(data && data.version !== null && data.version !== undefined
+      ? [{ label: 'Data version', text: `Data version ${data.version}.` }]
+      : []),
+  ];
+
   return (
     <>
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Down Payment Chain List"
         eyebrow="Projects & subcontracts / report"
-        definition="Every published chain of the live version, with its period measures and the Certified running total shown separately."
+        definition={DPC_CHAIN_LIST_NOTES.definition}
+        calculation={calculation}
         scopeBar={(
           <div className="dpcl-intro">
             <p className="dpcl-synthetic">Synthetic list · source mapping unverified · not reconciled or certified to SAP</p>

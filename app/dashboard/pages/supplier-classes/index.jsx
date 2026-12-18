@@ -1,4 +1,15 @@
+import { ReportFrame } from '../../report-frame.jsx';
 import { UnpublishedStatus } from '../../report-status.jsx';
+// Spend by supplier class inside ReportFrame: the applied scope, the headlined
+// selected group (chips, class bars and exact table) on Overview, the same
+// exact class rows grouped and labelled on Rows, and an honest unsupported
+// state on Exports (the service has no class-bucket export; the Invoiced
+// export covers invoice Lines).
+//
+// The summary is read first and supplierSpend is pinned to its version; a
+// version conflict withholds previous values. Amounts are shown exactly as
+// returned, separate by company, basis and currency, with no browser totals or
+// shares. Bar lengths are relative within one group only.
 import { useEffect, useState } from 'react';
 import { dated, text } from '../../api.js';
 import styles from './styles.js';
@@ -133,13 +144,13 @@ function SupplierClassChart({ group }) {
   );
 }
 
-function SupplierClassTable({ group }) {
+function SupplierClassTable({ group, regionLabel = 'Supplier class amounts table' }) {
   const buckets = group.buckets ?? [];
   if (buckets.length === 0) return null;
   return (
     <>
       <p className="supplier-classes-table-hint">On narrow screens, focus and scroll this table horizontally to reach every column.</p>
-      <div className="supplier-classes-table-wrap" role="region" aria-label="Supplier class amounts table" tabIndex="0" onKeyDown={scrollTable}>
+      <div className="supplier-classes-table-wrap" role="region" aria-label={regionLabel} tabIndex="0" onKeyDown={scrollTable}>
         <table className="supplier-classes-table">
           <caption className="visually-hidden">
             Exact supplier class amounts for {group.company_code}, {basisLabel(group.basis)} basis, {group.currency}
@@ -169,11 +180,29 @@ function SupplierClassTable({ group }) {
   );
 }
 
+function AppliedScope({ view, summary, coverage }) {
+  const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
+  const dateLabel = view.from && view.to ? `${view.from} to ${view.to}` : 'All posting dates';
+  return (
+    <section className="supplier-classes-scope panel" aria-label="Applied scope">
+      <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
+      <p><strong>Posting dates:</strong> {dateLabel}</p>
+      {summary && (
+        <p className="supplier-classes-version">
+          Data version {summary.version} · supplier-class request pinned to this version · published coverage: {coverage}
+        </p>
+      )}
+      <p className="supplier-classes-synthetic" role="note">Synthetic calculation · not certified or reconciled to SAP</p>
+    </section>
+  );
+}
+
 const EMPTY_STATE = { summary: null, spend: null, spendError: null, error: null };
 
 function Page({ view }) {
   const [state, setState] = useState({ ...EMPTY_STATE, loading: true });
   const [selected, setSelected] = useState(null);
+  const [tab, setTab] = useState('overview');
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -214,31 +243,18 @@ function Page({ view }) {
   }, [view, reload]);
 
   const refresh = () => setReload((value) => value + 1);
-  const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dateLabel = view.from && view.to ? `${view.from} to ${view.to}` : 'All posting dates';
   const { summary, spend, spendError, error, loading } = state;
   const groups = spend?.groups ?? [];
   const selectedGroup = groups.find((group) => groupKey(group) === selected) ?? groups[0] ?? null;
   const tooManyRows = spendError?.code === 'TooManyRows' || spendError?.status === 422;
   const coverage = summary?.covered_from && summary?.covered_to
     ? `${summary.covered_from} to ${summary.covered_to}` : 'unavailable';
+  const rowCount = groups.reduce((count, group) => count + (group.buckets?.length ?? 0), 0);
 
-  return (
-    <section className="supplier-classes" aria-label="Spend by supplier class">
-      <style>{styles}</style>
-      <div className="supplier-classes-intro">
-        <p className="eyebrow">SUPPLIERS</p>
-        <p className="supplier-classes-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
-        <p>
-          Supplier invoices by supplier class, exactly as returned by the Invoiced service.
-          Amounts stay separate by company, basis and currency; each currency is shown on its own.
-        </p>
-      </div>
-      <p className="supplier-classes-scope" aria-label="Applied scope">
-        <strong>Applied company scope:</strong> {appliedCompanies} ·{' '}
-        <strong>Posting dates:</strong> {dateLabel}
-      </p>
-
+  // Shared status and notes, shown at the top of whichever tab is active so a
+  // loading, not-published, version-changed or error state is never hidden.
+  const statusBlock = (
+    <>
       {loading && <p role="status" className="supplier-classes-status">Loading spend by supplier class…</p>}
 
       {!loading && error && isUnpublished(error) && <UnpublishedStatus />}
@@ -253,9 +269,6 @@ function Page({ view }) {
 
       {!loading && !error && summary && (
         <>
-          <p className="supplier-classes-version">
-            Data version {summary.version} · supplier-class request pinned to this version · published coverage: {coverage}
-          </p>
           {summary.not_published?.length > 0 && (
             <p role="note" className="supplier-classes-hint">Invoiced not loaded yet for: {summary.not_published.join(', ')}.</p>
           )}
@@ -264,7 +277,7 @@ function Page({ view }) {
           )}
           {summary.readiness === 'partial' && (
             <p role="status" className="supplier-classes-hint">
-              Partial: the data covers {coverage}, and you asked for {dateLabel}.
+              Partial: the data covers {coverage}, and you asked for {view.from && view.to ? `${view.from} to ${view.to}` : 'all posting dates'}.
               The amounts below are for the covered dates only.
             </p>
           )}
@@ -295,47 +308,122 @@ function Page({ view }) {
               No supplier class amounts in this scope. An empty result does not establish a zero amount.
             </p>
           )}
+        </>
+      )}
+    </>
+  );
 
-          {!spendError && selectedGroup && (
-            <>
-              <div className="chips supplier-classes-chips" role="group" aria-label="Supplier class groups by company, basis and currency">
-                {groups.map((group) => {
-                  const key = groupKey(group);
-                  const activeGroup = key === groupKey(selectedGroup);
-                  return (
-                    <button key={key} type="button" data-company={group.company_code} data-basis={group.basis}
-                      data-currency={group.currency} aria-pressed={activeGroup}
-                      className={`chip${activeGroup ? ' active' : ''}`} onClick={() => setSelected(key)}>
-                      {group.company_code} · {basisLabel(group.basis)} · {group.currency}
-                    </button>
-                  );
-                })}
-              </div>
+  const overview = (
+    <>
+      {statusBlock}
+      {summary && (
+        <p role="note" className="supplier-classes-hint">
+          EUR group view: Coming later. There is no group total in EUR or any other currency;
+          each company, basis and currency stays separate.
+        </p>
+      )}
 
-              <div className="headline-band supplier-classes-headline">
-                <div className="txt">
-                  <span className="big">{selectedGroup.invoiced ?? '—'}{selectedGroup.currency ? ` ${selectedGroup.currency}` : ''}</span>
-                  <span className="cap">
-                    {selectedGroup.company_code} · {basisLabel(selectedGroup.basis)} basis invoiced total as returned for this group
-                  </span>
-                </div>
-                <span className="spacer" />
-                <span className="badge eur">{selectedGroup.currency ?? '—'} · {selectedGroup.basis ?? '—'}</span>
-              </div>
+      {!loading && !error && summary && !spendError && selectedGroup && (
+        <>
+          <div className="chips supplier-classes-chips" role="group" aria-label="Supplier class groups by company, basis and currency">
+            {groups.map((group) => {
+              const key = groupKey(group);
+              const activeGroup = key === groupKey(selectedGroup);
+              return (
+                <button key={key} type="button" data-company={group.company_code} data-basis={group.basis}
+                  data-currency={group.currency} aria-pressed={activeGroup}
+                  className={`chip${activeGroup ? ' active' : ''}`} onClick={() => setSelected(key)}>
+                  {group.company_code} · {basisLabel(group.basis)} · {group.currency}
+                </button>
+              );
+            })}
+          </div>
 
-              <SupplierClassChart group={selectedGroup} />
-              <SupplierClassTable group={selectedGroup} />
-            </>
-          )}
+          <SupplierClassChart group={selectedGroup} />
+          <SupplierClassTable group={selectedGroup} />
+        </>
+      )}
+    </>
+  );
 
-          <p className="foot-note">
-            <span>Source: Invoiced service (summary and supplierSpend)</span>
-            <span>Data version {summary.version}</span>
-            <span>Read only · subject to reconciliation</span>
+  const rowsPanel = (
+    <section aria-label="Rows">
+      <h2>Rows</h2>
+      {statusBlock}
+      {!loading && !error && summary && !spendError && groups.length > 0 && (
+        <>
+          <p role="status" className="supplier-classes-hint">
+            Showing {rowCount} supplier class row{rowCount === 1 ? '' : 's'} in {groups.length} group{groups.length === 1 ? '' : 's'}, as returned.
+            All rows are shown; there is no paging.
           </p>
+          {groups.map((group) => (
+            <div className="supplier-classes-row-group" key={groupKey(group)}>
+              <h3>{group.company_code} <span aria-hidden="true">·</span> {basisLabel(group.basis)} · {group.currency}</h3>
+              <p className="supplier-classes-hint">
+                Invoiced in this group: <strong>{group.invoiced ?? '—'}</strong> {group.currency}
+              </p>
+              <SupplierClassTable
+                group={group}
+                regionLabel={`Supplier class rows for ${group.company_code}, ${basisLabel(group.basis)} basis, ${group.currency}`}
+              />
+            </div>
+          ))}
         </>
       )}
     </section>
+  );
+
+  const exportsPanel = (
+    <section aria-label="Exports">
+      <h2>Exports</h2>
+      {statusBlock}
+      <p role="note" className="supplier-classes-hint">
+        Supplier-class buckets have no export function in the Invoiced service. The Invoiced export covers invoice Lines,
+        not supplier-class buckets, so no export file is created on this page. Use the Invoiced report&apos;s Exports tab
+        for invoice Lines.
+      </p>
+      <p>
+        <a className="btn ghost sm" href="#/report/invoiced">Open the Invoiced report</a>
+      </p>
+    </section>
+  );
+
+  const headline = selectedGroup ? (
+    <>
+      <div className="txt">
+        <span className="big">{selectedGroup.invoiced ?? '—'}{selectedGroup.currency ? ` ${selectedGroup.currency}` : ''}</span>
+        <span className="cap">
+          {selectedGroup.company_code} · {basisLabel(selectedGroup.basis)} basis invoiced total as returned for this group
+        </span>
+      </div>
+      <span className="spacer" />
+      <span className="badge eur">{selectedGroup.currency ?? '—'} · {selectedGroup.basis ?? '—'}</span>
+    </>
+  ) : null;
+
+  return (
+    <div className="supplier-classes">
+      <style>{styles}</style>
+      <ReportFrame
+        ariaLabel="Spend by supplier class"
+        eyebrow="Suppliers / report"
+        definition="Supplier invoices by supplier class, exactly as returned by the Invoiced service. Amounts stay separate by company, basis and currency; each currency is shown on its own."
+        scopeBar={<AppliedScope view={view} summary={summary} coverage={coverage} />}
+        headline={headline}
+        tab={tab}
+        onTabChange={setTab}
+        overview={overview}
+        rows={rowsPanel}
+        exports={exportsPanel}
+        footNote={(
+          <>
+            <span>Source: Invoiced service (summary and supplierSpend)</span>
+            {summary && <span>Data version {summary.version}</span>}
+            <span>Read only · subject to reconciliation</span>
+          </>
+        )}
+      />
+    </div>
   );
 }
 

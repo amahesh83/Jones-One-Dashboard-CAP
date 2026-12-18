@@ -31,8 +31,28 @@ its key-21 lines in the currency of that cash line. The event date is the cleari
 | 4 | Run **D1**, both statements | 0 rows each. The vendor-payment part of the new views equals the existing `EXP_PAID` |
 | 5 | Run **D2** | 0 |
 | 6 | Run **D3** and **D4** | Information only: events per class with first and last month, and how many clearing documents have no header in the copy. Months outside 2025 are normal (a 2025 item cleared in 2026) |
-| 7 | Map in `jod.load.controls` (names only, no values): `paid` = `CTL_PAID` (`company_code=BUKRS, period=PERIOD, basis=BASIS, currency=CCY, lines=LINES, total=AMOUNT`), `paid_classes` = `CTL_PAID_CLASSES` (same, plus `entry_class=ENTRY_CLASS`) | Do not pass any other relation |
+| 7 | Map in `jod.load.controls` (names only, no values): `paid` = `CTL_PAID` (`company_code=BUKRS, period=PERIOD, basis=BASIS, currency=CCY, lines=LINES, total=AMOUNT`), `paid_classes` = `CTL_PAID_CLASSES` (same, plus `entry_class=ENTRY_CLASS`). Set `period_filter: "none"` on both mappings (see below) | Do not pass any other relation |
 | 8 | Redeploy with the setting and run now (`end-to-end-test-day.md`) | `paid` is `published`, or names the group that differs |
+
+### Period filter for Paid (only Paid)
+
+By default the reader keeps only periods of the load's year: when a mapping names a `period`
+column it adds `WHERE <period> LIKE '<load year>%'`. Paid's control `period` is the **event**
+month, not the source document year, so that filter would drop cross-year events (a 2025 item
+cleared in 2026, a 2024 item cleared in 2025, a cross-year reversal). Each mapping in
+`jod.load.controls` accepts one optional key next to `relation` and `columns`:
+
+| Key | Values | Default | Meaning |
+|---|---|---|---|
+| `period_filter` | `"load-year"` or `"none"` | `"load-year"` | `"load-year"` keeps only periods that start with the load year. `"none"` skips only that year filter. When the control set needs `period` (Paid's `paid` and `paid_classes` do), the `period` column is still selected, grouped by and returned, so every event month comes through. For a set that does not ask for `period` (a filter-only mapping such as `committed_build`), the period column is only used for the year filter, so `"none"` there is refused by the code (`Control period_filter 'none' needs the period column`). Any other value, including null, is refused with an error |
+
+Set `"period_filter": "none"` on `paid` and `paid_classes` only; every other mapping keeps the
+default (omit the key or use `"load-year"`). Example, with names only and no values:
+
+```
+paid:         { relation: "CTL_PAID",         columns: { ... }, period_filter: "none" }
+paid_classes: { relation: "CTL_PAID_CLASSES", columns: { ... }, period_filter: "none" }
+```
 
 ## What a result means
 

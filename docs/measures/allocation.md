@@ -26,7 +26,7 @@ The initial scope expressions, scope maintainers and optional IT scope are not s
 
 ## Non-positive share diagnostic (aggregates only; policy unchanged)
 
-Rule A4 still refuses a split whose chosen distribution (`SINGLE`/`PERCENT`/`QUANTITY`/`VALUE`, in that precedence) yields a zero or negative account-row weight. The refusal is not loosened: no equal split, no normalisation, no dropping of rows and nothing is moved to Unassigned. The treatment of zero/negative weights remains **OPEN for an owner/Finance decision** (handover P5); until that decision is recorded, the refusal stands and these tests stay.
+Rule A4 still refuses a split whose chosen distribution (`SINGLE`/`PERCENT`/`QUANTITY`/`VALUE`, in that precedence) yields a zero or negative account-row weight. The refusal is not loosened: no equal split, no normalisation, no dropping of rows and nothing is moved to Unassigned. **Owner decision 18 Dec: Option A - keep the strict refusal.** The treatment of zero/negative weights is decided: the strict rule is in force, no rule or code change is made, and these refusal tests stay. Option B below is kept only as a future design and is not approved.
 
 What changed is only the refusal's text in the load build (`buildAllocationFromLoad`). Instead of naming the PO line, the build now scans every selected line's chosen weights, aggregates the offending lines per company and distribution, and refuses once with counts only, for example:
 
@@ -34,7 +34,7 @@ What changed is only the refusal's text in the load build (`buildAllocationFromL
 
 Per company and distribution the diagnostic carries: the number of affected PO lines; the account-row counts by weight sign (positive / zero / negative / blank) over those lines; whether the summed chosen weight is positive, zero or negative (`total weight …`); and `line conservation true` when every affected line's chosen weights total positive (a positive proportional denominator), otherwise `false`. The message starts with `Allocation:` and names the offending distribution. It contains no PO number, line key, share, amount or currency — counts, the company code and the distribution kind only. A blank chosen weight never reaches this diagnostic: it refuses through the named `blank_amount_text` problem (`EKKN`, its field, company and line in the problem record), exactly as before. Which lines are selected and which are allocated is unchanged; a fully positive split allocates exactly as before.
 
-## Conditional zero-share rule: evidence specification (proposed; policy OPEN, not implemented)
+## Conditional zero-share rule: future Option B design (not approved, not implemented)
 
 The recorded #58 BE01 refusal is rule A4's strict refusal. It reproduces on the synthetic `purchasing`
 fixture relabelled to company BE01 (PO line 4500000001/00010, QUANTITY weights `0`, `-10`, `33.375`,
@@ -42,10 +42,12 @@ total positive): the build refuses before writing with
 `Allocation: 1 PO line(s) in company BE01 has an account line with no positive quantity share (QUANTITY split; rows positive 1 / zero 1 / negative 1 / blank 0; total weight positive; line conservation true)`.
 Code audit of the current strict path found no demonstrated defect in rounding, share emission or scope
 filtering: the refusal is the deliberate A4 guard, and there is no SAP-evidence gate to admit a zero share.
+**Owner decision 18 Dec: Option A - the strict refusal stays in force.** Option B below is a future design
+only, not approved and not implemented; revisit it only with per-line SAP evidence.
 
-The owner's conditional rule ("a zero share may carry zero only if SAP evidence confirms no value, the
+The earlier conditional proposal ("a zero share may carry zero only if SAP evidence confirms no value, the
 split carries the full value, and the line stays visible; otherwise the strict rule applies") would need
-all of the following. It applies to a **zero chosen weight only**; it is not implemented or approved here.
+all of the following. It applies to a **zero chosen weight only** and is not implemented or approved.
 Option B would also require `srv/core-allocation.ts` (outside this evidence slice), because its pre-build
 diagnostic refuses a zero weight before the pure measure is called.
 

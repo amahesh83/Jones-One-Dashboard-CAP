@@ -163,3 +163,46 @@ test('Fiscal Trend stays inside a narrow viewport and keeps exact amounts in a k
   await table.press('ArrowRight');
   expect(await table.evaluate((element) => element.scrollLeft)).toBeGreaterThan(before);
 });
+
+test('Rows tab keeps the table and Exports requests exportPeriods at the displayed version', async ({ page }) => {
+  await mockPeriods(page);
+  const exports = [];
+  let exportStatus = 200;
+  await page.route(/\/odata\/v4\/fiscal-periods\/exportPeriods\(/, async (route) => {
+    exports.push(route.request().url());
+    if (exportStatus !== 200) {
+      await route.fulfill({ status: exportStatus, contentType: 'application/json', body: JSON.stringify({
+        error: { code: 'VersionChanged', message: 'The data changed; refresh to continue.' },
+      }) });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: 'synthetic export' });
+  });
+  await setScope(page);
+  const panel = page.getByRole('region', { name: 'Fiscal period trend' });
+  await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('table').getByRole('row')).toHaveCount(fixtureRows.length + 1);
+  await expect(panel.getByRole('row', { name: 'S001 2026 1 DOCUMENT BHD NON_PO -50.000 3' })).toBeVisible();
+
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByText('Exports cover the current applied company scope and data version 7.')).toBeVisible();
+  for (const [name, format] of [['Export CSV', 'csv'], ['Export Excel', 'xlsx']]) {
+    const download = page.waitForEvent('download');
+    await panel.getByRole('button', { name }).click();
+    expect((await download).suggestedFilename()).toBe(`jod_fiscal-periods_v7.${format}`);
+  }
+  expect(exports).toHaveLength(2);
+  expect(exports[0]).toContain("companies='S001'");
+  expect(exports[0]).toContain("format='csv'");
+  expect(exports[0]).toContain('expected_version=7');
+  expect(exports[1]).toContain("format='xlsx'");
+  expect(exports[1]).toContain('expected_version=7');
+
+  exportStatus = 409;
+  await panel.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Previous rows are withheld');
+  await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible();
+});

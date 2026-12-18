@@ -1,8 +1,12 @@
+import { ReportFrame } from '../../report-frame.jsx';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // Invoiced by company (Group finance): per-company invoiced totals from the
 // published summary only. Amounts arrive as exact decimal text and are shown
 // verbatim, one basis and currency at a time; PO and No PO rows stay separate
 // bars. Bar lengths are relative within the selected basis and currency only.
+// Inside ReportFrame: the summary bars, chips and selected totals table on
+// Overview; every returned summary row with a visible count on Rows; an honest
+// unsupported state on Exports (the summary service declares no export).
 import { useEffect, useState } from 'react';
 import { dated, text } from '../../api.js';
 import styles from './styles.js';
@@ -117,13 +121,13 @@ function CompanyBars({ combo, chosenKey, onChoose }) {
   );
 }
 
-function ExactTable({ rows }) {
+function ExactTable({ rows, caption }) {
   return (
     <>
       <p className={`${PREFIX}-table-hint`}>On narrow screens, scroll the exact totals table horizontally to read every amount.</p>
       <div className={`${PREFIX}-table-wrap`} role="region" aria-label="Exact company totals table" tabIndex="0" onKeyDown={scrollTable}>
         <table className={`${PREFIX}-table`}>
-          <caption className="visually-hidden">Exact invoiced amounts and line counts by company, basis, currency and source, for the selected basis and currency</caption>
+          <caption className="visually-hidden">{caption}</caption>
           <thead><tr>
             <th scope="col">Company</th><th scope="col">Basis</th><th scope="col">Currency</th>
             <th scope="col">Source</th><th scope="col">Exact amount</th><th scope="col">Lines</th>
@@ -162,6 +166,7 @@ function Page({ view }) {
   const [reload, setReload] = useState(0);
   const [selection, setSelection] = useState('');
   const [chosenKey, setChosenKey] = useState('');
+  const [tab, setTab] = useState('overview');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -185,18 +190,8 @@ function Page({ view }) {
   const version = data?.version === null || data?.version === undefined ? 'unknown' : data.version;
   const showEurNote = totals.length > 0 && (currencies.length > 1 || currencies.includes('EUR'));
 
-  return (
-    <section className={PREFIX} aria-label="Invoiced by company report">
-      <style>{styles}</style>
-      <div className={`${PREFIX}-head`}>
-        <p className="eyebrow">GROUP FINANCE</p>
-        <h2>Basis and currency totals</h2>
-        <p className={`${PREFIX}-definition`}>
-          Supplier invoices by company, one basis and currency at a time. PO and No PO amounts stay
-          separate bars; nothing is converted and nothing is combined across companies or currencies.
-        </p>
-      </div>
-      <AppliedScope view={view} />
+  const stateBlock = (
+    <>
       {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && (
         <p role="alert" className={`${PREFIX}-error`}>
           {`Invoiced by company could not be loaded: ${error.message}. `}
@@ -226,50 +221,109 @@ function Page({ view }) {
           {totals.length === 0 && data.readiness !== 'wrong-period' && data.readiness !== 'no-data' && (
             <p role="status">No invoiced totals were returned for this selection. Amounts are unknown, not zero.</p>
           )}
-          {combo && (
-            <>
-              <div className="headline-band">
-                <div className="txt">
-                  <span className="big">{basisLabel(combo.basis)} · {combo.currency}</span>
-                  <span className="cap">One basis and currency at a time. PO and No PO bars stay separate; no company or cross-currency total is shown.</span>
-                </div>
-              </div>
-              <div className={`chips ${PREFIX}-chips`} role="group" aria-label="Basis and currency">
-                {combos.map((entry) => (
-                  <button type="button" key={entry.key}
-                    className={`chip${entry === combo ? ' active' : ''}`}
-                    aria-pressed={entry === combo}
-                    aria-label={`${basisLabel(entry.basis)} · ${entry.currency}: Show ${basisLabel(entry.basis)} basis in ${entry.currency}`}
-                    onClick={() => { setSelection(entry.key); setChosenKey(''); }}>
-                    {basisLabel(entry.basis)} · {entry.currency}
-                  </button>
-                ))}
-              </div>
-              <CompanyBars combo={combo} chosenKey={chosenKey} onChoose={setChosenKey} />
-              {chosen && (
-                <p role="status" className={`${PREFIX}-detail`}>
-                  Selected bar: {chosen.company_code} · {originLabel(chosen.origin)} · {basisLabel(chosen.basis)} basis · {chosen.currency}
-                  {' '}— exact amount {chosen.total} {chosen.currency} · {chosen.lines} lines (as returned).
-                </p>
-              )}
-              <ExactTable rows={combo.rows} />
-              {showEurNote && (
-                <p role="note" className={`${PREFIX}-eur-note`}>
-                  EUR group view: Coming later. There is no group total in EUR or any other currency;
-                  each basis and currency stays separate.
-                </p>
-              )}
-            </>
+        </>
+      )}
+    </>
+  );
+
+  const headline = combo ? (
+    <div className="txt">
+      <span className="big">{basisLabel(combo.basis)} · {combo.currency}</span>
+      <span className="cap">One basis and currency at a time. PO and No PO bars stay separate; no company or cross-currency total is shown.</span>
+    </div>
+  ) : null;
+
+  const overview = (
+    <>
+      <h2>Basis and currency totals</h2>
+      {stateBlock}
+      {combo && (
+        <>
+          <div className={`chips ${PREFIX}-chips`} role="group" aria-label="Basis and currency">
+            {combos.map((entry) => (
+              <button type="button" key={entry.key}
+                className={`chip${entry === combo ? ' active' : ''}`}
+                aria-pressed={entry === combo}
+                aria-label={`${basisLabel(entry.basis)} · ${entry.currency}: Show ${basisLabel(entry.basis)} basis in ${entry.currency}`}
+                onClick={() => { setSelection(entry.key); setChosenKey(''); }}>
+                {basisLabel(entry.basis)} · {entry.currency}
+              </button>
+            ))}
+          </div>
+          <CompanyBars combo={combo} chosenKey={chosenKey} onChoose={setChosenKey} />
+          {chosen && (
+            <p role="status" className={`${PREFIX}-detail`}>
+              Selected bar: {chosen.company_code} · {originLabel(chosen.origin)} · {basisLabel(chosen.basis)} basis · {chosen.currency}
+              {' '}— exact amount {chosen.total} {chosen.currency} · {chosen.lines} lines (as returned).
+            </p>
           )}
-          <p className="foot-note">
-            <span>Source: Invoiced summary (invoiced/summary)</span>
-            <span>Data version {version}</span>
-            <span>Published coverage: {covered}</span>
-            <span>Read only · subject to reconciliation</span>
-          </p>
+          <ExactTable rows={combo.rows}
+            caption="Exact invoiced amounts and line counts by company, basis, currency and source, for the selected basis and currency" />
+          {showEurNote && (
+            <p role="note" className={`${PREFIX}-eur-note`}>
+              EUR group view: Coming later. There is no group total in EUR or any other currency;
+              each basis and currency stays separate.
+            </p>
+          )}
+        </>
+      )}
+    </>
+  );
+
+  const rowsPanel = (
+    <section aria-label="Rows">
+      <h2>Rows</h2>
+      {stateBlock}
+      {data && (
+        <>
+          <p className={`${PREFIX}-row-count`}>Showing {totals.length} summary row(s) from the published summary.</p>
+          {totals.length > 0 && (
+            <ExactTable rows={totals}
+              caption="Exact invoiced amounts and line counts by company, basis, currency and source, for every returned basis and currency" />
+          )}
         </>
       )}
     </section>
+  );
+
+  const exportsPanel = (
+    <section aria-label="Exports">
+      <h2>Exports</h2>
+      {stateBlock}
+      <p role="note" className={`${PREFIX}-exports-note`}>
+        The Invoiced summary service declares no export function for these company totals, so there is no file to
+        download here. Export invoice lines instead from the <a href="#/report/invoiced">Invoiced report</a>&#39;s
+        Exports tab (Lines export).
+      </p>
+    </section>
+  );
+
+  const footNote = data ? (
+    <>
+      <span>Source: Invoiced summary (invoiced/summary)</span>
+      <span>Data version {version}</span>
+      <span>Published coverage: {covered}</span>
+      <span>Read only · subject to reconciliation</span>
+    </>
+  ) : null;
+
+  return (
+    <div className={PREFIX}>
+      <style>{styles}</style>
+      <ReportFrame
+        ariaLabel="Invoiced by company report"
+        eyebrow="Group finance / report"
+        definition="Supplier invoices by company, one basis and currency at a time. PO and No PO amounts stay separate bars; nothing is converted and nothing is combined across companies or currencies."
+        scopeBar={<AppliedScope view={view} />}
+        headline={headline}
+        tab={tab}
+        onTabChange={setTab}
+        overview={overview}
+        rows={rowsPanel}
+        exports={exportsPanel}
+        footNote={footNote}
+      />
+    </div>
   );
 }
 

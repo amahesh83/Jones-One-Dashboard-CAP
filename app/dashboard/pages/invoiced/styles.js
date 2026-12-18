@@ -16,4 +16,6 @@ button.invoiced-bar:hover { text-decoration: underline; }
 .invoiced-rows-table tbody tr { cursor: pointer; }
 .invoiced-rows-foot, .invoiced-slice-note, .invoiced-exports-note, .invoiced-drawer-note { color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
 .invoiced-slice-note { margin: 0; }
+.invoiced-month-chip { display: inline-flex; align-items: center; gap: 8px; }
+.invoiced-month-chip button { color: var(--accent2); }
 `;

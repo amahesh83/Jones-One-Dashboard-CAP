@@ -104,18 +104,18 @@ async function routes(page, {
   return record;
 }
 
-// Mirrors the former today-overview scope flow. UI-4's scope popover kept
-// the labels (checkbox / Posted from / Posted to / Show) but the form is
-// closed until the top-bar scope button opens it, so open the popover
-// first. Applying the scope stays on #/home (Home renders the scoped view
-// itself; the shell does not auto-nav away from home/area/needs), so the
-// Financial overview stays mounted.
+// Home has one filter entry: the compact Company / Period / Currency bar.
+// Edit filters opens the modal Dashboard filters dialog; Apply stays on
+// #/home (Home renders the scoped view itself; the shell does not auto-nav
+// away from home/area/needs), so the Financial overview stays mounted.
 async function openScope(page) {
-  const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await expect(bar).toBeVisible();
+  await expect(page.locator('.scope-summary')).toHaveCount(0);
+  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(filterDialog).toBeVisible();
+  return filterDialog;
 }
 
 
@@ -124,15 +124,20 @@ async function openHome(page, {
 } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await openScope(page);
+  const dialog = await openScope(page);
   if (all) {
-    await page.getByRole('checkbox', { name: 'All companies I can access' }).check();
+    await dialog.getByRole('radio', { name: 'All companies' }).check();
   } else {
-    for (const code of companies) await page.getByRole('checkbox', { name: code }).check();
+    await dialog.getByRole('radio', { name: 'Selected companies' }).check();
+    for (const code of companies) await dialog.getByRole('checkbox', { name: code }).check();
   }
-  if (from) await page.getByLabel('Posted from').fill(from);
-  if (to) await page.getByLabel('Posted to').fill(to);
-  await page.getByRole('button', { name: 'Show' }).click();
+  if (from || to) {
+    await dialog.getByLabel('Period').selectOption('Custom');
+    if (from) await dialog.getByLabel('Posted from').fill(from);
+    if (to) await dialog.getByLabel('Posted to').fill(to);
+  }
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Financial overview' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Financial overview', exact: true })).toHaveCount(1);
 }
@@ -965,7 +970,7 @@ test('Home invoice trend refuses special periods and months outside the posting-
   expect(linesUrls).toEqual([]);
 });
 
-test('Home inline filter bar keeps the draft separate, validates dates and shows Group EUR unavailable', async ({ page }) => {
+test('Home filter dialog keeps the draft separate, validates dates and shows Group EUR unavailable', async ({ page }) => {
   const record = await routes(page);
   let invoiceRequests = 0;
   page.on('request', (request) => {
@@ -975,33 +980,52 @@ test('Home inline filter bar keeps the draft separate, validates dates and shows
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar).toBeVisible();
+  await expect(page.locator('.scope-summary')).toHaveCount(0);
   await expect(bar.getByText('Company', { exact: true }).first()).toBeVisible();
   await expect(bar.getByText('Period', { exact: true }).first()).toBeVisible();
   await expect(bar.getByText('Currency', { exact: true }).first()).toBeVisible();
+  await expect(bar).toContainText('Not selected');
+  await expect(bar.locator('.scope-form')).toHaveCount(0);
 
-  // No company is pre-selected, All is an explicit choice and Show waits for one.
-  await expect(bar.getByRole('checkbox', { name: 'All companies I can access' })).not.toBeChecked();
-  await expect(bar.getByRole('button', { name: /Show/ })).toBeDisabled();
+  // Edit filters opens the modal dialog; nothing is pre-selected, All
+  // companies is explicit and Apply waits for a company or a range.
+  const editFilters = bar.getByRole('button', { name: 'Edit filters' });
+  await expect(editFilters).toHaveAttribute('aria-expanded', 'false');
+  await editFilters.click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(dialog).toBeVisible();
+  await expect(editFilters).toHaveAttribute('aria-expanded', 'true');
+  await expect(dialog.getByRole('radio', { name: 'All companies' })).not.toBeChecked();
+  await expect(dialog.getByRole('radio', { name: 'Selected companies' })).toBeChecked();
+  await expect(dialog.getByRole('checkbox', { name: 'S001' })).not.toBeChecked();
+  await expect(dialog.getByLabel('Period')).toHaveValue('All dates');
   // Group EUR is unavailable with a plain reason; Document currency stays in reports.
-  await expect(bar.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
-  await expect(bar.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
-  await expect(bar.getByRole('radio', { name: 'Document currency' })).toHaveCount(0);
+  await expect(dialog.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
+  await expect(dialog.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: 'Document currency' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Choose at least one company');
+  await expect(bar).toContainText('Not selected');
+  await expect(page.getByText(/Applied companies:/)).toHaveCount(0);
+  expect(invoiceRequests).toBe(0);
 
   // Editing the draft changes neither the applied scope nor the requests.
-  await bar.getByRole('checkbox', { name: 'S001' }).check();
-  await expect(bar.getByRole('button', { name: /Show/ })).toBeEnabled();
-  await bar.getByLabel('Posted from').fill('2026-02-01');
-  await expect(bar.getByRole('alert')).toContainText('Enter both From and To dates');
-  await bar.getByLabel('Posted to').fill('2026-01-31');
-  await expect(bar.getByRole('alert')).toContainText('From date must be on or before');
-  await bar.getByRole('button', { name: /Show/ }).click();
+  await dialog.getByRole('checkbox', { name: 'S001' }).check();
+  await dialog.getByLabel('Period').selectOption('Custom');
+  await dialog.getByLabel('Posted from').fill('2026-02-01');
+  await expect(dialog.getByRole('alert')).toContainText('Enter both From and To dates');
+  await dialog.getByLabel('Posted to').fill('2026-01-31');
+  await expect(dialog.getByRole('alert')).toContainText('From date must be on or before');
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
   expect(invoiceRequests).toBe(0);
   await expect(page.getByText(/Applied companies:/)).toHaveCount(0);
   await expect(bar).toContainText('Not selected');
-  await bar.getByLabel('Posted from').fill('2026-01-01');
-  await bar.getByLabel('Posted to').fill('2026-03-31');
-  await expect(bar.getByRole('alert')).toHaveCount(0);
-  await bar.getByRole('button', { name: /Show/ }).click();
+  await dialog.getByLabel('Posted from').fill('2026-01-01');
+  await dialog.getByLabel('Posted to').fill('2026-03-31');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(editFilters).toBeFocused();
   await expect(page.getByText('Applied companies: S001.')).toBeVisible();
   await expect(page.getByText(/Selected date range: 2026-01-01 to 2026-03-31\./)).toBeVisible();
   await expect(bar).toContainText('S001');
@@ -1010,16 +1034,18 @@ test('Home inline filter bar keeps the draft separate, validates dates and shows
   await expect.poll(() => invoiceRequests).toBe(1);
   expect(record.invoiceUrl).toContain("companies='S001'");
 
-  // A later draft edit stays unapplied and does not refetch until Show.
-  const editToggle = bar.getByRole('button', { name: 'Edit filters' });
-  await expect(editToggle).toHaveAttribute('aria-expanded', 'false');
-  await editToggle.click();
-  await expect(bar.getByRole('button', { name: 'Close filters' })).toHaveAttribute('aria-expanded', 'true');
-  await bar.getByLabel('Posted from').fill('2026-02-01');
-  await bar.getByLabel('Posted to').fill('2026-02-28');
+  // A later draft edit stays unapplied and does not refetch until Apply.
+  await expect(editFilters).toHaveAttribute('aria-expanded', 'false');
+  await editFilters.click();
+  await expect(editFilters).toHaveAttribute('aria-expanded', 'true');
+  await dialog.getByLabel('Posted from').fill('2026-02-01');
+  await dialog.getByLabel('Posted to').fill('2026-02-28');
   await expect(bar).toContainText('2026-01-01 to 2026-03-31 (inclusive)');
   expect(invoiceRequests).toBe(1);
-  await expect(bar.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
-  await bar.getByRole('button', { name: 'Close filters' }).click();
+  await expect(dialog.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(bar.getByLabel('Posted from')).toHaveCount(0);
+  await expect(bar).toContainText('2026-01-01 to 2026-03-31 (inclusive)');
+  expect(invoiceRequests).toBe(1);
 });

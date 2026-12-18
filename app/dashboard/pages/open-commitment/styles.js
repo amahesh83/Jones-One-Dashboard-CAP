@@ -19,6 +19,9 @@ export default `
 .open-commitment-chart-bar { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
 .open-commitment-chart-bar.negative { background: var(--amber); }
 .open-commitment-slice-note { margin: 0; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
+/* The shared rows component's fieldset legend uses --sub, which is below AA
+   for small text; keep the legend readable with the page's muted token. */
+.report-rows .report-rows-filters fieldset legend { color: var(--text-muted-strong); }
 @media (max-width: 680px) {
   .open-commitment-chart-row { grid-template-columns: 64px minmax(0, 1fr); gap: 5px 8px; }
   .open-commitment-chart-amount { grid-column: 1 / -1; text-align: left; }

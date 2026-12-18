@@ -502,7 +502,7 @@ function FilterDialog({
 // dialog; the editable draft lives in the shell until Apply updates the
 // applied scope and data together, and Cancel / Close / Escape discard it.
 export function FilterBar({
-  companies, error, view, draft, onDraftChange, onApply, meta,
+  companies, error, view, draft, onDraftChange, onApply, meta, openSignal = 0,
 }) {
   const currency = currencySummary(view, meta);
   const period = periodSummary(view, meta);
@@ -510,7 +510,17 @@ export function FilterBar({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogFocus, setDialogFocus] = useState('company');
   const openerRef = useRef(null);
+  const editRef = useRef(null);
   const dialogId = useId();
+
+  // The palette's "Choose report scope" action opens this same compact dialog
+  // on Home, where there is no top-bar scope trigger to compete with the bar.
+  useEffect(() => {
+    if (!openSignal) return;
+    openerRef.current = editRef.current;
+    setDialogFocus('company');
+    setDialogOpen(true);
+  }, [openSignal]);
 
   function openDialog(focus, event) {
     openerRef.current = event?.currentTarget ?? openerRef.current;
@@ -558,7 +568,7 @@ export function FilterBar({
             <span className="filter-segment-value">{currency.value}</span>
           </button>
         </div>
-        <button type="button" className="btn sm filter-bar-toggle"
+        <button ref={editRef} type="button" className="btn sm filter-bar-toggle"
           aria-haspopup="dialog" aria-expanded={dialogOpen}
           aria-controls={dialogOpen ? dialogId : undefined}
           onClick={(event) => openDialog('company', event)}>

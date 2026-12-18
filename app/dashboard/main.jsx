@@ -153,6 +153,7 @@ function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
   const [scopeDraft, setScopeDraft] = useState(() => scopeDraftFromView(null));
+  const [filterOpenSignal, setFilterOpenSignal] = useState(0);
   const [error, setError] = useState(null);
   // Admin gate (UI-5): roles from companies/myAccess(), fetched once after the
   // companies fetch succeeds. roles null is "not checked yet"; a 401/403 denial
@@ -715,6 +716,7 @@ function App({ pages }) {
       onDraftChange={setScopeDraft}
       onApply={applyScope}
       meta={filterMeta}
+      openSignal={filterOpenSignal}
     />
   ) : null;
 
@@ -957,7 +959,11 @@ function App({ pages }) {
             ...registered.filter((page) => page.kind === 'admin' && adminPageAllowed(page.id, roles)).map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
             ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
             { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
-            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => { openScopePopover(); setPaletteOpen(false); } }] : []),
+            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => {
+              if (route.name === 'home') setFilterOpenSignal((value) => value + 1);
+              else openScopePopover();
+              setPaletteOpen(false);
+            } }] : []),
           ].filter((item) => item.label.toLowerCase().includes(search.toLowerCase())).map((item) => <button key={`${item.detail}-${item.label}`} type="button" onClick={item.action}>
             <span>{item.label}</span><small>{item.detail}</small><span aria-hidden="true">↵</span></button>)}</div>
           <div className="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> to navigate <kbd>Esc</kbd> to close</div>

@@ -86,7 +86,14 @@ test('Coverage and results use one scoped version and export without dashboard d
   mock.initialCoverage.release();
   await expect(panel.getByText('Synthetic publication · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/dashboard date range \(2026-01-01 to 2026-01-31\) is not applied/)).toBeVisible();
-  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11')).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/lag in days between an unambiguous goods receipt/)).toBeVisible();
+  await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
+  await panel.getByText('How is this calculated?').click();
+  await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Date rule', { exact: true })).toBeVisible();
+  await expect(panel.getByText('As of', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Data version 11; coverage: S001 loaded at 2026-12-12T15:45:00\.000Z; S002 loaded at 2026-12-12T15:45:00\.000Z\./)).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Data loaded at' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026-12-12T15:45:00.000Z 8 5 3' })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001 invoice-timing-v1 .* available 3 2 3 0\.0 2 -5 -1/ })).toBeVisible();
@@ -156,7 +163,7 @@ test('409 while loading pinned results or exporting withholds the prior snapshot
   await openTiming(page); const panel = page.getByRole('region', { name: 'Invoice Timing report' });
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await panel.getByRole('button', { name: 'Refresh report' }).click();
-  await expect(panel.getByText('Data version 12')).toBeVisible();
+  await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Invoice Timing groups' }).getByRole('button', { name: 'CSV' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
@@ -174,7 +181,7 @@ test('409 on an explicit later page withholds both datasets and asks for refresh
   await panel.getByRole('button', { name: 'More results' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Invoice Timing/ })).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 12')).toBeVisible();
+  await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
 });
 
 test('a late export failure cannot replace a version-conflict refresh state', async ({ page }) => {

@@ -129,9 +129,17 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   const panel = page.getByRole('region', { name: 'Paid report' });
   await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
   await expect(panel.getByText('Applied month scope: 2026-01 through 2026-02')).toBeVisible();
-  await expect(panel.getByText('Data version 9')).toBeVisible();
+  await expect(panel.getByText('Data version 9', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Paid', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(panel.getByText(/Vendor cash payments from cleared payment documents/)).toBeVisible();
+  await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
+  await panel.getByText('How is this calculated?').click();
+  await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/ZR clearing groups/)).toBeVisible();
+  await expect(panel.getByText('Date rule', { exact: true })).toBeVisible();
+  await expect(panel.getByText('As of', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Data version 9.', { exact: true })).toBeVisible();
   await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
   await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
@@ -227,14 +235,14 @@ test('Paid withholds stale rows and exports after a version conflict', async ({ 
   await mockPaid(page, { rows: createPaidRows(201), failNextPageOnce: true });
   await openPaid(page);
   const panel = page.getByRole('region', { name: 'Paid report' });
-  await expect(panel.getByText('Data version 9')).toBeVisible();
+  await expect(panel.getByText('Data version 9', { exact: true })).toBeVisible();
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('button', { name: 'More rows' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous rows are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Refresh report' }).click();
-  await expect(panel.getByText('Data version 9')).toBeVisible();
+  await expect(panel.getByText('Data version 9', { exact: true })).toBeVisible();
 
   await page.unroute(/\/odata\/v4\/paid\//);
   await mockPaid(page, { rows: createPaidRows(1), failExportOnce: true });

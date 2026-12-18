@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // The Invoice Timing page inside ReportFrame: the applied scope, the coverage
 // headline figures, the coverage/results tables and the exports on their own tab.
@@ -15,6 +16,7 @@ import { request, save, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoice-timing/';
+const TIMING_NOTES = notesFor('invoice-timing');
 const PAGE_SIZE = 200;
 const COLUMNS = {
   Coverage: ['version', 'company_code', 'loaded_at', 'source_invoice_count', 'pair_rows', 'ambiguous_invoices'],
@@ -454,12 +456,21 @@ function Page({ view }) {
     </>
   );
 
+  const loadedAt = data?.coverage?.length
+    ? data.coverage.map((row) => `${row.company_code} loaded at ${valueText(row.loaded_at)}`).join('; ')
+    : null;
+  const calculation = data && data.version !== null ? [
+    ...calculationLines(TIMING_NOTES),
+    { label: 'Data version', text: `Data version ${data.version}${loadedAt ? `; coverage: ${loadedAt}` : ''}.` },
+  ] : undefined;
+
   return <>
     <style>{styles}</style>
     <ReportFrame
       ariaLabel="Invoice Timing report"
       eyebrow="Payables / report"
-      definition="Invoice-to-receipt matching is not established. Ambiguous multi-receipt invoices remain unscored and are counted separately."
+      definition={TIMING_NOTES.definition}
+      calculation={calculation}
       scopeBar={<AppliedScope view={view} data={data} />}
       headline={<Headline data={data} slice={slice} error={error} />}
       tab={tab}

@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // The Paid page inside ReportFrame: the applied scope, the headline band, the
 // rows preview/full table and the exports on their own tab.
@@ -16,6 +17,7 @@ import { request, save, text } from '../../api.js';
 import paidStyles from './styles.js';
 
 const SERVICE = 'odata/v4/paid/';
+const PAID_NOTES = notesFor('paid');
 const PAGE_SIZE = 200;
 const COLUMNS = [
   'version', 'company_code', 'month', 'entry_class', 'basis', 'currency', 'source_year',
@@ -396,13 +398,19 @@ function Page({ view }) {
     </>
   );
 
+  const calculation = data && data.version !== null ? [
+    ...calculationLines(PAID_NOTES),
+    { label: 'Data version', text: `Data version ${data.version}.` },
+  ] : undefined;
+
   return (
     <>
       <style>{paidStyles}</style>
       <ReportFrame
         ariaLabel="Paid report"
         eyebrow="Payables / report"
-        definition="Paid rows stay separate by entry class, DOCUMENT/LOCAL basis and currency. Zero-valued rows are shown when observed; no rows do not imply a zero amount. Net Paid is withheld."
+        definition={PAID_NOTES.definition}
+        calculation={calculation}
         scopeBar={<AppliedScope view={view} period={period} data={data} />}
         headline={<Headline error={error} />}
         tab={tab}

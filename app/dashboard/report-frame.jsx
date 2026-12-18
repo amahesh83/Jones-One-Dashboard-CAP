@@ -1,8 +1,8 @@
 // Shared report frame (docs/screens/ui-revamp-v2.md 4.4): scope bar, page head,
-// headline band, Overview/Rows/Exports tabs, slice chip, tab panels, row drawer
-// and foot note. The frame renders slots only: it fetches nothing and does no
-// money maths. Each report keeps its own data code (version pinning, paging,
-// exports) and passes the rendered pieces in.
+// headline band, Overview/Rows/Exports tabs, slice chip, tab panels, row drawer,
+// optional calculation disclosure and foot note. The frame renders slots only:
+// it fetches nothing and does no money maths. Each report keeps its own data
+// code (version pinning, paging, exports) and passes the rendered pieces in.
 //
 // Route-ready for the hash router (UI-3): `tab`/`onTabChange` control the
 // active tab when supplied (uncontrolled otherwise), and `slice`/
@@ -32,6 +32,11 @@ const FRAME_STYLES = `
 .report-frame-drawer .drawer-body h3 { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: var(--s5) 0 var(--s3); }
 .report-frame-drawer .drawer-body h3:first-child { margin-top: 0; }
 .report-frame-drawer .facts span { color: var(--muted); }
+.report-frame-calculation { margin-top: var(--s6); }
+.report-frame-calculation summary { cursor: pointer; font-weight: 650; }
+.report-frame-calculation dl { display: grid; gap: var(--s2); margin: var(--s3) 0 0; }
+.report-frame-calculation dt { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+.report-frame-calculation dd { margin: 2px 0 0; }
 .report-frame-foot { margin-top: var(--s6); }
 `;
 
@@ -58,6 +63,7 @@ export function ReportFrame({
   drawer,
   onCloseDrawer,
   drawerLabel = 'Row details',
+  calculation,
   footNote,
 }) {
   const base = useId().replace(/[^a-zA-Z0-9]/g, '');
@@ -128,6 +134,11 @@ export function ReportFrame({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [drawerOpen, onCloseDrawer]);
+
+  const calculationItems = (Array.isArray(calculation) ? calculation : [])
+    .filter((line) => line
+      && typeof line.label === 'string' && line.label.trim() !== ''
+      && typeof line.text === 'string' && line.text.trim() !== '');
 
   const back = backLabel ? (
     backHref ? (
@@ -207,6 +218,19 @@ export function ReportFrame({
             {drawer}
           </div>
         </>
+      )}
+      {calculationItems.length > 0 && (
+        <details className="report-frame-calculation">
+          <summary>How is this calculated?</summary>
+          <dl>
+            {calculationItems.map((line, index) => (
+              <div key={`${line.label}-${index}`}>
+                <dt>{line.label}</dt>
+                <dd>{line.text}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       )}
       {footNote && <footer className="foot-note report-frame-foot">{footNote}</footer>}
     </section>

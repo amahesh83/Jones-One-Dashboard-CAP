@@ -1,14 +1,23 @@
 // One filter state for the inline bar on Home and report pages and the
 // top-bar scope popover: Company · Period · Currency. The reviewed
 // CompanyPicker (company search/checkboxes, explicit All companies, paired
-// posting dates) is reused by both controls; only its draft is shared.
-// Currency is a view choice, never a conversion: Company currency is the
-// selected company's own local currency; Group EUR is unavailable until an
-// approved server-side conversion contract exists; Document currency is only
-// offered inside individual reports; nothing is converted or summed here.
-import { useId, useState } from 'react';
+// posting dates) is reused by the top-bar popover; the compact bar opens the
+// V3 modal dialog with the same shared draft. Currency is a view choice,
+// never a conversion: Company currency is the selected company's own local
+// currency; Group EUR is unavailable until an approved server-side
+// conversion contract exists; Document currency is only offered inside
+// individual reports; nothing is converted or summed here.
+import { useEffect, useId, useRef, useState } from 'react';
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const FY2025_FROM = '2025-01-01';
+const FY2025_TO = '2025-12-31';
+
+function periodPresetOf(from, to) {
+  if (!from && !to) return 'All dates';
+  if (from === FY2025_FROM && to === FY2025_TO) return 'FY2025';
+  return 'Custom';
+}
 
 // Empty strings mean "no range". ISO dates are compared as strings so the
 // applied dates stay exactly as entered (no Date/timezone conversion).
@@ -16,11 +25,14 @@ export function scopeDraftFromView(view) {
   const codes = view?.companies && view.companies !== 'all'
     ? String(view.companies).split(',').map((code) => code.trim()).filter(Boolean)
     : [];
+  const from = view?.from ?? '';
+  const to = view?.to ?? '';
   return {
     all: view?.companies === 'all',
     chosen: codes,
-    from: view?.from ?? '',
-    to: view?.to ?? '',
+    from,
+    to,
+    period: periodPresetOf(from, to),
     currency: view?.currency === 'document' ? 'document' : 'company',
   };
 }
@@ -175,6 +187,7 @@ export function CompanyPicker({
 
   function update(patch) {
     const next = { ...draft, ...patch };
+    if ('from' in patch || 'to' in patch) next.period = periodPresetOf(next.from ?? '', next.to ?? '');
     setFormError('');
     if (!draftProp) setInternal(next);
     onDraftChange?.(next);
@@ -278,62 +291,294 @@ function companySummary(view) {
   return view.companies.split(',').map((code) => code.trim()).filter(Boolean).join(', ');
 }
 
-// The visible inline filter bar: Company · Period · Currency. It shows only
-// the applied view; the editable draft lives in CompanyPicker until Apply
-// updates the applied scope and data together. While the top-bar popover is
-// open the inline editor is omitted so there is never a second form.
+// The V3 filter dialog: two columns (company list left, period and currency
+// right), one capped scrolling list, presets that fill the dates and visible
+// Apply filters / Cancel actions. The dialog edits the shared draft only;
+// Apply hands the normalized values to the shell, while Cancel, Close and
+// Escape discard the draft (FilterBar resets it from the applied view).
+function FilterDialog({
+  id, companies, error, draft, onDraftChange, onApply, meta, onClose, initialFocus,
+}) {
+  const dialogRef = useRef(null);
+  const searchRef = useRef(null);
+  const periodRef = useRef(null);
+  const currencyRef = useRef(null);
+  const [query, setQuery] = useState('');
+  const [formError, setFormError] = useState('');
+  const titleId = useId();
+  const errorId = useId();
+  const groupReasonId = useId();
+  const context = meta?.context ?? 'general';
+  const allowDocument = context === 'report' && (meta?.currencyModes ?? []).includes('DOCUMENT');
+  const chosen = draft.chosen ?? [];
+  const all = Boolean(draft.all);
+  const from = draft.from ?? '';
+  const to = draft.to ?? '';
+  const period = ['All dates', 'FY2025', 'Custom'].includes(draft.period)
+    ? draft.period
+    : periodPresetOf(from, to);
+  const currency = draft.currency === 'document' && allowDocument ? 'document' : 'company';
+  const dateError = period === 'Custom' ? dateRangeError(from, to) : '';
+  const shownError = dateError || formError;
+  const needle = query.trim().toLowerCase();
+  const list = Array.isArray(companies) ? companies : [];
+  const visible = needle
+    ? list.filter((company) =>
+      company.code.toLowerCase().includes(needle) || (company.name ?? '').toLowerCase().includes(needle))
+    : list;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    if (!dialog.open) dialog.showModal();
+    const focusTarget = initialFocus === 'period' ? periodRef.current
+      : initialFocus === 'currency' ? currencyRef.current
+        : searchRef.current;
+    (focusTarget ?? dialog.querySelector('button, input, select'))?.focus();
+    return () => { if (dialog.open) dialog.close(); };
+  }, [initialFocus]);
+
+  function update(patch) {
+    setFormError('');
+    onDraftChange?.({ ...draft, ...patch });
+  }
+
+  function setPeriod(next) {
+    if (next === 'FY2025') update({ period: 'FY2025', from: FY2025_FROM, to: FY2025_TO });
+    else if (next === 'All dates') update({ period: 'All dates', from: '', to: '' });
+    else update({ period: 'Custom' });
+  }
+
+  const toggle = (code) => update({
+    chosen: chosen.includes(code) ? chosen.filter((item) => item !== code) : [...chosen, code],
+  });
+
+  function submit(event) {
+    event.preventDefault();
+    if (!all && !chosen.length) {
+      setFormError('Choose at least one company, or choose All companies.');
+      return;
+    }
+    const error = period === 'Custom' ? dateRangeError(from, to) : '';
+    if (error) {
+      setFormError(error);
+      return;
+    }
+    setFormError('');
+    let applyFrom = from;
+    let applyTo = to;
+    if (period === 'FY2025') { applyFrom = FY2025_FROM; applyTo = FY2025_TO; }
+    if (period === 'All dates') { applyFrom = ''; applyTo = ''; }
+    onApply?.({
+      companies: all ? 'all' : chosen.join(','),
+      from: applyFrom,
+      to: applyTo,
+      currency: allowDocument && currency === 'document' ? 'document' : 'company',
+    });
+  }
+
+  return (
+    <dialog id={id} ref={dialogRef} className="filter-dialog" aria-labelledby={titleId}
+      onCancel={(event) => { event.preventDefault(); onClose?.(); }}>
+      <form className="filter-dialog-form" onSubmit={submit} noValidate>
+        <div className="filter-dialog-head">
+          <div>
+            <h2 id={titleId}>Dashboard filters</h2>
+            <p className="muted">Nothing changes until you apply.</p>
+          </div>
+          <button type="button" className="filter-dialog-close" onClick={() => onClose?.()}>Close</button>
+        </div>
+        {error && <p role="alert" className="inline-error filter-dialog-error">{error.message}</p>}
+        <div className="filter-dialog-grid">
+          <fieldset className="filter-dialog-fieldset filter-dialog-company">
+            <legend>Company</legend>
+            <div className="filter-dialog-modes">
+              <label className="scope-option">
+                <input type="radio" name="filter-company-mode" value="all" checked={all}
+                  onChange={() => update({ all: true })} />
+                <span>All companies</span>
+              </label>
+              <label className="scope-option">
+                <input type="radio" name="filter-company-mode" value="selected" checked={!all}
+                  onChange={() => update({ all: false })} />
+                <span>Selected companies</span>
+              </label>
+            </div>
+            {companies === null && !error
+              ? <p role="status" className="muted">Loading company codes…</p>
+              : (
+                <>
+                  <label className="filter-dialog-search">
+                    <span className="visually-hidden">Search companies</span>
+                    <input ref={searchRef} aria-label="Search companies" type="search"
+                      placeholder="Search company code or name" value={query}
+                      onChange={(event) => setQuery(event.target.value)} />
+                  </label>
+                  {visible.length ? (
+                    <div className="company-list filter-company-list" role="group" aria-label="Companies">
+                      {visible.map((company) => (
+                        <label className="scope-option" key={company.code}>
+                          <input type="checkbox" disabled={all} checked={all || chosen.includes(company.code)}
+                            onChange={() => toggle(company.code)} />
+                          <span>{company.code}{company.name ? ` · ${company.name}` : ''}</span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : <p className="company-search-empty">No matching companies</p>}
+                </>
+              )}
+          </fieldset>
+          <div className="filter-dialog-side">
+            <fieldset className="filter-dialog-fieldset filter-dialog-period">
+              <legend>Period</legend>
+              <label>
+                <span>Period</span>
+                <select ref={periodRef} aria-label="Period" value={period}
+                  onChange={(event) => setPeriod(event.target.value)}>
+                  <option value="All dates">All dates</option>
+                  <option value="FY2025">FY2025</option>
+                  <option value="Custom">Custom</option>
+                </select>
+              </label>
+              {period === 'FY2025' && (
+                <p className="filter-hint">{FY2025_FROM} to {FY2025_TO} (inclusive)</p>
+              )}
+              {period === 'Custom' && (
+                <div className="date-options filter-dialog-dates">
+                  <label>From <input aria-label="Posted from" type="date" value={from}
+                    aria-invalid={dateError ? true : undefined}
+                    aria-describedby={dateError ? errorId : undefined}
+                    onChange={(event) => update({ from: event.target.value, period: 'Custom' })} /></label>
+                  <label>To <input aria-label="Posted to" type="date" value={to}
+                    aria-invalid={dateError ? true : undefined}
+                    aria-describedby={dateError ? errorId : undefined}
+                    onChange={(event) => update({ to: event.target.value, period: 'Custom' })} /></label>
+                </div>
+              )}
+              {period === 'All dates' && <p className="filter-hint">No date range applied.</p>}
+            </fieldset>
+            <fieldset className="filter-dialog-fieldset filter-dialog-currency">
+              <legend>Currency view</legend>
+              <div className="currency-list">
+                <label className="scope-option">
+                  <input ref={currencyRef} type="radio" name="filter-currency" value="company"
+                    checked={currency === 'company'} onChange={() => update({ currency: 'company' })} />
+                  <span>Company currency</span>
+                </label>
+                <label className="scope-option currency-unavailable">
+                  <input type="radio" name="filter-currency" value="group-eur" disabled
+                    aria-describedby={groupReasonId} />
+                  <span>Group EUR</span>
+                </label>
+                {allowDocument && (
+                  <label className="scope-option">
+                    <input type="radio" name="filter-currency" value="document"
+                      checked={currency === 'document'} onChange={() => update({ currency: 'document' })} />
+                    <span>Document currency</span>
+                  </label>
+                )}
+              </div>
+              <p id={groupReasonId} className="filter-hint currency-reason">
+                Group EUR unavailable: no approved server-side conversion contract is available; amounts are never converted or combined.
+              </p>
+              <p className="filter-hint">
+                Currency is a view choice, not a conversion. No amounts are converted or summed in the browser.
+              </p>
+            </fieldset>
+          </div>
+        </div>
+        {shownError && <p id={errorId} role="alert" className="inline-error filter-dialog-error">{shownError}</p>}
+        <div className="filter-dialog-foot">
+          <button type="button" className="btn" onClick={() => onClose?.()}>Cancel</button>
+          <button type="submit" className="btn primary">Apply filters</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+// The visible compact filter bar: Company · Period · Currency. It shows only
+// the applied view. Activating a segment or Edit filters opens the modal
+// dialog; the editable draft lives in the shell until Apply updates the
+// applied scope and data together, and Cancel / Close / Escape discard it.
 export function FilterBar({
   companies, error, view, draft, onDraftChange, onApply, meta,
-  editing, onEditingChange, hideEditor = false,
 }) {
   const currency = currencySummary(view, meta);
   const period = periodSummary(view, meta);
   const company = companySummary(view);
-  const editorId = useId();
-  const editorOpen = Boolean(editing && !hideEditor);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogFocus, setDialogFocus] = useState('company');
+  const openerRef = useRef(null);
+  const dialogId = useId();
+
+  function openDialog(focus, event) {
+    openerRef.current = event?.currentTarget ?? openerRef.current;
+    setDialogFocus(focus);
+    setDialogOpen(true);
+  }
+
+  function closeDialog() {
+    setDialogOpen(false);
+    onDraftChange?.(scopeDraftFromView(view));
+    requestAnimationFrame(() => openerRef.current?.focus());
+  }
+
+  function handleApply(next) {
+    setDialogOpen(false);
+    onApply?.(next);
+    requestAnimationFrame(() => openerRef.current?.focus());
+  }
 
   return (
     <section className="card filter-bar" aria-label="Report filters">
       <div className="filter-bar-head">
         <div className="filter-bar-segments">
-          <div className="filter-segment">
+          <button type="button" className="filter-segment filter-segment-button"
+            aria-haspopup="dialog" aria-expanded={dialogOpen}
+            aria-controls={dialogOpen ? dialogId : undefined}
+            onClick={(event) => openDialog('company', event)}>
             <span className="filter-segment-label">Company</span>
             <span className="filter-segment-value">{company}</span>
-          </div>
-          <div className="filter-segment">
+          </button>
+          <button type="button" className="filter-segment filter-segment-button"
+            aria-haspopup="dialog" aria-expanded={dialogOpen}
+            aria-controls={dialogOpen ? dialogId : undefined}
+            title={period.note}
+            onClick={(event) => openDialog('period', event)}>
             <span className="filter-segment-label">Period</span>
-            <span className="filter-segment-value" title={period.note}>{period.value}</span>
-          </div>
-          <div className="filter-segment">
+            <span className="filter-segment-value">{period.value}</span>
+          </button>
+          <button type="button" className="filter-segment filter-segment-button"
+            aria-haspopup="dialog" aria-expanded={dialogOpen}
+            aria-controls={dialogOpen ? dialogId : undefined}
+            title={currency.note}
+            onClick={(event) => openDialog('currency', event)}>
             <span className="filter-segment-label">Currency</span>
-            <span className="filter-segment-value" title={currency.note}>{currency.value}</span>
-          </div>
+            <span className="filter-segment-value">{currency.value}</span>
+          </button>
         </div>
         <button type="button" className="btn sm filter-bar-toggle"
-          aria-expanded={editorOpen}
-          aria-controls={editorOpen ? editorId : undefined}
-          onClick={() => onEditingChange?.(!editorOpen)}>
-          {editorOpen ? 'Close filters' : 'Edit filters'}
+          aria-haspopup="dialog" aria-expanded={dialogOpen}
+          aria-controls={dialogOpen ? dialogId : undefined}
+          onClick={(event) => openDialog('company', event)}>
+          Edit filters
         </button>
       </div>
       <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract is available. Currency is a view choice, not a conversion.</p>
       {period.value.startsWith('Not applied') && <p className="filter-bar-note">{period.note}</p>}
-      {editorOpen && (
-        <div id={editorId} className="filter-editor">
-          {error && <p role="alert" className="inline-error">{error.message}</p>}
-          {companies
-            ? (
-              <CompanyPicker
-                companies={companies}
-                view={view}
-                draft={draft}
-                onDraftChange={onDraftChange}
-                onApply={onApply}
-                meta={meta}
-              />
-            )
-            : !error && <p role="status" className="muted">Loading company codes…</p>}
-        </div>
+      {dialogOpen && (
+        <FilterDialog
+          id={dialogId}
+          companies={companies}
+          error={error}
+          draft={draft}
+          onDraftChange={onDraftChange}
+          onApply={handleApply}
+          meta={meta}
+          onClose={closeDialog}
+          initialFocus={dialogFocus}
+        />
       )}
     </section>
   );

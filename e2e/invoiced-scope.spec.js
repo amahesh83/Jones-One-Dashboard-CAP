@@ -374,15 +374,18 @@ test('company search filters by code and name and keeps a filtered selection on 
   await expect.poll(() => summaryUrls.length).toBe(1);
   expect(decodeURIComponent(summaryUrls[0])).toContain("companies='S001,S002'");
 
-  // The report's filter bar offers Document currency inside the report only;
-  // Group EUR stays unavailable with a plain reason and is never applied.
+  // The report's filter dialog offers Document currency inside the report
+  // only; Group EUR stays unavailable with a plain reason and is never applied.
   const filters = page.getByRole('region', { name: 'Report filters' });
   await expect(filters).toContainText('Company currency');
   await filters.getByRole('button', { name: 'Edit filters' }).click();
-  await expect(filters.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
-  await expect(filters.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
-  await filters.getByRole('radio', { name: 'Document currency' }).check();
-  await filters.getByRole('button', { name: /Show/ }).click();
+  const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(filterDialog).toBeVisible();
+  await expect(filterDialog.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
+  await expect(filterDialog.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
+  await filterDialog.getByRole('radio', { name: 'Document currency' }).check();
+  await filterDialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(filterDialog).toHaveCount(0);
   await expect(filters).toContainText('Document currency');
   await expect(filters.getByRole('radio', { name: 'Document currency' })).toHaveCount(0);
 });

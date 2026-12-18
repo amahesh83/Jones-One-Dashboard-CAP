@@ -3,13 +3,15 @@
 // Home and the Reports library replace them.
 //
 // `sources` (UI-14) describes, per area, WHAT the area overview fetches and shows. The original
-// shape is a `headline` descriptor, up to five `kpis` and up to three `charts`. Payables and
-// Suppliers use the `sections` shape instead: ordered sections, each with a title, a plain-English
-// description (from the Reports library definitions where one exists), and its own `figures` / `charts` / `supporting`
-// detail / `upcoming` entries. Each descriptor names a `call` key — a service-read key the area page
-// maps to a fetcher (see area-page.jsx FETCHERS) — a `reportId` the figure links into, and the
-// field/basis/bucket to display when the call kind needs one. A descriptor with `definitionId` also
-// shows a "How this is calculated" disclosure using that library definition.
+// shape is a `headline` descriptor, up to five `kpis` and up to three `charts`. Payables, Projects,
+// Suppliers and Group finance use the `sections` shape instead: ordered sections, each with a
+// title, a plain-English description (from the Reports library definitions where one exists), and
+// its own `figures` / `charts` / `supporting` detail / `unavailable` notices / `upcoming` entries.
+// Each descriptor names a `call` key — a service-read key the area page maps to a fetcher (see
+// area-page.jsx FETCHERS) — a `reportId` the figure links into, and the field/basis/bucket to
+// display when the call kind needs one. A descriptor with `definitionId` also shows a
+// "How this is calculated" disclosure using that library definition; an optional `source` labels
+// the service it was read from. `entity` rows show basis/origin when the service returned them.
 // Display kinds: `summary` (a summary() totals row), `entity` (an entity row field),
 // `supplierSpend` (a supplierSpend group total) and `supplierBucket` (one bucket of a group).
 // Chart kinds: `summaryCurrency`, `entityCurrency`, `supplierClasses`, `supplierCompany` and
@@ -198,20 +200,86 @@ export const AREAS = [
     },
   },
   {
-    // Invoiced-by-company figures link to the Invoiced by company report (UI-13), which reads the
-    // same invoiced summary; the fiscal-trend chart links to the Fiscal Trend report.
+    // Group finance's front door is one "Company comparison" section: Invoiced by company
+    // (invoiced/summary) and Fiscal Trend (fiscal-periods/Periods) sit together, each labelled
+    // with its own service, version and amount basis, and their figures are never added together.
+    // Consolidated Group EUR stays visibly unavailable until the server supplies an approved
+    // conversion contract (decision 10), never a local amount under an EUR label. Allocation stays
+    // Upcoming with its exact missing dependency: no read service and no report page yet.
     id: 'group-finance', name: 'Group finance', icon: '▨', blurb: 'Company-level invoicing and fiscal period trends across the group.', order: 5,
     sources: {
-      headline: { label: 'Invoiced by company', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summary' },
-      kpis: [
-        { label: 'Invoiced · Document', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summary', basis: 'DOCUMENT', field: 'total' },
-        { label: 'Invoiced · Local', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summary', basis: 'LOCAL', field: 'total' },
-        { label: 'Invoice lines · Document', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summary', basis: 'DOCUMENT', field: 'lines' },
-      ],
-      charts: [
-        { title: 'Invoiced by company', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'DOCUMENT', featured: true },
-        { title: 'Fiscal periods', reportId: 'fiscal-trend', call: 'fiscal-periods', kind: 'fiscalPeriods' },
-        { title: 'Invoiced by company · Local', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'LOCAL' },
+      sections: [
+        {
+          id: 'company-comparison',
+          title: 'Company comparison',
+          description: 'Invoiced totals by company and the fiscal period trend are read from separate services, each with its own data version and amount basis. They are shown side by side and never added together; no consolidated Group EUR amount is calculated here.',
+          definitionIds: ['invoiced-by-company', 'fiscal-trend'],
+          figures: [
+            {
+              label: 'Invoiced by company',
+              reportId: 'invoiced-by-company',
+              call: 'invoiced-summary',
+              kind: 'summary',
+              definitionId: 'invoiced-by-company',
+              source: 'Service: invoiced/summary',
+            },
+            {
+              label: 'Fiscal Trend',
+              reportId: 'fiscal-trend',
+              call: 'fiscal-periods',
+              kind: 'entity',
+              field: 'total',
+              definitionId: 'fiscal-trend',
+              source: 'Service: fiscal-periods/Periods',
+              how: 'Fiscal Trend reads its own service version and amount basis; its fiscal-period totals are never added to Invoiced by company figures.',
+            },
+          ],
+          unavailable: [
+            {
+              id: 'consolidated-group-eur',
+              title: 'Consolidated Group EUR',
+              reason: 'Unavailable: there is no approved server-side conversion contract to combine company amounts into one EUR figure (decision 10: document and local currency only until reporting-rate evidence exists). No local-currency amount is shown under an EUR label.',
+            },
+          ],
+          charts: [
+            {
+              title: 'Invoiced by company · Document',
+              reportId: 'invoiced-by-company',
+              call: 'invoiced-summary',
+              kind: 'summaryCurrency',
+              basis: 'DOCUMENT',
+              featured: true,
+              definitionId: 'invoiced-by-company',
+              source: 'Service: invoiced/summary',
+            },
+            {
+              title: 'Fiscal Trend by fiscal period',
+              reportId: 'fiscal-trend',
+              call: 'fiscal-periods',
+              kind: 'fiscalPeriods',
+              definitionId: 'fiscal-trend',
+              source: 'Service: fiscal-periods/Periods',
+            },
+            {
+              title: 'Invoiced by company · Local',
+              reportId: 'invoiced-by-company',
+              call: 'invoiced-summary',
+              kind: 'summaryCurrency',
+              basis: 'LOCAL',
+              definitionId: 'invoiced-by-company',
+              source: 'Service: invoiced/summary',
+            },
+          ],
+          upcoming: [
+            {
+              // No upcoming destination entry exists in upcoming.jsx for Allocation, so this card
+              // carries no navigation link (no broken destination) until a service/page is built.
+              title: 'Allocation',
+              dependency: 'An AllocationService read service and an Allocation report page are not published yet; the allocation measure is synthetic only and its SAP EKKN mapping is not certified.',
+              owner: 'owner assignment pending',
+            },
+          ],
+        },
       ],
     },
   },

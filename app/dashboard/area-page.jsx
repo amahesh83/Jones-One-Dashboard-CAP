@@ -45,6 +45,10 @@ const SECTION_STYLES = `
 .area-upcoming p { margin: 0 0 var(--s2); font-size: 12px; line-height: 1.6; color: var(--muted); }
 .area-upcoming p strong { color: var(--text); }
 .area-upcoming p:last-child { margin-bottom: 0; }
+.area-notice { border-style: dashed; }
+.area-notice-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s2); }
+.area-notice h3 { margin: 0; font-size: 14px; }
+.area-notice p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
 .area-how { margin-top: var(--s3); font-size: 11px; line-height: 1.5; color: var(--muted); }
 .area-how summary { cursor: pointer; font-weight: 700; color: color-mix(in srgb, var(--accent2) 70%, var(--text)); }
 .area-how p { margin: var(--s2) 0 0; }
@@ -200,7 +204,18 @@ function itemsForDescriptor(descriptor, payload) {
   if (descriptor.kind === 'entity') {
     const rows = Array.isArray(payload.rows) ? payload.rows : [];
     return rows.map((row) => ({
-      label: joinLabel(row.company_code, row.currency),
+      // Include basis, origin and fiscal period only when the entity returns them (for example
+      // fiscal periods); the other entity reads have none of these fields and keep their
+      // company/currency label.
+      label: joinLabel(
+        row.company_code,
+        row.basis ? basisLabel(row.basis) : null,
+        row.origin ? originLabel(row.origin) : null,
+        row.currency,
+        row.fiscal_year && row.fiscal_period !== undefined && row.fiscal_period !== null
+          ? `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`
+          : null,
+      ),
       value: valueText(row[descriptor.field]),
       currency: row.currency ?? '',
     }));
@@ -368,9 +383,10 @@ function emptyMessage(meta) {
   };
 }
 
-function footnoteText(meta, asOfLabel = 'Loaded') {
+function footnoteText(meta, asOfLabel = 'Loaded', source = null) {
   if (!meta) return '';
   const parts = [
+    source,
     meta.version === null || meta.version === undefined ? 'No data version returned' : `Data version ${meta.version}`,
     meta.coveredFrom && meta.coveredTo ? `Coverage ${meta.coveredFrom} to ${meta.coveredTo}` : null,
     meta.asOf ? `${asOfLabel} ${meta.asOf}` : null,
@@ -382,7 +398,10 @@ function footnoteText(meta, asOfLabel = 'Loaded') {
 }
 
 function panelFootnote(descriptor, payload) {
-  return [footnoteText(payload?.meta, descriptor?.asOfLabel ?? 'Loaded'), basisOmittedNote(payload, descriptor)].filter(Boolean).join(' · ');
+  return [
+    footnoteText(payload?.meta, descriptor?.asOfLabel ?? 'Loaded', descriptor?.source ?? null),
+    basisOmittedNote(payload, descriptor),
+  ].filter(Boolean).join(' · ');
 }
 
 function StatePanel({ state, label, error, meta, onRetry }) {
@@ -535,7 +554,7 @@ function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onR
         <StatePanel state={state} label={descriptor.title} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
       )}
       {state === 'ready' && extraNote && <p className="area-chart-note">{extraNote}</p>}
-      {state === 'ready' && <p className="area-footnote">{footnoteText(result.payload.meta)}</p>}
+      {state === 'ready' && <p className="area-footnote">{footnoteText(result.payload.meta, descriptor.asOfLabel ?? 'Loaded', descriptor.source ?? null)}</p>}
       {state === 'ready' && <HowCalculated descriptor={descriptor} />}
     </section>
   );
@@ -574,13 +593,25 @@ function SupportingPanel({ descriptor, result, hasScope, reportTitle, onNavigate
               Open report <span aria-hidden="true">→</span>
             </button>
           </p>
-          <p className="area-footnote">{footnoteText(result.payload.meta, descriptor.asOfLabel ?? 'Loaded')}</p>
+          <p className="area-footnote">{footnoteText(result.payload.meta, descriptor.asOfLabel ?? 'Loaded', descriptor.source ?? null)}</p>
           <HowCalculated descriptor={descriptor} />
         </>
       ) : (
         <StatePanel state={state} label={descriptor.label} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
       )}
     </section>
+  );
+}
+
+function UnavailablePanel({ item }) {
+  return (
+    <div className="card area-notice" role="group" aria-label={`${item.title}: Unavailable`}>
+      <div className="area-notice-head">
+        <h3>{item.title}</h3>
+        <span className="badge illus">Unavailable</span>
+      </div>
+      <p>{item.reason}</p>
+    </div>
   );
 }
 
@@ -638,6 +669,9 @@ function SectionBlock({ areaId, section, resultFor, hasScope, titleFor, onNaviga
           ))}
         </div>
       )}
+      {(section.unavailable ?? []).map((item) => (
+        <UnavailablePanel key={item.id ?? item.title} item={item} />
+      ))}
       {Array.isArray(section.charts) && section.charts.length > 0 && (
         <div className="area-charts">
           {section.charts.map((descriptor) => (
@@ -654,7 +688,7 @@ function SectionBlock({ areaId, section, resultFor, hasScope, titleFor, onNaviga
           reportTitle={reportTitleFor(descriptor, descriptor.label)} onNavigate={onNavigate} onRetry={onRetry} />
       ))}
       {(section.upcoming ?? []).map((item) => (
-        <UpcomingPanel key={item.id} item={item} showTitle={item.title !== section.title} onNavigate={onNavigate} />
+        <UpcomingPanel key={item.id ?? item.title} item={item} showTitle={item.title !== section.title} onNavigate={onNavigate} />
       ))}
     </section>
   );

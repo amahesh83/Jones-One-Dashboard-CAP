@@ -568,3 +568,186 @@ test('Suppliers distinguishes no matching rows, a narrow date range and not publ
   await expect(page.getByRole('region', { name: 'PO count by supplier (first returned rows)' })
     .getByRole('button', { name: 'S001 · V001: 4 BHD. Open the Suppliers by PO count report.' })).toBeVisible();
 });
+
+test('Group finance shows Company comparison with both services, unavailable consolidated EUR and upcoming Allocation', async ({ page }) => {
+  const record = await routes(page);
+  await page.goto('/#/area/group-finance');
+  await chooseScope(page);
+
+  const frontDoor = page.getByRole('region', { name: 'Company comparison' });
+  await expect(frontDoor.getByRole('heading', { level: 2, name: 'Company comparison' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Group finance key figures' })).toHaveCount(0);
+  const description = frontDoor.locator('.area-section-desc');
+  await expect(description).toContainText('Invoiced totals by company and the fiscal period trend are read from separate services');
+  await expect(description).toContainText('Invoiced totals for each company from the invoiced summary');
+  await expect(description).toContainText('Invoiced amounts assigned to each company fiscal period');
+
+  // Invoiced by company: its own service, version and Document basis.
+  const invoiced = frontDoor.getByRole('region', { name: 'Invoiced by company headline' });
+  await expect(invoiced.getByText('1200.00')).toBeVisible();
+  await expect(invoiced.getByText(/Service: invoiced\/summary/)).toBeVisible();
+  await expect(invoiced.getByText(/Data version 21/)).toBeVisible();
+  await expect(invoiced.getByText(/S001 · Document · PO · BHD/)).toBeVisible();
+  await expect(invoiced.getByText(/Local-basis rows are omitted/)).toBeVisible();
+  const invoicedHow = invoiced.locator('details.area-how');
+  await expect(invoicedHow.getByText('How this is calculated')).toBeVisible();
+  await invoicedHow.locator('summary').click();
+  await expect(invoicedHow.getByText(/Invoiced totals for each company from the invoiced summary/)).toBeVisible();
+
+  // Fiscal Trend: its own service, version and basis, never mixed with Invoiced by company.
+  const fiscal = frontDoor.getByRole('region', { name: 'Fiscal Trend headline' });
+  await expect(fiscal.getByText('1000.00')).toBeVisible();
+  await expect(fiscal.getByText('200.00')).toBeVisible();
+  await expect(fiscal.getByText(/Service: fiscal-periods\/Periods/)).toBeVisible();
+  await expect(fiscal.getByText(/Data version 7/)).toBeVisible();
+  await expect(fiscal.getByText(/S001 · Document · PO · BHD · 2026 \/ 01/)).toBeVisible();
+  await expect(fiscal.getByText(/S001 · Document · PO · BHD · 2026 \/ 02/)).toBeVisible();
+  const fiscalHow = fiscal.locator('details.area-how');
+  await expect(fiscalHow.getByText('How this is calculated')).toBeVisible();
+  await fiscalHow.locator('summary').click();
+  await expect(fiscalHow.getByText(/Invoiced amounts assigned to each company fiscal period/)).toBeVisible();
+  await expect(fiscalHow.getByText(/never added to Invoiced by company figures/)).toBeVisible();
+
+  // Neither source is a snapshot, so no As-of or Loaded date label appears here.
+  await expect(frontDoor.getByText(/As of/)).toHaveCount(0);
+  await expect(frontDoor.getByText(/Loaded/)).toHaveCount(0);
+  // No figure is combined across the two services or their origins.
+  await expect(frontDoor.getByText('1450.00')).toHaveCount(0);
+  await expect(frontDoor.getByText('2200.00')).toHaveCount(0);
+
+  // Charts from both services carry their own unit, version and service label.
+  const companyDocument = frontDoor.getByRole('region', { name: 'Invoiced by company · Document', exact: true });
+  await expect(companyDocument.getByText(/Document basis · amount in BHD/)).toBeVisible();
+  await expect(companyDocument.getByText(/Service: invoiced\/summary/)).toBeVisible();
+  await expect(companyDocument.getByText(/Data version 21/)).toBeVisible();
+  await expect(companyDocument.getByRole('button', { name: 'S001 · PO: 1200.00 BHD. Open the Invoiced by company report.' })).toBeVisible();
+  await expect(companyDocument.getByRole('button', { name: 'S001 · No PO: 250.00 BHD. Open the Invoiced by company report.' })).toBeVisible();
+  const companyLocal = frontDoor.getByRole('region', { name: 'Invoiced by company · Local', exact: true });
+  await expect(companyLocal.getByText(/Local basis · amount in JPY/)).toBeVisible();
+  await expect(companyLocal.getByRole('button', { name: 'S001 · No PO: -125.2500 JPY. Open the Invoiced by company report.' })).toBeVisible();
+  const fiscalChart = frontDoor.getByRole('region', { name: 'Fiscal Trend by fiscal period', exact: true });
+  await expect(fiscalChart.getByText(/S001 · Document · PO · amount in BHD/)).toBeVisible();
+  await expect(fiscalChart.getByText(/Service: fiscal-periods\/Periods/)).toBeVisible();
+  await expect(fiscalChart.getByText(/Data version 7/)).toBeVisible();
+  await expect(fiscalChart.getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(fiscalChart.getByRole('button', { name: '2026 / 02: 200.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+
+  // Consolidated Group EUR stays visibly unavailable, never a local amount under an EUR label.
+  const eur = frontDoor.getByRole('group', { name: 'Consolidated Group EUR: Unavailable' });
+  await expect(eur.getByRole('heading', { name: 'Consolidated Group EUR' })).toBeVisible();
+  await expect(eur.getByText('Unavailable', { exact: true })).toBeVisible();
+  await expect(eur.getByText(/no approved server-side conversion contract/)).toBeVisible();
+  await expect(eur.getByText(/decision 10/)).toBeVisible();
+  await expect(eur.getByText(/No local-currency amount is shown under an EUR label/)).toBeVisible();
+  await expect(eur.locator('.big, .kpi-value, .area-supporting-metrics')).toHaveCount(0);
+  await expect(eur.getByText('1200.00')).toHaveCount(0);
+  await expect(eur.getByText(/EUR\s*-?\d/)).toHaveCount(0);
+
+  // Allocation stays Upcoming with its missing dependency and owner, never a fake figure.
+  const allocation = frontDoor.getByRole('group', { name: 'Allocation: Upcoming' });
+  await expect(allocation.getByRole('heading', { name: 'Allocation' })).toBeVisible();
+  await expect(allocation.getByText('Upcoming', { exact: true })).toBeVisible();
+  await expect(allocation.getByText(/AllocationService read service and an Allocation report page are not published yet/)).toBeVisible();
+  await expect(allocation.getByText(/synthetic only/)).toBeVisible();
+  await expect(allocation.getByText(/owner assignment pending/)).toBeVisible();
+  await expect(allocation.locator('.big, .kpi-value, .area-supporting-metrics')).toHaveCount(0);
+  await expect(allocation.getByRole('button', { name: /Open upcoming destination/ })).toHaveCount(0);
+
+  await expect(frontDoor.getByRole('button', { name: /Open report — the Invoiced by company report/ })).toBeVisible();
+  await expect(frontDoor.getByRole('button', { name: /Open report — the Fiscal Trend report/ })).toBeVisible();
+
+  expect(record.invoicedUrl).toContain("companies='S001'");
+  expect(record.periodsUrl).toContain('companies=S001');
+  expect(record.periodsUrl).toContain('top=200');
+
+  await companyDocument.getByRole('button', { name: 'S001 · PO: 1200.00 BHD. Open the Invoiced by company report.' }).click();
+  await expect(page).toHaveURL(/#\/report\/invoiced-by-company/);
+  await expect(page.locator('.scope-summary')).toContainText('S001');
+
+  await page.goto('/#/area/group-finance');
+  await chooseScope(page);
+  await expect(page.getByRole('region', { name: 'Invoiced by company headline' }).getByText('1200.00')).toBeVisible();
+  await page.addScriptTag({ content: axe.source });
+  const layout = page.locator('.area-layout');
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await layout.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(await layout.evaluate((el) => el.clientWidth));
+    const violations = await layout.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
+    expect(violations, `at ${width}px`).toEqual([]);
+  }
+});
+
+test('Group finance distinguishes no matching rows, a narrow date range, not published and upcoming', async ({ page }) => {
+  await routes(page);
+  await page.unroute('**/odata/v4/invoiced/summary**');
+  await page.route('**/odata/v4/invoiced/summary**', async (route) => route.fulfill({
+    json: { readiness: 'no-data', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [], totals: [] },
+  }));
+  await page.goto('/#/area/group-finance');
+  await chooseScope(page);
+  const invoiced = page.getByRole('region', { name: 'Invoiced by company headline' });
+  await expect(invoiced.getByText('— No matching rows.')).toBeVisible();
+  await expect(invoiced.getByText(/No rows were returned for this selection/)).toBeVisible();
+  await expect(invoiced.getByText(/No rows for this date range/)).toHaveCount(0);
+  await expect(invoiced.getByText('— Not published yet.')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Fiscal Trend headline' }).getByText('1000.00')).toBeVisible();
+
+  // Empty fiscal periods: no matching rows, distinct from not published, while Invoiced still loads.
+  await page.unroute('**/odata/v4/fiscal-periods/Periods**');
+  await page.route('**/odata/v4/fiscal-periods/Periods**', async (route) => route.fulfill({ json: { value: [] } }));
+  await page.unroute('**/odata/v4/invoiced/summary**');
+  await page.route('**/odata/v4/invoiced/summary**', async (route) => route.fulfill({ json: invoicedSummary }));
+  await page.reload();
+  await chooseScope(page);
+  const emptyFiscal = page.getByRole('region', { name: 'Fiscal Trend headline' });
+  await expect(emptyFiscal.getByText('— No matching rows.')).toBeVisible();
+  await expect(emptyFiscal.getByText(/No rows were returned for this selection/)).toBeVisible();
+  await expect(emptyFiscal.getByText('— Not published yet.')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Invoiced by company headline' }).getByText('1200.00')).toBeVisible();
+
+  // Narrow date range on the Invoiced summary.
+  await page.unroute('**/odata/v4/invoiced/summary**');
+  await page.route('**/odata/v4/invoiced/summary**', async (route) => route.fulfill({
+    json: { readiness: 'wrong-period', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [], totals: [] },
+  }));
+  await page.reload();
+  await chooseScope(page);
+  const narrow = page.getByRole('region', { name: 'Invoiced by company headline' });
+  await expect(narrow.getByText('— No rows for this date range.')).toBeVisible();
+  await expect(narrow.getByText(/The published data covers 2026-03-01 to 2026-03-31/)).toBeVisible();
+  await expect(narrow.getByText(/No matching rows/)).toHaveCount(0);
+  await expect(narrow.getByText('— Not published yet.')).toHaveCount(0);
+
+  // Not published on Invoiced: honest dash with reason, never zero; other panels stay independent.
+  await page.unroute('**/odata/v4/fiscal-periods/Periods**');
+  await page.route('**/odata/v4/fiscal-periods/Periods**', async (route) => route.fulfill({ json: fiscalPeriods }));
+  await page.unroute('**/odata/v4/invoiced/summary**');
+  await page.route('**/odata/v4/invoiced/summary**', async (route) => route.fulfill({
+    status: 424,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Invoiced has not been published for this selection' } }),
+  }));
+  await page.reload();
+  await chooseScope(page);
+  const unpublished = page.getByRole('region', { name: 'Invoiced by company headline' });
+  await expect(unpublished.getByText('— Not published yet.')).toBeVisible();
+  await expect(unpublished.getByText(/Open the report, or try another scope/)).toBeVisible();
+  await expect(unpublished.getByText('0.00')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Fiscal Trend headline' }).getByText('1000.00')).toBeVisible();
+  const allocation = page.getByRole('region', { name: 'Company comparison' }).getByRole('group', { name: 'Allocation: Upcoming' });
+  await expect(allocation.getByText('Upcoming', { exact: true })).toBeVisible();
+
+  // Not published on Fiscal Trend similarly stays within its own panel.
+  await page.unroute('**/odata/v4/fiscal-periods/Periods**');
+  await page.route('**/odata/v4/fiscal-periods/Periods**', async (route) => route.fulfill({
+    status: 424,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Fiscal periods have not been published for this selection' } }),
+  }));
+  await page.reload();
+  await chooseScope(page);
+  const unpublishedFiscal = page.getByRole('region', { name: 'Fiscal Trend headline' });
+  await expect(unpublishedFiscal.getByText('— Not published yet.')).toBeVisible();
+  await expect(unpublishedFiscal.getByText(/Open the report, or try another scope/)).toBeVisible();
+  await expect(unpublishedFiscal.getByText('0.00')).toHaveCount(0);
+});

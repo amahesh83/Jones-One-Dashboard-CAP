@@ -538,6 +538,7 @@ test('area rail tree persists opened groups, expands the active area and fits sm
 
   const rail = page.locator('.sidebar');
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
+  const disclosure = page.getByRole('button', { name: /REPORTS BY AREA/ });
   // Five groups in the fixed area order.
   await expect(reportsNav.locator('.area-name > span:first-child')).toHaveText([
     'Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance',
@@ -574,6 +575,18 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('button', { name: 'Collapse Payables reports' })).toHaveAttribute('aria-expanded', 'true');
 
+  // Collapsing the desktop tree still shows the active parent and page.
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(reportsNav).toHaveCount(0);
+  const activeSummary = page.locator('.tree-active-summary');
+  await expect(activeSummary).toBeVisible();
+  await expect(activeSummary).toHaveAttribute('aria-current', 'page');
+  await expect(activeSummary).toContainText('Payables / Invoiced');
+  await disclosure.click();
+  await expect(reportsNav).toBeVisible();
+  await expect(reportsNav.getByRole('button', { name: 'Invoiced', exact: true })).toHaveAttribute('aria-current', 'page');
+
   // All groups open: the long tree scrolls inside the rail, not the page.
   for (const area of ['Procurement', 'Projects & subcontracts', 'Group finance']) {
     await page.getByRole('button', { name: `Expand ${area} reports` }).click();
@@ -591,17 +604,28 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await page.reload();
   await expect(page.getByRole('navigation', { name: 'Registered reports' }).locator('.area-name')).toHaveCount(5);
 
-  // Phone width: one compact disclosure for the tree, no page-wide overflow.
+  // Collapsed icon rail at 800px hides the tree and its disclosure.
+  await page.setViewportSize({ width: 800, height: 844 });
+  await expect(disclosure).toBeHidden();
+  await expect(reportsNav).toBeHidden();
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+
+  // Phone width: the closed menu hides the disclosure; opened, it is one
+  // compact disclosure reachable by keyboard, with no page-wide overflow.
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(disclosure).toBeHidden();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  const disclosure = page.getByRole('button', { name: /REPORTS BY AREA/ });
+  await expect(page.getByRole('button', { name: /Procurement reports/ })).toBeFocused();
   await expect(disclosure).toBeVisible();
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-  await disclosure.click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Settings' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(disclosure).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('navigation', { name: 'Registered reports' })).toHaveCount(0);
-  await disclosure.click();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('navigation', { name: 'Registered reports' })).toBeVisible();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 });

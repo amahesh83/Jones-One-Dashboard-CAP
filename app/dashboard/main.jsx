@@ -114,7 +114,6 @@ function App({ pages }) {
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [phoneLayout, setPhoneLayout] = useState(phoneWidth);
   const [treeOpen, setTreeOpen] = useState(() => !phoneWidth());
   const [expandedAreas, setExpandedAreas] = useState(loadExpandedAreas);
   const [recentIds, setRecentIds] = useState(() => {
@@ -194,6 +193,11 @@ function App({ pages }) {
     : [];
   const currentAreaId = route.name === 'area' ? route.id
     : selectedPage?.kind === 'report' ? selectedPage.area : null;
+  const activeTreePage = route.name === 'report' && selectedPage?.kind === 'report' ? selectedPage : null;
+  const activeTreeArea = activeTreePage ? areaById.get(activeTreePage.area) ?? null : routeArea;
+  const activeTreeLabel = activeTreePage
+    ? (activeTreeArea ? `${activeTreeArea.name} / ${activeTreePage.title}` : activeTreePage.title)
+    : activeTreeArea?.name ?? null;
   const pagesByArea = orderedAreas.map((area) => ({
     area,
     entries: treePages.filter((page) => page.area === area.id),
@@ -325,7 +329,6 @@ function App({ pages }) {
     }
     if (!media) return undefined;
     const onChange = (event) => {
-      setPhoneLayout(event.matches);
       setTreeOpen(!event.matches);
     };
     media.addEventListener?.('change', onChange);
@@ -360,9 +363,9 @@ function App({ pages }) {
       menuFocusDoneRef.current = false;
       return undefined;
     }
-    // The mobile menu opens the compact tree disclosure first; focus moves to
+    // The mobile menu opens the compact tree disclosure once; focus moves to
     // the first tree control once that disclosure's content has rendered.
-    if (phoneWidth() && !treeOpen) {
+    if (phoneWidth() && !treeOpen && !menuFocusDoneRef.current) {
       setTreeOpen(true);
       return undefined;
     }
@@ -438,6 +441,20 @@ function App({ pages }) {
       if (menuOpen && event.key === 'Tab' && window.matchMedia('(max-width: 680px)').matches) {
         const controls = [...(sidebarRef.current?.querySelectorAll('button:not([disabled])') || [])]
           .filter((control) => control.getClientRects().length);
+        const firstTreeControl = sidebarRef.current?.querySelector('.report-nav .area-toggle, .report-nav .area-name');
+        // The tree disclosure sits between the primary nav and the tree. The
+        // disclosure is tabbable forward from the primary nav, while Shift+Tab
+        // from the first tree control keeps its existing return to the nav.
+        if (event.shiftKey && document.activeElement === firstTreeControl) {
+          const primaryButtons = [...(sidebarRef.current?.querySelectorAll('.primary-nav button:not([disabled])') || [])]
+            .filter((control) => control.getClientRects().length);
+          const lastPrimary = primaryButtons.at(-1);
+          if (lastPrimary) {
+            event.preventDefault();
+            lastPrimary.focus();
+            return;
+          }
+        }
         const leavingForward = !event.shiftKey && controls.at(-1) === document.activeElement;
         const leavingBackward = event.shiftKey && controls[0] === document.activeElement;
         if (leavingForward || leavingBackward) {
@@ -625,11 +642,16 @@ function App({ pages }) {
           <button type="button" className="reports-label reports-by-area-label tree-disclosure"
             aria-expanded={treeOpen}
             aria-controls={treeOpen ? 'area-tree-list' : undefined}
-            tabIndex={phoneLayout ? -1 : undefined}
             onClick={() => setTreeOpen((open) => !open)}>
             <span className="tree-caret" aria-hidden="true">{treeOpen ? '▾' : '▸'}</span>
             <span>REPORTS BY AREA</span><span className="reports-count">{treePages.length}</span>
           </button>
+          {!treeOpen && activeTreeLabel && (
+            <p className="tree-active-summary" aria-current="page" title={activeTreeLabel}>
+              <span className="tree-active-dot" aria-hidden="true" />
+              <span className="tree-active-copy">{activeTreeLabel}</span>
+            </p>
+          )}
           {treeOpen && (
             <nav className="report-nav" id="area-tree-list" aria-label="Registered reports">
               {pagesByArea.map(({ area, entries }) => {

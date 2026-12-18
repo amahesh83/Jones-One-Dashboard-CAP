@@ -111,6 +111,7 @@ async function openScope(page) {
 async function openReport(page, { dates = true } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/open-commitment'; });
   await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   if (dates) {
@@ -118,7 +119,6 @@ async function openReport(page, { dates = true } = {}) {
     await page.getByLabel('Posted to').fill('2025-12-31');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/open-commitment'; });
   await expect(page.getByRole('region', { name: 'Open Commitment report' })).toBeVisible();
 }
 
@@ -172,8 +172,7 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await expect(rowsRegion.getByRole('button', { name: 'Previous page' })).toBeDisabled();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
 
-  // Home also reads open-commitment/summary after Show (Show stays on Home);
-  // count only the report's own Groups $top=200 reads so the pinning
+  // Count only the report's own Groups $top=200 snapshot reads so the pinning
   // assertions below stay on the report read.
   const firstPage = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$top') === '200' && search.get('$skip') === '0');
   expect(firstPage).toHaveLength(1);

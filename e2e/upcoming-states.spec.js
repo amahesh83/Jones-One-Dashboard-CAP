@@ -1,18 +1,19 @@
 import { expect, test } from '@playwright/test';
 
 async function openScope(page) {
-  const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  const filterBar = page.getByRole('region', { name: 'Report filters' });
+  await filterBar.getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.filter-dialog-form')).toHaveCount(1);
+  return dialog;
 }
 
 async function openReport(page, name) {
   await page.goto('/');
-  await openScope(page);
-  await page.getByRole('checkbox', { name: 'S001' }).check();
-  await page.getByRole('button', { name: 'Show' }).click();
+  const dialog = await openScope(page);
+  await dialog.getByRole('checkbox', { name: 'S001' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
   const ids = { Invoiced: 'invoiced', 'PO counts': 'po-counts', 'PO Overview': 'po-overview' };
   await page.evaluate((id) => { globalThis.location.hash = `#/report/${id}`; }, ids[name]);
 }
@@ -119,14 +120,30 @@ test('PO Overview withdraws unavailable exports and offers refresh', async ({ pa
     });
   });
   await openReport(page, 'PO Overview');
-  const card = page.getByRole('region', { name: 'PO count coverage' });
-  await card.getByText('View company counts and service coverage').click();
-  // Exports live on the Exports tab (UI-9), in the export section the card
-  // locator still matches by its 'PO count coverage' name.
+  const overviewCard = page.getByRole('region', { name: 'PO count coverage', exact: true });
+  // The count card renders its rows directly; 3 documents and 8 lines are the
+  // mocked values that must be withheld once the publication is reported gone.
+  await expect(overviewCard.getByText('3 documents', { exact: true })).toBeVisible();
+  await expect(overviewCard.getByText('8 lines', { exact: true })).toBeVisible();
+  // Exports live on the Exports tab (UI-9), in the export section labelled
+  // 'PO count coverage exports'. A withdrawn export returns the whole dataset
+  // to unpublished, so neither tab may keep showing its values.
   await page.getByRole('tab', { name: 'Exports' }).click();
+  const card = page.getByRole('region', { name: 'PO count coverage exports', exact: true });
   await card.getByRole('button', { name: 'Export PO count coverage CSV' }).click();
   await expect(card.getByRole('alert')).toContainText('The publication is no longer available');
+  await expect(card.getByRole('alert')).toContainText('Previous values and exports are withheld');
   await expect(card.getByRole('button', { name: 'Export PO count coverage CSV' })).toHaveCount(0);
-  await card.getByRole('button', { name: 'Refresh report' }).click();
-  await expect(card.locator('.po-overview-version')).toHaveText(/Service version 7/);
+  await expect(card.locator('.po-overview-version')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(overviewCard.getByRole('alert')).toContainText('The publication is no longer available');
+  await expect(overviewCard.getByRole('alert')).toContainText('Previous values and exports are withheld');
+  await expect(overviewCard.getByText('3 documents', { exact: true })).toHaveCount(0);
+  await expect(overviewCard.getByText('8 lines', { exact: true })).toHaveCount(0);
+  await expect(overviewCard.getByRole('table')).toHaveCount(0);
+  await expect(overviewCard.getByRole('figure')).toHaveCount(0);
+  await overviewCard.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(overviewCard.locator('.po-overview-version')).toHaveText(/Service version 7/);
+  await expect(overviewCard.getByText('3 documents', { exact: true })).toBeVisible();
+  await expect(overviewCard.getByText('8 lines', { exact: true })).toBeVisible();
 });

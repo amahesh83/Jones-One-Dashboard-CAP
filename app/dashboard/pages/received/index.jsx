@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // The Received page inside ReportFrame: the first loaded events on Overview,
 // the full paged events table on Rows and the exports on their own tab.
@@ -15,6 +16,7 @@ import { request, save, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/received/';
+const RECEIVED_NOTES = notesFor('received');
 const PAGE_SIZE = 200;
 const COLUMNS = [
   'version', 'company_code', 'posting_date', 'document_key', 'line_key', 'year_key',
@@ -381,7 +383,8 @@ function Page({ view }) {
       <ReportFrame
         ariaLabel="Received report"
         eyebrow="Procurement / report"
-        definition="Goods receipt events as individual events, with document and local currency amounts shown separately."
+        definition={RECEIVED_NOTES.definition}
+        calculation={calculationLines(RECEIVED_NOTES)}
         scopeBar={<AppliedScope view={view} data={data} />}
         headline={<Headline data={data} error={error} />}
         tab={tab}

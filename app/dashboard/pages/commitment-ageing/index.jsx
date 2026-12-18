@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
@@ -14,6 +15,7 @@ import styles from './styles.js';
 // untouched so clearing the slice returns to them. No figure is summed or
 // converted in the browser, and currencies are never combined.
 const SERVICE = 'odata/v4/commitment-ageing/';
+const COMMITMENT_AGEING_NOTES = notesFor('commitment-ageing');
 const PAGE_SIZE = 200;
 const PREVIEW_ROWS = 10;
 const COVERAGE_COLUMNS = ['version', 'company_code', 'business_date', 'time_zone', 'metric_revision', 'max_lookback_days', 'categories', 'included_states', 'included_lines', 'lines_outside_window', 'lines_truncated'];
@@ -413,10 +415,6 @@ function Page({ view }) {
       <p className="commitment-ageing-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this age snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
-      <details className="commitment-ageing-details">
-        <summary>Age buckets and look-back</summary>
-        <p>Buckets are inclusive: 0–30, 31–60, 61–90, and 91+ days. The 730-day look-back reports outside-window lines separately; that count can include future-dated lines as well as older lines.</p>
-      </details>
       {data && <p className="commitment-ageing-version">{data.version === null ? 'No row version was returned for this empty scope; values and exports requiring a snapshot version are unavailable.' : `Data version ${data.version}`}</p>}
     </section>
   );
@@ -484,7 +482,8 @@ function Page({ view }) {
     <ReportFrame
       ariaLabel="Commitment Ageing report"
       eyebrow="Procurement / report"
-      definition="Age is whole calendar days since the PO document date, as of the returned workspace business date and time zone. Returns remain negative; document and local bases and currencies stay separate."
+      definition={COMMITMENT_AGEING_NOTES.definition}
+      calculation={calculationLines(COMMITMENT_AGEING_NOTES)}
       scopeBar={scopeBar}
       headline={(
         <span className="txt">

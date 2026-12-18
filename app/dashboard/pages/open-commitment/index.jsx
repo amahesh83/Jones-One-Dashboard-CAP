@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
@@ -14,6 +15,7 @@ import styles from './styles.js';
 // or converted in the browser: bars scale within one company, basis and
 // currency series, and every exact amount is labelled.
 const SERVICE = 'odata/v4/open-commitment/';
+const OPEN_COMMITMENT_NOTES = notesFor('open-commitment');
 const PAGE_SIZE = 200;
 const PREVIEW_ROWS = 10;
 const COLUMNS = ['version', 'company_code', 'category', 'basis', 'currency', 'open_commitment', 'line_count'];
@@ -409,7 +411,8 @@ function Page({ view }) {
       <ReportFrame
         ariaLabel="Open Commitment report"
         eyebrow="Procurement / report"
-        definition="Remaining PO obligation after received and invoiced progress, floored per line before grouping. Currency bases stay separate."
+        definition={OPEN_COMMITMENT_NOTES.definition}
+        calculation={calculationLines(OPEN_COMMITMENT_NOTES)}
         scopeBar={scopeBar}
         headline={(
           <span className="txt">

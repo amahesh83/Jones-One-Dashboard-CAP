@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // Procurement's front door inside ReportFrame. It leads with the answer
 // (ordered value and remaining PO value), then PO counts, receipt activity and
@@ -23,6 +24,7 @@ import styles from './styles.js';
 
 const PAGE_SIZE = 200;
 const CHART_PREVIEW_SIZE = 8;
+const PO_OVERVIEW_NOTES = notesFor('po-overview');
 const KEYS = ['counts', 'commitment', 'ageing', 'lifecycle'];
 const EMPTY = { loading: true, loadingMore: null, data: null, error: null };
 const LISTS = {
@@ -627,7 +629,8 @@ function Page({ view }) {
       <ReportFrame
         ariaLabel="PO Overview"
         eyebrow="Procurement / report"
-        definition="Procurement's front door: ordered value and remaining PO value, then PO counts, receipt activity and lifecycle. Each dataset keeps its own service version and coverage; no cross-service snapshot is implied."
+        definition={PO_OVERVIEW_NOTES.definition}
+        calculation={calculationLines(PO_OVERVIEW_NOTES)}
         scopeBar={<AppliedScope companies={companies} dashboardDates={dashboardDates} scopeText={scopeText} />}
         headline={<FrontDoorHeadline states={states} />}
         tab={tab}

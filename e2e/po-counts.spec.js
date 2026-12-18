@@ -83,6 +83,11 @@ test('PO counts name the applied company scope sent to reads and exports', async
 
   await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
+  await expect(panel.getByText(/Distinct purchase orders and their eligible lines by company/)).toBeVisible();
+  await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
+  await panel.getByText('How is this calculated?').click();
+  await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/dashboard date range is ignored/)).toBeVisible();
   const reads = requests.filter(({ path }) => path.endsWith('/Companies') || path.endsWith('/Vendors'));
   const companiesRead = reads.find(({ path }) => path.endsWith('/Companies'));
   const vendorsRead = reads.find(({ path }) => path.endsWith('/Vendors'));
@@ -140,6 +145,10 @@ test('PO counts keep headers, lines, vendor currencies and service coverage dist
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await page.waitForFunction(() => {
+    const tab = globalThis.document.querySelector('.report-frame .tab.active');
+    return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+  });
   expect(await violations(panel)).toEqual([]);
 
   await page.getByRole('tab', { name: 'Exports' }).click();

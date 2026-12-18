@@ -117,6 +117,11 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
   await expect(panel.getByText('The global dashboard date range does not filter these groups.')).toBeVisible();
   await expect(panel.getByText('Data version 8')).toBeVisible();
+  await expect(panel.getByText(/The remaining obligation on each purchase order line after received and invoiced progress/)).toBeVisible();
+  await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
+  await panel.getByText('How is this calculated?').click();
+  await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/No date dimension/)).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT AHQ 200.000000 1' })).toHaveCount(0);

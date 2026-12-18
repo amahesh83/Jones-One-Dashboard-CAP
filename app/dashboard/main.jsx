@@ -19,27 +19,33 @@ import AdminHub, { adminPageAllowed } from './admin.jsx';
 // date the report already rendered in its own coverage/applied-scope output
 // (invoice-timing loaded_at; commitment-ageing Coverage business_date) and
 // never invents a date when the service has not returned one.
-function readAsOfFromDom(pageId, root) {
+function readAsOfLabel(pageId, root) {
   if (!root) return null;
+  const unique = (values) => [...new Set(values.filter(Boolean))];
   if (pageId === 'invoice-timing') {
     const scope = root.querySelector('[aria-label="Applied scope"]');
-    const match = scope ? /loaded at\s+([^\s;]+)/.exec(scope.textContent ?? '') : null;
-    return match ? match[1] : null;
+    const matches = scope
+      ? [...(scope.textContent ?? '').matchAll(/loaded at\s+([^\s;]+)/g)].map((match) => match[1])
+      : [];
+    const dates = unique(matches);
+    if (dates.length === 0) return null;
+    return dates.length === 1 ? `As of ${dates[0]}` : 'As of date per company';
   }
   if (pageId === 'commitment-ageing') {
     for (const table of root.querySelectorAll('table')) {
       const headers = [...table.querySelectorAll('thead th')].map((th) => (th.textContent ?? '').trim().toLowerCase());
       const index = headers.findIndex((text) => text.includes('business date'));
       if (index < 0) continue;
-      const row = table.querySelector('tbody tr');
-      const value = row?.children?.[index]?.textContent?.trim();
-      if (value) return value;
+      const dates = unique([...table.querySelectorAll('tbody tr')]
+        .map((row) => row.children?.[index]?.textContent?.trim()));
+      if (dates.length === 0) return null;
+      return dates.length === 1 ? `As of ${dates[0]}` : 'As of date per company';
     }
     return null;
   }
   const explicit = root.querySelector('[data-as-of]');
   const value = explicit?.getAttribute('data-as-of') ?? explicit?.textContent?.trim();
-  return value || null;
+  return value ? `As of ${value}` : null;
 }
 
 function useReportAsOf(pageId, resetKey) {
@@ -53,7 +59,7 @@ function useReportAsOf(pageId, resetKey) {
     let alive = true;
     const read = () => {
       if (!alive) return;
-      const next = readAsOfFromDom(pageId, node);
+      const next = readAsOfLabel(pageId, node);
       setAsOf((previous) => (previous === next ? previous : next));
     };
     read();
@@ -905,7 +911,7 @@ function App({ pages }) {
           ) : selectedPage && <div className="report-page" ref={reportPageRef}>{filterBar}<div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <div className="report-title-line">
               <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1>
-              {asOfPageId && <span className="report-asof" role="status">{reportAsOf ? `As of ${reportAsOf}` : 'As of —'}</span>}
+              {asOfPageId && <span className="report-asof" role="status">{reportAsOf ?? 'As of —'}</span>}
             </div>
             <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)

@@ -290,6 +290,7 @@ export function FilterBar({
   const period = periodSummary(view, meta);
   const company = companySummary(view);
   const editorId = useId();
+  const editorOpen = Boolean(editing && !hideEditor);
 
   return (
     <section className="card filter-bar" aria-label="Report filters">
@@ -309,15 +310,15 @@ export function FilterBar({
           </div>
         </div>
         <button type="button" className="btn sm filter-bar-toggle"
-          aria-expanded={Boolean(editing && !hideEditor)}
-          aria-controls={editing && !hideEditor ? editorId : undefined}
-          onClick={() => onEditingChange?.(!editing)}>
-          {editing ? 'Close filters' : 'Edit filters'}
+          aria-expanded={editorOpen}
+          aria-controls={editorOpen ? editorId : undefined}
+          onClick={() => onEditingChange?.(!editorOpen)}>
+          {editorOpen ? 'Close filters' : 'Edit filters'}
         </button>
       </div>
       <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract is available. Currency is a view choice, not a conversion.</p>
       {period.value.startsWith('Not applied') && <p className="filter-bar-note">{period.note}</p>}
-      {editing && !hideEditor && (
+      {editorOpen && (
         <div id={editorId} className="filter-editor">
           {error && <p role="alert" className="inline-error">{error.message}</p>}
           {companies

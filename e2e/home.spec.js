@@ -977,7 +977,10 @@ test('Home inline filter bar keeps the draft separate, validates dates and shows
   expect(record.invoiceUrl).toContain("companies='S001'");
 
   // A later draft edit stays unapplied and does not refetch until Show.
-  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  const editToggle = bar.getByRole('button', { name: 'Edit filters' });
+  await expect(editToggle).toHaveAttribute('aria-expanded', 'false');
+  await editToggle.click();
+  await expect(bar.getByRole('button', { name: 'Close filters' })).toHaveAttribute('aria-expanded', 'true');
   await bar.getByLabel('Posted from').fill('2026-02-01');
   await bar.getByLabel('Posted to').fill('2026-02-28');
   await expect(bar).toContainText('2026-01-01 to 2026-03-31 (inclusive)');

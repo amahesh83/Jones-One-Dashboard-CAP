@@ -228,25 +228,26 @@ function CoverageRows({
   );
 }
 
-function VersionSignal({ version, onVersion }) {
+function GroupCompanyCell({ row, onVersion }) {
+  const ref = useRef(null);
   useEffect(() => {
-    onVersion?.(version);
-  }, [version, onVersion]);
-  return null;
+    onVersion?.(row.version);
+  }, [row.version, onVersion]);
+  useEffect(() => {
+    const cell = ref.current?.closest('td');
+    if (!cell) return undefined;
+    // Shared ReportRows renders every body cell as a <td>; restore the old
+    // Groups row-header semantics on the owning cell.
+    cell.setAttribute('role', 'rowheader');
+    return () => cell.removeAttribute('role');
+  }, []);
+  return <span ref={ref}>{valueText(row.company_code)}</span>;
 }
 
 function groupColumns(onVersion) {
   return GROUP_FIELDS.map((column) => {
     if (column.key === 'company_code') {
-      return {
-        ...column,
-        render: (row) => (
-          <>
-            <VersionSignal version={row.version} onVersion={onVersion} />
-            {valueText(row.company_code)}
-          </>
-        ),
-      };
+      return { ...column, render: (row) => <GroupCompanyCell row={row} onVersion={onVersion} /> };
     }
     if (column.key === 'amount_text') {
       return { ...column, render: (row) => amountText(row.amount_text) };
@@ -355,6 +356,8 @@ function Page({ view }) {
     </p>
   );
   const loading = !loaded && !initialError ? <p role="status" className="people-status">Loading People aggregates…</p> : null;
+  // Coverage is server-paged, so this warning names only the unavailable
+  // companies visible on the current Coverage page, not the whole scope.
   const unavailable = activeCoverage.status === 'ready'
     ? activeCoverage.rows.filter((row) => row.state !== 'available')
     : [];
@@ -435,8 +438,8 @@ function Page({ view }) {
             onRefreshReport={refreshReport}
           />
           {unavailable.length > 0 && <p className="people-warning">
-            Classification is not available for {unavailable.map((row) => valueText(row.company_code)).join(', ')}.
-            Only coverage counts are shown for {unavailable.length === 1 ? 'that company' : 'those companies'}; no zero class figures are inferred.
+            Classification is not available for {unavailable.map((row) => valueText(row.company_code)).join(', ')} on this coverage page.
+            Only coverage counts are shown for {unavailable.length === 1 ? 'that company' : 'those companies'} on this page; no zero class figures are inferred.
           </p>}
         </section>
       )}

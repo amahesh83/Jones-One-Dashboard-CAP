@@ -50,25 +50,33 @@ async function mockPeople(page, options = {}) {
   return { requests };
 }
 
+// Home and report pages share the compact filter bar. Edit filters opens the
+// Dashboard filters dialog; Apply updates the scope and Home stays mounted, so
+// openPeople can then navigate to the report by hash.
 async function openScope(page) {
-  const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await expect(bar).toBeVisible();
+  await expect(page.locator('.scope-summary')).toHaveCount(0);
+  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(filterDialog).toBeVisible();
+  return filterDialog;
 }
 
 async function openPeople(page, { all = false } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await openScope(page);
+  const dialog = await openScope(page);
   if (all) {
-    await page.getByLabel('All companies I can access').check();
+    await dialog.getByRole('radio', { name: 'All companies' }).check();
   } else {
-    await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
-    await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
+    await dialog.getByRole('radio', { name: 'Selected companies' }).check();
+    await dialog.getByRole('checkbox', { name: 'S001' }).check();
+    await dialog.getByRole('checkbox', { name: 'S002' }).check();
   }
-  await page.getByRole('button', { name: 'Show' }).click();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Financial overview' })).toBeVisible();
   await page.evaluate(() => { globalThis.location.hash = '#/report/people'; });
   await expect(page.getByRole('region', { name: 'People report' })).toBeVisible();
 }
@@ -145,6 +153,7 @@ test('published coverage and groups keep exact amount text, scope and no combine
     'S002 PO TECHNICAL USD 12.50 1',
   ]) await expect(groupTable.getByRole('row', { name })).toBeVisible();
   await expect(groupTable.locator('tbody tr')).toHaveCount(4);
+  await expect(groupTable.getByRole('rowheader', { name: 'S001' }).first()).toBeVisible();
   await expect(groupTable.locator('tfoot')).toHaveCount(0);
   await expect(panel.getByText(/no combined total is shown/)).toBeVisible();
   await expect(panel.getByText('Showing 1–4 of 4 rows')).toBeVisible();

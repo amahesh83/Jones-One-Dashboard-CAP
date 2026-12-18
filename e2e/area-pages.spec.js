@@ -231,6 +231,9 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   await expect(reports.getByRole('button', { name: 'Open Invoiced report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Paid report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Invoice Timing report' })).toBeVisible();
+  // The two Upcoming destinations already shown in their Payables sections are not listed twice.
+  await expect(reports.locator('.area-coming-later button').filter({ hasText: 'Supplier invoice ageing' })).toHaveCount(0);
+  await expect(reports.locator('.area-coming-later button').filter({ hasText: 'Supplier account detail' })).toHaveCount(0);
   await reports.getByRole('button', { name: 'Open Paid report' }).click();
   await expect(page).toHaveURL(/#\/report\/paid/);
 
@@ -350,6 +353,13 @@ test('each other area shows its headline figures for a scope', async ({ page }) 
     await chooseScope(page);
     await expect(page.getByRole('region', { name: region }).getByText(value).first()).toBeVisible();
   }
+
+  // Ordinary entity reads keep the Loaded date label; only the timing snapshot uses As of.
+  await page.goto('/#/area/projects');
+  await chooseScope(page);
+  const certified = page.getByRole('region', { name: 'Certified this period headline' });
+  await expect(certified.getByText(/Loaded 2026-04-01/)).toBeVisible();
+  await expect(certified.getByText(/As of/)).toHaveCount(0);
 
   // The Suppliers PO-count chart is not a ranking: its note says the rows are the first returned
   // ones (ordered by company, vendor, currency), capped at 200.

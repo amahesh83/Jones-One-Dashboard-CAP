@@ -100,6 +100,7 @@ export const AREAS = [
               reportId: 'invoice-timing',
               call: 'timing-coverage',
               definitionId: 'invoice-timing',
+              asOfLabel: 'As of',
               metrics: [
                 { label: 'Source invoices', field: 'source_invoice_count' },
                 { label: 'Date-pair rows', field: 'pair_rows' },

@@ -364,12 +364,12 @@ function emptyMessage(meta) {
   };
 }
 
-function footnoteText(meta) {
+function footnoteText(meta, asOfLabel = 'Loaded') {
   if (!meta) return '';
   const parts = [
     meta.version === null || meta.version === undefined ? 'No data version returned' : `Data version ${meta.version}`,
     meta.coveredFrom && meta.coveredTo ? `Coverage ${meta.coveredFrom} to ${meta.coveredTo}` : null,
-    meta.asOf ? `As of ${meta.asOf}` : null,
+    meta.asOf ? `${asOfLabel} ${meta.asOf}` : null,
     meta.readiness === 'partial' ? 'Partial coverage for the selected dates' : null,
     meta.notPublished?.length ? `Not published for: ${meta.notPublished.join(', ')}` : null,
     meta.note,
@@ -378,7 +378,7 @@ function footnoteText(meta) {
 }
 
 function panelFootnote(descriptor, payload) {
-  return [footnoteText(payload?.meta), basisOmittedNote(payload, descriptor)].filter(Boolean).join(' · ');
+  return [footnoteText(payload?.meta, descriptor?.asOfLabel ?? 'Loaded'), basisOmittedNote(payload, descriptor)].filter(Boolean).join(' · ');
 }
 
 function StatePanel({ state, label, error, meta, onRetry }) {
@@ -570,7 +570,7 @@ function SupportingPanel({ descriptor, result, hasScope, reportTitle, onNavigate
               Open report <span aria-hidden="true">→</span>
             </button>
           </p>
-          <p className="area-footnote">{footnoteText(result.payload.meta)}</p>
+          <p className="area-footnote">{footnoteText(result.payload.meta, descriptor.asOfLabel ?? 'Loaded')}</p>
           <HowCalculated descriptor={descriptor} />
         </>
       ) : (
@@ -757,6 +757,12 @@ export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavig
 
   const resultFor = (call) => results[call];
   const { headline, kpis, charts, sections } = area.sources;
+  // Sectioned areas already list their own upcoming items in the main column, so keep the same
+  // destination out of the sidebar Coming-later list: each destination is listed once.
+  const sectionUpcomingIds = new Set(
+    (Array.isArray(sections) ? sections : []).flatMap((section) => (section.upcoming ?? []).map((item) => item.id)),
+  );
+  const sidebarComingLater = comingLater.filter((entry) => !sectionUpcomingIds.has(entry.id));
 
   return (
     <>
@@ -798,7 +804,7 @@ export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavig
             </>
           )}
         </div>
-        <SidePanels reports={reports} comingLater={comingLater} needsYou={needsYou} onNavigate={go} />
+        <SidePanels reports={reports} comingLater={sidebarComingLater} needsYou={needsYou} onNavigate={go} />
       </div>
     </>
   );

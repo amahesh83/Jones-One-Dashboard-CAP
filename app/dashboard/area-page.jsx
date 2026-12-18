@@ -261,7 +261,9 @@ function barsForChart(descriptor, payload) {
       currency: row.currency ?? '',
     }));
     const unit = descriptor.valueKind === 'count'
-      ? (currency ? `PO count · currency ${currency} (not spend)` : 'PO count (not spend)')
+      ? (descriptor.field === 'po_count'
+        ? (currency ? `PO count · currency ${currency} (not spend)` : 'PO count (not spend)')
+        : (currency ? `Count · ${currency}` : 'Count'))
       : `Amount in ${currency}`;
     const notes = [];
     if (currencies.some((value) => value !== currency)) {

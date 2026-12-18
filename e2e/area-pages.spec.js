@@ -361,6 +361,13 @@ test('each other area shows its headline figures for a scope', async ({ page }) 
   await expect(certified.getByText(/Loaded 2026-04-01/)).toBeVisible();
   await expect(certified.getByText(/As of/)).toHaveCount(0);
 
+  // A count chart that is not the supplier PO-count measure keeps its own generic unit label.
+  await page.goto('/#/area/procurement');
+  await chooseScope(page);
+  const poHeaders = page.getByRole('region', { name: 'PO headers by company' });
+  await expect(poHeaders.getByText('Count · BHD')).toBeVisible();
+  await expect(poHeaders.getByText(/PO count/)).toHaveCount(0);
+
   // The Suppliers PO-count chart is not a ranking: its note says the rows are the first returned
   // ones (ordered by company, vendor, currency), capped at 200.
   await page.goto('/#/area/suppliers');

@@ -26,6 +26,7 @@ const SECTION_STYLES = `
 .area-section-head h2 { margin: 0; font-size: 16px; }
 .area-section-secondary .area-section-head h2 { font-size: 14px; font-weight: 700; }
 .area-section-desc { margin: 0; max-width: 760px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.area-section-links { margin: 0; }
 .area-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: var(--s4); }
 .area-figures > * { min-width: 0; }
 .area-figures .headline-band { margin-bottom: 0; }
@@ -142,7 +143,7 @@ const FETCHERS = {
   ),
   'dpc-groups': async (view, signal) => entityPayload(
     await readRows(`odata/v4/down-payment-chains/Groups?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,currency,certified_period,certified_running_total,awaiting_release,released,payable,retention_held,paid,still_to_pay&$orderby=company_code,currency&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · Certified running total is separate from period measures · first 200 returned rows only',
+    'Dashboard dates are not applied · Certified running total is separate from period measures · Paid is posted money, kept separate from requests · no FI totals · first 200 returned rows only',
   ),
   'fiscal-periods': async (view, signal) => entityPayload(
     await readRows(`odata/v4/fiscal-periods/Periods?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,fiscal_year,fiscal_period,basis,currency,origin,total,lines&$orderby=company_code,fiscal_year,fiscal_period,basis,currency,origin&$top=${PAGE_TOP}&$skip=0`, signal),
@@ -618,6 +619,16 @@ function SectionBlock({ areaId, section, resultFor, hasScope, titleFor, onNaviga
         <h2 id={headingId}>{section.title}</h2>
       </div>
       <SectionDescription section={section} />
+      {Array.isArray(section.links) && section.links.length > 0 && (
+        <p className="area-section-links">
+          {section.links.map((link) => (
+            <button key={link.reportId} type="button" className="linkish" onClick={() => onNavigate(link.reportId)}
+              aria-label={link.ariaLabel ?? `${link.label} — the ${titleFor(link.reportId, link.label)} report`}>
+              {link.label} <span aria-hidden="true">→</span>
+            </button>
+          ))}
+        </p>
+      )}
       {Array.isArray(section.figures) && section.figures.length > 0 && (
         <div className="area-figures">
           {section.figures.map((descriptor) => (

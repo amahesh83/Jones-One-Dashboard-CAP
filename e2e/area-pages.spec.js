@@ -361,6 +361,13 @@ test('each other area shows its headline figures for a scope', async ({ page }) 
   await expect(certified.getByText(/Loaded 2026-04-01/)).toBeVisible();
   await expect(certified.getByText(/As of/)).toHaveCount(0);
 
+  // A count chart that is not the supplier PO-count measure keeps its own generic unit label.
+  await page.goto('/#/area/procurement');
+  await chooseScope(page);
+  const poHeaders = page.getByRole('region', { name: 'PO headers by company' });
+  await expect(poHeaders.getByText('Count · BHD')).toBeVisible();
+  await expect(poHeaders.getByText(/PO count/)).toHaveCount(0);
+
   // The Suppliers PO-count chart is not a ranking: its note says the rows are the first returned
   // ones (ordered by company, vendor, currency), capped at 200.
   await page.goto('/#/area/suppliers');
@@ -373,4 +380,103 @@ test('each other area shows its headline figures for a scope', async ({ page }) 
   expect(record.supplierSpendUrl).toContain('expected_version=21');
   expect(record.poVendorsUrl).toContain('top=200');
   expect(record.dpcGroupsUrl).toContain('certified_period');
+});
+
+test('Suppliers shows Supplier activity breakdowns and Vendor 360 as upcoming', async ({ page }) => {
+  await routes(page);
+  await page.goto('/#/area/suppliers');
+  await chooseScope(page);
+
+  const frontDoor = page.getByRole('region', { name: 'Supplier activity' });
+  await expect(frontDoor.getByRole('heading', { level: 2, name: 'Supplier activity' })).toBeVisible();
+  const description = frontDoor.locator('.area-section-desc');
+  await expect(description).toContainText('Spend by supplier class and purchase order counts are separate supplier breakdowns');
+  await expect(description).toContainText('Invoiced spend split into exclusive supplier classes');
+  await expect(description).toContainText('Distinct ordered purchase orders counted separately');
+  await expect(page.getByRole('region', { name: 'Suppliers key figures' })).toHaveCount(0);
+
+  // Spend is shown once from supplierSpend, with its own calculation disclosure.
+  const spend = frontDoor.getByRole('region', { name: 'Invoiced by supplier class headline' });
+  await expect(spend.getByText('1200.00')).toBeVisible();
+  await expect(spend.getByText(/Data version 21/)).toBeVisible();
+  const spendHow = spend.locator('details.area-how');
+  await expect(spendHow.getByText('How this is calculated')).toBeVisible();
+  await spendHow.locator('summary').click();
+  await expect(spendHow.getByText(/Invoiced spend split into exclusive supplier classes/)).toBeVisible();
+
+  const byClass = frontDoor.getByRole('region', { name: 'Spend by supplier class' });
+  await expect(byClass.getByRole('button', { name: 'Creditor: 700.00 BHD. Open the Spend by supplier class report.' })).toBeVisible();
+  await expect(byClass.getByText('How this is calculated')).toBeVisible();
+  await expect(frontDoor.getByRole('button', { name: /Open report — the Spend by supplier class report/ })).toBeVisible();
+
+  // PO counts are a separate, explicitly labelled sample: not spend and not a ranking.
+  const poChart = frontDoor.getByRole('region', { name: 'PO count by supplier (first returned rows)' });
+  await expect(poChart.getByText(/PO count · currency BHD \(not spend\)/)).toBeVisible();
+  await expect(poChart.getByRole('button', { name: 'S001 · V001: 4 BHD. Open the Suppliers by PO count report.' })).toBeVisible();
+  const poNote = poChart.locator('.area-chart-note');
+  await expect(poNote).toContainText('This is a sample, not a ranking');
+  await expect(poNote).toContainText('Not ranked by PO count');
+  await expect(poNote).toContainText('first 200 returned rows');
+  await expect(poNote).toContainText('Purchase order counts are not spend');
+  await expect(poChart.getByText('How this is calculated')).toBeVisible();
+  await expect(poChart.getByText(/Loaded 2026-04-01/)).toBeVisible();
+  await expect(poChart.getByText(/As of/)).toHaveCount(0);
+  await expect(frontDoor.locator('.area-chart')).toHaveCount(2);
+  await expect(frontDoor.getByText(/Group EUR|EUR group/i)).toHaveCount(0);
+
+  // Vendor 360 is upcoming with its missing dependency and owner, never a faked profile.
+  const vendor360 = frontDoor.getByRole('group', { name: 'Vendor 360: Upcoming' });
+  await expect(vendor360.getByRole('heading', { name: 'Vendor 360' })).toBeVisible();
+  await expect(vendor360.getByText('Upcoming', { exact: true })).toBeVisible();
+  await expect(vendor360.getByText(/A combined vendor service\/page covering spend, commitments and activity is not published yet/)).toBeVisible();
+  await expect(vendor360.getByText(/owner assignment pending/)).toBeVisible();
+  await expect(vendor360.locator('.big, .kpi-value, .area-supporting-metrics')).toHaveCount(0);
+  await vendor360.getByRole('button', { name: /Open upcoming destination — Vendor 360/ }).click();
+  await expect(page).toHaveURL(/#\/upcoming\/upcoming-vendors-360$/);
+  await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
+});
+
+test('Suppliers distinguishes no matching rows, a narrow date range and not published', async ({ page }) => {
+  await routes(page);
+  await page.unroute('**/odata/v4/invoiced/supplierSpend**');
+  await page.route('**/odata/v4/invoiced/supplierSpend**', async (route) => route.fulfill({
+    json: { version: 21, not_published: [], groups: [] },
+  }));
+  await page.goto('/#/area/suppliers');
+  await chooseScope(page);
+  const spend = page.getByRole('region', { name: 'Invoiced by supplier class headline' });
+  await expect(spend.getByText('— No matching rows.')).toBeVisible();
+  await expect(spend.getByText(/No rows were returned for this selection/)).toBeVisible();
+  await expect(spend.getByText(/No rows for this date range/)).toHaveCount(0);
+  await expect(spend.getByText('— Not published yet.')).toHaveCount(0);
+  // Other panels stay independent of the empty spend breakdown.
+  await expect(page.getByRole('region', { name: 'PO count by supplier (first returned rows)' })
+    .getByRole('button', { name: 'S001 · V001: 4 BHD. Open the Suppliers by PO count report.' })).toBeVisible();
+
+  await page.unroute('**/odata/v4/invoiced/summary**');
+  await page.route('**/odata/v4/invoiced/summary**', async (route) => route.fulfill({
+    json: { readiness: 'wrong-period', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [], totals: [] },
+  }));
+  await page.reload();
+  await chooseScope(page);
+  const narrow = page.getByRole('region', { name: 'Invoiced by supplier class headline' });
+  await expect(narrow.getByText('— No rows for this date range.')).toBeVisible();
+  await expect(narrow.getByText(/The published data covers 2026-03-01 to 2026-03-31/)).toBeVisible();
+  await expect(narrow.getByText(/No matching rows/)).toHaveCount(0);
+  await expect(narrow.getByText('— Not published yet.')).toHaveCount(0);
+
+  await page.unroute('**/odata/v4/invoiced/supplierSpend**');
+  await page.route('**/odata/v4/invoiced/supplierSpend**', async (route) => route.fulfill({
+    status: 424,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Supplier spend has not been published for this selection' } }),
+  }));
+  await page.reload();
+  await chooseScope(page);
+  const unpublished = page.getByRole('region', { name: 'Invoiced by supplier class headline' });
+  await expect(unpublished.getByText('— Not published yet.')).toBeVisible();
+  await expect(unpublished.getByText(/Open the report, or try another scope/)).toBeVisible();
+  await expect(unpublished.getByText('0.00')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'PO count by supplier (first returned rows)' })
+    .getByRole('button', { name: 'S001 · V001: 4 BHD. Open the Suppliers by PO count report.' })).toBeVisible();
 });

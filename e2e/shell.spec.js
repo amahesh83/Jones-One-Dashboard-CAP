@@ -116,6 +116,9 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(scopePopover).toHaveCount(0);
   await expect(scopeButton).toBeFocused();
   await expect.poll(() => summaryRequests).toBe(4);
+  // The report tab is bound to the hash (UI-7): return to Overview to check
+  // the remounted report's summary card and rows still hold only S002.
+  await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(card.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(card.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
   rows = page.getByRole('region', { name: 'Rows' });
@@ -515,8 +518,8 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
     const search = globalThis.document.querySelector('.search-button');
     return globalThis.document.documentElement.dataset.theme === 'dark'
       && label !== null && search !== null
-      && globalThis.getComputedStyle(label).color === 'rgb(161, 163, 184)'
-      && globalThis.getComputedStyle(search).backgroundColor === 'rgb(21, 23, 38)';
+      && globalThis.getComputedStyle(label).color === 'rgb(196, 210, 226)'
+      && globalThis.getComputedStyle(search).backgroundColor === 'rgb(24, 40, 61)';
   });
   expect(await violations(shell)).toEqual([]);
   expect(await violations(upcoming)).toEqual([]);
@@ -526,4 +529,103 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
   expect(await violations(darkPalette)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(searchButton).toBeFocused();
+});
+
+test('area rail tree persists opened groups, expands the active area and fits small screens', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+
+  const rail = page.locator('.sidebar');
+  const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
+  const disclosure = page.getByRole('button', { name: /REPORTS BY AREA/ });
+  // Five groups in the fixed area order.
+  await expect(reportsNav.locator('.area-name > span:first-child')).toHaveText([
+    'Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance',
+  ]);
+  // Desktop rail is about 215px and keeps the page within the viewport.
+  const railBox = await rail.boundingBox();
+  expect(railBox.width).toBeGreaterThanOrEqual(205);
+  expect(railBox.width).toBeLessThanOrEqual(225);
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+
+  // The chevron only toggles; long report names keep their full title.
+  await page.getByRole('button', { name: 'Expand Suppliers reports' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveAttribute('aria-expanded', 'true');
+  const spendLink = page.locator('#area-reports-suppliers').getByRole('button', { name: 'Spend by supplier class', exact: true });
+  await expect(spendLink).toHaveAttribute('title', 'Spend by supplier class');
+
+  // The area label opens its overview and marks it current.
+  await reportsNav.getByRole('button', { name: 'Suppliers', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Suppliers', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/area\/suppliers$/);
+  await expect(reportsNav.getByRole('button', { name: 'Suppliers', exact: true })).toHaveAttribute('aria-current', 'page');
+
+  // A report route auto-expands its parent, keeps the group the user opened
+  // and marks the exact report current.
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Collapse Payables reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(reportsNav.getByRole('button', { name: 'Invoiced', exact: true })).toHaveAttribute('aria-current', 'page');
+
+  // Opened groups persist across a reload.
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Collapse Payables reports' })).toHaveAttribute('aria-expanded', 'true');
+
+  // Collapsing the desktop tree still shows the active parent and page.
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(reportsNav).toHaveCount(0);
+  const activeSummary = page.locator('.tree-active-summary');
+  await expect(activeSummary).toBeVisible();
+  await expect(activeSummary).toHaveAttribute('aria-current', 'page');
+  await expect(activeSummary).toContainText('Payables / Invoiced');
+  await disclosure.click();
+  await expect(reportsNav).toBeVisible();
+  await expect(reportsNav.getByRole('button', { name: 'Invoiced', exact: true })).toHaveAttribute('aria-current', 'page');
+
+  // All groups open: the long tree scrolls inside the rail, not the page.
+  for (const area of ['Procurement', 'Projects & subcontracts', 'Group finance']) {
+    await page.getByRole('button', { name: `Expand ${area} reports` }).click();
+  }
+  const scrollState = await reportsNav.evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    return { overflowY: style.overflowY, scrollHeight: node.scrollHeight, clientHeight: node.clientHeight };
+  });
+  expect(scrollState.overflowY).toBe('auto');
+  expect(scrollState.scrollHeight).toBeGreaterThan(scrollState.clientHeight);
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+
+  // Corrupt storage falls back safely instead of breaking the rail.
+  await page.evaluate(() => globalThis.localStorage.setItem('jod-report-tree', '{not-json'));
+  await page.reload();
+  await expect(page.getByRole('navigation', { name: 'Registered reports' }).locator('.area-name')).toHaveCount(5);
+
+  // Collapsed icon rail at 800px hides the tree and its disclosure.
+  await page.setViewportSize({ width: 800, height: 844 });
+  await expect(disclosure).toBeHidden();
+  await expect(reportsNav).toBeHidden();
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+
+  // Phone width: the closed menu hides the disclosure; opened, it is one
+  // compact disclosure reachable by keyboard, with no page-wide overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(disclosure).toBeHidden();
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await expect(page.getByRole('button', { name: /Procurement reports/ })).toBeFocused();
+  await expect(disclosure).toBeVisible();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Settings' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(disclosure).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('navigation', { name: 'Registered reports' })).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('navigation', { name: 'Registered reports' })).toBeVisible();
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 });

@@ -13,7 +13,7 @@ export default `
 .commitment-ageing-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 9px; }
 .commitment-ageing-section-heading h2 { margin: 0; color: var(--text); font-size: 15px; }
 .commitment-ageing-table-hint { margin: 0 0 7px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
-.commitment-ageing-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+.commitment-ageing-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; }
 .commitment-ageing-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .commitment-ageing-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .commitment-ageing-table th, .commitment-ageing-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
@@ -55,8 +55,10 @@ export default `
   .commitment-ageing-chart-row { grid-template-columns: 46px minmax(0, 1fr); gap: 5px 8px; }
   .commitment-ageing-chart-amount { grid-column: 1 / -1; text-align: left; }
   .commitment-ageing-section-heading { align-items: flex-start; }
+  .commitment-ageing-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
   .commitment-ageing-table { min-width: 900px; font-size: 10px; }
   .commitment-ageing-table th, .commitment-ageing-table td { padding: 7px; }
   .commitment-ageing-exports { gap: 12px; }
 }
+@media (max-width: 1100px) { .commitment-ageing-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 `;

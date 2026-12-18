@@ -6,8 +6,7 @@ export default `
 .committed-intro .committed-synthetic { color: var(--status-text); font-weight: 700; }
 .committed-intro strong { color: var(--text); }
 .committed-version { margin: 0 0 12px; color: var(--text-muted-strong); font-size: 11px; }
-.committed-table-hint { margin: 0 0 7px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
-.committed-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+.committed-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; }
 .committed-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .committed-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .committed-table th, .committed-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
@@ -24,7 +23,9 @@ export default `
 .committed-slice-note { color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
 @media (max-width: 680px) {
   .committed-intro p:not(.eyebrow) { font-size: 11px; }
+  .committed-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
   .committed-table { min-width: 940px; font-size: 10px; }
   .committed-table th, .committed-table td { padding: 7px; }
 }
+@media (max-width: 1100px) { .committed-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 `;

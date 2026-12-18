@@ -66,7 +66,6 @@ function GroupsTable({ groups }) {
   }
   return (
     <>
-      <p className="open-commitment-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
       <div className="open-commitment-table-wrap" role="region" aria-label="Open Commitment groups table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
         <table className="open-commitment-table">
           <caption className="visually-hidden">Open Commitment groups as returned by the service</caption>

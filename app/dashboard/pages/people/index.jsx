@@ -97,7 +97,6 @@ function CoverageTable({ rows }) {
     return <p role="status" className="people-status">No coverage rows were returned for this company scope. Publication state is unknown.</p>;
   }
   return <>
-    <p className="people-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
     <div className="people-table-wrap" role="region" aria-label="People coverage table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
       <table className="people-table">
         <caption className="visually-hidden">People publication coverage by company, showing period, state and document counts</caption>
@@ -120,7 +119,6 @@ function GroupsTable({ rows }) {
     return <p role="status" className="people-status">No group rows were returned for this company scope. Empty rows do not establish a zero amount or zero document count.</p>;
   }
   return <>
-    <p className="people-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
     <div className="people-table-wrap" role="region" aria-label="People groups table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
       <table className="people-table">
         <caption className="visually-hidden">Exact published document-currency amounts and document counts by company, document kind, creator classification and currency</caption>

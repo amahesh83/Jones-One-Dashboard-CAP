@@ -39,8 +39,10 @@ const FRAME_STYLES = `
 .report-frame-calculation dd { margin: 2px 0 0; }
 .report-frame-foot { margin-top: var(--s6); }
 /* Column headers stay with the page's one vertical scroll inside the table
-   region; wrappers that genuinely need horizontal scrolling keep only that. */
+   region. Table wrappers are desktop-visible so vertical sticky works; a
+   wrapper that genuinely overflows (at any width) gets horizontal scrolling. */
 .report-frame table thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); }
+.report-frame [class$="-table-wrap"].report-frame-table-scroll-x { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
 `;
 
 export function ReportFrame({
@@ -97,6 +99,58 @@ export function ReportFrame({
   const drawerRef = useRef(null);
   const drawerWasOpen = useRef(false);
   const drawerReturnFocus = useRef(null);
+  const frameRef = useRef(null);
+
+  // Table wrappers default to overflow-x: visible at desktop widths so their
+  // sticky column headers can stick to the page scroll. Measure each table
+  // inside the frame and add horizontal scrolling only when it genuinely
+  // overflows its wrapper (data loads and resizes can change that).
+  useEffect(() => {
+    const root = frameRef.current;
+    if (!root) return undefined;
+    const tableWraps = () => [...root.querySelectorAll('[class$="-table-wrap"]')]
+      .filter((element) => !element.classList.contains('report-rows-table-wrap'));
+    const measure = () => {
+      for (const wrap of tableWraps()) {
+        const table = wrap.querySelector('table');
+        if (!table) continue;
+        const overflowing = table.getBoundingClientRect().width > wrap.clientWidth + 1;
+        wrap.classList.toggle('report-frame-table-scroll-x', overflowing);
+      }
+    };
+    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    const observed = new Map();
+    const sync = () => {
+      const current = tableWraps();
+      if (resizeObserver) {
+        const currentSet = new Set(current);
+        for (const [wrap, table] of observed) {
+          if (currentSet.has(wrap)) continue;
+          resizeObserver.unobserve(wrap);
+          if (table) resizeObserver.unobserve(table);
+          observed.delete(wrap);
+        }
+        for (const wrap of current) {
+          const table = wrap.querySelector('table');
+          if (observed.has(wrap) && observed.get(wrap) === table) continue;
+          if (observed.has(wrap) && observed.get(wrap)) resizeObserver.unobserve(observed.get(wrap));
+          resizeObserver.observe(wrap);
+          if (table) resizeObserver.observe(table);
+          observed.set(wrap, table);
+        }
+      }
+      measure();
+    };
+    sync();
+    const mutationObserver = new MutationObserver(sync);
+    mutationObserver.observe(root, { childList: true, subtree: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      mutationObserver.disconnect();
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
 
   useEffect(() => {
     if (drawerOpen && !drawerWasOpen.current) {
@@ -152,7 +206,7 @@ export function ReportFrame({
   ) : null;
 
   return (
-    <section className="report-frame" aria-label={ariaLabel ?? title}>
+    <section ref={frameRef} className="report-frame" aria-label={ariaLabel ?? title}>
       <style>{FRAME_STYLES}</style>
       {scopeBar}
       <header className="page-head report-frame-head">

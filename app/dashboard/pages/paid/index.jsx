@@ -81,7 +81,6 @@ function LinesTable({ rows, onOpenRow }) {
   }
   return (
     <>
-      <p className="paid-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
       <div className="paid-table-wrap" role="region" aria-label="Paid rows table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
         <table className="paid-table">
           <caption className="visually-hidden">Paid payment, settlement and down-payment rows by selected month</caption>

@@ -1,3 +1,4 @@
+import { ReportFrame } from '../../report-frame.jsx';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { text } from '../../api.js';
@@ -156,6 +157,66 @@ function PeriodTable({ rows }) {
   );
 }
 
+function AppliedScope({ view, data }) {
+  const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
+  return (
+    <section className="fiscal-trend-scope panel" aria-label="Applied scope">
+      <p><strong>Company scope:</strong> {companies}</p>
+      <p><strong>Posting dates:</strong> Not applied — fiscal period totals are not filtered by posting date.</p>
+      {data?.version !== null && data?.version !== undefined && (
+        <span className="fiscal-trend-version">Fiscal periods version {data.version}</span>
+      )}
+    </section>
+  );
+}
+
+function Export({ view, version, onError }) {
+  const controllers = useRef(new Set());
+
+  useEffect(() => () => {
+    controllers.current.forEach((controller) => controller.abort());
+    controllers.current.clear();
+  }, []);
+
+  async function download(format) {
+    const controller = new AbortController();
+    controllers.current.add(controller);
+    try {
+      const response = await fetch(`${SERVICE}exportPeriods(companies=${text(view.companies)},format='${format}',`
+        + `expected_version=${version})`, { signal: controller.signal });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+          status: response.status, code: body.error?.code,
+        });
+      }
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `jod_fiscal-periods_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (failure) {
+      if (!controller.signal.aborted) onError(failure);
+    } finally {
+      controllers.current.delete(controller);
+    }
+  }
+
+  return (
+    <section aria-label="Exports">
+      <h2>Exports</h2>
+      <p className="fiscal-trend-export-note">Exports cover the current applied company scope and data version {version}.
+        The fiscal-year and amount-basis filters on this page do not change the export.</p>
+      <p>
+        <button type="button" onClick={() => download('csv')}>Export CSV</button>{' '}
+        <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+      </p>
+    </section>
+  );
+}
+
 function Page({ view }) {
   const [yearDraft, setYearDraft] = useState('');
   const [basisDraft, setBasisDraft] = useState('ALL');
@@ -164,6 +225,7 @@ function Page({ view }) {
   const [error, setError] = useState(null);
   const [pageLoading, setPageLoading] = useState(false);
   const [reload, setReload] = useState(0);
+  const [tab, setTab] = useState('overview');
   const controllerRef = useRef(null);
 
   useEffect(() => {
@@ -216,49 +278,125 @@ function Page({ view }) {
     setFilters({ year, basis: basisDraft });
   }
 
+  function handleExportError(failure) {
+    setError(failure);
+    if (failure.code === 'VersionChanged') {
+      controllerRef.current?.abort();
+      setData(null);
+    }
+  }
+
   const versionChanged = error?.code === 'VersionChanged';
   const series = data ? seriesFor(data.rows) : [];
-  return (
+  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && (
+    <p role="alert" className="fiscal-trend-error">
+      {versionChanged ? 'The fiscal-period version changed while this report was open. Previous rows are withheld. ' : `Fiscal periods could not be loaded: ${error.message}. `}
+      {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
+    </p>
+  );
+  const loadingOrEmpty = (
     <>
-      <style>{styles}</style>
-      <section className="fiscal-trend" aria-label="Fiscal period trend">
-        <div className="fiscal-trend-heading">
-          <div><p className="eyebrow">FINANCE · FISCAL PERIODS</p><h2>Fiscal period trend</h2></div>
-          {data?.version !== null && data?.version !== undefined && <span className="fiscal-trend-version">Fiscal periods version {data.version}</span>}
-        </div>
-        <p className="fiscal-trend-note" role="note">
-          Synthetic fiscal-period totals, not certified or reconciled to SAP. The selected dashboard posting-date range does not apply.
-          Periods without a returned row are unknown, never zero. Fiscal and Invoiced publications have independent versions.
-        </p>
-        <form className="fiscal-trend-filters" onSubmit={applyFilters} aria-label="Fiscal trend filters">
-          <label>Fiscal year <input aria-label="Fiscal year" inputMode="numeric" maxLength="4" pattern="[0-9]{4}"
-            placeholder="All years" value={yearDraft} onChange={(event) => setYearDraft(event.target.value)} /></label>
-          <label>Amount basis <select aria-label="Amount basis" value={basisDraft} onChange={(event) => setBasisDraft(event.target.value)}>
-            <option value="ALL">All bases</option><option value="DOCUMENT">Document</option><option value="LOCAL">Local</option>
-          </select></label>
-          <button className="button button-primary" type="submit">Apply filters</button>
-        </form>
-        <p className="fiscal-trend-scope"><strong>Company scope:</strong> {view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}</p>
-        {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="fiscal-trend-error">
-          {versionChanged ? 'The fiscal-period version changed while this report was open. Previous rows are withheld. ' : `Fiscal periods could not be loaded: ${error.message}. `}
-          {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
-        </p>}
-        {!data && !error && <p role="status" className="fiscal-trend-status">Loading published fiscal periods…</p>}
-        {data && data.rows.length === 0 && <p role="status" className="fiscal-trend-status">No fiscal-period rows were returned for this scope. Amounts are unknown, not zero.</p>}
-        {data && data.rows.length > 0 && (
-          <>
-            <p className="fiscal-trend-row-note">Showing {data.rows.length} returned period row(s). Missing numbered periods between returned periods in the same fiscal year are shown as unknown; no fiscal-year boundary is inferred, and no total is calculated in this screen.</p>
-            <div className="fiscal-trend-series-list">{series.map((group) => (
-              <SeriesChart key={`${group.company_code}|${group.basis}|${group.currency}|${group.origin}`} group={group} />
-            ))}</div>
-            <PeriodTable rows={data.rows} />
-            {data.more && <button className="button fiscal-trend-more" type="button" disabled={pageLoading} onClick={loadMore}>
-              {pageLoading ? 'Loading periods…' : 'Load more periods'}
-            </button>}
-          </>
-        )}
-      </section>
+      {!data && !error && <p role="status" className="fiscal-trend-status">Loading published fiscal periods…</p>}
+      {data && data.rows.length === 0 && <p role="status" className="fiscal-trend-status">No fiscal-period rows were returned for this scope. Amounts are unknown, not zero.</p>}
     </>
+  );
+  const rowNote = data && data.rows.length > 0 ? (
+    <p className="fiscal-trend-row-note">Showing {data.rows.length} returned period row(s). Missing numbered periods between returned periods in the same fiscal year are shown as unknown; no fiscal-year boundary is inferred, and no total is calculated in this screen.</p>
+  ) : null;
+  const tableAndMore = data && data.rows.length > 0 ? (
+    <>
+      <PeriodTable rows={data.rows} />
+      {data.more && <button className="button fiscal-trend-more" type="button" disabled={pageLoading} onClick={loadMore}>
+        {pageLoading ? 'Loading periods…' : 'Load more periods'}
+      </button>}
+    </>
+  ) : null;
+
+  const filterBar = (
+    <form className="fiscal-trend-filters" onSubmit={applyFilters} aria-label="Fiscal trend filters">
+      <label>Fiscal year <input aria-label="Fiscal year" inputMode="numeric" maxLength="4" pattern="[0-9]{4}"
+        placeholder="All years" value={yearDraft} onChange={(event) => setYearDraft(event.target.value)} /></label>
+      <label>Amount basis <select aria-label="Amount basis" value={basisDraft} onChange={(event) => setBasisDraft(event.target.value)}>
+        <option value="ALL">All bases</option><option value="DOCUMENT">Document</option><option value="LOCAL">Local</option>
+      </select></label>
+      <button className="button button-primary" type="submit">Apply filters</button>
+    </form>
+  );
+
+  const overview = (
+    <>
+      <p className="fiscal-trend-note" role="note">
+        Synthetic fiscal-period totals, not certified or reconciled to SAP. The selected dashboard posting-date range does not apply.
+        Periods without a returned row are unknown, never zero. Fiscal and Invoiced publications have independent versions.
+      </p>
+      {status}
+      {loadingOrEmpty}
+      {data && data.rows.length > 0 && (
+        <>
+          {rowNote}
+          <h2>Fiscal period series</h2>
+          <div className="fiscal-trend-series-list">{series.map((group) => (
+            <SeriesChart key={`${group.company_code}|${group.basis}|${group.currency}|${group.origin}`} group={group} />
+          ))}</div>
+          {tableAndMore}
+        </>
+      )}
+    </>
+  );
+
+  const rowsPanel = (
+    <section aria-label="Rows">
+      <h2>Rows</h2>
+      {status}
+      {loadingOrEmpty}
+      {data && data.rows.length > 0 && (
+        <>
+          {rowNote}
+          {tableAndMore}
+        </>
+      )}
+    </section>
+  );
+
+  const exportsPanel = (
+    <>
+      {status}
+      {loadingOrEmpty}
+      {data && data.version !== null && data.version !== undefined && (
+        <Export view={view} version={data.version} onError={handleExportError} />
+      )}
+      {data && data.rows.length > 0 && (data.version === null || data.version === undefined) && (
+        <p role="status" className="fiscal-trend-status">Exports are available when a fiscal-periods version is shown for this scope.</p>
+      )}
+    </>
+  );
+
+  return (
+    <div className="fiscal-trend">
+      <style>{styles}</style>
+      <ReportFrame
+        ariaLabel="Fiscal period trend"
+        eyebrow="Group finance / report"
+        definition="Published fiscal period totals as returned, separately by company, basis, currency and origin; the dashboard posting-date range does not apply."
+        scopeBar={<AppliedScope view={view} data={data} />}
+        headline={(
+          <span className="txt">
+            <span className="cap">Fiscal Trend</span>
+            <span className="big">—</span>
+            <span className="cap">Exact fiscal-period totals stay separate by company, basis, currency and origin; no combined total is calculated here.</span>
+          </span>
+        )}
+        tab={tab}
+        onTabChange={setTab}
+        filterBar={filterBar}
+        overview={overview}
+        rows={rowsPanel}
+        exports={exportsPanel}
+        footNote={data?.version !== null && data?.version !== undefined
+          ? <>Source: FiscalPeriodService · Data version {data.version} · Read only · subject to reconciliation</>
+          : 'Source: FiscalPeriodService · Read only · subject to reconciliation'}
+      />
+    </div>
   );
 }
 

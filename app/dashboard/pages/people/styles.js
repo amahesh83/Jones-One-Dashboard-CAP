@@ -20,6 +20,14 @@ export default `
 .people-table tbody th { font-weight: 600; }
 .people-table .amount { text-align: right; font-variant-numeric: tabular-nums; }
 .people-status, .people-error { color: var(--text-muted-strong); font-size: 11px; line-height: 1.55; }
+.people-coverage-rows .report-rows-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+.people-coverage-rows .report-rows-sort:hover { color: var(--text); }
+.people-coverage-rows .report-rows-sort-mark { font-size: 9px; }
+.people-coverage-rows .report-rows-count { margin: 6px 0 0; color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
+.people-coverage-rows .report-rows-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; }
+.people-coverage-rows .report-rows-page-size { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted-strong); }
+.people-coverage-rows .report-rows-page-size select { font: inherit; }
+.people-coverage-rows .report-rows-error { color: var(--error-text); font-size: 11px; line-height: 1.55; }
 .people-error { color: var(--error-text); }
 .people-error button { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 600; }
 .people-error button:hover { border-color: var(--accent); }

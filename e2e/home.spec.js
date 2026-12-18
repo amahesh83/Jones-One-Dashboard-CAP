@@ -51,6 +51,8 @@ const fiscalRows = [
   { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 3, basis: 'DOCUMENT', currency: 'BHD', origin: 'NON_PO', total: '25.000', lines: 1 },
   { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 1, basis: 'LOCAL', currency: 'JPY', origin: 'PO', total: '300.000', lines: 2 },
 ];
+// The Home order key is namespaced by host; Playwright runs on localhost.
+const ORDER_KEY = 'jones-one:v3:home-order:localhost';
 
 async function serve(route, body) {
   await route.fulfill(body?.status
@@ -274,15 +276,6 @@ for (const theme of ['light', 'dark']) {
     }
     await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
 
-    // Customise hides a panel (layout only) and shows it again. The checkboxes
-    // live in the closed Customise <details>, so open it first.
-    await page.locator('.home-customise summary').click();
-    const customise = page.getByLabel('Show Invoice trend');
-    await customise.uncheck();
-    await expect(page.getByRole('region', { name: 'Invoice trend' })).toHaveCount(0);
-    await customise.check();
-    await expect(page.getByRole('region', { name: 'Invoice trend', exact: true })).toBeVisible();
-
     await page.addScriptTag({ content: axe.source });
     const home = page.getByRole('region', { name: 'Financial overview' });
     for (const width of [390, 320]) {
@@ -298,6 +291,14 @@ for (const theme of ['light', 'dark']) {
       const violations = await home.evaluate(async (el) => (await axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target), failures: nodes.map((node) => node.failureSummary) })));
       expect(violations, `${theme} at ${width}px`).toEqual([]);
     }
+    // The open Customize Home dialog is scanned in both themes at the narrow width.
+    await page.getByRole('button', { name: 'Customize Home' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Customize Home' });
+    await expect(dialog).toBeVisible();
+    const dialogViolations = await dialog.evaluate(async (el) => (await axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target), failures: nodes.map((node) => node.failureSummary) })));
+    expect(dialogViolations, `${theme} Customize Home dialog at 320px`).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
   });
 }
 
@@ -689,4 +690,144 @@ test('KPI cards and area cards navigate to their report and area', async ({ page
   await page.getByRole('region', { name: 'Business areas' })
     .getByRole('button', { name: /^Payables .*Open area overview$/ }).click();
   await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
+});
+
+// Replaces the former "Customise hides a panel" assertion: the layout control
+// is now the V3 Customize Home dialog and ordering replaces hiding. The same
+// meaning holds - the control is layout only, never touches scope or measures,
+// and every change is reversible.
+test('Customize Home reorders sections with Save, announces moves, keeps focus and does not refetch', async ({ page }) => {
+  await routes(page);
+  await openHome(page);
+  const kpis = page.getByRole('region', { name: 'Key figures' });
+  await expect(kpiCard(page, 'invoiced').locator('.home-kpi-value')).toHaveText('JPY -125.25');
+  await expect(kpiCard(page, 'paid').locator('.home-kpi-value')).toHaveText('JPY -10.00');
+  await expect(kpiCard(page, 'committed').locator('.home-kpi-value')).toHaveText('JPY 40.00k');
+  await expect(kpiCard(page, 'open-commitment').locator('.home-kpi-value')).toHaveText('JPY 123.45');
+  const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
+  await expect(trend.getByRole('heading', { name: 'S001 · Document · BHD · PO' })).toBeVisible();
+  const donut = page.getByRole('region', { name: 'Spend by supplier class' });
+  await expect(donut.getByText('777.123400 BHD')).toBeVisible();
+
+  const sectionOrder = () => page.locator('[data-home-section]')
+    .evaluateAll((elements) => elements.map((element) => element.dataset.homeSection));
+  expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);
+
+  // An in-panel filter must survive reordering along with the shell scope.
+  await trend.getByRole('button', { name: 'Line', exact: true }).click();
+  await expect(trend.getByRole('button', { name: 'Line', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  const requests = [];
+  page.on('request', (request) => { if (request.url().includes('/odata/v4/')) requests.push(request.url()); });
+
+  const trigger = page.getByRole('button', { name: 'Customize Home' });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Customize Home' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('listitem')).toHaveCount(4);
+  await expect(dialog.getByText('Saved in this browser only.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Move Key figures up' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Move Business areas down' })).toBeDisabled();
+
+  const status = dialog.getByRole('status');
+  await expect(status).toHaveText('Changes apply only after Save layout.');
+  await dialog.getByRole('button', { name: 'Move Trends and breakdowns up' }).click();
+  await expect(status).toHaveText('Trends and breakdowns is now position 1 of 4');
+  // The moved row sits at the top edge now, so its up button is disabled and
+  // the other enabled button (down) receives focus.
+  await expect(dialog.getByRole('button', { name: 'Move Trends and breakdowns down' })).toBeFocused();
+  const draftNames = await dialog.getByRole('listitem')
+    .evaluateAll((elements) => elements.map((element) => element.querySelector('.home-order-name').textContent));
+  expect(draftNames).toEqual(['1Trends and breakdowns', '2Key figures', '3Needs You', '4Business areas']);
+  // Nothing changes on Home until Save layout.
+  expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);
+
+  await dialog.getByRole('button', { name: 'Save layout' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  expect(await sectionOrder()).toEqual(['insights', 'figures', 'attention', 'areas']);
+  expect(await page.evaluate((key) => JSON.parse(globalThis.localStorage.getItem(key)), ORDER_KEY))
+    .toEqual({ version: 1, order: ['insights', 'figures', 'attention', 'areas'] });
+
+  // No measure was refetched and scope and in-panel filter are unchanged.
+  expect(requests).toEqual([]);
+  await expect(page.getByText('Applied companies: S001.')).toBeVisible();
+  await expect(page.getByText(/Selected date range: 2026-01-01 to 2026-03-31\./)).toBeVisible();
+  await expect(trend.getByRole('button', { name: 'Line', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(kpis.getByRole('button', { name: /Open Invoiced report: JPY -125\.25$/ })).toBeVisible();
+
+  // The saved order is read back on the next visit in this browser.
+  await page.reload();
+  await openHome(page);
+  expect(await sectionOrder()).toEqual(['insights', 'figures', 'attention', 'areas']);
+});
+
+test('Customize Home Cancel, Close, Escape and Reset discard the draft, and corrupt storage falls back', async ({ page }) => {
+  await routes(page);
+  await openHome(page);
+  const sectionOrder = () => page.locator('[data-home-section]')
+    .evaluateAll((elements) => elements.map((element) => element.dataset.homeSection));
+  const trigger = page.getByRole('button', { name: 'Customize Home' });
+  const dialog = page.getByRole('dialog', { name: 'Customize Home' });
+  const draftOrder = () => dialog.getByRole('listitem').evaluateAll((elements) => elements
+    .map((element) => element.querySelector('.home-order-name').textContent.replace(/^\d/, '')));
+
+  const discard = async (how) => {
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Move Business areas up' }).click();
+    await expect(dialog.getByRole('status')).toHaveText('Business areas is now position 3 of 4');
+    // Interior move: the same direction's button is still enabled, so focus stays on it.
+    await expect(dialog.getByRole('button', { name: 'Move Business areas up' })).toBeFocused();
+    expect(await draftOrder()).toEqual(['Key figures', 'Trends and breakdowns', 'Business areas', 'Needs You']);
+    if (how === 'cancel') await dialog.getByRole('button', { name: 'Cancel' }).click();
+    else if (how === 'close') await dialog.getByRole('button', { name: 'Close' }).click();
+    else await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);
+    expect(await page.evaluate((key) => globalThis.localStorage.getItem(key), ORDER_KEY)).toBeNull();
+  };
+  await discard('cancel');
+  await discard('close');
+  await discard('escape');
+
+  // Reset to default changes only the draft; nothing applies or persists until Save.
+  await trigger.click();
+  await dialog.getByRole('button', { name: 'Move Business areas up' }).click();
+  await dialog.getByRole('button', { name: 'Reset to default' }).click();
+  await expect(dialog.getByRole('status')).toHaveText('Default order restored in the draft.');
+  expect(await draftOrder()).toEqual(['Key figures', 'Trends and breakdowns', 'Needs You', 'Business areas']);
+  expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);
+  expect(await page.evaluate((key) => globalThis.localStorage.getItem(key), ORDER_KEY)).toBeNull();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  // Reset then Save restores the default order and clears the saved key.
+  await trigger.click();
+  await dialog.getByRole('button', { name: 'Move Business areas up' }).click();
+  await dialog.getByRole('button', { name: 'Save layout' }).click();
+  await expect(trigger).toBeFocused();
+  expect(await sectionOrder()).toEqual(['figures', 'insights', 'areas', 'attention']);
+  expect(await page.evaluate((key) => JSON.parse(globalThis.localStorage.getItem(key)), ORDER_KEY))
+    .toEqual({ version: 1, order: ['figures', 'insights', 'areas', 'attention'] });
+  await trigger.click();
+  await dialog.getByRole('button', { name: 'Reset to default' }).click();
+  await dialog.getByRole('button', { name: 'Save layout' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);
+  expect(await page.evaluate((key) => globalThis.localStorage.getItem(key), ORDER_KEY)).toBeNull();
+
+  // Wrong version/shape in storage is ignored by the home-layout fallback.
+  await page.evaluate((key) => globalThis.localStorage.setItem(key, '{"version":99,"order":"nope"}'), ORDER_KEY);
+  await page.reload();
+  await openHome(page);
+  expect(await sectionOrder()).toEqual(['figures', 'insights', 'attention', 'areas']);
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
 });

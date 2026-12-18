@@ -96,6 +96,11 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
   const panel = page.getByRole('region', { name: 'Received report' });
   await expect(panel.getByText('Applied scope: S001 · posting date 2025-01-01 to 2025-01-31')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
+  await expect(panel.getByText(/valued at the current purchase order price/)).toBeVisible();
+  await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
+  await panel.getByText('How is this calculated?').click();
+  await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/not the SAP-posted receipt value/)).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000000 00010 2025 5100000000 000001 00 125.000000 EUR 137.500000 USD' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2025-01-15 4500000200 00010 2025 5100000200 000001 00 -0.010000 EUR -0.011000 USD' })).toHaveCount(0);
   // Overview shows the first loaded events; paging lives on the Rows tab and
@@ -145,6 +150,10 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
 
   expect(await violations(panel)).toEqual([]);
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await page.waitForFunction(() => {
+    const tab = globalThis.document.querySelector('.report-frame .tab.active');
+    return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+  });
   expect(await violations(panel)).toEqual([]);
 
   await page.getByRole('tab', { name: 'Exports' }).click();

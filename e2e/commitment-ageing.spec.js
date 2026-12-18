@@ -110,6 +110,7 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText('The global dashboard date range (2026-01-01 to 2026-03-31) does not filter this age snapshot.')).toBeVisible();
   await expect(panel.getByText('Data version 12')).toBeVisible();
+  await expect(panel.getByText(/Open commitment aged by whole days since the purchase order document date/)).toBeVisible();
   for (const name of [
     'S001 2026-12-10 Europe/London open-ageing-v1 730 NB, ZB OPEN 124 5 Yes',
     `S001 DOCUMENT EUR PO 0-30 ${LONG_AMOUNT} 2`, 'S001 DOCUMENT EUR PO 31-60 -12.340000 1',
@@ -135,10 +136,13 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
-  const detail = panel.locator('.commitment-ageing-details');
-  await expect(detail.getByText('Age buckets and look-back')).toBeVisible();
+  const detail = panel.locator('.report-frame-calculation');
+  await expect(detail.locator('summary')).toHaveText('How is this calculated?');
   await detail.locator('summary').click();
-  await expect(detail.getByText(/future-dated lines as well as older lines/)).toBeVisible();
+  await expect(detail.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(detail.getByText(/inclusive buckets 0-30, 31-60, 61-90 and 91\+/)).toBeVisible();
+  await expect(detail.getByText(/older than 730 days or dated in the future are counted outside the look-back window/)).toBeVisible();
+  await expect(detail.getByText(/5,000-row cap applies only to the optional line list/)).toBeVisible();
   await detail.locator('summary').click();
   await expect(panel.getByText(/5,000-row limit applies only to line detail/)).toHaveCount(0);
   const reads = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
@@ -150,7 +154,13 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   await page.addScriptTag({ content: axe.source }); expect(await violations(panel)).toEqual([]);
   await page.screenshot({ path: 'test-results/commitment-ageing-desktop.png' });
   for (const theme of ['light', 'dark']) {
-    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+      await page.waitForFunction(() => {
+        const tab = globalThis.document.querySelector('.report-frame .tab.active');
+        return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+      });
+    }
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 }); expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       for (const name of ['Commitment Ageing coverage table', 'Commitment Ageing groups table']) {

@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
@@ -14,6 +15,7 @@ import styles from './styles.js';
 // and local amounts stay on each row in their own currency, and nothing is
 // summed in the browser.
 const SERVICE = 'odata/v4/committed/';
+const COMMITTED_NOTES = notesFor('committed');
 const PAGE_SIZE = 200;
 const PREVIEW_ROWS = 10;
 const COLUMNS = [
@@ -330,7 +332,8 @@ function Page({ view }) {
     <ReportFrame
       ariaLabel="Committed report"
       eyebrow="Procurement / report"
-      definition="The selected date range filters PO document date inclusively, not posting date. Signed document and local amounts are shown separately with their returned currencies; no totals are calculated."
+      definition={COMMITTED_NOTES.definition}
+      calculation={calculationLines(COMMITTED_NOTES)}
       scopeBar={scopeBar}
       headline={(
         <span className="txt">

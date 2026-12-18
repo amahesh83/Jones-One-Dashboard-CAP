@@ -1,11 +1,13 @@
 // Published People aggregates: company coverage and exact creator-class groups, read from the live version.
 // Amounts are displayed as the exact returned text and are never parsed, rounded or summed.
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useState } from 'react';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/people/';
+const PEOPLE_NOTES = notesFor('people');
 const PAGE_SIZE = 200;
 const COVERAGE_COLUMNS = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'reason'];
 const GROUP_COLUMNS = ['version', 'company_code', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
@@ -235,7 +237,8 @@ function Page({ view }) {
       <ReportFrame
         ariaLabel="People report"
         eyebrow="Procurement / report"
-        definition="PR and PO documents grouped by company, document kind, creator classification and document currency. Business classification figures are a floor; amounts stay in the document currency."
+        definition={PEOPLE_NOTES.definition}
+        calculation={calculationLines(PEOPLE_NOTES)}
         scopeBar={<AppliedScope view={view} data={data} />}
         headline={(
           <span className="txt">

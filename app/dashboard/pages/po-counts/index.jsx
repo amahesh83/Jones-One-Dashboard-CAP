@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // The PO counts page inside ReportFrame: a company chart and the first vendor
 // rows on Overview, the full company and vendor tables on Rows, and the
@@ -16,6 +17,7 @@ import { json, request, save, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/po-counts/';
+const PO_COUNTS_NOTES = notesFor('po-counts');
 const PAGE_SIZE = 200;
 const CHART_PREVIEW_SIZE = 8;
 const VENDOR_PREVIEW_SIZE = 8;
@@ -390,7 +392,8 @@ function Page({ view }) {
       <ReportFrame
         ariaLabel="Purchase order counts"
         eyebrow="Procurement / report"
-        definition="Distinct PO documents and eligible lines by company, and distinct ORDERED POs by company, vendor and currency, kept separate."
+        definition={PO_COUNTS_NOTES.definition}
+        calculation={calculationLines(PO_COUNTS_NOTES)}
         scopeBar={<AppliedScope view={view} data={data} />}
         headline={<Headline data={data} error={error} slice={slice} />}
         tab={tab}

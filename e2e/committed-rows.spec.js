@@ -90,7 +90,11 @@ test('Committed shows exact signed rows by inclusive PO document date and versio
   const mock = await mockCommitted(page); await openCommitted(page);
   const panel = page.getByRole('region', { name: 'Committed report' });
   await expect(panel.getByText('Synthetic calculation · Finance approval pending · not reconciled to SAP')).toBeVisible();
-  await expect(panel.getByText(/selected date range filters PO document date inclusively, not posting date/)).toBeVisible();
+  await expect(panel.getByText(/selected purchase order dates, with returns reducing the total and currencies kept separate/)).toBeVisible();
+  await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
+  await panel.getByText('How is this calculated?').click();
+  await expect(panel.getByText(/^PO document date, including both boundary dates; the range does not filter posting date/)).toBeVisible();
+  await expect(panel.getByText(/not converted or totalled across currencies/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText('Applied document-date scope: 2026-01-01 to 2026-01-31 inclusive')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
@@ -98,7 +102,7 @@ test('Committed shows exact signed rows by inclusive PO document date and versio
   await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
   await expect(panel.getByRole('row', { name: /4500000012/ })).toHaveCount(0);
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
-  await expect(panel.getByText(/no totals are calculated/i)).toBeVisible();
+  await expect(panel.getByText(/No combined total is shown here/i)).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'View full rows table' })).toBeVisible();
@@ -110,7 +114,13 @@ test('Committed shows exact signed rows by inclusive PO document date and versio
 
   await page.addScriptTag({ content: axe.source });
   for (const theme of ['light', 'dark']) {
-    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+      await page.waitForFunction(() => {
+        const tab = globalThis.document.querySelector('.report-frame .tab.active');
+        return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+      });
+    }
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 }); expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       const table = panel.getByRole('region', { name: 'Committed rows table' });

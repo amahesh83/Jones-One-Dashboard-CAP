@@ -107,6 +107,11 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await page.setViewportSize({ width: 390, height: 844 });
   await openOverview(page); await openDetails(page);
   const panel = page.getByRole('region', { name: 'PO Overview' });
+  await expect(panel.getByText(/Purchase-order counts, open commitment, commitment ageing and lifecycle statuses/)).toBeVisible();
+  await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
+  await panel.getByText('How is this calculated?').click();
+  await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/no cross-service total is calculated/)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'PO Overview', level: 1, exact: true })).toHaveCount(1);
   await expect(panel.getByText('Synthetic service outputs')).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001', { exact: true })).toBeVisible();
@@ -182,7 +187,13 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await page.addScriptTag({ content: axe.source });
   const violations = async () => panel.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
   for (const theme of ['light', 'dark']) {
-    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+      await page.waitForFunction(() => {
+        const tab = globalThis.document.querySelector('.report-frame .tab.active');
+        return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+      });
+    }
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);

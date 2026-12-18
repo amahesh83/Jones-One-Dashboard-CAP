@@ -1,91 +1,125 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
+import { ReportRows } from '../../report-rows.jsx';
+import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import styles from './styles.js';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
-// first loaded groups on Overview, the full paged groups on Rows, and the
-// exports on their own tab. The Groups read, its version pinning and its
-// 200-row paging are unchanged; a chart bar only adds a server $filter slice
-// (company_code, basis, currency and category are Groups fields) pinned to the
-// version already on screen. The snapshot groups stay untouched while a slice
-// is shown, so clearing the slice simply returns to them. No figure is summed
-// or converted in the browser: bars scale within one company, basis and
-// currency series, and every exact amount is labelled.
+// shared Rows table on Overview, the full paged table on Rows, and the exports
+// on their own tab. The chart's snapshot Groups read and its version pinning
+// stay unchanged; the table reads paged Groups through the shared component,
+// pinned to the version already on screen. A chart bar or quick chip is a
+// server-side $filter slice on the Groups fields company_code, basis, currency
+// and category, pinned to that version; clearing it re-queries the unfiltered
+// groups. No figure is summed or converted in the browser: bars scale within
+// one company, basis and currency series, and every exact amount is labelled.
 const SERVICE = 'odata/v4/open-commitment/';
 const OPEN_COMMITMENT_NOTES = notesFor('open-commitment');
-const PAGE_SIZE = 200;
-const PREVIEW_ROWS = 10;
-const COLUMNS = ['version', 'company_code', 'category', 'basis', 'currency', 'open_commitment', 'line_count'];
-const ORDER = ['company_code', 'basis', 'currency', 'category'];
+const SNAPSHOT_PAGE_SIZE = 200;
+const SNAPSHOT_ORDER = ['company_code', 'basis', 'currency', 'category'];
+const SELECT_FIELDS = ['version', 'company_code', 'category', 'basis', 'currency', 'open_commitment', 'line_count'];
+const SLICE_KEYS = ['company_code', 'basis', 'currency', 'category'];
 
-function sliceFilter(slice) {
-  const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
-  return [
-    `company_code eq ${literal(slice.company_code)}`,
-    `basis eq ${literal(slice.basis)}`,
-    `currency eq ${literal(slice.currency)}`,
-    `category eq ${literal(slice.category)}`,
-  ].join(' and ');
+const GROUP_COLUMNS = [
+  { key: 'company_code', label: 'Company' },
+  { key: 'category', label: 'Category' },
+  { key: 'basis', label: 'Basis' },
+  { key: 'currency', label: 'Currency' },
+  { key: 'open_commitment', label: 'Open commitment', amount: true },
+  { key: 'line_count', label: 'Lines', amount: true },
+];
+
+// Server-side sort allow-list: only Groups columns, with the key columns as a
+// stable tie-break so equal amounts never shuffle between pages.
+const GROUPS_SORT = {
+  allowed: GROUP_COLUMNS.map(({ key }) => key),
+  tieBreakers: ['company_code', 'basis', 'currency', 'category'],
+  defaultField: 'company_code',
+  labels: Object.fromEntries(GROUP_COLUMNS.map(({ key, label }) => [key, label])),
+};
+
+const GROUPS_FILTER_HINT = 'Company, basis, currency and category are the only Groups dimensions filtered here, '
+  + 'and every value is sent to the server as an allow-listed $filter predicate. '
+  + 'Open Commitment has no date dimension, so no date filter applies.';
+
+function snapshotUrl(companies) {
+  return `${SERVICE}Groups?companies=${encodeURIComponent(companies)}`
+    + `&$select=${SELECT_FIELDS.join(',')}&$orderby=${SNAPSHOT_ORDER.join(',')}`
+    + `&$top=${SNAPSHOT_PAGE_SIZE}&$skip=0`;
 }
 
-function groupsUrl(companies, skip, version, slice = null) {
-  const expected = version === null ? '' : `&expected_version=${version}`;
-  const filter = slice ? `&$filter=${encodeURIComponent(sliceFilter(slice))}` : '';
-  return `${SERVICE}Groups?companies=${encodeURIComponent(companies)}${expected}`
-    + `&$select=${COLUMNS.join(',')}&$orderby=${ORDER.join(',')}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
-}
-
-async function readGroups(companies, skip, version, signal, slice = null) {
-  const response = await fetch(groupsUrl(companies, skip, version, slice), { signal });
+async function readSnapshot(companies, signal) {
+  const response = await fetch(snapshotUrl(companies), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
       status: response.status, code: body.error?.code,
     });
   }
-  const { value = [] } = await response.json();
-  const rowVersion = version ?? value[0]?.version ?? null;
+  const body = await response.json();
+  const value = Array.isArray(body?.value) ? body.value : [];
+  const rowVersion = value[0]?.version ?? null;
   if (value.some((group) => group.version !== rowVersion)) {
     throw Object.assign(new Error('The service returned groups from different versions.'), { code: 'VersionChanged' });
   }
-  return { groups: value, version: rowVersion, more: value.length === PAGE_SIZE };
+  return { groups: value, version: rowVersion, more: value.length === SNAPSHOT_PAGE_SIZE };
 }
 
-function scrollTableWithKeyboard(event) {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-  event.preventDefault();
-  event.currentTarget.scrollLeft += event.key === 'ArrowRight'
-    ? Math.round(event.currentTarget.clientWidth * 0.8)
-    : -Math.round(event.currentTarget.clientWidth * 0.8);
+function sliceLabelFor(slice) {
+  return SLICE_KEYS.map((key) => slice[key]).filter(Boolean).join(' · ');
 }
 
-function GroupsTable({ groups }) {
-  if (!groups.length) {
-    return <p role="status" className="open-commitment-status">No Open Commitment groups were returned for this company scope.</p>;
+// Quick chip options come from the applied scope and the snapshot rows (plus
+// any applied slice value), so every filter value is an allow-listed Groups
+// value. Only Groups' own fields are offered.
+function groupsFilterFields(view, data, slice) {
+  const companies = new Set();
+  if (view.companies !== 'all') {
+    String(view.companies).split(',').filter(Boolean).forEach((code) => companies.add(code));
   }
-  return (
-    <>
-      <div className="open-commitment-table-wrap" role="region" aria-label="Open Commitment groups table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
-        <table className="open-commitment-table">
-          <caption className="visually-hidden">Open Commitment groups as returned by the service</caption>
-          <thead><tr>
-            <th scope="col">Company</th><th scope="col">Category</th><th scope="col">Basis</th>
-            <th scope="col">Currency</th><th scope="col">Open commitment</th><th scope="col">Lines</th>
-          </tr></thead>
-          <tbody>{groups.map((group) => (
-            <tr key={`${group.company_code}|${group.category}|${group.basis}|${group.currency}`}>
-              <th scope="row">{group.company_code}</th><td>{group.category}</td><td>{group.basis}</td>
-              <td>{group.currency}</td><td className="amount">{group.open_commitment}</td>
-              <td className="amount">{group.line_count}</td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
-    </>
-  );
+  const currencies = new Set();
+  const categories = new Set();
+  for (const group of data?.groups ?? []) {
+    if (group.company_code) companies.add(group.company_code);
+    if (group.currency) currencies.add(group.currency);
+    if (group.category) categories.add(group.category);
+  }
+  if (slice?.company_code) companies.add(slice.company_code);
+  if (slice?.currency) currencies.add(slice.currency);
+  if (slice?.category) categories.add(slice.category);
+  return [
+    {
+      key: 'company_code',
+      label: 'Company',
+      options: [...companies].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z0-9]{1,4}$/.test(value),
+      predicate: (value) => `company_code eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'basis',
+      label: 'Basis',
+      options: [{ value: 'DOCUMENT', label: 'Document' }, { value: 'LOCAL', label: 'Local' }],
+      test: (value) => value === 'DOCUMENT' || value === 'LOCAL',
+      predicate: (value) => `basis eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'currency',
+      label: 'Currency',
+      options: [...currencies].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z]{3}$/.test(value),
+      predicate: (value) => `currency eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'category',
+      label: 'Category',
+      options: [...categories].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Za-z0-9_ .-]{1,24}$/.test(value),
+      predicate: (value) => `category eq ${odataLiteral(value)}`,
+    },
+  ];
 }
 
 function parseAmountUnits(value) {
@@ -210,15 +244,11 @@ function Exports({ companies, version, onError }) {
 function Page({ view }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState('overview');
   const [slice, setSlice] = useState(null);
-  const [sliceRows, setSliceRows] = useState(null);
-  const [sliceMore, setSliceMore] = useState(false);
-  const [sliceLoading, setSliceLoading] = useState(false);
+  const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, GROUPS_SORT));
   const controllerRef = useRef(null);
-  const sliceControllerRef = useRef(null);
   const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
 
   useEffect(() => {
@@ -226,8 +256,8 @@ function Page({ view }) {
     controllerRef.current = controller;
     setData(null);
     setError(null);
-    setLoadingMore(false);
-    readGroups(view.companies, 0, null, controller.signal).then((result) => {
+    setSlice(null);
+    readSnapshot(view.companies, controller.signal).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) setError(failure);
@@ -238,6 +268,11 @@ function Page({ view }) {
     };
   }, [view, reload]);
 
+  function refreshReport() {
+    setSlice(null);
+    setReload((value) => value + 1);
+  }
+
   function handleError(failure) {
     setError(failure);
     if (failure.code === 'VersionChanged') {
@@ -246,115 +281,93 @@ function Page({ view }) {
     }
   }
 
-  // A chart slice re-queries Groups on the server with a $filter, pinned to
-  // the version on screen. The snapshot groups in `data` stay untouched, so
-  // clearing the slice (or changing company scope) simply returns to them.
-  useEffect(() => {
-    if (!effectiveSlice) {
-      setSliceRows(null);
-      setSliceMore(false);
-      setSliceLoading(false);
-      return undefined;
-    }
-    const controller = new AbortController();
-    sliceControllerRef.current = controller;
-    // A new slice must never render the previous slice's rows under its chip:
-    // drop slice-scoped rows before the fetch starts so the loading state shows.
-    setSliceRows(null);
-    setSliceMore(false);
-    setSliceLoading(true);
-    setError(null);
-    readGroups(view.companies, 0, effectiveSlice.version, controller.signal, effectiveSlice).then((result) => {
-      if (!controller.signal.aborted) {
-        setSliceRows(result.groups);
-        setSliceMore(result.more);
-      }
-    }).catch((failure) => {
-      if (!controller.signal.aborted) {
-        setSlice(null);
-        setSliceRows(null);
-        handleError(failure);
-      }
-    }).finally(() => {
-      if (!controller.signal.aborted) setSliceLoading(false);
-    });
-    return () => {
-      controller.abort();
-      if (sliceControllerRef.current === controller) sliceControllerRef.current = null;
-    };
-  }, [effectiveSlice]);
-
-  async function loadMore() {
-    const controller = controllerRef.current;
-    if (effectiveSlice) {
-      if (!sliceMore || sliceLoading || sliceRows === null || !controller || controller.signal.aborted) return;
-      setSliceLoading(true);
-      setError(null);
-      try {
-        const next = await readGroups(view.companies, sliceRows.length, effectiveSlice.version, controller.signal, effectiveSlice);
-        if (!controller.signal.aborted) {
-          setSliceRows((current) => (current ? [...current, ...next.groups] : current));
-          setSliceMore(next.more);
-        }
-      } catch (failure) {
-        if (!controller.signal.aborted) {
-          setSlice(null);
-          setSliceRows(null);
-          handleError(failure);
-        }
-      } finally {
-        if (!controller.signal.aborted) setSliceLoading(false);
-      }
-      return;
-    }
-    if (!data?.more || loadingMore || !controller || controller.signal.aborted) return;
-    setLoadingMore(true);
-    setError(null);
-    try {
-      const next = await readGroups(view.companies, data.groups.length, data.version, controller.signal);
-      if (!controller.signal.aborted) {
-        setData((current) => current && current.version === next.version
-          ? { ...current, groups: [...current.groups, ...next.groups], more: next.more }
-          : current);
-      }
-    } catch (failure) {
-      if (!controller.signal.aborted) {
-        setError(failure);
-        if (failure.code === 'VersionChanged') {
-          setData(null);
-          controller.abort();
-        }
-      }
-    } finally {
-      if (!controller.signal.aborted) setLoadingMore(false);
-    }
-  }
-
   function applySlice(partial) {
     if (data?.version === null || data?.version === undefined) return;
-    // Clear the previous slice's rows synchronously with the new slice so the
-    // first render under the new chip is the loading state, never stale rows.
-    setSliceRows(null);
-    setSliceMore(false);
-    setSliceLoading(true);
     setSlice({ ...partial, version: data.version, companies: view.companies });
     setTab('rows');
   }
 
   function onSliceChange(next) {
-    setSlice(next);
     if (!next) {
-      setSliceRows(null);
-      setSliceMore(false);
-      setSliceLoading(false);
+      setSlice(null);
+      return;
     }
+    if (data?.version === null || data?.version === undefined) return;
+    const normalized = { ...next, version: data.version, companies: view.companies };
+    setSlice({ ...normalized, label: normalized.label ?? sliceLabelFor(normalized) });
+  }
+
+  // Quick chips edit the same slice dimensions the chart bars set, so the
+  // chip bar and the Rows query stay one applied state pinned to the version.
+  function applyRowFilters(nextFilters) {
+    const clean = sanitizeFilters(nextFilters, filterFields);
+    const picked = {};
+    for (const key of SLICE_KEYS) if (clean[key]) picked[key] = clean[key];
+    if (!Object.keys(picked).length) {
+      setSlice(null);
+      return;
+    }
+    if (data?.version === null || data?.version === undefined) return;
+    setSlice({ ...picked, version: data.version, companies: view.companies, label: sliceLabelFor(picked) });
+  }
+
+  function clearRowFilters() {
+    setSlice(null);
+  }
+
+  const filterFields = groupsFilterFields(view, data, effectiveSlice);
+  const tableVersion = effectiveSlice?.version ?? data?.version ?? null;
+  const appliedFilters = {
+    company_code: effectiveSlice?.company_code ?? '',
+    basis: effectiveSlice?.basis ?? '',
+    currency: effectiveSlice?.currency ?? '',
+    category: effectiveSlice?.category ?? '',
+  };
+
+  function renderRows(paged) {
+    if (!data || tableVersion === null) return null;
+    return (
+      <ReportRows
+        key={`${view.companies}|${tableVersion}`}
+        ariaLabel="Rows"
+        heading="Rows"
+        tableLabel="Open Commitment groups table"
+        tableClassName="plain-table open-commitment-table"
+        columns={GROUP_COLUMNS}
+        rowKey={(row) => `${row.company_code}|${row.category}|${row.basis}|${row.currency}`}
+        service={SERVICE}
+        entity="Groups"
+        params={[
+          ['companies', view.companies],
+          ['expected_version', tableVersion],
+          ['$select', SELECT_FIELDS.join(',')],
+        ]}
+        filterFields={filterFields}
+        filters={appliedFilters}
+        onApplyFilters={applyRowFilters}
+        onClearFilters={clearRowFilters}
+        filterHint={GROUPS_FILTER_HINT}
+        showFilters={paged}
+        sortSpec={GROUPS_SORT}
+        sort={rowsSort}
+        onSortChange={setRowsSort}
+        paged={paged}
+        emptyMessage={effectiveSlice
+          ? 'No Open Commitment groups match this slice.'
+          : 'No Open Commitment groups were returned for this company scope.'}
+        loadingMessage={effectiveSlice ? 'Loading filtered groups…' : 'Loading Open Commitment groups…'}
+        errorMessage="Open Commitment groups could not be loaded"
+        onRefresh={refreshReport}
+        onShowAllRows={paged ? undefined : () => setTab('rows')}
+      />
+    );
   }
 
   const versionChanged = error?.code === 'VersionChanged';
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="open-commitment-error">
     {versionChanged ? 'The data version changed while this report was loading or exporting. Previous values are withheld. ' : `Open Commitment groups could not be loaded: ${error.message}. `}
-    {versionChanged && <button type="button" onClick={() => { setSlice(null); setSliceRows(null); setReload((value) => value + 1); }}>Refresh report</button>}
+    {versionChanged && <button type="button" onClick={refreshReport}>Refresh report</button>}
   </p>;
   const scopeBar = (
     <section className="open-commitment-intro" aria-label="Applied scope">
@@ -364,39 +377,33 @@ function Page({ view }) {
       {data && <p className="open-commitment-version">{data.version === null ? 'No group version was returned for this scope.' : `Data version ${data.version}`}</p>}
     </section>
   );
+  const loadingStatus = !data && !error && <p role="status" className="open-commitment-status">Loading Open Commitment groups…</p>;
+  const noGroupsStatus = <p role="status" className="open-commitment-status">No Open Commitment groups were returned for this company scope.</p>;
   const overview = (
     <>
       {status}
-      {!data && !error && <p role="status" className="open-commitment-status">Loading Open Commitment groups…</p>}
+      {loadingStatus}
       {data && <>
         <CompanyChart groups={data.groups} more={data.more} version={data.version}
           onSlice={(partial) => applySlice(partial)} />
-        <p className="open-commitment-table-hint">Showing the first {PREVIEW_ROWS} loaded groups; the Rows tab shows every loaded group.</p>
-        <GroupsTable groups={data.groups.slice(0, PREVIEW_ROWS)} />
-        <button className="open-commitment-more" type="button" onClick={() => setTab('rows')}>View full rows table</button>
+        {tableVersion === null ? noGroupsStatus : <>
+          <p className="open-commitment-table-hint">Showing the first loaded page of groups; the Rows tab shows the full paged table.</p>
+          {renderRows(false)}
+        </>}
       </>}
     </>
   );
   const rowsPanel = (
     <>
       {status}
-      {!data && !error && <p role="status" className="open-commitment-status">Loading Open Commitment groups…</p>}
-      {data && (effectiveSlice && sliceLoading && sliceRows === null
-        ? <p role="status" className="open-commitment-status">Loading filtered groups…</p>
-        : <>
-          <GroupsTable groups={effectiveSlice ? (sliceRows ?? []) : data.groups} />
-          {(effectiveSlice ? sliceMore : data.more) && <button className="open-commitment-more" type="button" onClick={loadMore} disabled={loadingMore || sliceLoading}>
-            {loadingMore || sliceLoading ? 'Loading groups…' : 'More groups'}
-          </button>}
-          {loadingMore && <p role="status" className="open-commitment-status">Loading more Open Commitment groups…</p>}
-          {sliceLoading && sliceRows !== null && <p role="status" className="open-commitment-status">Loading more filtered groups…</p>}
-        </>)}
+      {loadingStatus}
+      {data && (tableVersion === null ? noGroupsStatus : renderRows(true))}
     </>
   );
   const exportsPanel = (
     <>
       {status}
-      {!data && !error && <p role="status" className="open-commitment-status">Loading Open Commitment groups…</p>}
+      {loadingStatus}
       {data?.version !== null && data?.version !== undefined && <>
         <p className="open-commitment-table-hint">Exports cover the full company scope above. A Rows slice does not change the export.</p>
         <Exports companies={view.companies} version={data.version} onError={handleError} />
@@ -425,7 +432,7 @@ function Page({ view }) {
         onTabChange={setTab}
         slice={effectiveSlice}
         onSliceChange={onSliceChange}
-        sliceLabel={effectiveSlice?.label}
+        sliceLabel={effectiveSlice?.label ?? (effectiveSlice ? sliceLabelFor(effectiveSlice) : undefined)}
         filterBar={effectiveSlice ? (
           <span className="open-commitment-slice-note">Rows are filtered on the server by company, basis, currency and category.</span>
         ) : null}

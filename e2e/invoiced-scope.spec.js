@@ -276,6 +276,9 @@ test('an export from the old date scope is aborted and cannot download after the
   await page.getByRole('button', { name: 'Show' }).click();
   await expect(page.locator('.scope-popover')).toHaveCount(0);
   const panel = page.getByRole('region', { name: 'Invoiced', exact: true });
+  // The report tab is bound to the hash (UI-7): return to Overview to check
+  // the remounted report's summary card and rows under the new scope.
+  await page.getByRole('tab', { name: 'Overview' }).click();
   const scope = page.getByRole('region', { name: 'Applied scope' });
   await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
   await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S001/ })).toBeVisible();
@@ -370,4 +373,16 @@ test('company search filters by code and name and keeps a filtered selection on 
   await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('Applied company scope: S001, S002');
   await expect.poll(() => summaryUrls.length).toBe(1);
   expect(decodeURIComponent(summaryUrls[0])).toContain("companies='S001,S002'");
+
+  // The report's filter bar offers Document currency inside the report only;
+  // Group EUR stays unavailable with a plain reason and is never applied.
+  const filters = page.getByRole('region', { name: 'Report filters' });
+  await expect(filters).toContainText('Company currency');
+  await filters.getByRole('button', { name: 'Edit filters' }).click();
+  await expect(filters.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
+  await expect(filters.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
+  await filters.getByRole('radio', { name: 'Document currency' }).check();
+  await filters.getByRole('button', { name: /Show/ }).click();
+  await expect(filters).toContainText('Document currency');
+  await expect(filters.getByRole('radio', { name: 'Document currency' })).toHaveCount(0);
 });

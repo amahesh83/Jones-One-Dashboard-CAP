@@ -145,6 +145,16 @@ test('Suppliers by PO count reads only Vendors, switches isolated currencies and
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
   expect(await violations(panel)).toEqual([]);
 
+  // Exports live only on the Exports tab, not on Overview.
+  await expect(panel.getByRole('button', { name: 'Export CSV for vendor counts', exact: true })).toHaveCount(0);
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByText('Showing 1 of 3 returned vendor count groups for USD.')).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Supplier PO counts table' })
+    .getByRole('row', { name: 'S001 V100 USD 2025-01-01 – 2025-01-31 2' })).toBeVisible();
+
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
   for (const [accessibleName, filename] of [
     ['Export CSV for vendor counts', 'jod_po-counts-vendors_v7.csv'],
     ['Export Excel for vendor counts', 'jod_po-counts-vendors_v7.xlsx'],
@@ -236,6 +246,37 @@ test('Suppliers by PO count withholds mixed-version rows and recovers on refresh
   await expect(panel.getByRole('alert')).toContainText('previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await panel.getByRole('alert').getByRole('button', { name: 'Refresh counts' }).click();
+  await expect(panel.getByRole('region', { name: 'Supplier PO counts table' })
+    .getByRole('row', { name: 'S001 V200 EUR 2025-01-01 – 2025-01-31 7' })).toBeVisible();
+});
+
+test('Suppliers by PO count withholds values when an export reports a version conflict', async ({ page }) => {
+  const requests = await mockVendors(page, async (route, _url, path) => {
+    if (path.endsWith('/Vendors')) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: vendorRows }) });
+      return;
+    }
+    if (path.includes('/exportVendors(')) {
+      await route.fulfill({
+        status: 409, contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The data changed; refresh to continue.' } }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  const panel = await openSupplierPoCounts(page, requests);
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  const exportCsv = panel.getByRole('button', { name: 'Export CSV for vendor counts', exact: true });
+  await expect(exportCsv).toBeVisible();
+  await exportCsv.click();
+  await expect(panel.getByRole('alert')).toContainText('previous values are withheld');
+  await expect(exportCsv).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+
+  await panel.getByRole('button', { name: 'Refresh counts' }).click();
+  await expect(panel.getByRole('button', { name: 'Export Excel for vendor counts', exact: true })).toBeVisible();
+  await panel.getByRole('tab', { name: 'Overview' }).click();
   await expect(panel.getByRole('region', { name: 'Supplier PO counts table' })
     .getByRole('row', { name: 'S001 V200 EUR 2025-01-01 – 2025-01-31 7' })).toBeVisible();
 });

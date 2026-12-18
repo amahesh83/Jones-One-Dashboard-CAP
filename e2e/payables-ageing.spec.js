@@ -1,0 +1,250 @@
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const VERSION = 12;
+const LONG_TOTAL = '12345678901234567890.123456';
+
+const coverageRow = (company_code, more = {}) => ({
+  version: VERSION, company_code, basis: 'DOCUMENT', currency: 'EUR',
+  age_basis: 'posting_date', as_of: '2026-06-30',
+  source_rows: 2, open_rows: 2, cleared_rows: 0, eligible_rows: 2, zero_open_rows: 0,
+  ...more,
+});
+
+const groupRow = (company_code, basis, currency, bucket, total_text, line_count, more = {}) => ({
+  version: VERSION, company_code, basis, currency, bucket,
+  age_basis: 'posting_date', as_of: '2026-06-30', total_text, line_count,
+  ...more,
+});
+
+async function mockPayablesAgeing(page, options = {}) {
+  const coverage = options.coverage ?? [
+    coverageRow('S001', { basis: 'DOCUMENT', currency: 'EUR', source_rows: 3, open_rows: 2, cleared_rows: 1, eligible_rows: 2, zero_open_rows: 0 }),
+    coverageRow('S001', { basis: 'LOCAL', currency: 'EUR', source_rows: 1, open_rows: 1, cleared_rows: 0, eligible_rows: 1, zero_open_rows: 0 }),
+    coverageRow('S002', { basis: 'DOCUMENT', currency: 'JPY', source_rows: 1, open_rows: 1, cleared_rows: 0, eligible_rows: 1, zero_open_rows: 0 }),
+  ];
+  const groups = options.groups ?? [
+    groupRow('S001', 'DOCUMENT', 'EUR', '0-30', LONG_TOTAL, 2),
+    groupRow('S001', 'DOCUMENT', 'EUR', '31-60', '20.00', 1),
+    groupRow('S001', 'LOCAL', 'EUR', '91+', '40.00', 1),
+    groupRow('S002', 'DOCUMENT', 'JPY', '91+', '100', 1),
+  ];
+  const requests = [];
+  let failedGroups = false;
+  await page.route(/\/odata\/v4\/payables-ageing\//, async (route) => {
+    const url = new URL(route.request().url());
+    const path = decodeURIComponent(url.pathname);
+    const query = url.searchParams;
+    requests.push({ path, query });
+    if (!path.endsWith('/Coverage') && !path.endsWith('/Groups')) return route.continue();
+    if (options.unpublished) {
+      return route.fulfill({
+        status: 424, contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }),
+      });
+    }
+    if (options.failGroupsOnce && path.endsWith('/Groups') && !failedGroups) {
+      failedGroups = true;
+      return route.fulfill({
+        status: 409, contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published publication changed' } }),
+      });
+    }
+    const expected = query.get('expected_version');
+    if (expected && expected !== String(VERSION)) {
+      return route.fulfill({
+        status: 409, contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published publication changed' } }),
+      });
+    }
+    const entity = path.endsWith('/Coverage') ? coverage : groups;
+    const selected = query.get('companies');
+    const scoped = selected === 'all' || !selected
+      ? entity
+      : entity.filter((row) => selected.split(',').includes(row.company_code));
+    const skip = Number(query.get('$skip') ?? 0);
+    const top = Number(query.get('$top') ?? 200);
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ value: scoped.slice(skip, skip + top) }),
+    });
+  });
+  return { requests };
+}
+
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
+async function applyCompanies(page, companies) {
+  for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+}
+
+async function openPayablesAgeing(page, companies = ['S001', 'S002']) {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await openScope(page);
+  await applyCompanies(page, companies);
+  await page.evaluate(() => { globalThis.location.hash = '#/report/payables-ageing'; });
+  await expect(page.getByRole('region', { name: 'Payables Ageing report' })).toBeVisible();
+}
+
+const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocument.defaultView.axe.run(el))
+  .violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) })));
+
+test('ready publication shows exact coverage and age-bucket rows, verbatim basis, limits, no Group EUR and honest exports', async ({ page }) => {
+  const mock = await mockPayablesAgeing(page);
+  await openPayablesAgeing(page);
+  const panel = page.getByRole('region', { name: 'Payables Ageing report' });
+
+  await expect(panel.getByText('Data version 12')).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
+  await expect(panel.getByText('Synthetic aggregate publication · not SAP-certified', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/No full as-of reconstruction from cash, credits and clearing events/)).toBeVisible();
+  await expect(panel.getByText(/no due-date ageing/i)).toBeVisible();
+  await expect(panel.getByText(/AR is in the first finance pack is unclear/i)).toBeVisible();
+  await expect(panel.getByText(/dashboard date range \(none selected\) does not filter this as-of publication/)).toBeVisible();
+  await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
+  await panel.getByText('How is this calculated?').click();
+  await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Finance decision 0\.9 must set the invoice-age basis/)).toBeVisible();
+
+  const coverageTable = panel.getByRole('region', { name: 'Payables Ageing coverage table' });
+  await expect(coverageTable.getByRole('row', { name: 'S001 DOCUMENT EUR posting_date 2026-06-30 3 2 1 2 0' })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: 'S001 LOCAL EUR posting_date 2026-06-30 1 1 0 1 0' })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: 'S002 DOCUMENT JPY posting_date 2026-06-30 1 1 0 1 0' })).toBeVisible();
+  await expect(panel.getByText('—', { exact: true })).toHaveCount(1);
+  await expect(panel.getByText(/no reporting-currency or group total is shown/i)).toBeVisible();
+  await expect(panel.getByText(/Group EUR/i)).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /Group EUR|EUR group/i })).toHaveCount(0);
+
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
+  for (const name of [
+    `S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 ${LONG_TOTAL} 2`,
+    'S001 DOCUMENT EUR 31-60 posting_date 2026-06-30 20.00 1',
+    'S001 LOCAL EUR 91+ posting_date 2026-06-30 40.00 1',
+    'S002 DOCUMENT JPY 91+ posting_date 2026-06-30 100 1',
+  ]) await expect(groupsTable.getByRole('row', { name })).toBeVisible();
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(4);
+  await expect(groupsTable.locator('tfoot')).toHaveCount(0);
+  await expect(panel.getByText(/rows are not summed, netted, converted or combined across currencies or buckets/i)).toBeVisible();
+  expect(await violations(panel)).toEqual([]);
+
+  const coverageReads = mock.requests.filter(({ path }) => path.endsWith('/Coverage'));
+  const groupReads = mock.requests.filter(({ path }) => path.endsWith('/Groups'));
+  expect(coverageReads).toHaveLength(1);
+  expect(groupReads).toHaveLength(1);
+  expect(coverageReads[0].query.get('companies')).toBe('S001,S002');
+  expect(coverageReads[0].query.get('expected_version')).toBeNull();
+  expect(coverageReads[0].query.get('$select')).toContain('age_basis');
+  expect(coverageReads[0].query.get('$select')).toContain('as_of');
+  expect(coverageReads[0].query.get('$select')).not.toMatch(/name/i);
+  expect(groupReads[0].query.get('companies')).toBe('S001,S002');
+  expect(groupReads[0].query.get('expected_version')).toBe('12');
+  expect(groupReads[0].query.get('$orderby')).toBe('company_code,basis,currency,bucket');
+  expect(groupReads[0].query.get('$select')).toContain('total_text');
+  expect(groupReads[0].query.get('$select')).toContain('line_count');
+
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByText('Exports are not available for Payables Ageing. The PayablesAgeingService declares no export functions, so no CSV or Excel file can be produced from this screen.')).toBeVisible();
+  await expect(panel.getByRole('button', { name: /CSV|Excel|export/i })).toHaveCount(0);
+});
+
+test('partial publication shows a missing age basis as pending and does not invent groups for a coverage-only company', async ({ page }) => {
+  await mockPayablesAgeing(page, {
+    coverage: [
+      coverageRow('S001', { source_rows: 3, open_rows: 2, cleared_rows: 1, eligible_rows: 2, zero_open_rows: 0 }),
+      (() => {
+        const pending = coverageRow('S002', {
+          basis: 'DOCUMENT', currency: 'JPY', source_rows: 1, open_rows: 0, cleared_rows: 1, eligible_rows: 0, zero_open_rows: 0,
+        });
+        delete pending.age_basis;
+        return pending;
+      })(),
+    ],
+    groups: [groupRow('S001', 'DOCUMENT', 'EUR', '0-30', '10.25', 1)],
+  });
+  await openPayablesAgeing(page);
+  const panel = page.getByRole('region', { name: 'Payables Ageing report' });
+  await expect(panel.getByText('Data version 12')).toBeVisible();
+  const coverageTable = panel.getByRole('region', { name: 'Payables Ageing coverage table' });
+  await expect(coverageTable.getByRole('row', { name: 'S002 DOCUMENT JPY Finance basis decision pending 2026-06-30 1 0 1 0 0' })).toBeVisible();
+  const s002 = coverageTable.getByRole('row', { name: /S002/ });
+  await expect(s002).toContainText('Finance basis decision pending');
+  await expect(s002).not.toContainText('posting_date');
+
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
+  await expect(groupsTable.getByRole('row', { name: 'S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 10.25 1' })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: /S002/ })).toHaveCount(0);
+  await expect(panel.getByText(/Empty rows do not establish a zero/i)).toHaveCount(0);
+});
+
+test('unpublished selection shows the 424 not-loaded state and no rows', async ({ page }) => {
+  const mock = await mockPayablesAgeing(page, { unpublished: true });
+  await openPayablesAgeing(page);
+  const panel = page.getByRole('region', { name: 'Payables Ageing report' });
+  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  expect(mock.requests).toHaveLength(1);
+  expect(mock.requests[0].path.endsWith('/Coverage')).toBe(true);
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('button', { name: /CSV|Excel|export/i })).toHaveCount(0);
+});
+
+test('409 while loading withholds the publication and refresh recovers', async ({ page }) => {
+  const mock = await mockPayablesAgeing(page, { failGroupsOnce: true });
+  await openPayablesAgeing(page);
+  const panel = page.getByRole('region', { name: 'Payables Ageing report' });
+  await expect(panel.getByRole('alert')).toContainText('The publication version changed while this report was loading or paging. Previous values are withheld.');
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible();
+  const groupsReadsBefore = mock.requests.filter(({ path }) => path.endsWith('/Groups')).length;
+  await panel.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(panel.getByText('Data version 12')).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Payables Ageing coverage table' }).getByRole('row', { name: /S001/ }).first()).toBeVisible();
+  expect(mock.requests.filter(({ path }) => path.endsWith('/Groups')).length).toBeGreaterThan(groupsReadsBefore);
+});
+
+test('a copied link carries no company list and asks for a fresh scope before reading, then reads only the chosen company', async ({ page, context }) => {
+  const firstMock = await mockPayablesAgeing(page);
+  await openPayablesAgeing(page, ['S001']);
+  const panel = page.getByRole('region', { name: 'Payables Ageing report' });
+  await expect(panel.getByRole('region', { name: 'Payables Ageing coverage table' }).getByRole('row', { name: /S001/ }).first()).toBeVisible();
+  await expect(panel.getByText('S002', { exact: true })).toHaveCount(0);
+  expect(firstMock.requests.every(({ query }) => query.get('companies') === 'S001')).toBe(true);
+  expect(page.url()).not.toContain('companies');
+  expect(page.url()).toContain('#/report/payables-ageing');
+
+  const copied = await context.newPage();
+  const copiedMock = await mockPayablesAgeing(copied);
+  await copied.goto('/#/report/payables-ageing');
+  await expect(copied.getByRole('heading', { level: 1, name: 'Payables Ageing' })).toBeVisible();
+  await expect(copied.getByRole('button', { name: 'Choose scope', exact: true })).toBeVisible();
+  expect(copiedMock.requests).toHaveLength(0);
+  expect(copied.url()).not.toContain('companies');
+
+  const copiedPanel = copied.getByRole('region', { name: 'Payables Ageing report' });
+  await copied.getByRole('button', { name: 'Choose scope', exact: true }).click();
+  await applyCompanies(copied, ['S002']);
+  await expect(copiedPanel.getByText('Data version 12')).toBeVisible();
+  await expect(copiedPanel.getByText('Applied company scope: S002')).toBeVisible();
+  const copiedCoverage = copiedPanel.getByRole('region', { name: 'Payables Ageing coverage table' });
+  await expect(copiedCoverage.getByRole('row', { name: /S002 DOCUMENT JPY/ })).toBeVisible();
+  await expect(copiedCoverage.getByRole('row', { name: /S001/ })).toHaveCount(0);
+  expect(copiedMock.requests.length).toBeGreaterThan(0);
+  expect(copiedMock.requests.every(({ query }) => query.get('companies') === 'S002')).toBe(true);
+  expect(copied.url()).not.toContain('companies');
+});

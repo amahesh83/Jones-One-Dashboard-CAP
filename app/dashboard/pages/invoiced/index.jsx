@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
@@ -26,6 +27,7 @@ import { clearSliceKey, parseSlice, serializeSlice, sliceMonthRange } from '../.
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
+const INVOICED_NOTES = notesFor('invoiced');
 
 const MESSAGES = {
   'wrong-period': (card) => `No data for these dates. The data covers ${card.covered_from} to ${card.covered_to}.`,
@@ -34,20 +36,6 @@ const MESSAGES = {
 
 const basisLabel = (basis) => (basis === 'LOCAL' ? 'Local' : 'Document');
 const originLabel = (origin) => (origin === 'PO' ? 'PO' : 'No PO');
-
-function Explanation({ card }) {
-  return (
-    <details>
-      <summary>How is this calculated?</summary>
-      <p>Supplier invoices, signed and net of tax, with credit notes and reversals netted, by posting date.</p>
-      <p>PO invoices come from purchase order history; invoices without a PO from invoice verification and
-        finance postings. Down payments are not invoices.</p>
-      <p>Each currency is totalled on its own. Document currency is what the supplier billed; local currency
-        is the company&apos;s own. Nothing is converted.</p>
-      <p>Data version {card.version}, covering {card.covered_from} to {card.covered_to}.</p>
-    </details>
-  );
-}
 
 const SUPPLIER_CLASSES = [
   ['CREDITOR', 'Creditor'],
@@ -793,7 +781,6 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       {card && <SupplierClasses view={view} version={card.version} onRefresh={load} onSlice={applySlice} />}
       {totalsShown && renderRows(false)}
       {card && !totalsShown && outsideMessage && <p role="status">{outsideMessage}</p>}
-      {card && <Explanation card={card} />}
     </>
   );
   const rowsPanel = (
@@ -817,13 +804,19 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     </>
   );
 
+  const calculation = card ? [
+    ...calculationLines(INVOICED_NOTES),
+    { label: 'Data version', text: `Data version ${card.version}, covering ${card.covered_from} to ${card.covered_to}.` },
+  ] : undefined;
+
   return (
     <>
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Invoiced"
         eyebrow="Payables / report"
-        definition="Supplier invoices, signed and net of tax, with credit notes and reversals netted, by posting date."
+        definition={INVOICED_NOTES.definition}
+        calculation={calculation}
         scopeBar={<AppliedScope view={view} card={card} />}
         headline={card ? <Headline card={card} slice={slice} /> : (
           <span className="txt">

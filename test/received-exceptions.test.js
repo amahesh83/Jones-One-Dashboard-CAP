@@ -29,6 +29,35 @@ const total = (patch = {}) => ({
 });
 const byKey = (row) => `${row.company_code} ${row.period} ${row.basis} ${row.currency}`;
 
+test('a LOCAL group reconciles when the exception carries its local leg (regression)', () => {
+  const listed = exception({ code: 'history_currency_mismatch', amount_document: '9.000', amount_local: '6.000' });
+  const reconciled = reconcileReceived(
+    [total({ lines: 2, total: '10.500' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 2, total: '7.000' })],
+    [total({ lines: 1, total: '1.500' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '1.000' })],
+    [listed],
+  );
+  assert.deepEqual(reconciled.expected.map((row) => [byKey(row), row.lines, row.total]), [
+    ['S001 2026-01 DOCUMENT BHD', 1, '1.500000'],
+    ['S001 2026-01 LOCAL JPY', 1, '1.000000'],
+  ], 'the LOCAL line and the local leg leave the source group, so it reconciles');
+  assert.deepEqual(reconciled.actual.map((row) => [byKey(row), row.lines, row.total]), [
+    ['S001 2026-01 DOCUMENT BHD', 1, '1.500'], ['S001 2026-01 LOCAL JPY', 1, '1.000'],
+  ]);
+});
+
+test('without a local leg the LOCAL group stays count-only and keeps its money residual', () => {
+  const listed = exception({ code: 'history_currency_mismatch', amount_document: '9.000' });
+  const reconciled = reconcileReceived(
+    [total({ lines: 2, total: '10.500' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 2, total: '7.000' })],
+    [total({ lines: 1, total: '1.500' }), total({ basis: 'LOCAL', currency: 'JPY', lines: 1, total: '1.000' })],
+    [listed],
+  );
+  assert.deepEqual(reconciled.expected.map((row) => [byKey(row), row.lines, row.total]), [
+    ['S001 2026-01 DOCUMENT BHD', 1, '1.500000'],
+    ['S001 2026-01 LOCAL JPY', 1, '7.000'],
+  ], 'the untouchable local money residual stays in the group');
+});
+
 test('a listed receipt is subtracted per group: DOCUMENT line and amount, LOCAL line only', () => {
   const reconciled = reconcileReceived(
     [total(), total({ basis: 'LOCAL', currency: 'JPY', lines: 2, total: '6' })],
@@ -37,8 +66,8 @@ test('a listed receipt is subtracted per group: DOCUMENT line and amount, LOCAL 
   );
   assert.deepEqual(reconciled.expected.map((row) => [byKey(row), row.lines, row.total]), [
     ['S001 2026-01 DOCUMENT BHD', 1, '1.500000'],
-    // The local amount is never fabricated: only its line leaves, so the money stays and the check fails
-    // unless the counted side already explains it.
+    // Without a local leg the local amount is not subtracted: only its line leaves, so the money
+    // stays and the check fails unless the counted side already explains it.
     ['S001 2026-01 LOCAL JPY', 1, '6'],
   ]);
   assert.deepEqual(reconciled.actual.map((row) => [byKey(row), row.lines, row.total]), [
@@ -126,8 +155,9 @@ test('a post-exclusion source refuses the listed subtraction instead of double-s
 // Issue #58 group shape (synthetic keys, no real documents): DOCUMENT GBP and LOCAL SAR with
 // 7 pre-exclusion receipts = 5 listed history-currency receipts + 2 counted. Dropping the 5 listed
 // receipts exactly once leaves the 2 counted rows; DOCUMENT money reconciles exactly, while LOCAL
-// keeps its listed local contribution by the count-only rule (a hold, never fabricated away).
-test('issue #58 shape: 5 listed receipts of 7 are subtracted once; DOCUMENT reconciles and LOCAL stays count-only', () => {
+// keeps its listed local contribution because these exceptions carry no local leg (count-only,
+// never fabricated away).
+test('issue #58 shape: 5 listed receipts of 7 are subtracted once; DOCUMENT reconciles and LOCAL stays count-only without a local leg', () => {
   const listedAmounts = ['10.00', '20.00', '30.00', '40.00', '50.00'];
   const listed = listedAmounts.map((amount, index) => exception({
     code: 'history_currency_mismatch', company_code: 'Z001', currency_document: 'GBP',

@@ -239,7 +239,9 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   await expect(reports.getByRole('button', { name: 'Open Paid report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Invoice Timing report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Payables Ageing report' })).toBeVisible();
-  // The Upcoming destination already shown in its Payables section is not listed twice.
+  // The published invoice ageing report is not listed as coming later, and the Upcoming
+  // destination already shown in its Payables section is not listed twice.
+  await expect(reports.locator('.area-coming-later button').filter({ hasText: 'Supplier invoice ageing' })).toHaveCount(0);
   await expect(reports.locator('.area-coming-later button').filter({ hasText: 'Supplier account detail' })).toHaveCount(0);
   await reports.getByRole('button', { name: 'Open Paid report' }).click();
   await expect(page).toHaveURL(/#\/report\/paid/);

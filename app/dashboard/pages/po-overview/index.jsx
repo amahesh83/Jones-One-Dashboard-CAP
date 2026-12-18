@@ -1,5 +1,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
+import { ReportRows } from '../../report-rows.jsx';
+import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // Procurement's front door inside ReportFrame. It leads with the answer
 // (ordered value and remaining PO value), then PO counts, receipt activity and
@@ -231,15 +233,136 @@ function scrollTable(event) {
   event.currentTarget.scrollLeft += (event.key === 'ArrowRight' ? 1 : -1) * Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function Table({ label, rows, columns, rowKey }) {
-  if (!rows.length) return <p role="status" className="po-overview-status">No rows were returned. Publication status and measures are unknown; an empty result does not mean zero.</p>;
-  return <div className="po-overview-table-wrap" role="region" aria-label={label} tabIndex="0" onKeyDown={scrollTable}>
-    <table className="po-overview-table"><caption className="visually-hidden">Exact returned {label.toLowerCase()}</caption>
-      <thead><tr>{columns.map(([key, title]) => <th scope="col" key={key}>{title}</th>)}</tr></thead>
-      <tbody>{rows.map((row) => <tr key={rowKey(row)}>{columns.map(([key, , format]) =>
-        <td key={key} className={key === 'open_commitment' || key === 'document_net' || key === 'po_headers' || key === 'po_lines' || key === 'line_count' || key === 'lines' || key === 'included_lines' || key === 'lines_outside_window' ? 'po-overview-number' : ''}>{format ? format(row) : valueText(row[key])}</td>)}</tr>)}</tbody>
-    </table>
-  </div>;
+// Shared rows tables for the datasets that are plain row tables. Ageing groups
+// keep their expandable facts and PO ageing drill-down link in their own table.
+const COMPANY_FILTER_FIELDS = [{
+  key: 'company_code',
+  label: 'Company',
+  test: (value) => /^[A-Za-z0-9]{1,4}$/.test(value),
+  predicate: (value) => `company_code eq ${odataLiteral(value)}`,
+}];
+
+function companyFilters(slice) {
+  return sanitizeFilters({ company_code: slice?.company_code }, COMPANY_FILTER_FIELDS);
+}
+
+function textColumn(key, label, extra = {}) {
+  return { key, label, render: (row) => valueText(row[key]), ...extra };
+}
+
+const ROW_TABLES = {
+  counts: {
+    service: 'odata/v4/po-counts/',
+    entity: 'Companies',
+    ariaLabel: 'Company count rows',
+    tableLabel: 'PO count coverage by company',
+    loadingMessage: 'Loading PO count rows…',
+    tieBreakers: ['company_code', 'date_from', 'date_to'],
+    rowKey: (row) => row.company_code,
+    columns: [
+      textColumn('company_code', 'Company'),
+      textColumn('date_from', 'Service coverage from'),
+      textColumn('date_to', 'Service coverage through'),
+      textColumn('po_headers', 'Distinct eligible PO documents', { amount: true }),
+      textColumn('po_lines', 'Eligible PO lines', { amount: true }),
+    ],
+  },
+  commitment: {
+    service: 'odata/v4/open-commitment/',
+    entity: 'Groups',
+    ariaLabel: 'Commitment group rows',
+    tableLabel: 'Open Commitment groups by company and currency',
+    loadingMessage: 'Loading open commitment rows…',
+    tieBreakers: ['company_code', 'basis', 'currency', 'category'],
+    rowKey: (row) => `${row.company_code}|${row.category}|${row.basis}|${row.currency}`,
+    columns: [
+      textColumn('company_code', 'Company'),
+      textColumn('category', 'Category'),
+      textColumn('basis', 'Basis'),
+      textColumn('currency', 'Currency'),
+      textColumn('open_commitment', 'Exact open commitment', { amount: true }),
+      textColumn('line_count', 'Lines', { amount: true }),
+    ],
+  },
+  ageingCoverage: {
+    service: AGEING.service,
+    entity: 'Coverage',
+    ariaLabel: 'Ageing coverage rows',
+    tableLabel: 'Commitment Ageing coverage',
+    loadingMessage: 'Loading ageing coverage rows…',
+    tieBreakers: ['company_code'],
+    rowKey: (row) => row.company_code,
+    columns: [
+      textColumn('company_code', 'Company'),
+      textColumn('business_date', 'Business date'),
+      textColumn('time_zone', 'Time zone'),
+      textColumn('metric_revision', 'Revision'),
+      textColumn('max_lookback_days', 'Look-back days'),
+      textColumn('categories', 'Categories'),
+      textColumn('included_states', 'Included states'),
+      textColumn('included_lines', 'Included lines', { amount: true }),
+      textColumn('lines_outside_window', 'Outside-window lines', { amount: true }),
+      textColumn('lines_truncated', 'Line list truncated'),
+    ],
+  },
+  lifecycle: {
+    service: 'odata/v4/lifecycle/',
+    entity: 'Statuses',
+    ariaLabel: 'Lifecycle status rows',
+    tableLabel: 'Independent Lifecycle status groups',
+    loadingMessage: 'Loading lifecycle status rows…',
+    tieBreakers: ['company_code', 'group_kind', 'category', 'dimension', 'status', 'currency'],
+    rowKey: (row) => `${row.company_code}|${row.group_kind}|${row.category}|${row.dimension}|${row.status}|${row.currency}`,
+    columns: [
+      textColumn('company_code', 'Company'),
+      textColumn('group_kind', 'Group'),
+      textColumn('category', 'Origin / category', {
+        render: (row) => `${row.group_kind === 'PAYMENT' ? 'Origin' : 'Category'}: ${valueText(row.category)}`,
+      }),
+      textColumn('dimension', 'Dimension'),
+      textColumn('status', 'Status'),
+      textColumn('currency', 'Currency'),
+      textColumn('line_count', 'Count and unit', {
+        amount: true,
+        render: (row) => `${valueText(row.line_count)} ${row.group_kind === 'PAYMENT'
+          ? (Number(row.line_count) === 1 ? 'invoice' : 'invoices')
+          : (Number(row.line_count) === 1 ? 'line' : 'lines')}`,
+      }),
+      textColumn('document_net', 'Exact document net', { amount: true }),
+    ],
+  },
+};
+
+const ROW_SORTS = Object.fromEntries(Object.entries(ROW_TABLES).map(([name, table]) => [name, {
+  allowed: table.columns.map(({ key }) => key),
+  tieBreakers: table.tieBreakers,
+  defaultField: 'company_code',
+  labels: Object.fromEntries(table.columns.map(({ key, label }) => [key, label])),
+}]));
+
+function DatasetRows({ name, companies, version, slice, paged, sort, onSortChange, onRefresh, onShowAllRows }) {
+  const table = ROW_TABLES[name];
+  return <ReportRows
+    ariaLabel={table.ariaLabel}
+    heading=""
+    tableLabel={table.tableLabel}
+    tableClassName="plain-table po-overview-rows-table"
+    columns={table.columns}
+    rowKey={table.rowKey}
+    service={table.service}
+    entity={table.entity}
+    params={[['companies', companies], ['expected_version', version]]}
+    filters={companyFilters(slice)}
+    filterFields={COMPANY_FILTER_FIELDS}
+    sortSpec={ROW_SORTS[name]}
+    sort={sort}
+    onSortChange={onSortChange}
+    paged={paged}
+    emptyMessage="No rows were returned. Publication status and measures are unknown; an empty result does not mean zero."
+    loadingMessage={table.loadingMessage}
+    onRefresh={onRefresh}
+    onShowAllRows={paged ? undefined : onShowAllRows}
+  />;
 }
 
 function groupLabel(row) {
@@ -392,9 +515,9 @@ function CountBars({ rows, version, more, companies, onSlice, sliceCompany }) {
     <figcaption id="po-count-chart-title"><strong>PO Counts company comparison</strong>
       <span>Applied company scope: {companies} · {version === null ? 'service version unknown' : `service version ${version}`}</span>
     </figcaption>
-    <p className="po-overview-hint">Chart preview shows the first {chartRows.length} of {rows.length} company rows currently loaded in service order; the exact table below lists every loaded row. {more
+    <p className="po-overview-hint">Chart preview shows the first {chartRows.length} of {rows.length} company rows currently loaded in service order; the table below is the shared rows table, sorted and paged on the server, and shows one page at a time. {more
       ? `A full ${PAGE_SIZE}-row page was returned; whether another page exists is unknown until requested.`
-      : 'The service has not indicated another page; values remain limited to rows returned.'} PO documents and PO lines are separate counts, not additive. Dashboard dates are not applied; service coverage dates remain in the exact table.</p>
+      : 'The service has not indicated another page; values remain limited to rows returned.'} PO documents and PO lines are separate counts, not additive. Dashboard dates are not applied; service coverage dates remain in the Service coverage columns.</p>
     <p className="po-overview-hint">Each measure uses its own relative scale. A 1px minimum mark distinguishes positive counts from zero; exact values are shown beside the bars and in the table.</p>
     {onSlice && <p className="po-overview-hint">Activate a company to filter every service on the server by that company on the Rows tab.</p>}
     {rows.length ? <div className="po-count-chart-grid">{measures.map(({ key, label, singular, plural }) => {
@@ -576,6 +699,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const initialRoute = parsedRoute(routeSlice);
   const initialTab = routeTab === 'rows' || routeTab === 'exports' ? routeTab : 'overview';
   const [states, setStates] = useState(INITIAL);
+  const [sorts, setSorts] = useState(() => Object.fromEntries(Object.keys(ROW_TABLES)
+    .map((name) => [name, normalizeSort(null, ROW_SORTS[name])])));
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState(initialTab);
   const [slice, setSlice] = useState(() => (initialRoute.company
@@ -698,23 +823,38 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   }, [ageGroupRaw]);
 
   // After returning to the list, restore the saved scroll position and focus
-  // target once the list rows are on screen.
+  // target once the list rows (including the shared ageing coverage table) are
+  // on screen, so a late table load above the target cannot shift the scroll.
   useEffect(() => {
     if (ageGroupRaw !== null) return undefined;
     const pending = pendingRestoreRef.current;
     if (!pending || states.ageing.loading || !states.ageing.data) return undefined;
+    const coverageRows = states.ageing.data.coverage.rows.length;
+    const coverage = ROW_TABLES.ageingCoverage;
+    const coverageReady = () => {
+      const section = document.querySelector(`.report-rows[aria-label="${coverage.ariaLabel}"]`);
+      if (!section) return false;
+      if (section.querySelector('[role="alert"]')) return true;
+      if (coverageRows > 0) return Boolean(section.querySelector('tbody tr'));
+      return !section.textContent.includes(coverage.loadingMessage);
+    };
     let cancelled = false;
     let attempts = 0;
     let frame = 0;
     const apply = () => {
       if (cancelled) return;
-      try { window.scrollTo(0, pending.scroll ?? 0); } catch { /* window scroll unavailable */ }
-      const found = focusByTarget(pending.focusTarget);
-      if (!found && attempts < 12) {
+      if (!coverageReady() && attempts < 120) {
         attempts += 1;
         frame = requestAnimationFrame(apply);
         return;
       }
+      const found = focusByTarget(pending.focusTarget);
+      if (!found && attempts < 120) {
+        attempts += 1;
+        frame = requestAnimationFrame(apply);
+        return;
+      }
+      try { window.scrollTo(0, pending.scroll ?? 0); } catch { /* window scroll unavailable */ }
       pendingRestoreRef.current = null;
     };
     frame = requestAnimationFrame(apply);
@@ -830,30 +970,33 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     onRouteState?.({ tab: nextTab === 'overview' ? null : nextTab, slice: sliceText(companyCode, null) });
   }
 
-  const ageColumns = {
-    coverage: [['company_code', 'Company'], ['business_date', 'Business date'], ['time_zone', 'Time zone'], ['metric_revision', 'Revision'], ['max_lookback_days', 'Look-back days'], ['categories', 'Categories'], ['included_states', 'Included states'], ['included_lines', 'Included lines'], ['lines_outside_window', 'Outside-window lines'], ['lines_truncated', 'Line list truncated']],
-  };
   const makeMore = (key, entity, data, slot) => data.version !== null && data[slot].more && <More name={entity} loading={states[key].loadingMore === entity} disabled={!!states[key].loadingMore} onClick={() => loadMore(key, entity)} />;
   const scopeText = 'The dashboard date range is not applied to these date-free services.';
+  const paged = tab === 'rows';
+  const rowsFor = (name, version) => <DatasetRows
+    name={name}
+    companies={view.companies}
+    version={version}
+    slice={slice}
+    paged={paged}
+    sort={sorts[name]}
+    onSortChange={(next) => setSorts((current) => ({
+      ...current,
+      [name]: normalizeSort(next, ROW_SORTS[name]),
+    }))}
+    onRefresh={retry}
+    onShowAllRows={() => changeTab('rows')}
+  />;
 
   const countsContent = (data) => <>
     <CountBars rows={data.rows} version={data.version} more={data.more} companies={companies} onSlice={applySlice} sliceCompany={slice?.company_code} />
-    <Table label="PO count coverage by company" rows={data.rows} rowKey={(row) => row.company_code} columns={[
-      ['company_code', 'Company'], ['date_from', 'Service coverage from'], ['date_to', 'Service coverage through'], ['po_headers', 'Distinct eligible PO documents'], ['po_lines', 'Eligible PO lines'],
-    ]} />
-    {data.more && <More name="companies" loading={states.counts.loadingMore === 'Companies'} disabled={!!states.counts.loadingMore} onClick={() => loadMore('counts', 'Companies')} />}
+    {rowsFor('counts', data.version)}
   </>;
-  const commitmentContent = (data) => <>
-    <Table label="Open Commitment groups by company and currency" rows={data.rows} rowKey={(row) => `${row.company_code}|${row.category}|${row.basis}|${row.currency}`} columns={[
-      ['company_code', 'Company'], ['category', 'Category'], ['basis', 'Basis'], ['currency', 'Currency'], ['open_commitment', 'Exact open commitment'], ['line_count', 'Lines'],
-    ]} />
-    {data.more && <More name="groups" loading={states.commitment.loadingMore === 'Groups'} disabled={!!states.commitment.loadingMore} onClick={() => loadMore('commitment', 'Groups')} />}
-  </>;
+  const commitmentContent = (data) => rowsFor('commitment', data.version);
   const ageingContent = (data) => <>
     <p className="po-overview-hint">Outside-window lines may be older or future-dated. Amounts and counts remain separate by company, basis, currency, category, and bucket. Each group can open its matching published PO lines; the line list is the capped published prefix per company, not the full PO line record.</p>
     <h3>Snapshot coverage</h3>
-    <Table label="Commitment Ageing coverage" rows={data.coverage.rows} rowKey={(row) => row.company_code} columns={ageColumns.coverage} />
-    {makeMore('ageing', 'Coverage', data, 'coverage')}
+    {rowsFor('ageingCoverage', data.version)}
     <h3>Open commitment by age bucket</h3>
     {data.groups.rows.length === 0
       ? <p role="status" className="po-overview-status">No rows were returned. Publication status and measures are unknown; an empty result does not mean zero.</p>
@@ -862,16 +1005,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         onSort={(next) => { setAgeSort(next); setAgePage(0); }} page={agePage} onPage={setAgePage} />}
     {makeMore('ageing', 'Groups', data, 'groups')}
   </>;
-  const lifecycleContent = (data) => <>
-    <Table label="Independent Lifecycle status groups" rows={data.rows} rowKey={(row) => `${row.company_code}|${row.group_kind}|${row.category}|${row.dimension}|${row.status}|${row.currency}`} columns={[
-      ['company_code', 'Company'], ['group_kind', 'Group'],
-      ['category', 'Origin / category', (row) => `${row.group_kind === 'PAYMENT' ? 'Origin' : 'Category'}: ${valueText(row.category)}`],
-      ['dimension', 'Dimension'], ['status', 'Status'], ['currency', 'Currency'],
-      ['line_count', 'Count and unit', (row) => `${valueText(row.line_count)} ${row.group_kind === 'PAYMENT' ? (Number(row.line_count) === 1 ? 'invoice' : 'invoices') : (Number(row.line_count) === 1 ? 'line' : 'lines')}`],
-      ['document_net', 'Exact document net'],
-    ]} />
-    {data.more && <More name="status groups" loading={states.lifecycle.loadingMore === 'Statuses'} disabled={!!states.lifecycle.loadingMore} onClick={() => loadMore('lifecycle', 'Statuses')} />}
-  </>;
+  const lifecycleContent = (data) => rowsFor('lifecycle', data.version);
 
   const orderedSection = (
     <section className="po-overview-card po-overview-link-card" aria-label="Ordered value">

@@ -1,11 +1,17 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { UnpublishedStatus } from '../../report-status.jsx';
-// The PO Overview page inside ReportFrame. It combines four services, and
-// each keeps its own card, its own version and its own loading/error state:
-// no card implies a shared snapshot with another service. Overview shows the
-// cards as before (chart, tables behind each card's details), Rows shows the
-// same tables in full, and Exports holds every service's export buttons on
-// the Exports tab only, each pinned to the version its card shows.
+// Procurement's front door inside ReportFrame. It leads with the answer
+// (ordered value and remaining PO value), then PO counts, receipt activity and
+// lifecycle. Four datasets are read on this page and each keeps its own
+// version, loading state and error state: PO counts, Open Commitment (with Age
+// of open POs as its breakdown), and lifecycle. No card implies a shared
+// snapshot with another service, and no browser code sums, nets or converts
+// money. Ordered value and receipt activity link to their existing reports;
+// this page adds no server call and no route.
+//
+// Overview leads with the answer and the plain-English sections. Rows shows the
+// same tables in full. Exports holds every service's export buttons on the
+// Exports tab only, each pinned to the version its card shows.
 //
 // Slice drill-down: activating a company in the PO counts chart sets a slice
 // of company_code, a field on every service's rows, so every service
@@ -34,6 +40,49 @@ const AGEING = {
   Groups: { fields: 'version,company_code,basis,currency,category,bucket,open_commitment,lines', order: 'company_code,basis,currency,category,bucket' },
 };
 const INITIAL = () => Object.fromEntries(KEYS.map((key) => [key, { ...EMPTY }]));
+
+// Plain-English definitions reused from the Reports library where they exist.
+const DEFINITIONS = {
+  openCommitment: 'The remaining obligation on each purchase order line after received and invoiced progress, with returns negative and currencies kept separate.',
+  commitmentAgeing: 'Open commitment aged by whole days since the purchase order document date, grouped by bucket with document and local currencies kept separate.',
+  poCounts: 'Distinct purchase orders and their eligible lines by company, plus distinct ordered purchase orders by supplier and currency, kept separate.',
+  received: 'Goods receipt events valued at the current purchase order price, with document and local currency amounts kept separate.',
+  committed: 'The signed value of purchase order and scheduling agreement lines for the selected purchase order dates, with returns reducing the total and currencies kept separate.',
+};
+
+// Valuation, exclusions and the date rule for each section's disclosure.
+const CALC = {
+  ordered: [
+    'Valuation: signed purchase order and scheduling agreement line values, grouped by document or company local currency, company, currency and category. Returns reduce the value and currencies are never added together.',
+    'Exclusions: contracts, requests for quotation and held lines stay out. Deleted lines contribute only the consumed value already recorded, or zero when none exists.',
+    'Date rule: inclusive PO document dates from the dashboard date range, applied on the Committed report.',
+  ],
+  commitment: [
+    'Valuation: remaining obligation per PO line in document or local currency, grouped by company, category, basis and currency. Delivery-complete lines use received less invoiced; otherwise net value less invoiced. Each line is floored at zero, then returns are negated. Currencies are never added together.',
+    'Exclusions: deleted lines, lines with a final invoice and lines where no invoice is expected contribute zero; lines outside the included states are skipped.',
+    'Date rule: a date-free snapshot. The dashboard date range and any posting-date filter do not apply, and the service returns no as-of date. Shows the latest published version.',
+  ],
+  ageing: [
+    'Valuation: exact signed open commitment per PO line by age bucket, using the same per-line rule as remaining PO value (floor at zero, then returns negative). Document and local currency bases stay separate and currencies are never added together.',
+    'Exclusions: closed, deleted and final-invoice lines contribute zero. Lines older than the look-back window or future-dated are counted separately, never dropped.',
+    'Date rule: age is whole calendar days from the PO document date, not the promised delivery date, to the workspace business date. The dashboard date range and any posting-date filter do not apply.',
+  ],
+  counts: [
+    'Valuation: counts only, no money. Distinct eligible PO documents and eligible PO lines are counted separately and are not added together.',
+    'Exclusions: lines follow the configured Committed categories and included states; deleted lines remain eligible. Headers are distinct documents in the eligible line population, not stand-alone purchase order header rows.',
+    'Date rule: the service coverage dates for each company are shown in the table. The dashboard date range and any posting-date filter do not apply.',
+  ],
+  receipt: [
+    'Valuation: each included goods receipt event is valued at the current PO price and converted with the PO rate; credits subtract. Document and local currency amounts stay separate.',
+    'Exclusions: receipt events are limited to the configured PO categories (default purchase orders) and goods receipts on lines the PO ledger does not exclude as unknown category. Negative net and history currency on the PO line do not drop a receipt. Receipts that cannot be valued (blank PO currency, no usable PO rate, or a history currency mismatch) are listed rather than counted.',
+    'Date rule: posting date, using the dashboard date range on the Received report. This page itself does not load receipt rows.',
+  ],
+  lifecycle: [
+    'Valuation: delivery and invoice statuses are per PO line; payment status is per invoice document and origin. Amounts stay in returned document currency and are never added across companies or currencies.',
+    'Exclusions: the delivery, invoice and payment dimensions are independent and never collapsed into one sequence. Deleted lines remain as their cancelled status; credit entries follow their own rules.',
+    'Date rule: this page applies no date filter and the posting-date range does not apply. Shows the latest published version; the service returns no as-of date.',
+  ],
+};
 
 async function fetchRows(url, signal) {
   const response = await fetch(url, { signal });
@@ -195,12 +244,35 @@ function More({ name, disabled, loading, onClick }) {
   return <button className="po-overview-more" type="button" disabled={disabled} onClick={onClick}>{loading ? `Loading ${name.toLowerCase()}…` : `More ${name.toLowerCase()}`}</button>;
 }
 
-function Card({ name, note, state, retry, preview, children }) {
+function HowCalculated({ lines }) {
+  return <details className="po-overview-details po-overview-calc">
+    <summary>How this is calculated</summary>
+    <ul className="po-overview-calc-list">{lines.map((line) => <li key={line}>{line}</li>)}</ul>
+  </details>;
+}
+
+function EmptyNote({ slice }) {
+  return <p role="status" className="po-overview-empty">
+    {slice
+      ? 'No matching rows for the company filter. Clear the slice filter to see the full scope; the dashboard date range does not narrow these rows.'
+      : 'No matching rows were returned for this scope. This can mean no publication exists for these companies or no eligible rows matched; it is not shown as zero. The dashboard date range does not narrow these rows; change the company scope to widen them.'}
+  </p>;
+}
+
+function Card({ name, title, level = 2, note, asOf, calculation, state, retry, preview, rowCounts, slice, loadingName, children }) {
   const conflict = state.error && isConflict(state.error.error);
   const unpublished = state.error?.error?.code === 'SourceNotPublished';
+  const Heading = level === 3 ? 'h3' : 'h2';
+  const asOfText = typeof asOf === 'function' ? asOf(state) : asOf;
+  const data = state.data && !state.loading ? state.data : null;
   return <section className="po-overview-card" aria-label={name}>
-    <div className="po-overview-card-head"><h2>{name}</h2><p>{note}</p></div>
-    {state.loading && <p role="status" className="po-overview-status">Loading {name.toLowerCase()}…</p>}
+    <div className="po-overview-card-head">
+      <Heading>{title ?? name}</Heading>
+      {note && <p>{note}</p>}
+      {asOfText && <p className="po-overview-asof">{asOfText}</p>}
+    </div>
+    {calculation && <HowCalculated lines={calculation} />}
+    {state.loading && <p role="status" className="po-overview-status">Loading {loadingName ?? name.toLowerCase()}…</p>}
     {unpublished && state.error.kind === 'load' ? <UnpublishedStatus /> : state.error && <p role="alert" className="po-overview-error">
       {unpublished ? 'The publication is no longer available. Previous values and exports are withheld. '
         : conflict ? 'This service version changed. Its previous values and exports are withheld. '
@@ -208,12 +280,13 @@ function Card({ name, note, state, retry, preview, children }) {
           : `${name} could not be loaded: ${state.error.error.message}. `}
       <button type="button" onClick={retry}>{conflict || unpublished ? 'Refresh report' : 'Retry report'}</button>
     </p>}
-    {state.data && !state.loading && <>
-      <p className="po-overview-version">{state.data.version === null
+    {data && <>
+      {children(data)}
+      {rowCounts && rowCounts(data) === 0 && <EmptyNote slice={slice} />}
+      <p className="po-overview-version">{data.version === null
         ? 'No row version returned. Publication status, zero values, and version-pinned exports are unknown.'
-        : `Service version ${state.data.version} · first page bounded to ${PAGE_SIZE} rows`}</p>
-      <p className="po-overview-preview">{preview(state.data)}</p>
-      {children(state.data)}
+        : `Service version ${data.version} · first page bounded to ${PAGE_SIZE} rows`}</p>
+      <p className="po-overview-preview">{preview(data)}</p>
     </>}
   </section>;
 }
@@ -223,64 +296,69 @@ function Export({ name, keyName, companies, version, generationRef, onFailure })
     version={version} generationRef={generationRef} onFailure={onFailure} />;
 }
 
-function CountsHeadline({ state, slice }) {
-  if (state.loading) {
-    return (
-      <span className="txt">
-        <span className="cap">PO counts</span>
-        <span className="big">—</span>
-        <span className="cap">Loading PO counts…</span>
-      </span>
-    );
-  }
-  if (state.error || !state.data) {
-    return (
-      <span className="txt">
-        <span className="cap">PO counts</span>
-        <span className="big">—</span>
-        <span className="cap">No PO count figures are shown until the counts service loads.</span>
-      </span>
-    );
-  }
-  const { data } = state;
-  if (data.rows.length === 0) {
-    return (
-      <span className="txt">
-        <span className="cap">PO count coverage</span>
-        <span className="big">—</span>
-        <span className="cap">No company rows were returned; values are unknown.</span>
-      </span>
-    );
-  }
-  return (
-    <>
-      <span className="txt">
-        <span className="cap">PO count coverage</span>
-        <span className="po-overview-headline-note">Exact counts as returned by company. The other services keep their own versions below; no shared snapshot.</span>
-      </span>
-      {data.rows.map((row) => (
-        <span
-          className={`txt po-overview-headline-figure${slice?.company_code === row.company_code ? ' active' : ''}`}
-          key={row.company_code}
-        >
-          <span className="big">{row.po_headers}</span>
-          <span className="cap">{row.company_code} · distinct eligible PO documents · service version {data.version}</span>
-          <span className="big">{row.po_lines}</span>
-          <span className="cap">{row.company_code} · eligible PO lines · service version {data.version}</span>
-        </span>
-      ))}
-    </>
-  );
+function ageingAsOf(state) {
+  if (state.loading) return 'As of: loading…';
+  if (state.error || !state.data) return 'As of: —';
+  const dates = [...new Set((state.data.coverage?.rows ?? []).map((row) => row.business_date).filter(Boolean))];
+  if (!dates.length) return 'As of: no business date returned';
+  return `As of ${dates.join(', ')} (workspace business date${dates.length > 1 ? 's' : ''})`;
 }
 
-function AppliedScope({ companies, dashboardDates, scopeText, states }) {
-  const version = (key) => states[key].data?.version ?? '—';
+function countsCoverage(state) {
+  if (state.loading) return 'Service coverage: loading publication coverage dates…';
+  if (state.error || !state.data) return 'Service coverage: — (no as-of date is returned)';
+  const rows = state.data.rows ?? [];
+  const ranges = [...new Set(rows
+    .filter((row) => row.date_from || row.date_to)
+    .map((row) => `${row.date_from ?? 'not returned'} to ${row.date_to ?? 'not returned'}`))];
+  if (!ranges.length) return 'Service coverage: no coverage dates returned (no as-of date is returned)';
+  const shown = ranges.slice(0, 3).join('; ');
+  const extra = ranges.length > 3 ? `; plus ${ranges.length - 3} more coverage ranges in the table` : '';
+  return `Service coverage: ${shown}${extra} (publication coverage dates, not an as-of date)`;
+}
+
+function FrontDoorHeadline({ states }) {
+  const commitment = states.commitment;
+  const rows = commitment.data?.rows ?? [];
+  const conflict = commitment.error && isConflict(commitment.error.error);
+  const unpublished = commitment.error?.error?.code === 'SourceNotPublished';
+  return <div className="po-frontdoor-answer" aria-label="PO Overview answer">
+    <div className="txt po-frontdoor-answer-item">
+      <span className="cap">Ordered value (Committed)</span>
+      <span className="po-frontdoor-answer-note">Ordered value is reported on the Committed report in the same scope, at its own version.</span>
+      <a className="po-overview-link" href="#/report/committed">Open the Committed report</a>
+    </div>
+    <div className="txt po-frontdoor-answer-item">
+      <span className="cap">Remaining PO value (Open Commitment)</span>
+      {commitment.loading && <span className="cap">Loading open commitment…</span>}
+      {!commitment.loading && commitment.error && <span className="cap">{unpublished
+        ? 'Open commitment is not published for this scope.'
+        : conflict ? 'Open commitment version changed; refresh to see remaining value.'
+          : 'Open commitment could not be loaded; remaining value is unknown.'}</span>}
+      {!commitment.loading && !commitment.error && commitment.data && rows.length === 0
+        && <span className="cap">No matching rows returned; remaining value is unknown, not zero.</span>}
+      {!commitment.loading && !commitment.error && commitment.data && rows.length > 0 && <>
+        <ul className="po-frontdoor-values">
+          {rows.slice(0, 4).map((row) => <li key={`${row.company_code}|${row.category}|${row.basis}|${row.currency}`}>
+            <span className="big">{row.open_commitment} {row.currency}</span>
+            <span className="cap">{row.company_code} · {row.category} · {row.basis} basis · {row.line_count} lines</span>
+          </li>)}
+        </ul>
+        {rows.length > 4 && <span className="cap">Showing the first 4 of {rows.length} returned groups; exact values are in the Open Commitment table below.</span>}
+        <span className="cap">As of: latest published snapshot (no as-of date is returned by the service). Amounts are never added across currencies or bases.</span>
+      </>}
+      <a className="po-overview-link" href="#/report/open-commitment">Open the Open Commitment report</a>
+    </div>
+  </div>;
+}
+
+function AppliedScope({ companies, dashboardDates, scopeText }) {
   return (
     <section className="po-overview-applied-scope panel" aria-label="Applied scope">
       <p className="po-overview-synthetic">Synthetic service outputs · source mappings unverified · not reconciled or certified to SAP.</p>
       <p>{scopeText} Selected dashboard dates: {dashboardDates}. Each service has its own independent version; versions are not compared as one shared snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
-      <p>Service versions: PO counts {version('counts')} · Open Commitment {version('commitment')} · Commitment Ageing {version('ageing')} · Lifecycle {version('lifecycle')}</p>
+      <p>No dataset on this page is filtered by posting date. If a section has no matching rows, narrowing or widening the dashboard date range will not change it; change the company scope instead. On the linked Committed and Received reports, widen the date range there.</p>
       <p>Activate a company in the PO counts chart to filter every service on the server by that company. Exports cover the full company scope above.</p>
     </section>
   );
@@ -408,21 +486,114 @@ function Page({ view }) {
     {data.more && <More name="status groups" loading={states.lifecycle.loadingMore === 'Statuses'} disabled={!!states.lifecycle.loadingMore} onClick={() => loadMore('lifecycle', 'Statuses')} />}
   </>;
 
-  const cards = (detailed) => (
-    <div className="po-overview-grid">
-      <Card name="PO count coverage" note="Distinct eligible PO documents and eligible lines from the same source population; not independent EKKO header rows." state={states.counts} retry={retry} preview={(data) => firstPage(data.rows, 'company row', 'company rows')}>
-        {(data) => (detailed ? <details className="po-overview-details"><summary>View company counts and service coverage</summary>{countsContent(data)}</details> : countsContent(data))}
-      </Card>
-      <Card name="Open Commitment" note="Exact obligations grouped by company, category, basis, and currency. No cross-currency or cross-basis totals." state={states.commitment} retry={retry} preview={(data) => firstPage(data.rows, 'commitment group', 'commitment groups')}>
-        {(data) => (detailed ? <details className="po-overview-details"><summary>View exact commitment groups</summary>{commitmentContent(data)}</details> : commitmentContent(data))}
-      </Card>
-      <Card name="Commitment Ageing" note="Age buckets as of each returned business date and time zone; returns remain negative." state={states.ageing} retry={retry} preview={(data) => `Coverage: ${firstPage(data.coverage.rows, 'company row', 'company rows')} Groups: ${firstPage(data.groups.rows, 'age group', 'age groups')}`}>
-        {(data) => (detailed ? <details className="po-overview-details"><summary>View snapshot coverage and exact age groups</summary>{ageingContent(data)}</details> : ageingContent(data))}
-      </Card>
-      <Card name="Lifecycle statuses" note="Delivery, invoice, and payment groups are independent statuses, not a stage funnel. Values remain in returned document currency." state={states.lifecycle} retry={retry} preview={(data) => firstPage(data.rows, 'status group', 'status groups')}>
-        {(data) => (detailed ? <details className="po-overview-details"><summary>View independent exact status groups</summary>{lifecycleContent(data)}</details> : lifecycleContent(data))}
-      </Card>
+  const orderedSection = (
+    <section className="po-overview-card po-overview-link-card" aria-label="Ordered value">
+      <div className="po-overview-card-head">
+        <h2>Ordered value</h2>
+        <p>{DEFINITIONS.committed}</p>
+      </div>
+      <HowCalculated lines={CALC.ordered} />
+      <p className="po-overview-link-note">Ordered value (Committed) is reported in its own report for this scope and at its own version. It is not loaded on this page.</p>
+      <p className="po-overview-link-note">If the Committed report shows no matching rows, widen the date range there and check the company scope.</p>
+      <a className="po-overview-link" href="#/report/committed">Open the Committed report</a>
+    </section>
+  );
+
+  const receiptSection = (
+    <section className="po-overview-card po-overview-link-card" aria-label="Receipt activity">
+      <div className="po-overview-card-head">
+        <h2>Receipt activity</h2>
+        <p>{DEFINITIONS.received}</p>
+      </div>
+      <HowCalculated lines={CALC.receipt} />
+      <p className="po-overview-link-note">Receipt activity is reported on the Received report for this scope and at its own version. This page does not load receipt rows.</p>
+      <p className="po-overview-link-note">If the Received report shows no matching rows, widen the date range there and check the company scope.</p>
+      <a className="po-overview-link" href="#/report/received">Open the Received report</a>
+    </section>
+  );
+
+  const countsCard = <Card name="PO count coverage" title="PO counts"
+    note="Distinct purchase orders and their eligible lines by company, plus distinct ordered purchase orders by supplier and currency, kept separate. This page shows the company counts only; supplier counts are on the PO counts report, and the header count is distinct documents in the eligible line population, not stand-alone purchase order header rows."
+    asOf={countsCoverage} calculation={CALC.counts} state={states.counts} retry={retry}
+    preview={(data) => firstPage(data.rows, 'company row', 'company rows')}
+    rowCounts={(data) => data.rows.length} slice={slice}>
+    {(data) => countsContent(data)}
+  </Card>;
+
+  const commitmentCard = <Card name="Open Commitment" title="Open commitment groups" level={3}
+    note="Exact returned open commitment groups by company, category, basis and currency. No total is added across currencies or bases."
+    asOf="As of: latest published snapshot (no as-of date is returned by the service)."
+    calculation={CALC.commitment} state={states.commitment} retry={retry}
+    preview={(data) => firstPage(data.rows, 'commitment group', 'commitment groups')}
+    rowCounts={(data) => data.rows.length} slice={slice}>
+    {(data) => commitmentContent(data)}
+  </Card>;
+
+  const ageingCard = <Card name="Age of open POs" title="Age of open POs" level={3}
+    loadingName="age of open POs"
+    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. The supporting PO line list is not available yet, so this page cannot yet open those POs.`}
+    asOf={ageingAsOf} calculation={CALC.ageing} state={states.ageing} retry={retry}
+    preview={(data) => `Coverage: ${firstPage(data.coverage.rows, 'company row', 'company rows')} Groups: ${firstPage(data.groups.rows, 'age group', 'age groups')}`}
+    rowCounts={(data) => data.coverage.rows.length + data.groups.rows.length} slice={slice}>
+    {(data) => ageingContent(data)}
+  </Card>;
+
+  const lifecycleCard = <Card name="Lifecycle statuses" title="Lifecycle"
+    note="Delivery, invoice, and payment groups are independent statuses, not a stage funnel. Values remain in returned document currency."
+    asOf="As of: latest published snapshot (no as-of date is returned by the service)."
+    calculation={CALC.lifecycle} state={states.lifecycle} retry={retry}
+    preview={(data) => firstPage(data.rows, 'status group', 'status groups')}
+    rowCounts={(data) => data.rows.length} slice={slice}>
+    {(data) => lifecycleContent(data)}
+  </Card>;
+
+  const remainingSection = (
+    <section className="po-overview-section po-overview-remaining" aria-label="Remaining PO value">
+      <header className="po-overview-section-head">
+        <h2>Remaining PO value</h2>
+        <p>{DEFINITIONS.openCommitment}</p>
+        <p className="po-overview-hint">Shown as Open Commitment groups, with Age of open POs as its breakdown. The dashboard date range and posting-date filter do not apply, and the supporting PO lines are not available yet.</p>
+      </header>
+      <div className="po-overview-remaining-cards">
+        {commitmentCard}
+        {ageingCard}
+      </div>
+    </section>
+  );
+
+  const overview = (
+    <>
+      {orderedSection}
+      {remainingSection}
+      {countsCard}
+      {receiptSection}
+      {lifecycleCard}
+      <section className="po-overview-unavailable" aria-label="Coming later and not on this page">
+        <h2>Coming later and not on this page</h2>
+        <p>These planned measures are upcoming and are not inferred from sampled rows:</p>
+        <p>Received events are available separately; only a Received / partial-delivery overview summary is unavailable here.</p>
+        <ul>{['Ordered summary', 'Received / partial-delivery overview summary', 'GR/IR', 'Invoice not paid', 'After-the-fact POs'].map((item) => <li key={item}><span>{item}</span> <span className="po-overview-upcoming">Upcoming</span></li>)}</ul>
+      </section>
+    </>
+  );
+  const rowsPanel = (
+    <div className="po-overview-rows-grid">
+      {countsCard}
+      {remainingSection}
+      {lifecycleCard}
     </div>
+  );
+  const exportsPanel = (
+    <section aria-label="Exports">
+      <h2>Exports</h2>
+      <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. A Rows slice does not change any export.</p>
+      <div className="po-overview-grid">
+        {exportSection({ name: 'PO count coverage', exportName: 'PO count coverage', keyName: 'counts' })}
+        {exportSection({ name: 'Open Commitment groups', exportName: 'Open Commitment groups', keyName: 'commitment' })}
+        {exportSection({ name: 'Commitment Ageing', exportName: 'Commitment Ageing', keyName: 'ageing' })}
+        {exportSection({ name: 'Lifecycle status groups', exportName: 'Lifecycle status groups', keyName: 'lifecycle' })}
+      </div>
+    </section>
   );
 
   function exportSection({ name, exportName, keyName }) {
@@ -450,40 +621,15 @@ function Page({ view }) {
     );
   }
 
-  const overview = (
-    <>
-      {cards(true)}
-      <section className="po-overview-unavailable" aria-label="Unavailable PO metrics">
-        <h2>Unavailable from current services</h2>
-        <p>These planned metrics are not provided and are not inferred from sampled rows:</p>
-        <p>Received events are available separately; only a Received / partial-delivery overview summary is unavailable here.</p>
-        <ul>{['Ordered summary', 'Received / partial-delivery overview summary', 'GR/IR', 'Invoice not paid', 'After-the-fact POs'].map((item) => <li key={item}>{item}</li>)}</ul>
-      </section>
-    </>
-  );
-  const rowsPanel = <>{cards(false)}</>;
-  const exportsPanel = (
-    <section aria-label="Exports">
-      <h2>Exports</h2>
-      <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. A Rows slice does not change any export.</p>
-      <div className="po-overview-grid">
-        {exportSection({ name: 'PO count coverage', exportName: 'PO count coverage', keyName: 'counts' })}
-        {exportSection({ name: 'Open Commitment groups', exportName: 'Open Commitment groups', keyName: 'commitment' })}
-        {exportSection({ name: 'Commitment Ageing', exportName: 'Commitment Ageing', keyName: 'ageing' })}
-        {exportSection({ name: 'Lifecycle status groups', exportName: 'Lifecycle status groups', keyName: 'lifecycle' })}
-      </div>
-    </section>
-  );
-
   return (
     <>
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="PO Overview"
         eyebrow="Procurement / report"
-        definition="Purchase-order counts, open commitment, commitment ageing and lifecycle statuses, each from its own service at its own version."
-        scopeBar={<AppliedScope companies={companies} dashboardDates={dashboardDates} scopeText={scopeText} states={states} />}
-        headline={<CountsHeadline state={states.counts} slice={slice} />}
+        definition="Procurement's front door: ordered value and remaining PO value, then PO counts, receipt activity and lifecycle. Each dataset keeps its own service version and coverage; no cross-service snapshot is implied."
+        scopeBar={<AppliedScope companies={companies} dashboardDates={dashboardDates} scopeText={scopeText} />}
+        headline={<FrontDoorHeadline states={states} />}
         tab={tab}
         onTabChange={setTab}
         slice={slice}
@@ -495,7 +641,7 @@ function Page({ view }) {
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}
-        footNote={<>Sources: PO counts · Open Commitment · Commitment Ageing · Lifecycle, each at its own version in the scope bar and its card · Synthetic outputs, not reconciled or certified to SAP · Read only · subject to reconciliation</>}
+        footNote={<>Sources: PO counts · Open Commitment · Commitment Ageing · Lifecycle, each at its own version in its scope note and section · Synthetic outputs, not reconciled or certified to SAP · Read only · subject to reconciliation</>}
       />
     </>
   );

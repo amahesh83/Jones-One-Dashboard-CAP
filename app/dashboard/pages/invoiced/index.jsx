@@ -1,4 +1,6 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { ReportRows } from '../../report-rows.jsx';
+import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // The Invoiced page inside ReportFrame: the summary card (scope bar, headline
 // totals, company bars, supplier classes), the rows (first page on Overview,
@@ -13,12 +15,17 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // field, so it is kept in slice state and shown in the chip but is never used
 // to filter rows (and rows are never filtered client-side). Clearing the slice
 // restores the unfiltered Lines query. Exports always cover the full scope.
+// The tab and the serialized slice live in the hash (routeTab/routeSlice,
+// updated through onRouteState) so direct links and Back/Forward restore them.
+// A `month` slice key filters Rows on the server by posting date; it is never
+// widened past the shell's posting-date range, and a disjoint range shows an
+// honest no-match state instead of widening the scope.
 import { useEffect, useRef, useState } from 'react';
 import { dated, json, text } from '../../api.js';
+import { clearSliceKey, parseSlice, serializeSlice, sliceMonthRange } from '../../report-slice.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
-const PAGE = 50;
 
 const MESSAGES = {
   'wrong-period': (card) => `No data for these dates. The data covers ${card.covered_from} to ${card.covered_to}.`,
@@ -50,6 +57,106 @@ const SUPPLIER_CLASSES = [
   ['PROVISIONAL_OTHER', 'Provisional other'],
   ['UNCLASSIFIED', 'Unclassified'],
 ];
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function monthLabel(month) {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month ?? '');
+  if (!match) return month ?? '';
+  return `${MONTH_NAMES[Number(match[2]) - 1]} ${match[1]}`;
+}
+
+const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
+
+// Local slice fields use company_code (the Lines field name); the hash slice
+// uses the typed keys from report-slice.js (company, month, basis, ...).
+function sliceToParsed(slice) {
+  const value = {};
+  if (!slice) return value;
+  if (slice.month) value.month = slice.month;
+  if (slice.company_code) value.company = slice.company_code;
+  if (slice.basis) value.basis = slice.basis;
+  if (slice.currency) value.currency = slice.currency;
+  if (slice.origin) value.origin = slice.origin;
+  if (slice.bucket) value.bucket = slice.bucket;
+  return value;
+}
+
+function sliceHasDimensions(slice) {
+  return Boolean(slice && (slice.company_code || slice.basis || slice.currency || slice.origin || slice.bucket));
+}
+
+function sliceLabelOf(slice) {
+  if (!slice) return '';
+  if (!sliceHasDimensions(slice)) return slice.month ? monthLabel(slice.month) : '';
+  const parts = [slice.company_code, slice.basis ? basisLabel(slice.basis) : null, slice.currency];
+  if (slice.bucket) {
+    parts.push(SUPPLIER_CLASSES.find(([key]) => key === slice.bucket)?.[1] ?? slice.bucket);
+  } else if (slice.origin) {
+    parts.push(originLabel(slice.origin));
+  }
+  return parts.filter(Boolean).join(' · ');
+}
+
+function sliceFromParsed(parsed) {
+  if (!parsed || Object.keys(parsed).length === 0) return null;
+  const slice = {};
+  if (parsed.month) slice.month = parsed.month;
+  if (parsed.company) slice.company_code = parsed.company;
+  if (parsed.basis) slice.basis = parsed.basis;
+  if (parsed.currency) slice.currency = parsed.currency;
+  if (parsed.origin) slice.origin = parsed.origin;
+  if (parsed.bucket) slice.bucket = parsed.bucket;
+  slice.label = sliceLabelOf(slice);
+  return slice;
+}
+
+function sliceFromRoute(routeSlice) {
+  return sliceFromParsed(parseSlice(routeSlice ?? ''));
+}
+
+function normalizeSlice(slice) {
+  if (!slice) return null;
+  return sliceFromParsed(parseSlice(serializeSlice(sliceToParsed(slice))));
+}
+
+function sliceToRoute(slice) {
+  if (!slice) return null;
+  const serialized = serializeSlice(sliceToParsed(slice));
+  return serialized || null;
+}
+
+// The posting-date bounds for Rows. A month slice narrows the server filter to
+// that month, intersected with the shell's global posting-date range when both
+// are present. A disjoint month is flagged instead of ever widening the scope.
+function postingBounds(view, slice) {
+  if (!slice?.month) {
+    return { from: view.from || null, to: view.to || null, noOverlap: false };
+  }
+  const range = sliceMonthRange(slice.month);
+  if (!range) {
+    return { from: view.from || null, to: view.to || null, noOverlap: false };
+  }
+  if (view.from && view.to) {
+    if (range.to < view.from || range.from > view.to) {
+      return { from: null, to: null, noOverlap: true };
+    }
+    return {
+      from: range.from > view.from ? range.from : view.from,
+      to: range.to < view.to ? range.to : view.to,
+      noOverlap: false,
+    };
+  }
+  return { from: range.from, to: range.to, noOverlap: false };
+}
+
+function noOverlapMessage(view, slice) {
+  if (!postingBounds(view, slice).noOverlap) return null;
+  return `No invoice lines: ${monthLabel(slice.month)} is outside the selected posting-date range ${view.from} to ${view.to}. The scope is not widened.`;
+}
 
 function exactMagnitude(amount, scale) {
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(amount));
@@ -329,98 +436,86 @@ function AppliedScope({ view, card }) {
   );
 }
 
-const COLUMNS = [
-  ['company_code', 'Company'], ['posting_date', 'Posted'], ['document_key', 'Document'], ['line_key', 'Line'],
-  ['net_document', 'Amount'], ['currency_document', 'Currency'], ['net_local', 'Local amount'], ['currency_local', 'Local'],
+const LINES_COLUMNS = [
+  { key: 'company_code', label: 'Company' },
+  { key: 'posting_date', label: 'Posted' },
+  { key: 'document_key', label: 'Document' },
+  { key: 'line_key', label: 'Line' },
+  { key: 'net_document', label: 'Amount', amount: true },
+  { key: 'currency_document', label: 'Currency' },
+  { key: 'net_local', label: 'Local amount', amount: true },
+  { key: 'currency_local', label: 'Local' },
 ];
 
-// Server-side Lines query. The posting-date range and every supported slice
-// dimension go in one $filter; a supplier-class bucket has no Lines field and
-// is deliberately not sent.
-function linesUrl(view, version, slice, skip) {
-  const predicates = [];
-  if (view.from) predicates.push(`posting_date ge ${view.from}`, `posting_date le ${view.to}`);
-  if (slice) {
-    const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
-    const currencyField = slice.basis === 'LOCAL' ? 'currency_local' : 'currency_document';
-    predicates.push(`company_code eq ${literal(slice.company_code)}`);
-    predicates.push(`${currencyField} eq ${literal(slice.currency)}`);
-    if (slice.origin) predicates.push(`origin eq ${literal(slice.origin)}`);
-  }
-  const filter = predicates.length ? `&$filter=${encodeURIComponent(predicates.join(' and '))}` : '';
-  return `${SERVICE}Lines?companies=${encodeURIComponent(view.companies)}&expected_version=${version}`
-    + `&$orderby=company_code,posting_date,document_key,line_key&$top=${PAGE}&$skip=${skip}${filter}`;
+// Server-side sort allow-list: only Lines fields, with the stable key as tie-break.
+const LINES_SORT = {
+  allowed: LINES_COLUMNS.map(({ key }) => key),
+  tieBreakers: ['company_code', 'posting_date', 'document_key', 'line_key'],
+  defaultField: 'company_code',
+  labels: Object.fromEntries(LINES_COLUMNS.map(({ key, label }) => [key, label])),
+};
+
+const LINES_FILTER_HINT = 'Basis chooses which currency column the Currency filter matches: '
+  + 'Document basis matches currency_document, Local basis matches currency_local. '
+  + 'A supplier-class bucket is not a Lines field, so rows are never filtered by class.';
+
+function linesColumns(onOpenRow) {
+  return LINES_COLUMNS.map((column) => (column.key !== 'document_key' ? column : {
+    ...column,
+    render: (row) => (
+      <button
+        type="button"
+        className="linkish invoiced-row-open"
+        aria-label={`Details for document ${row.document_key} line ${row.line_key}`}
+        onClick={(event) => { event.stopPropagation(); onOpenRow(row); }}
+      >
+        {row.document_key}
+      </button>
+    ),
+  }));
 }
 
-function Rows({ view, version, slice, paged, onError, onOpenRow, onShowAllRows }) {
-  const [rows, setRows] = useState([]);
-  const [more, setMore] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const mounted = useRef(true);
-  const loadSeq = useRef(0);
-
-  useEffect(() => () => { mounted.current = false; }, []);
-
-  async function load(skip) {
-    const seq = ++loadSeq.current;
-    try {
-      const { value } = await json(linesUrl(view, version, slice, skip));
-      if (!mounted.current || seq !== loadSeq.current) return;
-      setRows((now) => (skip ? [...now, ...value] : value));
-      setMore(value.length === PAGE);
-      setLoaded(true);
-    } catch (error) {
-      if (mounted.current && seq === loadSeq.current) onError(error);
-    }
+// Quick chip options are built from values in the applied scope and the summary
+// response (plus any applied slice value), so every filter value is allow-listed.
+function linesFilterFields(view, card, slice) {
+  const companies = new Set();
+  if (view.companies !== 'all') {
+    String(view.companies).split(',').filter(Boolean).forEach((code) => companies.add(code));
   }
-  useEffect(() => {
-    setLoaded(false);
-    setRows([]);
-    load(0);
-  }, [view, version, slice]);
-
-  return (
-    <section aria-label="Rows">
-      <h2>Rows</h2>
-      <p className="invoiced-rows-foot">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
-      <div className="table-wrap" role="region" aria-label="Invoiced rows table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
-        <table className="plain-table invoiced-rows-table">
-          <thead><tr>{COLUMNS.map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={`${row.company_code} ${row.document_key} ${row.line_key}`} onClick={() => onOpenRow(row)}>
-                {COLUMNS.map(([key]) => (
-                  <td key={key} className={key.startsWith('net_') ? 'amount' : ''}>
-                    {key === 'document_key' ? (
-                      <button
-                        type="button"
-                        className="linkish invoiced-row-open"
-                        aria-label={`Details for document ${row.document_key} line ${row.line_key}`}
-                        onClick={(event) => { event.stopPropagation(); onOpenRow(row); }}
-                      >
-                        {row.document_key}
-                      </button>
-                    ) : row[key]}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {!loaded && <p role="status">Loading rows…</p>}
-      {loaded && rows.length === 0 && (
-        <p role="status">No invoice lines in this selection. Clear the slice, or change the scope and choose Show again.</p>
-      )}
-      {paged && more && <button type="button" onClick={() => load(rows.length)}>More rows</button>}
-      {!paged && loaded && rows.length > 0 && (
-        <button type="button" onClick={onShowAllRows}>View full rows table</button>
-      )}
-      {paged && loaded && rows.length > 0 && (
-        <p className="invoiced-rows-foot">{more ? `Showing ${rows.length} lines; load more for the next ${PAGE}.` : 'End of rows in this selection.'}</p>
-      )}
-    </section>
-  );
+  for (const total of card?.totals ?? []) if (total.company_code) companies.add(total.company_code);
+  if (slice?.company_code) companies.add(slice.company_code);
+  const currencies = new Set();
+  for (const total of card?.totals ?? []) if (total.currency) currencies.add(total.currency);
+  if (slice?.currency) currencies.add(slice.currency);
+  return [
+    {
+      key: 'company_code',
+      label: 'Company',
+      options: [...companies].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z0-9]{1,4}$/.test(value),
+      predicate: (value) => `company_code eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'basis',
+      label: 'Basis',
+      options: [{ value: 'DOCUMENT', label: 'Document' }, { value: 'LOCAL', label: 'Local' }],
+      test: (value) => value === 'DOCUMENT' || value === 'LOCAL',
+    },
+    {
+      key: 'currency',
+      label: 'Currency',
+      options: [...currencies].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z]{3}$/.test(value),
+      predicate: (value, all) => `${all.basis === 'LOCAL' ? 'currency_local' : 'currency_document'} eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'origin',
+      label: 'Origin',
+      options: [{ value: 'PO', label: 'PO' }, { value: 'NON_PO', label: 'No PO' }],
+      test: (value) => value === 'PO' || value === 'NON_PO',
+      predicate: (value) => `origin eq ${odataLiteral(value)}`,
+    },
+  ];
 }
 
 function RowDrawer({ row, onClose }) {
@@ -503,14 +598,31 @@ function Export({ view, version, onError }) {
   );
 }
 
-function Page({ view }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [card, setCard] = useState(null);
   const [error, setError] = useState(null);
   const [run, setRun] = useState(0);
-  const [tab, setTab] = useState('overview');
-  const [slice, setSlice] = useState(null);
+  const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
+  const [slice, setSlice] = useState(() => sliceFromRoute(routeSlice));
   const [selectedRow, setSelectedRow] = useState(null);
+  const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, LINES_SORT));
   const summaryRequest = useRef(null);
+  const filterFields = linesFilterFields(view, card, slice);
+  // The route values last applied locally or received from the shell; this
+  // lets optimistic user changes update without being reverted when the hash
+  // catches up, while Back/Forward and direct links still sync local state.
+  const lastRouteRef = useRef({ tab: routeTabOf(routeTab), slice: routeSlice ?? null });
+
+  useEffect(() => {
+    const nextTab = routeTabOf(routeTab);
+    const nextRouteSlice = routeSlice ?? null;
+    const previous = lastRouteRef.current;
+    if (previous.tab === nextTab && previous.slice === nextRouteSlice) return;
+    lastRouteRef.current = { tab: nextTab, slice: nextRouteSlice };
+    setTab(nextTab ?? 'overview');
+    setSlice(sliceFromRoute(nextRouteSlice));
+    setSelectedRow(null);
+  }, [routeTab, routeSlice]);
 
   async function load() {
     summaryRequest.current?.abort();
@@ -539,15 +651,59 @@ function Page({ view }) {
     return () => summaryRequest.current?.abort();
   }, []);
 
+  function updateRoute(nextTab, nextSlice) {
+    const normalizedTab = routeTabOf(nextTab);
+    const normalizedSlice = normalizeSlice(nextSlice);
+    const serialized = sliceToRoute(normalizedSlice);
+    const previous = lastRouteRef.current;
+    if (previous.tab === normalizedTab && previous.slice === serialized) return;
+    lastRouteRef.current = { tab: normalizedTab, slice: serialized };
+    setTab(normalizedTab ?? 'overview');
+    setSlice(normalizedSlice);
+    onRouteState?.({ tab: normalizedTab, slice: serialized });
+  }
+
   function applySlice(next) {
-    setSlice(next);
+    const added = normalizeSlice(next);
+    // Keep a month filter already in the slice when a company/class bar is
+    // activated; the whole merged slice is serialized into the hash.
+    const merged = added && slice?.month ? normalizeSlice({ ...added, month: slice.month }) : added;
     setSelectedRow(null);
-    setTab('rows');
+    updateRoute('rows', merged);
   }
 
   function onSliceChange(next) {
-    setSlice(next);
     if (!next) setSelectedRow(null);
+    updateRoute(tab, next ? normalizeSlice(next) : null);
+  }
+
+  function changeTab(next) {
+    updateRoute(next, slice);
+  }
+
+  function clearMonth() {
+    if (!slice?.month) return;
+    const withoutMonth = sliceFromParsed(clearSliceKey(sliceToParsed(slice), 'month'));
+    if (!withoutMonth) setSelectedRow(null);
+    updateRoute(tab, withoutMonth);
+  }
+
+  // Quick chips edit the same slice dimensions the chart bars set, so the route,
+  // the chip bar and the Rows query stay one applied state. A month slice is kept.
+  function applyRowFilters(nextFilters) {
+    const clean = sanitizeFilters(nextFilters, filterFields);
+    const next = {};
+    if (slice?.month) next.month = slice.month;
+    for (const key of ['company_code', 'basis', 'currency', 'origin']) {
+      if (clean[key]) next[key] = clean[key];
+    }
+    setSelectedRow(null);
+    updateRoute('rows', Object.keys(next).length ? next : null);
+  }
+
+  function clearRowFilters() {
+    setSelectedRow(null);
+    updateRoute(tab, slice?.month ? { month: slice.month } : null);
   }
 
   const changed = error?.code === 'VersionChanged';
@@ -569,43 +725,84 @@ function Page({ view }) {
   ) : null;
 
   const totalsShown = Boolean(card && card.totals.length > 0);
+  const outsideMessage = noOverlapMessage(view, slice);
+  const monthText = slice?.month ? monthLabel(slice.month) : null;
+  const frameSlice = sliceHasDimensions(slice) ? slice : null;
+  const bounds = postingBounds(view, slice);
+  const basePredicates = [];
+  if (!bounds.noOverlap) {
+    if (bounds.from) basePredicates.push(`posting_date ge ${bounds.from}`);
+    if (bounds.to) basePredicates.push(`posting_date le ${bounds.to}`);
+  }
+  const appliedFilters = {
+    company_code: slice?.company_code ?? '',
+    basis: slice?.basis ?? '',
+    currency: slice?.currency ?? '',
+    origin: slice?.origin ?? '',
+  };
+  const filterBar = (monthText || slice?.bucket) ? (
+    <>
+      {monthText && (
+        <span className="chip active invoiced-month-chip">
+          {monthText}
+          <button type="button" className="linkish" onClick={clearMonth}>Clear month</button>
+        </span>
+      )}
+      {slice?.bucket && (
+        <span className="invoiced-slice-note">Rows are filtered on the server by company and currency. Supplier class is not a Lines field, so rows are not filtered by class.</span>
+      )}
+    </>
+  ) : null;
+  const renderRows = (paged) => (
+    <ReportRows
+      key={run}
+      ariaLabel="Rows"
+      heading="Rows"
+      tableLabel="Invoiced rows table"
+      tableClassName="plain-table invoiced-rows-table"
+      scrollHint="Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus."
+      columns={linesColumns(setSelectedRow)}
+      rowKey={(row) => `${row.company_code} ${row.document_key} ${row.line_key}`}
+      service={SERVICE}
+      entity="Lines"
+      params={[['companies', view.companies], ['expected_version', card.version]]}
+      basePredicates={basePredicates}
+      filterFields={filterFields}
+      filters={appliedFilters}
+      onApplyFilters={applyRowFilters}
+      onClearFilters={clearRowFilters}
+      filterHint={LINES_FILTER_HINT}
+      showFilters={paged}
+      sortSpec={LINES_SORT}
+      sort={rowsSort}
+      onSortChange={setRowsSort}
+      paged={paged}
+      blocked={bounds.noOverlap}
+      blockedMessage={outsideMessage}
+      emptyMessage="No invoice lines in this selection. Clear the slice, or change the scope and choose Show again."
+      onRefresh={load}
+      onOpenRow={setSelectedRow}
+      onShowAllRows={paged ? undefined : () => changeTab('rows')}
+    />
+  );
   const overview = (
     <>
       {status}
       {card && <Readiness card={card} view={view} />}
       {totalsShown && <CompanyBars totals={card.totals} slice={slice} onSlice={applySlice} />}
       {card && <SupplierClasses view={view} version={card.version} onRefresh={load} onSlice={applySlice} />}
-      {totalsShown && (
-        <Rows
-          key={run}
-          view={view}
-          version={card.version}
-          slice={slice}
-          paged={false}
-          onError={setError}
-          onOpenRow={setSelectedRow}
-          onShowAllRows={() => setTab('rows')}
-        />
-      )}
+      {totalsShown && renderRows(false)}
+      {card && !totalsShown && outsideMessage && <p role="status">{outsideMessage}</p>}
       {card && <Explanation card={card} />}
     </>
   );
   const rowsPanel = (
     <>
       {status}
-      {totalsShown ? (
-        <Rows
-          key={run}
-          view={view}
-          version={card.version}
-          slice={slice}
-          paged
-          onError={setError}
-          onOpenRow={setSelectedRow}
-          onShowAllRows={() => setTab('rows')}
-        />
-      ) : card ? (
-        <p role="status">No invoice lines in this selection. Clear the slice, or change the scope and choose Show again.</p>
+      {totalsShown ? renderRows(true) : card ? (
+        outsideMessage
+          ? <p role="status">{outsideMessage}</p>
+          : <p role="status">No invoice lines in this selection. Clear the slice, or change the scope and choose Show again.</p>
       ) : null}
     </>
   );
@@ -636,13 +833,11 @@ function Page({ view }) {
           </span>
         )}
         tab={tab}
-        onTabChange={setTab}
-        slice={slice}
+        onTabChange={changeTab}
+        slice={frameSlice}
         onSliceChange={onSliceChange}
-        sliceLabel={slice?.label}
-        filterBar={slice?.bucket ? (
-          <span className="invoiced-slice-note">Rows are filtered on the server by company and currency. Supplier class is not a Lines field, so rows are not filtered by class.</span>
-        ) : null}
+        sliceLabel={frameSlice?.label}
+        filterBar={filterBar}
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}

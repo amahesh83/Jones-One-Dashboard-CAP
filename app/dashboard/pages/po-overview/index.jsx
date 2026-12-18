@@ -515,9 +515,9 @@ function CountBars({ rows, version, more, companies, onSlice, sliceCompany }) {
     <figcaption id="po-count-chart-title"><strong>PO Counts company comparison</strong>
       <span>Applied company scope: {companies} · {version === null ? 'service version unknown' : `service version ${version}`}</span>
     </figcaption>
-    <p className="po-overview-hint">Chart preview shows the first {chartRows.length} of {rows.length} company rows currently loaded in service order; the exact table below lists every loaded row. {more
+    <p className="po-overview-hint">Chart preview shows the first {chartRows.length} of {rows.length} company rows currently loaded in service order; the table below is the shared rows table, sorted and paged on the server, and shows one page at a time. {more
       ? `A full ${PAGE_SIZE}-row page was returned; whether another page exists is unknown until requested.`
-      : 'The service has not indicated another page; values remain limited to rows returned.'} PO documents and PO lines are separate counts, not additive. Dashboard dates are not applied; service coverage dates remain in the exact table.</p>
+      : 'The service has not indicated another page; values remain limited to rows returned.'} PO documents and PO lines are separate counts, not additive. Dashboard dates are not applied; service coverage dates remain in the Service coverage columns.</p>
     <p className="po-overview-hint">Each measure uses its own relative scale. A 1px minimum mark distinguishes positive counts from zero; exact values are shown beside the bars and in the table.</p>
     {onSlice && <p className="po-overview-hint">Activate a company to filter every service on the server by that company on the Rows tab.</p>}
     {rows.length ? <div className="po-count-chart-grid">{measures.map(({ key, label, singular, plural }) => {
@@ -832,7 +832,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     const coverageRows = states.ageing.data.coverage.rows.length;
     const coverage = ROW_TABLES.ageingCoverage;
     const coverageReady = () => {
-      const section = document.querySelector(`[role="region"][aria-label="${coverage.ariaLabel}"]`);
+      const section = document.querySelector(`.report-rows[aria-label="${coverage.ariaLabel}"]`);
       if (!section) return false;
       if (section.querySelector('[role="alert"]')) return true;
       if (coverageRows > 0) return Boolean(section.querySelector('tbody tr'));

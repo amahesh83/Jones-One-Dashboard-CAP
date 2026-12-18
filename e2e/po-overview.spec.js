@@ -99,6 +99,7 @@ async function openScope(page) {
 async function openOverview(page, { companies = ['S001'], dates = true } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/po-overview'; });
   await openScope(page);
   if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
   else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
@@ -107,10 +108,6 @@ async function openOverview(page, { companies = ['S001'], dates = true } = {}) {
     await page.getByLabel('Posted to').fill('2026-03-31');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  const openNavigation = page.getByRole('button', { name: 'Open navigation' });
-  if (await openNavigation.isVisible()) await openNavigation.click();
-  await page.getByRole('button', { name: 'Expand Procurement reports' }).click();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'PO Overview', exact: true }).click();
   await expect(page.getByRole('region', { name: 'PO Overview' })).toBeVisible();
 }
 
@@ -267,6 +264,7 @@ test('bounded first pages and shared paging load later only on demand and pin ea
   await openOverview(page, { companies: [], dates: false }); await openDetails(page);
   const countsChart = page.getByRole('figure', { name: /PO Counts company comparison/ });
   await expect(countsChart).toContainText('first 8 of 200 company rows currently loaded');
+  await expect(countsChart).toContainText('sorted and paged on the server');
   await expect(countsChart).toContainText('whether another page exists is unknown until requested');
   await expect(countsChart.getByRole('listitem')).toHaveCount(16);
   // Shared tables show a bounded server page with the truthful @odata.count total.
@@ -439,7 +437,7 @@ test('empty states distinguish not published from no matching rows and mark upco
   await expect(panel.getByText('Upcoming', { exact: true })).toHaveCount(5);
 });
 
-test('409 on a later page withholds that service rows and export actions', async ({ page }) => {
+test('409 on a later page withholds the table rows and keeps the pinned version and exports', async ({ page }) => {
   const many = Array.from({ length: 200 }, (_, i) => ({ ...commitment[0], category: `CAT${String(i).padStart(3, '0')}` }));
   const mock = await mockServices(page, { data: { ...fixtures, commitment: many }, onList: async (key, url) => key === 'commitment' && url.searchParams.get('$skip') === '50'
     ? { status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic version changed' } } } : null });
@@ -451,8 +449,13 @@ test('409 on a later page withholds that service rows and export actions', async
   await table.getByRole('button', { name: 'Next page' }).click();
   await expect(table.getByRole('alert')).toContainText('The data has changed since this view was loaded. Refresh to load the latest version.');
   await expect(table.getByRole('cell', { name: /S001/ })).toHaveCount(0);
-  await expect(card.getByRole('group', { name: 'Export Open Commitment groups' })).toHaveCount(0);
+  await expect(table.getByText(/Showing /)).toHaveCount(0);
+  await expect(card.getByText(/^Service version 11 · first page/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText(/^Service version 7 · first page/)).toBeVisible();
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  const exportSection = page.getByRole('region', { name: 'Open Commitment groups exports' });
+  await expect(exportSection.getByText('Service version 11')).toBeVisible();
+  await expect(exportSection.getByRole('button', { name: 'Export Open Commitment groups CSV', exact: true })).toBeVisible();
   const later = mock.reads.find((read) => read.key === 'commitment' && read.query.get('$skip') === '50');
   expect(later.query.get('expected_version')).toBe('11');
   expect(later.query.get('$count')).toBe('true');

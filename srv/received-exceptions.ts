@@ -10,8 +10,9 @@ export type ReceivedExceptionCode = 'blank_po_currency' | 'no_po_rate' | 'histor
 
 /**
  * One receipt the build left out. Every key of the receipt is kept (it is what the exception report
- * identifies the row by); `amount_document` is the document leg when the PO currency is usable, and the
- * local leg is never fabricated (see reconcileReceived).
+ * identifies the row by); `amount_document` is the document leg when the PO currency is usable, and
+ * `amount_local` is the local leg only when the receipt can be valued by the same PO rate/TCURF rule
+ * as a counted receipt (never fabricated; see reconcileReceived).
  */
 export interface ReceivedException {
   code: ReceivedExceptionCode;
@@ -30,6 +31,11 @@ export interface ReceivedException {
   currency_document?: string;
   /** The signed document leg; absent for blank_po_currency. */
   amount_document?: string;
+  /**
+   * The signed local leg when the receipt can be valued by the same PO rate/TCURF rule used for a
+   * counted receipt; absent when it cannot be valued (blank_po_currency, no_po_rate), never fabricated.
+   */
+  amount_local?: string;
   /** The company currency (T001-WAERS) the receipt's local leg would be in. */
   currency_local: string;
 }
@@ -114,9 +120,11 @@ const refuse = (message: string): Error => new Error(`Received exception reconci
  * the receipts the build lists. So before the check, each listed receipt is taken back out of the source
  * totals, counts and amounts separately:
  * - DOCUMENT: subtract one line and the document leg (known whenever the PO currency is).
- * - LOCAL: subtract one line only. The local leg of a listed receipt is never subtracted (never fabricated
- *   from DMBTR, the company currency or a rate the receipt's own currency contradicts), so a nonzero local
- *   money residual stays in the group and the version fails its check (the last-good result stays live).
+ * - LOCAL: subtract one line, and the local leg when the receipt could be valued (carried as
+ *   `amount_local`, using the same PO rate/TCURF rule as a counted receipt). A receipt that cannot be
+ *   valued has no `amount_local` and stays count-only; its local leg is never fabricated from DMBTR, the
+ *   company currency or a guessed rate, so a nonzero local money residual stays in the group and the
+ *   version fails its check (the last-good result stays live).
  * - Blank PO currency: no currency group exists on either side, so a count-only UNVALUED/XXX marker is put
  *   on BOTH sides. It carries no amount and preserves the company/month for the publish guard.
  * A group is removed only when the subtraction of a listed receipt left it with no lines and no money: a
@@ -177,7 +185,7 @@ export function reconcileReceived(
       continue;
     }
     take(exception, 'DOCUMENT', exception.currency_document as string, exception.amount_document);
-    take(exception, 'LOCAL', exception.currency_local);
+    take(exception, 'LOCAL', exception.currency_local, exception.amount_local);
   }
 
   for (const key of subtracted) {

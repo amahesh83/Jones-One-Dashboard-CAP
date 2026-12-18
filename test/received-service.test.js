@@ -52,11 +52,11 @@ async function seed(db, { factors = true, badPrecision = false, blankReceipt = f
 }
 
 // The source's PRE-exclusion totals (§12 D2/F4): every receipt, including the listed one. The listed
-// receipt's DOCUMENT line and amount are in them; its LOCAL line is too, but its local money is left
-// as the counted total because a listed receipt's local amount is never subtracted nor fabricated.
+// receipt's DOCUMENT and LOCAL lines and amounts are in them (its local leg valued by the same PO
+// rate/TCURF rule as a counted receipt).
 const controls = [
   { company_code: 'S001', period: '2026-01', basis: 'DOCUMENT', currency: 'BHD', lines: 4, total: '10.500' },
-  { company_code: 'S001', period: '2026-01', basis: 'LOCAL', currency: 'JPY', lines: 4, total: '3' },
+  { company_code: 'S001', period: '2026-01', basis: 'LOCAL', currency: 'JPY', lines: 4, total: '21' },
 ];
 
 test('Received synthetic wiring values events, lists the rest, checks controls, scopes reads and exports', async (t) => {
@@ -65,8 +65,8 @@ test('Received synthetic wiring values events, lists the rest, checks controls, 
   await grant(app.db, 'viewer', 'S001');
   const load_id = await seed(app.db);
   const built = await buildReceived(app.db, load_id);
-  assert.deepEqual(built.exceptions.map((e) => [e.code, e.receipt_key, e.amount_document]),
-    [['history_currency_mismatch', '5000000004', '9.000']]);
+  assert.deepEqual(built.exceptions.map((e) => [e.code, e.receipt_key, e.amount_document, e.amount_local]),
+    [['history_currency_mismatch', '5000000004', '9.000', '18']]);
   const notes = await app.db.run(cds.ql.SELECT.from('jod.core.DataNotes').where({ load_id }));
   assert.deepEqual(notes.map((n) => [n.reason, n.outcome, n.items, n.currency_document, n.amount_document]),
     [['history_currency_mismatch', 'LIST', 1, 'BHD', '9.000000']]);

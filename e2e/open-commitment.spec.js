@@ -40,11 +40,18 @@ const gate = () => {
   return { wait: new Promise((resolve) => { release = resolve; }), started: new Promise((resolve) => { started = resolve; }), release: () => release(), start: () => started() };
 };
 
-async function mockOpenCommitment(page, { groups = createGroups(1), failNextPageOnce = false, failExportOnce = false, holdSliceContaining = null } = {}) {
+async function mockOpenCommitment(page, {
+  groups = createGroups(1),
+  failNextPageOnce = false,
+  failExportOnce = false,
+  failRowsOnce = false,
+  holdSliceContaining = null,
+} = {}) {
   const requests = [];
   const sliceGate = gate();
   let nextPageFailed = false;
   let exportFailed = false;
+  let rowsFailed = false;
   let heldSlice = false;
   await page.route(/\/odata\/v4\/open-commitment\//, async (route) => {
     const url = new URL(route.request().url());
@@ -59,6 +66,11 @@ async function mockOpenCommitment(page, { groups = createGroups(1), failNextPage
         return;
       }
       const top = Number(url.searchParams.get('$top') ?? 200);
+      if (failRowsOnce && !rowsFailed && top === 50) {
+        rowsFailed = true;
+        await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'Unavailable', message: 'Service temporarily unavailable' } }) });
+        return;
+      }
       let filtered = groups;
       for (const match of (url.searchParams.get('$filter') ?? '').matchAll(/(company_code|basis|currency|category) eq '((?:[^']|'')*)'/g)) {
         const value = match[2].replaceAll("''", "'");
@@ -69,7 +81,7 @@ async function mockOpenCommitment(page, { groups = createGroups(1), failNextPage
         sliceGate.start();
         await sliceGate.wait;
       }
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: filtered.slice(skip, skip + top) }) });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ '@odata.count': filtered.length, value: filtered.slice(skip, skip + top) }) });
       return;
     }
     if (path.includes('/exportGroups(')) {
@@ -152,7 +164,12 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByRole('tab', { name: 'Rows' }).click();
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
-  await expect(panel.getByRole('button', { name: 'More groups' })).toBeVisible();
+  const rowsRegion = panel.getByRole('region', { name: 'Rows' });
+  await expect(rowsRegion.getByText('Showing 1–50 of 201 rows')).toBeVisible();
+  await expect(rowsRegion.locator('.report-rows-page-number')).toHaveText('Page 1 of 5');
+  await expect(rowsRegion.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rowsRegion.getByRole('button', { name: 'Next page' })).toBeEnabled();
+  await expect(rowsRegion.getByRole('button', { name: 'Previous page' })).toBeDisabled();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
 
   // Home also reads open-commitment/summary after Show (Show stays on Home);
@@ -167,13 +184,6 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
 
   expect(await violations(panel)).toEqual([]);
   await page.screenshot({ path: 'test-results/open-commitment-report-desktop.png' });
-
-  await panel.getByRole('button', { name: 'More groups' }).click();
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT AHQ 200.000000 1' })).toBeVisible();
-  const pages = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$top') === '200');
-  expect(pages).toHaveLength(2);
-  expect(pages[1].search.get('$skip')).toBe('200');
-  expect(pages[1].search.get('expected_version')).toBe('8');
 
   // At desktop width the frame table genuinely fits (no horizontal scroll
   // wrapper), so its column headers stick below the top bar as the page scrolls.
@@ -196,6 +206,24 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   expect(sticky.top).toBeGreaterThanOrEqual(sticky.topbarBottom - 1);
   expect(sticky.top).toBeLessThan(sticky.topbarBottom + 40);
   await page.evaluate(() => globalThis.scrollTo(0, 0));
+
+  // Page through to the last group (index 200) on page 5; every later page is
+  // pinned to the version already on screen.
+  for (const skip of [50, 100, 150, 200]) {
+    const nextPage = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith('/Groups') && url.searchParams.get('$skip') === String(skip);
+    });
+    await rowsRegion.getByRole('button', { name: 'Next page' }).click();
+    await nextPage;
+  }
+  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT AHQ 200.000000 1' })).toBeVisible();
+  const pages = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$skip') === '200');
+  expect(pages).toHaveLength(1);
+  expect(pages[0].search.get('$top')).toBe('50');
+  expect(pages[0].search.get('expected_version')).toBe('8');
+  expect(pages[0].search.get('$count')).toBe('true');
+  await expect(rowsRegion.locator('.report-rows-page-number')).toHaveText('Page 5 of 5');
 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -259,12 +287,16 @@ test('a version change during paging or export withholds prior Open Commitment g
   const panel = page.getByRole('region', { name: 'Open Commitment report' });
   await expect(panel.getByText('Data version 8')).toBeVisible();
   await page.getByRole('tab', { name: 'Rows' }).click();
-  await panel.getByRole('button', { name: 'More groups' }).click();
-  await expect(panel.getByRole('alert')).toContainText('Previous values are withheld');
-  await expect(panel.getByRole('table')).toHaveCount(0);
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('button', { name: 'Next page' })).toBeEnabled();
+  await rows.getByRole('button', { name: 'Next page' }).click();
+  await expect(panel.getByRole('alert')).toContainText('The data has changed since this view was loaded. Refresh to load the latest version.');
+  await expect(panel.locator('tbody tr')).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Refresh report' }).click();
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(panel.getByText('Data version 8')).toBeVisible();
+  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
 
   await page.unroute(/\/odata\/v4\/open-commitment\//);
   await mockOpenCommitment(page, { groups: createGroups(1), failExportOnce: true });
@@ -275,7 +307,7 @@ test('a version change during paging or export withholds prior Open Commitment g
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
 });
 
-test('a chart bar slice re-queries Groups on the server and clearing it restores the snapshot groups', async ({ page }) => {
+test('a chart bar slice re-queries Groups on the server and clearing it restores the unfiltered groups', async ({ page }) => {
   const requests = await mockOpenCommitment(page, { groups: createGroups(3) });
   await openReport(page);
   const panel = page.getByRole('region', { name: 'Open Commitment report' });
@@ -290,11 +322,17 @@ test('a chart bar slice re-queries Groups on the server and clearing it restores
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
   await expect(panel.getByRole('row', { name: /LOCAL JPY/ })).toHaveCount(0);
   const groupsBeforeClear = requests.filter(({ path }) => path.endsWith('/Groups')).length;
+  const cleared = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/Groups') && !url.searchParams.has('$filter');
+  });
   await page.getByRole('button', { name: 'Clear slice filter' }).click();
+  const clearedUrl = new URL((await cleared).url());
+  expect(clearedUrl.searchParams.get('expected_version')).toBe('8');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
   await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
-  expect(requests.filter(({ path }) => path.endsWith('/Groups'))).toHaveLength(groupsBeforeClear);
+  expect(requests.filter(({ path }) => path.endsWith('/Groups'))).toHaveLength(groupsBeforeClear + 1);
 });
 
 test('switching directly to a second Open Commitment chart slice clears the first slice rows while loading', async ({ page }) => {
@@ -316,11 +354,118 @@ test('switching directly to a second Open Commitment chart slice clears the firs
   await expect(page.locator('.report-frame-slice-chip')).toContainText('S001 · LOCAL · JPY · PO');
   await expect(panel.getByText('Loading filtered groups…')).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toHaveCount(0);
-  await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.locator('tbody tr')).toHaveCount(0);
   requests.sliceGate.release();
   const secondUrl = new URL((await secondResponse).url());
   expect(secondUrl.searchParams.get('$filter')).toBe("company_code eq 'S001' and basis eq 'LOCAL' and currency eq 'JPY' and category eq 'PO'");
   expect(secondUrl.searchParams.get('expected_version')).toBe('8');
   await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
   await expect(panel.getByRole('row', { name: /90[.]125000/ })).toHaveCount(0);
+});
+
+test('Rows sorts Groups on the server with aria-sort and a stable tie-break', async ({ page }) => {
+  const requests = await mockOpenCommitment(page, { groups: createGroups(3) });
+  await openReport(page);
+  const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rows.getByRole('columnheader', { name: 'Lines' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Company, ascending; ties by Basis, Currency, Category\./)).toBeVisible();
+  const initial = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$top') === '50').at(-1);
+  expect(initial.search.get('$orderby')).toBe('company_code,basis,currency,category');
+  expect(initial.search.get('$top')).toBe('50');
+  expect(initial.search.get('$skip')).toBe('0');
+  expect(initial.search.get('$count')).toBe('true');
+  expect(initial.search.get('$select')).not.toContain('company_name');
+
+  const ascending = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/Groups') && url.searchParams.get('$orderby') === 'line_count,company_code,basis,currency,category';
+  });
+  await rows.getByRole('button', { name: 'Lines' }).click();
+  await ascending;
+  await expect(rows.getByRole('columnheader', { name: 'Lines' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Lines, ascending; ties by Company, Basis, Currency, Category\./)).toBeVisible();
+
+  const descending = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/Groups') && url.searchParams.get('$orderby') === 'line_count desc,company_code,basis,currency,category';
+  });
+  await rows.getByRole('button', { name: 'Lines' }).click();
+  await descending;
+  await expect(rows.getByRole('columnheader', { name: 'Lines' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rows.getByText(/Sorted by Lines, descending; ties by Company, Basis, Currency, Category\./)).toBeVisible();
+});
+
+test('Rows quick chips filter Groups on the server, apply and clear explicitly, and offer no free-text search', async ({ page }) => {
+  const groups = createGroups(3);
+  const requests = await mockOpenCommitment(page, { groups });
+  await openReport(page);
+  const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(rows.getByText(/No free-text search: the service has no text-search contract for these rows/)).toBeVisible();
+  await expect(rows.getByRole('searchbox')).toHaveCount(0);
+  await expect(rows.getByRole('textbox')).toHaveCount(0);
+  await expect(rows.getByText(/Applied filters: none\./)).toBeVisible();
+  const groupsBefore = requests.filter(({ path }) => path.endsWith('/Groups')).length;
+
+  await rows.getByRole('group', { name: 'Company filter' }).getByRole('button', { name: 'S001', exact: true }).click();
+  await rows.getByRole('group', { name: 'Basis filter' }).getByRole('button', { name: 'Document', exact: true }).click();
+  await rows.getByRole('group', { name: 'Currency filter' }).getByRole('button', { name: 'BHD', exact: true }).click();
+  await rows.getByRole('group', { name: 'Category filter' }).getByRole('button', { name: 'PO', exact: true }).click();
+  expect(requests.filter(({ path }) => path.endsWith('/Groups'))).toHaveLength(groupsBefore);
+
+  const applied = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/Groups')
+      && url.searchParams.get('$filter') === "company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'BHD' and category eq 'PO'";
+  });
+  await rows.getByRole('button', { name: 'Apply filters' }).click();
+  const appliedUrl = new URL((await applied).url());
+  expect(appliedUrl.searchParams.get('companies')).toBe('S001');
+  expect(appliedUrl.searchParams.get('expected_version')).toBe('8');
+  expect(appliedUrl.searchParams.get('$count')).toBe('true');
+  await expect(rows.getByText(/Applied filters: Company: S001 · Basis: Document · Currency: BHD · Category: PO\./)).toBeVisible();
+  await expect(panel.locator('.report-frame-slice-chip')).toContainText('S001 · DOCUMENT · BHD · PO');
+
+  const cleared = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/Groups') && !url.searchParams.has('$filter');
+  });
+  await rows.getByRole('button', { name: 'Clear filters' }).click();
+  await cleared;
+  await expect(rows.getByText(/Applied filters: none\./)).toBeVisible();
+  await expect(panel.locator('.report-frame-slice-chip')).toHaveCount(0);
+  await expect(rows.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
+
+  await rows.getByRole('group', { name: 'Basis filter' }).getByRole('button', { name: 'Local', exact: true }).click();
+  await rows.getByRole('group', { name: 'Currency filter' }).getByRole('button', { name: 'BHD', exact: true }).click();
+  const empty = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/Groups')
+      && url.searchParams.get('$filter') === "basis eq 'LOCAL' and currency eq 'BHD'";
+  });
+  await rows.getByRole('button', { name: 'Apply filters' }).click();
+  await empty;
+  await expect(rows.getByText('No Open Commitment groups match this slice.')).toBeVisible();
+  await expect(rows.getByText('0 rows in this selection.')).toBeVisible();
+});
+
+test('Rows request errors stay per request and Retry recovers', async ({ page }) => {
+  await mockOpenCommitment(page, { groups: createGroups(1), failRowsOnce: true });
+  await openReport(page);
+  const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  const alert = rows.getByRole('alert');
+  await expect(alert).toContainText('Open Commitment groups could not be loaded: Service temporarily unavailable.');
+  await expect(rows.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toHaveCount(0);
+  await alert.getByRole('button', { name: 'Retry rows' }).click();
+  await expect(rows.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(rows.getByRole('alert')).toHaveCount(0);
+  await expect(rows.getByText('Showing 1–1 of 1 rows')).toBeVisible();
 });

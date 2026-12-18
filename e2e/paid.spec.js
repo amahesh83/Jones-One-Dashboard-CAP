@@ -69,11 +69,15 @@ async function mockPaid(page, { rows = createPaidRows(1), failNextPageOnce = fal
             : op === 'ge' ? String(row[field]) >= value : String(row[field]) <= value));
         }
       }
+      const top = Number(url.searchParams.get('$top') ?? 200);
       if (skip > 0 && holdNextPage) {
         startNextPage();
         await nextPageGate;
         try {
-          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: filtered.slice(skip, skip + 200) }) });
+          await route.fulfill({
+            status: 200, contentType: 'application/json',
+            body: JSON.stringify({ '@odata.count': filtered.length, value: filtered.slice(skip, skip + top) }),
+          });
         } catch { /* Navigation aborted the in-flight browser request. */ }
         return;
       }
@@ -82,8 +86,10 @@ async function mockPaid(page, { rows = createPaidRows(1), failNextPageOnce = fal
         await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published version changed' } }) });
         return;
       }
-      const top = Number(url.searchParams.get('$top') ?? 200);
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: filtered.slice(skip, skip + top) }) });
+      await route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ '@odata.count': filtered.length, value: filtered.slice(skip, skip + top) }),
+      });
       return;
     }
     if (path.includes('/exportLines(')) {
@@ -109,18 +115,29 @@ async function openScope(page) {
   await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
 }
 
-async function openPaid(page, { dates = true } = {}) {
+async function openPaid(page, { dates = true, allCompanies = false } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/paid'; });
   await openScope(page);
-  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  if (allCompanies) {
+    await page.getByLabel('All companies I can access').check();
+  } else {
+    await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  }
   if (dates) {
     await page.getByLabel('Posted from').fill('2026-01-15');
     await page.getByLabel('Posted to').fill('2026-02-20');
   }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/paid'; });
   await expect(page.getByRole('region', { name: 'Paid report' })).toBeVisible();
+}
+
+async function applyPaidSlice(page, rowsRegion) {
+  await rowsRegion.getByRole('group', { name: 'Company filter' }).getByRole('button', { name: 'S001', exact: true }).click();
+  await rowsRegion.getByRole('group', { name: 'Basis filter' }).getByRole('button', { name: 'Document' }).click();
+  await rowsRegion.getByRole('group', { name: 'Currency filter' }).getByRole('button', { name: 'BHD', exact: true }).click();
+  await rowsRegion.getByRole('group', { name: 'Entry class filter' }).getByRole('button', { name: 'VENDOR_PAYMENT' }).click();
 }
 
 test('Paid keeps exact event classes and currencies, applies month scope, pages and exports by shown version', async ({ page }) => {
@@ -147,7 +164,7 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   await expect(panel.getByRole('row', { name: 'S001 2026-02 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000003 003 5100000003 -110.000000' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026-02 DOWN_PAYMENT DOCUMENT BHD 2026 1500000004 004 5100000004 44.000000' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT LOCAL JPY 2026 1500000006 006 5100000006 1100.000000' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-02 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000201 201 5100000201 200.000000' })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000201 201 5100000201 200.000000' })).toHaveCount(0);
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
   await expect(panel.getByText(/PAID_NET/)).toHaveCount(0);
 
@@ -155,19 +172,31 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   expect(firstPage).toHaveLength(1);
   expect(firstPage[0].search.get('companies')).toBe('S001');
   expect(firstPage[0].search.get('$filter')).toBe("month ge '2026-01' and month le '2026-02'");
-  expect(firstPage[0].search.get('$select')).not.toContain('company_name');
+  // The query never asks for withheld name fields: no $select is sent, and
+  // company_name appears in no request parameter.
+  expect(firstPage[0].search.has('$select')).toBe(false);
+  expect(decodeURIComponent(firstPage[0].search.toString())).not.toContain('company_name');
+  expect(firstPage[0].search.get('$orderby')).toBe('company_code,month,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
   expect(firstPage[0].search.has('expected_version')).toBe(false);
 
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
   await page.screenshot({ path: 'test-results/paid-report-desktop.png' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
-  await panel.getByRole('button', { name: 'More rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByLabel('Rows per page')).toBeVisible();
+  await expect(rows.getByText('Showing 1–50 of 201 rows')).toBeVisible();
+  await rows.getByLabel('Rows per page').selectOption('100');
+  await expect(rows.getByText('Showing 1–100 of 201 rows')).toBeVisible();
+  await rows.getByRole('button', { name: 'Next page' }).click();
+  await expect(rows.getByText('Showing 101–200 of 201 rows')).toBeVisible();
+  await rows.getByRole('button', { name: 'Next page' }).click();
   await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000201 201 5100000201 200.000000' })).toBeVisible();
-  const pages = requests.filter(({ path }) => path.endsWith('/Lines'));
-  expect(pages).toHaveLength(2);
-  expect(pages[1].search.get('$skip')).toBe('200');
-  expect(pages[1].search.get('expected_version')).toBe('9');
+  const skip200 = requests.filter(({ path, search }) => path.endsWith('/Lines') && search.get('$skip') === '200');
+  expect(skip200).toHaveLength(1);
+  expect(skip200[0].search.get('$top')).toBe('100');
+  expect(skip200[0].search.get('$filter')).toBe("month ge '2026-01' and month le '2026-02'");
+  expect(skip200[0].search.get('expected_version')).toBe('9');
 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -186,6 +215,10 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   }
   expect(await violations(panel)).toEqual([]);
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await page.waitForFunction(() => {
+    const tab = globalThis.document.querySelector('.report-frame .tab.active');
+    return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+  });
   expect(await violations(panel)).toEqual([]);
 
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
@@ -237,11 +270,15 @@ test('Paid withholds stale rows and exports after a version conflict', async ({ 
   const panel = page.getByRole('region', { name: 'Paid report' });
   await expect(panel.getByText('Data version 9', { exact: true })).toBeVisible();
   await panel.getByRole('tab', { name: 'Rows' }).click();
-  await panel.getByRole('button', { name: 'More rows' }).click();
-  await expect(panel.getByRole('alert')).toContainText('Previous rows are withheld');
-  await expect(panel.getByRole('table')).toHaveCount(0);
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('button', { name: 'Next page' })).toBeEnabled();
+  await rows.getByRole('button', { name: 'Next page' }).click();
+  const alert = rows.getByRole('alert');
+  await expect(alert).toContainText('The data has changed since this view was loaded. Refresh to load the latest version.');
+  await expect(rows.locator('tbody tr')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(panel.getByText('Data version —', { exact: true })).toBeVisible();
+  await alert.getByRole('button', { name: 'Refresh' }).click();
   await expect(panel.getByText('Data version 9', { exact: true })).toBeVisible();
 
   await page.unroute(/\/odata\/v4\/paid\//);
@@ -269,11 +306,12 @@ test('leaving Paid aborts a pending later-page request', async ({ page }) => {
   await openPaid(page);
   const panel = page.getByRole('region', { name: 'Paid report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
-  await expect(panel.getByRole('button', { name: 'More rows' })).toBeVisible();
-  await panel.getByRole('button', { name: 'More rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('button', { name: 'Next page' })).toBeVisible();
+  await rows.getByRole('button', { name: 'Next page' }).click();
   await mock.nextPageStarted;
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Home' }).click();
-  await expect.poll(() => page.evaluate(() => globalThis.paidAbortedOffsets)).toEqual(['200']);
+  await expect.poll(() => page.evaluate(() => globalThis.paidAbortedOffsets)).toEqual(['50']);
   mock.releaseNextPage();
 });
 
@@ -284,16 +322,20 @@ test('Paid tabs, server slice and row drawer', async ({ page }) => {
   await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
 
-  // A slice button sets the slice and re-queries Lines on the server with $filter.
-  const sliceButton = panel.getByRole('button', { name: 'Filter rows: company S001, basis DOCUMENT, currency BHD, entry class VENDOR_PAYMENT' });
-  await expect(sliceButton).toBeVisible();
-  await sliceButton.focus();
-  await expect(sliceButton).toBeFocused();
+  // Quick chips set the slice and re-query Lines on the server with $filter.
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('group', { name: 'Company filter' }).getByRole('button', { name: 'S001', exact: true })).toBeVisible();
+  const sliceChip = rows.getByRole('group', { name: 'Entry class filter' }).getByRole('button', { name: 'VENDOR_PAYMENT' });
+  await sliceChip.focus();
+  await expect(sliceChip).toBeFocused();
+  await applyPaidSlice(page, rows);
   const slicedResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
     && new URL(response.url()).searchParams.get('$filter')?.includes("entry_class eq 'VENDOR_PAYMENT'"));
-  await sliceButton.click();
+  await rows.getByRole('button', { name: 'Apply filters' }).click();
   const filter = new URL((await slicedResponse).url()).searchParams.get('$filter');
   expect(filter).toContain("month ge '2026-01'");
+  expect(filter).toContain("month le '2026-02'");
   expect(filter).toContain("company_code eq 'S001'");
   expect(filter).toContain("basis eq 'DOCUMENT'");
   expect(filter).toContain("currency eq 'BHD'");
@@ -343,20 +385,31 @@ test('Paid load-more under a slice keeps the slice $filter and pinned version', 
   const { requests } = await mockPaid(page, { rows: createPaidRows(205) });
   await openPaid(page);
   const panel = page.getByRole('region', { name: 'Paid report' });
-  const sliceButton = panel.getByRole('button', { name: 'Filter rows: company S001, basis DOCUMENT, currency BHD, entry class VENDOR_PAYMENT' });
-  await expect(sliceButton).toBeVisible();
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('group', { name: 'Company filter' }).getByRole('button', { name: 'S001', exact: true })).toBeVisible();
+  await applyPaidSlice(page, rows);
   const slicedResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
     && new URL(response.url()).searchParams.get('$filter')?.includes("entry_class eq 'VENDOR_PAYMENT'")
     && new URL(response.url()).searchParams.get('$skip') === '0');
-  await sliceButton.click();
+  await rows.getByRole('button', { name: 'Apply filters' }).click();
   await slicedResponse;
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   const lastRow = 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000205 205 5100000205 204.000000';
   await expect(panel.getByRole('row', { name: lastRow })).toHaveCount(0);
 
+  const resizeResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$top') === '100'
+    && new URL(response.url()).searchParams.get('$skip') === '0');
+  await rows.getByLabel('Rows per page').selectOption('100');
+  await resizeResponse;
+  const page2Response = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$skip') === '100');
+  await rows.getByRole('button', { name: 'Next page' }).click();
+  await page2Response;
   const moreResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
     && new URL(response.url()).searchParams.get('$skip') === '200');
-  await panel.getByRole('button', { name: 'More rows' }).click();
+  await rows.getByRole('button', { name: 'Next page' }).click();
   await moreResponse;
   await expect(panel.getByRole('row', { name: lastRow })).toBeVisible();
 
@@ -370,4 +423,203 @@ test('Paid load-more under a slice keeps the slice $filter and pinned version', 
   expect(filter).toContain("basis eq 'DOCUMENT'");
   expect(filter).toContain("currency eq 'BHD'");
   expect(filter).toContain("entry_class eq 'VENDOR_PAYMENT'");
+});
+
+test('Paid Rows sorts on the server with aria-sort and pages with a truthful total', async ({ page }) => {
+  const { requests } = await mockPaid(page, { rows: createPaidRows(120) });
+  await openPaid(page);
+  const panel = page.getByRole('region', { name: 'Paid report' });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByText('Showing 1–50 of 120 rows')).toBeVisible();
+  await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 1 of 3');
+  await expect(rows.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+  await expect(rows.getByRole('button', { name: 'Next page' })).toBeEnabled();
+  const initial = requests.filter(({ path }) => path.endsWith('/Lines')).at(-1);
+  expect(initial.search.get('companies')).toBe('S001');
+  expect(initial.search.get('$orderby')).toBe('company_code,month,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
+  expect(initial.search.get('$top')).toBe('50');
+  expect(initial.search.get('$skip')).toBe('0');
+  expect(initial.search.get('$count')).toBe('true');
+  expect(initial.search.get('expected_version')).toBe('9');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rows.getByRole('columnheader', { name: 'Month' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Company, ascending/)).toBeVisible();
+
+  const monthAsc = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$orderby') === 'month,company_code,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
+  await rows.getByRole('button', { name: 'Month' }).click();
+  await monthAsc;
+  await expect(rows.getByRole('columnheader', { name: 'Month' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Month, ascending/)).toBeVisible();
+
+  const monthDesc = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$orderby') === 'month desc,company_code,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
+  await rows.getByRole('button', { name: 'Month' }).click();
+  await monthDesc;
+  await expect(rows.getByRole('columnheader', { name: 'Month' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rows.getByText(/Sorted by Month, descending/)).toBeVisible();
+
+  const page2Response = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$skip') === '50');
+  await rows.getByRole('button', { name: 'Next page' }).click();
+  await page2Response;
+  await expect(rows.getByText('Showing 51–100 of 120 rows')).toBeVisible();
+  await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 2 of 3');
+  const page3Response = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$skip') === '100');
+  await rows.getByRole('button', { name: 'Next page' }).click();
+  await page3Response;
+  await expect(rows.getByText('Showing 101–120 of 120 rows')).toBeVisible();
+  await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 3 of 3');
+  await expect(rows.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  await expect(rows.getByRole('button', { name: 'Previous page' })).toBeEnabled();
+
+  const resizeResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$top') === '25');
+  await rows.getByLabel('Rows per page').selectOption('25');
+  await resizeResponse;
+  await expect(rows.getByText('Showing 1–25 of 120 rows')).toBeVisible();
+  await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 1 of 5');
+  expect(requests.at(-1).search.get('$skip')).toBe('0');
+});
+
+test('Paid Rows quick chips and currency filter apply on the server, clear, and offer no free-text search', async ({ page }) => {
+  const rowsData = [
+    { ...paidRow(0), company_code: 'S001', entry_class: 'VENDOR_PAYMENT', basis: 'DOCUMENT', currency: 'BHD' },
+    { ...paidRow(1), company_code: 'S002', entry_class: 'NON_CASH_21', basis: 'LOCAL', currency: 'JPY' },
+    { ...paidRow(2), company_code: 'S001', entry_class: 'VENDOR_PAYMENT', basis: 'LOCAL', currency: 'JPY' },
+  ];
+  const { requests } = await mockPaid(page, { rows: rowsData });
+  await openPaid(page, { allCompanies: true });
+  const panel = page.getByRole('region', { name: 'Paid report' });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByText(/No free-text search: the service has no text-search contract for these rows/)).toBeVisible();
+  await expect(rows.getByRole('searchbox')).toHaveCount(0);
+  await expect(rows.getByRole('textbox')).toHaveCount(0);
+  await expect(rows.getByText('Showing 1–3 of 3 rows')).toBeVisible();
+  const before = requests.filter(({ path }) => path.endsWith('/Lines')).length;
+
+  await applyPaidSlice(page, rows);
+  expect(requests.filter(({ path }) => path.endsWith('/Lines')).length).toBe(before);
+  const applied = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$filter')
+      === "month ge '2026-01' and month le '2026-02' and company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'BHD' and entry_class eq 'VENDOR_PAYMENT'");
+  await rows.getByRole('button', { name: 'Apply filters' }).click();
+  const appliedUrl = new URL((await applied).url());
+  expect(appliedUrl.searchParams.get('companies')).toBe('all');
+  await expect(rows.getByText(/Applied filters: Company: S001 · Basis: Document · Currency: BHD · Entry class: VENDOR_PAYMENT\./)).toBeVisible();
+  await expect(rows.getByRole('group', { name: 'Currency filter' }).getByRole('button', { name: 'BHD', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  const cleared = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === "month ge '2026-01' and month le '2026-02'");
+  await rows.getByRole('button', { name: 'Clear filters' }).click();
+  await cleared;
+  await expect(rows.getByText(/Applied filters: none\./)).toBeVisible();
+  await expect(rows.getByRole('group', { name: 'Company filter' }).getByRole('button', { name: 'S001', exact: true })).toHaveAttribute('aria-pressed', 'false');
+
+  await rows.getByRole('group', { name: 'Basis filter' }).getByRole('button', { name: 'Local' }).click();
+  await rows.getByRole('group', { name: 'Currency filter' }).getByRole('button', { name: 'JPY', exact: true }).click();
+  const local = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === "month ge '2026-01' and month le '2026-02' and basis eq 'LOCAL' and currency eq 'JPY'");
+  await rows.getByRole('button', { name: 'Apply filters' }).click();
+  const localUrl = new URL((await local).url());
+  expect(localUrl.searchParams.get('$filter')).not.toContain('currency_document');
+  expect(localUrl.searchParams.get('$filter')).not.toContain('currency_local');
+});
+
+test('Paid Rows request errors are shown in the table and Retry recovers', async ({ page }) => {
+  const rowsData = createPaidRows(2);
+  let calls = 0;
+  await page.route(/\/odata\/v4\/paid\//, async (route) => {
+    const url = new URL(route.request().url());
+    const path = decodeURIComponent(url.pathname);
+    if (!path.endsWith('/Lines')) return route.continue();
+    calls += 1;
+    if (calls === 2) {
+      return route.fulfill({
+        status: 503, contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'Service temporarily unavailable', code: 'Unavailable' } }),
+      });
+    }
+    const skip = Number(url.searchParams.get('$skip') ?? 0);
+    const top = Number(url.searchParams.get('$top') ?? 50);
+    return route.fulfill({ json: { '@odata.count': rowsData.length, value: rowsData.slice(skip, skip + top) } });
+  });
+  await openPaid(page);
+  const panel = page.getByRole('region', { name: 'Paid report' });
+  await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  const alert = rows.getByRole('alert');
+  await expect(alert).toContainText('Paid rows could not be loaded: Service temporarily unavailable.');
+  await expect(rows.locator('tbody tr')).toHaveCount(0);
+  await alert.getByRole('button', { name: 'Retry rows' }).click();
+  await expect(rows.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
+  await expect(rows.getByRole('alert')).toHaveCount(0);
+  await expect(rows.getByText('Showing 1–2 of 2 rows')).toBeVisible();
+});
+
+test('a late Lines response from the previous sort cannot overwrite the new sort', async ({ page }) => {
+  await page.addInitScript(() => {
+    globalThis.paidAbortedOrders = [];
+    const originalFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (input, options) => {
+      if (typeof input === 'string' && input.startsWith('odata/v4/paid/Lines?')) {
+        const order = new URL(input, globalThis.location.href).searchParams.get('$orderby');
+        if (order?.startsWith('month desc')) {
+          options?.signal?.addEventListener('abort', () => globalThis.paidAbortedOrders.push(order), { once: true });
+        }
+      }
+      return originalFetch(input, options);
+    };
+  });
+  const rowsData = createPaidRows(6);
+  let startHeld;
+  const heldStarted = new Promise((resolve) => { startHeld = resolve; });
+  let releaseHeld;
+  const heldGate = new Promise((resolve) => { releaseHeld = resolve; });
+  await page.route(/\/odata\/v4\/paid\//, async (route) => {
+    const url = new URL(route.request().url());
+    const path = decodeURIComponent(url.pathname);
+    if (!path.endsWith('/Lines')) return route.continue();
+    const skip = Number(url.searchParams.get('$skip') ?? 0);
+    const top = Number(url.searchParams.get('$top') ?? 50);
+    const order = url.searchParams.get('$orderby') ?? '';
+    if (order.startsWith('month desc')) {
+      startHeld();
+      await heldGate;
+      try {
+        await route.fulfill({
+          json: {
+            '@odata.count': 1,
+            value: [{ ...rowsData[0], payment_key: '9999999999', line_key: '999', event_key: '9999999999' }],
+          },
+        });
+      } catch { /* Navigation aborted the in-flight browser request. */ }
+      return;
+    }
+    await route.fulfill({ json: { '@odata.count': rowsData.length, value: rowsData.slice(skip, skip + top) } });
+  });
+  await openPaid(page);
+  const panel = page.getByRole('region', { name: 'Paid report' });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toBeVisible();
+  const monthAsc = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$orderby')?.startsWith('month,'));
+  await rows.getByRole('button', { name: 'Month' }).click();
+  await monthAsc;
+  await rows.getByRole('button', { name: 'Month' }).click();
+  await heldStarted;
+  const companySort = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$orderby')?.startsWith('company_code,'));
+  await rows.getByRole('button', { name: 'Company' }).click();
+  await companySort;
+  await expect.poll(() => page.evaluate(() => globalThis.paidAbortedOrders.length)).toBeGreaterThan(0);
+  releaseHeld();
+  await expect(panel.getByText('9999999999')).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
 });

@@ -18,13 +18,92 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // of company_code, a field on every service's rows, so every service
 // re-queries the server with a $filter. Clearing the slice restores the
 // unfiltered reads. Exports always cover the full company scope.
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
+import { decodeGroupKey, encodeGroupKey } from '../../po-ageing-key.js';
+import { parseSlice, serializeSlice } from '../../report-slice.js';
 import styles from './styles.js';
 
 const PAGE_SIZE = 200;
 const CHART_PREVIEW_SIZE = 8;
 const PO_OVERVIEW_NOTES = notesFor('po-overview');
+const PO_AGEING_SERVICE = 'odata/v4/po-ageing/';
+const AGE_PAGE_SIZE = 25;
+const AGE_SORTS = ['service', 'bucket'];
+const AGE_LIST_STORAGE = 'jod-po-overview-age-list';
+const AGE_COLUMN_COUNT = 9;
+
+function parsedRoute(routeSlice) {
+  const parsed = parseSlice(routeSlice ?? '');
+  return {
+    company: typeof parsed.company === 'string' ? parsed.company : null,
+    ageGroup: typeof parsed.ageGroup === 'string' ? parsed.ageGroup : null,
+  };
+}
+
+function sliceText(company, ageGroup) {
+  const next = {};
+  if (company) next.company = company;
+  if (ageGroup) next.ageGroup = ageGroup;
+  return serializeSlice(next) || null;
+}
+
+function listStateKey(view) {
+  try {
+    const location = window.location;
+    const path = `${location.pathname}${location.hash.split('?')[0]}`;
+    return `${AGE_LIST_STORAGE}:${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${path}`;
+  } catch {
+    return `${AGE_LIST_STORAGE}:${view?.companies ?? ''}`;
+  }
+}
+
+function readListState(view) {
+  try {
+    const raw = window.sessionStorage.getItem(listStateKey(view));
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return null;
+    const filters = saved.filters && typeof saved.filters === 'object'
+      && typeof saved.filters.company_code === 'string'
+      && /^[A-Za-z0-9]{1,4}$/.test(saved.filters.company_code)
+      ? {
+        company_code: saved.filters.company_code,
+        label: typeof saved.filters.label === 'string' ? saved.filters.label : `Company ${saved.filters.company_code}`,
+      }
+      : null;
+    return {
+      filters,
+      tab: saved.tab === 'rows' || saved.tab === 'exports' ? saved.tab : 'overview',
+      expandedGroup: typeof saved.expandedGroup === 'string' ? saved.expandedGroup : null,
+      sort: AGE_SORTS.includes(saved.sort) ? saved.sort : 'service',
+      page: Number.isInteger(saved.page) && saved.page >= 0 ? saved.page : 0,
+      scroll: typeof saved.scroll === 'number' && Number.isFinite(saved.scroll) && saved.scroll >= 0 ? saved.scroll : 0,
+      focusTarget: typeof saved.focusTarget === 'string' ? saved.focusTarget : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeListState(view, saved) {
+  try {
+    window.sessionStorage.setItem(listStateKey(view), JSON.stringify(saved));
+  } catch {
+    // Saving list state is a convenience; storage may be unavailable.
+  }
+}
+
+function focusByTarget(target) {
+  if (!target || typeof document === 'undefined') return false;
+  for (const node of document.querySelectorAll('[data-focus-id]')) {
+    if (node.getAttribute('data-focus-id') === target) {
+      node.focus();
+      return true;
+    }
+  }
+  return false;
+}
 const KEYS = ['counts', 'commitment', 'ageing', 'lifecycle'];
 const EMPTY = { loading: true, loadingMore: null, data: null, error: null };
 const LISTS = {
@@ -161,6 +240,133 @@ function Table({ label, rows, columns, rowKey }) {
         <td key={key} className={key === 'open_commitment' || key === 'document_net' || key === 'po_headers' || key === 'po_lines' || key === 'line_count' || key === 'lines' || key === 'included_lines' || key === 'lines_outside_window' ? 'po-overview-number' : ''}>{format ? format(row) : valueText(row[key])}</td>)}</tr>)}</tbody>
     </table>
   </div>;
+}
+
+function groupLabel(row) {
+  return `${row.company_code} ${row.basis} ${row.currency} ${row.category} ${row.bucket}`;
+}
+
+function groupKeyFor(row, version) {
+  return encodeGroupKey({
+    measure: 'commitment-ageing',
+    company_code: textOfKey(row.company_code),
+    basis: textOfKey(row.basis),
+    currency: textOfKey(row.currency),
+    category: textOfKey(row.category),
+    bucket: textOfKey(row.bucket),
+    version: Number.isSafeInteger(row.version) ? row.version : version,
+  });
+}
+
+function textOfKey(value) {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+function sortedAgeGroups(rows, version, sort) {
+  const entries = rows.map((row) => ({ row, key: groupKeyFor(row, version) }));
+  if (sort === 'bucket') {
+    entries.sort((a, b) => {
+      const fields = ['bucket', 'company_code', 'basis', 'currency', 'category'];
+      for (const field of fields) {
+        const left = textOfKey(a.row[field]);
+        const right = textOfKey(b.row[field]);
+        if (left < right) return -1;
+        if (left > right) return 1;
+      }
+      return 0;
+    });
+  }
+  return entries;
+}
+
+function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, onSort, page, onPage }) {
+  const entries = sortedAgeGroups(rows, version, sort);
+  const total = entries.length;
+  const pageCount = Math.max(1, Math.ceil(total / AGE_PAGE_SIZE));
+  const currentPage = Math.min(Math.max(0, page), pageCount - 1);
+  const shown = entries.slice(currentPage * AGE_PAGE_SIZE, currentPage * AGE_PAGE_SIZE + AGE_PAGE_SIZE);
+  if (!total) return <></>;
+  return <>
+    <div className="po-overview-age-tools">
+      <label className="po-overview-age-sort">Sort age groups{' '}
+        <select value={sort} onChange={(event) => onSort(event.target.value)} data-focus-id="po-age-sort">
+          <option value="service">Service order</option>
+          <option value="bucket">Age bucket</option>
+        </select>
+      </label>
+      {total > AGE_PAGE_SIZE && (
+        <div className="po-overview-age-pages" role="group" aria-label="Age group pages">
+          <button type="button" disabled={currentPage === 0} onClick={() => onPage(currentPage - 1)}
+            data-focus-id="po-age-page-prev">Previous page</button>
+          <span>Page {currentPage + 1} of {pageCount}</span>
+          <button type="button" disabled={currentPage >= pageCount - 1} onClick={() => onPage(currentPage + 1)}
+            data-focus-id="po-age-page-next">Next page</button>
+        </div>
+      )}
+    </div>
+    <div className="po-overview-table-wrap" role="region" aria-label="Commitment Ageing groups" tabIndex="0" onKeyDown={scrollTable}>
+      <table className="po-overview-table po-overview-age-table">
+        <caption className="visually-hidden">Open commitment by company, basis, currency, category and age bucket, with group actions</caption>
+        <thead><tr>
+          <th scope="col">Group</th><th scope="col">Company</th><th scope="col">Basis</th><th scope="col">Currency</th>
+          <th scope="col">Category</th><th scope="col">Age bucket</th><th scope="col">Exact open commitment</th>
+          <th scope="col">Lines</th><th scope="col">Actions</th>
+        </tr></thead>
+        <tbody>{shown.map(({ row, key }) => {
+          const label = groupLabel(row);
+          const expanded = key !== null && expandedGroup === key;
+          const factsId = expanded ? `age-group-facts-${key}` : undefined;
+          return <Fragment key={key ?? label}>
+            <tr>
+              <td><button type="button" className="po-overview-age-expand" aria-expanded={expanded}
+                aria-controls={factsId} aria-label={`${expanded ? 'Collapse' : 'Expand'} group ${label}`}
+                data-focus-id={key ? `po-age-toggle:${key}` : undefined}
+                onClick={() => key && onToggle(key)}>{expanded ? 'Collapse' : 'Expand'}</button></td>
+              <td>{valueText(row.company_code)}</td><td>{valueText(row.basis)}</td><td>{valueText(row.currency)}</td>
+              <td>{valueText(row.category)}</td><td>{valueText(row.bucket)}</td>
+              <td className="po-overview-number">{valueText(row.open_commitment)}</td>
+              <td className="po-overview-number">{valueText(row.lines)}</td>
+              <td>{key ? <button type="button" className="po-overview-age-view"
+                aria-label={`View those POs for ${label}`}
+                data-focus-id={`po-age-view:${key}`}
+                onClick={(event) => onView(row, key, event)}>View those POs</button>
+                : <span className="po-overview-hint">Group identity unavailable</span>}</td>
+            </tr>
+            {expanded && <tr className="po-overview-age-facts-row">
+              <td colSpan={AGE_COLUMN_COUNT} id={factsId}>
+                <div className="po-overview-age-facts">
+                  <p><strong>Group facts:</strong> {valueText(row.lines)} {String(row.lines) === '1' ? 'line' : 'lines'} in age bucket {valueText(row.bucket)}; open commitment {valueText(row.open_commitment)} {valueText(row.currency)} on {valueText(row.basis)} basis.</p>
+                  <p>Detail shows the matching published line list for this company. PO item text, supplier, quantities and invoice/receipt history are not published in this mart, and the per-company line list is capped.</p>
+                </div>
+              </td>
+            </tr>}
+          </Fragment>;
+        })}</tbody>
+      </table>
+    </div>
+  </>;
+}
+
+function AgeingLinesTable({ rows }) {
+  if (!rows.length) return <p role="status" className="po-overview-status">No matching published lines were returned for this group. Absence is not shown as zero; the published line list may be capped.</p>;
+  return <>
+    <p className="po-overview-hint">Document and line keys appear in this table body only and are never put in the URL.</p>
+    <div className="po-overview-table-wrap" role="region" aria-label="Ageing line list" tabIndex="0" onKeyDown={scrollTable}>
+      <table className="po-overview-table">
+        <caption className="visually-hidden">Published commitment-ageing lines matching this group, with exact open document and local amounts</caption>
+        <thead><tr>
+          <th scope="col">Document</th><th scope="col">Line</th><th scope="col">Document date</th><th scope="col">Age days</th>
+          <th scope="col">Open document</th><th scope="col">Document currency</th><th scope="col">Open local</th><th scope="col">Local currency</th>
+        </tr></thead>
+        <tbody>{rows.map((row) => <tr key={`${row.document_key}|${row.line_key}`}>
+          <td>{valueText(row.document_key)}</td><td>{valueText(row.line_key)}</td><td>{valueText(row.document_date)}</td>
+          <td className="po-overview-number">{valueText(row.age_days)}</td>
+          <td className="po-overview-number">{valueText(row.open_document)}</td><td>{valueText(row.currency_document)}</td>
+          <td className="po-overview-number">{valueText(row.open_local)}</td><td>{valueText(row.currency_local)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </>;
 }
 
 function countInteger(value) {
@@ -366,16 +572,154 @@ function AppliedScope({ companies, dashboardDates, scopeText }) {
   );
 }
 
-function Page({ view }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const initialRoute = parsedRoute(routeSlice);
+  const initialTab = routeTab === 'rows' || routeTab === 'exports' ? routeTab : 'overview';
   const [states, setStates] = useState(INITIAL);
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
-  const [slice, setSlice] = useState(null);
+  const [tab, setTab] = useState(initialTab);
+  const [slice, setSlice] = useState(() => (initialRoute.company
+    ? { company_code: initialRoute.company, label: `Company ${initialRoute.company}` }
+    : null));
+  const [ageGroupRaw, setAgeGroupRaw] = useState(() => initialRoute.ageGroup);
+  const [expandedGroup, setExpandedGroup] = useState(null);
+  const [ageSort, setAgeSort] = useState('service');
+  const [agePage, setAgePage] = useState(0);
+  const [detail, setDetail] = useState({ key: null, loading: false, data: null, error: null });
+  const [detailReload, setDetailReload] = useState(0);
   const controllers = useRef({});
   const generations = useRef(Object.fromEntries(KEYS.map((key) => [key, 0])));
+  const detailController = useRef(null);
+  const detailHeadingRef = useRef(null);
+  const lastRouteRef = useRef({ tab: initialTab, company: initialRoute.company, ageGroup: initialRoute.ageGroup });
+  const pendingRestoreRef = useRef(null);
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
   const setOne = (key, change) => setStates((current) => ({ ...current, [key]: typeof change === 'function' ? change(current[key]) : { ...current[key], ...change } }));
+
+  function applySavedListState(saved) {
+    setSlice((current) => {
+      if (!saved.filters) return current === null ? current : null;
+      if (current?.company_code === saved.filters.company_code) return current;
+      return { ...saved.filters };
+    });
+    setTab(saved.tab);
+    setExpandedGroup(saved.expandedGroup);
+    setAgeSort(saved.sort);
+    setAgePage(saved.page);
+    pendingRestoreRef.current = { scroll: saved.scroll, focusTarget: saved.focusTarget };
+  }
+
+  function restoreListState() {
+    const saved = readListState(view);
+    if (saved) applySavedListState(saved);
+  }
+
+  function updateRouteState(nextTab, company, ageGroup) {
+    const normalizedTab = nextTab === 'rows' || nextTab === 'exports' ? nextTab : 'overview';
+    lastRouteRef.current = { tab: normalizedTab, company: company ?? null, ageGroup: ageGroup ?? null };
+    onRouteState?.({ tab: normalizedTab === 'overview' ? null : normalizedTab, slice: sliceText(company, ageGroup) });
+    return normalizedTab;
+  }
+
+  // The hash slice/tab are the route state: direct links, browser Back and
+  // Forward update the list or the ageing detail view, and Back to the list
+  // restores the list state saved before opening a group.
+  useEffect(() => {
+    const nextTab = routeTab === 'rows' || routeTab === 'exports' ? routeTab : 'overview';
+    const next = parsedRoute(routeSlice);
+    const previous = lastRouteRef.current;
+    if (previous.tab === nextTab && previous.company === next.company && previous.ageGroup === next.ageGroup) return;
+    lastRouteRef.current = { tab: nextTab, company: next.company, ageGroup: next.ageGroup };
+    setTab(nextTab);
+    setSlice((current) => {
+      if (!next.company) return current === null ? current : null;
+      if (current?.company_code === next.company) return current;
+      return { company_code: next.company, label: `Company ${next.company}` };
+    });
+    setAgeGroupRaw(next.ageGroup);
+    if (previous.ageGroup !== null && next.ageGroup === null) restoreListState();
+  }, [routeTab, routeSlice]);
+
+  // One group detail fetch, pinned to the group key's version. A 409 keeps
+  // the last-good lines on screen and never silently switches to newer numbers.
+  useEffect(() => {
+    if (!ageGroupRaw) {
+      detailController.current?.abort();
+      setDetail({ key: null, loading: false, data: null, error: null });
+      return undefined;
+    }
+    const decoded = decodeGroupKey(ageGroupRaw);
+    if (!decoded) {
+      detailController.current?.abort();
+      setDetail({ key: ageGroupRaw, loading: false, data: null, error: { kind: 'invalid' } });
+      return undefined;
+    }
+    const controller = new AbortController();
+    detailController.current?.abort();
+    detailController.current = controller;
+    const key = ageGroupRaw;
+    setDetail((previous) => ({
+      key,
+      loading: true,
+      data: previous.key === key ? previous.data : null,
+      error: null,
+    }));
+    const url = `${PO_AGEING_SERVICE}detail(companies=${text(view.companies)},group=${text(key)},expected_version=${decoded.version})`;
+    fetch(url, { signal: controller.signal }).then(async (response) => {
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const code = body.error?.code;
+        const conflict = response.status === 409 || code === 'VersionChanged';
+        throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+          status: response.status, code, conflict,
+        });
+      }
+      if (controller.signal.aborted || detailController.current !== controller) return;
+      setDetail({ key, loading: false, data: body, error: null });
+    }).catch((error) => {
+      if (controller.signal.aborted || detailController.current !== controller) return;
+      if (error?.name === 'AbortError') return;
+      const kind = error.conflict ? 'conflict' : error.status === 404 ? 'missing' : 'error';
+      setDetail((previous) => ({
+        key,
+        loading: false,
+        data: previous.key === key ? previous.data : null,
+        error: { kind, message: error.message },
+      }));
+    });
+    return () => { controller.abort(); };
+  }, [ageGroupRaw, view.companies, detailReload]);
+
+  useEffect(() => {
+    if (!ageGroupRaw) return undefined;
+    const frame = requestAnimationFrame(() => detailHeadingRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [ageGroupRaw]);
+
+  // After returning to the list, restore the saved scroll position and focus
+  // target once the list rows are on screen.
+  useEffect(() => {
+    if (ageGroupRaw !== null) return undefined;
+    const pending = pendingRestoreRef.current;
+    if (!pending || states.ageing.loading || !states.ageing.data) return undefined;
+    let cancelled = false;
+    let attempts = 0;
+    let frame = 0;
+    const apply = () => {
+      if (cancelled) return;
+      try { window.scrollTo(0, pending.scroll ?? 0); } catch { /* window scroll unavailable */ }
+      const found = focusByTarget(pending.focusTarget);
+      if (!found && attempts < 12) {
+        attempts += 1;
+        frame = requestAnimationFrame(apply);
+        return;
+      }
+      pendingRestoreRef.current = null;
+    };
+    frame = requestAnimationFrame(apply);
+    return () => { cancelled = true; cancelAnimationFrame(frame); };
+  }, [ageGroupRaw, states.ageing.loading, states.ageing.data, expandedGroup, ageSort, agePage]);
 
   useEffect(() => {
     let active = true;
@@ -442,15 +786,52 @@ function Page({ view }) {
   function applySlice(companyCode) {
     setSlice({ company_code: companyCode, label: `Company ${companyCode}` });
     setTab('rows');
+    setAgeGroupRaw(null);
+    updateRouteState('rows', companyCode, null);
   }
 
   function onSliceChange(next) {
     setSlice(next);
+    updateRouteState(tab, next?.company_code ?? null, null);
+  }
+
+  function changeTab(next) {
+    const normalizedTab = next === 'rows' || next === 'exports' ? next : 'overview';
+    setTab(normalizedTab);
+    updateRouteState(normalizedTab, slice?.company_code ?? null, ageGroupRaw);
+  }
+
+  function openGroup(row, key, event) {
+    const focusTarget = event?.currentTarget?.getAttribute?.('data-focus-id') ?? null;
+    writeListState(view, {
+      filters: slice ? { company_code: slice.company_code, label: slice.label } : null,
+      tab,
+      expandedGroup,
+      sort: ageSort,
+      page: agePage,
+      scroll: typeof window !== 'undefined' ? window.scrollY : 0,
+      focusTarget,
+    });
+    const companyCode = slice?.company_code ?? null;
+    setAgeGroupRaw(key);
+    setDetail({ key, loading: true, data: null, error: null });
+    lastRouteRef.current = { tab, company: companyCode, ageGroup: key };
+    onRouteState?.({ tab: tab === 'overview' ? null : tab, slice: sliceText(companyCode, key) });
+  }
+
+  function backToList() {
+    const saved = readListState(view);
+    const nextTab = saved?.tab ?? tab;
+    const companyCode = saved?.filters?.company_code ?? slice?.company_code ?? null;
+    lastRouteRef.current = { tab: nextTab, company: companyCode, ageGroup: null };
+    setAgeGroupRaw(null);
+    setDetail({ key: null, loading: false, data: null, error: null });
+    if (saved) applySavedListState(saved);
+    onRouteState?.({ tab: nextTab === 'overview' ? null : nextTab, slice: sliceText(companyCode, null) });
   }
 
   const ageColumns = {
     coverage: [['company_code', 'Company'], ['business_date', 'Business date'], ['time_zone', 'Time zone'], ['metric_revision', 'Revision'], ['max_lookback_days', 'Look-back days'], ['categories', 'Categories'], ['included_states', 'Included states'], ['included_lines', 'Included lines'], ['lines_outside_window', 'Outside-window lines'], ['lines_truncated', 'Line list truncated']],
-    groups: [['company_code', 'Company'], ['basis', 'Basis'], ['currency', 'Currency'], ['category', 'Category'], ['bucket', 'Age bucket'], ['open_commitment', 'Exact open commitment'], ['lines', 'Lines']],
   };
   const makeMore = (key, entity, data, slot) => data.version !== null && data[slot].more && <More name={entity} loading={states[key].loadingMore === entity} disabled={!!states[key].loadingMore} onClick={() => loadMore(key, entity)} />;
   const scopeText = 'The dashboard date range is not applied to these date-free services.';
@@ -469,12 +850,16 @@ function Page({ view }) {
     {data.more && <More name="groups" loading={states.commitment.loadingMore === 'Groups'} disabled={!!states.commitment.loadingMore} onClick={() => loadMore('commitment', 'Groups')} />}
   </>;
   const ageingContent = (data) => <>
-    <p className="po-overview-hint">Outside-window lines may be older or future-dated. Amounts and counts remain separate by company, basis, currency, category, and bucket.</p>
+    <p className="po-overview-hint">Outside-window lines may be older or future-dated. Amounts and counts remain separate by company, basis, currency, category, and bucket. Each group can open its matching published PO lines; the line list is the capped published prefix per company, not the full PO line record.</p>
     <h3>Snapshot coverage</h3>
     <Table label="Commitment Ageing coverage" rows={data.coverage.rows} rowKey={(row) => row.company_code} columns={ageColumns.coverage} />
     {makeMore('ageing', 'Coverage', data, 'coverage')}
     <h3>Open commitment by age bucket</h3>
-    <Table label="Commitment Ageing groups" rows={data.groups.rows} rowKey={(row) => `${row.company_code}|${row.basis}|${row.currency}|${row.category}|${row.bucket}`} columns={ageColumns.groups} />
+    {data.groups.rows.length === 0
+      ? <p role="status" className="po-overview-status">No rows were returned. Publication status and measures are unknown; an empty result does not mean zero.</p>
+      : <AgeingGroups rows={data.groups.rows} version={data.version} expandedGroup={expandedGroup}
+        onToggle={setExpandedGroup} onView={openGroup} sort={ageSort}
+        onSort={(next) => { setAgeSort(next); setAgePage(0); }} page={agePage} onPage={setAgePage} />}
     {makeMore('ageing', 'Groups', data, 'groups')}
   </>;
   const lifecycleContent = (data) => <>
@@ -533,7 +918,7 @@ function Page({ view }) {
 
   const ageingCard = <Card name="Age of open POs" title="Age of open POs" level={3}
     loadingName="age of open POs"
-    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. The supporting PO line list is not available yet, so this page cannot yet open those POs.`}
+    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. Each group opens its matching published PO lines from the capped per-company line list.`}
     asOf={ageingAsOf} calculation={CALC.ageing} state={states.ageing} retry={retry}
     preview={(data) => `Coverage: ${firstPage(data.coverage.rows, 'company row', 'company rows')} Groups: ${firstPage(data.groups.rows, 'age group', 'age groups')}`}
     rowCounts={(data) => data.coverage.rows.length + data.groups.rows.length} slice={slice}>
@@ -623,6 +1008,73 @@ function Page({ view }) {
     );
   }
 
+  function renderDetail() {
+    const data = detail.data;
+    const coverage = data?.coverage ?? null;
+    const conflict = detail.error?.kind === 'conflict';
+    const missing = detail.error?.kind === 'missing' || detail.error?.kind === 'invalid';
+    return (
+      <section className="po-overview po-overview-detail" aria-label="PO ageing detail">
+        <div className="po-overview-detail-head">
+          <div>
+            <p className="eyebrow">Procurement / PO Overview / Age of open POs</p>
+            <h2 ref={detailHeadingRef} tabIndex={-1}>{data
+              ? `Ageing lines for ${valueText(data.company_code)} · ${valueText(data.basis)} · ${valueText(data.currency)} · ${valueText(data.category)} · ${valueText(data.bucket)}`
+              : 'Ageing lines'}</h2>
+          </div>
+          <button type="button" className="po-overview-back" onClick={backToList} data-focus-id="po-ageing-back">Back to list</button>
+        </div>
+        {detail.loading && <p role="status" className="po-overview-status">Loading ageing lines…</p>}
+        {conflict && <p role="alert" className="po-overview-error">A newer snapshot is available - refresh{' '}
+          <button type="button" onClick={backToList}>Refresh list</button></p>}
+        {missing && <p role="alert" className="po-overview-error">This ageing group is not available for the selected company scope.</p>}
+        {detail.error && !conflict && !missing && <p role="alert" className="po-overview-error">Ageing lines could not be loaded.{' '}
+          <button type="button" onClick={() => setDetailReload((value) => value + 1)}>Retry detail</button></p>}
+        {data && <>
+          <section className="po-overview-card" aria-label="Group facts">
+            <div className="po-overview-card-head"><h3>Group facts</h3></div>
+            <dl className="po-overview-detail-facts">
+              <div><dt>Company</dt><dd>{valueText(data.company_code)}{data.company_name ? ` · ${valueText(data.company_name)}` : ''}</dd></div>
+              <div><dt>Basis</dt><dd>{valueText(data.basis)}</dd></div>
+              <div><dt>Currency</dt><dd>{valueText(data.currency)}</dd></div>
+              <div><dt>Category</dt><dd>{valueText(data.category)}</dd></div>
+              <div><dt>Age bucket</dt><dd>{valueText(data.bucket)}</dd></div>
+              <div><dt>Open commitment</dt><dd>{valueText(data.open_commitment)} {valueText(data.currency)}</dd></div>
+              <div><dt>Lines in group</dt><dd>{valueText(data.lines)}</dd></div>
+              <div><dt>Version</dt><dd>{valueText(data.version)}</dd></div>
+              <div><dt>As of</dt><dd>{valueText(data.as_of)}</dd></div>
+            </dl>
+            <button type="button" className="po-overview-more" onClick={() => setDetailReload((value) => value + 1)}
+              disabled={detail.loading}>Refresh lines</button>
+          </section>
+          <section className="po-overview-card" aria-label="Snapshot coverage">
+            <div className="po-overview-card-head"><h3>Snapshot coverage</h3></div>
+            {coverage ? <dl className="po-overview-detail-facts">
+              <div><dt>Business date</dt><dd>{valueText(coverage.business_date)}</dd></div>
+              <div><dt>Time zone</dt><dd>{valueText(coverage.time_zone)}</dd></div>
+              <div><dt>Metric revision</dt><dd>{valueText(coverage.metric_revision)}</dd></div>
+              <div><dt>Look-back days</dt><dd>{valueText(coverage.max_lookback_days)}</dd></div>
+              <div><dt>Categories</dt><dd>{valueText(coverage.categories)}</dd></div>
+              <div><dt>Included states</dt><dd>{valueText(coverage.included_states)}</dd></div>
+              <div><dt>Included lines</dt><dd>{valueText(coverage.included_lines)}</dd></div>
+              <div><dt>Outside-window lines</dt><dd>{valueText(coverage.lines_outside_window)}</dd></div>
+              <div><dt>Line list truncated</dt><dd>{coverage.lines_truncated ? 'Yes' : 'No'}</dd></div>
+            </dl> : <p role="status" className="po-overview-status">No coverage was returned for this group; publication state is unknown.</p>}
+            {coverage?.lines_truncated && <p className="po-overview-hint">The published line list for this company is capped; lines beyond the sorted prefix are not available in this detail.</p>}
+            <p className="po-overview-hint">Shows the published commitment-ageing line list only. PO item text, supplier, quantities and invoice/receipt history are not published in this data.</p>
+          </section>
+          <section className="po-overview-card" aria-label="Matching PO ageing lines">
+            <div className="po-overview-card-head"><h3>Matching PO ageing lines</h3></div>
+            <AgeingLinesTable rows={data.rows ?? []} />
+          </section>
+        </>}
+      </section>
+    );
+  }
+  if (ageGroupRaw !== null) {
+    return <><style>{styles}</style>{renderDetail()}</>;
+  }
+
   return (
     <>
       <style>{styles}</style>
@@ -634,7 +1086,7 @@ function Page({ view }) {
         scopeBar={<AppliedScope companies={companies} dashboardDates={dashboardDates} scopeText={scopeText} />}
         headline={<FrontDoorHeadline states={states} />}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={changeTab}
         slice={slice}
         onSliceChange={onSliceChange}
         sliceLabel={slice?.label}

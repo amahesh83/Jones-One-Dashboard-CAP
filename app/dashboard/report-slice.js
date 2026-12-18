@@ -10,12 +10,14 @@ export const SLICE_KEYS = Object.freeze([
   'currency',
   'origin',
   'bucket',
+  'ageGroup',
 ]);
 
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 const COMPANY_PATTERN = /^[A-Z0-9]{1,4}$/;
 const CURRENCY_PATTERN = /^[A-Z]{3}$/;
 const BUCKET_PATTERN = /^[A-Z_]{1,24}$/;
+const AGE_GROUP_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
 
 const validators = new Map([
   ['month', (value) => typeof value === 'string' && MONTH_PATTERN.test(value)],
@@ -24,6 +26,7 @@ const validators = new Map([
   ['currency', (value) => typeof value === 'string' && CURRENCY_PATTERN.test(value)],
   ['origin', (value) => value === 'PO' || value === 'NON_PO'],
   ['bucket', (value) => typeof value === 'string' && BUCKET_PATTERN.test(value)],
+  ['ageGroup', (value) => typeof value === 'string' && AGE_GROUP_PATTERN.test(value)],
 ]);
 
 // Build a clean plain object from an internal null-prototype map, in the

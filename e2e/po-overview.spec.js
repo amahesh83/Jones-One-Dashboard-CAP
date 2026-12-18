@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { decodeGroupKey, encodeGroupKey } from '../app/dashboard/po-ageing-key.js';
 
 const counts = [
   { version: 7, company_code: 'S001', date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 2, po_lines: 5, company_name: 'Hidden synthetic company' },
@@ -36,13 +37,27 @@ function deferred() {
   return { wait: new Promise((resolve) => { release = resolve; }), started: new Promise((resolve) => { started = resolve; }), release: () => release(), start: () => started() };
 }
 
-async function mockServices(page, { data = fixtures, empty = false, onList } = {}) {
+async function mockServices(page, { data = fixtures, empty = false, onList, onDetail } = {}) {
   const reads = []; const exports = [];
-  await page.route(/\/odata\/v4\/(po-counts|open-commitment|commitment-ageing|lifecycle)\//, async (route) => {
+  await page.route(/\/odata\/v4\/(po-counts|open-commitment|commitment-ageing|lifecycle|po-ageing)\//, async (route) => {
     const url = new URL(route.request().url());
     const parts = url.pathname.split('/').filter(Boolean);
     const endpoint = decodeURIComponent(parts.at(-1)).split('(')[0];
     const serviceEndpoint = `${parts.at(-2)}/${endpoint}`;
+    if (serviceEndpoint === 'po-ageing/detail') {
+      reads.push({ key: 'poAgeingDetail', url: url.href, query: url.searchParams });
+      const override = await onDetail?.(url);
+      if (override) {
+        try {
+          return await route.fulfill(override.status
+            ? { status: override.status, contentType: 'application/json', body: JSON.stringify(override.json) }
+            : { json: override.json ?? override });
+        } catch { return; }
+      }
+      return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({
+        error: { code: 'NotFound', message: 'Ageing group not found' },
+      }) });
+    }
     if (endpoint.startsWith('export')) {
       exports.push({ path: decodeURIComponent(url.pathname), url: url.href });
       return route.fulfill({ status: 200, contentType: 'text/csv', body: 'synthetic export' });
@@ -124,9 +139,9 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await expect(panel.getByRole('region', { name: 'Receipt activity', exact: true }).getByRole('link', { name: 'Open the Received report' })).toHaveAttribute('href', '#/report/received');
   await expect(panel.getByRole('heading', { name: 'Age of open POs', exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/PO document date, not the promised delivery date/).first()).toBeVisible();
-  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/supporting PO line list is not available yet/)).toBeVisible();
-  await expect(panel.getByRole('link', { name: /View those POs/i })).toHaveCount(0);
-  await expect(panel.getByRole('button', { name: /View those POs/i })).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/capped per-company line list|capped published prefix/).first()).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByRole('button', { name: /View those POs for S001 DOCUMENT EUR PO 0-30/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByRole('button', { name: /View those POs/ })).toHaveCount(3);
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/As of 2026-12-10/)).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText(/As of: latest published snapshot/)).toBeVisible();
   await expect(panel.getByRole('region', { name: 'PO count coverage' }).getByText(/Service coverage: 2026-01-01 to 2026-03-31 \(publication coverage dates, not an as-of date\)/)).toBeVisible();
@@ -480,4 +495,272 @@ test('tabs keep exports separate and a company slice filters every service on th
   await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'Export PO count coverage CSV' })).toBeVisible();
   await expect(panel.getByText(/Service version 7/)).toBeVisible();
+});
+
+const DETAIL_LINE = {
+  document_key: '4500000099',
+  line_key: '00010',
+  document_date: '2026-01-05',
+  age_days: 41,
+  open_document: '-12.340000',
+  currency_document: 'EUR',
+  open_local: '-10.120000',
+  currency_local: 'GBP',
+};
+
+function detailForGroup(group) {
+  const coverage = ageCoverage.find((row) => row.company_code === group.company_code) ?? ageCoverage[0];
+  return {
+    version: group.version,
+    as_of: coverage.business_date,
+    company_code: group.company_code,
+    basis: group.basis,
+    currency: group.currency,
+    category: group.category,
+    bucket: group.bucket,
+    open_commitment: '-12.340000',
+    lines: 1,
+    coverage: {
+      business_date: coverage.business_date,
+      time_zone: coverage.time_zone,
+      metric_revision: coverage.metric_revision,
+      max_lookback_days: coverage.max_lookback_days,
+      categories: coverage.categories,
+      included_states: coverage.included_states,
+      included_lines: coverage.included_lines,
+      lines_outside_window: coverage.lines_outside_window,
+      lines_truncated: coverage.lines_truncated,
+    },
+    rows: [DETAIL_LINE],
+  };
+}
+
+function detailRequest(url) {
+  const decoded = decodeURIComponent(url.pathname);
+  const match = /\/po-ageing\/detail\(companies='([^']*)',group='([A-Za-z0-9_-]+)',expected_version=(\d+)\)/.exec(decoded);
+  if (!match) return null;
+  return { companies: match[1], key: match[2], group: decodeGroupKey(match[2]), expectedVersion: Number(match[3]) };
+}
+
+test('ageing group journey: View those POs opens the detail route and Back restores list state', async ({ page }) => {
+  const manyGroups = Array.from({ length: 30 }, (_, i) => ({
+    version: 12, company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', category: 'PO',
+    bucket: `B${String(i).padStart(2, '0')}`, open_commitment: `${i}.000000`, lines: 1,
+  }));
+  const mock = await mockServices(page, {
+    data: { ...fixtures, ageGroups: manyGroups },
+    onDetail: (url) => {
+      const request = detailRequest(url);
+      return request?.group ? { json: detailForGroup(request.group) } : null;
+    },
+  });
+  await openOverview(page);
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+  // Put a company filter on the list through the existing chart slice.
+  await panel.getByRole('region', { name: 'PO count coverage' })
+    .getByRole('button', { name: /S001 2 documents, Distinct eligible PO documents/ }).click();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
+
+  const ageing = page.getByRole('region', { name: 'Age of open POs' });
+  await ageing.getByLabel('Sort age groups').selectOption('bucket');
+  await ageing.getByRole('button', { name: 'Next page' }).click();
+  await expect(ageing.getByText('Page 2 of 2')).toBeVisible();
+  const expand = ageing.getByRole('button', { name: 'Expand group S001 DOCUMENT EUR PO B25' });
+  await expand.click();
+  const collapse = ageing.getByRole('button', { name: 'Collapse group S001 DOCUMENT EUR PO B25' });
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+  await expect(ageing.getByText(/Group facts:/)).toBeVisible();
+
+  const viewButton = ageing.getByRole('button', { name: 'View those POs for S001 DOCUMENT EUR PO B25' });
+  await viewButton.scrollIntoViewIfNeeded();
+  await viewButton.focus();
+  const scrollBefore = await page.evaluate(() => globalThis.scrollY);
+  expect(scrollBefore).toBeGreaterThan(0);
+  await viewButton.click();
+
+  const detail = page.getByRole('region', { name: 'PO ageing detail' });
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('heading', { name: 'Ageing lines for S001 · DOCUMENT · EUR · PO · B25' })).toBeVisible();
+  await expect(detail.getByRole('region', { name: 'Group facts' })).toContainText('12');
+  await expect(detail.getByRole('region', { name: 'Group facts' })).toContainText('2026-12-10');
+  await expect(detail.getByRole('region', { name: 'Snapshot coverage' })).toContainText('2026-12-10');
+  await expect(detail.getByRole('region', { name: 'Snapshot coverage' })).toContainText('open-ageing-v1');
+  const lines = detail.getByRole('region', { name: 'Ageing line list' });
+  await expect(lines.getByRole('cell', { name: '4500000099', exact: true })).toBeVisible();
+  await expect(lines.getByRole('cell', { name: '00010', exact: true })).toBeVisible();
+  await expect(lines.getByRole('cell', { name: '-12.340000', exact: true })).toBeVisible();
+  await expect(lines.getByRole('cell', { name: '-10.120000', exact: true })).toBeVisible();
+
+  const saved = await page.evaluate(() => {
+    const storage = globalThis.sessionStorage;
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key?.startsWith('jod-po-overview-age-list:')) return JSON.parse(storage.getItem(key));
+    }
+    return null;
+  });
+  expect(saved).toMatchObject({
+    tab: 'rows',
+    filters: { company_code: 'S001', label: 'Company S001' },
+    sort: 'bucket',
+    page: 1,
+  });
+  expect(saved.expandedGroup).toBeTruthy();
+  expect(saved.focusTarget).toMatch(/^po-age-view:/);
+  expect(saved.scroll).toBeGreaterThan(0);
+
+  const decodedHash = decodeURIComponent(await page.evaluate(() => globalThis.location.hash));
+  const sliceParam = (decodedHash.split('?')[1] ?? '').split('&').find((pair) => pair.startsWith('slice='));
+  expect(sliceParam).toBeTruthy();
+  const sliceParts = Object.fromEntries(sliceParam.slice('slice='.length).split(';').map((pair) => {
+    const at = pair.indexOf('=');
+    return [pair.slice(0, at), pair.slice(at + 1)];
+  }));
+  expect(sliceParts.company).toBe('S001');
+  expect(sliceParts.ageGroup).toMatch(/^[A-Za-z0-9_-]+$/);
+  expect(decodeGroupKey(sliceParts.ageGroup)).toEqual({
+    measure: 'commitment-ageing', company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR',
+    category: 'PO', bucket: 'B25', version: 12,
+  });
+  expect(decodedHash).not.toContain('4500000099');
+  expect(decodedHash).not.toMatch(/document_key|line_key/);
+
+  await detail.getByRole('button', { name: 'Back to list' }).click();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
+  const restored = page.getByRole('region', { name: 'Age of open POs' });
+  await expect(restored.getByLabel('Sort age groups')).toHaveValue('bucket');
+  await expect(restored.getByText('Page 2 of 2')).toBeVisible();
+  await expect(restored.getByText(/Group facts:/)).toBeVisible();
+  await expect(restored.getByRole('button', { name: 'Collapse group S001 DOCUMENT EUR PO B25' })).toHaveAttribute('aria-expanded', 'true');
+  const restoredView = restored.getByRole('button', { name: 'View those POs for S001 DOCUMENT EUR PO B25' });
+  await expect(restoredView).toBeFocused();
+  await expect.poll(() => page.evaluate(() => globalThis.scrollY)).toBe(saved.scroll);
+  expect(decodeURIComponent(await page.evaluate(() => globalThis.location.hash))).not.toContain('ageGroup=');
+  expect(mock.reads.some((read) => read.key === 'poAgeingDetail')).toBe(true);
+});
+
+test('browser Back from ageing detail restores filters, expanded group, sort, page, scroll and focus', async ({ page }) => {
+  const manyGroups = Array.from({ length: 30 }, (_, i) => ({
+    version: 12, company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', category: 'PO',
+    bucket: `B${String(i).padStart(2, '0')}`, open_commitment: `${i}.000000`, lines: 1,
+  }));
+  const mock = await mockServices(page, {
+    data: { ...fixtures, ageGroups: manyGroups },
+    onDetail: (url) => {
+      const request = detailRequest(url);
+      return request?.group ? { json: detailForGroup(request.group) } : null;
+    },
+  });
+  await openOverview(page);
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+  await panel.getByRole('region', { name: 'PO count coverage' })
+    .getByRole('button', { name: /S001 2 documents, Distinct eligible PO documents/ }).click();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
+
+  const ageing = page.getByRole('region', { name: 'Age of open POs' });
+  await ageing.getByLabel('Sort age groups').selectOption('bucket');
+  await ageing.getByRole('button', { name: 'Next page' }).click();
+  await expect(ageing.getByText('Page 2 of 2')).toBeVisible();
+  await ageing.getByRole('button', { name: 'Expand group S001 DOCUMENT EUR PO B25' }).click();
+  await expect(ageing.getByText(/Group facts:/)).toBeVisible();
+  const viewButton = ageing.getByRole('button', { name: 'View those POs for S001 DOCUMENT EUR PO B25' });
+  await viewButton.scrollIntoViewIfNeeded();
+  await viewButton.focus();
+  expect(await page.evaluate(() => globalThis.scrollY)).toBeGreaterThan(0);
+  await viewButton.click();
+
+  const detail = page.getByRole('region', { name: 'PO ageing detail' });
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('region', { name: 'Ageing line list' })
+    .getByRole('cell', { name: '4500000099', exact: true })).toBeVisible();
+  const saved = await page.evaluate(() => {
+    const storage = globalThis.sessionStorage;
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key?.startsWith('jod-po-overview-age-list:')) return JSON.parse(storage.getItem(key));
+    }
+    return null;
+  });
+  expect(saved).toMatchObject({
+    tab: 'rows',
+    filters: { company_code: 'S001', label: 'Company S001' },
+    sort: 'bucket',
+    page: 1,
+  });
+  expect(saved.expandedGroup).toBeTruthy();
+  expect(saved.focusTarget).toMatch(/^po-age-view:/);
+  expect(saved.scroll).toBeGreaterThan(0);
+
+  await page.goBack();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
+  const restored = page.getByRole('region', { name: 'Age of open POs' });
+  await expect(restored.getByLabel('Sort age groups')).toHaveValue('bucket');
+  await expect(restored.getByText('Page 2 of 2')).toBeVisible();
+  await expect(restored.getByText(/Group facts:/)).toBeVisible();
+  await expect(restored.getByRole('button', { name: 'Collapse group S001 DOCUMENT EUR PO B25' }))
+    .toHaveAttribute('aria-expanded', 'true');
+  await expect(restored.getByRole('button', { name: 'View those POs for S001 DOCUMENT EUR PO B25' })).toBeFocused();
+  await expect.poll(() => page.evaluate(() => globalThis.scrollY)).toBe(saved.scroll);
+  expect(decodeURIComponent(await page.evaluate(() => globalThis.location.hash))).not.toContain('ageGroup=');
+  expect(mock.reads.some((read) => read.key === 'poAgeingDetail')).toBe(true);
+});
+
+test('a copied ageing link rechecks company access and fails generically for another company', async ({ page }) => {
+  const key = encodeGroupKey({
+    measure: 'commitment-ageing', company_code: 'S002', basis: 'DOCUMENT', currency: 'EUR',
+    category: 'PO', bucket: '0-30', version: 12,
+  });
+  let requested = null;
+  await mockServices(page, { onDetail: (url) => {
+    requested = url.href;
+    const request = detailRequest(url);
+    const companies = (request?.companies ?? '').split(',');
+    if (!request?.group || !companies.includes(request.group.company_code)) {
+      return { status: 404, json: { error: { code: 'NotFound', message: 'Ageing group not found' } } };
+    }
+    return { json: detailForGroup(request.group) };
+  } });
+  await page.goto(`/#/report/po-overview?slice=${encodeURIComponent(`ageGroup=${key}`)}`);
+  await expect(page.getByText('Choose a scope to continue')).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  const detail = page.getByRole('region', { name: 'PO ageing detail' });
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('alert')).toHaveText('This ageing group is not available for the selected company scope.');
+  await expect(detail.getByRole('button', { name: 'Back to list' })).toBeVisible();
+  await expect(detail.getByRole('table')).toHaveCount(0);
+  await expect(detail).not.toContainText('S002');
+  expect(requested).toBeTruthy();
+  expect(decodeURIComponent(requested)).toContain("companies='S001'");
+  expect(decodeURIComponent(requested)).toContain(`group='${key}'`);
+  expect(requested).not.toContain('4500000099');
+});
+
+test('a 409 on ageing detail keeps the last-good lines and shows the refresh message', async ({ page }) => {
+  let detailCalls = 0;
+  await mockServices(page, { onDetail: (url) => {
+    detailCalls += 1;
+    const request = detailRequest(url);
+    if (detailCalls === 1 && request?.group) return { json: detailForGroup(request.group) };
+    return { status: 409, json: { error: { code: 'VersionChanged', message: 'The data has changed since this view was loaded; refresh to continue' } } };
+  } });
+  await openOverview(page);
+  const ageing = page.getByRole('region', { name: 'Age of open POs' });
+  await ageing.getByRole('button', { name: 'View those POs for S001 DOCUMENT EUR PO 31-60' }).click();
+  const detail = page.getByRole('region', { name: 'PO ageing detail' });
+  await expect(detail).toBeVisible();
+  const lines = detail.getByRole('region', { name: 'Ageing line list' });
+  await expect(lines.getByRole('cell', { name: '4500000099', exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Refresh lines' })).toBeVisible();
+  await detail.getByRole('button', { name: 'Refresh lines' }).click();
+  await expect(detail.getByRole('alert')).toContainText('A newer snapshot is available - refresh');
+  await expect(lines.getByRole('cell', { name: '4500000099', exact: true })).toBeVisible();
+  await expect(lines.getByRole('cell', { name: '-12.340000', exact: true })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: /Ageing lines for S001 · DOCUMENT · EUR · PO · 31-60/ })).toBeVisible();
+  expect(detailCalls).toBe(2);
 });

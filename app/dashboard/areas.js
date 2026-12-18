@@ -2,11 +2,15 @@
 // The old `today` and `areas` pages are retired (UI-15 and UI-6): neither is registered, and
 // Home and the Reports library replace them.
 //
-// `sources` (UI-14) describes, per area, WHAT the area overview fetches and shows: the headline
-// descriptor, up to five KPI descriptors and up to three chart descriptors. Each descriptor names a
-// `call` key — a service-read key the area page maps to a fetcher (see area-page.jsx FETCHERS) —
-// a `reportId` the figure links into, and the field/basis/bucket to display when the call kind
-// needs one. Display kinds: `summary` (a summary() totals row), `entity` (an entity row field),
+// `sources` (UI-14) describes, per area, WHAT the area overview fetches and shows. The original
+// shape is a `headline` descriptor, up to five `kpis` and up to three `charts`. Payables uses the
+// `sections` shape instead: ordered sections, each with a title, a plain-English description (from
+// the Reports library definitions where one exists), and its own `figures` / `charts` / `supporting`
+// detail / `upcoming` entries. Each descriptor names a `call` key — a service-read key the area page
+// maps to a fetcher (see area-page.jsx FETCHERS) — a `reportId` the figure links into, and the
+// field/basis/bucket to display when the call kind needs one. A descriptor with `definitionId` also
+// shows a "How this is calculated" disclosure using that library definition.
+// Display kinds: `summary` (a summary() totals row), `entity` (an entity row field),
 // `supplierSpend` (a supplierSpend group total) and `supplierBucket` (one bucket of a group).
 // Chart kinds: `summaryCurrency`, `entityCurrency`, `supplierClasses`, `supplierCompany` and
 // `fiscalPeriods`; every chart shows one currency only. No figure is ever summed in the browser:
@@ -44,17 +48,66 @@ export const AREAS = [
   {
     id: 'payables', name: 'Payables', icon: '▥', blurb: 'Supplier invoices, payments and invoice timing across the selected companies.', order: 2,
     sources: {
-      headline: { label: 'Invoiced', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summary' },
-      kpis: [
-        { label: 'Invoiced', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summary' },
-        { label: 'Paid', reportId: 'paid', call: 'paid-summary', kind: 'summary' },
-        { label: 'Invoice timing — source invoices', reportId: 'invoice-timing', call: 'timing-coverage', kind: 'entity', field: 'source_invoice_count' },
-        { label: 'Invoice timing — ambiguous (unscored)', reportId: 'invoice-timing', call: 'timing-coverage', kind: 'entity', field: 'ambiguous_invoices' },
-      ],
-      charts: [
-        { title: 'Invoice trend by fiscal period', reportId: 'fiscal-trend', call: 'fiscal-periods', kind: 'fiscalPeriods', featured: true },
-        { title: 'Invoiced by origin (PO / No PO)', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summaryCurrency' },
-        { title: 'Paid by currency', reportId: 'paid', call: 'paid-summary', kind: 'summaryCurrency' },
+      sections: [
+        {
+          id: 'supplier-invoices-payments',
+          title: 'Supplier invoices & payments',
+          definitionIds: ['invoiced', 'paid'],
+          figures: [
+            { label: 'Invoiced', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summary', definitionId: 'invoiced' },
+            { label: 'Paid', reportId: 'paid', call: 'paid-summary', kind: 'summary', definitionId: 'paid' },
+          ],
+          charts: [
+            { title: 'Invoice trend by fiscal period', reportId: 'fiscal-trend', reportTitle: 'Fiscal Trend', call: 'fiscal-periods', kind: 'fiscalPeriods', featured: true, definitionId: 'fiscal-trend' },
+            { title: 'Invoice origin (PO / No PO)', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summaryCurrency', definitionId: 'invoiced' },
+            { title: 'Paid by currency', reportId: 'paid', call: 'paid-summary', kind: 'summaryCurrency', definitionId: 'paid' },
+          ],
+        },
+        {
+          id: 'open-overdue-invoices',
+          title: 'Open & overdue invoices',
+          description: 'How much is still unpaid and how old it is, using invoice age from posting date. Due dates are not extracted yet, so no overdue figure is shown.',
+          upcoming: [
+            {
+              id: 'upcoming-invoice-ageing',
+              title: 'Supplier invoice ageing',
+              dependency: 'The payables-ageing read service (OData PayablesAgeingService) and report page are not published; the measure is synthetic only, Finance decision 0.9 (invoice-age basis) is undecided, and SAP source mapping is not certified.',
+              owner: 'owner assignment pending',
+            },
+          ],
+        },
+        {
+          id: 'supplier-account-detail',
+          title: 'Supplier account detail',
+          description: 'An investigation view of one supplier and its open and cleared invoice items, like the SAP FBL1N list.',
+          upcoming: [
+            {
+              id: 'upcoming-supplier-accounts',
+              title: 'Supplier account items (FBL1N)',
+              dependency: 'An FBL1N-style supplier item read service and screen are not published yet.',
+              owner: 'owner assignment pending',
+            },
+          ],
+        },
+        {
+          id: 'process-performance',
+          title: 'Process performance',
+          secondary: true,
+          definitionIds: ['invoice-timing'],
+          supporting: [
+            {
+              label: 'Invoice timing coverage',
+              reportId: 'invoice-timing',
+              call: 'timing-coverage',
+              definitionId: 'invoice-timing',
+              metrics: [
+                { label: 'Source invoices', field: 'source_invoice_count' },
+                { label: 'Date-pair rows', field: 'pair_rows' },
+                { label: 'Ambiguous (unscored)', field: 'ambiguous_invoices' },
+              ],
+            },
+          ],
+        },
       ],
     },
   },

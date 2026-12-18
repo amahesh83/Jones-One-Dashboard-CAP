@@ -148,23 +148,78 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   // report pages, until UI-4's popover lands).
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 
-  const headline = page.getByRole('region', { name: 'Invoiced headline' });
+  // One front door: Supplier invoices & payments, with Invoiced once, Paid and the invoice trend.
+  const frontDoor = page.getByRole('region', { name: 'Supplier invoices & payments' });
+  await expect(frontDoor.getByRole('heading', { level: 2, name: 'Supplier invoices & payments' })).toBeVisible();
+  await expect(frontDoor.locator('.area-section-desc')).toContainText('Supplier invoices signed and net of tax');
+  await expect(frontDoor.getByRole('region', { name: 'Invoiced headline' })).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Payables key figures' })).toHaveCount(0);
+
+  const headline = frontDoor.getByRole('region', { name: 'Invoiced headline' });
   await expect(headline.getByText('1200.00')).toBeVisible();
   await expect(headline.getByText(/Data version 21/)).toBeVisible();
   // The implicit Document-basis choice is stated, not silent: the LOCAL row above is omitted here.
   await expect(headline.getByText(/Local-basis rows are omitted/)).toBeVisible();
+  const invoicedHow = headline.locator('details.area-how');
+  await expect(invoicedHow.getByText('How this is calculated')).toBeVisible();
+  await invoicedHow.locator('summary').click();
+  await expect(invoicedHow.getByText(/Supplier invoices signed and net of tax/)).toBeVisible();
 
-  const kpis = page.getByRole('region', { name: 'Payables key figures' });
-  await expect(kpis.getByRole('region', { name: /Paid:/ })).toContainText('400.00');
-  await expect(kpis.getByRole('region', { name: /source invoices:/ })).toContainText('10');
-  await expect(kpis.getByRole('region', { name: /ambiguous \(unscored\):/ })).toContainText('2');
+  const paid = frontDoor.getByRole('region', { name: 'Paid headline' });
+  await expect(paid.getByText('400.00')).toBeVisible();
+  await expect(paid.getByText(/Data version 11/)).toBeVisible();
+  await expect(paid.getByText('How this is calculated')).toBeVisible();
+  await expect(frontDoor.getByRole('button', { name: /Open report — the Invoiced report/ })).toBeVisible();
+  await expect(frontDoor.getByRole('button', { name: /Open report — the Paid report/ })).toBeVisible();
+
+  const trend = frontDoor.getByRole('region', { name: 'Invoice trend by fiscal period' });
+  await expect(trend.getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(trend.getByRole('button', { name: '2026 / 02: 200.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
 
   // The "PO / No PO" chart shows both origins: the DOCUMENT NON_PO row is charted as a No PO bar
   // (the fixture's LOCAL NON_PO row is not, per the Document-basis filter noted above).
-  await expect(page.getByRole('button', { name: 'S001 · No PO: 250.00 BHD. Open the Invoiced report.' })).toBeVisible();
+  await expect(frontDoor.getByRole('button', { name: 'S001 · No PO: 250.00 BHD. Open the Invoiced report.' })).toBeVisible();
+
+  // Upcoming payables work is named with its missing dependency and owner, never a fake figure.
+  const overdue = page.getByRole('region', { name: 'Open & overdue invoices' });
+  await expect(overdue.getByRole('heading', { level: 2, name: 'Open & overdue invoices' })).toBeVisible();
+  await expect(overdue.getByText('Upcoming', { exact: true })).toBeVisible();
+  await expect(overdue.getByText(/The payables-ageing read service \(OData PayablesAgeingService\) and report page are not published/)).toBeVisible();
+  await expect(overdue.getByText(/Finance decision 0\.9 \(invoice-age basis\) is undecided/)).toBeVisible();
+  await expect(overdue.getByText(/owner assignment pending/)).toBeVisible();
+  await expect(overdue.locator('.big, .kpi-value, .area-supporting-metrics')).toHaveCount(0);
+
+  const account = page.getByRole('region', { name: 'Supplier account detail' });
+  await expect(account.getByRole('heading', { level: 2, name: 'Supplier account detail' })).toBeVisible();
+  await expect(account.getByText('Upcoming', { exact: true })).toBeVisible();
+  await expect(account.getByText(/FBL1N-style supplier item read service and screen are not published yet/)).toBeVisible();
+  await expect(account.getByText(/owner assignment pending/)).toBeVisible();
+  await expect(account.locator('.big, .kpi-value, .area-supporting-metrics')).toHaveCount(0);
+
+  // Invoice Timing is supporting detail in the clearly secondary Process performance section.
+  const process = page.getByRole('region', { name: 'Process performance' });
+  await expect(process.getByRole('heading', { level: 2, name: 'Process performance' })).toBeVisible();
+  await expect(process).toHaveClass(/area-section-secondary/);
+  await expect(process.locator('.area-section-desc')).toContainText('The lag in days between an unambiguous goods receipt posting date');
+  const timing = process.getByRole('region', { name: 'Invoice timing coverage' });
+  await expect(timing.locator('[data-field="source_invoice_count"]')).toContainText('10');
+  await expect(timing.locator('[data-field="pair_rows"]')).toContainText('8');
+  await expect(timing.locator('[data-field="ambiguous_invoices"]')).toContainText('2');
+  await expect(timing.getByText(/As of 2026-03-31/)).toBeVisible();
+  await expect(timing.getByText('How this is calculated')).toBeVisible();
+  await expect(timing.getByRole('button', { name: /Open report — the Invoice Timing report/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Invoice timing — source invoices/ })).toHaveCount(0);
+
+  expect(record.invoicedUrl).toContain("companies='S001'");
+  expect(record.invoicedUrl).toContain('date_from=2026-01-01');
+  expect(record.paidUrl).toContain("companies='S001'");
+  expect(record.coverageUrl).toContain('companies=S001');
+  expect(record.coverageUrl).toContain('source_invoice_count');
+  expect(record.coverageUrl).not.toContain('date_from');
+  expect(record.periodsUrl).toContain('companies=S001');
 
   // A chart bar is a keyboard button with the exact figure, and opens its report.
-  const bar = page.getByRole('button', { name: 'S001 · PO: 1200.00 BHD. Open the Invoiced report.' });
+  const bar = frontDoor.getByRole('button', { name: 'S001 · PO: 1200.00 BHD. Open the Invoiced report.' });
   await expect(bar).toBeVisible();
   await bar.focus();
   await expect(bar).toBeFocused();
@@ -182,14 +237,6 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   // No published Needs-you check exists yet, so the panel is omitted rather than invented.
   await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0);
 
-  expect(record.invoicedUrl).toContain("companies='S001'");
-  expect(record.invoicedUrl).toContain('date_from=2026-01-01');
-  expect(record.paidUrl).toContain("companies='S001'");
-  expect(record.coverageUrl).toContain('companies=S001');
-  expect(record.coverageUrl).toContain('source_invoice_count');
-  expect(record.coverageUrl).not.toContain('date_from');
-  expect(record.periodsUrl).toContain('companies=S001');
-
   await page.goto('/#/area/payables');
   // Re-apply the scope (chooseScope reopens the closed panel): the responsive/axe loop
   // below must audit loaded cards and bars, not the no-scope states.
@@ -203,6 +250,61 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
     const violations = await layout.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
     expect(violations, `at ${width}px`).toEqual([]);
   }
+});
+
+test('Payables front-door figures open their exact report with the current scope', async ({ page }) => {
+  await routes(page);
+  await page.goto('/#/area/payables');
+  await chooseScope(page);
+  const scope = page.locator('.scope-summary');
+  await expect(scope).toContainText('S001');
+
+  const frontDoor = page.getByRole('region', { name: 'Supplier invoices & payments' });
+  await frontDoor.getByRole('button', { name: /Open report — the Invoiced report/ }).click();
+  await expect(page).toHaveURL(/#\/report\/invoiced/);
+  await expect(scope).toContainText('S001');
+
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'Payables' })).toBeVisible();
+  await page.getByRole('region', { name: 'Supplier invoices & payments' })
+    .getByRole('button', { name: /Open report — the Paid report/ }).click();
+  await expect(page).toHaveURL(/#\/report\/paid/);
+  await expect(scope).toContainText('S001');
+
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'Payables' })).toBeVisible();
+  await page.getByRole('region', { name: 'Supplier invoices & payments' })
+    .getByRole('region', { name: 'Invoice trend by fiscal period' })
+    .getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' }).click();
+  await expect(page).toHaveURL(/#\/report\/fiscal-trend/);
+  await expect(scope).toContainText('S001');
+});
+
+test('Payables distinguishes no matching rows from a narrow date range', async ({ page }) => {
+  await routes(page, {
+    onInvoiced: async (route) => route.fulfill({
+      json: { readiness: 'no-data', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [], totals: [] },
+    }),
+  });
+  await page.goto('/#/area/payables');
+  await chooseScope(page);
+  const headline = page.getByRole('region', { name: 'Invoiced headline' });
+  await expect(headline.getByText('— No matching rows.')).toBeVisible();
+  await expect(headline.getByText(/No rows were returned for this selection/)).toBeVisible();
+  await expect(headline.getByText(/No rows for this date range/)).toHaveCount(0);
+  await expect(headline.getByText('— Not published yet.')).toHaveCount(0);
+
+  await page.unroute('**/odata/v4/invoiced/summary**');
+  await page.route('**/odata/v4/invoiced/summary**', async (route) => route.fulfill({
+    json: { readiness: 'wrong-period', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [], totals: [] },
+  }));
+  await page.reload();
+  await chooseScope(page);
+  const narrow = page.getByRole('region', { name: 'Invoiced headline' });
+  await expect(narrow.getByText('— No rows for this date range.')).toBeVisible();
+  await expect(narrow.getByText(/The published data covers 2026-03-01 to 2026-03-31/)).toBeVisible();
+  await expect(narrow.getByText(/No matching rows/)).toHaveCount(0);
+  await expect(narrow.getByText('— Not published yet.')).toHaveCount(0);
 });
 
 test('an unpublished source shows an honest dash with a reason, never zero', async ({ page }) => {
@@ -221,7 +323,7 @@ test('an unpublished source shows an honest dash with a reason, never zero', asy
   await expect(headline.getByText(/Open the report, or try another scope/)).toBeVisible();
   await expect(headline.getByText('0.00')).toHaveCount(0);
   // Other panels are independent of the unpublished one.
-  await expect(page.getByRole('region', { name: /Paid:/ })).toContainText('400.00');
+  await expect(page.getByRole('region', { name: 'Paid headline' })).toContainText('400.00');
 });
 
 test('without a scope every panel asks for one instead of loading figures', async ({ page }) => {

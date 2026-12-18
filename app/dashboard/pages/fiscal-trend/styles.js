@@ -25,14 +25,13 @@ export default `
 .fiscal-trend-fill.negative { right: 50%; left: auto; border-radius: 999px 0 0 999px; background: var(--amber); }
 .fiscal-trend-amount { overflow-wrap: anywhere; color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
 .fiscal-trend-gap-label { grid-column: 2 / -1; color: var(--text-muted-strong); font-size: 9px; font-style: italic; }
-.fiscal-trend-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; overflow-y: visible; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.fiscal-trend .report-rows-table-wrap { max-width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .fiscal-trend-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 10px; }
 .fiscal-trend-table caption { padding: 10px; color: var(--text-muted-strong); text-align: left; white-space: normal; }
 .fiscal-trend-table th, .fiscal-trend-table td { padding: 9px 10px; border-top: 1px solid var(--line); text-align: left; }
 .fiscal-trend-table thead th { color: var(--text-muted-strong); font-size: 9px; font-weight: 700; }
 .fiscal-trend-table tbody th { font-weight: 600; }
 .fiscal-trend-table .amount { text-align: right; font-variant-numeric: tabular-nums; }
-.fiscal-trend-more { justify-self: start; }
 @media (max-width: 560px) {
   .fiscal-trend-filters { align-items: stretch; }
   .fiscal-trend-filters label, .fiscal-trend-filters input, .fiscal-trend-filters select, .fiscal-trend-filters .button { width: 100%; }
@@ -41,8 +40,4 @@ export default `
   .fiscal-trend-amount { grid-column: 2; text-align: left; }
   .fiscal-trend-gap-label { grid-column: 2; }
 }
-@media (max-width: 680px) {
-  .fiscal-trend-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
-}
-@media (max-width: 1100px) { .fiscal-trend-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 `;

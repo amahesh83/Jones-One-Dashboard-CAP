@@ -38,6 +38,8 @@ import { dated, text } from './api.js';
 import {
   DEFAULT_ORDER, clearOrder, loadOrder, moveSection, normalizeOrder, saveOrder,
 } from './home-layout.js';
+import { HomeChart } from './home-chart.jsx';
+import { buildMonthDrill } from './home-drill.js';
 import styles from './home-styles.js';
 
 const INVOICED = 'odata/v4/invoiced/';
@@ -168,12 +170,6 @@ function barWidthPct(amount, largest, scale) {
   const magnitude = exactSigned(amount, scale);
   const absolute = magnitude < 0n ? -magnitude : magnitude;
   return formatPct(absolute * 5000n / largest);
-}
-
-// Vertical position (hundredths of a percent from the bottom, 10% to 90%).
-function yHundredths(amount, largest, scale) {
-  if (!largest) return 5000n;
-  return 5000n + exactSigned(amount, scale) * 4000n / largest;
 }
 
 async function read(url, signal) {
@@ -442,54 +438,79 @@ function periodsWithGaps(sortedRows) {
   return result;
 }
 
-function TrendPoint({ row, style, colour, onOpen }) {
-  const label = `Open Fiscal Trend report: ${row.company_code} ${basisLabel(row.basis)} ${row.currency} `
-    + `${originLabel(row.origin)} ${periodLabel(row)}: ${row.total} ${row.currency}`;
-  return (
-    <button type="button" className="home-trend-point" style={{ ...style, borderColor: colour }}
-      title={`Exact amount as returned: ${row.total} ${row.currency}`} aria-label={label}
-      onClick={() => onOpen('fiscal-trend')} />
-  );
+const seriesLabel = (group) => `${group.company_code} · ${basisLabel(group.basis)} · ${group.currency} · ${originLabel(group.origin)}`;
+
+// One HomeChart series at a time: the selected series' returned periods, with
+// numbered gaps inside a fiscal year kept as null months (never zero). Values
+// stay the exact total strings returned by FiscalPeriodService.Periods.
+function chartRowsOf(group) {
+  return periodsWithGaps(group.rows).map((entry) => {
+    if (entry.unknown) {
+      return {
+        key: periodKey(entry),
+        label: periodLabel(entry),
+        value: null,
+        currency: group.currency,
+      };
+    }
+    const { row } = entry;
+    // Month and exact amount only: line counts belong to the Invoiced report's Rows.
+    return {
+      key: periodKey(row),
+      label: periodLabel(row),
+      value: row.total,
+      currency: row.currency,
+      fiscal_year: row.fiscal_year,
+      fiscal_period: row.fiscal_period,
+      company_code: row.company_code,
+      basis: row.basis,
+      origin: row.origin,
+    };
+  });
 }
 
-function TrendPanel({ state, onOpen, onRefresh, onLoadMore }) {
+function TrendPanel({ state, view, onRefresh, onLoadMore }) {
   const [mode, setMode] = useState('bars');
   const [currencyChoice, setCurrencyChoice] = useState('');
+  const [seriesChoice, setSeriesChoice] = useState('');
+  const [drillNotice, setDrillNotice] = useState('');
   const rows = state.data?.rows ?? [];
   const currencies = distinctInOrder(rows.map((row) => row.currency));
   const currency = currencies.includes(currencyChoice) ? currencyChoice : currencies[0];
   const selectedRows = currency ? rows.filter((row) => row.currency === currency) : [];
   const series = seriesGroups(selectedRows);
-  const scale = scaleOf(selectedRows.map((row) => row.total));
-  const largest = maxMagnitude(selectedRows.map((row) => row.total), scale);
-  const unionPeriods = [...new Map(selectedRows.map((row) => [periodKey(row), row])).values()]
-    .sort((left, right) => left.fiscal_year.localeCompare(right.fiscal_year) || left.fiscal_period - right.fiscal_period);
-  const unionIndex = new Map(unionPeriods.map((row, index) => [periodKey(row), index]));
-  const xHundredths = (index) => (unionPeriods.length <= 1 ? 5000n : 400n + BigInt(Math.round(9200 * index / (unionPeriods.length - 1))));
+  const activeSeries = series.find((group) => group.key === seriesChoice) ?? series[0] ?? null;
+  const chartRows = activeSeries ? chartRowsOf(activeSeries) : [];
 
-  // Line presentation: one polyline per consecutive run of a series, with a
-  // real button at every returned point (exact value in title and aria-label).
-  const lines = [];
-  if (mode === 'line') {
-    series.forEach((group, groupIndex) => {
-      let run = [];
-      const flush = () => {
-        if (run.length > 1) {
-          lines.push({
-            key: `${group.key}|${run[0].row.fiscal_year}|${run[0].row.fiscal_period}`,
-            colour: SERIES_COLOURS[groupIndex % SERIES_COLOURS.length],
-            points: run.map(({ row, index }) => `${formatPct(xHundredths(index))},${formatPct(10000n - yHundredths(row.total, largest, scale))}`).join(' '),
-          });
-        }
-        run = [];
-      };
-      unionPeriods.forEach((period, index) => {
-        const row = group.byPeriod.get(periodKey(period));
-        if (row) run.push({ row, index });
-        else flush();
-      });
-      flush();
-    });
+  function selectCurrency(next) {
+    setCurrencyChoice(next);
+    setDrillNotice('');
+  }
+
+  function selectSeries(next) {
+    setSeriesChoice(next);
+    setDrillNotice('');
+  }
+
+  // Every HomeChart point, bar and exact-table action uses this same drill:
+  // calendar-month fiscal periods open Invoiced Rows filtered to that month
+  // and the row's company, basis and currency. Special periods and months
+  // outside the applied global posting-date range show a plain reason instead.
+  function openMonth(chartRow) {
+    if (!chartRow || chartRow.value === null || chartRow.value === undefined) return;
+    const result = buildMonthDrill({
+      fiscal_year: chartRow.fiscal_year,
+      fiscal_period: chartRow.fiscal_period,
+      company_code: chartRow.company_code,
+      basis: chartRow.basis,
+      currency: chartRow.currency,
+    }, view ?? {});
+    if (!result.ok) {
+      setDrillNotice(result.reason);
+      return;
+    }
+    setDrillNotice('');
+    window.location.hash = result.hash;
   }
 
   return (
@@ -519,86 +540,32 @@ function TrendPanel({ state, onOpen, onRefresh, onLoadMore }) {
         <p role="status" className="home-status">No fiscal-period rows were returned for this scope. Amounts are unknown, not zero.</p>
       )}
       {state.data && rows.length > 0 && <>
-        <CurrencyChips label="Invoice trend currency" currencies={currencies} selected={currency} onSelect={setCurrencyChoice} />
-        <p className="home-series-legend">
-          {series.map((group, index) => (
-            <span key={group.key}>
-              <span className="home-dot" aria-hidden="true" style={{ background: SERIES_COLOURS[index % SERIES_COLOURS.length] }} />
-              {group.company_code} · {basisLabel(group.basis)} · {group.currency} · {originLabel(group.origin)}
-            </span>
-          ))}
-        </p>
-        {mode === 'line' && (
-          <div className="home-line-wrap">
-            <svg className="home-line-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-              {lines.map((line) => (
-                <polyline key={line.key} points={line.points} fill="none" style={{ stroke: line.colour }}
-                  strokeWidth="2" vectorEffect="non-scaling-stroke" />
+        <div className="home-trend-selectors">
+          <CurrencyChips label="Invoice trend currency" currencies={currencies} selected={currency} onSelect={selectCurrency} />
+          {series.length > 1 && (
+            <div className="chips home-trend-series" role="group" aria-label="Invoice trend series">
+              {series.map((group) => (
+                <button type="button" key={group.key}
+                  className={`chip${group.key === activeSeries?.key ? ' active' : ''}`}
+                  aria-pressed={group.key === activeSeries?.key}
+                  onClick={() => selectSeries(group.key)}>
+                  {seriesLabel(group)}
+                </button>
               ))}
-            </svg>
-            {selectedRows.map((row) => {
-              const groupIndex = series.findIndex((group) => group.key
-                === [row.company_code, row.basis, row.currency, row.origin].join('|'));
-              return (
-                <TrendPoint key={`${row.company_code}|${row.basis}|${row.currency}|${row.origin}|${periodKey(row)}`} row={row}
-                  colour={SERIES_COLOURS[groupIndex % SERIES_COLOURS.length]}
-                  style={{
-                    left: `${formatPct(xHundredths(unionIndex.get(periodKey(row))))}%`,
-                    top: `${formatPct(10000n - yHundredths(row.total, largest, scale))}%`,
-                  }}
-                  onOpen={onOpen} />
-              );
-            })}
-          </div>
-        )}
-        {mode === 'line' && unionPeriods.length > 0 && (
-          <p className="home-axis" aria-hidden="true">
-            <span>{periodLabel(unionPeriods[0])}</span>
-            <span>{periodLabel(unionPeriods[unionPeriods.length - 1])}</span>
-          </p>
-        )}
-        {mode === 'bars' && series.map((group, groupIndex) => (
-          <div className="home-series" key={group.key}>
-            <h3>{group.company_code} · {basisLabel(group.basis)} · {group.currency} · {originLabel(group.origin)}</h3>
-            <div className="home-bars">
-              {periodsWithGaps(group.rows).map((entry) => {
-                if (entry.unknown) {
-                  return (
-                    <div className="home-bar-row home-bar-gap" key={`${group.key}|${entry.fiscal_year}|${entry.fiscal_period}`}>
-                      <span className="home-bar-label">{periodLabel(entry)}</span>
-                      <span>No row returned · unknown</span>
-                      <span aria-hidden="true" />
-                    </div>
-                  );
-                }
-                const { row } = entry;
-                const negative = String(row.total).startsWith('-') && row.total !== '0';
-                const exact = `Exact amount as returned: ${row.total} ${row.currency}`;
-                return (
-                  <button type="button" className="home-bar-row" key={`${group.key}|${periodKey(row)}`}
-                    title={exact}
-                    aria-label={`${periodLabel(row)} ${row.total} ${row.currency}. Open the Fiscal Trend report: `
-                      + `${group.company_code} ${basisLabel(group.basis)} ${group.currency} ${originLabel(group.origin)}.`}
-                    onClick={() => onOpen('fiscal-trend')}>
-                    <span className="home-bar-label">{periodLabel(row)}</span>
-                    <span className="home-bar-track" aria-hidden="true">
-                      <span className={`home-bar-fill${negative ? ' negative' : ''}`}
-                        style={{ width: `${barWidthPct(row.total, largest, scale)}%`, background: SERIES_COLOURS[groupIndex % SERIES_COLOURS.length] }} />
-                    </span>
-                    <span className="home-bar-value">{' '}{row.total} {row.currency}</span>
-                  </button>
-                );
-              })}
             </div>
-          </div>
-        ))}
-        <p className="home-table-hint">Focus the table and use arrow keys to scroll on narrow screens.</p>
-        <ExactTable label="Exact invoice trend rows"
-          caption={`Exact fiscal period amounts for the selected ${currency} currency, as returned by the Fiscal periods service`}
-          columns={[['company_code', 'Company'], ['fiscal_year', 'Fiscal year'], ['fiscal_period', 'Period'],
-            ['basis', 'Basis'], ['currency', 'Currency'], ['origin', 'Origin'], ['total', 'Exact amount'], ['lines', 'Lines']]}
-          rows={selectedRows}
-          rowKey={(row) => `${row.company_code}|${row.fiscal_year}|${row.fiscal_period}|${row.basis}|${row.currency}|${row.origin}`} />
+          )}
+        </div>
+        {activeSeries && <>
+          <h3 className="home-trend-series-title">{seriesLabel(activeSeries)}</h3>
+          <HomeChart
+            rows={chartRows}
+            mode={mode}
+            currency={activeSeries.currency}
+            onOpen={openMonth}
+            emptyReason="No fiscal-period amounts in this series. Amounts are unknown, not zero."
+          />
+          {drillNotice && <p role="status" className="home-status home-trend-drill-note">{drillNotice}</p>}
+        </>}
         {state.data.more && (
           <button type="button" className="home-more" disabled={state.loadingMore} onClick={onLoadMore}>
             {state.loadingMore ? 'Loading periods…' : 'Load more periods'}
@@ -1049,7 +1016,7 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
             return (
               <div data-home-section="insights" key={id}>
                 <div className="home-chart-grid">
-                  <TrendPanel state={trend} onOpen={onOpen} onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
+                  <TrendPanel state={trend} view={view} onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
                   <DonutPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
                 </div>
                 <CompanyPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />

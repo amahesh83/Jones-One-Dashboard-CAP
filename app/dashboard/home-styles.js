@@ -62,6 +62,10 @@ button.home-bar-row:hover { border-color: var(--accent); background: var(--panel
 .home-bar-value { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home-bar-gap { color: var(--muted); cursor: default; }
 .home-series h3 { font-size: 12px; margin: 12px 0 6px; }
+.home-trend-selectors { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 var(--s2); margin-bottom: var(--s2); }
+.home-trend-selectors .chips { margin-bottom: 0; }
+.home-trend-series-title { font-size: 12px; margin: 4px 0 4px; }
+.home-trend-drill-note { margin: var(--s2) 0 0; }
 .home-donut-wrap { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: var(--s4); align-items: start; }
 .home-donut { width: 190px; height: 190px; }
 .home-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }

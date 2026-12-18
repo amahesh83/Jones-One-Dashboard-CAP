@@ -767,7 +767,7 @@ function areaList(areas) {
 
 const EMPTY_SUMMARY = { loading: true, data: null, error: null };
 
-export function HomePage({ view, onNavigate, areas, needsYouCount }) {
+export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) {
   const [reload, setReload] = useState(0);
   const [invoicedPair, setInvoicedPair] = useState({ loading: true, data: null, spend: null, spendError: null, error: null });
   const [paid, setPaid] = useState({ ...EMPTY_SUMMARY });
@@ -959,6 +959,7 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
               <h1>Financial overview</h1>
             </div>
           </header>
+          {filterBar}
           <section className="card home-panel" aria-label="Choose a scope">
             <h2>Choose a scope to continue</h2>
             <p className="home-status">
@@ -990,6 +991,7 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
           <button type="button" className="btn home-customize-trigger" ref={customizeTrigger}
             onClick={openCustomize}>Customize Home</button>
         </header>
+        {filterBar}
 
         {order.map((id) => {
           if (id === 'figures') {

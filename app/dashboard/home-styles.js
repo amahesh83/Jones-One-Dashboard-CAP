@@ -121,4 +121,15 @@ button.home-bar-row:hover { border-color: var(--accent); background: var(--panel
   .home-line-wrap { height: 180px; }
   .home-areas { grid-template-columns: 1fr; }
 }
+/* Keep the unified filter bar (Home) within the one-screen overview budget
+   without losing any figure, note or exact scope line. */
+.home .page-head { margin-bottom: var(--s3); }
+.home .page-head h1 { margin: 0; font-size: 23px; }
+.home-scope-line { font-size: 11px; line-height: 1.4; }
+.home .filter-bar { margin-bottom: var(--s2); }
+.home-kpis { margin-bottom: var(--s3); }
+.home-kpi { padding: var(--s3); }
+.home-kpi-details { margin-top: var(--s1); padding-top: var(--s1); }
+.home-meta { line-height: 1.35; margin-bottom: var(--s2); }
+.home-trend-selectors { margin-bottom: var(--s1); }
 `;

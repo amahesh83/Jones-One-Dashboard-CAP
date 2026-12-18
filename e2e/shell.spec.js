@@ -629,3 +629,76 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await expect(page.getByRole('navigation', { name: 'Registered reports' })).toBeVisible();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 });
+
+test('snapshot report shows its as-of date beside the title and marks unsupported period and currency not applied', async ({ page }) => {
+  await page.route(/\/odata\/v4\/invoice-timing\//, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/Coverage')) {
+      await route.fulfill({ json: { value: [{ version: 11, company_code: 'S001', loaded_at: '2026-12-12T15:45:00.000Z', source_invoice_count: 8, pair_rows: 5, ambiguous_invoices: 3 }] } });
+      return;
+    }
+    if (url.pathname.endsWith('/Groups')) {
+      await route.fulfill({ json: { value: [{ version: 11, company_code: 'S001', metric_revision: 'invoice-timing-v1', definition: 'Invoice posting date minus receipt posting date in whole calendar days.', status: 'available', measured: 3, unknown: 2, ambiguous_invoices: 3, median_days: '0.0', exception_count: 2, earliest_exception_days: -5, latest_exception_days: -1 }] } });
+      return;
+    }
+    await route.continue();
+  });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
+  await expect(page.getByRole('heading', { name: 'Invoice Timing', exact: true })).toBeVisible();
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await bar.getByRole('checkbox', { name: 'S001' }).check();
+  await bar.getByLabel('Posted from').fill('2026-01-01');
+  await bar.getByLabel('Posted to').fill('2026-03-31');
+  await bar.getByRole('button', { name: /Show/ }).click();
+  await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toBeVisible();
+  await expect(page.locator('.report-title-line')).toContainText('As of 2026-12-12T15:45:00.000Z');
+  await expect(bar).toContainText('Not applied — as-of snapshot');
+  await expect(bar).toContainText('Not applied — this report has no currency amounts');
+  await expect(bar.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
+});
+
+test('snapshot as-of label says per company when returned dates differ', async ({ page }) => {
+  await page.route(/\/odata\/v4\/invoice-timing\//, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/Coverage')) {
+      await route.fulfill({
+        json: {
+          value: [
+            { version: 11, company_code: 'S001', loaded_at: '2026-12-12T15:45:00.000Z', source_invoice_count: 8, pair_rows: 5, ambiguous_invoices: 3 },
+            { version: 11, company_code: 'S002', loaded_at: '2026-12-13T09:30:00.000Z', source_invoice_count: 4, pair_rows: 3, ambiguous_invoices: 1 },
+          ],
+        },
+      });
+      return;
+    }
+    if (url.pathname.endsWith('/Groups')) {
+      await route.fulfill({
+        json: {
+          value: [
+            { version: 11, company_code: 'S001', metric_revision: 'invoice-timing-v1', definition: 'Invoice posting date minus receipt posting date in whole calendar days.', status: 'available', measured: 3, unknown: 2, ambiguous_invoices: 3, median_days: '0.0', exception_count: 2, earliest_exception_days: -5, latest_exception_days: -1 },
+            { version: 11, company_code: 'S002', metric_revision: 'invoice-timing-v1', definition: 'Invoice posting date minus receipt posting date in whole calendar days.', status: 'available', measured: 1, unknown: 2, ambiguous_invoices: 1, median_days: '1.0', exception_count: 1, earliest_exception_days: 1, latest_exception_days: 1 },
+          ],
+        },
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
+  await expect(page.getByRole('heading', { name: 'Invoice Timing', exact: true })).toBeVisible();
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await bar.getByRole('checkbox', { name: 'S001' }).check();
+  await bar.getByRole('checkbox', { name: 'S002' }).check();
+  await bar.getByLabel('Posted from').fill('2026-01-01');
+  await bar.getByLabel('Posted to').fill('2026-03-31');
+  await bar.getByRole('button', { name: /Show/ }).click();
+  await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toBeVisible();
+  const titleLine = page.locator('.report-title-line');
+  await expect(titleLine).toContainText('As of date per company');
+  await expect(titleLine).not.toContainText('2026-12-12');
+  await expect(titleLine).not.toContainText('2026-12-13');
+});

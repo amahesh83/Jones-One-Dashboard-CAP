@@ -796,3 +796,54 @@ h1, h2 { font-family: Manrope, 'Segoe UI', sans-serif; letter-spacing: -.035em; 
     outline-offset: 3px;
   }
 }
+
+/* ==========================================================================
+   V3 unified inline filter bar: Company · Period · Currency (Home and report
+   pages). Solid card surface keeps glass off input text; controls reuse the
+   reviewed scope picker styles. The bar only shows the applied view.
+   ========================================================================== */
+.card.filter-bar {
+  margin: 0 0 var(--s3);
+  padding: var(--s2) var(--s3);
+  border-color: var(--glass-edge);
+  border-radius: var(--r-card);
+  background: var(--panel-solid);
+  background-image: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--glass-shadow);
+}
+.filter-bar-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; }
+.filter-bar-segments { display: flex; flex: 1 1 420px; min-width: 0; flex-wrap: wrap; gap: 2px var(--s4); }
+.filter-segment { display: flex; flex: 1 1 190px; min-width: 0; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; }
+.filter-segment-label { color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.filter-segment-value { color: var(--text); font-size: 11px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.filter-bar-toggle { flex: 0 0 auto; min-height: 26px; padding: 2px 9px; font-size: 10px; cursor: pointer; }
+.filter-bar-note { margin: 2px 0 0; color: var(--muted); font-size: 9px; line-height: 1.3; overflow-wrap: anywhere; }
+.filter-editor { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.card.filter-bar .scope-form { grid-template-columns: minmax(220px, 1.3fr) minmax(200px, .9fr) minmax(200px, .9fr) auto; align-items: end; gap: var(--s3); margin-top: 0; }
+.currency-options { min-width: 0; }
+.currency-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
+.currency-options .scope-option { min-height: 22px; font-size: 10px; }
+.currency-options .scope-option input:disabled { opacity: .7; }
+.currency-unavailable { color: var(--muted); }
+.filter-hint { margin: 2px 0 0; color: var(--muted); font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
+.currency-reason { color: var(--text); font-weight: 600; }
+.date-error { grid-column: 1 / -1; margin: 4px 0 0; }
+.card.filter-bar input[type='search'], .card.filter-bar input[type='date'] { background: var(--panel-solid); }
+.report-title-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s1) var(--s3); }
+.report-asof { color: var(--text-muted-strong); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 1200px) {
+  .card.filter-bar .scope-form { grid-template-columns: 1fr 1fr; }
+  .card.filter-bar .apply-scope { grid-column: 1 / -1; justify-self: end; }
+}
+@media (max-width: 680px) {
+  .card.filter-bar { padding: var(--s2); }
+  .filter-bar-segments { gap: 2px var(--s3); }
+  .filter-segment { flex-basis: 100%; }
+  .card.filter-bar .scope-form { grid-template-columns: 1fr; gap: var(--s3); }
+  .card.filter-bar .apply-scope { justify-self: stretch; }
+  .card.filter-bar .date-options { grid-template-columns: 1fr; }
+  .card.filter-bar .date-options input { width: 100%; max-width: none; }
+  .card.filter-bar .company-search input { max-width: 100%; }
+}

@@ -8,10 +8,70 @@ import { buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
 import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
-import { CompanyPicker } from './scope.jsx';
+import { CompanyPicker, FilterBar, scopeDraftFromView } from './scope.jsx';
+import { entryFor } from './registry.js';
 import { SettingsPage } from './settings.jsx';
 import { upcoming, UpcomingPage } from './upcoming.jsx';
 import AdminHub, { adminPageAllowed } from './admin.jsx';
+
+// Snapshot reports with as-of semantics show their returned as-of date beside
+// the title. The shell does not fetch report data itself, so it reads the
+// date the report already rendered in its own coverage/applied-scope output
+// (invoice-timing loaded_at; commitment-ageing Coverage business_date) and
+// never invents a date when the service has not returned one.
+function readAsOfLabel(pageId, root) {
+  if (!root) return null;
+  const unique = (values) => [...new Set(values.filter(Boolean))];
+  if (pageId === 'invoice-timing') {
+    const scope = root.querySelector('[aria-label="Applied scope"]');
+    const matches = scope
+      ? [...(scope.textContent ?? '').matchAll(/loaded at\s+([^\s;]+)/g)].map((match) => match[1])
+      : [];
+    const dates = unique(matches);
+    if (dates.length === 0) return null;
+    return dates.length === 1 ? `As of ${dates[0]}` : 'As of date per company';
+  }
+  if (pageId === 'commitment-ageing') {
+    for (const table of root.querySelectorAll('table')) {
+      const headers = [...table.querySelectorAll('thead th')].map((th) => (th.textContent ?? '').trim().toLowerCase());
+      const index = headers.findIndex((text) => text.includes('business date'));
+      if (index < 0) continue;
+      const dates = unique([...table.querySelectorAll('tbody tr')]
+        .map((row) => row.children?.[index]?.textContent?.trim()));
+      if (dates.length === 0) return null;
+      return dates.length === 1 ? `As of ${dates[0]}` : 'As of date per company';
+    }
+    return null;
+  }
+  const explicit = root.querySelector('[data-as-of]');
+  const value = explicit?.getAttribute('data-as-of') ?? explicit?.textContent?.trim();
+  return value ? `As of ${value}` : null;
+}
+
+function useReportAsOf(pageId, resetKey) {
+  const ref = useRef(null);
+  const [asOf, setAsOf] = useState(null);
+  useEffect(() => {
+    setAsOf(null);
+    if (!pageId) return undefined;
+    const node = ref.current;
+    if (!node) return undefined;
+    let alive = true;
+    const read = () => {
+      if (!alive) return;
+      const next = readAsOfLabel(pageId, node);
+      setAsOf((previous) => (previous === next ? previous : next));
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(node, { subtree: true, childList: true, characterData: true });
+    return () => {
+      alive = false;
+      observer.disconnect();
+    };
+  }, [pageId, resetKey]);
+  return [ref, asOf];
+}
 
 const NAV = [
   { id: 'home', label: 'Home', icon: '⌂' },
@@ -91,6 +151,8 @@ function loadRecentIds() {
 function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
+  const [scopeDraft, setScopeDraft] = useState(() => scopeDraftFromView(null));
+  const [filterEditing, setFilterEditing] = useState(true);
   const [error, setError] = useState(null);
   // Admin gate (UI-5): roles from companies/myAccess(), fetched once after the
   // companies fetch succeeds. roles null is "not checked yet"; a 401/403 denial
@@ -182,6 +244,40 @@ function App({ pages }) {
   // The Reports library is company-independent too (UI-6), so its route is
   // likewise scope-free; suppressing the panel does not suppress the library.
   const showScope = !isNotFound && route.name !== 'reports' && route.name !== 'admin' && !selectedPage?.scopeFree && !selectedUpcoming;
+  const inlineFilterRoutes = ['home', 'report', 'area', 'needs'];
+  const showInlineFilter = showScope && inlineFilterRoutes.includes(route.name);
+  const reportEntry = selectedPage?.kind === 'report' ? entryFor(selectedPage.id) : null;
+  const filterMeta = route.name === 'home'
+    ? {
+      context: 'home',
+      dateSemantics: 'home',
+      currencyModes: ['DOCUMENT', 'LOCAL'],
+      filters: ['company_code', 'posting_date', 'month', 'document_date'],
+      snapshot: false,
+    }
+    : reportEntry
+      ? {
+        context: 'report',
+        pageId: reportEntry.id,
+        title: reportEntry.title,
+        dateSemantics: reportEntry.dateSemantics,
+        currencyModes: reportEntry.currencyModes ?? [],
+        filters: reportEntry.filters ?? [],
+        snapshot: Boolean(reportEntry.snapshot),
+        asOf: reportEntry.asOf ?? null,
+      }
+      : {
+        context: route.name === 'area' || route.name === 'needs' ? 'area' : 'general',
+        dateSemantics: null,
+        currencyModes: ['DOCUMENT', 'LOCAL'],
+        filters: [],
+      };
+  const asOfPageId = selectedPage?.kind === 'report' && filterMeta.context === 'report'
+    && filterMeta.dateSemantics === 'as-of' ? selectedPage.id : null;
+  const [reportPageRef, reportAsOf] = useReportAsOf(
+    asOfPageId,
+    `${selectedPage?.id ?? ''}|${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${scopeRun}`,
+  );
   const needsYouPublished = needsYou?.state === 'published' ? needsYou : null;
   const needsYouCount = needsYouPublished?.count;
   const areaReports = routeArea
@@ -580,7 +676,15 @@ function App({ pages }) {
     if (returnFocus) requestAnimationFrame(() => scopeButtonRef.current?.focus());
   };
   const applyScope = (next) => {
-    setView(next);
+    const normalized = {
+      companies: next.companies,
+      from: next.from ?? '',
+      to: next.to ?? '',
+      currency: next.currency === 'document' && filterMeta.context === 'report' ? 'document' : 'company',
+    };
+    setView(normalized);
+    setScopeDraft(scopeDraftFromView(normalized));
+    setFilterEditing(false);
     setScopeRun((run) => run + 1);
     setScopeOpen(false);
     // Home, area and Needs you render the scoped view themselves, so
@@ -603,6 +707,23 @@ function App({ pages }) {
 
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
+  const filterBar = showInlineFilter ? (
+    <FilterBar
+      companies={companies}
+      error={error}
+      view={view}
+      draft={scopeDraft}
+      onDraftChange={setScopeDraft}
+      onApply={applyScope}
+      meta={filterMeta}
+      editing={filterEditing}
+      onEditingChange={(next) => {
+        setFilterEditing(next);
+        if (next && scopeOpen) setScopeOpen(false);
+      }}
+      hideEditor={scopeOpen}
+    />
+  ) : null;
 
   return (
     <div className={`app-shell menu-${menuPosition}${compactHeader ? ' compact-header' : ''}`}>
@@ -732,7 +853,8 @@ function App({ pages }) {
                   <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
                   <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => closeScopePopover(true)}>×</button></div>
                 {error && <p role="alert" className="inline-error">{error.message}</p>}
-                {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope} />
+                {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope}
+                  draft={scopeDraft} onDraftChange={setScopeDraft} meta={filterMeta} />
                   : !error && <p role="status" className="muted">Loading company codes…</p>}
               </div>}
             </div>}
@@ -753,22 +875,23 @@ function App({ pages }) {
             <span className="banner-tag">DEVELOPMENT</span>
           </div>
 
-          {showScope && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={openScopePopover}>
+          {showScope && !showInlineFilter && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={openScopePopover}>
             <span className="scope-prompt-icon" aria-hidden="true">⌖</span><span><strong>Set a company and date range</strong><small>Choose what each report will show. No scope is selected by default.</small></span>
             <span className="prompt-action">Choose scope →</span>
           </button>}
 
           {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}
+            filterBar={filterBar}
             areas={orderedAreas.map((area) => ({ id: area.id, name: area.name, blurb: area.blurb }))}
             needsYouCount={needsYouCount} />}
 
           {route.name === 'reports' && <ReportsLibrary pages={registered} areas={AREAS} upcoming={upcoming} onNavigate={navigateById} />}
 
-          {route.name === 'needs' && <NeedsYouPage view={view} onNavigate={navigateById} />}
+          {route.name === 'needs' && <>{filterBar}<NeedsYouPage view={view} onNavigate={navigateById} /></>}
 
-          {routeArea && <AreaPage areaId={routeArea.id} view={view} reports={areaReports}
+          {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
-            needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} />}
+            needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage section={route.section} theme={theme}
             menuPosition={menuPosition} compactHeader={compactHeader} onTheme={setTheme}
@@ -785,8 +908,12 @@ function App({ pages }) {
           {route.name === 'admin' && selectedPage ? (
             <AdminHub pageId={selectedPage.id} pagesById={pagesById} roles={roles}
               accessError={access.error} comingLater={adminUpcoming} onNavigate={navigateById} />
-          ) : selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
-            <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
+          ) : selectedPage && <div className="report-page" ref={reportPageRef}>{filterBar}<div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
+            <div className="report-title-line">
+              <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1>
+              {asOfPageId && <span className="report-asof" role="status">{reportAsOf ?? 'As of —'}</span>}
+            </div>
+            <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
               ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById}
                 routeTab={route.name === 'report' ? route.tab ?? null : null}

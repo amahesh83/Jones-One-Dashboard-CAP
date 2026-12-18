@@ -1,10 +1,12 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/fiscal-periods/';
+const FISCAL_TREND_NOTES = notesFor('fiscal-trend');
 const PAGE_SIZE = 200;
 const COLUMNS = [
   'version', 'company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin', 'total', 'lines',
@@ -371,13 +373,21 @@ function Page({ view }) {
     </>
   );
 
+  const calculation = [
+    ...calculationLines(FISCAL_TREND_NOTES),
+    ...(data && data.version !== null && data.version !== undefined
+      ? [{ label: 'Data version', text: `Data version ${data.version}.` }]
+      : []),
+  ];
+
   return (
     <div className="fiscal-trend">
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Fiscal period trend"
         eyebrow="Group finance / report"
-        definition="Published fiscal period totals as returned, separately by company, basis, currency and origin; the dashboard posting-date range does not apply."
+        definition={FISCAL_TREND_NOTES.definition}
+        calculation={calculation}
         scopeBar={<AppliedScope view={view} data={data} />}
         headline={(
           <span className="txt">

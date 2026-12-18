@@ -1,10 +1,12 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/po-counts/';
+const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
 const PAGE_SIZE = 200;
 const CHART_SIZE = 8;
 
@@ -341,13 +343,21 @@ function Page({ view }) {
     </>
   );
 
+  const calculation = [
+    ...calculationLines(SUPPLIER_PO_COUNTS_NOTES),
+    ...(data && data.version !== null && data.version !== undefined
+      ? [{ label: 'Data version', text: `Data version ${data.version}.` }]
+      : []),
+  ];
+
   return (
     <div className="supplier-po-counts">
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Suppliers by PO count"
         eyebrow="Suppliers / report"
-        definition="Distinct ORDERED purchase orders by supplier, exactly as returned by the PO counts service. Counts stay separate by company, supplier and currency; no combined total is shown."
+        definition={SUPPLIER_PO_COUNTS_NOTES.definition}
+        calculation={calculation}
         scopeBar={<AppliedScope view={view} data={data} />}
         headline={<Headline data={data} selectedCurrency={selectedCurrency} filteredRows={filteredRows} />}
         tab={tab}

@@ -1,10 +1,12 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
-// The PO counts page inside ReportFrame: a company chart and the first vendor
-// rows on Overview, the full company and vendor tables on Rows, and the
-// exports on their own tab. Companies and Vendors are read together on one
-// pinned version (see readDataset below); that pinning is kept exactly.
+// The PO counts page inside ReportFrame: a company chart and the shared
+// report rows tables for Companies and Vendors on Overview, the same shared
+// tables with server paging on Rows, and the exports on their own tab. The
+// parent readDataset pins the version (Companies first, Vendors pinned to it);
+// the tables stay pinned to that same version and query the server for each
+// sorted, filtered and paged view. Nothing is summed or sorted in the browser.
 //
 // Slice drill-down: activating a company bar sets a slice of company_code, a
 // field on both Companies and Vendors, so the counts re-query the server with
@@ -14,24 +16,25 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // company and measure; nothing is combined across companies.
 import { useEffect, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
+import { ReportRows } from '../../report-rows.jsx';
+import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const PO_COUNTS_NOTES = notesFor('po-counts');
 const PAGE_SIZE = 200;
 const CHART_PREVIEW_SIZE = 8;
-const VENDOR_PREVIEW_SIZE = 8;
 
 function collectionUrl(entity, companies, skip, version, slice = null) {
   const expected = version === null ? '' : `&expected_version=${version}`;
   const order = entity === 'Companies' ? 'company_code' : 'company_code,vendor_code,currency';
   const filter = slice?.company_code
-    ? `&$filter=${encodeURIComponent(`company_code eq '${String(slice.company_code).replaceAll("'", "''")}'`)}`
+    ? `&$filter=${encodeURIComponent(`company_code eq ${odataLiteral(slice.company_code)}`)}`
     : '';
   return `${SERVICE}${entity}?companies=${encodeURIComponent(companies)}${expected}&$orderby=${order}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
 }
 
-async function readCollection(entity, companies, expectedVersion = null, slice = null) {
+async function readCollection(entity, companies, expectedVersion = null, slice = null, firstPageOnly = false) {
   const rows = [];
   let skip = 0;
   let version = expectedVersion;
@@ -42,14 +45,16 @@ async function readCollection(entity, companies, expectedVersion = null, slice =
       throw Object.assign(new Error('The service returned counts from different versions.'), { code: 'VersionChanged' });
     }
     rows.push(...value);
-    if (value.length < PAGE_SIZE) return { rows, version };
+    // Vendors needs only its pinned version and publication check here; the
+    // shared rows table fetches the vendor rows themselves a page at a time.
+    if (firstPageOnly || value.length < PAGE_SIZE) return { rows, version };
     skip += value.length;
   }
 }
 
 async function readDataset(companies, slice = null) {
   let companyCounts = await readCollection('Companies', companies, null, slice);
-  const vendorCounts = await readCollection('Vendors', companies, companyCounts.version, slice);
+  const vendorCounts = await readCollection('Vendors', companies, companyCounts.version, slice, true);
 
   // Empty company results carry no version field. If the vendor view has data, pin
   // the empty company result to that same version before showing either view.
@@ -67,52 +72,59 @@ function Coverage({ row }) {
   return <>{row.date_from} – {row.date_to}</>;
 }
 
-function scrollTableWithKeyboard(event) {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-  event.preventDefault();
-  event.currentTarget.scrollLeft += event.key === 'ArrowRight'
-    ? Math.round(event.currentTarget.clientWidth * 0.8)
-    : -Math.round(event.currentTarget.clientWidth * 0.8);
+// Shared rows table columns and server-side sort allow-lists. Name columns are
+// never requested, displayed, filtered or sorted: the service withholds them
+// for roles that may not see them, and a sort on one would be refused.
+const COMPANY_COLUMNS = [
+  { key: 'company_code', label: 'Company' },
+  { key: 'date_from', label: 'Service coverage', render: (row) => <Coverage row={row} /> },
+  { key: 'po_headers', label: 'PO headers', amount: true },
+  { key: 'po_lines', label: 'Eligible PO lines', amount: true },
+];
+
+const COMPANY_SORT = {
+  allowed: COMPANY_COLUMNS.map(({ key }) => key),
+  tieBreakers: ['company_code'],
+  defaultField: 'company_code',
+  labels: Object.fromEntries(COMPANY_COLUMNS.map(({ key, label }) => [key, label])),
+};
+
+const VENDOR_COLUMNS = [
+  { key: 'company_code', label: 'Company' },
+  { key: 'vendor_code', label: 'Vendor code' },
+  { key: 'currency', label: 'Currency' },
+  { key: 'date_from', label: 'Service coverage', render: (row) => <Coverage row={row} /> },
+  { key: 'po_count', label: 'Distinct ORDERED POs', amount: true },
+];
+
+const VENDOR_SORT = {
+  allowed: VENDOR_COLUMNS.map(({ key }) => key),
+  tieBreakers: ['company_code', 'vendor_code', 'currency'],
+  defaultField: 'company_code',
+  labels: Object.fromEntries(VENDOR_COLUMNS.map(({ key, label }) => [key, label])),
+};
+
+const TABLE_HINT = 'On narrow screens, focus and scroll this table horizontally to reach every column.';
+
+// The slice is a company_code filter on both datasets. It stays in the table's
+// allow-listed filter fields so the query predicate and the visible applied
+// filter summary are built from the same validated value; Clear slice in the
+// frame removes it.
+const SLICE_FILTER_FIELDS = [
+  {
+    key: 'company_code',
+    label: 'Company',
+    test: (value) => /^[A-Z0-9]{1,4}$/.test(value),
+    predicate: (value) => `company_code eq ${odataLiteral(value)}`,
+  },
+];
+
+function companyRowKey(row) {
+  return `${row.company_code}|${row.date_from}|${row.date_to}`;
 }
 
-function CountsTable({ kind, rows }) {
-  if (!rows.length) return <p role="status" className="po-counts-status">No {kind === 'company' ? 'company' : 'vendor'} count groups in this published scope.</p>;
-  if (kind === 'company') {
-    return (
-      <>
-        <p className="po-counts-table-hint">On narrow screens, focus and scroll this table horizontally to reach every column.</p>
-        <div className="po-counts-table-wrap" role="region" aria-label="Company PO counts table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
-          <table className="po-counts-table">
-            <caption className="visually-hidden">PO header and eligible line counts by company with service publication coverage</caption>
-            <thead><tr><th scope="col">Company</th><th scope="col">Service coverage</th><th scope="col">PO headers</th><th scope="col">Eligible PO lines</th></tr></thead>
-            <tbody>{rows.map((row, index) => (
-              <tr key={`${row.company_code}|${row.date_from}|${row.date_to}|${index}`}>
-                <th scope="row">{row.company_code}</th><td><Coverage row={row} /></td>
-                <td className="amount">{row.po_headers}</td><td className="amount">{row.po_lines}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      </>
-    );
-  }
-  return (
-    <>
-      <p className="po-counts-table-hint">On narrow screens, focus and scroll this table horizontally to reach every column.</p>
-      <div className="po-counts-table-wrap" role="region" aria-label="Vendor PO counts table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
-        <table className="po-counts-table">
-          <caption className="visually-hidden">Distinct ordered PO counts by company, vendor code and currency with service publication coverage</caption>
-          <thead><tr><th scope="col">Company</th><th scope="col">Vendor code</th><th scope="col">Currency</th><th scope="col">Service coverage</th><th scope="col">Distinct ORDERED POs</th></tr></thead>
-          <tbody>{rows.map((row, index) => (
-            <tr key={`${row.company_code}|${row.vendor_code}|${row.currency}|${row.date_from}|${row.date_to}|${index}`}>
-              <th scope="row">{row.company_code}</th><td>{row.vendor_code}</td><td>{row.currency}</td><td><Coverage row={row} /></td>
-              <td className="amount">{row.po_count}</td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
-    </>
-  );
+function vendorRowKey(row) {
+  return `${row.company_code}|${row.vendor_code}|${row.currency}|${row.date_from}|${row.date_to}`;
 }
 
 // Counts come back as integers (or integer strings). Bar scaling uses BigInt
@@ -149,7 +161,7 @@ function CompanyChart({ rows, version, sliceCompany, onSlice }) {
       <figcaption id="po-counts-chart-title"><strong>PO counts company comparison</strong>
         <span>Service version {version === null ? 'unknown' : version} · Activate a bar to filter rows by that company.</span>
       </figcaption>
-      <p className="po-counts-chart-hint">Chart preview shows the first {chartRows.length} of {rows.length} company rows currently loaded in service order; the exact table below lists every loaded company row. Dashboard dates are not applied; service coverage dates remain in the exact table.</p>
+      <p className="po-counts-chart-hint">Chart preview shows the first {chartRows.length} of {rows.length} loaded company rows in service order; the exact table below shows the same data with server sorting and paging. Dashboard dates are not applied; service coverage dates remain in the exact table.</p>
       <p className="po-counts-chart-hint">Each measure uses its own relative scale. A 1px minimum mark distinguishes positive counts from zero; exact values are shown beside the bars and in the table. PO documents and PO lines are separate counts, not additive.</p>
       {rows.length ? (
         <div className="po-counts-chart-grid">{CHART_MEASURES.map(({ key, label, singular, plural }) => {
@@ -277,6 +289,8 @@ function Page({ view }) {
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState('overview');
   const [slice, setSlice] = useState(null);
+  const [companySort, setCompanySort] = useState(() => normalizeSort(null, COMPANY_SORT));
+  const [vendorSort, setVendorSort] = useState(() => normalizeSort(null, VENDOR_SORT));
 
   useEffect(() => {
     let active = true;
@@ -289,6 +303,10 @@ function Page({ view }) {
     });
     return () => { active = false; };
   }, [view, reload, slice]);
+
+  function refresh() {
+    setReload((value) => value + 1);
+  }
 
   function handleError(failure) {
     setError(failure);
@@ -316,7 +334,7 @@ function Page({ view }) {
   ) : error ? (
     <p role="alert" className="po-counts-error">
       {versionChanged ? 'The data version changed while this report was loading or exporting. The previous values are withheld. ' : `Purchase order counts could not be loaded: ${error.message}. Change the scope and choose Show again, or refresh the page. `}
-      {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh counts</button>}
+      {versionChanged && <button type="button" onClick={refresh}>Refresh counts</button>}
     </p>
   ) : !data ? (
     <p role="status" className="po-counts-status">Loading purchase order counts… If this does not finish, change the scope and choose Show again.</p>
@@ -325,20 +343,87 @@ function Page({ view }) {
   const versionLine = data ? (
     <p className="po-counts-version">{data.version === null ? 'No count rows were returned. Publication state is unknown.' : `Data version ${data.version}`}</p>
   ) : null;
-  const vendorPreview = data ? data.vendors.slice(0, VENDOR_PREVIEW_SIZE) : [];
 
-  const companySection = (
+  // Both shared tables are pinned to the one version readDataset pinned:
+  // Companies first, Vendors pinned to that same version. When no version
+  // exists (both reads empty) no table query is made.
+  const tableBlocked = !data || data.version === null;
+  const tableBlockedMessage = (kind) => `No ${kind} count groups in this published scope.`;
+  const tableParams = data && data.version !== null
+    ? [['companies', view.companies], ['expected_version', data.version]]
+    : [];
+  const appliedCompanyFilter = slice?.company_code ? { company_code: slice.company_code } : {};
+
+  function companyRows(paged) {
+    return (
+      <ReportRows
+        ariaLabel="Company PO count rows"
+        heading={null}
+        tableLabel="PO header and eligible line counts by company with service publication coverage"
+        tableClassName="plain-table po-counts-table"
+        columns={COMPANY_COLUMNS}
+        rowKey={companyRowKey}
+        service={SERVICE}
+        entity="Companies"
+        params={tableParams}
+        filterFields={SLICE_FILTER_FIELDS}
+        filters={appliedCompanyFilter}
+        sortSpec={COMPANY_SORT}
+        sort={companySort}
+        onSortChange={setCompanySort}
+        paged={paged}
+        blocked={tableBlocked}
+        blockedMessage={tableBlockedMessage('company')}
+        emptyMessage={tableBlockedMessage('company')}
+        loadingMessage="Loading company counts…"
+        errorMessage="Company PO counts could not be loaded"
+        onRefresh={refresh}
+      />
+    );
+  }
+
+  function vendorRows(paged) {
+    return (
+      <ReportRows
+        ariaLabel="Vendor PO count rows"
+        heading={null}
+        tableLabel="Distinct ordered PO counts by company, vendor code and currency with service publication coverage"
+        tableClassName="plain-table po-counts-table"
+        columns={VENDOR_COLUMNS}
+        rowKey={vendorRowKey}
+        service={SERVICE}
+        entity="Vendors"
+        params={tableParams}
+        filterFields={SLICE_FILTER_FIELDS}
+        filters={appliedCompanyFilter}
+        sortSpec={VENDOR_SORT}
+        sort={vendorSort}
+        onSortChange={setVendorSort}
+        paged={paged}
+        blocked={tableBlocked}
+        blockedMessage={tableBlockedMessage('vendor')}
+        emptyMessage={tableBlockedMessage('vendor')}
+        loadingMessage="Loading vendor counts…"
+        errorMessage="Vendor PO counts could not be loaded"
+        onRefresh={refresh}
+      />
+    );
+  }
+
+  const companySection = (paged) => (
     <section className="po-counts-section" aria-labelledby="po-company-heading">
       <h2 id="po-company-heading">PO counts by company</h2>
       <p>Header totals and eligible line totals are separate measures.</p>
-      <CountsTable kind="company" rows={data ? data.companies : []} />
+      <p className="po-counts-table-hint">{TABLE_HINT}</p>
+      {companyRows(paged)}
     </section>
   );
-  const vendorSection = (rows) => (
+  const vendorSection = (paged) => (
     <section className="po-counts-section" aria-labelledby="po-vendor-heading">
       <h2 id="po-vendor-heading">Distinct ORDERED POs by vendor</h2>
       <p>Vendor names are not included. Currency groups are kept separate.</p>
-      <CountsTable kind="vendor" rows={rows} />
+      <p className="po-counts-table-hint">{TABLE_HINT}</p>
+      {vendorRows(paged)}
     </section>
   );
 
@@ -349,9 +434,9 @@ function Page({ view }) {
         <>
           {versionLine}
           <CompanyChart rows={data.companies} version={data.version} sliceCompany={slice?.company_code} onSlice={applySlice} />
-          {companySection}
-          {vendorSection(vendorPreview)}
-          {data.vendors.length > 0 && <p>Preview shows the first {vendorPreview.length} of {data.vendors.length} vendor rows currently loaded. The Rows tab shows every loaded vendor row.</p>}
+          {companySection(false)}
+          {vendorSection(false)}
+          {data.vendors.length > 0 && <p>Overview shows the first page of vendor rows. The Rows tab pages, sorts and filters on the server.</p>}
           <div className="po-counts-overview-actions">
             <button type="button" onClick={() => setTab('rows')}>View full rows table</button>
           </div>
@@ -365,8 +450,8 @@ function Page({ view }) {
       {data && (
         <>
           {versionLine}
-          {companySection}
-          {vendorSection(data.vendors)}
+          {companySection(true)}
+          {vendorSection(true)}
         </>
       )}
     </>

@@ -436,6 +436,94 @@ test('Suppliers shows Supplier activity breakdowns and Vendor 360 as upcoming', 
   await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
 });
 
+test('Projects shows Subcontract payments with an explicit View chains link', async ({ page }) => {
+  await routes(page);
+  await page.goto('/#/area/projects');
+  await chooseScope(page);
+
+  const frontDoor = page.getByRole('region', { name: 'Subcontract payments' });
+  await expect(frontDoor.getByRole('heading', { level: 2, name: 'Subcontract payments' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Projects & subcontracts key figures' })).toHaveCount(0);
+  const description = frontDoor.locator('.area-section-desc');
+  await expect(description).toContainText('Down payment chain measures by company and currency');
+  await expect(description).toContainText('with the certified running total shown separately from the period measures');
+  await expect(description).toContainText('Paid is posted money, shown separately');
+  await expect(description).toContainText('No FI totals are shown');
+
+  // The four front-door figures all come from the real DPC Groups read.
+  const certified = frontDoor.getByRole('region', { name: 'Certified this period headline' });
+  await expect(certified.getByText('500.00')).toBeVisible();
+  await expect(certified.getByText(/Data version 9/)).toBeVisible();
+  await expect(certified.getByText('How this is calculated')).toBeVisible();
+  await certified.locator('details.area-how summary').click();
+  await expect(certified.locator('details.area-how').getByText(/certified running total shown separately/)).toBeVisible();
+
+  const running = frontDoor.getByRole('region', { name: 'Certified running total (separate from period measures) headline' });
+  await expect(running.getByText('1500.00')).toBeVisible();
+  await running.locator('details.area-how summary').click();
+  await expect(running.getByText(/never added to Certified this period/)).toBeVisible();
+
+  const still = frontDoor.getByRole('region', { name: 'Still to pay headline' });
+  await expect(still.getByText('600.00')).toBeVisible();
+  await expect(still.getByText('How this is calculated')).toBeVisible();
+
+  const retention = frontDoor.getByRole('region', { name: 'Retention held headline' });
+  await expect(retention.getByText('25.00')).toBeVisible();
+  await expect(retention.getByText('How this is calculated')).toBeVisible();
+
+  // Requests and posted money stay distinct: Certified/Still to pay charts versus the Paid chart.
+  const openCommit = frontDoor.getByRole('region', { name: 'Certified this period by company' });
+  await expect(openCommit.getByRole('button', { name: 'S001: 500.00 BHD. Open the Down Payment Chains report.' })).toBeVisible();
+  const stillChart = frontDoor.getByRole('region', { name: 'Still to pay by company' });
+  await expect(stillChart.getByRole('button', { name: 'S001: 600.00 BHD. Open the Down Payment Chains report.' })).toBeVisible();
+  const paidChart = frontDoor.getByRole('region', { name: 'Paid by company (posted money)' });
+  await expect(paidChart.getByRole('button', { name: 'S001: 400.00 BHD. Open the Down Payment Chains report.' })).toBeVisible();
+  await expect(frontDoor.getByText(/Group EUR|EUR group/i)).toHaveCount(0);
+
+  // The Chain List opens from an explicit link, not a second front-door card.
+  await expect(frontDoor.getByRole('button', { name: /Open report — the Down Payment Chain List report/ })).toHaveCount(0);
+  await frontDoor.getByRole('button', { name: /View chains — the Down Payment Chain List report/ }).click();
+  await expect(page).toHaveURL(/#\/report\/dpc-chain-list/);
+  await expect(page.locator('.scope-summary')).toContainText('S001');
+
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'Projects & subcontracts' })).toBeVisible();
+  const vendorFrontDoor = page.getByRole('region', { name: 'Subcontract payments' });
+  // Project/WBS work stays upcoming with its missing dependency and owner, never a fake figure.
+  const wbs = vendorFrontDoor.getByRole('group', { name: 'Project and WBS costs: Upcoming' });
+  await expect(wbs.getByText(/Project and work breakdown cost measures are not available yet/)).toBeVisible();
+  await expect(wbs.getByText(/owner assignment pending/)).toBeVisible();
+  await expect(wbs.locator('.big, .kpi-value, .area-supporting-metrics')).toHaveCount(0);
+});
+
+test('Projects distinguishes no matching rows, not published and upcoming', async ({ page }) => {
+  await routes(page);
+  await page.unroute('**/odata/v4/down-payment-chains/Groups**');
+  await page.route('**/odata/v4/down-payment-chains/Groups**', async (route) => route.fulfill({ json: { value: [] } }));
+  await page.goto('/#/area/projects');
+  await chooseScope(page);
+  const certified = page.getByRole('region', { name: 'Certified this period headline' });
+  await expect(certified.getByText('— No matching rows.')).toBeVisible();
+  await expect(certified.getByText(/No rows were returned for this selection/)).toBeVisible();
+  await expect(certified.getByText('— Not published yet.')).toHaveCount(0);
+  await expect(certified.getByText('0.00')).toHaveCount(0);
+
+  await page.unroute('**/odata/v4/down-payment-chains/Groups**');
+  await page.route('**/odata/v4/down-payment-chains/Groups**', async (route) => route.fulfill({
+    status: 424,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Down payment chains have not been published for this selection' } }),
+  }));
+  await page.reload();
+  await chooseScope(page);
+  const unpublished = page.getByRole('region', { name: 'Certified this period headline' });
+  await expect(unpublished.getByText('— Not published yet.')).toBeVisible();
+  await expect(unpublished.getByText(/No published data for this selection/)).toBeVisible();
+  await expect(unpublished.getByText('0.00')).toHaveCount(0);
+  const upcoming = page.getByRole('region', { name: 'Subcontract payments' }).getByRole('group', { name: 'Cost centre analysis: Upcoming' });
+  await expect(upcoming.getByText('Upcoming', { exact: true })).toBeVisible();
+});
+
 test('Suppliers distinguishes no matching rows, a narrow date range and not published', async ({ page }) => {
   await routes(page);
   await page.unroute('**/odata/v4/invoiced/supplierSpend**');

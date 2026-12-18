@@ -114,20 +114,53 @@ export const AREAS = [
     },
   },
   {
-    id: 'projects', name: 'Projects & subcontracts', icon: '▦', blurb: 'Down payment chain summaries and their individual chain records.', order: 3,
+    // Projects' front door is one "Subcontract payments" section from the real DPC Groups read:
+    // certified (period and a separately labelled running total), still to pay and retention held.
+    // Chain requests are kept apart from posted money (Paid) and no FI totals are guessed. The
+    // Chain List opens from the explicit "View chains" link, not a second front-door card.
+    id: 'projects', name: 'Projects & subcontracts', icon: '▦', blurb: 'Subcontract down payment chain payments and the chains behind them.', order: 3,
     sources: {
-      headline: { label: 'Certified this period', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'certified_period' },
-      kpis: [
-        { label: 'Certified running total', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'certified_running_total' },
-        { label: 'Awaiting release', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'awaiting_release' },
-        { label: 'Payable', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'payable' },
-        { label: 'Retention held', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'retention_held' },
-        { label: 'Still to pay', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'still_to_pay' },
-      ],
-      charts: [
-        { title: 'Certified this period by company', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entityCurrency', field: 'certified_period', featured: true },
-        { title: 'Still to pay by company', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entityCurrency', field: 'still_to_pay' },
-        { title: 'Paid by company', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entityCurrency', field: 'paid' },
+      sections: [
+        {
+          id: 'subcontract-payments',
+          title: 'Subcontract payments',
+          description: 'Amounts certified, still to pay and retention held for subcontract down payment chains, by company and document currency. Certified and still-to-pay figures are chain requests; Paid is posted money, shown separately. No FI totals are shown.',
+          definitionIds: ['down-payment-summary'],
+          links: [
+            { label: 'View chains', reportId: 'dpc-chain-list', ariaLabel: 'View chains — the Down Payment Chain List report' },
+          ],
+          figures: [
+            { label: 'Certified this period', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'certified_period', definitionId: 'down-payment-summary' },
+            { label: 'Certified running total (separate from period measures)', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'certified_running_total', definitionId: 'down-payment-summary', how: 'The certified running total runs from the fiscal-window start through the selected period end and is never added to Certified this period or any other period measure.' },
+            { label: 'Still to pay', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'still_to_pay', definitionId: 'down-payment-summary' },
+            { label: 'Retention held', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entity', field: 'retention_held', definitionId: 'down-payment-summary' },
+          ],
+          charts: [
+            { title: 'Certified this period by company', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entityCurrency', field: 'certified_period', featured: true, definitionId: 'down-payment-summary' },
+            { title: 'Still to pay by company', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entityCurrency', field: 'still_to_pay', definitionId: 'down-payment-summary' },
+            { title: 'Paid by company (posted money)', reportId: 'down-payment-summary', call: 'dpc-groups', kind: 'entityCurrency', field: 'paid', definitionId: 'down-payment-summary' },
+          ],
+          upcoming: [
+            {
+              id: 'upcoming-project-cost',
+              title: 'Project and WBS costs',
+              dependency: 'Project and work breakdown cost measures are not available yet.',
+              owner: 'owner assignment pending',
+            },
+            {
+              id: 'upcoming-wbs-margin',
+              title: 'WBS margin',
+              dependency: 'The margin definition and supporting measures are still pending.',
+              owner: 'owner assignment pending',
+            },
+            {
+              id: 'upcoming-cost-centres',
+              title: 'Cost centre analysis',
+              dependency: 'The account-assignment and actual-line measures are not available yet.',
+              owner: 'owner assignment pending',
+            },
+          ],
+        },
       ],
     },
   },

@@ -163,8 +163,16 @@ for (const theme of ['light', 'dark']) {
 
     await expect(page.getByText('Applied companies: S001.')).toBeVisible();
     await expect(page.getByText(/Selected date range: 2026-01-01 to 2026-03-31\./)).toBeVisible();
-    await expect(page.getByText(/Invoiced uses posting dates, Paid uses event month and Committed uses PO document date/)).toBeVisible();
-    await expect(page.getByText(/Each measure has its own version\. There is no shared cross-service snapshot\./)).toBeVisible();
+    // The detailed measure/date/version explanation now sits below the figures
+    // in a closed disclosure; every sentence stays in the DOM, out of prime space.
+    await expect(page.locator('.page-head')).not.toContainText('Invoiced uses posting dates');
+    const scopeDetails = page.locator('details.home-scope-details');
+    await expect(scopeDetails).toHaveCount(1);
+    await expect(scopeDetails.locator('summary')).toHaveText('How this page is scoped');
+    await expect(scopeDetails.locator('p')).toBeAttached();
+    await expect(scopeDetails).toContainText(/Invoiced uses posting dates, Paid uses event month and Committed uses PO document date/);
+    await expect(scopeDetails).toContainText(/Each measure has its own version\. There is no shared cross-service snapshot\./);
+    expect(await scopeDetails.evaluate((el) => el.open)).toBe(false);
 
     // KPI cards are the first panel: ONE compact primary figure per card, the
     // local company-currency row for single-company scope. Exact strings stay
@@ -652,8 +660,27 @@ test('1440x900 fits four equal KPI cards and the first trend chart without page 
   expect(Math.max(...boxes.map((box) => Math.abs(box.width - boxes[0].width)))).toBeLessThan(1);
   expect(Math.max(...boxes.map((box) => Math.abs(box.height - boxes[0].height)))).toBeLessThan(1);
   expect(Math.max(...boxes.map((box) => Math.abs(box.y - boxes[0].y)))).toBeLessThan(1);
+  // Four cards in one row, left to right, with no wrap onto a second row.
+  expect(new Set(boxes.map((box) => Math.round(box.y))).size).toBe(1);
+  for (let index = 1; index < boxes.length; index += 1) {
+    expect(boxes[index].x).toBeGreaterThan(boxes[index - 1].x);
+    expect(boxes[index].x).toBeGreaterThanOrEqual(boxes[index - 1].right);
+  }
 
   const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
+  // The trend panel starts inside the 1440x900 viewport, so the start of the
+  // trend is visible without scrolling.
+  const trendTop = await trend.boundingBox();
+  expect(trendTop).not.toBeNull();
+  expect(trendTop.y).toBeGreaterThanOrEqual(0);
+  expect(trendTop.y).toBeLessThan(900);
+  // The moved detailed scope explanation remains in the DOM, closed by default.
+  const scopeDetails = page.locator('details.home-scope-details');
+  await expect(scopeDetails.locator('summary')).toHaveText('How this page is scoped');
+  await expect(scopeDetails.locator('p')).toBeAttached();
+  await expect(scopeDetails).toContainText(/Invoiced uses posting dates, Paid uses event month and Committed uses PO document date/);
+  await expect(scopeDetails).toContainText(/Each measure has its own version\. There is no shared cross-service snapshot\./);
+  expect(await scopeDetails.evaluate((el) => el.open)).toBe(false);
   await trend.getByRole('button', { name: 'S001 · Document · BHD · PO', exact: true }).click();
   await expect(trend.getByRole('heading', { name: 'S001 · Document · BHD · PO' })).toBeVisible();
   const chartBox = await trend.locator('.home-chart-plot').first().boundingBox();
@@ -663,9 +690,16 @@ test('1440x900 fits four equal KPI cards and the first trend chart without page 
   expect(await page.evaluate(() => globalThis.scrollY)).toBe(0);
 
   const trendBox = await trend.boundingBox();
+  expect(trendBox.y).toBeLessThan(900);
   const supplierBox = await page.getByRole('region', { name: 'Spend by supplier class' }).boundingBox();
   expect(trendBox.x).toBeLessThan(supplierBox.x);
   expect(trendBox.width).toBeGreaterThan(supplierBox.width);
+
+  // 390x844 keeps the whole page within the viewport width, with no page-wide
+  // horizontal scrollbar.
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth
+    <= globalThis.window.innerWidth)).toBe(true);
 });
 
 test('1024px keeps the KPI cards readable in a 2x2 grid and 390px stacks without page overflow', async ({ page }) => {

@@ -982,9 +982,6 @@ export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) 
             <h1>Financial overview</h1>
             <p className="home-scope-line">
               <strong>Applied companies:</strong> {appliedCompanies}. Selected date range: {selectedLabel ?? 'none'}.
-              Invoiced uses posting dates, Paid uses event month and Committed uses PO document date; Open
-              Commitment and fiscal periods are date-free, and their coverage is shown in each panel. Each
-              measure has its own version. There is no shared cross-service snapshot.
             </p>
             <p className="home-scope-line" role="note"><strong>Synthetic data · not reconciled or certified to SAP.</strong></p>
           </div>
@@ -1063,6 +1060,15 @@ export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) 
             </section>
           );
         })}
+
+        <details className="home-scope-details">
+          <summary>How this page is scoped</summary>
+          <p>
+            Invoiced uses posting dates, Paid uses event month and Committed uses PO document date; Open
+            Commitment and fiscal periods are date-free, and their coverage is shown in each panel. Each
+            measure has its own version. There is no shared cross-service snapshot.
+          </p>
+        </details>
 
         {customizeOpen && (
           <dialog ref={customizeDialog} className="home-dialog" aria-labelledby="home-customize-title"

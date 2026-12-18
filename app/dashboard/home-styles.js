@@ -128,13 +128,21 @@ button.home-bar-row:hover { border-color: var(--accent); background: var(--panel
 }
 /* Keep the unified filter bar (Home) within the one-screen overview budget
    without losing any figure, note or exact scope line. */
-.home .page-head { margin-bottom: var(--s3); }
+.home .page-head { margin-bottom: var(--s2); }
+.home .page-head .eyebrow { margin-bottom: 4px; }
 .home .page-head h1 { margin: 0; font-size: 23px; }
 .home-scope-line { font-size: 11px; line-height: 1.4; }
 .home .filter-bar { margin-bottom: var(--s2); }
-.home-kpis { margin-bottom: var(--s3); }
+.home-kpis { margin-bottom: var(--s2); }
 .home-kpi { padding: var(--s3); }
 .home-kpi-details { margin-top: var(--s1); padding-top: var(--s1); }
 .home-meta { line-height: 1.35; margin-bottom: var(--s2); }
 .home-trend-selectors { margin-bottom: var(--s1); }
+/* The detailed date and version explanation sits below the overview panels,
+   closed by default, so it stays in the DOM without taking prime space. */
+.home-scope-details { margin: var(--s4) 0 var(--s2); padding-top: var(--s2); border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.5; }
+.home-scope-details summary { width: max-content; max-width: 100%; min-height: 28px; color: var(--text-muted-strong); font-weight: 650; cursor: pointer; }
+.home-scope-details summary:hover { color: var(--text); }
+.home-scope-details p { max-width: 860px; margin: var(--s1) 0 0; overflow-wrap: anywhere; }
+.home-scope-details strong { color: var(--text); }
 `;

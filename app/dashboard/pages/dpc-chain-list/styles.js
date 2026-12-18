@@ -9,7 +9,7 @@ export default `
 .dpcl-count { margin: 0 0 14px; color: var(--text-muted-strong); font-size: 11px; }
 .dpcl-table-hint { margin: 0 0 8px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
 .dpcl-warning { max-width: 960px; margin: 0 0 12px; color: var(--status-text); font-size: 11px; line-height: 1.55; }
-.dpcl-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+.dpcl-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; }
 .dpcl-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .dpcl-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .dpcl-table th, .dpcl-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: nowrap; }
@@ -43,8 +43,10 @@ export default `
 .dpcl-chart-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 680px) {
   .dpcl-intro p { font-size: 11px; }
+  .dpcl-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
   .dpcl-table { min-width: 1500px; font-size: 10px; }
   .dpcl-table th, .dpcl-table td { padding: 7px; }
   .dpcl-exports { gap: 12px; }
 }
+@media (max-width: 1100px) { .dpcl-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 `;

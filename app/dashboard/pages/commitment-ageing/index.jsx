@@ -91,7 +91,6 @@ function scrollTableWithKeyboard(event) {
 function CoverageTable({ rows }) {
   if (!rows.length) return <p role="status" className="commitment-ageing-status">No coverage rows were returned for this company scope. Empty rows do not establish a zero amount or zero line count.</p>;
   return <>
-    <p className="commitment-ageing-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
     <div className="commitment-ageing-table-wrap" role="region" aria-label="Commitment Ageing coverage table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
       <table className="commitment-ageing-table">
         <caption className="visually-hidden">Commitment Ageing coverage by company, with workspace date and uncapped line counts</caption>

@@ -6,7 +6,7 @@
 // The table never filters or sorts rows in the browser. Each query is its own
 // request; a changed scope, filter, sort or page aborts the old request and a
 // late response is ignored, so stale rows can never show against new state.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   DEFAULT_PAGE_SIZE,
   PAGE_SIZES,
@@ -24,7 +24,7 @@ import {
 } from './report-rows.js';
 
 const ROWS_STYLES = `
-.report-rows-summary, .report-rows-note, .report-rows-hint, .report-rows-count { color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; margin: 4px 0; }
+.report-rows-summary, .report-rows-note, .report-rows-count { color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; margin: 4px 0; }
 .report-rows-filters { margin: 8px 0 10px; }
 .report-rows-filters fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; }
 .report-rows-filters legend { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--sub, var(--muted)); padding: 0 4px; }
@@ -40,6 +40,16 @@ const ROWS_STYLES = `
 .report-rows-page-size { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .report-rows-page-size select { font: inherit; }
 .report-rows-error { color: var(--bad, var(--text)); }
+/* The page owns the vertical scroll; horizontal scrolling is enabled only when
+   the table genuinely overflows its region (or at phone widths). The column
+   headers stick to the top of the table region while the page scrolls. */
+.report-rows .report-rows-table-wrap { overflow-x: visible; overflow-y: visible; }
+.report-rows .report-rows-table-wrap.report-rows-scroll-x { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
+.report-rows .report-rows-table-wrap:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.report-rows .report-rows-table-wrap thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); box-shadow: inset 0 -1px 0 var(--border); }
+@media (max-width: 680px) {
+  .report-rows .report-rows-table-wrap { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
+}
 `;
 
 function scrollTableWithKeyboard(event) {
@@ -68,7 +78,6 @@ export function ReportRows({
   heading = 'Rows',
   tableLabel = 'Rows table',
   tableClassName = 'plain-table',
-  scrollHint,
   columns = [],
   rowKey,
   service,
@@ -154,6 +163,9 @@ export function ReportRows({
   });
   const [retry, setRetry] = useState(0);
   const seqRef = useRef(0);
+  const tableWrapRef = useRef(null);
+  const tableRef = useRef(null);
+  const [scrollX, setScrollX] = useState(false);
 
   useEffect(() => {
     if (!url) {
@@ -197,6 +209,31 @@ export function ReportRows({
     total: active.total,
     more: active.more,
   });
+
+  useLayoutEffect(() => {
+    const wrap = tableWrapRef.current;
+    const table = tableRef.current;
+    if (!wrap || !table) {
+      setScrollX(false);
+      return undefined;
+    }
+    const measure = () => {
+      const needed = table.getBoundingClientRect().width > wrap.clientWidth + 1;
+      setScrollX((current) => (current === needed ? current : needed));
+    };
+    measure();
+    let observer;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(measure);
+      observer.observe(wrap);
+      observer.observe(table);
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [stateKey, active.status, active.rows.length, columns.length, pageSize, blocked]);
 
   const labelFor = (key) => sortSpec.labels?.[key]
     ?? columns.find((column) => column.key === key)?.label
@@ -291,17 +328,17 @@ export function ReportRows({
         No free-text search: the service has no text-search contract for these rows. Filters and sorting
         are sent to the server; rows are never filtered or sorted in the browser.
       </p>
-      {scrollHint && <p className="report-rows-hint">{scrollHint}</p>}
       {blocked && <p role="status">{blockedMessage}</p>}
       {!blocked && (
         <div
-          className="table-wrap"
+          ref={tableWrapRef}
+          className={`table-wrap report-rows-table-wrap${scrollX ? ' report-rows-scroll-x' : ''}`}
           role="region"
           aria-label={tableLabel}
           tabIndex="0"
           onKeyDown={scrollTableWithKeyboard}
         >
-          <table className={tableClassName}>
+          <table className={tableClassName} ref={tableRef}>
             {tableLabel && <caption className="visually-hidden">{tableLabel}</caption>}
             <thead>
               <tr>

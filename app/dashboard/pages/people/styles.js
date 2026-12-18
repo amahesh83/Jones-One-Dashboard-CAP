@@ -12,8 +12,7 @@ export default `
 .people-legend { max-width: 960px; margin: 0 0 9px; color: var(--text-muted-strong); font-size: 11px; line-height: 1.55; }
 .people-count { margin: 0 0 9px; color: var(--text-muted-strong); font-size: 11px; line-height: 1.55; }
 .people-warning { max-width: 960px; margin: 9px 0 0; color: var(--status-text); font-size: 11px; line-height: 1.55; }
-.people-table-hint { margin: 0 0 7px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
-.people-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+.people-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; }
 .people-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .people-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .people-table th, .people-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: nowrap; }
@@ -25,7 +24,9 @@ export default `
 .people-error button { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 600; }
 .people-error button:hover { border-color: var(--accent); }
 @media (max-width: 680px) {
+  .people-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
   .people-table { min-width: 900px; font-size: 10px; }
   .people-table th, .people-table td { padding: 7px; }
 }
+@media (max-width: 1100px) { .people-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 `;

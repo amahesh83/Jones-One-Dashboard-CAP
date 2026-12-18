@@ -67,6 +67,8 @@ button.po-count-chart-slice:focus-visible { outline: 3px solid color-mix(in srgb
 .po-overview-table th, .po-overview-table td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .po-overview-table th { color: var(--text-muted-strong); font-size: 12px; }
 .po-overview-number { text-align: right !important; font-variant-numeric: tabular-nums; }
+.po-overview-rows-table th, .po-overview-rows-table td { white-space: nowrap; }
+.po-overview-rows-table td.amount { text-align: right; font-variant-numeric: tabular-nums; }
 .po-overview-more, .po-overview-exports button, .po-overview-error button { min-height: 36px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 600; }
 .po-overview-more:hover, .po-overview-exports button:hover, .po-overview-error button:hover { border-color: var(--accent); }
 .po-overview-exports { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }

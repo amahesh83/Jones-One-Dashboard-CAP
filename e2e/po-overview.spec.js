@@ -76,9 +76,14 @@ async function mockServices(page, { data = fixtures, empty = false, onList, onDe
     const allRows = empty ? [] : data[key] ?? [];
     const company = url.searchParams.get('companies');
     const scoped = company === 'all' ? allRows : allRows.filter((row) => (company ?? '').split(',').includes(row.company_code));
+    const filter = url.searchParams.get('$filter') ?? '';
+    const filterCompany = /company_code eq '((?:[^']|'')*)'/.exec(filter)?.[1]?.replaceAll("''", "'") ?? null;
+    const filtered = filterCompany ? scoped.filter((row) => row.company_code === filterCompany) : scoped;
     const skip = Number(url.searchParams.get('$skip') ?? 0);
     const top = Number(url.searchParams.get('$top') ?? 200);
-    return route.fulfill({ json: { value: scoped.slice(skip, skip + top) } });
+    const payload = { value: filtered.slice(skip, skip + top) };
+    if (url.searchParams.get('$count') === 'true') payload['@odata.count'] = filtered.length;
+    return route.fulfill({ json: payload });
   });
   return { reads, exports };
 }
@@ -249,7 +254,7 @@ test('PO Counts chart keeps zero distinct from a small positive value and matche
   expect(await zero.evaluate((el) => globalThis.getComputedStyle(el).minWidth)).toBe('0px');
 });
 
-test('bounded first pages load later only on demand and pin each service version', async ({ page }) => {
+test('bounded first pages and shared paging load later only on demand and pin each service version', async ({ page }) => {
   const padded = (value) => String(value).padStart(3, '0');
   const data = {
     counts: Array.from({ length: 200 }, (_, i) => ({ version: 7, company_code: `A${padded(i)}`, date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 1, po_lines: 1 })),
@@ -264,21 +269,52 @@ test('bounded first pages load later only on demand and pin each service version
   await expect(countsChart).toContainText('first 8 of 200 company rows currently loaded');
   await expect(countsChart).toContainText('whether another page exists is unknown until requested');
   await expect(countsChart.getByRole('listitem')).toHaveCount(16);
-  for (const [cardName, button] of [
-    ['PO count coverage', 'More companies'], ['Open Commitment', 'More groups'], ['Age of open POs', 'More coverage'], ['Age of open POs', 'More groups'], ['Lifecycle statuses', 'More status groups'],
-  ]) await page.getByRole('region', { name: cardName }).getByRole('button', { name: button, exact: true }).click();
-  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('200 company rows currently loaded; not a total.')).toBeVisible();
-  await expect(countsChart).toContainText('first 8 of 200 company rows currently loaded');
-  await expect(countsChart).toContainText('service has not indicated another page');
-  await expect(page.getByRole('region', { name: 'Open Commitment' }).getByText('201 commitment groups currently loaded; not a total.')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Age of open POs' }).getByText(/Coverage: 201 company rows currently loaded.*Groups: 201 age groups currently loaded/)).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Lifecycle statuses' }).getByText('201 status groups currently loaded; not a total.')).toBeVisible();
-  const nextPages = mock.reads.filter((read) => read.query.get('$top') === '200' && Number(read.query.get('$skip')) === 200);
-  expect(nextPages).toHaveLength(5);
-  for (const [key, version] of [['counts', '7'], ['commitment', '11'], ['ageCoverage', '12'], ['ageGroups', '12'], ['lifecycle', '17']]) {
-    const next = nextPages.find((read) => read.key === key);
-    expect(next).toBeTruthy(); expect(next.query.get('$top')).toBe('200'); expect(next.query.get('expected_version')).toBe(version);
+  // Shared tables show a bounded server page with the truthful @odata.count total.
+  const tableRows = {
+    counts: page.getByRole('region', { name: 'Company count rows' }),
+    commitment: page.getByRole('region', { name: 'Commitment group rows' }),
+    ageing: page.getByRole('region', { name: 'Ageing coverage rows' }),
+    lifecycle: page.getByRole('region', { name: 'Lifecycle status rows' }),
+  };
+  await expect(tableRows.counts.getByText('Showing 1–50 of 200 rows')).toBeVisible();
+  await expect(tableRows.commitment.getByText('Showing 1–50 of 201 rows')).toBeVisible();
+  await expect(tableRows.ageing.getByText('Showing 1–50 of 201 rows')).toBeVisible();
+  await expect(tableRows.lifecycle.getByText('Showing 1–50 of 201 rows')).toBeVisible();
+  // Later rows load only on demand, each pinned to its own service version.
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const endpoints = {
+    counts: 'po-counts/Companies',
+    commitment: 'open-commitment/Groups',
+    ageing: 'commitment-ageing/Coverage',
+    lifecycle: 'lifecycle/Statuses',
+  };
+  for (const [name, version, total] of [
+    ['counts', '7', '200'], ['commitment', '11', '201'], ['ageing', '12', '201'], ['lifecycle', '17', '201'],
+  ]) {
+    const table = tableRows[name];
+    await expect(table.getByText(`Showing 1–50 of ${total} rows`)).toBeVisible();
+    const nextPage = page.waitForResponse((response) => response.url().includes(`/${endpoints[name]}?`)
+      && new URL(response.url()).searchParams.get('$skip') === '50');
+    await table.getByRole('button', { name: 'Next page' }).click();
+    const next = new URL((await nextPage).url());
+    expect(next.searchParams.get('$top')).toBe('50');
+    expect(next.searchParams.get('$skip')).toBe('50');
+    expect(next.searchParams.get('$count')).toBe('true');
+    expect(next.searchParams.get('expected_version')).toBe(version);
+    await expect(table.getByText(`Showing 51–100 of ${total} rows`)).toBeVisible();
   }
+  // Ageing groups keep their bounded first page and load more on demand at the same snapshot version.
+  await page.getByRole('region', { name: 'Age of open POs' }).getByRole('button', { name: 'More groups', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Age of open POs' }).getByText(/Coverage: 200 company rows currently loaded.*Groups: 201 age groups currently loaded/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText('200 company rows currently loaded; not a total.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Open Commitment' }).getByText('200 commitment groups currently loaded; not a total.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Lifecycle statuses' }).getByText('200 status groups currently loaded; not a total.')).toBeVisible();
+  const nextPages = mock.reads.filter((read) => read.query.get('$top') === '200' && Number(read.query.get('$skip')) === 200);
+  expect(nextPages).toHaveLength(1);
+  const nextGroups = nextPages[0];
+  expect(nextGroups.key).toBe('ageGroups');
+  expect(nextGroups.query.get('$top')).toBe('200');
+  expect(nextGroups.query.get('expected_version')).toBe('12');
   expect(mock.reads.filter((read) => read.query.get('$top') === '200' && Number(read.query.get('$skip')) === 0)).toHaveLength(5);
 });
 
@@ -405,16 +441,21 @@ test('empty states distinguish not published from no matching rows and mark upco
 
 test('409 on a later page withholds that service rows and export actions', async ({ page }) => {
   const many = Array.from({ length: 200 }, (_, i) => ({ ...commitment[0], category: `CAT${String(i).padStart(3, '0')}` }));
-  const mock = await mockServices(page, { data: { ...fixtures, commitment: many }, onList: async (key, url) => key === 'commitment' && url.searchParams.get('$skip') === '200'
+  const mock = await mockServices(page, { data: { ...fixtures, commitment: many }, onList: async (key, url) => key === 'commitment' && url.searchParams.get('$skip') === '50'
     ? { status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic version changed' } } } : null });
-  await openOverview(page); const card = page.getByRole('region', { name: 'Open Commitment' }); await card.locator('summary').click();
-  await card.getByRole('button', { name: 'More groups' }).click();
-  await expect(card.getByRole('alert')).toContainText('previous values and exports are withheld');
-  await expect(card.getByRole('table')).toHaveCount(0);
+  await openOverview(page);
+  const card = page.getByRole('region', { name: 'Open Commitment' });
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const table = page.getByRole('region', { name: 'Commitment group rows' });
+  await expect(table.getByText('Showing 1–50 of 200 rows')).toBeVisible();
+  await table.getByRole('button', { name: 'Next page' }).click();
+  await expect(table.getByRole('alert')).toContainText('The data has changed since this view was loaded. Refresh to load the latest version.');
+  await expect(table.getByRole('cell', { name: /S001/ })).toHaveCount(0);
   await expect(card.getByRole('group', { name: 'Export Open Commitment groups' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'PO count coverage' }).getByText(/^Service version 7 · first page/)).toBeVisible();
-  const later = mock.reads.find((read) => read.key === 'commitment' && read.query.get('$skip') === '200');
+  const later = mock.reads.find((read) => read.key === 'commitment' && read.query.get('$skip') === '50');
   expect(later.query.get('expected_version')).toBe('11');
+  expect(later.query.get('$count')).toBe('true');
 });
 
 test('changing company scope aborts a pending request and shows only the new scope', async ({ page }) => {
@@ -470,10 +511,15 @@ test('tabs keep exports separate and a company slice filters every service on th
   expect(new URL((await slicedResponse).url()).searchParams.get('$filter')).toContain("company_code eq 'S001'");
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
-  await expect.poll(() => mock.reads
+  await expect.poll(() => [...new Set(mock.reads
     .filter((read) => read.query.get('$filter')?.includes("company_code eq 'S001'"))
-    .map((read) => read.key)
-    .sort()).toEqual(['ageCoverage', 'ageGroups', 'commitment', 'counts', 'lifecycle']);
+    .map((read) => read.key))].sort()).toEqual(['ageCoverage', 'ageGroups', 'commitment', 'counts', 'lifecycle']);
+  // Every service's table re-queries the server with the slice filter, pinned to its own metadata version.
+  for (const [key, version] of [['counts', '7'], ['commitment', '11'], ['ageCoverage', '12'], ['lifecycle', '17']]) {
+    const filtered = mock.reads.find((read) => read.key === key
+      && read.query.get('$count') === 'true' && read.query.get('$filter')?.includes("company_code eq 'S001'"));
+    expect(filtered.query.get('expected_version')).toBe(version);
+  }
   // On Rows the tables are in full without opening each card's details, and
   // each service keeps its own version label.
   for (const [cardName, version] of [['PO count coverage', 7], ['Open Commitment', 11], ['Age of open POs', 12], ['Lifecycle statuses', 17]]) {
@@ -564,7 +610,7 @@ test('ageing group journey: View those POs opens the detail route and Back resto
 
   const ageing = page.getByRole('region', { name: 'Age of open POs' });
   await ageing.getByLabel('Sort age groups').selectOption('bucket');
-  await ageing.getByRole('button', { name: 'Next page' }).click();
+  await ageing.getByRole('group', { name: 'Age group pages' }).getByRole('button', { name: 'Next page' }).click();
   await expect(ageing.getByText('Page 2 of 2')).toBeVisible();
   const expand = ageing.getByRole('button', { name: 'Expand group S001 DOCUMENT EUR PO B25' });
   await expand.click();
@@ -662,7 +708,7 @@ test('browser Back from ageing detail restores filters, expanded group, sort, pa
 
   const ageing = page.getByRole('region', { name: 'Age of open POs' });
   await ageing.getByLabel('Sort age groups').selectOption('bucket');
-  await ageing.getByRole('button', { name: 'Next page' }).click();
+  await ageing.getByRole('group', { name: 'Age group pages' }).getByRole('button', { name: 'Next page' }).click();
   await expect(ageing.getByText('Page 2 of 2')).toBeVisible();
   await ageing.getByRole('button', { name: 'Expand group S001 DOCUMENT EUR PO B25' }).click();
   await expect(ageing.getByText(/Group facts:/)).toBeVisible();

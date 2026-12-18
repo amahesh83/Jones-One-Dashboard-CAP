@@ -196,3 +196,30 @@ test('Spend by supplier class names companies the service has not loaded yet', a
   await expect(panel.getByText('Supplier classes not loaded yet for: S002.')).toBeVisible();
   await expect(panel.getByText('777.123400 BHD')).toBeVisible();
 });
+
+test('Spend by supplier class keeps the exact class rows on Rows and points Exports at the Invoiced report', async ({ page }) => {
+  await mockInvoiced(page);
+  const panel = await openSupplierClasses(page);
+  await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByText('Synthetic calculation · not certified or reconciled to SAP')).toBeVisible();
+  await expect(panel.getByText(
+    'Showing 4 supplier class rows in 2 groups, as returned. All rows are shown; there is no paging.',
+  )).toBeVisible();
+  await expect(panel.getByRole('heading', { name: /S001.*Document.*BHD/ })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: /S001.*Local.*JPY/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Supplier class rows for S001, Document basis, BHD' })
+    .getByRole('row', { name: 'S001 DOCUMENT BHD Creditor 777.123400 1200.000000' })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Supplier class rows for S001, Local basis, JPY' })
+    .getByRole('row', { name: 'S001 LOCAL JPY Subcontractor -24.7500 -125.2500' })).toBeVisible();
+
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByText(/Invoiced export covers invoice Lines,\s+not supplier-class buckets/)).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Open the Invoiced report' }))
+    .toHaveAttribute('href', '#/report/invoiced');
+  await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Export Excel' })).toHaveCount(0);
+});

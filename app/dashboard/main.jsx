@@ -32,6 +32,40 @@ const upcomingAreaFor = (entry) => {
   return areaById.has(entry.parent) ? entry.parent : null;
 };
 const RECENT_KEY = 'jod-recent-reports';
+const TREE_KEY = 'jod-report-tree';
+const PHONE_QUERY = '(max-width: 680px)';
+
+function phoneWidth() {
+  try {
+    return typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia(PHONE_QUERY).matches;
+  } catch {
+    return false;
+  }
+}
+
+function loadExpandedAreas() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TREE_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return new Set();
+    const ids = new Set();
+    for (const id of parsed) {
+      if (typeof id === 'string' && areaById.has(id)) ids.add(id);
+    }
+    return ids;
+  } catch {
+    return new Set();
+  }
+}
+
+function saveExpandedAreas(ids) {
+  try {
+    localStorage.setItem(TREE_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Expanded groups are a convenience only; storage may be unavailable.
+  }
+}
 
 function loadRecentIds() {
   try {
@@ -80,7 +114,8 @@ function App({ pages }) {
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [expandedAreas, setExpandedAreas] = useState(() => new Set());
+  const [treeOpen, setTreeOpen] = useState(() => !phoneWidth());
+  const [expandedAreas, setExpandedAreas] = useState(loadExpandedAreas);
   const [recentIds, setRecentIds] = useState(() => {
     const reportIds = new Set(pages.filter((page) => page.kind === 'report').map((page) => page.id));
     return loadRecentIds().filter((id) => reportIds.has(id));
@@ -98,6 +133,7 @@ function App({ pages }) {
   const pendingReportHeadingFocusRef = useRef(false);
   const sidebarRef = useRef(null);
   const skipLinkRef = useRef(null);
+  const menuFocusDoneRef = useRef(false);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const reportPages = registered.filter((page) => !page.scopeFree);
@@ -157,6 +193,11 @@ function App({ pages }) {
     : [];
   const currentAreaId = route.name === 'area' ? route.id
     : selectedPage?.kind === 'report' ? selectedPage.area : null;
+  const activeTreePage = route.name === 'report' && selectedPage?.kind === 'report' ? selectedPage : null;
+  const activeTreeArea = activeTreePage ? areaById.get(activeTreePage.area) ?? null : routeArea;
+  const activeTreeLabel = activeTreePage
+    ? (activeTreeArea ? `${activeTreeArea.name} / ${activeTreePage.title}` : activeTreePage.title)
+    : activeTreeArea?.name ?? null;
   const pagesByArea = orderedAreas.map((area) => ({
     area,
     entries: treePages.filter((page) => page.area === area.id),
@@ -261,14 +302,38 @@ function App({ pages }) {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // The area of the open area/report starts expanded.
+  // The area of the open area/report starts expanded while the other groups
+  // the user opened stay as they are. Opened groups persist across navigation
+  // and reloads; a blocked or corrupt storage entry falls back to none open.
   useEffect(() => {
-    const targets = currentAreaId ? [currentAreaId] : [];
-    if (!targets.length) return;
-    setExpandedAreas((previous) => (targets.every((id) => previous.has(id))
-      ? previous
-      : new Set([...previous, ...targets.filter((id) => areaById.has(id))])) );
+    if (!currentAreaId || !areaById.has(currentAreaId)) return;
+    setExpandedAreas((previous) => {
+      if (previous.has(currentAreaId)) return previous;
+      const next = new Set(previous);
+      next.add(currentAreaId);
+      saveExpandedAreas(next);
+      return next;
+    });
   }, [route, currentAreaId]);
+
+  // The report tree is one compact disclosure on phone widths; it follows
+  // breakpoint changes (closed on phone, open on wider screens).
+  useEffect(() => {
+    let media = null;
+    try {
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        media = window.matchMedia(PHONE_QUERY);
+      }
+    } catch {
+      media = null;
+    }
+    if (!media) return undefined;
+    const onChange = (event) => {
+      setTreeOpen(!event.matches);
+    };
+    media.addEventListener?.('change', onChange);
+    return () => media.removeEventListener?.('change', onChange);
+  }, []);
 
   useEffect(() => {
     if (route.name !== 'report' || selectedPage?.kind !== 'report') return;
@@ -294,13 +359,24 @@ function App({ pages }) {
   }, [route, selectedPage]);
 
   useEffect(() => {
-    if (!menuOpen) return undefined;
+    if (!menuOpen) {
+      menuFocusDoneRef.current = false;
+      return undefined;
+    }
+    // The mobile menu opens the compact tree disclosure once; focus moves to
+    // the first tree control once that disclosure's content has rendered.
+    if (phoneWidth() && !treeOpen && !menuFocusDoneRef.current) {
+      setTreeOpen(true);
+      return undefined;
+    }
+    if (menuFocusDoneRef.current) return undefined;
+    menuFocusDoneRef.current = true;
     const frame = requestAnimationFrame(() => {
       const firstTreeControl = sidebarRef.current?.querySelector('.report-nav .area-toggle, .report-nav .area-name');
       (firstTreeControl || sidebarRef.current?.querySelector('.primary-nav .nav-link'))?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [menuOpen]);
+  }, [menuOpen, treeOpen]);
 
   // Opening the scope popover (top-bar button, scope prompt, empty-state
   // button or palette action) moves focus to its first control; a pointer
@@ -365,6 +441,20 @@ function App({ pages }) {
       if (menuOpen && event.key === 'Tab' && window.matchMedia('(max-width: 680px)').matches) {
         const controls = [...(sidebarRef.current?.querySelectorAll('button:not([disabled])') || [])]
           .filter((control) => control.getClientRects().length);
+        const firstTreeControl = sidebarRef.current?.querySelector('.report-nav .area-toggle, .report-nav .area-name');
+        // The tree disclosure sits between the primary nav and the tree. The
+        // disclosure is tabbable forward from the primary nav, while Shift+Tab
+        // from the first tree control keeps its existing return to the nav.
+        if (event.shiftKey && document.activeElement === firstTreeControl) {
+          const primaryButtons = [...(sidebarRef.current?.querySelectorAll('.primary-nav button:not([disabled])') || [])]
+            .filter((control) => control.getClientRects().length);
+          const lastPrimary = primaryButtons.at(-1);
+          if (lastPrimary) {
+            event.preventDefault();
+            lastPrimary.focus();
+            return;
+          }
+        }
         const leavingForward = !event.shiftKey && controls.at(-1) === document.activeElement;
         const leavingBackward = event.shiftKey && controls[0] === document.activeElement;
         if (leavingForward || leavingBackward) {
@@ -407,10 +497,33 @@ function App({ pages }) {
   };
   const navigateTo = (nextRoute, moveFocus = false) => navigateToHash(buildHash(nextRoute), moveFocus);
 
+  // Report pages that bind their tab and slice to the route call this with the
+  // full next state. A no-op never writes the hash, and a new state pushes a
+  // history entry through the router helper so browser Back returns to the
+  // previous tab/slice. The company scope stays in shell state and is never
+  // part of the hash.
+  const updateReportRoute = (next) => {
+    if (route.name !== 'report' || !selectedPage) return;
+    const nextTab = next?.tab === 'rows' || next?.tab === 'exports' ? next.tab : null;
+    const nextSlice = typeof next?.slice === 'string' && next.slice !== '' ? next.slice : null;
+    const currentTab = route.tab ?? null;
+    const currentSlice = route.slice ?? null;
+    if (nextTab === currentTab && nextSlice === currentSlice) return;
+    const nextRoute = { name: 'report', id: route.id, tab: nextTab, slice: nextSlice };
+    // Update the shell route with the user's action immediately: browser Back
+    // can arrive before the hashchange for this action is dispatched, and the
+    // restored URL must still change route props so the page leaves its local
+    // optimistic tab/slice. Direct links and Back/Forward still arrive through
+    // the hashchange handler.
+    setRoute(nextRoute);
+    navigateTo(nextRoute);
+  };
+
   const toggleArea = (id) => setExpandedAreas((previous) => {
     const next = new Set(previous);
     if (next.has(id)) next.delete(id);
     else next.add(id);
+    saveExpandedAreas(next);
     return next;
   });
 
@@ -525,45 +638,61 @@ function App({ pages }) {
           })}
         </nav>
         <div className="sidebar-divider" />
-        <div className="reports-label reports-by-area-label">
-          <span>REPORTS BY AREA</span><span className="reports-count">{treePages.length}</span>
-        </div>
-        <nav className="report-nav" aria-label="Registered reports">
-          {pagesByArea.map(({ area, entries }) => {
-            const expanded = expandedAreas.has(area.id);
-            const areaActive = (route.name === 'area' && route.id === area.id)
-              || (selectedPage?.kind === 'report' && selectedPage.area === area.id);
-            return (
-              <div className="report-group" key={area.id}>
-                <div className="area-row">
-                  <button type="button" className="area-toggle" aria-expanded={expanded}
-                    aria-controls={expanded && entries.length ? `area-reports-${area.id}` : undefined}
-                    aria-label={`${expanded ? 'Collapse' : 'Expand'} ${area.name} reports`}
-                    onClick={() => toggleArea(area.id)}>
-                    <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-                  </button>
-                  <button type="button" className={`area-name${areaActive ? ' active' : ''}`}
-                    aria-current={route.name === 'area' && route.id === area.id ? 'page' : undefined}
-                    onClick={() => navigateById(area.id)}>
-                    <span>{area.name}</span><span className="area-count" aria-hidden="true">{entries.length}</span>
-                  </button>
-                </div>
-                {expanded && entries.length > 0 && (
-                  <div className="area-reports" id={`area-reports-${area.id}`}>
-                    {entries.map((page) => (
-                      <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
-                        key={page.id} onClick={() => navigateById(page.id)}
-                        aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
-                        <span>{page.title}</span><span className="availability-dot" aria-hidden="true" />
+        <div className="area-tree">
+          <button type="button" className="reports-label reports-by-area-label tree-disclosure"
+            aria-expanded={treeOpen}
+            aria-controls={treeOpen ? 'area-tree-list' : undefined}
+            onClick={() => setTreeOpen((open) => !open)}>
+            <span className="tree-caret" aria-hidden="true">{treeOpen ? '▾' : '▸'}</span>
+            <span>REPORTS BY AREA</span><span className="reports-count">{treePages.length}</span>
+          </button>
+          {!treeOpen && activeTreeLabel && (
+            <p className="tree-active-summary" aria-current="page" title={activeTreeLabel}>
+              <span className="tree-active-dot" aria-hidden="true" />
+              <span className="tree-active-copy">{activeTreeLabel}</span>
+            </p>
+          )}
+          {treeOpen && (
+            <nav className="report-nav" id="area-tree-list" aria-label="Registered reports">
+              {pagesByArea.map(({ area, entries }) => {
+                const expanded = expandedAreas.has(area.id);
+                const areaActive = (route.name === 'area' && route.id === area.id)
+                  || (selectedPage?.kind === 'report' && selectedPage.area === area.id);
+                return (
+                  <div className="report-group" key={area.id}>
+                    <div className="area-row">
+                      <button type="button" className="area-toggle" aria-expanded={expanded}
+                        aria-controls={expanded && entries.length ? `area-reports-${area.id}` : undefined}
+                        aria-label={`${expanded ? 'Collapse' : 'Expand'} ${area.name} reports`}
+                        onClick={() => toggleArea(area.id)}>
+                        <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
                       </button>
-                    ))}
+                      <button type="button" className={`area-name${areaActive ? ' active' : ''}`}
+                        aria-current={route.name === 'area' && route.id === area.id ? 'page' : undefined}
+                        title={area.name}
+                        onClick={() => navigateById(area.id)}>
+                        <span>{area.name}</span><span className="area-count" aria-hidden="true">{entries.length}</span>
+                      </button>
+                    </div>
+                    {expanded && entries.length > 0 && (
+                      <div className="area-reports" id={`area-reports-${area.id}`}>
+                        {entries.map((page) => (
+                          <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
+                            key={page.id} onClick={() => navigateById(page.id)}
+                            title={page.title}
+                            aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
+                            <span>{page.title}</span><span className="availability-dot" aria-hidden="true" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            );
-          })}
-          {registered.length === 0 && <p className="empty-nav">No reports are registered yet.</p>}
-        </nav>
+                );
+              })}
+              {registered.length === 0 && <p className="empty-nav">No reports are registered yet.</p>}
+            </nav>
+          )}
+        </div>
         {recentPages.length > 0 && (
           <div className="pinned-recent">
             <div className="reports-label pinned-recent-label">PINNED &amp; RECENT</div>
@@ -571,6 +700,7 @@ function App({ pages }) {
               {recentPages.map((page) => (
                 <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
                   key={page.id} onClick={() => navigateById(page.id)}
+                  title={page.title}
                   aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
                   <span>{page.title}</span><span className="availability-dot" aria-hidden="true" />
                 </button>
@@ -658,7 +788,10 @@ function App({ pages }) {
           ) : selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
-              ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById} />
+              ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById}
+                routeTab={route.name === 'report' ? route.tab ?? null : null}
+                routeSlice={route.name === 'report' ? route.slice ?? null : null}
+                onRouteState={route.name === 'report' ? updateReportRoute : undefined} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
                 <button type="button" className="button button-primary" onClick={openScopePopover}>Choose scope</button></div>}
           </div>}

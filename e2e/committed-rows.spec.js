@@ -21,7 +21,7 @@ const gate = () => {
 };
 
 async function mockCommitted(page, options = {}) {
-  const { lines = rows(3), failNextPage = false, failExportOnce = false, holdNextPage = false } = options;
+  const { lines = rows(3), failNextPage = false, failExportOnce = false, holdNextPage = false, noCount = false } = options;
   const requests = []; const nextPage = gate(); const pendingExport = gate();
   let pageFailed = false; let exportFailed = false; let heldExport = false; let currentVersion = VERSION;
   await page.route(/\/odata\/v4\/committed\//, async (route) => {
@@ -29,10 +29,13 @@ async function mockCommitted(page, options = {}) {
     requests.push({ path, query });
     if (path.endsWith('/Lines')) {
       const skip = Number(query.get('$skip') ?? 0);
+      const top = Number(query.get('$top') ?? 50);
       if (holdNextPage && skip && query.get('companies') === 'S001') {
         nextPage.start(); await nextPage.wait;
-        try { return await route.fulfill({ json: { value: lines.slice(skip, skip + Number(query.get('$top') ?? 200)) } }); }
-        catch { return; }
+        try {
+          const held = lines.slice(skip, skip + top);
+          return await route.fulfill({ json: noCount ? { value: held } : { '@odata.count': lines.length, value: held } });
+        } catch { return; }
       }
       if (failNextPage && !pageFailed && skip && query.get('expected_version') === String(VERSION)) {
         pageFailed = true;
@@ -40,12 +43,19 @@ async function mockCommitted(page, options = {}) {
       }
       const selected = query.get('companies');
       let scoped = selected === 'all' ? lines : lines.filter((row) => selected.split(',').includes(row.company_code));
-      const filter = query.get('$filter')?.match(/document_date ge (\d{4}-\d{2}-\d{2}) and document_date le (\d{4}-\d{2}-\d{2})/);
-      if (filter) scoped = scoped.filter((row) => row.document_date >= filter[1] && row.document_date <= filter[2]);
-      const companySlice = query.get('$filter')?.match(/company_code eq '([^']+)'/);
-      if (companySlice) scoped = scoped.filter((row) => row.company_code === companySlice[1]);
+      const filter = query.get('$filter') ?? '';
+      const dateRange = filter.match(/document_date ge (\d{4}-\d{2}-\d{2}) and document_date le (\d{4}-\d{2}-\d{2})/);
+      if (dateRange) scoped = scoped.filter((row) => row.document_date >= dateRange[1] && row.document_date <= dateRange[2]);
+      const companyEq = /company_code eq '([^']+)'/.exec(filter);
+      if (companyEq) scoped = scoped.filter((row) => row.company_code === companyEq[1]);
+      const documentCurrencyEq = /currency_document eq '([^']+)'/.exec(filter);
+      if (documentCurrencyEq) scoped = scoped.filter((row) => row.currency_document === documentCurrencyEq[1]);
+      const localCurrencyEq = /currency_local eq '([^']+)'/.exec(filter);
+      if (localCurrencyEq) scoped = scoped.filter((row) => row.currency_local === localCurrencyEq[1]);
       const versioned = scoped.map((row) => ({ ...row, version: currentVersion }));
-      return route.fulfill({ json: { value: versioned.slice(skip, skip + Number(query.get('$top') ?? 200)) } });
+      const body = { value: versioned.slice(skip, skip + top) };
+      if (!noCount) body['@odata.count'] = versioned.length;
+      return route.fulfill({ json: body });
     }
     if (path.includes('/exportLines(')) {
       if (options.holdFirstExport && !heldExport) {
@@ -75,12 +85,12 @@ async function openScope(page) {
 
 async function openCommitted(page, { companies = ['S001', 'S002'], dates = true } = {}) {
   await page.goto('/'); await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/committed'; });
   await openScope(page);
   if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
   else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
   if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-01-31'); }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/committed'; });
   await expect(page.getByRole('region', { name: 'Committed report' })).toBeVisible();
 }
 
@@ -149,12 +159,27 @@ test('later Committed pages are explicit and pinned to the displayed version', a
   await openCommitted(page, { companies: [], dates: false });
   const panel = page.getByRole('region', { name: 'Committed report' });
   await page.getByRole('tab', { name: 'Rows' }).click();
-  await expect(panel.getByRole('button', { name: 'More rows' })).toBeVisible();
-  await panel.getByRole('button', { name: 'More rows' }).click();
+  await expect(panel.getByText('Showing 1–50 of 201 rows')).toBeVisible();
+  expect(mock.requests.filter(({ path, query }) => path.endsWith('/Lines') && Number(query.get('$skip')) > 0)).toHaveLength(0);
+  const sizeResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$top') === '100');
+  await panel.getByLabel('Rows per page').selectOption('100');
+  await sizeResponse;
+  await expect(panel.getByText('Showing 1–100 of 201 rows')).toBeVisible();
+  const pageTwo = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$skip') === '100');
+  await panel.getByRole('button', { name: 'Next page' }).click();
+  await pageTwo;
+  await expect(panel.getByText('Showing 101–200 of 201 rows')).toBeVisible();
+  const pageThree = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$skip') === '200');
+  await panel.getByRole('button', { name: 'Next page' }).click();
+  await pageThree;
+  await expect(panel.getByText('Showing 201–201 of 201 rows')).toBeVisible();
   await expect(panel.getByRole('row', { name: /5000000200/ })).toBeVisible();
   const pages = mock.requests.filter(({ path, query }) => path.endsWith('/Lines') && Number(query.get('$skip')) > 0);
-  expect(pages).toHaveLength(1); expect(pages[0].query.get('$skip')).toBe('200');
-  expect(pages[0].query.get('expected_version')).toBe('7');
+  expect(pages.map(({ query }) => query.get('$skip'))).toEqual(['100', '200']);
+  for (const { query } of pages) expect(query.get('expected_version')).toBe('7');
   await expect(panel.getByText('Applied document-date scope: All available PO document dates (no dashboard date range selected)')).toBeVisible();
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
 });
@@ -165,7 +190,12 @@ test('empty Committed rows stay unknown while an observed zero row remains visib
   const panel = page.getByRole('region', { name: 'Committed report' });
   await expect(panel.getByText('No Committed row version was returned for this empty scope.')).toBeVisible();
   await expect(panel.getByText(/does not establish a zero committed amount/)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Committed rows table' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByText(/does not establish a zero committed amount/)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Committed rows table' })).toHaveCount(0);
+  expect(mock.requests.filter(({ path, query }) => path.endsWith('/Lines') && query.get('$count') === 'true')).toHaveLength(0);
   await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
@@ -175,10 +205,14 @@ test('empty Committed rows stay unknown while an observed zero row remains visib
 test('409 on later page or export withholds stale Committed rows and actions', async ({ page }) => {
   await mockCommitted(page, { lines: rows(201, (i) => committedRow(i, { document_key: String(5100000000 + i), document_date: '2026-01-15' })), failNextPage: true });
   await openCommitted(page, { companies: [] }); const panel = page.getByRole('region', { name: 'Committed report' });
-  await expect(panel.getByText('Data version 7')).toBeVisible(); await page.getByRole('tab', { name: 'Rows' }).click(); await panel.getByRole('button', { name: 'More rows' }).click();
-  await expect(panel.getByRole('alert')).toContainText('Previous rows and actions are withheld');
-  await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 7')).toBeVisible();
+  await expect(panel.getByText('Data version 7')).toBeVisible(); await page.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByText('Showing 1–50 of 201 rows')).toBeVisible();
+  await panel.getByRole('button', { name: 'Next page' }).click();
+  await expect(panel.getByRole('alert')).toContainText('The data has changed since this view was loaded');
+  await expect(panel.locator('tbody tr')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click(); await expect(panel.getByText('Data version 7')).toBeVisible();
+  await expect(panel.getByRole('row', { name: /5100000000/ })).toBeVisible();
   await page.unroute(/\/odata\/v4\/committed\//); await mockCommitted(page, { failExportOnce: true });
   await page.getByRole('tab', { name: 'Exports' }).click(); await panel.getByRole('button', { name: 'Export CSV' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous rows and actions are withheld');
@@ -251,10 +285,11 @@ test('changing company scope aborts a pending Committed page request', async ({ 
   });
   const lines = [...rows(201, (i) => committedRow(i, { company_code: 'S001', document_key: String(5200000000 + i), document_date: '2026-01-15' })), committedRow(1, { company_code: 'S002' })];
   const mock = await mockCommitted(page, { lines, holdNextPage: true }); await openCommitted(page, { companies: ['S001'], dates: false });
-  const panel = page.getByRole('region', { name: 'Committed report' }); await page.getByRole('tab', { name: 'Rows' }).click(); await panel.getByRole('button', { name: 'More rows' }).click(); await mock.nextPage.started;
+  const panel = page.getByRole('region', { name: 'Committed report' }); await page.getByRole('tab', { name: 'Rows' }).click();
+  await panel.getByRole('button', { name: 'Next page' }).click(); await mock.nextPage.started;
   await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
-  await expect.poll(() => page.evaluate(() => globalThis.abortedCommittedPages)).toEqual(['200']);
+  await expect.poll(() => page.evaluate(() => globalThis.abortedCommittedPages)).toEqual(['50']);
   await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
   expect(mock.requests.filter(({ path }) => path.endsWith('/Lines')).at(-1).query.get('companies')).toBe('S002'); mock.nextPage.release();
@@ -264,7 +299,8 @@ test('a company chip slice re-queries Lines on the server and clearing it restor
   const mock = await mockCommitted(page); await openCommitted(page);
   const panel = page.getByRole('region', { name: 'Committed report' });
   await expect(panel.getByText('Data version 7')).toBeVisible();
-  const sliceResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?') && response.url().includes('company_code'));
+  const sliceResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && (new URL(response.url()).searchParams.get('$filter') ?? '').includes("company_code eq 'S002'"));
   await panel.getByRole('button', { name: 'Filter rows by company S002' }).click();
   const sliceUrl = new URL((await sliceResponse).url());
   expect(sliceUrl.searchParams.get('$filter')).toBe("document_date ge 2026-01-01 and document_date le 2026-01-31 and company_code eq 'S002'");
@@ -277,5 +313,159 @@ test('a company chip slice re-queries Lines on the server and clearing it restor
   await page.getByRole('button', { name: 'Clear slice filter' }).click();
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
   await expect(panel.getByRole('row', { name: `S001 2026-01-01 4500000010 00010 PO ${amount} BHD -410.000000 JOD` })).toBeVisible();
-  expect(mock.requests.filter(({ path }) => path.endsWith('/Lines'))).toHaveLength(linesBeforeClear);
+  const linesAfterClear = mock.requests.filter(({ path }) => path.endsWith('/Lines'));
+  expect(linesAfterClear).toHaveLength(linesBeforeClear + 1);
+  expect(linesAfterClear.at(-1).query.get('$filter')).toBe('document_date ge 2026-01-01 and document_date le 2026-01-31');
+  expect(linesAfterClear.at(-1).query.get('expected_version')).toBe('7');
+});
+
+test('Rows sorts on the server with aria-sort, pages with a truthful total, and offers no free-text search', async ({ page }) => {
+  const mock = await mockCommitted(page, { lines: rows(120, (i) => committedRow(i, { document_key: String(5300000000 + i), document_date: '2026-01-15' })) });
+  await openCommitted(page, { companies: ['S001', 'S002'], dates: false });
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const rowsRegion = page.getByRole('region', { name: 'Committed rows', exact: true });
+  await expect(rowsRegion.getByText('Showing 1–50 of 120 rows')).toBeVisible();
+  await expect(rowsRegion.locator('.report-rows-page-number')).toHaveText('Page 1 of 3');
+  await expect(rowsRegion.getByRole('searchbox')).toHaveCount(0);
+  await expect(rowsRegion.getByRole('textbox')).toHaveCount(0);
+  const firstRequest = mock.requests.find(({ path, query }) => path.endsWith('/Lines') && query.get('$count') === 'true' && query.get('$top') === '50');
+  expect(firstRequest.query.get('$orderby')).toBe('company_code,document_date,document_key,line_key');
+  expect(firstRequest.query.get('$skip')).toBe('0');
+  expect(firstRequest.query.get('expected_version')).toBe('7');
+  await expect(rowsRegion.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rowsRegion.getByRole('columnheader', { name: 'PO document date' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rowsRegion.getByText(/Sorted by Company, ascending/)).toBeVisible();
+
+  const ascRequest = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$orderby') === 'document_date,company_code,document_key,line_key');
+  await rowsRegion.getByRole('button', { name: 'PO document date' }).click();
+  await ascRequest;
+  await expect(rowsRegion.getByRole('columnheader', { name: 'PO document date' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rowsRegion.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+
+  const descRequest = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$orderby') === 'document_date desc,company_code,document_key,line_key');
+  await rowsRegion.getByRole('button', { name: 'PO document date' }).click();
+  await descRequest;
+  await expect(rowsRegion.getByRole('columnheader', { name: 'PO document date' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rowsRegion.getByText(/Sorted by PO document date, descending/)).toBeVisible();
+
+  const pageTwo = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$skip') === '50');
+  await rowsRegion.getByRole('button', { name: 'Next page' }).click();
+  await pageTwo;
+  await expect(rowsRegion.getByText('Showing 51–100 of 120 rows')).toBeVisible();
+  await expect(rowsRegion.locator('.report-rows-page-number')).toHaveText('Page 2 of 3');
+
+  const resize = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$top') === '25');
+  await rowsRegion.getByLabel('Rows per page').selectOption('25');
+  await resize;
+  await expect(rowsRegion.getByText('Showing 1–25 of 120 rows')).toBeVisible();
+  await expect(rowsRegion.locator('.report-rows-page-number')).toHaveText('Page 1 of 5');
+});
+
+test('Rows quick chips and currency filters apply on the server with explicit Apply and Clear', async ({ page }) => {
+  const mock = await mockCommitted(page, { lines: [
+    committedRow(0, { company_code: 'S001', document_date: '2026-01-15', currency_document: 'BHD', currency_local: 'JOD', document_key: 'FILTER-A' }),
+    committedRow(1, { company_code: 'S002', document_date: '2026-01-15', currency_document: 'EUR', currency_local: 'USD', document_key: 'FILTER-B' }),
+    committedRow(2, { company_code: 'S001', document_date: '2026-01-15', currency_document: 'EUR', currency_local: 'JOD', document_key: 'FILTER-C' }),
+  ] });
+  await openCommitted(page, { companies: ['S001', 'S002'], dates: false });
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const rowsRegion = page.getByRole('region', { name: 'Committed rows', exact: true });
+  await expect(rowsRegion.getByText(/No free-text search: the service has no text-search contract for these rows/)).toBeVisible();
+  await expect(rowsRegion.getByRole('textbox')).toHaveCount(0);
+  const linesBefore = mock.requests.filter(({ path }) => path.endsWith('/Lines')).length;
+  await rowsRegion.getByRole('group', { name: 'Company filter' }).getByRole('button', { name: 'S001', exact: true }).click();
+  await rowsRegion.getByRole('group', { name: 'Document currency filter' }).getByRole('button', { name: 'BHD', exact: true }).click();
+  await rowsRegion.getByRole('group', { name: 'Local currency filter' }).getByRole('button', { name: 'JOD', exact: true }).click();
+  expect(mock.requests.filter(({ path }) => path.endsWith('/Lines'))).toHaveLength(linesBefore);
+
+  const applied = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === "company_code eq 'S001' and currency_document eq 'BHD' and currency_local eq 'JOD'");
+  await rowsRegion.getByRole('button', { name: 'Apply filters' }).click();
+  await applied;
+  await expect(rowsRegion.getByText(/Applied filters: Company: S001 · Document currency: BHD · Local currency: JOD\./)).toBeVisible();
+  await expect(rowsRegion.getByRole('cell', { name: 'FILTER-A' })).toBeVisible();
+  await expect(rowsRegion.getByRole('cell', { name: 'FILTER-B' })).toHaveCount(0);
+
+  const cleared = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === null);
+  await rowsRegion.getByRole('button', { name: 'Clear filters' }).click();
+  await cleared;
+  await expect(rowsRegion.getByText(/Applied filters: none\./)).toBeVisible();
+  await expect(rowsRegion.getByRole('cell', { name: 'FILTER-B' })).toBeVisible();
+});
+
+test('Rows never invents a total when the service returns no count', async ({ page }) => {
+  await mockCommitted(page, { lines: rows(50, (i) => committedRow(i, { company_code: 'S001', document_date: '2026-01-15' })), noCount: true });
+  await openCommitted(page, { companies: ['S001'], dates: false });
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const rowsRegion = page.getByRole('region', { name: 'Committed rows', exact: true });
+  await expect(rowsRegion.getByText('Showing 50 rows on page 1 · more rows may be available')).toBeVisible();
+  await expect(rowsRegion.getByText(/of 50 rows/)).toHaveCount(0);
+  await expect(rowsRegion.locator('.report-rows-page-number')).toHaveText('Page 1');
+});
+
+test('Rows request errors stay in the rows table and Retry recovers', async ({ page }) => {
+  let failNext = false;
+  await page.route(/\/odata\/v4\/committed\//, async (route) => {
+    const url = new URL(route.request().url()); const path = decodeURIComponent(url.pathname); const query = url.searchParams;
+    if (path.endsWith('/Lines')) {
+      if (failNext && query.get('$count') === 'true' && query.get('$top') === '50') {
+        failNext = false;
+        return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Service temporarily unavailable', code: 'Unavailable' } }) });
+      }
+      const row = { ...committedRow(0, { company_code: 'S001', document_date: '2026-01-15', document_key: 'RETRY-ROW' }), version: VERSION };
+      return route.fulfill({ json: { '@odata.count': 1, value: [row] } });
+    }
+    return route.continue();
+  });
+  await openCommitted(page, { companies: ['S001'], dates: false });
+  const panel = page.getByRole('region', { name: 'Committed report' });
+  await expect(panel.getByRole('row', { name: /RETRY-ROW/ })).toBeVisible();
+  failNext = true;
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const rowsRegion = page.getByRole('region', { name: 'Committed rows', exact: true });
+  const alert = rowsRegion.getByRole('alert');
+  await expect(alert).toContainText('Committed rows could not be loaded: Service temporarily unavailable.');
+  await expect(rowsRegion.getByRole('cell', { name: 'RETRY-ROW' })).toHaveCount(0);
+  await alert.getByRole('button', { name: 'Retry rows' }).click();
+  await expect(rowsRegion.getByRole('cell', { name: 'RETRY-ROW' })).toBeVisible();
+  await expect(rowsRegion.getByRole('alert')).toHaveCount(0);
+  await expect(rowsRegion.getByText('Showing 1–1 of 1 rows')).toBeVisible();
+});
+
+test('a late old sort response cannot overwrite the new sort', async ({ page }) => {
+  let releaseOld; let startOld; let oldFinished;
+  const oldGate = new Promise((resolve) => { releaseOld = resolve; });
+  const oldStarted = new Promise((resolve) => { startOld = resolve; });
+  const oldHandlerFinished = new Promise((resolve) => { oldFinished = resolve; });
+  const row = (document_key) => ({ ...committedRow(0, { company_code: 'S001', document_date: '2026-01-15', document_key }), version: VERSION });
+  await page.route(/\/odata\/v4\/committed\//, async (route) => {
+    const url = new URL(route.request().url()); const path = decodeURIComponent(url.pathname); const query = url.searchParams;
+    if (path.endsWith('/Lines')) {
+      const orderby = query.get('$orderby') ?? '';
+      if (query.get('$count') === 'true' && orderby === 'document_date,company_code,document_key,line_key') {
+        startOld(); await oldGate;
+        try { await route.fulfill({ json: { '@odata.count': 1, value: [row('OLD-LATE-ROW')] } }); } catch { /* the obsolete request is expected to be aborted */ }
+        oldFinished(); return;
+      }
+      const value = orderby === 'document_date desc,company_code,document_key,line_key' ? [row('NEW-ROW')] : [row('BASE-ROW')];
+      return route.fulfill({ json: { '@odata.count': value.length, value } });
+    }
+    return route.continue();
+  });
+  await openCommitted(page, { companies: ['S001'], dates: false });
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const rowsRegion = page.getByRole('region', { name: 'Committed rows', exact: true });
+  await expect(rowsRegion.getByRole('cell', { name: 'BASE-ROW' })).toBeVisible();
+  await rowsRegion.getByRole('button', { name: 'PO document date' }).click();
+  await oldStarted;
+  await rowsRegion.getByRole('button', { name: 'PO document date' }).click();
+  await expect(rowsRegion.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+  releaseOld(); await oldHandlerFinished;
+  await expect(rowsRegion.getByText('OLD-LATE-ROW')).toHaveCount(0);
+  await expect(rowsRegion.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
 });

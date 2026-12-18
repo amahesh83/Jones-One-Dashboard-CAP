@@ -31,6 +31,25 @@ async function setScope(page, all = false, company = 'S001') {
   await page.getByRole('button', { name: 'Show' }).click();
 }
 
+function compareValues(left, right) {
+  if (typeof left === 'number' && typeof right === 'number') return left - right;
+  const a = String(left ?? '');
+  const b = String(right ?? '');
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function sortRows(rows, orderBy) {
+  if (!orderBy) return rows;
+  const clauses = orderBy.split(',').map((clause) => clause.trim().split(/\s+/));
+  return [...rows].sort((a, b) => {
+    for (const [field, direction] of clauses) {
+      const result = compareValues(a[field], b[field]);
+      if (result) return direction === 'desc' ? -result : result;
+    }
+    return 0;
+  });
+}
+
 async function mockPeriods(page, rows = fixtureRows, requests = []) {
   await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, (route) => route.fulfill({
     status: 200,
@@ -59,8 +78,12 @@ async function mockPeriods(page, rows = fixtureRows, requests = []) {
     const basis = /basis eq '(DOCUMENT|LOCAL)'/.exec(filter)?.[1];
     if (year) selected = selected.filter((row) => row.fiscal_year === year);
     if (basis) selected = selected.filter((row) => row.basis === basis);
-    selected = selected.slice(skip, skip + top);
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: selected }) });
+    selected = sortRows(selected, url.searchParams.get('$orderby'));
+    const total = selected.length;
+    const pageRows = selected.slice(skip, skip + top);
+    const body = { value: pageRows };
+    if (url.searchParams.get('$count') === 'true') body['@odata.count'] = total;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
   return requests;
 }
@@ -100,26 +123,53 @@ test('Fiscal Trend charts exact published rows at separate company, basis, curre
   expect(requests[0].searchParams.get('$filter')).toBeNull();
   expect(requests[0].searchParams.has('date_from')).toBe(false);
   expect(requests[0].searchParams.has('date_to')).toBe(false);
+  const tableRequest = requests.find((request) => request.searchParams.get('$count') === 'true');
+  expect(tableRequest).toBeTruthy();
+  expect(tableRequest.searchParams.get('companies')).toBe('S001');
+  expect(tableRequest.searchParams.get('expected_version')).toBe('7');
+  expect(tableRequest.searchParams.get('$orderby')).toBe('company_code,fiscal_year,fiscal_period,basis,currency,origin');
+  expect(tableRequest.searchParams.get('$top')).toBe('50');
+  expect(tableRequest.searchParams.get('$skip')).toBe('0');
+  await expect(panel.getByRole('region', { name: 'Rows' }).getByText(/Showing 1\u20135 of 5 rows/)).toBeVisible();
   expect(await violations(page)).toEqual([]);
 });
 
-test('fiscal year and amount-basis filters stay within the same company scope', async ({ page }) => {
+test('fiscal year and amount-basis filters stay within the same company scope and Clear restores them', async ({ page }) => {
   const requests = await mockPeriods(page);
   await setScope(page);
   const panel = page.getByRole('region', { name: 'Fiscal period trend' });
   await panel.getByLabel('Fiscal year').fill('2026');
   await panel.getByLabel('Amount basis').selectOption('DOCUMENT');
-  const response = page.waitForResponse((item) => item.url().includes('/odata/v4/fiscal-periods/Periods?'));
+  const response = page.waitForResponse((item) => {
+    if (!item.url().includes('/odata/v4/fiscal-periods/Periods?')) return false;
+    const url = new URL(item.url());
+    return url.searchParams.get('$count') === 'true'
+      && (url.searchParams.get('$filter') ?? '').includes("fiscal_year eq '2026'");
+  });
   await panel.getByRole('button', { name: 'Apply filters' }).click();
   await response;
 
   const applied = requests.at(-1);
   expect(applied.searchParams.get('companies')).toBe('S001');
+  expect(applied.searchParams.get('expected_version')).toBe('7');
   expect(applied.searchParams.get('$filter')).toContain("fiscal_year eq '2026'");
   expect(applied.searchParams.get('$filter')).toContain("basis eq 'DOCUMENT'");
   await expect(panel.getByRole('row', { name: 'S001 2025 13 DOCUMENT BHD NON_PO 50.000 1' })).toHaveCount(0);
   await expect(panel.getByRole('row', { name: 'S001 2026 1 DOCUMENT BHD NON_PO -50.000 3' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026 1 LOCAL JPY PO 300.000 2' })).toHaveCount(0);
+
+  const cleared = page.waitForResponse((item) => {
+    if (!item.url().includes('/odata/v4/fiscal-periods/Periods?')) return false;
+    const url = new URL(item.url());
+    return url.searchParams.get('$count') === 'true' && !url.searchParams.has('$filter');
+  });
+  await panel.getByRole('button', { name: 'Clear filters' }).click();
+  await cleared;
+  await expect(panel.getByLabel('Fiscal year')).toHaveValue('');
+  await expect(panel.getByLabel('Amount basis')).toHaveValue('ALL');
+  await expect(panel.getByRole('row', { name: 'S001 2025 13 DOCUMENT BHD NON_PO 50.000 1' })).toBeVisible();
+  expect(requests.at(-1).searchParams.has('$filter')).toBe(false);
+  expect(requests.at(-1).searchParams.get('expected_version')).toBe('7');
 });
 
 test('later pages use the first page version and a version conflict withholds prior rows', async ({ page }) => {
@@ -139,13 +189,52 @@ test('later pages use the first page version and a version conflict withholds pr
   const requests = await mockPeriods(page, manyRows);
   await setScope(page, true);
   const panel = page.getByRole('region', { name: 'Fiscal period trend' });
-  await expect(panel.getByRole('table').getByRole('row')).toHaveCount(201);
-  await panel.getByRole('button', { name: 'Load more periods' }).click();
-  await expect(panel.getByRole('alert')).toContainText('Previous rows are withheld');
-  await expect(panel.getByRole('table')).toHaveCount(0);
+  await expect(panel.getByRole('table').getByRole('row')).toHaveCount(51);
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByRole('table').getByRole('row')).toHaveCount(51);
+  await panel.getByRole('button', { name: 'Next page' }).click();
+  await expect(panel.getByRole('alert')).toContainText('The data has changed since this view was loaded');
+  await expect(panel.getByRole('table').getByRole('row')).toHaveCount(1);
   expect(requests.at(-1).searchParams.get('expected_version')).toBe('7');
-  expect(requests.at(-1).searchParams.get('$skip')).toBe('200');
-  await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible();
+  expect(requests.at(-1).searchParams.get('$skip')).toBe('50');
+  await expect(panel.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible();
+});
+
+test('Rows sorts on the server with aria-sort, stable tie-breaks and a truthful count', async ({ page }) => {
+  const requests = await mockPeriods(page);
+  await setScope(page);
+  const panel = page.getByRole('region', { name: 'Fiscal period trend' });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByText(/Showing 1.5 of 5 rows/)).toBeVisible();
+  const first = requests.find((request) => request.searchParams.get('$count') === 'true');
+  expect(first.searchParams.get('$orderby')).toBe('company_code,fiscal_year,fiscal_period,basis,currency,origin');
+  expect(first.searchParams.get('expected_version')).toBe('7');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rows.getByRole('columnheader', { name: 'Fiscal year' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Applied filters: none\. Sorted by Company, ascending; ties by Fiscal year, Period, Basis, Currency, Origin\./)).toBeVisible();
+
+  const ascResponse = page.waitForResponse((response) => {
+    if (!response.url().includes('/odata/v4/fiscal-periods/Periods?')) return false;
+    return new URL(response.url()).searchParams.get('$orderby')
+      === 'fiscal_year,company_code,fiscal_period,basis,currency,origin';
+  });
+  await rows.getByRole('button', { name: 'Fiscal year' }).click();
+  await ascResponse;
+  await expect(rows.getByRole('columnheader', { name: 'Fiscal year' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Fiscal year, ascending; ties by Company, Period, Basis, Currency, Origin\./)).toBeVisible();
+
+  const descResponse = page.waitForResponse((response) => {
+    if (!response.url().includes('/odata/v4/fiscal-periods/Periods?')) return false;
+    return new URL(response.url()).searchParams.get('$orderby')
+      === 'fiscal_year desc,company_code,fiscal_period,basis,currency,origin';
+  });
+  await rows.getByRole('button', { name: 'Fiscal year' }).click();
+  await descResponse;
+  await expect(rows.getByRole('columnheader', { name: 'Fiscal year' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rows.getByText(/Sorted by Fiscal year, descending; ties by Company, Period, Basis, Currency, Origin\./)).toBeVisible();
+  expect(requests.at(-1).searchParams.get('expected_version')).toBe('7');
 });
 
 test('Fiscal Trend stays inside a narrow viewport and keeps exact amounts in a keyboard-scrollable table', async ({ page }) => {

@@ -6,6 +6,13 @@ export default `
 @media (max-width: 520px) { .received-applied-scope { align-items: flex-start; flex-direction: column; gap: 4px; padding: 10px 12px; } }
 .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 .received-table tbody tr { cursor: pointer; }
+/* The page's filter legend text must stay above the contrast threshold in
+   both themes (the shared table defaults to the lighter secondary tone). */
+.report-rows .report-rows-filters legend { color: var(--muted); }
+/* When the wide Events table scrolls horizontally, the table wrapper is its
+   sticky scrollport; keep the header at the wrapper top so it cannot overlay
+   the first rows (and click targets) at desktop widths. */
+.report-rows .report-rows-table-wrap.report-rows-scroll-x .received-table thead th { top: 0; }
 .received-slice-note, .received-exports-note, .received-drawer-note { color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
 .received-slice-note { margin: 0; }
 .received-overview-actions { margin-top: 10px; }

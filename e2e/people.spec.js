@@ -84,6 +84,8 @@ test('an empty 200 response leaves publication state unknown rather than zero', 
   const panel = page.getByRole('region', { name: 'People report' });
   await expect(panel.getByText('No row version was returned for this company scope. Publication state is unknown.')).toBeVisible();
   await expect(panel.getByText('No coverage rows were returned for this company scope. Publication state is unknown.')).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  await panel.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByText('No group rows were returned for this company scope. Empty rows do not establish a zero amount or zero document count.')).toBeVisible();
   await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toHaveCount(0);
   await expect(panel.getByRole('table')).toHaveCount(0);
@@ -111,7 +113,14 @@ test('published coverage and groups keep exact amount text, scope and no combine
   const coverageTable = panel.getByRole('region', { name: 'People coverage table' });
   await expect(coverageTable.getByRole('row', { name: /S001.*2026-01-01.*2026-01-31.*available.*3.*1/ })).toBeVisible();
   await expect(coverageTable.getByRole('row', { name: /S002.*2026-01-01.*2026-01-31.*available.*1.*0/ })).toBeVisible();
+  await expect(panel.getByText('Hidden Company Name')).toHaveCount(0);
 
+  await page.addScriptTag({ content: axe.source });
+  const runAxe = () => panel.evaluate(async (el) => (await el.ownerDocument.defaultView.axe.run(el))
+    .violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) })));
+  expect(await runAxe()).toEqual([]);
+
+  await panel.getByRole('tab', { name: 'Rows' }).click();
   const groupTable = panel.getByRole('region', { name: 'People groups table' });
   for (const name of [
     'S001 PO BUSINESS EUR 12345678901234567890.123456 1',
@@ -122,8 +131,9 @@ test('published coverage and groups keep exact amount text, scope and no combine
   await expect(groupTable.locator('tbody tr')).toHaveCount(4);
   await expect(groupTable.locator('tfoot')).toHaveCount(0);
   await expect(panel.getByText(/no combined total is shown/)).toBeVisible();
-  await expect(panel.getByText('Hidden Company Name')).toHaveCount(0);
+  await expect(panel.getByText('Showing 4 group row(s) returned for this scope.')).toBeVisible();
   await expect(panel.getByText('Hidden Creator Name')).toHaveCount(0);
+  expect(await runAxe()).toEqual([]);
 
   const coverageReads = mock.requests.filter(({ path }) => path.endsWith('/Coverage'));
   const groupReads = mock.requests.filter(({ path }) => path.endsWith('/Groups'));
@@ -137,20 +147,25 @@ test('published coverage and groups keep exact amount text, scope and no combine
   expect(groupReads[0].query.get('$select')).toContain('amount_text');
   expect(groupReads[0].query.get('$select')).not.toMatch(/name|creator/i);
 
-  await page.addScriptTag({ content: axe.source });
-  const violations = await panel.evaluate(async (el) => (await el.ownerDocument.defaultView.axe.run(el))
-    .violations.map(({ id, impact, help, nodes }) => ({ id, impact, help, targets: nodes.map((node) => node.target) })));
-  expect(violations).toEqual([]);
-
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  for (const name of ['People coverage table', 'People groups table']) {
-    const table = panel.getByRole('region', { name });
-    expect(await table.evaluate((el) => el.scrollWidth)).toBeGreaterThan(await table.evaluate((el) => el.clientWidth));
-    await table.focus();
-    await table.press('ArrowRight');
-    expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
-  }
+  const groupsRegion = panel.getByRole('region', { name: 'People groups table' });
+  expect(await groupsRegion.evaluate((el) => el.scrollWidth)).toBeGreaterThan(await groupsRegion.evaluate((el) => el.clientWidth));
+  await groupsRegion.focus();
+  await groupsRegion.press('ArrowRight');
+  expect(await groupsRegion.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+
+  await panel.getByRole('tab', { name: 'Overview' }).click();
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const coverageRegion = panel.getByRole('region', { name: 'People coverage table' });
+  expect(await coverageRegion.evaluate((el) => el.scrollWidth)).toBeGreaterThan(await coverageRegion.evaluate((el) => el.clientWidth));
+  await coverageRegion.focus();
+  await coverageRegion.press('ArrowRight');
+  expect(await coverageRegion.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByText('Exports are not available for People. The People service declares no export functions, so no CSV or Excel file can be produced from this screen.')).toBeVisible();
+  await expect(panel.getByRole('button', { name: /export/i })).toHaveCount(0);
 });
 
 test('a not_available company shows coverage counts only and no class figures', async ({ page }) => {
@@ -177,6 +192,7 @@ test('a not_available company shows coverage counts only and no class figures', 
   await expect(unavailable).toContainText('creator classification not available: no technical-creator list supplied');
   await expect(panel.getByText(/Classification is not available for S002/)).toBeVisible();
   await expect(panel.getByText(/Only coverage counts are shown for that company/)).toBeVisible();
+  await panel.getByRole('tab', { name: 'Rows' }).click();
   const groupTable = panel.getByRole('region', { name: 'People groups table' });
   await expect(groupTable.locator('tbody tr')).toHaveCount(2);
   await expect(groupTable.getByRole('row', { name: /S002/ })).toHaveCount(0);

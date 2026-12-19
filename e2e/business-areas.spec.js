@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { pageReadiness, partitionReports, readinessStatus } from '../app/dashboard/registry.js';
 
 // UI-6: the Business areas page is retired and this spec now covers the Reports
 // library (`#/reports`) that replaced it and the old flat Reports page. The
@@ -43,6 +44,13 @@ test('lists each area with its published reports and collapsed coming-later list
   await expect(page.getByRole('heading', { level: 1, name: 'Reports' })).toBeVisible();
   await expect(page.getByText('Report library', { exact: true })).toBeVisible();
   await expect(library.locator('.library-area-card')).toHaveCount(5);
+  // Honest grouping labels: every area shows its Published group and the intro says
+  // held and upcoming routes are kept out of it.
+  await expect(library.locator('.library-intro')).toContainText('Held and upcoming routes are listed separately');
+  for (const area of await library.locator('.library-area-card').all()) {
+    await expect(area.getByRole('heading', { level: 3, name: 'Published' })).toBeVisible();
+    await expect(area.locator('.library-status-group')).toHaveCount(0);
+  }
 
   // Membership follows the page registry (areas.js/page exports), not the old
   // directory's hard-coded title matching: People and the down-payment reports
@@ -107,6 +115,26 @@ test('lists each area with its published reports and collapsed coming-later list
 
   // The library is navigation only: browsing it calls no service.
   expect(serviceRequests.length).toBe(initialServiceRequests);
+});
+
+test('held and upcoming routes are never grouped as published reports', () => {
+  const pages = [
+    { id: 'invoiced', title: 'Invoiced', kind: 'report', area: 'payables', order: 10 },
+    { id: 'held-report', title: 'Held report', kind: 'report', area: 'payables', order: 11, reason: 'Documented hold' },
+    { id: 'upcoming-report', title: 'Upcoming report', kind: 'report', area: 'payables', order: 12 },
+    { id: 'data-feeds', title: 'Data Feeds', kind: 'admin', area: null, order: 90 },
+  ];
+  const readiness = { invoiced: 'ready', 'held-report': 'held', 'upcoming-report': 'upcoming' };
+  const groups = partitionReports(pages, (page) => readiness[page.id] ?? pageReadiness(page));
+  expect(groups.published.map((page) => page.id)).toEqual(['invoiced']);
+  expect(groups.held.map((page) => page.id)).toEqual(['held-report']);
+  expect(groups.upcoming.map((page) => page.id)).toEqual(['upcoming-report']);
+  // Real registered reports use their registry readiness; unknown ids are never published.
+  expect(pageReadiness('invoiced')).toBe('ready');
+  expect(pageReadiness({ id: 'not-in-the-registry' })).toBe('upcoming');
+  expect(readinessStatus('ready')).toEqual({ key: 'published', label: 'Published' });
+  expect(readinessStatus('held')).toEqual({ key: 'held', label: 'Held' });
+  expect(readinessStatus('upcoming')).toEqual({ key: 'upcoming', label: 'Upcoming' });
 });
 
 test('registered report actions work by keyboard and the library fits small screens', async ({ page }) => {

@@ -658,6 +658,54 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 });
 
+test('rail report dots distinguish published, held and upcoming with accessible names and a legend', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+
+  // A short legend sits with the rail tree where the dots appear.
+  const legend = page.getByRole('group', { name: 'Report status legend' });
+  await expect(legend).toBeVisible();
+  for (const label of ['Published report', 'Held report', 'Upcoming report']) {
+    await expect(legend.getByText(label, { exact: true })).toBeVisible();
+  }
+  const dotStyles = await legend.locator('.availability-dot').evaluateAll((dots) => dots.map((dot) => {
+    const style = globalThis.getComputedStyle(dot);
+    return {
+      key: [...dot.classList].find((name) => name.startsWith('dot-'))?.slice(4) ?? '',
+      background: style.backgroundColor,
+      radius: style.borderRadius,
+      borderStyle: style.borderTopStyle,
+    };
+  }));
+  const byKey = Object.fromEntries(dotStyles.map((style) => [style.key, style]));
+  expect(Object.keys(byKey).sort()).toEqual(['held', 'published', 'upcoming']);
+  // Published is a filled blue circle, Held a filled square in a different colour, and
+  // Upcoming a hollow dashed ring: distinguishable without relying on colour alone.
+  expect(byKey.published.background).not.toBe(byKey.held.background);
+  expect(byKey.published.radius).not.toBe(byKey.held.radius);
+  expect(byKey.published.borderStyle).toBe('none');
+  expect(byKey.held.borderStyle).toBe('none');
+  expect(byKey.upcoming.background).toBe('rgba(0, 0, 0, 0)');
+  expect(byKey.upcoming.borderStyle).toBe('dashed');
+
+  // Each report dot has an accessible name; the report button keeps its exact title name.
+  await page.getByRole('button', { name: 'Expand Payables reports' }).click();
+  const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
+  const invoiced = reportsNav.getByRole('button', { name: 'Invoiced', exact: true });
+  await expect(invoiced).toBeVisible();
+  const invoicedDot = reportsNav.getByRole('img', { name: 'Published: Invoiced', exact: true });
+  await expect(invoicedDot).toBeVisible();
+  await expect(invoicedDot).toHaveClass(/dot-published/);
+  await expect(invoicedDot).toHaveAttribute('data-readiness', 'ready');
+
+  // The pinned and recent rail uses the same dot and accessible name.
+  await invoiced.click();
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  const pinned = page.getByRole('navigation', { name: 'Pinned and recent reports' });
+  await expect(pinned.getByRole('button', { name: 'Invoiced', exact: true })).toBeVisible();
+  await expect(pinned.getByRole('img', { name: 'Published: Invoiced', exact: true })).toBeVisible();
+});
+
 test('scope picker and company list add no nested scroll and keep opaque surfaces in both themes', async ({ page }) => {
   // The shared top-bar scope popover stays on report routes (Home uses the
   // compact filter dialog instead), so exercise its picker here.

@@ -56,7 +56,8 @@ test('ready: PO and No PO in the same currency reconcile exactly on the server',
   assert.equal(status, 200, JSON.stringify(body));
   assert.equal(body.readiness, 'ready');
   assert.equal(body.version, 1);
-  assert.deepEqual([body.covered_from, body.covered_to, body.not_published], ['2026-01-01', '2026-03-01', []]);
+  assert.deepEqual([body.covered_from, body.covered_to, body.not_published, body.notes],
+    ['2026-01-01', '2026-03-01', [], []]);
   assert.deepEqual(shown(body.totals), [
     'DOCUMENT|S001|BHD|80.000|4',
     'DOCUMENT|S002|JPY|100|1',
@@ -124,13 +125,28 @@ test('decimal precision is preserved in each currency\'s own places', async () =
 });
 
 test('headlineTotals adds exact decimals beyond JavaScript safe integers across origins', () => {
-  const totals = headlineTotals([
+  const { totals, notes } = headlineTotals([
     { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '9999999999999999.99', lines: 2 },
-    { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', origin: 'NON_PO', total: '0.01', lines: 3 },
+    { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', origin: 'NON_PO', total: '0.02', lines: 3 },
     { company_code: 'C1', basis: 'LOCAL', currency: 'BHD', origin: 'PO', total: '-0.125', lines: 1 },
   ]);
+  assert.deepEqual(notes, []);
   assert.deepEqual(totals, [
-    { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', total: '10000000000000000.00', lines: 5 },
+    { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', total: '10000000000000000.01', lines: 5 },
     { company_code: 'C1', basis: 'LOCAL', currency: 'BHD', total: '-0.125', lines: 1 },
+  ]);
+});
+
+test('headlineTotals validates origin against PO/NON_PO and notes unknown origins uncounted', () => {
+  const { totals, notes } = headlineTotals([
+    { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '10.00', lines: 1 },
+    { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', origin: 'NON_PO', total: '2.50', lines: 2 },
+    { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', origin: 'OTHER', total: '99.00', lines: 3 },
+  ]);
+  assert.deepEqual(totals, [
+    { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', total: '12.50', lines: 3 },
+  ]);
+  assert.deepEqual(notes, [
+    { company_code: 'C1', basis: 'DOCUMENT', currency: 'EUR', origin: 'OTHER', lines: 3 },
   ]);
 });

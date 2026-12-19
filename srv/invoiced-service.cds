@@ -34,6 +34,14 @@ service InvoicedService {
     lines        : Integer;
   }
 
+  type HeadlineNote {
+    company_code : String(4);
+    basis        : String(8);
+    currency     : String(3);
+    origin       : String(6); // the unknown origin value, never an invented bucket
+    lines        : Integer;
+  }
+
   type Headline {
     readiness     : String; // ready, partial, no-data or wrong-period
     version       : Integer;
@@ -41,6 +49,7 @@ service InvoicedService {
     covered_to    : Date;
     not_published : many String; // chosen companies the live version does not hold
     totals        : many HeadlineTotal;
+    notes         : many HeadlineNote; // unknown-origin rows left uncounted, never summed
   }
 
   type SupplierBucket {

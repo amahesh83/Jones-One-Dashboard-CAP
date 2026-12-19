@@ -10,6 +10,7 @@ import { summarise } from './summary.ts';
 
 export type Origin = 'PO' | 'NON_PO';
 export type Basis = 'DOCUMENT' | 'LOCAL';
+export const ORIGINS: readonly Origin[] = ['PO', 'NON_PO'];
 
 export interface InvoiceRow {
   company_code: string;
@@ -209,7 +210,7 @@ export function calculateInvoiced(rows: InvoiceRow[], options: InvoiceOptions): 
         [row.company_code, row.document_key, row.line_key].every(validKey))) return fail('Invoice keys must be non-empty text');
     }
     const day = date(row.posting_date);
-    if (!['PO', 'NON_PO'].includes(row.origin) || !['INVOICE', 'CREDIT_MEMO', 'REVERSAL'].includes(row.event_kind)) {
+    if (!ORIGINS.includes(row.origin) || !['INVOICE', 'CREDIT_MEMO', 'REVERSAL'].includes(row.event_kind)) {
       return fail('Unknown invoice classification');
     }
     for (const currency of [row.currency_document, row.currency_local]) {
@@ -347,7 +348,7 @@ export interface HeadlineSourceTotal {
   company_code: string;
   basis: string;
   currency: string;
-  origin?: string;
+  origin: string;
   total: string;
   lines: number;
 }
@@ -360,20 +361,45 @@ export interface HeadlineTotal {
   lines: number;
 }
 
-// The company-currency headline: one row per company, basis and currency. PO, non-PO and any other
-// origin rows in the same group are summed on the server in exact decimal arithmetic; currencies
-// and bases are never combined, and the sign of credits and reversals is kept.
-export function headlineTotals(totals: HeadlineSourceTotal[]): HeadlineTotal[] {
+// An origin outside the entity's PO/NON_PO allow-list is not summed and not given an invented
+// bucket: its lines are counted here so the caller can surface what was left out.
+export interface HeadlineNote {
+  company_code: string;
+  basis: Basis;
+  currency: string;
+  origin: string;
+  lines: number;
+}
+
+export interface HeadlineResult {
+  totals: HeadlineTotal[];
+  notes: HeadlineNote[];
+}
+
+// The company-currency headline: one row per company, basis and currency. PO and NON_PO rows in
+// the same group are summed on the server in exact decimal arithmetic; currencies and bases are
+// never combined, and the sign of credits and reversals is kept.
+export function headlineTotals(totals: HeadlineSourceTotal[]): HeadlineResult {
   if (!Array.isArray(totals)) return fail('Headline totals must be an array');
   const groups = new Map<string, {
     basis: Basis; company_code: string; currency: string; amount: Decimal; scale: number; lines: number;
   }>();
+  const notes: HeadlineNote[] = [];
   for (const row of totals) {
     if (!row || !['DOCUMENT', 'LOCAL'].includes(row.basis) ||
       typeof row.company_code !== 'string' || !row.company_code.trim() ||
       typeof row.currency !== 'string' || !/^[A-Z]{3}$/.test(row.currency) ||
       !Number.isInteger(row.lines) || row.lines < 0) return fail('Invalid headline total row');
     const basis = row.basis as Basis;
+    if (typeof row.origin !== 'string' || !ORIGINS.includes(row.origin as Origin)) {
+      if (row.lines > 0) {
+        notes.push({
+          company_code: row.company_code, basis, currency: row.currency,
+          origin: typeof row.origin === 'string' ? row.origin : '', lines: row.lines,
+        });
+      }
+      continue;
+    }
     const amount = parseDecimal(row.total);
     const key = JSON.stringify([basis, row.company_code, row.currency]);
     const current = groups.get(key);
@@ -388,7 +414,7 @@ export function headlineTotals(totals: HeadlineSourceTotal[]): HeadlineTotal[] {
       });
     }
   }
-  return [...groups.values()]
+  const result = [...groups.values()]
     .sort((a, b) => JSON.stringify([a.basis, a.company_code, a.currency])
       .localeCompare(JSON.stringify([b.basis, b.company_code, b.currency])))
     .map((group) => ({
@@ -398,13 +424,15 @@ export function headlineTotals(totals: HeadlineSourceTotal[]): HeadlineTotal[] {
       total: toFixedDecimal(group.amount, group.scale),
       lines: group.lines,
     }));
+  return { totals: result, notes };
 }
 
 // The headline keeps the summary readiness, version, coverage and not_published rules unchanged;
 // only the per-origin totals are collapsed to one row per company, basis and currency.
 export async function summariseHeadline(db: any, companies: string[], date_from?: string, date_to?: string) {
   const summary = await summarise(db, companies, date_from, date_to);
-  return { ...summary, totals: headlineTotals(summary.totals) };
+  const { totals, notes } = headlineTotals(summary.totals);
+  return { ...summary, totals, notes };
 }
 
 // The Invoiced service implementation lives in srv/invoiced-service.ts; register the headline

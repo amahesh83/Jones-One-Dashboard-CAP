@@ -1,7 +1,12 @@
+import cds from '@sap/cds';
 import { sapBlank, sapDate } from './source-values.ts';
 import { RunProblem } from './run-problems.ts';
 import { assertIndicator, rawCurrencyPlaces } from './problem-values.ts';
 import { contribution, type ExceptionContribution, type MeasureException } from './measure-exceptions.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { recordQuery } from './audit.ts';
+import { chosenCompanies } from './scope.ts';
+import { summarise } from './summary.ts';
 
 export type Origin = 'PO' | 'NON_PO';
 export type Basis = 'DOCUMENT' | 'LOCAL';
@@ -337,6 +342,82 @@ export function formatAmount(value: string, currency: string, currency_decimals:
 export function sameAmount(left: string, right: string): boolean {
   return compare(decimal(left), decimal(right)) === 0;
 }
+
+export interface HeadlineSourceTotal {
+  company_code: string;
+  basis: string;
+  currency: string;
+  origin?: string;
+  total: string;
+  lines: number;
+}
+
+export interface HeadlineTotal {
+  company_code: string;
+  basis: Basis;
+  currency: string;
+  total: string;
+  lines: number;
+}
+
+// The company-currency headline: one row per company, basis and currency. PO, non-PO and any other
+// origin rows in the same group are summed on the server in exact decimal arithmetic; currencies
+// and bases are never combined, and the sign of credits and reversals is kept.
+export function headlineTotals(totals: HeadlineSourceTotal[]): HeadlineTotal[] {
+  if (!Array.isArray(totals)) return fail('Headline totals must be an array');
+  const groups = new Map<string, {
+    basis: Basis; company_code: string; currency: string; amount: Decimal; scale: number; lines: number;
+  }>();
+  for (const row of totals) {
+    if (!row || !['DOCUMENT', 'LOCAL'].includes(row.basis) ||
+      typeof row.company_code !== 'string' || !row.company_code.trim() ||
+      typeof row.currency !== 'string' || !/^[A-Z]{3}$/.test(row.currency) ||
+      !Number.isInteger(row.lines) || row.lines < 0) return fail('Invalid headline total row');
+    const basis = row.basis as Basis;
+    const amount = parseDecimal(row.total);
+    const key = JSON.stringify([basis, row.company_code, row.currency]);
+    const current = groups.get(key);
+    if (current) {
+      current.amount = addDecimal(current.amount, amount);
+      current.scale = Math.max(current.scale, amount.scale);
+      current.lines += row.lines;
+    } else {
+      groups.set(key, {
+        basis, company_code: row.company_code, currency: row.currency,
+        amount, scale: amount.scale, lines: row.lines,
+      });
+    }
+  }
+  return [...groups.values()]
+    .sort((a, b) => JSON.stringify([a.basis, a.company_code, a.currency])
+      .localeCompare(JSON.stringify([b.basis, b.company_code, b.currency])))
+    .map((group) => ({
+      company_code: group.company_code,
+      basis: group.basis,
+      currency: group.currency,
+      total: toFixedDecimal(group.amount, group.scale),
+      lines: group.lines,
+    }));
+}
+
+// The headline keeps the summary readiness, version, coverage and not_published rules unchanged;
+// only the per-origin totals are collapsed to one row per company, basis and currency.
+export async function summariseHeadline(db: any, companies: string[], date_from?: string, date_to?: string) {
+  const summary = await summarise(db, companies, date_from, date_to);
+  return { ...summary, totals: headlineTotals(summary.totals) };
+}
+
+// The Invoiced service implementation lives in srv/invoiced-service.ts; register the headline
+// read on it when CAP builds the service, so the existing summary and its handlers stay untouched.
+(cds as any).on('serving:InvoicedService', (service: any) => {
+  service.on('headline', async (req: any) => {
+    const db = (cds as any).db;
+    const companies = await chosenCompanies(db, req.user.id, req.data.companies);
+    const answer = await summariseHeadline(db, companies, req.data.date_from, req.data.date_to);
+    await recordQuery(db, req.user.id, 'InvoicedService.headline', JSON.stringify(req.data));
+    return answer;
+  });
+});
 
 export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOptions): SourceResult {
   const rows: InvoiceRow[] = [];

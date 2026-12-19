@@ -26,6 +26,23 @@ service InvoicedService {
     totals        : many Total;
   }
 
+  type HeadlineTotal {
+    company_code : String(4);
+    basis        : String(8); // DOCUMENT or LOCAL currency
+    currency     : String(3);
+    total        : String;    // exact decimal text in the currency's own places
+    lines        : Integer;
+  }
+
+  type Headline {
+    readiness     : String; // ready, partial, no-data or wrong-period
+    version       : Integer;
+    covered_from  : Date;
+    covered_to    : Date;
+    not_published : many String; // chosen companies the live version does not hold
+    totals        : many HeadlineTotal;
+  }
+
   type SupplierBucket {
     bucket : String(24);
     amount : String;
@@ -46,6 +63,8 @@ service InvoicedService {
   }
 
   function summary(companies : String, date_from : Date, date_to : Date) returns Summary;
+  // One row per company, basis and currency: PO and non-PO summed on the server in exact decimals.
+  function headline(companies : String, date_from : Date, date_to : Date) returns Headline;
   function supplierSpend(
     companies : String, date_from : Date, date_to : Date, expected_version : Integer
   ) returns SupplierSpend;

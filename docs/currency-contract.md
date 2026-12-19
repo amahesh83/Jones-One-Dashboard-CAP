@@ -36,9 +36,9 @@ Definitions used in the table:
 | Paid | `PaidService.Lines`; `summary()`; `exportLines()` | `basis='LOCAL'` + `currency` + `amount` | `basis='DOCUMENT'` + `currency` + `amount` | **No** | `month` (`YYYY-MM`) = rule-defined event month from event date: payment posting date for down payments/explicit partial payments, clearing date for ordinary cleared payments (fallback payment posting date), reversal date for reversals. Summary takes dates but compares `YYYY-MM` months | `srv/paid-service.cds:6-42`; `srv/paid-service.ts:16-32`; `db/core-paid.cds:3-14`; `db/mart-paid.cds:7-20`; `srv/core-paid.ts:240-242`; `docs/measures/paid.md:7,18,33,41` |
 | Committed | `CommittedService.Lines`; `summary()`; `exportLines()` | `amount_local`, `currency_local`; `Total.basis='LOCAL'` | `amount_document`, `currency_document`; `Total.basis='DOCUMENT'` | **No** | `document_date` = PO header date `EKKO-BEDAT`, inclusive | `srv/committed-service.cds:6-46`; `srv/committed-service.ts:21-28`; `db/core-committed.cds:9-13`; `db/mart-committed.cds:8-24`; `srv/core-committed.ts:83-85`; `docs/measures/committed.md:18,28` |
 | Open commitment | `OpenCommitmentService.Groups`; `summary(companies)`; `exportGroups()` | `basis='LOCAL'` + `currency` + `open_commitment` | `basis='DOCUMENT'` + `currency` + `open_commitment` | **No** | No date dimension: `covered_from`/`covered_to` are always null; no `business_date`/as-of field is exposed | `srv/open-commitment-service.cds:6-46`; `srv/open-commitment-service.ts:12-35`; `db/core-open-commitment.cds:3-10`; `db/mart-open-commitment.cds:8-20`; `docs/measures/open-commitment.md:7,19` |
-| Commitment ageing | `CommitmentAgeingService.Coverage`, `Groups`, `Lines`; `exportCoverage/Groups/Lines()` | Groups: `basis='LOCAL'` + `currency` + `open_commitment`; Lines: `open_local`, `currency_local` | Groups: `basis='DOCUMENT'`; Lines: `open_document`, `currency_document` | **No** | `business_date` (configured workspace as-of date) for ageing; `document_date` (PO date) is the age start; `age_days` is UTC calendar days | `srv/commitment-ageing-service.cds:6-62`; `db/core-commitment-ageing.cds:6,17-38`; `db/mart-commitment-ageing.cds:8-64`; `docs/measures/commitment-ageing.md:7,17-19,27` |
+| Commitment ageing | `CommitmentAgeingService.Coverage`, `Groups`, `Lines`; `exportCoverage/Groups/Lines()` | Groups: `basis='LOCAL'` + `currency` + `open_commitment`; Lines: `open_local`, `currency_local` | Groups: `basis='DOCUMENT'`; Lines: `open_document`, `currency_document` | **No** | `business_date` (configured workspace as-of date) for ageing; `document_date` (PO date) is the age start; `age_days` is UTC calendar days | `srv/commitment-ageing-service.cds:6-62`; `db/core-commitment-ageing.cds:6,17-38`; `db/mart-commitment-ageing.cds:8-63`; `docs/measures/commitment-ageing.md:7,17-19,27` |
 | Received | `ReceivedService.Events`; `exportEvents()` | `amount_local`, `currency_local` | `amount_document`, `currency_document` | **No** (its local leg is already converted using the PO's own rate/TCURF on the PO date, which is **not** the Group EUR rate policy) | `posting_date` (goods receipt posting date) | `srv/received-service.cds:6-27`; `db/core-received.cds:3-16`; `db/mart-received.cds:8-27`; `srv/core-received.ts:244-254`; `docs/measures/received.md:7,16` |
-| Down payment chains (DPC) | `DpcService.Coverage`, `Groups`, `Chains`; `exportCoverage/Groups/Chains()` | **None** — document currency only (`basis: 'DOCUMENT'` in the calculation; no local fields in MART/CORE) | `currency` + seven signed measures (`certified_period`, `awaiting_release`, `released`, `payable`, `retention_held`, `paid`, `still_to_pay`) and separate `certified_running_total`; FI controls in same document currency | **No (not applicable in current policy)** | No row-level date in `Groups`/`Chains`; source documents use posting date `TDPC20-PSTNG_DATE`; coverage exposes `period_from`, `period_through`, `running_from`, `running_through` | `srv/dpc-service.cds:6-93`; `db/core-dpc.cds:3-62`; `db/mart-dpc.cds:5-94`; `srv/measures/downPaymentChains.ts:99,104,286,323`; `docs/measures/down-payment-chains.md:7,19,27,34` |
+| Down payment chains (DPC) | `DpcService.Coverage`, `Groups`, `Chains`; `exportCoverage/Groups/Chains()` | **None** — document currency only (`basis: 'DOCUMENT'` in the calculation; no local fields in MART/CORE) | `currency` + seven signed measures (`certified_period`, `awaiting_release`, `released`, `payable`, `retention_held`, `paid`, `still_to_pay`) and separate `certified_running_total`; FI controls in same document currency | **No (not applicable in current policy)** | No row-level date in `Groups`/`Chains`; source documents use posting date `TDPC20-PSTNG_DATE`; coverage exposes `period_from`, `period_through`, `running_from`, `running_through` | `srv/dpc-service.cds:6-93`; `db/core-dpc.cds:3-62`; `db/mart-dpc.cds:5-89`; `srv/measures/downPaymentChains.ts:99,104,286,323`; `docs/measures/down-payment-chains.md:7,19,27,34` |
 | Lifecycle | `LifecycleService.Statuses`, `DownPayments`; `exportStatuses/exportDownPayments()` | **None published** — `StatusGroups` carries document currency only. The payment input computes LOCAL only for control reconciliation | `document_net` + `currency` (delivery/invoice/payment status groups) | **No (not applicable in current policy)** | No date column in `StatusGroups`/`DownPayments`; ranges select invoice documents by earliest original invoice-line posting date and down payments by payment date (settlements/reversals of in-range invoices count regardless of date) | `srv/lifecycle-service.cds:6-41`; `db/core-lifecycle.cds:3-17`; `db/mart-lifecycle.cds:8-35`; `srv/measures/lifecycle.ts:63,217-219`; `docs/measures/lifecycle.md:7,37` |
 | People | `PeopleService.Coverage`, `Groups` (no export function) | **None** — amounts use document currency `currency_code`; note `basis` here means `exact`/`floor` class basis, not DOCUMENT/LOCAL | `currency_code`, `amount_text` | **No (not applicable in current policy)** | `created_on` (inclusive period); coverage exposes `date_from`, `date_to` | `srv/people-service.cds:6-9`; `db/core-people.cds:4-21`; `db/mart-people.cds:7-37`; `srv/core-people.ts:26,71`; `docs/measures/people.md:7-8,19-20,42` |
 | Incomplete invoice origin | `IncompleteOriginService.Coverage`, `Groups` (no export function) | `basis='LOCAL'` + `currency`; `po_total`, `non_po_total`, `total_text` (and coverage `source_total_text`) | `basis='DOCUMENT'` same fields | **No** | None in service; date-bounded snapshots are refused; values inherit the Invoiced posting-date grouping snapshot | `srv/incomplete-origin-service.cds:6-9`; `db/core-incomplete-origin.cds:4-39`; `db/mart-incomplete-origin.cds:7-54`; `srv/core-incomplete-origin.ts:34`; `docs/measures/incomplete-origin.md:7,28,32` |
@@ -48,7 +48,7 @@ Definitions used in the table:
 | Payables ageing (supplier invoice ageing) | **No OData service today** — MART views `mart.PayablesAgeGroups/PayablesAgeCoverage` only; publish via `srv/payables-ageing-publish.ts` | `basis='LOCAL'` + `currency` + `total_text` (coverage per company/basis/currency) | `basis='DOCUMENT'` same fields | **No** | `as_of` (as-of date) and `age_basis` (required setting, only `posting_date` supported now; invoice posting date); no due-date basis | `db/core-payables-ageing.cds:4-22`; `db/mart-payables-ageing.cds:7-30`; `srv/payables-ageing-publish.ts`; `srv/measures/payablesAgeing.ts:3,59-85`; `docs/measures/payables-ageing.md:14-16,48-51` |
 
 Not money measures, for completeness: PO counts carry counts, and vendor counts carry currency but
-no amount (`srv/po-counts-service.cds:6-54`); invoice timing carries days and counts
+no amount (`srv/po-counts-service.cds:6-42`); invoice timing carries days and counts
 (`srv/timing-service.cds:6-44`); descriptions carry text only.
 
 ### Coverage counts today
@@ -187,6 +187,7 @@ type MetricValue {
   metric_id          : String(64);
   measure            : String(32);
   basis              : String(12);    // GROUP_EUR | COMPANY_LOCAL | DOCUMENT
+  company_code       : String(4);     // COMPANY_LOCAL: the one company on this row; GROUP_EUR: null
   currency           : String(3);     // ISO 4217; always 'EUR' when basis = GROUP_EUR
   value              : String(128);   // signed exact decimal string; null when not available
   value_status       : String(12);    // VALUE | UNAVAILABLE
@@ -271,7 +272,10 @@ Field rules:
   `RATE_DATE_MISSING`, `CURRENCY_UNSUPPORTED`, `TCURX_MISSING`, `IDENTITY_RULE_UNAPPROVED`.
   Missing rate/evidence is fail-closed: the affected GROUP_EUR value is `UNAVAILABLE` with
   `value = null`. Per current policy ("a missing rate stops the view instead of guessing",
-  `srv/admin-information.ts:48`; ADR-0028 §4), any missing/invalid rate in the requested scope
+  `srv/admin-information.ts:48`; ADR-0028 §4,
+  `docs/adr/0028-reporting-currency-policy.md` in the old project
+  Jones-Procurement-Dashboard at commit `0446c82`), any missing/invalid rate in the requested
+  scope
   withholds the GROUP_EUR value; counts and reasons are returned. Existing DOCUMENT and
   COMPANY_LOCAL rows stay available unaffected.
 - **Snapshot/version and timestamps.** Each row pins `measure_version`, `load_id`, `data_as_of`
@@ -367,11 +371,13 @@ Field rules:
 3. **Enum and decimal shape.** Only the three basis values are accepted; others return 400.
    `GROUP_EUR` always has `currency = 'EUR'`. Values match the exact signed decimal-string
    regex; `GROUP_EUR` values have exactly 2 decimals; null is used for unavailable.
-4. **Synthetic rounding parity (ADR-0028 examples).** A 100 USD flow at a synthetic `M` rate of
-   0.92 yields 92.00; three 1 USD lines that each round half-up from 0.005 to 0.01 sum to
-   0.03; one 3 USD line rounds to 0.02; the difference stays within 0.01 per group; 80-digit
-   working precision is used. Negative and zero-decimal/three-decimal currency cases are
-   covered.
+4. **Synthetic rounding parity (ADR-0028 examples).** 80-digit working precision is used.
+   - **Case A (100 USD flow, synthetic `M` rate `0.92` EUR per USD):** 100 × 0.92 = `92.00` EUR.
+   - **Case B (three 1 USD lines and one 3 USD line, synthetic rate `0.005` EUR per USD):** each
+     1 USD line converts to `0.005` EUR and rounds half-up to `0.01` EUR, summing to `0.03` EUR;
+     the single 3 USD line converts to `0.015` EUR and rounds half-up to `0.02` EUR; the
+     `0.01` EUR difference stays within the `0.01` EUR per-group tolerance.
+   Negative and zero-decimal/three-decimal currency cases are covered.
 5. **Date basis per measure.** For each approved metric a rate row on the measure's date basis
    is selected and a rate on a different date is refused (no silent nearest-date fallback
    unless the evidence-based rule allows it): invoice posting date (Invoiced), receipt posting
@@ -389,10 +395,12 @@ Field rules:
    rate-date rule; a cross-period reversal uses its own event date rate; a same-rate pair nets
    to zero; a different-rate pair yields the exact converted residual; rounding is per line.
 9. **Scope, filters, grain and as-of.** Responses echo exact companies, dates, fiscal year/
-   period, filters, grain and as-of; changing any filter creates separate rows; no row mixes
-   companies in COMPANY_LOCAL or currencies in DOCUMENT; GROUP_EUR never pools across
-   currencies; fiscal-period/quarter/month buckets use the server calendar and never sum in
-   the browser; out-of-coverage and not-published companies are reported, not zero-filled.
+   period, filters, grain and as-of; changing any filter creates separate rows; each
+   COMPANY_LOCAL row carries its `company_code` and no row mixes companies in COMPANY_LOCAL or
+   currencies in DOCUMENT; GROUP_EUR never pools *unconverted* source currencies, pooling only
+   after each line is converted to EUR; fiscal-period/quarter/month buckets use the server
+   calendar and never sum in the browser; out-of-coverage and not-published companies are
+   reported, not zero-filled.
 10. **Versioning and snapshots.** A stale `expected_version` returns `409 VersionChanged`;
     responses pin measure version, load id and data timestamps; rate evidence pins policy
     revision and rate source revision; rollback changes the live version and the recomputed

@@ -238,6 +238,17 @@ export async function buildReceived(
         }
         if (!code && (sapBlank(event.HSWAE) || event.HSWAE !== localCurrency)) code = 'history_currency_mismatch';
         if (code) {
+          // Only a history_currency_mismatch receipt can be valued: its PO currency, company currency and
+          // PO rate/TCURF factors are all known, so use the same event rule as a counted receipt for its
+          // local leg. blank_po_currency and no_po_rate have no verifiable local leg and stay count-only.
+          const localAmount = code === 'history_currency_mismatch'
+            ? calculateReceivedEvent({
+              quantity: String(event.BPMNG), net_price: priceText, price_unit: String(item.PEINH),
+              currency_document: poCurrency as string, currency_local: localCurrency,
+              currency_decimals: { [poCurrency as string]: documentPlaces as number, [localCurrency]: localPlaces },
+              shkzg: event.SHKZG, ...(rate ?? {}),
+            }).amount_local
+            : undefined;
           exceptions.push({
             code, company_code: String(order.BUKRS), document_key: orderKey, line_key: lineKey,
             year_key: yearKey, receipt_key: receiptKey, receipt_line: receiptLine, account_assignment: accountAssignment,
@@ -245,6 +256,7 @@ export async function buildReceived(
             field_value: code === 'blank_po_currency' ? '' : code === 'no_po_rate' ? String(order.WKURS ?? '') : String(event.HSWAE ?? ''),
             ...(poCurrency === null ? {} : { currency_document: poCurrency }),
             ...(documentAmount === null ? {} : { amount_document: documentAmount }),
+            ...(localAmount === undefined ? {} : { amount_local: localAmount }),
             currency_local: localCurrency,
           });
           continue;

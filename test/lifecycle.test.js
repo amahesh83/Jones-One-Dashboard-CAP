@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parseCsv } from '../srv/measures/csv.ts';
 import { calculateLifecycle, calculatePaymentStatuses, calculatePoLineStatuses, PAYMENT, PO_LINE_VOCABULARY, UNKNOWN } from '../srv/measures/lifecycle.ts';
+import { canonicalLifecycleRow, lifecycleRowsMatch } from '../srv/lifecycle-publish.ts';
 
 const json = (url) => JSON.parse(readFileSync(new URL(url, import.meta.url), 'utf8'));
 const csv = (url) => {
@@ -276,4 +277,38 @@ test('4.8 applies invoice-date bounds to documents and payment-date bounds to do
     { ...invoiceOptions, date_from: '2026-01-16', date_to: '2026-01-16' }, paymentRows, paymentOptions, ['S001']);
   assert.deepEqual(downPaymentDate.groups, []);
   assert.deepEqual(downPaymentDate.down_payments, [{ company_code: 'S001', count: 1 }]);
+});
+
+test('stage canonicalization reads equivalent CORE row shapes as the calculated rows, value for value', () => {
+  const group = { group_kind: 'PO_LINE', company_code: 'S001', category: 'PO', dimension: 'DELIVERY',
+    status: 'PARTIALLY_DELIVERED', currency: 'BHD', line_count: 5, document_net: '70.000' };
+  const hana = { LOAD_ID: 'abc', DOCUMENT_NET: '70.000000000', LINE_COUNT: '5', CURRENCY: 'BHD ',
+    STATUS: 'PARTIALLY_DELIVERED  ', DIMENSION: 'DELIVERY ', CATEGORY: ' PO', COMPANY_CODE: 'S001  ', GROUP_KIND: 'PO_LINE' };
+  assert.equal(lifecycleRowsMatch([hana], [group]), true);
+  assert.deepEqual(canonicalLifecycleRow(hana), canonicalLifecycleRow(group));
+  assert.equal(lifecycleRowsMatch([{ ...hana, DOCUMENT_NET: 70 }], [{ ...group, document_net: 70 }]), true);
+  const down = { COMPANY_CODE: 'S002 ', COUNT: '3', LOAD_ID: 'abc' };
+  assert.equal(lifecycleRowsMatch([down], [{ company_code: 'S002', count: 3 }]), true);
+  // Canonicalization is not a weakening: a different count, amount or status still differs.
+  assert.equal(lifecycleRowsMatch([{ ...hana, LINE_COUNT: '6' }], [group]), false);
+  assert.equal(lifecycleRowsMatch([{ ...hana, DOCUMENT_NET: '70.000000001' }], [group]), false);
+  assert.equal(lifecycleRowsMatch([{ ...hana, STATUS: 'DELIVERED' }], [group]), false);
+  // Blank or malformed counts are invalid markers, never zero or null; two distinct invalids never match.
+  for (const blank of ['', '   ', null, undefined]) {
+    assert.equal(lifecycleRowsMatch([{ ...group, line_count: blank }], [group]), false, `${String(blank)} is not zero`);
+  }
+  assert.equal(lifecycleRowsMatch([{ ...group, line_count: 'abc' }], [{ ...group, line_count: 'def' }]), false);
+  assert.equal(lifecycleRowsMatch([{ ...group, line_count: 1.5 }], [{ ...group, line_count: '1.5' }]), false);
+  // Decimal canonicalization keeps whole and fraction digits distinct: amounts below 1 never alias.
+  for (const [left, right] of [
+    ['0.001', '0.1'], ['0.01', '0.1'], ['0.000000001', '0.1'],
+    ['-0.001', '-0.1'], ['-0.001', '0.001'], [70.0000000001, '70'],
+  ]) {
+    assert.equal(lifecycleRowsMatch([{ ...group, document_net: left }], [{ ...group, document_net: right }]),
+      false, `${left} is not ${right}`);
+  }
+  assert.equal(lifecycleRowsMatch([{ ...group, document_net: 1e-9 }], [{ ...group, document_net: '0.000000001' }]), true);
+  assert.equal(lifecycleRowsMatch([{ ...group, document_net: '-0.0' }], [{ ...group, document_net: '0' }]), true);
+  // Keys differing only by case never silently overwrite each other (last-wins): a collision is invalid.
+  assert.equal(lifecycleRowsMatch([{ ...hana, company_code: 'S001' }], [group]), false);
 });

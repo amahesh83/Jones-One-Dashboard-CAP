@@ -29,55 +29,65 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
 
-  // The scope lives in the top-bar popover, closed until opened.
+  // Home has one filter entry: the compact filter bar, not a top-bar trigger.
+  const filterBar = page.getByRole('region', { name: 'Report filters' });
+  const editFilters = filterBar.getByRole('button', { name: 'Edit filters' });
+  const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(page.locator('.scope-summary')).toHaveCount(0);
+  await expect(filterBar).toContainText('Not selected');
+  await expect(filterDialog).toHaveCount(0);
+  await editFilters.click();
+  await expect(filterDialog).toBeVisible();
+  await expect(editFilters).toHaveAttribute('aria-expanded', 'true');
+
+  // No company or date is assumed, and All companies stays an explicit opt-in.
+  const allMode = filterDialog.getByRole('radio', { name: 'All companies' });
+  await expect(allMode).not.toBeChecked();
+  await expect(filterDialog.getByRole('radio', { name: 'Selected companies' })).toBeChecked();
+  await expect(filterDialog.getByRole('checkbox', { name: 'S001' })).not.toBeChecked();
+  await expect(filterDialog.getByLabel('Period')).toHaveValue('All dates');
+  await expect(filterDialog.getByLabel('Posted from')).toHaveCount(0);
+  await filterDialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(filterDialog.getByRole('alert')).toContainText('Choose at least one company');
+  expect(summaryRequests).toBe(0);
+
+  // Esc closes the dialog, discards it and returns focus to the bar's opener.
+  await page.keyboard.press('Escape');
+  await expect(filterDialog).toHaveCount(0);
+  await expect(editFilters).toHaveAttribute('aria-expanded', 'false');
+  await expect(editFilters).toBeFocused();
+  await expect(filterBar).toContainText('Not selected');
+
+  // Cancel also closes without applying.
+  await editFilters.click();
+  await expect(filterDialog).toBeVisible();
+  await filterDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(filterDialog).toHaveCount(0);
+  await expect(editFilters).toBeFocused();
+
+  await editFilters.click();
+  await expect(filterDialog).toBeVisible();
+  await expect(allMode).not.toBeChecked();
+  await filterDialog.getByRole('checkbox', { name: 'S001' }).check();
+  await filterDialog.getByLabel('Period').selectOption('Custom');
+  await filterDialog.getByLabel('Posted from').fill('2025-01-01');
+  await expect(filterDialog.getByRole('alert')).toContainText('Enter both From and To dates');
+  await filterDialog.getByLabel('Posted to').fill('2025-12-31');
+  await expect(filterDialog.getByRole('alert')).toHaveCount(0);
+  // Keep the journey independent of the fixture's coverage dates after checking the paired controls.
+  await filterDialog.getByLabel('Posted from').fill('');
+  await filterDialog.getByLabel('Posted to').fill('');
+
+  // Apply stays in place on Home (Home renders the scoped view itself), so
+  // Home's summary read is request 1 and the Invoiced report's is request 2.
+  await filterDialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(filterDialog).toHaveCount(0);
+  await expect(editFilters).toBeFocused();
+  await expect(filterBar).toContainText('S001');
+  await expect(filterBar).toContainText('All dates (no date range applied)');
+  await page.getByRole('button', { name: 'Expand Payables reports' }).click();
   const scopeButton = page.locator('.scope-summary');
   const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await expect(scopeButton).toContainText('No scope selected');
-  await expect(scopePopover).toHaveCount(0);
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
-  await expect(scopeButton).toHaveAttribute('aria-expanded', 'true');
-  await expect(scopeButton).toHaveAttribute('aria-controls', 'scope-popover');
-
-  // No company or date is assumed, and "all" remains an explicit opt-in.
-  const allCompanies = page.getByRole('checkbox', { name: 'All companies I can access' });
-  await expect(allCompanies).not.toBeChecked();
-  await expect(page.getByLabel('Posted from')).toHaveValue('');
-  await expect(page.getByLabel('Posted to')).toHaveValue('');
-  await expect(page.getByRole('button', { name: 'Show' })).toBeDisabled();
-
-  // Esc closes the popover and returns focus to the scope button.
-  await page.keyboard.press('Escape');
-  await expect(scopePopover).toHaveCount(0);
-  await expect(scopeButton).toHaveAttribute('aria-expanded', 'false');
-  await expect(scopeButton).toBeFocused();
-
-  // Clicking outside also closes it, leaving focus with the clicked content.
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await page.getByText('Unaudited management information').click();
-  await expect(scopePopover).toHaveCount(0);
-
-  await scopeButton.click();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
-  await expect(allCompanies).not.toBeChecked();
-  await page.getByRole('checkbox', { name: 'S001' }).check();
-  await expect(page.getByRole('button', { name: 'Show' })).toBeEnabled();
-  await page.getByLabel('Posted from').fill('2025-01-01');
-  await expect(page.getByLabel('Posted to')).toHaveJSProperty('required', true);
-  await page.getByLabel('Posted to').fill('2025-12-31');
-  // Keep the journey independent of the fixture's coverage dates after checking the paired controls.
-  await page.getByLabel('Posted from').fill('');
-  await page.getByLabel('Posted to').fill('');
-
-  // Show applies in place on Home (Home renders the scoped view itself), so
-  // Home's summary read is request 1 and the Invoiced report's is request 2.
-  await page.getByRole('button', { name: 'Show' }).click();
-  // Apply closes the popover and returns focus to the scope button.
-  await expect(scopePopover).toHaveCount(0);
-  await expect(scopeButton).toBeFocused();
-  await page.getByRole('button', { name: 'Expand Payables reports' }).click();
   await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
   const card = page.getByRole('region', { name: 'Invoiced' });
   await expect(card.getByRole('cell', { name: 'S001' }).first()).toBeVisible();
@@ -116,6 +126,9 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(scopePopover).toHaveCount(0);
   await expect(scopeButton).toBeFocused();
   await expect.poll(() => summaryRequests).toBe(4);
+  // The report tab is bound to the hash (UI-7): return to Overview to check
+  // the remounted report's summary card and rows still hold only S002.
+  await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(card.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(card.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
   rows = page.getByRole('region', { name: 'Rows' });
@@ -151,17 +164,16 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.keyboard.press('Escape');
   await expect(searchButton).toBeFocused();
 
-  // The palette's Choose-scope action opens the same popover, first control focused.
+  // The palette's Choose-scope action opens Home's one filter dialog, first control focused.
   await searchButton.click();
   const scopeDialog = page.getByRole('dialog', { name: 'Search pages and actions' });
   await scopeDialog.getByLabel('Search pages and actions').fill('Choose report scope');
   await scopeDialog.getByRole('button', { name: /Choose report scope/ }).click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
-  await expect(page.getByRole('checkbox', { name: 'All companies I can access' })).toBeFocused();
+  await expect(filterDialog).toBeVisible();
+  await expect(filterDialog.getByLabel('Search companies')).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(scopePopover).toHaveCount(0);
-  await expect(scopeButton).toBeFocused();
+  await expect(filterDialog).toHaveCount(0);
+  await expect(editFilters).toBeFocused();
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Settings' }).click();
   // Bare #/settings defaults to the Appearance section at #/settings/appearance.
@@ -258,6 +270,12 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   await page.goForward();
   await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
+
+  // The rail's explicit All reports link opens the grouped Reports library.
+  await expect(page.getByRole('link', { name: 'All reports' })).toHaveAttribute('href', '#/reports');
+  await page.getByRole('link', { name: 'All reports' }).click();
+  await expect(page).toHaveURL(/#\/reports$/);
+  await expect(page.getByRole('heading', { name: 'Reports', exact: true, level: 1 })).toBeVisible();
 
   await page.evaluate(() => { globalThis.location.hash = '#/no-such-page'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
@@ -446,10 +464,12 @@ test('admin gate: a companies failure settles the gate denied instead of checkin
   await mockMyAccess(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  // The companies error stays in the scope controls, as before; UI-4's
-  // top-bar popover starts closed, so open it to reach the alert.
-  await page.locator('.scope-summary').click();
-  await expect(page.getByRole('alert')).toContainText('Synthetic companies service unavailable');
+  // The companies error stays in the scope controls, now inside Home's
+  // compact filter dialog, opened from the bar's Edit filters button.
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(filterDialog).toBeVisible();
+  await expect(filterDialog.getByRole('alert')).toContainText('Synthetic companies service unavailable');
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' })).toHaveCount(0);
 
   await page.evaluate(() => { globalThis.location.hash = '#/admin'; });
@@ -515,8 +535,8 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
     const search = globalThis.document.querySelector('.search-button');
     return globalThis.document.documentElement.dataset.theme === 'dark'
       && label !== null && search !== null
-      && globalThis.getComputedStyle(label).color === 'rgb(161, 163, 184)'
-      && globalThis.getComputedStyle(search).backgroundColor === 'rgb(21, 23, 38)';
+      && globalThis.getComputedStyle(label).color === 'rgb(196, 210, 226)'
+      && globalThis.getComputedStyle(search).backgroundColor === 'rgb(24, 40, 61)';
   });
   expect(await violations(shell)).toEqual([]);
   expect(await violations(upcoming)).toEqual([]);
@@ -526,4 +546,265 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
   expect(await violations(darkPalette)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(searchButton).toBeFocused();
+});
+
+test('area rail tree persists opened groups, expands the active area and fits small screens', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+
+  const rail = page.locator('.sidebar');
+  const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
+  const disclosure = page.getByRole('button', { name: /REPORTS BY AREA/ });
+  // Five groups in the fixed area order.
+  await expect(reportsNav.locator('.area-name > span:first-child')).toHaveText([
+    'Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance',
+  ]);
+  // Desktop rail is about 215px and keeps the page within the viewport.
+  const railBox = await rail.boundingBox();
+  expect(railBox.width).toBeGreaterThanOrEqual(205);
+  expect(railBox.width).toBeLessThanOrEqual(225);
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+
+  // The chevron only toggles; long report names keep their full title.
+  await page.getByRole('button', { name: 'Expand Suppliers reports' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveAttribute('aria-expanded', 'true');
+  const spendLink = page.locator('#area-reports-suppliers').getByRole('button', { name: 'Spend by supplier class', exact: true });
+  await expect(spendLink).toHaveAttribute('title', 'Spend by supplier class');
+
+  // The area label opens its overview and marks it current.
+  await reportsNav.getByRole('button', { name: 'Suppliers', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Suppliers', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/area\/suppliers$/);
+  await expect(reportsNav.getByRole('button', { name: 'Suppliers', exact: true })).toHaveAttribute('aria-current', 'page');
+
+  // A report route auto-expands its parent, collapses every other group and
+  // marks the exact report current.
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Expand Suppliers reports' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Collapse Payables reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(reportsNav.getByRole('button', { name: 'Invoiced', exact: true })).toHaveAttribute('aria-current', 'page');
+
+  // The active group stays open across a reload; the others stay collapsed.
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Expand Suppliers reports' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Collapse Payables reports' })).toHaveAttribute('aria-expanded', 'true');
+
+  // Collapsing the desktop tree still shows the active parent and page.
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(reportsNav).toHaveCount(0);
+  const activeSummary = page.locator('.tree-active-summary');
+  await expect(activeSummary).toBeVisible();
+  await expect(activeSummary).toHaveAttribute('aria-current', 'page');
+  await expect(activeSummary).toContainText('Payables / Invoiced');
+  await disclosure.click();
+  await expect(reportsNav).toBeVisible();
+  await expect(reportsNav.getByRole('button', { name: 'Invoiced', exact: true })).toHaveAttribute('aria-current', 'page');
+
+  // Only one group is open at a time: opening another collapses the rest.
+  await page.getByRole('button', { name: 'Expand Procurement reports' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse Procurement reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Expand Payables reports' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#area-reports-payables')).toHaveCount(0);
+
+  // The rail and its tree have no scrollbar of their own: they scroll with
+  // the page, which owns the one vertical scroll.
+  const scrollState = await reportsNav.evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    const sidebar = node.closest('.sidebar');
+    return {
+      navOverflowY: style.overflowY,
+      sidebarOverflowY: sidebar ? globalThis.getComputedStyle(sidebar).overflowY : null,
+      sidebarPosition: sidebar ? globalThis.getComputedStyle(sidebar).position : null,
+    };
+  });
+  expect(['auto', 'scroll']).not.toContain(scrollState.navOverflowY);
+  expect(['auto', 'scroll']).not.toContain(scrollState.sidebarOverflowY);
+  expect(scrollState.sidebarPosition).not.toBe('fixed');
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+
+  // Corrupt storage falls back safely instead of breaking the rail.
+  await page.evaluate(() => globalThis.localStorage.setItem('jod-report-tree', '{not-json'));
+  await page.reload();
+  await expect(page.getByRole('navigation', { name: 'Registered reports' }).locator('.area-name')).toHaveCount(5);
+
+  // Collapsed icon rail at 800px hides the tree and its disclosure.
+  await page.setViewportSize({ width: 800, height: 844 });
+  await expect(disclosure).toBeHidden();
+  await expect(reportsNav).toBeHidden();
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+
+  // Phone width: the closed menu hides the disclosure; opened, it is one
+  // compact disclosure reachable by keyboard, with no page-wide overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(disclosure).toBeHidden();
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await expect(page.getByRole('button', { name: /Procurement reports/ })).toBeFocused();
+  await expect(disclosure).toBeVisible();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Settings' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(disclosure).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('navigation', { name: 'Registered reports' })).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('navigation', { name: 'Registered reports' })).toBeVisible();
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
+});
+
+test('scope picker and company list add no nested scroll and keep opaque surfaces in both themes', async ({ page }) => {
+  // The shared top-bar scope popover stays on report routes (Home uses the
+  // compact filter dialog instead), so exercise its picker here.
+  await page.goto('/#/report/invoiced');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.addScriptTag({ content: axe.source });
+
+  // The desktop rail sits in the page flow, not as a fixed nested scroller.
+  const rail = page.locator('.sidebar');
+  expect(await rail.evaluate((node) => globalThis.getComputedStyle(node).position)).not.toBe('fixed');
+  const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
+  expect(['auto', 'scroll']).not.toContain(
+    await reportsNav.evaluate((node) => globalThis.getComputedStyle(node).overflowY),
+  );
+
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.company-list')).toBeVisible();
+
+  // The scope picker is an opaque surface, not glass over report text.
+  const popoverSurface = await scopePopover.evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    return {
+      backgroundColor: style.backgroundColor,
+      backgroundImage: style.backgroundImage,
+      backdropFilter: style.backdropFilter || style.webkitBackdropFilter || 'none',
+    };
+  });
+  expect(popoverSurface.backgroundColor).toMatch(/^rgb\(/);
+  expect(popoverSurface.backgroundImage).toBe('none');
+  expect(popoverSurface.backdropFilter).toBe('none');
+
+  // The company list grows inside the popover's single scroll context; it
+  // has no separate scrollbar or clipped max height of its own.
+  const listBox = await scopePopover.locator('.company-list').evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    return {
+      overflowX: style.overflowX,
+      overflowY: style.overflowY,
+      maxHeight: style.maxHeight,
+      scrollHeight: node.scrollHeight,
+      clientHeight: node.clientHeight,
+    };
+  });
+  expect(['auto', 'scroll']).not.toContain(listBox.overflowX);
+  expect(['auto', 'scroll']).not.toContain(listBox.overflowY);
+  expect(listBox.maxHeight).toBe('none');
+  expect(listBox.scrollHeight).toBeLessThanOrEqual(listBox.clientHeight + 1);
+  const inputSurface = await scopePopover.getByLabel('Search companies')
+    .evaluate((node) => globalThis.getComputedStyle(node).backgroundColor);
+  expect(inputSurface).toMatch(/^rgb\(/);
+
+  expect(await violations(scopePopover)).toEqual([]);
+
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await page.waitForFunction(() => {
+    const popover = globalThis.document.querySelector('.scope-popover');
+    return popover && globalThis.getComputedStyle(popover).backgroundColor === 'rgb(24, 40, 61)';
+  });
+  expect(await violations(scopePopover)).toEqual([]);
+  await page.keyboard.press('Escape');
+});
+
+test('snapshot report shows its as-of date beside the title and marks unsupported period and currency not applied', async ({ page }) => {
+  await page.route(/\/odata\/v4\/invoice-timing\//, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/Coverage')) {
+      await route.fulfill({ json: { value: [{ version: 11, company_code: 'S001', loaded_at: '2026-12-12T15:45:00.000Z', source_invoice_count: 8, pair_rows: 5, ambiguous_invoices: 3 }] } });
+      return;
+    }
+    if (url.pathname.endsWith('/Groups')) {
+      await route.fulfill({ json: { value: [{ version: 11, company_code: 'S001', metric_revision: 'invoice-timing-v1', definition: 'Invoice posting date minus receipt posting date in whole calendar days.', status: 'available', measured: 3, unknown: 2, ambiguous_invoices: 3, median_days: '0.0', exception_count: 2, earliest_exception_days: -5, latest_exception_days: -1 }] } });
+      return;
+    }
+    await route.continue();
+  });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
+  await expect(page.getByRole('heading', { name: 'Invoice Timing', exact: true })).toBeVisible();
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByRole('checkbox', { name: 'S001' }).check();
+  await dialog.getByLabel('Period').selectOption('Custom');
+  await dialog.getByLabel('Posted from').fill('2026-01-01');
+  await dialog.getByLabel('Posted to').fill('2026-03-31');
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toBeVisible();
+  await expect(page.locator('.report-title-line')).toContainText('As of 2026-12-12T15:45:00.000Z');
+  await expect(bar).toContainText('Not applied — as-of snapshot');
+  await expect(bar).toContainText('Not applied — this report has no currency amounts');
+  await expect(bar.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
+});
+
+test('snapshot as-of label says per company when returned dates differ', async ({ page }) => {
+  await page.route(/\/odata\/v4\/invoice-timing\//, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/Coverage')) {
+      await route.fulfill({
+        json: {
+          value: [
+            { version: 11, company_code: 'S001', loaded_at: '2026-12-12T15:45:00.000Z', source_invoice_count: 8, pair_rows: 5, ambiguous_invoices: 3 },
+            { version: 11, company_code: 'S002', loaded_at: '2026-12-13T09:30:00.000Z', source_invoice_count: 4, pair_rows: 3, ambiguous_invoices: 1 },
+          ],
+        },
+      });
+      return;
+    }
+    if (url.pathname.endsWith('/Groups')) {
+      await route.fulfill({
+        json: {
+          value: [
+            { version: 11, company_code: 'S001', metric_revision: 'invoice-timing-v1', definition: 'Invoice posting date minus receipt posting date in whole calendar days.', status: 'available', measured: 3, unknown: 2, ambiguous_invoices: 3, median_days: '0.0', exception_count: 2, earliest_exception_days: -5, latest_exception_days: -1 },
+            { version: 11, company_code: 'S002', metric_revision: 'invoice-timing-v1', definition: 'Invoice posting date minus receipt posting date in whole calendar days.', status: 'available', measured: 1, unknown: 2, ambiguous_invoices: 1, median_days: '1.0', exception_count: 1, earliest_exception_days: 1, latest_exception_days: 1 },
+          ],
+        },
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
+  await expect(page.getByRole('heading', { name: 'Invoice Timing', exact: true })).toBeVisible();
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByRole('checkbox', { name: 'S001' }).check();
+  await dialog.getByRole('checkbox', { name: 'S002' }).check();
+  await dialog.getByLabel('Period').selectOption('Custom');
+  await dialog.getByLabel('Posted from').fill('2026-01-01');
+  await dialog.getByLabel('Posted to').fill('2026-03-31');
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toBeVisible();
+  const titleLine = page.locator('.report-title-line');
+  await expect(titleLine).toContainText('As of date per company');
+  await expect(titleLine).not.toContainText('2026-12-12');
+  await expect(titleLine).not.toContainText('2026-12-13');
 });

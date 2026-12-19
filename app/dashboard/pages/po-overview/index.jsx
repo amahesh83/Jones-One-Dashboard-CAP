@@ -31,6 +31,7 @@ const CHART_PREVIEW_SIZE = 8;
 const PO_OVERVIEW_NOTES = notesFor('po-overview');
 const PO_AGEING_SERVICE = 'odata/v4/po-ageing/';
 const AGE_PAGE_SIZE = 25;
+const DETAIL_PAGE_SIZE = 50;
 const AGE_SORTS = ['service', 'bucket'];
 const AGE_LIST_STORAGE = 'jod-po-overview-age-list';
 const AGE_COLUMN_COUNT = 9;
@@ -470,11 +471,25 @@ function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, on
   </>;
 }
 
-function AgeingLinesTable({ rows }) {
-  if (!rows.length) return <p role="status" className="po-overview-status">No matching published lines were returned for this group. Absence is not shown as zero; the published line list may be capped.</p>;
+function AgeingLinesTable({ rows, total, truncated, page, pageSize, disabled, onPage }) {
+  const safeTotal = Number.isFinite(total) && total >= 0 ? total : rows.length;
+  const pageCount = Math.max(1, Math.ceil(safeTotal / pageSize));
+  const currentPage = Math.min(Math.max(0, page), pageCount - 1);
+  const start = safeTotal === 0 ? 0 : currentPage * pageSize + 1;
+  const end = Math.min(safeTotal, (currentPage + 1) * pageSize);
+  if (!rows.length && safeTotal === 0) return <p role="status" className="po-overview-status">No matching published lines were returned for this group. Absence is not shown as zero; the published line list may be capped.</p>;
   return <>
     <p className="po-overview-hint">Document and line keys appear in this table body only and are never put in the URL.</p>
-    <div className="po-overview-table-wrap" role="region" aria-label="Ageing line list" tabIndex="0" onKeyDown={scrollTable}>
+    <div className="po-overview-age-tools">
+      <p role="status" className="po-overview-hint">Showing {start}–{end} of {safeTotal} lines</p>
+      <div className="po-overview-age-pages" role="group" aria-label="Ageing line pages">
+        <button type="button" disabled={disabled || currentPage === 0} onClick={() => onPage(currentPage - 1)}>Previous page</button>
+        <span>Page {currentPage + 1} of {pageCount}</span>
+        <button type="button" disabled={disabled || currentPage >= pageCount - 1} onClick={() => onPage(currentPage + 1)}>Next page</button>
+      </div>
+    </div>
+    {truncated && <p className="po-overview-hint">The published line list for this company is capped; lines beyond the capped published list are not included in this total.</p>}
+    {rows.length ? <div className="po-overview-table-wrap" role="region" aria-label="Ageing line list" tabIndex="0" onKeyDown={scrollTable}>
       <table className="po-overview-table">
         <caption className="visually-hidden">Published commitment-ageing lines matching this group, with exact open document and local amounts</caption>
         <thead><tr>
@@ -488,7 +503,7 @@ function AgeingLinesTable({ rows }) {
           <td className="po-overview-number">{valueText(row.open_local)}</td><td>{valueText(row.currency_local)}</td>
         </tr>)}</tbody>
       </table>
-    </div>
+    </div> : <p role="status" className="po-overview-status">No lines are on page {currentPage + 1}; use Previous page or refresh the lines.</p>}
   </>;
 }
 
@@ -710,7 +725,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [expandedGroup, setExpandedGroup] = useState(null);
   const [ageSort, setAgeSort] = useState('service');
   const [agePage, setAgePage] = useState(0);
-  const [detail, setDetail] = useState({ key: null, loading: false, data: null, error: null });
+  const [detail, setDetail] = useState({ key: null, group: null, page: 0, dataPage: 0, loading: false, data: null, error: null });
+  const [detailPage, setDetailPage] = useState(0);
   const [detailReload, setDetailReload] = useState(0);
   const controllers = useRef({});
   const generations = useRef(Object.fromEntries(KEYS.map((key) => [key, 0])));
@@ -763,34 +779,41 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       return { company_code: next.company, label: `Company ${next.company}` };
     });
     setAgeGroupRaw(next.ageGroup);
+    setDetailPage(0);
     if (previous.ageGroup !== null && next.ageGroup === null) restoreListState();
   }, [routeTab, routeSlice]);
 
-  // One group detail fetch, pinned to the group key's version. A 409 keeps
+  // One group detail page fetch, pinned to the group key's version. A 409 keeps
   // the last-good lines on screen and never silently switches to newer numbers.
   useEffect(() => {
     if (!ageGroupRaw) {
       detailController.current?.abort();
-      setDetail({ key: null, loading: false, data: null, error: null });
+      setDetail({ key: null, group: null, page: 0, dataPage: 0, loading: false, data: null, error: null });
       return undefined;
     }
     const decoded = decodeGroupKey(ageGroupRaw);
     if (!decoded) {
       detailController.current?.abort();
-      setDetail({ key: ageGroupRaw, loading: false, data: null, error: { kind: 'invalid' } });
+      setDetail({ key: ageGroupRaw, group: ageGroupRaw, page: detailPage, dataPage: 0, loading: false, data: null, error: { kind: 'invalid' } });
       return undefined;
     }
     const controller = new AbortController();
     detailController.current?.abort();
     detailController.current = controller;
-    const key = ageGroupRaw;
+    const group = ageGroupRaw;
+    const page = detailPage;
+    const key = `${group}|${page}`;
     setDetail((previous) => ({
       key,
+      group,
+      page,
+      dataPage: previous.group === group ? previous.dataPage : 0,
       loading: true,
-      data: previous.key === key ? previous.data : null,
+      data: previous.group === group ? previous.data : null,
       error: null,
     }));
-    const url = `${PO_AGEING_SERVICE}detail(companies=${text(view.companies)},group=${text(key)},expected_version=${decoded.version})`;
+    const skip = page * DETAIL_PAGE_SIZE;
+    const url = `${PO_AGEING_SERVICE}detail(companies=${text(view.companies)},group=${text(group)},expected_version=${decoded.version},skip=${skip},top=${DETAIL_PAGE_SIZE})`;
     fetch(url, { signal: controller.signal }).then(async (response) => {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -801,20 +824,23 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         });
       }
       if (controller.signal.aborted || detailController.current !== controller) return;
-      setDetail({ key, loading: false, data: body, error: null });
+      setDetail({ key, group, page, dataPage: page, loading: false, data: body, error: null });
     }).catch((error) => {
       if (controller.signal.aborted || detailController.current !== controller) return;
       if (error?.name === 'AbortError') return;
       const kind = error.conflict ? 'conflict' : error.status === 404 ? 'missing' : 'error';
       setDetail((previous) => ({
         key,
+        group,
+        page,
+        dataPage: previous.group === group ? previous.dataPage : 0,
         loading: false,
-        data: previous.key === key ? previous.data : null,
+        data: previous.group === group ? previous.data : null,
         error: { kind, message: error.message },
       }));
     });
     return () => { controller.abort(); };
-  }, [ageGroupRaw, view.companies, detailReload]);
+  }, [ageGroupRaw, view.companies, detailReload, detailPage]);
 
   useEffect(() => {
     if (!ageGroupRaw) return undefined;
@@ -954,7 +980,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     });
     const companyCode = slice?.company_code ?? null;
     setAgeGroupRaw(key);
-    setDetail({ key, loading: true, data: null, error: null });
+    setDetailPage(0);
+    setDetail({ key: `${key}|0`, group: key, page: 0, dataPage: 0, loading: true, data: null, error: null });
     lastRouteRef.current = { tab, company: companyCode, ageGroup: key };
     onRouteState?.({ tab: tab === 'overview' ? null : tab, slice: sliceText(companyCode, key) });
   }
@@ -965,7 +992,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     const companyCode = saved?.filters?.company_code ?? slice?.company_code ?? null;
     lastRouteRef.current = { tab: nextTab, company: companyCode, ageGroup: null };
     setAgeGroupRaw(null);
-    setDetail({ key: null, loading: false, data: null, error: null });
+    setDetailPage(0);
+    setDetail({ key: null, group: null, page: 0, dataPage: 0, loading: false, data: null, error: null });
     if (saved) applySavedListState(saved);
     onRouteState?.({ tab: nextTab === 'overview' ? null : nextTab, slice: sliceText(companyCode, null) });
   }
@@ -1199,7 +1227,15 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           </section>
           <section className="po-overview-card" aria-label="Matching PO ageing lines">
             <div className="po-overview-card-head"><h3>Matching PO ageing lines</h3></div>
-            <AgeingLinesTable rows={data.rows ?? []} />
+            <AgeingLinesTable
+              rows={data.rows ?? []}
+              total={data.total_lines ?? (data.rows ?? []).length}
+              truncated={data.truncated ?? coverage?.lines_truncated ?? false}
+              page={detail.dataPage}
+              pageSize={DETAIL_PAGE_SIZE}
+              disabled={detail.loading || Boolean(detail.error)}
+              onPage={setDetailPage}
+            />
           </section>
         </>}
       </section>

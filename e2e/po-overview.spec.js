@@ -569,6 +569,8 @@ function detailForGroup(group) {
     bucket: group.bucket,
     open_commitment: '-12.340000',
     lines: 1,
+    total_lines: 1,
+    truncated: false,
     coverage: {
       business_date: coverage.business_date,
       time_zone: coverage.time_zone,
@@ -586,9 +588,16 @@ function detailForGroup(group) {
 
 function detailRequest(url) {
   const decoded = decodeURIComponent(url.pathname);
-  const match = /\/po-ageing\/detail\(companies='([^']*)',group='([A-Za-z0-9_-]+)',expected_version=(\d+)\)/.exec(decoded);
+  const match = /\/po-ageing\/detail\(companies='([^']*)',group='([A-Za-z0-9_-]+)',expected_version=(\d+)(?:,skip=(\d+),top=(\d+))?\)/.exec(decoded);
   if (!match) return null;
-  return { companies: match[1], key: match[2], group: decodeGroupKey(match[2]), expectedVersion: Number(match[3]) };
+  return {
+    companies: match[1],
+    key: match[2],
+    group: decodeGroupKey(match[2]),
+    expectedVersion: Number(match[3]),
+    skip: match[4] === undefined ? 0 : Number(match[4]),
+    top: match[5] === undefined ? 50 : Number(match[5]),
+  };
 }
 
 test('ageing group journey: View those POs opens the detail route and Back restores list state', async ({ page }) => {
@@ -756,6 +765,59 @@ test('browser Back from ageing detail restores filters, expanded group, sort, pa
   await expect.poll(() => page.evaluate(() => globalThis.scrollY)).toBe(saved.scroll);
   expect(decodeURIComponent(await page.evaluate(() => globalThis.location.hash))).not.toContain('ageGroup=');
   expect(mock.reads.some((read) => read.key === 'poAgeingDetail')).toBe(true);
+});
+
+test('ageing detail pages the capped line list with Previous/Next, an honest count and no ids in the URL', async ({ page }) => {
+  const allLines = Array.from({ length: 130 }, (_, i) => ({
+    ...DETAIL_LINE,
+    document_key: String(4500000000 + i),
+    line_key: String(i).padStart(5, '0'),
+    age_days: 41 + i,
+  }));
+  const requests = [];
+  await mockServices(page, { onDetail: (url) => {
+    const request = detailRequest(url);
+    if (!request?.group) return null;
+    requests.push(request);
+    const base = detailForGroup(request.group);
+    return { json: { ...base, lines: 130, total_lines: 130, truncated: true,
+      rows: allLines.slice(request.skip, request.skip + request.top) } };
+  } });
+  await openOverview(page);
+  const ageing = page.getByRole('region', { name: 'Age of open POs' });
+  await ageing.getByRole('button', { name: 'View those POs for S001 DOCUMENT EUR PO 0-30' }).click();
+  const detail = page.getByRole('region', { name: 'PO ageing detail' });
+  const lines = detail.getByRole('region', { name: 'Ageing line list' });
+  const pages = detail.getByRole('group', { name: 'Ageing line pages' });
+  await expect(detail.getByText('Showing 1–50 of 130 lines')).toBeVisible();
+  await expect(detail.getByText('Page 1 of 3')).toBeVisible();
+  await expect(lines.locator('tbody tr')).toHaveCount(50);
+  await expect(lines.getByRole('cell', { name: '4500000000', exact: true })).toBeVisible();
+  await expect(lines.getByRole('cell', { name: '4500000050', exact: true })).toHaveCount(0);
+  await expect(detail.getByText(/capped published list/)).toBeVisible();
+  expect(requests.at(-1)).toMatchObject({ skip: 0, top: 50 });
+  await pages.getByRole('button', { name: 'Next page' }).click();
+  await expect(detail.getByText('Showing 51–100 of 130 lines')).toBeVisible();
+  await expect(detail.getByText('Page 2 of 3')).toBeVisible();
+  await expect(lines.getByRole('cell', { name: '4500000050', exact: true })).toBeVisible();
+  await expect(lines.locator('tbody tr')).toHaveCount(50);
+  expect(requests.at(-1)).toMatchObject({ skip: 50, top: 50 });
+  await pages.getByRole('button', { name: 'Next page' }).click();
+  await expect(detail.getByText('Showing 101–130 of 130 lines')).toBeVisible();
+  await expect(detail.getByText('Page 3 of 3')).toBeVisible();
+  await expect(lines.locator('tbody tr')).toHaveCount(30);
+  await expect(pages.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  await pages.getByRole('button', { name: 'Previous page' }).click();
+  await expect(detail.getByText('Showing 51–100 of 130 lines')).toBeVisible();
+  await expect(detail.getByText('Page 2 of 3')).toBeVisible();
+  expect(requests.map((request) => request.skip)).toEqual([0, 50, 100, 50]);
+  expect(requests.every((request) => request.top === 50)).toBe(true);
+  const hash = decodeURIComponent(await page.evaluate(() => globalThis.location.hash));
+  expect(hash).not.toContain('4500000000');
+  expect(hash).not.toContain('document_key');
+  expect(hash).not.toMatch(/skip=|top=/);
+  await detail.getByRole('button', { name: 'Back to list' }).click();
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('a copied ageing link rechecks company access and fails generically for another company', async ({ page }) => {

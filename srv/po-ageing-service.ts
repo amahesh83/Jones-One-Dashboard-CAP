@@ -10,6 +10,8 @@ import { checkVersion, liveVersion } from './summary.ts';
 const MEASURE = 'commitment-ageing';
 // config/commitment-ageing.json row_cap; test/po-ageing-key.test.js keeps the two equal.
 export const LINE_ROW_CAP = 5000;
+export const DEFAULT_LINE_PAGE_SIZE = 50;
+export const MAX_LINE_PAGE_SIZE = 100;
 const NOT_FOUND = 'Ageing group not found';
 
 // Keep in step with app/dashboard/po-ageing-key.js: the packaged srv bundle
@@ -102,6 +104,23 @@ const textOf = (value: unknown): string => (value === null || value === undefine
 const integerOf = (value: unknown): number => Number(value);
 const booleanOf = (value: unknown): boolean => value === true || value === 1 || value === '1' || value === 'true';
 
+function pageInteger(value: unknown, fallback: number): number {
+  if (value === null || value === undefined || value === '') return fallback;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : fallback;
+}
+
+function boundedSkip(value: unknown): number {
+  const requested = pageInteger(value, 0);
+  return requested < 0 ? 0 : Math.min(requested, LINE_ROW_CAP);
+}
+
+function boundedTop(value: unknown): number {
+  const requested = pageInteger(value, DEFAULT_LINE_PAGE_SIZE);
+  if (requested < 1) return DEFAULT_LINE_PAGE_SIZE;
+  return Math.min(requested, MAX_LINE_PAGE_SIZE);
+}
+
 async function detail(db: any, req: any) {
   const { SELECT } = (cds as any).ql;
   const user = req.user;
@@ -139,15 +158,24 @@ async function detail(db: any, req: any) {
   // Lines has no basis column: the basis chooses the document or local currency column and
   // its exact open amount stays on its own side, never combined with the other basis.
   const currencyColumn = group.basis === 'DOCUMENT' ? 'currency_document' : 'currency_local';
+  const lineWhere = {
+    version: live.version, company_code: group.company_code, category: group.category,
+    bucket: group.bucket, [currencyColumn]: group.currency,
+  };
+  const skip = boundedSkip(data.skip);
+  const top = boundedTop(data.top);
+  const [countRow] = await db.run(SELECT.from('jod.mart.CommitmentAgeingLines')
+    .columns('count(*) as total')
+    .where(lineWhere));
+  const counted = integerOf(countRow?.total);
+  // The published per-company line list is already capped; the total never exceeds that cap.
+  const totalLines = Number.isFinite(counted) ? Math.min(Math.max(0, counted), LINE_ROW_CAP) : 0;
   const lineRows = await db.run(SELECT.from('jod.mart.CommitmentAgeingLines')
     .columns('document_key', 'line_key', 'document_date', 'age_days',
       'open_document', 'currency_document', 'open_local', 'currency_local')
-    .where({
-      version: live.version, company_code: group.company_code, category: group.category,
-      bucket: group.bucket, [currencyColumn]: group.currency,
-    })
+    .where(lineWhere)
     .orderBy('document_key', 'line_key')
-    .limit(LINE_ROW_CAP));
+    .limit(top, skip));
 
   const answer: Record<string, unknown> = {
     version: live.version,
@@ -159,6 +187,8 @@ async function detail(db: any, req: any) {
     bucket: group.bucket,
     open_commitment: textOf(groupRow.open_commitment),
     lines: integerOf(groupRow.lines),
+    total_lines: totalLines,
+    truncated: booleanOf(coverageRow.lines_truncated),
     coverage: {
       business_date: dateText(coverageRow.business_date),
       time_zone: textOf(coverageRow.time_zone),
@@ -194,6 +224,8 @@ async function detail(db: any, req: any) {
       currency: group.currency, category: group.category, bucket: group.bucket, version: group.version,
     },
     expected_version: data.expected_version ?? null,
+    skip,
+    top,
   }));
   return answer;
 }

@@ -1112,6 +1112,47 @@ test('TooManyRows supplier classes offer a one-click supported month narrowing a
     .toBeVisible();
 });
 
+test('supplier narrowing with a mid-month end date stays inside the applied range', async ({ page }) => {
+  const supplierUrls = [];
+  await routes(page, {
+    onSupplier: async (url) => {
+      supplierUrls.push(url.href);
+      if (url.href.includes('date_from=2026-03-01') && url.href.includes('date_to=2026-03-15')) return supplier;
+      return {
+        status: 422,
+        json: { error: { code: 'TooManyRows', message: 'Narrow the filter: more than 100,000 Invoiced rows' } },
+      };
+    },
+  });
+  await openHome(page, { from: '2026-01-01', to: '2026-03-15' });
+  const donut = page.getByRole('region', { name: 'Spend by supplier class' });
+  const narrowButton = donut.getByRole('button', { name: 'Narrow supplier classes to March 2026' });
+  await expect(narrowButton).toBeVisible();
+  await narrowButton.click();
+  await expect(donut.getByText(/Supplier classes narrowed to March 2026 \(2026-03-01 to 2026-03-15\)/))
+    .toBeVisible();
+  await expect(donut.getByText('777.123400 BHD')).toBeVisible();
+  const narrowedHref = supplierUrls.find((href) => href.includes('date_from=2026-03-01'));
+  expect(narrowedHref).toBeTruthy();
+  expect(narrowedHref).toContain('date_to=2026-03-15');
+  expect(narrowedHref).not.toContain('date_to=2026-03-31');
+});
+
+test('supplier narrowing offers no month when the trend returned none', async ({ page }) => {
+  await routes(page, {
+    periods: [],
+    onSupplier: async () => ({
+      status: 422,
+      json: { error: { code: 'TooManyRows', message: 'Narrow the filter: more than 100,000 Invoiced rows' } },
+    }),
+  });
+  await openHome(page, { from: '2026-01-01', to: '2026-03-15' });
+  const donut = page.getByRole('region', { name: 'Spend by supplier class' });
+  await expect(donut.getByText(/exceeds the service row limit: Narrow the filter: more than 100,000 Invoiced rows/))
+    .toBeVisible();
+  await expect(donut.getByRole('button', { name: /Narrow supplier classes to/ })).toHaveCount(0);
+});
+
 test('Home filter dialog keeps the draft separate, validates dates and shows Group EUR unavailable', async ({ page }) => {
   const record = await routes(page);
   let invoiceRequests = 0;

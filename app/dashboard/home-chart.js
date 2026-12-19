@@ -1,4 +1,4 @@
-﻿// Pure helpers for the Home invoice-trend chart primitive.
+// Pure helpers for the Home invoice-trend chart primitive.
 //
 // No React, no DOM, no external chart library. Money stays an exact decimal
 // string: parsing and magnitude comparison use BigInt only, never Number on a

@@ -39,7 +39,7 @@ import {
   DEFAULT_ORDER, clearOrder, loadOrder, moveSection, normalizeOrder, saveOrder,
 } from './home-layout.js';
 import { HomeChart } from './home-chart.jsx';
-import { buildMonthDrill, fiscalPeriodMonth, monthLabel, monthWithinRange } from './home-drill.js';
+import { buildMonthDrill, fiscalPeriodMonth, monthLabel } from './home-drill.js';
 import { serializeSlice, sliceMonthRange } from './report-slice.js';
 import styles from './home-styles.js';
 
@@ -865,8 +865,9 @@ function browserStorage() {
 
 // A one-click supported narrowing for the supplier-class breakdown when the
 // service reports TooManyRows: the latest returned calendar-month fiscal period
-// inside the applied posting-date range (or the range's final month when the
-// trend has not loaded a row). Never widens the scope and never reads all rows.
+// that overlaps the applied posting-date range, intersected with that range so
+// the request can never widen it. No month is offered unless a returned trend
+// row carries it. Never reads all rows.
 function supplierNarrowSuggestion(trend, view) {
   const rows = trend?.data?.rows ?? [];
   const from = typeof view?.from === 'string' ? view.from : '';
@@ -875,17 +876,16 @@ function supplierNarrowSuggestion(trend, view) {
   for (const row of rows) {
     const month = fiscalPeriodMonth(row?.fiscal_year, row?.fiscal_period);
     if (!month) continue;
-    if ((from || to) && !monthWithinRange(month, from, to)) continue;
-    if (!latest || month > latest) latest = month;
-  }
-  if (!latest && to) {
-    const endMonth = to.slice(0, 7);
-    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(endMonth) && monthWithinRange(endMonth, from, to)) latest = endMonth;
+    const range = sliceMonthRange(month);
+    if (!range) continue;
+    const start = from && from > range.from ? from : range.from;
+    const end = to && to < range.to ? to : range.to;
+    if (start > end) continue;
+    if (from && to && start === from && end === to) continue;
+    if (!latest || month > latest.month) latest = { month, from: start, to: end };
   }
   if (!latest) return null;
-  const range = sliceMonthRange(latest);
-  if (!range) return null;
-  return { month: latest, label: monthLabel(latest), from: range.from, to: range.to };
+  return { month: latest.month, label: monthLabel(latest.month), from: latest.from, to: latest.to };
 }
 
 function areaList(areas) {

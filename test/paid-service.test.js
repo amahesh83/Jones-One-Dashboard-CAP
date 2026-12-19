@@ -108,6 +108,60 @@ test('Paid is built from SAP-shaped synthetic rows, published, scoped and period
   assert.equal((await app.call('viewer', "paid/exportLines(companies='S002',date_from='2026-01',date_to='2026-01',format='csv',expected_version=1)?$format=json")).status, 403);
 });
 
+test('Paid staging refusal reports missing class controls and differing groups as counts only', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'paid');
+  await buildPaid(app.db, load_id);
+  // No paid_classes reference configured: the refusal must say so by counts, never as a bare yes/no.
+  await assert.rejects(stagePaid(app.db, load_id, controls, []), (error) => {
+    assert.match(error.message, /^Paid class count or signed amount controls differ \(sourceClassControls=0; /);
+    assert.match(error.message, /ALL groups=14 onlySource=0 onlyApp=14 countMismatch=0 amountMismatch=0 sourceLines=0 appLines=14/);
+    assert.match(error.message, /NON_CASH_21\/DOCUMENT groups=1 /);
+    assert.doesNotMatch(error.message, /S001|S002|BHD|JPY|2026-0|15000000/);
+    return true;
+  });
+  // One signed amount differs: only counts and fixed rule labels appear, never the amount or keys.
+  await app.db.run(cds.ql.UPDATE('jod.core.PaidLines').set({ amount: '201.000000' }).where({
+    load_id, company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', month: '2026-04', entry_class: 'UNCLASSIFIED',
+  }));
+  await assert.rejects(stagePaid(app.db, load_id, controls, classControls), (error) => {
+    assert.match(error.message, /sourceClassControls=14; ALL groups=14 onlySource=0 onlyApp=0 countMismatch=0 amountMismatch=1 sourceLines=14 appLines=14/);
+    assert.match(error.message, /UNCLASSIFIED\/DOCUMENT groups=1 onlySource=0 onlyApp=0 countMismatch=0 amountMismatch=1 sourceLines=1 appLines=1/);
+    assert.doesNotMatch(error.message, /S001|BHD|201\.000/);
+    return true;
+  });
+  await app.db.run(cds.ql.UPDATE('jod.core.PaidLines').set({ amount: '200.000000' }).where({
+    load_id, company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', month: '2026-04', entry_class: 'UNCLASSIFIED',
+  }));
+  // One extra source-only class control: onlySource=1, app-only=0, both line counts named.
+  const extraSource = { company_code: 'S001', period: '2026-06', basis: 'DOCUMENT', currency: 'BHD', entry_class: 'UNCLASSIFIED', lines: 1, total: '0' };
+  await assert.rejects(stagePaid(app.db, load_id, controls, [...classControls, extraSource]), (error) => {
+    assert.match(error.message, /sourceClassControls=15; ALL groups=15 onlySource=1 onlyApp=0 countMismatch=0 amountMismatch=0 sourceLines=15 appLines=14/);
+    assert.match(error.message, /UNCLASSIFIED\/DOCUMENT groups=2 onlySource=1 onlyApp=0 countMismatch=0 amountMismatch=0 sourceLines=2 appLines=1/);
+    assert.doesNotMatch(error.message, /S001|BHD|2026-06/);
+    return true;
+  });
+  // A mis-mapped reference label (not a Paid class/basis) is printed as OTHER, never as the raw value.
+  await assert.rejects(stagePaid(app.db, load_id, controls, [
+    ...classControls, { ...extraSource, entry_class: 'BHD-EUR', basis: 'EUR' },
+  ]), (error) => {
+    assert.match(error.message, /OTHER\/OTHER groups=1 onlySource=1 onlyApp=0/);
+    assert.doesNotMatch(error.message, /BHD-EUR|EUR|S001/);
+    return true;
+  });
+  // One shared class control has a different line count with the same signed total: countMismatch=1.
+  const wrongCount = classControls.map((row) => row.company_code === 'S001' && row.period === '2026-01'
+    && row.basis === 'DOCUMENT' && row.currency === 'BHD' && row.entry_class === 'VENDOR_PAYMENT'
+    ? { ...row, lines: 2 } : row);
+  await assert.rejects(stagePaid(app.db, load_id, controls, wrongCount), (error) => {
+    assert.match(error.message, /sourceClassControls=14; ALL groups=14 onlySource=0 onlyApp=0 countMismatch=1 amountMismatch=0 sourceLines=15 appLines=14/);
+    assert.match(error.message, /VENDOR_PAYMENT\/DOCUMENT groups=4 onlySource=0 onlyApp=0 countMismatch=1 amountMismatch=0 sourceLines=5 appLines=4/);
+    assert.doesNotMatch(error.message, /S001|BHD/);
+    return true;
+  });
+});
+
 test('Paid refuses a reversal reference outside its load', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);

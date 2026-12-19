@@ -6,10 +6,14 @@
 // Props: pages (the shell's registered page list), areas (AREAS from areas.js), upcoming (the
 // upcoming.jsx entries) and onNavigate(pageId, options). Report buttons pass
 // { focusReportHeading: true } so the shell moves keyboard focus to the opened
-// report's heading; coming-later entries call it with the page id only. Published reports (kind 'report') are grouped
-// by their registered area; counts are computed from that data, never hard-coded, and a page
-// id already rendered under an earlier area is not rendered again, so no report is listed
-// twice on this screen.
+// report's heading; coming-later entries call it with the page id only.
+//
+// Honest status grouping: registered pages of kind 'report' are split by the readiness of
+// their registry entry. Only readiness 'ready' entries appear as published reports; 'held'
+// and 'upcoming' entries are listed in their own labelled groups with the registry reason,
+// never under Published. Counts are computed from the rendered published list, never
+// hard-coded, and a page id already rendered under an earlier area is not rendered again, so
+// no report is listed twice on this screen.
 //
 // Coming later: each area carries a collapsed list built from the upcoming entries whose
 // parent group maps to it (procurement, payables, suppliers and projects keep their names;
@@ -17,8 +21,24 @@
 // any other non-admin parent with no area of its own, collect in the final collapsed "More
 // coming later" section instead of vanishing. Admin entries (admin: true) are excluded here
 // always: they belong to the Admin section, never to the library.
+import { entryFor, partitionReports } from './registry.js';
 import { UpcomingLinks } from './upcoming.jsx';
 import styles from './library-styles.js';
+
+// Styles for the separate status groups, appended to the shared library styles so the
+// area-grid and card rules stay in library-styles.js.
+const STATUS_STYLES = `
+.library-status-heading { margin: 0 0 var(--s2); color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.library-area-card > .library-status-heading:first-of-type { margin-top: var(--s3); }
+.library-area-card > .library-status-heading:first-of-type + .library-reports { margin-top: 0; }
+.library-status-group { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
+.library-status-list { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.library-status-report { width: 100%; }
+.library-status-copy { display: grid; min-width: 0; gap: 5px; }
+.library-status-copy small { overflow-wrap: anywhere; }
+.library-status-tag { display: inline-block; justify-self: start; padding: 2px 7px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-soft); color: var(--text-muted-strong); font-size: 10px; font-weight: 700; }
+.library-status-tag-held { border-color: color-mix(in srgb, var(--held) 32%, transparent); background: var(--held-bg); color: var(--held); }
+`;
 
 // One-line definitions keyed by report page id, paraphrased from the Definition/Tooltip text
 // in docs/measures/*.md (and, for composite or renamed reports, the measure sheets behind
@@ -37,6 +57,7 @@ export const REPORT_DEFINITIONS = {
   invoiced: 'Supplier invoices signed and net of tax, with credit memos and linked reversals netted, by posting date; PO and non-PO origins stay separate.',
   paid: 'Vendor cash payments from cleared payment documents, with reversals on their own dates; non-cash, unclassified and down-payment amounts stay separate.',
   'invoice-timing': 'The lag in days between an unambiguous goods receipt posting date and the invoice posting date; ambiguous invoices are unscored and counted separately.',
+  'payables-ageing': 'Synthetic open supplier invoice items aged by posting date into whole-day buckets, with amounts already net of cash and credits through the supplied as-of date; not certified to SAP.',
   'down-payment-summary': 'Down payment chain measures by company and currency, with the certified running total shown separately from the period measures.',
   'dpc-chain-list': 'Every published down payment chain with its period measures, and the certified running total shown separately.',
   'supplier-classes': 'Invoiced spend split into exclusive supplier classes by basis, company and currency; credits and reversals stay signed and unknown suppliers remain unclassified.',
@@ -67,28 +88,65 @@ function ComingLaterList({ entries, onNavigate }) {
   );
 }
 
+function StatusReportList({ id, heading, statusKey, pages, onNavigate }) {
+  if (!pages.length) return null;
+  return (
+    <section className="library-status-group" aria-labelledby={id}>
+      <h3 className="library-status-heading" id={id}>{heading}</h3>
+      <ul className="library-status-list">
+        {pages.map((page) => {
+          const entry = entryFor(page.id);
+          const definition = REPORT_DEFINITIONS[page.id];
+          const tag = statusKey === 'held' ? 'Held' : 'Upcoming';
+          return (
+            <li key={page.id}>
+              <button type="button" className={`report-card library-status-report library-status-report-${statusKey}`}
+                onClick={() => onNavigate?.(page.id, { focusReportHeading: true })}>
+                <span className="library-status-copy">
+                  <strong>{page.title}</strong>
+                  <span className={`library-status-tag${statusKey === 'held' ? ' library-status-tag-held' : ''}`}>{tag}</span>
+                  {definition && <small>{definition}</small>}
+                  {entry?.reason && <small>{entry.reason}</small>}
+                </span>
+                <span aria-hidden="true">→</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNavigate }) {
   const orderedAreas = [...areas].sort(byOrder);
-  const published = (Array.isArray(pages) ? pages : []).filter((page) => page?.kind === 'report');
+  const reportPages = (Array.isArray(pages) ? pages : []).filter((page) => page?.kind === 'report');
+  const { published, held, upcoming: upcomingRegistered } = partitionReports(reportPages);
   const publicUpcoming = (Array.isArray(upcoming) ? upcoming : []).filter((entry) => entry && !entry.admin);
   const moreComingLater = publicUpcoming.filter((entry) => !AREA_FOR_PARENT[entry.parent]);
 
-  // Rendered report ids, shared across areas: a page registered under two areas (or listed
-  // twice) still appears exactly once, under the first area in registry order.
+  // Rendered report ids, shared across areas and status groups: a page registered under two
+  // areas (or listed twice) still appears exactly once, under the first area in registry order.
   const rendered = new Set();
+  const takeForArea = (list, areaId) => list
+    .filter((page) => page.area === areaId && !rendered.has(page.id))
+    .sort(byOrder)
+    .map((page) => {
+      rendered.add(page.id);
+      return page;
+    });
 
   return (
     <section className="page-panel panel library" aria-label="Reports library">
-      <style>{styles}</style>
+      <style>{`${styles}${STATUS_STYLES}`}</style>
       <p className="eyebrow">Report library</p>
       <h1>Reports</h1>
-      <p className="muted library-intro">Published reports grouped by area, followed by what is coming later in each area.</p>
+      <p className="muted library-intro">Published reports grouped by area. Held and upcoming routes are listed separately and are never counted as published.</p>
       <div className="library-areas">
         {orderedAreas.map((area) => {
-          const reports = published
-            .filter((page) => page.area === area.id && !rendered.has(page.id))
-            .sort(byOrder);
-          reports.forEach((page) => rendered.add(page.id));
+          const reports = takeForArea(published, area.id);
+          const heldReports = takeForArea(held, area.id);
+          const upcomingReports = takeForArea(upcomingRegistered, area.id);
           const comingLater = publicUpcoming.filter((entry) => AREA_FOR_PARENT[entry.parent] === area.id);
           return (
             <article className="panel library-area-card" key={area.id} aria-labelledby={`library-area-${area.id}`}>
@@ -100,8 +158,9 @@ export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNaviga
                 </div>
                 <span className="library-area-count">{reports.length} report{reports.length === 1 ? '' : 's'}</span>
               </header>
+              <h3 className="library-status-heading" id={`library-published-${area.id}`}>Published</h3>
               {reports.length ? (
-                <ul className="library-reports">
+                <ul className="library-reports" aria-labelledby={`library-published-${area.id}`}>
                   {reports.map((page) => {
                     const definition = REPORT_DEFINITIONS[page.id];
                     return (
@@ -122,6 +181,10 @@ export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNaviga
               ) : (
                 <p className="muted library-empty">No published reports in this area yet.</p>
               )}
+              <StatusReportList id={`library-held-${area.id}`} heading="Held" statusKey="held"
+                pages={heldReports} onNavigate={onNavigate} />
+              <StatusReportList id={`library-upcoming-${area.id}`} heading="Upcoming" statusKey="upcoming"
+                pages={upcomingReports} onNavigate={onNavigate} />
               <ComingLaterList entries={comingLater} onNavigate={onNavigate} />
             </article>
           );

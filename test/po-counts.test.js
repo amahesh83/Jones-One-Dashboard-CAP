@@ -166,6 +166,51 @@ test('stage canonicalization reads HANA-shaped CORE rows as the calculated rows,
   assert.equal(poCountRowsMatch([{ ...vendor, po_count: 4 }], [vendor]), false);
 });
 
+test('stage canonicalization is exact for invalid/blank counts and dates, never Number("") = 0 or NaN = null', () => {
+  // #258 left Number(value): '' and null became 0 and two different non-numeric strings both became
+  // NaN -> JSON null, so genuinely different CORE counts compared equal. Each invalid value keeps an
+  // invalid marker of its own type and text, so it never equals a real count nor another invalid one.
+  const coverage = { company_code: 'S001', date_from: '2025-01-01', date_to: '2025-12-31', f07_source_rows: 0, vendor_source_rows: 9 };
+  for (const blank of ['', '   ', null, undefined]) {
+    assert.equal(poCountRowsMatch([{ ...coverage, f07_source_rows: blank }], [coverage]), false, `blank ${String(blank)} is not zero`);
+  }
+  assert.equal(poCountRowsMatch([{ ...coverage, f07_source_rows: 'abc' }], [{ ...coverage, f07_source_rows: 'def' }]), false);
+  assert.equal(poCountRowsMatch([{ ...coverage, f07_source_rows: 1.5 }], [{ ...coverage, f07_source_rows: '1.5' }]), false);
+  const canonicalBlank = canonicalPoCountRow({ ...coverage, f07_source_rows: '' }).f07_source_rows;
+  assert.notEqual(canonicalBlank, 0);
+  assert.notDeepEqual(canonicalPoCountRow({ ...coverage, f07_source_rows: 'abc' }).f07_source_rows,
+    canonicalPoCountRow({ ...coverage, f07_source_rows: 'def' }).f07_source_rows);
+  // An ISO timestamp still ends at its UTC day, but a malformed date no longer slices to a matching day.
+  assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-01T00:00:00.000Z' }], [coverage]), true);
+  assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-01junk' }], [coverage]), false);
+  assert.equal(poCountRowsMatch([{ ...coverage, date_to: new Date('not a date') }], [coverage]), false);
+  for (const bad of ['2025-01-01Tjunk', '2025-01-01T99:99:99Z', '2025-01-01 junk', '2025-01-01 ', '2025-02-30T00:00:00Z']) {
+    assert.equal(poCountRowsMatch([{ ...coverage, date_from: bad }], [coverage]), false, `${bad} is not a valid timestamp`);
+  }
+  // The whole timestamp is parsed as an instant: zone offsets and zone-less times (UTC) resolve to
+  // the same UTC day as the equivalent Date object.
+  const nextDay = { ...coverage, date_from: '2025-01-02' };
+  const sameInstant = new Date('2025-01-02T04:00:00.000Z');
+  assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-01T23:00:00-05:00' }], [nextDay]), true);
+  assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-01T23:00:00-05:00' }], [{ ...coverage, date_from: sameInstant }]), true);
+  assert.equal(poCountRowsMatch([{ ...coverage, date_from: '2025-01-02 04:00:00' }], [nextDay]), true);
+  assert.equal(canonicalPoCountRow({ ...coverage, date_from: '2025-01-01T23:00:00-05:00' }).date_from, '2025-01-02');
+  // Keys differing only by case never silently overwrite each other (last-wins): a collision is invalid.
+  assert.equal(poCountRowsMatch([{ company_code: 'S001', PO_COUNT: 4, po_count: 4 }], [{ company_code: 'S001', po_count: 4 }]), false);
+  assert.equal(poCountRowsMatch([{ company_code: 'S001', PO_COUNT: 3, po_count: 4 }], [{ company_code: 'S001', po_count: 4 }]), false);
+  assert.deepEqual(canonicalPoCountRow({ company_code: 'S001', PO_COUNT: 3, po_count: 4 }).po_count,
+    { collision: [{ invalid: 'number:3' }, { invalid: 'number:4' }] });
+});
+
+test('stage canonicalization accepts HANA upper-case column names as the model row keys', () => {
+  // Plain HANA SQL answers upper-case column names; normalizing key case keeps a CORE read-back
+  // with upper-case keys equal to the calculated lower-case shape, and drops LOAD_ID as well.
+  const expected = { company_code: 'S001', vendor_code: 'V1', currency: 'EUR', po_count: 3 };
+  const upper = { LOAD_ID: 'abc', COMPANY_CODE: 'S001  ', VENDOR_CODE: ' V1', CURRENCY: 'EUR ', PO_COUNT: '3' };
+  assert.equal(poCountRowsMatch([upper], [expected]), true);
+  assert.deepEqual(canonicalPoCountRow(upper), { company_code: 'S001', currency: 'EUR', po_count: 3, vendor_code: 'V1' });
+});
+
 test('mismatch diagnostic counts groups by category and duplicates, never printing codes or values', () => {
   const expected = {
     coverage: [{ company_code: 'S001', date_from: '2025-01-01', date_to: '2025-12-31', f07_source_rows: 12, vendor_source_rows: 9 }],

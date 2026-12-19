@@ -270,6 +270,30 @@ test('the stage accepts HANA-shaped CORE read-backs (string counts, Date objects
   assert.equal(staged.status, 'checked');
 });
 
+test('the stage refuses a blank CORE coverage count even when the calculated count is zero', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db, ['S009', 'S001', 'S002']);
+  const scope = { ...options, companies: ['S009'] };
+  const scopeVendors = { ...vendorOptions, companies: ['S009'] };
+  const scopeControls = { f07: [control('S009', 0)], vendors: [control('S009', 0)] };
+  const result = await buildPoCounts(app.db, load_id, rows, vendorRows, scope, scopeVendors, scopeControls);
+  const blankCoverage = {
+    run: async (...args) => {
+      const resultRows = await app.db.run(...args);
+      if (!Array.isArray(resultRows) || !/PoCountCoverage/.test(JSON.stringify(args[0] ?? ''))) return resultRows;
+      return resultRows.map((row) => ({ ...row, f07_source_rows: '' }));
+    },
+    tx: (...args) => app.db.tx(...args),
+  };
+  await assert.rejects(stagePoCounts(blankCoverage, load_id, result), (error) => {
+    assert.match(error.message, /^PO count CORE rows differ from the calculated results \(/);
+    assert.match(error.message, /coverage: coreRows=1 calcRows=1 onlyCore=0 onlyCalc=0 differing=1 dupCore=0 dupCalc=0/);
+    return true;
+  });
+  assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.mart.ControlTotals').where({ measure: 'po-counts' })), []);
+});
+
 test('a tampered CORE row still refuses the stage, with a counts-only diagnostic and no codes or values', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);

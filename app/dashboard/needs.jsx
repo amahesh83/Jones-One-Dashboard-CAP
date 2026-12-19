@@ -137,7 +137,6 @@ function valueText(value) {
 
 function GroupsTable({ rows }) {
   return <>
-    <p className="needs-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
     <div className="needs-table-wrap" role="region" aria-label="Incomplete-origin groups table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
       <table className="needs-table">
         <caption className="visually-hidden">Published incomplete-origin invoice groups by company, basis and currency, with the

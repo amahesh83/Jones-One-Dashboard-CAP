@@ -11,9 +11,64 @@
 import { useEffect, useState } from 'react';
 import { dated, text } from './api.js';
 import { areaById } from './areas.js';
+import { REPORT_DEFINITIONS } from './library.jsx';
+import { UpcomingBadge } from './upcoming.jsx';
 import styles from './area-page-styles.js';
 
 const PAGE_TOP = 200;
+const AGEING_GROUP_COLUMNS = 'version,company_code,basis,currency,bucket,age_basis,as_of,total_text,line_count';
+const DATE_IGNORING_CALLS = new Set([
+  'open-commitment-summary', 'po-counts-companies', 'po-counts-vendors',
+  'timing-coverage', 'dpc-groups', 'fiscal-periods', 'ageing-buckets',
+]);
+
+// Page-local additions for the sectioned (Payables) layout. Kept here so the existing
+// area-page-styles.js stays untouched for the other four areas' flat layout.
+const SECTION_STYLES = `
+.area-section { display: grid; gap: var(--s3); min-width: 0; }
+.area-section + .area-section { padding-top: var(--s4); border-top: 1px solid var(--border); }
+.area-section-head { display: flex; align-items: center; gap: var(--s2); }
+.area-section-head h2 { margin: 0; font-size: 16px; }
+.area-section-secondary .area-section-head h2 { font-size: 14px; font-weight: 700; }
+.area-section-desc { margin: 0; max-width: 760px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.area-section-links { margin: 0; }
+.area-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: var(--s4); }
+.area-figures > * { min-width: 0; }
+.area-figures > .area-headline-wide { grid-column: 1 / -1; }
+.area-figures .headline-band { margin-bottom: 0; }
+.area-figures .area-state { margin-top: var(--s2); }
+.area-ageing-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; margin-bottom: var(--s2); }
+.area-ageing-head h3 { margin: 0; }
+.area-ageing-note { margin: 0 0 var(--s2); font-size: 11px; line-height: 1.5; color: var(--muted); }
+.area-ageing-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+.area-ageing-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+.area-ageing-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
+.area-ageing-table th, .area-ageing-table td { padding: 6px 8px; border-bottom: 1px solid var(--border);
+  text-align: left; vertical-align: top; white-space: nowrap; }
+.area-ageing-table thead th { color: var(--muted); font-size: 10px; font-weight: 700; }
+.area-ageing-table .amount { text-align: right; font-variant-numeric: tabular-nums; }
+.area-supporting h3 { margin: 0 0 var(--s3); font-size: 14px; }
+.area-supporting-row { display: grid; gap: var(--s2); }
+.area-supporting-row + .area-supporting-row { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
+.area-supporting-row-label { margin: 0; font-size: 11px; font-weight: 700; color: var(--muted); overflow-wrap: anywhere; }
+.area-supporting-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: var(--s2); margin: 0; }
+.area-supporting-metrics > div { min-width: 0; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-card); }
+.area-supporting-metrics dt { font-size: 11px; line-height: 1.4; color: var(--muted); }
+.area-supporting-metrics dd { margin: 2px 0 0; font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.area-upcoming { border-style: dashed; }
+.area-upcoming-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s2); }
+.area-upcoming h3 { margin: 0; font-size: 14px; }
+.area-upcoming p { margin: 0 0 var(--s2); font-size: 12px; line-height: 1.6; color: var(--muted); }
+.area-upcoming p strong { color: var(--text); }
+.area-upcoming p:last-child { margin-bottom: 0; }
+.area-notice { border-style: dashed; }
+.area-notice-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s2); }
+.area-notice h3 { margin: 0; font-size: 14px; }
+.area-notice p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.area-how { margin-top: var(--s3); font-size: 11px; line-height: 1.5; color: var(--muted); }
+.area-how summary { cursor: pointer; font-weight: 700; color: color-mix(in srgb, var(--accent2) 70%, var(--text)); }
+.area-how p { margin: var(--s2) 0 0; }
+`;
 
 async function readJson(url, signal) {
   const response = await fetch(url, { signal });
@@ -76,7 +131,6 @@ const FETCHERS = {
   'committed-summary': async (view, signal) => summaryPayload(await readJson(summaryUrl('committed', view), signal)),
   'open-commitment-summary': async (view, signal) => summaryPayload(
     await readJson(`odata/v4/open-commitment/summary(companies=${text(view.companies)})`, signal),
-    'Dashboard dates are not applied to this summary',
   ),
   'supplier-spend': async (view, signal) => {
     const summary = await readJson(summaryUrl('invoiced', view), signal);
@@ -90,29 +144,60 @@ const FETCHERS = {
     const payload = summaryPayload(spend, 'Supplier classes pinned to the Invoiced summary version');
     payload.meta.coveredFrom = summary.covered_from ?? null;
     payload.meta.coveredTo = summary.covered_to ?? null;
+    payload.meta.readiness = spend.readiness ?? summary.readiness ?? null;
     payload.meta.notPublished = spend.not_published ?? [];
     return payload;
   },
   'po-counts-companies': async (view, signal) => entityPayload(
     await readRows(`odata/v4/po-counts/Companies?companies=${encodeURIComponent(view.companies)}&$orderby=company_code&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · service coverage dates shown · first 200 returned rows only',
+    'Service coverage dates shown · first 200 returned rows only',
   ),
   'po-counts-vendors': async (view, signal) => entityPayload(
     await readRows(`odata/v4/po-counts/Vendors?companies=${encodeURIComponent(view.companies)}&$orderby=company_code,vendor_code,currency&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · vendor names are not shown · not ranked by PO count · first 200 returned rows only',
+    'Vendor names are not shown · not ranked by PO count · first 200 returned rows only',
   ),
   'timing-coverage': async (view, signal) => entityPayload(
     await readRows(`odata/v4/invoice-timing/Coverage?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,loaded_at,source_invoice_count,pair_rows,ambiguous_invoices&$orderby=company_code&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · ambiguous invoices are unscored · first 200 returned rows only',
+    'Ambiguous invoices are unscored · first 200 returned rows only',
   ),
   'dpc-groups': async (view, signal) => entityPayload(
     await readRows(`odata/v4/down-payment-chains/Groups?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,currency,certified_period,certified_running_total,awaiting_release,released,payable,retention_held,paid,still_to_pay&$orderby=company_code,currency&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · Certified running total is separate from period measures · first 200 returned rows only',
+    'Certified running total is separate from period measures · Paid is posted money, kept separate from requests · no FI totals · first 200 returned rows only',
   ),
   'fiscal-periods': async (view, signal) => entityPayload(
     await readRows(`odata/v4/fiscal-periods/Periods?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,fiscal_year,fiscal_period,basis,currency,origin,total,lines&$orderby=company_code,fiscal_year,fiscal_period,basis,currency,origin&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · first 200 returned rows only',
+    'First 200 returned rows only',
   ),
+  // The Payables Ageing read (Coverage then Groups pinned to the returned publication version),
+  // same entities the Payables Ageing report uses. Only the exact bucket rows are returned; the
+  // page shows each bucket separately and never adds buckets, bases or currencies together.
+  'ageing-buckets': async (view, signal) => {
+    const companies = encodeURIComponent(view.companies);
+    const coverage = await readRows(
+      `odata/v4/payables-ageing/Coverage?companies=${companies}&$select=version&$orderby=company_code,basis,currency&$top=${PAGE_TOP}&$skip=0`,
+      signal,
+    );
+    const pin = coverage.version === null ? '' : `&expected_version=${coverage.version}`;
+    const groups = await readRows(
+      `odata/v4/payables-ageing/Groups?companies=${companies}${pin}&$select=${AGEING_GROUP_COLUMNS}&$orderby=company_code,basis,currency,bucket&$top=${PAGE_TOP}&$skip=0`,
+      signal,
+    );
+    if (coverage.version !== null && groups.version !== null && coverage.version !== groups.version) {
+      throw Object.assign(new Error('Payables Ageing coverage and groups did not come from the same publication version.'), { code: 'VersionChanged' });
+    }
+    return {
+      rows: groups.rows,
+      meta: {
+        version: coverage.version ?? groups.version,
+        coveredFrom: null,
+        coveredTo: null,
+        asOf: null,
+        notPublished: [],
+        readiness: null,
+        note: 'Age buckets shown as returned · first 200 returned rows only · buckets are partial when more exist',
+      },
+    };
+  },
 };
 
 // --- display extraction: select returned rows/fields only, never combine amounts ---
@@ -164,7 +249,18 @@ function itemsForDescriptor(descriptor, payload) {
   if (descriptor.kind === 'entity') {
     const rows = Array.isArray(payload.rows) ? payload.rows : [];
     return rows.map((row) => ({
-      label: joinLabel(row.company_code, row.currency),
+      // Include basis, origin and fiscal period only when the entity returns them (for example
+      // fiscal periods); the other entity reads have none of these fields and keep their
+      // company/currency label.
+      label: joinLabel(
+        row.company_code,
+        row.basis ? basisLabel(row.basis) : null,
+        row.origin ? originLabel(row.origin) : null,
+        row.currency,
+        row.fiscal_year && row.fiscal_period !== undefined && row.fiscal_period !== null
+          ? `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`
+          : null,
+      ),
       value: valueText(row[descriptor.field]),
       currency: row.currency ?? '',
     }));
@@ -226,14 +322,16 @@ function barsForChart(descriptor, payload) {
       currency: row.currency ?? '',
     }));
     const unit = descriptor.valueKind === 'count'
-      ? (currency ? `Count · ${currency}` : 'Count')
+      ? (descriptor.field === 'po_count'
+        ? (currency ? `PO count · currency ${currency} (not spend)` : 'PO count (not spend)')
+        : (currency ? `Count · ${currency}` : 'Count'))
       : `Amount in ${currency}`;
     const notes = [];
     if (currencies.some((value) => value !== currency)) {
       notes.push('Only the first currency is charted here; the other currencies are in the report.');
     }
     if (descriptor.field === 'po_count' && rows.some((row) => row.vendor_code)) {
-      notes.push('Not ranked by PO count: rows are ordered by company, vendor and currency and capped at the first 200 returned rows.');
+      notes.push('This is a sample, not a ranking. Not ranked by PO count: rows are ordered by company, vendor and currency and capped at the first 200 returned rows. Purchase order counts are not spend.');
     }
     return { bars, unit, extraNote: notes.join(' ') };
   }
@@ -317,20 +415,26 @@ function classifyError(error) {
   return 'error';
 }
 
-function emptyText(meta) {
+function emptyMessage(meta) {
   if (meta?.readiness === 'wrong-period') {
-    return `No data for these dates. The data covers ${meta.coveredFrom ?? '—'} to ${meta.coveredTo ?? '—'}.`;
+    return {
+      title: '— No rows for this date range.',
+      body: `The published data covers ${meta.coveredFrom ?? '—'} to ${meta.coveredTo ?? '—'}. Widen or change the date range. An empty result does not mean a zero amount.`,
+    };
   }
-  if (meta?.readiness === 'no-data') return 'No rows were returned for this selection.';
-  return 'No rows were returned for this selection.';
+  return {
+    title: '— No matching rows.',
+    body: 'No rows were returned for this selection. An empty result does not mean a zero amount.',
+  };
 }
 
-function footnoteText(meta) {
+function footnoteText(meta, asOfLabel = 'Loaded', source = null) {
   if (!meta) return '';
   const parts = [
+    source,
     meta.version === null || meta.version === undefined ? 'No data version returned' : `Data version ${meta.version}`,
     meta.coveredFrom && meta.coveredTo ? `Coverage ${meta.coveredFrom} to ${meta.coveredTo}` : null,
-    meta.asOf ? `Loaded ${meta.asOf}` : null,
+    meta.asOf ? `${asOfLabel} ${meta.asOf}` : null,
     meta.readiness === 'partial' ? 'Partial coverage for the selected dates' : null,
     meta.notPublished?.length ? `Not published for: ${meta.notPublished.join(', ')}` : null,
     meta.note,
@@ -339,16 +443,17 @@ function footnoteText(meta) {
 }
 
 function panelFootnote(descriptor, payload) {
-  return [footnoteText(payload?.meta), basisOmittedNote(payload, descriptor)].filter(Boolean).join(' · ');
+  return [
+    footnoteText(payload?.meta, descriptor?.asOfLabel ?? 'Loaded', descriptor?.source ?? null),
+    basisOmittedNote(payload, descriptor),
+  ].filter(Boolean).join(' · ');
 }
 
 function StatePanel({ state, label, error, meta, onRetry }) {
   if (state === 'loading') {
     return <p role="status" className="area-state"><span className="spinner" aria-hidden="true" /> Loading {label.toLowerCase()}…</p>;
   }
-  if (state === 'no-scope') {
-    return <p className="area-state"><strong>Choose a scope to continue.</strong> Use the scope control at the top of the page, then return — figures are only loaded for a chosen scope.</p>;
-  }
+  if (state === 'no-scope') return null;
   if (state === 'not-published') {
     return <p className="area-state"><strong>— Not published yet.</strong> No published data for this selection. Open the report, or try another scope.</p>;
   }
@@ -360,7 +465,8 @@ function StatePanel({ state, label, error, meta, onRetry }) {
       <button type="button" className="btn sm" onClick={onRetry}>Refresh</button></p>;
   }
   if (state === 'empty') {
-    return <p className="area-state"><strong>— No data returned.</strong> {emptyText(meta)} An empty result does not mean a zero amount.</p>;
+    const empty = emptyMessage(meta);
+    return <p className="area-state"><strong>{empty.title}</strong> {empty.body}</p>;
   }
   return <p role="alert" className="area-state area-state-error">{label} could not be loaded: {error?.message ?? 'unknown error'}.
     <button type="button" className="btn sm" onClick={onRetry}>Retry</button></p>;
@@ -375,12 +481,26 @@ function panelState({ hasScope, result, count }) {
 
 // --- panels ---
 
+function HowCalculated({ descriptor }) {
+  const definition = descriptor.definitionId ? REPORT_DEFINITIONS[descriptor.definitionId] : null;
+  const extra = descriptor.how ?? null;
+  if (!definition && !extra) return null;
+  return (
+    <details className="area-how">
+      <summary>How this is calculated</summary>
+      {definition && <p>{definition}</p>}
+      {extra && <p>{extra}</p>}
+    </details>
+  );
+}
+
 function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry }) {
   const items = result?.status === 'ready' ? itemsForDescriptor(descriptor, result.payload) : [];
   const state = panelState({ hasScope, result, count: items.length });
   const exact = items.map((item) => `${item.label}: ${item.value}${item.currency ? ` ${item.currency}` : ''}`).join(' · ');
   return (
-    <section aria-label={`${descriptor.label} headline`}>
+    <section className={items.length > 1 ? 'area-headline-wide' : undefined}
+      aria-label={`${descriptor.label} headline`}>
       <div className="headline-band">
         <div className="txt">
           <span className="cap">{descriptor.label}</span>
@@ -388,9 +508,11 @@ function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, 
             <div className="area-headline-figures">
               {items.map((item) => (
                 <p key={`${item.label}|${item.value}`} title={exact}>
-                  <span className="big">{item.value}</span>
-                  {item.currency && <span className="cap"> {item.currency}</span>}
-                  <span className="cap"> · {item.label}</span>
+                  <span className="area-headline-amount">
+                    <span className="big">{item.value}</span>
+                    {item.currency && <span className="cap">{item.currency}</span>}
+                  </span>
+                  <span className="cap area-headline-label">{item.label}</span>
                 </p>
               ))}
             </div>
@@ -398,14 +520,16 @@ function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, 
             <span className="big" aria-hidden="true">—</span>
           )}
         </div>
-        <span className="spacer" />
         <button type="button" className="linkish" onClick={() => onNavigate(descriptor.reportId)}
           aria-label={`Open report — the ${reportTitle} report`}>
           Open report <span aria-hidden="true">→</span>
         </button>
       </div>
       {state === 'ready' ? (
-        <p className="area-footnote">{panelFootnote(descriptor, result.payload)}</p>
+        <>
+          <p className="area-footnote">{panelFootnote(descriptor, result.payload)}</p>
+          <HowCalculated descriptor={descriptor} />
+        </>
       ) : (
         <StatePanel state={state} label={descriptor.label} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
       )}
@@ -445,13 +569,13 @@ function KpiCard({ descriptor, result, hasScope, reportTitle, onNavigate, onRetr
   );
 }
 
-function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry }) {
+function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry, headingLevel }) {
   const { bars, unit, extraNote } = result?.status === 'ready'
     ? barsForChart(descriptor, result.payload)
     : { bars: [], unit: '', extraNote: '' };
   const state = panelState({ hasScope, result, count: bars.length });
   const widths = state === 'ready' ? barWidths(bars) : [];
-  const Heading = descriptor.featured ? 'h2' : 'h3';
+  const Heading = headingLevel ?? (descriptor.featured ? 'h2' : 'h3');
   return (
     <section className={`card area-chart${descriptor.featured ? ' area-chart-featured' : ''}`} aria-label={descriptor.title}>
       <Heading>{descriptor.title}</Heading>
@@ -475,7 +599,217 @@ function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onR
         <StatePanel state={state} label={descriptor.title} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
       )}
       {state === 'ready' && extraNote && <p className="area-chart-note">{extraNote}</p>}
-      {state === 'ready' && <p className="area-footnote">{footnoteText(result.payload.meta)}</p>}
+      {state === 'ready' && <p className="area-footnote">{footnoteText(result.payload.meta, descriptor.asOfLabel ?? 'Loaded', descriptor.source ?? null)}</p>}
+      {state === 'ready' && <HowCalculated descriptor={descriptor} />}
+    </section>
+  );
+}
+
+// Supporting detail under a section title (e.g. Invoice Timing coverage counts): returned fields
+// shown as labelled values, never a headline figure or a KPI card.
+function SupportingPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry }) {
+  const rows = result?.status === 'ready' && Array.isArray(result.payload.rows) ? result.payload.rows : [];
+  const state = panelState({ hasScope, result, count: rows.length });
+  const metrics = Array.isArray(descriptor.metrics) ? descriptor.metrics : [];
+  return (
+    <section className="card area-supporting" aria-label={descriptor.label}>
+      <h3>{descriptor.label}</h3>
+      {state === 'ready' ? (
+        <>
+          {rows.map((row, index) => (
+            <div className="area-supporting-row" key={`${row.company_code ?? 'row'}|${index}`}>
+              <p className="area-supporting-row-label">{joinLabel(row.company_code, row.currency)}</p>
+              <dl className="area-supporting-metrics">
+                {metrics.map((metric) => {
+                  const value = valueText(row[metric.field]);
+                  return (
+                    <div key={metric.field} data-field={metric.field}>
+                      <dt>{metric.label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </div>
+          ))}
+          <p className="kpi-status">
+            <button type="button" className="linkish" onClick={() => onNavigate(descriptor.reportId)}
+              aria-label={`Open report — the ${reportTitle} report`}>
+              Open report <span aria-hidden="true">→</span>
+            </button>
+          </p>
+          <p className="area-footnote">{footnoteText(result.payload.meta, descriptor.asOfLabel ?? 'Loaded', descriptor.source ?? null)}</p>
+          <HowCalculated descriptor={descriptor} />
+        </>
+      ) : (
+        <StatePanel state={state} label={descriptor.label} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
+      )}
+    </section>
+  );
+}
+
+function scrollTableWithKeyboard(event) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  event.currentTarget.scrollLeft += event.key === 'ArrowRight'
+    ? Math.round(event.currentTarget.clientWidth * 0.8)
+    : -Math.round(event.currentTarget.clientWidth * 0.8);
+}
+
+function ageBasisText(value) {
+  return value === null || value === undefined || value === ''
+    ? 'Finance basis decision pending'
+    : String(value);
+}
+
+// Payables Ageing buckets inside the Supplier invoices & payments section: each returned bucket
+// keeps its exact amount, company, basis, currency, age basis and as-of date. No bucket, basis
+// or currency is summed, and no combined total is shown.
+function AgeingBucketsPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry }) {
+  const rows = result?.status === 'ready' && Array.isArray(result.payload.rows) ? result.payload.rows : [];
+  const state = panelState({ hasScope, result, count: rows.length });
+  return (
+    <section className="card area-supporting area-ageing" aria-label={descriptor.label}>
+      <div className="area-ageing-head">
+        <h3>{descriptor.label}</h3>
+        <button type="button" className="linkish" onClick={() => onNavigate(descriptor.reportId)}
+          aria-label={`Open ageing report — the ${reportTitle} report`}>
+          Open ageing report <span aria-hidden="true">→</span>
+        </button>
+      </div>
+      {state === 'ready' ? (
+        <>
+          <p className="area-ageing-note">Open amount for each company, basis, currency and age bucket as returned, with the published age basis and as-of date shown verbatim. Buckets, bases and currencies are kept separate; no combined total is calculated.</p>
+          <div className="area-ageing-table-wrap" role="region" aria-label="Invoice age bucket rows" tabIndex={0}
+            onKeyDown={scrollTableWithKeyboard}>
+            <table className="area-ageing-table">
+              <caption className="visually-hidden">Open supplier invoice age buckets by company, basis, currency, age basis and as-of date as returned</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Company</th><th scope="col">Basis</th><th scope="col">Currency</th>
+                  <th scope="col">Bucket</th><th scope="col">Open amount</th><th scope="col">Age basis</th>
+                  <th scope="col">As of</th><th scope="col">Lines</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={`${row.company_code}|${row.basis}|${row.currency}|${row.bucket}`}>
+                    <th scope="row">{valueText(row.company_code)}</th>
+                    <td>{valueText(row.basis)}</td>
+                    <td>{valueText(row.currency)}</td>
+                    <td>{valueText(row.bucket)}</td>
+                    <td className="amount">{valueText(row.total_text)}</td>
+                    <td>{ageBasisText(row.age_basis)}</td>
+                    <td>{valueText(row.as_of)}</td>
+                    <td className="amount">{valueText(row.line_count)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="area-footnote">{footnoteText(result.payload.meta, descriptor.asOfLabel ?? 'Loaded', descriptor.source ?? null)}</p>
+          <HowCalculated descriptor={descriptor} />
+        </>
+      ) : (
+        <StatePanel state={state} label={descriptor.label} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
+      )}
+    </section>
+  );
+}
+
+function UnavailablePanel({ item }) {
+  return (
+    <div className="card area-notice" role="group" aria-label={`${item.title}: Unavailable`}>
+      <div className="area-notice-head">
+        <h3>{item.title}</h3>
+        <span className="badge illus">Unavailable</span>
+      </div>
+      <p>{item.reason}</p>
+    </div>
+  );
+}
+
+function UpcomingPanel({ item, showTitle, onNavigate }) {
+  return (
+    <div className="card area-upcoming" role="group" aria-label={`${item.title}: Upcoming`}>
+      <div className="area-upcoming-head">
+        {showTitle && <h3>{item.title}</h3>}
+        <UpcomingBadge />
+      </div>
+      <p><strong>Missing dependency:</strong> {item.dependency}</p>
+      <p><strong>Owner:</strong> {item.owner}</p>
+      {item.id && (
+        <button type="button" className="linkish" onClick={() => onNavigate(item.id)}
+          aria-label={`Open upcoming destination — ${item.title}`}>
+          Open upcoming destination <span aria-hidden="true">→</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SectionDescription({ section }) {
+  const definitions = (section.definitionIds ?? []).map((id) => REPORT_DEFINITIONS[id]).filter(Boolean);
+  const parts = [section.description, ...definitions].filter(Boolean);
+  if (!parts.length) return null;
+  return <p className="area-section-desc">{parts.join(' ')}</p>;
+}
+
+function SectionBlock({ areaId, section, resultFor, hasScope, titleFor, onNavigate, onRetry }) {
+  const headingId = `area-section-${areaId}-${section.id}`;
+  const reportTitleFor = (descriptor, fallback) => descriptor.reportTitle ?? titleFor(descriptor.reportId, fallback);
+  return (
+    <section className={`area-section${section.secondary ? ' area-section-secondary' : ''}`} aria-labelledby={headingId}>
+      <div className="area-section-head">
+        <h2 id={headingId}>{section.title}</h2>
+      </div>
+      <SectionDescription section={section} />
+      {Array.isArray(section.links) && section.links.length > 0 && (
+        <p className="area-section-links">
+          {section.links.map((link) => (
+            <button key={link.reportId} type="button" className="linkish" onClick={() => onNavigate(link.reportId)}
+              aria-label={link.ariaLabel ?? `${link.label} — the ${titleFor(link.reportId, link.label)} report`}>
+              {link.label} <span aria-hidden="true">→</span>
+            </button>
+          ))}
+        </p>
+      )}
+      {Array.isArray(section.figures) && section.figures.length > 0 && (
+        <div className="area-figures">
+          {section.figures.map((descriptor) => (
+            <HeadlinePanel key={`${descriptor.call}|${descriptor.label}`} descriptor={descriptor}
+              result={resultFor(descriptor.call)} hasScope={hasScope}
+              reportTitle={reportTitleFor(descriptor, descriptor.label)} onNavigate={onNavigate} onRetry={onRetry} />
+          ))}
+        </div>
+      )}
+      {Array.isArray(section.supporting) && section.supporting.length > 0 && section.supporting.map((descriptor) => (
+        descriptor.kind === 'ageingBuckets' ? (
+          <AgeingBucketsPanel key={`${descriptor.call}|${descriptor.label}`} descriptor={descriptor}
+            result={resultFor(descriptor.call)} hasScope={hasScope}
+            reportTitle={reportTitleFor(descriptor, descriptor.label)} onNavigate={onNavigate} onRetry={onRetry} />
+        ) : (
+          <SupportingPanel key={`${descriptor.call}|${descriptor.label}`} descriptor={descriptor}
+            result={resultFor(descriptor.call)} hasScope={hasScope}
+            reportTitle={reportTitleFor(descriptor, descriptor.label)} onNavigate={onNavigate} onRetry={onRetry} />
+        )
+      ))}
+      {(section.unavailable ?? []).map((item) => (
+        <UnavailablePanel key={item.id ?? item.title} item={item} />
+      ))}
+      {Array.isArray(section.charts) && section.charts.length > 0 && (
+        <div className="area-charts">
+          {section.charts.map((descriptor) => (
+            <ChartPanel key={`${descriptor.call}|${descriptor.title}`} descriptor={descriptor}
+              result={resultFor(descriptor.call)} hasScope={hasScope}
+              reportTitle={reportTitleFor(descriptor, descriptor.title)} onNavigate={onNavigate} onRetry={onRetry}
+              headingLevel="h3" />
+          ))}
+        </div>
+      )}
+      {(section.upcoming ?? []).map((item) => (
+        <UpcomingPanel key={item.id ?? item.title} item={item} showTitle={item.title !== section.title} onNavigate={onNavigate} />
+      ))}
     </section>
   );
 }
@@ -533,6 +867,21 @@ function SidePanels({ reports, comingLater, needsYou, onNavigate }) {
   );
 }
 
+function descriptorsFor(sources) {
+  if (Array.isArray(sources.sections)) {
+    return sources.sections.flatMap((section) => [
+      ...(section.figures ?? []),
+      ...(section.charts ?? []),
+      ...(section.supporting ?? []),
+    ]);
+  }
+  return [sources.headline, ...sources.kpis, ...sources.charts];
+}
+
+function ignoresDashboardDates(sources) {
+  return descriptorsFor(sources).some((descriptor) => DATE_IGNORING_CALLS.has(descriptor.call));
+}
+
 export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavigate, needsYou }) {
   const area = areaById.get(areaId);
   const [results, setResults] = useState({});
@@ -547,8 +896,7 @@ export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavig
     if (!area || !view?.companies) { setResults({}); return undefined; }
     const controller = new AbortController();
     setResults({});
-    const descriptors = [area.sources.headline, ...area.sources.kpis, ...area.sources.charts];
-    for (const call of [...new Set(descriptors.map((descriptor) => descriptor.call))]) {
+    for (const call of [...new Set(descriptorsFor(area.sources).map((descriptor) => descriptor.call))]) {
       const fetcher = FETCHERS[call];
       if (!fetcher) continue;
       fetcher(view, controller.signal)
@@ -580,11 +928,18 @@ export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavig
   }
 
   const resultFor = (call) => results[call];
-  const { headline, kpis, charts } = area.sources;
+  const { headline, kpis, charts, sections } = area.sources;
+  const dateNote = hasScope && ignoresDashboardDates(area.sources);
+  // Sectioned areas already list their own upcoming items in the main column, so keep the same
+  // destination out of the sidebar Coming-later list: each destination is listed once.
+  const sectionUpcomingIds = new Set(
+    (Array.isArray(sections) ? sections : []).flatMap((section) => (section.upcoming ?? []).map((item) => item.id)),
+  );
+  const sidebarComingLater = comingLater.filter((entry) => !sectionUpcomingIds.has(entry.id));
 
   return (
     <>
-      <style>{styles}</style>
+      <style>{styles}{SECTION_STYLES}</style>
       <div className="page-head">
         <div>
           <p className="eyebrow">Area</p>
@@ -594,28 +949,41 @@ export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavig
       </div>
       <div className="area-layout">
         <div className="area-main">
-          <HeadlinePanel descriptor={headline} result={resultFor(headline.call)} hasScope={hasScope}
-            reportTitle={titleFor(headline.reportId, headline.label)} onNavigate={go} onRetry={retry} />
-          <section aria-label={`${area.name} key figures`}>
-            <div className="kpi-grid">
-              {kpis.map((descriptor) => (
-                <KpiCard key={`${descriptor.call}|${descriptor.label}`} descriptor={descriptor}
-                  result={resultFor(descriptor.call)} hasScope={hasScope}
-                  reportTitle={titleFor(descriptor.reportId, descriptor.label)} onNavigate={go} onRetry={retry} />
-              ))}
-            </div>
-          </section>
-          <section aria-label={`${area.name} charts`}>
-            <div className="area-charts">
-              {charts.map((descriptor) => (
-                <ChartPanel key={`${descriptor.call}|${descriptor.title}`} descriptor={descriptor}
-                  result={resultFor(descriptor.call)} hasScope={hasScope}
-                  reportTitle={titleFor(descriptor.reportId, descriptor.title)} onNavigate={go} onRetry={retry} />
-              ))}
-            </div>
-          </section>
+          {!hasScope && (
+            <p role="status" className="area-state area-scope-notice"><strong>Choose a scope to continue.</strong> Use the scope control at the top of the page, then return — figures are only loaded for a chosen scope.</p>
+          )}
+          {dateNote && (
+            <p className="area-page-note">Dashboard dates are not applied to some panels on this page; those panels show the service coverage or publication dates returned.</p>
+          )}
+          {Array.isArray(sections) ? sections.map((section) => (
+            <SectionBlock key={section.id} areaId={area.id} section={section} resultFor={resultFor}
+              hasScope={hasScope} titleFor={titleFor} onNavigate={go} onRetry={retry} />
+          )) : (
+            <>
+              <HeadlinePanel descriptor={headline} result={resultFor(headline.call)} hasScope={hasScope}
+                reportTitle={titleFor(headline.reportId, headline.label)} onNavigate={go} onRetry={retry} />
+              <section aria-label={`${area.name} key figures`}>
+                <div className="kpi-grid">
+                  {kpis.map((descriptor) => (
+                    <KpiCard key={`${descriptor.call}|${descriptor.label}`} descriptor={descriptor}
+                      result={resultFor(descriptor.call)} hasScope={hasScope}
+                      reportTitle={titleFor(descriptor.reportId, descriptor.label)} onNavigate={go} onRetry={retry} />
+                  ))}
+                </div>
+              </section>
+              <section aria-label={`${area.name} charts`}>
+                <div className="area-charts">
+                  {charts.map((descriptor) => (
+                    <ChartPanel key={`${descriptor.call}|${descriptor.title}`} descriptor={descriptor}
+                      result={resultFor(descriptor.call)} hasScope={hasScope}
+                      reportTitle={titleFor(descriptor.reportId, descriptor.title)} onNavigate={go} onRetry={retry} />
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
         </div>
-        <SidePanels reports={reports} comingLater={comingLater} needsYou={needsYou} onNavigate={go} />
+        <SidePanels reports={reports} comingLater={sidebarComingLater} needsYou={needsYou} onNavigate={go} />
       </div>
     </>
   );

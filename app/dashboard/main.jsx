@@ -8,10 +8,70 @@ import { buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
 import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
-import { CompanyPicker } from './scope.jsx';
+import { CompanyPicker, FilterBar, scopeDraftFromView } from './scope.jsx';
+import { entryFor, pageReadiness, readinessStatus } from './registry.js';
 import { SettingsPage } from './settings.jsx';
 import { upcoming, UpcomingPage } from './upcoming.jsx';
 import AdminHub, { adminPageAllowed } from './admin.jsx';
+
+// Snapshot reports with as-of semantics show their returned as-of date beside
+// the title. The shell does not fetch report data itself, so it reads the
+// date the report already rendered in its own coverage/applied-scope output
+// (invoice-timing loaded_at; commitment-ageing Coverage business_date) and
+// never invents a date when the service has not returned one.
+function readAsOfLabel(pageId, root) {
+  if (!root) return null;
+  const unique = (values) => [...new Set(values.filter(Boolean))];
+  if (pageId === 'invoice-timing') {
+    const scope = root.querySelector('[aria-label="Applied scope"]');
+    const matches = scope
+      ? [...(scope.textContent ?? '').matchAll(/loaded at\s+([^\s;]+)/g)].map((match) => match[1])
+      : [];
+    const dates = unique(matches);
+    if (dates.length === 0) return null;
+    return dates.length === 1 ? `As of ${dates[0]}` : 'As of date per company';
+  }
+  if (pageId === 'commitment-ageing') {
+    for (const table of root.querySelectorAll('table')) {
+      const headers = [...table.querySelectorAll('thead th')].map((th) => (th.textContent ?? '').trim().toLowerCase());
+      const index = headers.findIndex((text) => text.includes('business date'));
+      if (index < 0) continue;
+      const dates = unique([...table.querySelectorAll('tbody tr')]
+        .map((row) => row.children?.[index]?.textContent?.trim()));
+      if (dates.length === 0) return null;
+      return dates.length === 1 ? `As of ${dates[0]}` : 'As of date per company';
+    }
+    return null;
+  }
+  const explicit = root.querySelector('[data-as-of]');
+  const value = explicit?.getAttribute('data-as-of') ?? explicit?.textContent?.trim();
+  return value ? `As of ${value}` : null;
+}
+
+function useReportAsOf(pageId, resetKey) {
+  const ref = useRef(null);
+  const [asOf, setAsOf] = useState(null);
+  useEffect(() => {
+    setAsOf(null);
+    if (!pageId) return undefined;
+    const node = ref.current;
+    if (!node) return undefined;
+    let alive = true;
+    const read = () => {
+      if (!alive) return;
+      const next = readAsOfLabel(pageId, node);
+      setAsOf((previous) => (previous === next ? previous : next));
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(node, { subtree: true, childList: true, characterData: true });
+    return () => {
+      alive = false;
+      observer.disconnect();
+    };
+  }, [pageId, resetKey]);
+  return [ref, asOf];
+}
 
 const NAV = [
   { id: 'home', label: 'Home', icon: '⌂' },
@@ -32,6 +92,84 @@ const upcomingAreaFor = (entry) => {
   return areaById.has(entry.parent) ? entry.parent : null;
 };
 const RECENT_KEY = 'jod-recent-reports';
+const TREE_KEY = 'jod-report-tree';
+const PHONE_QUERY = '(max-width: 680px)';
+
+// Rail status dots: distinct shape and colour per readiness, paired with the legend text
+// and each dot's accessible name. Published is a filled circle, Held a filled square and
+// Upcoming a hollow dashed ring, so the states differ without relying on colour alone.
+const REPORT_STATUS_STYLES = `
+.report-row { position: relative; display: grid; min-width: 0; }
+.report-row > .report-link { width: 100%; padding-right: 24px; }
+.report-row > .availability-dot { position: absolute; top: 50%; right: 7px; transform: translateY(-50%); pointer-events: none; }
+.availability-dot.dot-published { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 50%; background: #80b9fb; }
+.availability-dot.dot-held { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 2px; background: #ffd790; }
+.availability-dot.dot-upcoming { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 1.5px dashed #c5d4e9; border-radius: 50%; background: transparent; }
+.availability-legend { display: flex; flex-wrap: wrap; gap: 4px 9px; margin: 0 5px 8px; color: var(--nav-muted); font-size: 9px; line-height: 1.35; }
+.availability-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+`;
+
+function ReportStatusDot({ page }) {
+  const readiness = pageReadiness(page);
+  const status = readinessStatus(readiness);
+  return (
+    <span
+      className={`availability-dot dot-${status.key}`}
+      role="img"
+      aria-label={`${status.label}: ${page.title}`}
+      data-readiness={readiness}
+    />
+  );
+}
+
+function AvailabilityLegend() {
+  return (
+    <div className="availability-legend" role="group" aria-label="Report status legend">
+      {['ready', 'held', 'upcoming'].map((readiness) => {
+        const status = readinessStatus(readiness);
+        return (
+          <span className="availability-legend-item" key={status.key}>
+            <span className={`availability-dot dot-${status.key}`} aria-hidden="true" />
+            <span>{status.label} report</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function phoneWidth() {
+  try {
+    return typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia(PHONE_QUERY).matches;
+  } catch {
+    return false;
+  }
+}
+
+function loadExpandedAreas() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TREE_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return new Set();
+    // The rail shows one open group at a time; a legacy or tampered list of
+    // several ids resolves to its first valid area.
+    for (const id of parsed) {
+      if (typeof id === 'string' && areaById.has(id)) return new Set([id]);
+    }
+    return new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveExpandedAreas(ids) {
+  try {
+    localStorage.setItem(TREE_KEY, JSON.stringify([...ids].slice(0, 1)));
+  } catch {
+    // Expanded groups are a convenience only; storage may be unavailable.
+  }
+}
 
 function loadRecentIds() {
   try {
@@ -57,6 +195,8 @@ function loadRecentIds() {
 function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
+  const [scopeDraft, setScopeDraft] = useState(() => scopeDraftFromView(null));
+  const [filterOpenSignal, setFilterOpenSignal] = useState(0);
   const [error, setError] = useState(null);
   // Admin gate (UI-5): roles from companies/myAccess(), fetched once after the
   // companies fetch succeeds. roles null is "not checked yet"; a 401/403 denial
@@ -80,7 +220,8 @@ function App({ pages }) {
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [expandedAreas, setExpandedAreas] = useState(() => new Set());
+  const [treeOpen, setTreeOpen] = useState(() => !phoneWidth());
+  const [expandedAreas, setExpandedAreas] = useState(loadExpandedAreas);
   const [recentIds, setRecentIds] = useState(() => {
     const reportIds = new Set(pages.filter((page) => page.kind === 'report').map((page) => page.id));
     return loadRecentIds().filter((id) => reportIds.has(id));
@@ -98,6 +239,7 @@ function App({ pages }) {
   const pendingReportHeadingFocusRef = useRef(false);
   const sidebarRef = useRef(null);
   const skipLinkRef = useRef(null);
+  const menuFocusDoneRef = useRef(false);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const reportPages = registered.filter((page) => !page.scopeFree);
@@ -146,6 +288,40 @@ function App({ pages }) {
   // The Reports library is company-independent too (UI-6), so its route is
   // likewise scope-free; suppressing the panel does not suppress the library.
   const showScope = !isNotFound && route.name !== 'reports' && route.name !== 'admin' && !selectedPage?.scopeFree && !selectedUpcoming;
+  const inlineFilterRoutes = ['home', 'report', 'area', 'needs'];
+  const showInlineFilter = showScope && inlineFilterRoutes.includes(route.name);
+  const reportEntry = selectedPage?.kind === 'report' ? entryFor(selectedPage.id) : null;
+  const filterMeta = route.name === 'home'
+    ? {
+      context: 'home',
+      dateSemantics: 'home',
+      currencyModes: ['DOCUMENT', 'LOCAL'],
+      filters: ['company_code', 'posting_date', 'month', 'document_date'],
+      snapshot: false,
+    }
+    : reportEntry
+      ? {
+        context: 'report',
+        pageId: reportEntry.id,
+        title: reportEntry.title,
+        dateSemantics: reportEntry.dateSemantics,
+        currencyModes: reportEntry.currencyModes ?? [],
+        filters: reportEntry.filters ?? [],
+        snapshot: Boolean(reportEntry.snapshot),
+        asOf: reportEntry.asOf ?? null,
+      }
+      : {
+        context: route.name === 'area' || route.name === 'needs' ? 'area' : 'general',
+        dateSemantics: null,
+        currencyModes: ['DOCUMENT', 'LOCAL'],
+        filters: [],
+      };
+  const asOfPageId = selectedPage?.kind === 'report' && filterMeta.context === 'report'
+    && filterMeta.dateSemantics === 'as-of' ? selectedPage.id : null;
+  const [reportPageRef, reportAsOf] = useReportAsOf(
+    asOfPageId,
+    `${selectedPage?.id ?? ''}|${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${scopeRun}`,
+  );
   const needsYouPublished = needsYou?.state === 'published' ? needsYou : null;
   const needsYouCount = needsYouPublished?.count;
   const areaReports = routeArea
@@ -157,6 +333,11 @@ function App({ pages }) {
     : [];
   const currentAreaId = route.name === 'area' ? route.id
     : selectedPage?.kind === 'report' ? selectedPage.area : null;
+  const activeTreePage = route.name === 'report' && selectedPage?.kind === 'report' ? selectedPage : null;
+  const activeTreeArea = activeTreePage ? areaById.get(activeTreePage.area) ?? null : routeArea;
+  const activeTreeLabel = activeTreePage
+    ? (activeTreeArea ? `${activeTreeArea.name} / ${activeTreePage.title}` : activeTreePage.title)
+    : activeTreeArea?.name ?? null;
   const pagesByArea = orderedAreas.map((area) => ({
     area,
     entries: treePages.filter((page) => page.area === area.id),
@@ -261,14 +442,37 @@ function App({ pages }) {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // The area of the open area/report starts expanded.
+  // Only the active area group stays open: navigation to an area or report
+  // expands that group and collapses every other one, so the rail never turns
+  // into a long scrolling list. A corrupt storage entry falls back to none.
   useEffect(() => {
-    const targets = currentAreaId ? [currentAreaId] : [];
-    if (!targets.length) return;
-    setExpandedAreas((previous) => (targets.every((id) => previous.has(id))
-      ? previous
-      : new Set([...previous, ...targets.filter((id) => areaById.has(id))])) );
+    if (!currentAreaId || !areaById.has(currentAreaId)) return;
+    setExpandedAreas((previous) => {
+      if (previous.size === 1 && previous.has(currentAreaId)) return previous;
+      const next = new Set([currentAreaId]);
+      saveExpandedAreas(next);
+      return next;
+    });
   }, [route, currentAreaId]);
+
+  // The report tree is one compact disclosure on phone widths; it follows
+  // breakpoint changes (closed on phone, open on wider screens).
+  useEffect(() => {
+    let media = null;
+    try {
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        media = window.matchMedia(PHONE_QUERY);
+      }
+    } catch {
+      media = null;
+    }
+    if (!media) return undefined;
+    const onChange = (event) => {
+      setTreeOpen(!event.matches);
+    };
+    media.addEventListener?.('change', onChange);
+    return () => media.removeEventListener?.('change', onChange);
+  }, []);
 
   useEffect(() => {
     if (route.name !== 'report' || selectedPage?.kind !== 'report') return;
@@ -294,13 +498,24 @@ function App({ pages }) {
   }, [route, selectedPage]);
 
   useEffect(() => {
-    if (!menuOpen) return undefined;
+    if (!menuOpen) {
+      menuFocusDoneRef.current = false;
+      return undefined;
+    }
+    // The mobile menu opens the compact tree disclosure once; focus moves to
+    // the first tree control once that disclosure's content has rendered.
+    if (phoneWidth() && !treeOpen && !menuFocusDoneRef.current) {
+      setTreeOpen(true);
+      return undefined;
+    }
+    if (menuFocusDoneRef.current) return undefined;
+    menuFocusDoneRef.current = true;
     const frame = requestAnimationFrame(() => {
       const firstTreeControl = sidebarRef.current?.querySelector('.report-nav .area-toggle, .report-nav .area-name');
       (firstTreeControl || sidebarRef.current?.querySelector('.primary-nav .nav-link'))?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [menuOpen]);
+  }, [menuOpen, treeOpen]);
 
   // Opening the scope popover (top-bar button, scope prompt, empty-state
   // button or palette action) moves focus to its first control; a pointer
@@ -363,8 +578,22 @@ function App({ pages }) {
         }
       }
       if (menuOpen && event.key === 'Tab' && window.matchMedia('(max-width: 680px)').matches) {
-        const controls = [...(sidebarRef.current?.querySelectorAll('button:not([disabled])') || [])]
+        const controls = [...(sidebarRef.current?.querySelectorAll('button:not([disabled]), a[href]') || [])]
           .filter((control) => control.getClientRects().length);
+        const firstTreeControl = sidebarRef.current?.querySelector('.report-nav .area-toggle, .report-nav .area-name');
+        // The tree disclosure sits between the primary nav and the tree. The
+        // disclosure is tabbable forward from the primary nav, while Shift+Tab
+        // from the first tree control keeps its existing return to the nav.
+        if (event.shiftKey && document.activeElement === firstTreeControl) {
+          const primaryButtons = [...(sidebarRef.current?.querySelectorAll('.primary-nav button:not([disabled])') || [])]
+            .filter((control) => control.getClientRects().length);
+          const lastPrimary = primaryButtons.at(-1);
+          if (lastPrimary) {
+            event.preventDefault();
+            lastPrimary.focus();
+            return;
+          }
+        }
         const leavingForward = !event.shiftKey && controls.at(-1) === document.activeElement;
         const leavingBackward = event.shiftKey && controls[0] === document.activeElement;
         if (leavingForward || leavingBackward) {
@@ -407,10 +636,31 @@ function App({ pages }) {
   };
   const navigateTo = (nextRoute, moveFocus = false) => navigateToHash(buildHash(nextRoute), moveFocus);
 
+  // Report pages that bind their tab and slice to the route call this with the
+  // full next state. A no-op never writes the hash, and a new state pushes a
+  // history entry through the router helper so browser Back returns to the
+  // previous tab/slice. The company scope stays in shell state and is never
+  // part of the hash.
+  const updateReportRoute = (next) => {
+    if (route.name !== 'report' || !selectedPage) return;
+    const nextTab = next?.tab === 'rows' || next?.tab === 'exports' ? next.tab : null;
+    const nextSlice = typeof next?.slice === 'string' && next.slice !== '' ? next.slice : null;
+    const currentTab = route.tab ?? null;
+    const currentSlice = route.slice ?? null;
+    if (nextTab === currentTab && nextSlice === currentSlice) return;
+    const nextRoute = { name: 'report', id: route.id, tab: nextTab, slice: nextSlice };
+    // Update the shell route with the user's action immediately: browser Back
+    // can arrive before the hashchange for this action is dispatched, and the
+    // restored URL must still change route props so the page leaves its local
+    // optimistic tab/slice. Direct links and Back/Forward still arrive through
+    // the hashchange handler.
+    setRoute(nextRoute);
+    navigateTo(nextRoute);
+  };
+
   const toggleArea = (id) => setExpandedAreas((previous) => {
-    const next = new Set(previous);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    const next = previous.has(id) ? new Set() : new Set([id]);
+    saveExpandedAreas(next);
     return next;
   });
 
@@ -467,14 +717,24 @@ function App({ pages }) {
     if (returnFocus) requestAnimationFrame(() => scopeButtonRef.current?.focus());
   };
   const applyScope = (next) => {
-    setView(next);
+    const fromPopover = scopeOpen;
+    const normalized = {
+      companies: next.companies,
+      from: next.from ?? '',
+      to: next.to ?? '',
+      currency: next.currency === 'document' && filterMeta.context === 'report' ? 'document' : 'company',
+    };
+    setView(normalized);
+    setScopeDraft(scopeDraftFromView(normalized));
     setScopeRun((run) => run + 1);
     setScopeOpen(false);
     // Home, area and Needs you render the scoped view themselves, so
     // applying a scope there stays on the route instead of jumping to the
     // first report.
     if (!selectedPage && reportPages[0] && route.name !== 'home' && route.name !== 'area' && route.name !== 'needs') navigateById(reportPages[0].id);
-    requestAnimationFrame(() => scopeButtonRef.current?.focus());
+    // Only the top-bar popover returns focus to the scope button; the modal
+    // filter dialog returns focus to its own opener in FilterBar.
+    if (fromPopover) requestAnimationFrame(() => scopeButtonRef.current?.focus());
   };
 
   // Home uses one target convention: a page id, 'needs', or 'area:<id>'.
@@ -490,9 +750,22 @@ function App({ pages }) {
 
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
+  const filterBar = showInlineFilter ? (
+    <FilterBar
+      companies={companies}
+      error={error}
+      view={view}
+      draft={scopeDraft}
+      onDraftChange={setScopeDraft}
+      onApply={applyScope}
+      meta={filterMeta}
+      openSignal={filterOpenSignal}
+    />
+  ) : null;
 
   return (
     <div className={`app-shell menu-${menuPosition}${compactHeader ? ' compact-header' : ''}`}>
+      <style>{REPORT_STATUS_STYLES}</style>
       <a ref={skipLinkRef} className="skip-link" href="#main-content" onClick={(event) => {
         event.preventDefault();
         mainContentRef.current?.focus();
@@ -525,55 +798,82 @@ function App({ pages }) {
           })}
         </nav>
         <div className="sidebar-divider" />
-        <div className="reports-label reports-by-area-label">
-          <span>REPORTS BY AREA</span><span className="reports-count">{treePages.length}</span>
-        </div>
-        <nav className="report-nav" aria-label="Registered reports">
-          {pagesByArea.map(({ area, entries }) => {
-            const expanded = expandedAreas.has(area.id);
-            const areaActive = (route.name === 'area' && route.id === area.id)
-              || (selectedPage?.kind === 'report' && selectedPage.area === area.id);
-            return (
-              <div className="report-group" key={area.id}>
-                <div className="area-row">
-                  <button type="button" className="area-toggle" aria-expanded={expanded}
-                    aria-controls={expanded && entries.length ? `area-reports-${area.id}` : undefined}
-                    aria-label={`${expanded ? 'Collapse' : 'Expand'} ${area.name} reports`}
-                    onClick={() => toggleArea(area.id)}>
-                    <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-                  </button>
-                  <button type="button" className={`area-name${areaActive ? ' active' : ''}`}
-                    aria-current={route.name === 'area' && route.id === area.id ? 'page' : undefined}
-                    onClick={() => navigateById(area.id)}>
-                    <span>{area.name}</span><span className="area-count" aria-hidden="true">{entries.length}</span>
-                  </button>
-                </div>
-                {expanded && entries.length > 0 && (
-                  <div className="area-reports" id={`area-reports-${area.id}`}>
-                    {entries.map((page) => (
-                      <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
-                        key={page.id} onClick={() => navigateById(page.id)}
-                        aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
-                        <span>{page.title}</span><span className="availability-dot" aria-hidden="true" />
+        <div className="area-tree">
+          <button type="button" className="reports-label reports-by-area-label tree-disclosure"
+            aria-expanded={treeOpen}
+            aria-controls={treeOpen ? 'area-tree-list' : undefined}
+            onClick={() => setTreeOpen((open) => !open)}>
+            <span className="tree-caret" aria-hidden="true">{treeOpen ? '▾' : '▸'}</span>
+            <span>REPORTS BY AREA</span><span className="reports-count">{treePages.length}</span>
+          </button>
+          <a className="all-reports-link" href="#/reports" onClick={() => setMenuOpen(false)}>
+            <span>All reports</span><span aria-hidden="true">→</span>
+          </a>
+          <AvailabilityLegend />
+          {!treeOpen && activeTreeLabel && (
+            <p className="tree-active-summary" aria-current="page" title={activeTreeLabel}>
+              <span className="tree-active-dot" aria-hidden="true" />
+              <span className="tree-active-copy">{activeTreeLabel}</span>
+            </p>
+          )}
+          {treeOpen && (
+            <nav className="report-nav" id="area-tree-list" aria-label="Registered reports">
+              {pagesByArea.map(({ area, entries }) => {
+                const expanded = expandedAreas.has(area.id);
+                const areaActive = (route.name === 'area' && route.id === area.id)
+                  || (selectedPage?.kind === 'report' && selectedPage.area === area.id);
+                return (
+                  <div className="report-group" key={area.id}>
+                    <div className="area-row">
+                      <button type="button" className="area-toggle" aria-expanded={expanded}
+                        aria-controls={expanded && entries.length ? `area-reports-${area.id}` : undefined}
+                        aria-label={`${expanded ? 'Collapse' : 'Expand'} ${area.name} reports`}
+                        onClick={() => toggleArea(area.id)}>
+                        <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
                       </button>
-                    ))}
+                      <button type="button" className={`area-name${areaActive ? ' active' : ''}`}
+                        aria-current={route.name === 'area' && route.id === area.id ? 'page' : undefined}
+                        title={area.name}
+                        onClick={() => navigateById(area.id)}>
+                        <span>{area.name}</span><span className="area-count" aria-hidden="true">{entries.length}</span>
+                      </button>
+                    </div>
+                    {expanded && entries.length > 0 && (
+                      <div className="area-reports" id={`area-reports-${area.id}`}>
+                        {entries.map((page) => (
+                          <div className="report-row" key={page.id}>
+                            <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
+                              onClick={() => navigateById(page.id)}
+                              title={page.title}
+                              aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
+                              <span>{page.title}</span>
+                            </button>
+                            <ReportStatusDot page={page} />
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            );
-          })}
-          {registered.length === 0 && <p className="empty-nav">No reports are registered yet.</p>}
-        </nav>
+                );
+              })}
+              {registered.length === 0 && <p className="empty-nav">No reports are registered yet.</p>}
+            </nav>
+          )}
+        </div>
         {recentPages.length > 0 && (
           <div className="pinned-recent">
             <div className="reports-label pinned-recent-label">PINNED &amp; RECENT</div>
             <nav className="pinned-nav" aria-label="Pinned and recent reports">
               {recentPages.map((page) => (
-                <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
-                  key={page.id} onClick={() => navigateById(page.id)}
-                  aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
-                  <span>{page.title}</span><span className="availability-dot" aria-hidden="true" />
-                </button>
+                <div className="report-row" key={page.id}>
+                  <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
+                    onClick={() => navigateById(page.id)}
+                    title={page.title}
+                    aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
+                    <span>{page.title}</span>
+                  </button>
+                  <ReportStatusDot page={page} />
+                </div>
               ))}
             </nav>
           </div>
@@ -593,16 +893,19 @@ function App({ pages }) {
           </div>
           <div className="topbar-actions">
             {showScope && <div className="scope-control" ref={scopeControlRef}>
-              <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
-                aria-controls="scope-popover" onClick={() => setScopeOpen(!scopeOpen)}>
-                <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
-              </button>
+              {route.name !== 'home' && (
+                <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
+                  aria-controls="scope-popover" onClick={() => setScopeOpen(!scopeOpen)}>
+                  <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
+                </button>
+              )}
               {scopeOpen && <div ref={scopePopoverRef} className="scope-popover panel" id="scope-popover" role="dialog" aria-label="Report scope" tabIndex={-1}>
                 <div className="scope-popover-head"><div><p className="eyebrow">REPORT CONTROLS</p><h2>Choose your scope</h2>
                   <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
                   <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => closeScopePopover(true)}>×</button></div>
                 {error && <p role="alert" className="inline-error">{error.message}</p>}
-                {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope} />
+                {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope}
+                  draft={scopeDraft} onDraftChange={setScopeDraft} meta={filterMeta} />
                   : !error && <p role="status" className="muted">Loading company codes…</p>}
               </div>}
             </div>}
@@ -623,22 +926,23 @@ function App({ pages }) {
             <span className="banner-tag">DEVELOPMENT</span>
           </div>
 
-          {showScope && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={openScopePopover}>
+          {showScope && !showInlineFilter && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={openScopePopover}>
             <span className="scope-prompt-icon" aria-hidden="true">⌖</span><span><strong>Set a company and date range</strong><small>Choose what each report will show. No scope is selected by default.</small></span>
             <span className="prompt-action">Choose scope →</span>
           </button>}
 
           {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}
+            filterBar={filterBar}
             areas={orderedAreas.map((area) => ({ id: area.id, name: area.name, blurb: area.blurb }))}
             needsYouCount={needsYouCount} />}
 
           {route.name === 'reports' && <ReportsLibrary pages={registered} areas={AREAS} upcoming={upcoming} onNavigate={navigateById} />}
 
-          {route.name === 'needs' && <NeedsYouPage view={view} onNavigate={navigateById} />}
+          {route.name === 'needs' && <>{filterBar}<NeedsYouPage view={view} onNavigate={navigateById} /></>}
 
-          {routeArea && <AreaPage areaId={routeArea.id} view={view} reports={areaReports}
+          {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
-            needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} />}
+            needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage section={route.section} theme={theme}
             menuPosition={menuPosition} compactHeader={compactHeader} onTheme={setTheme}
@@ -655,10 +959,17 @@ function App({ pages }) {
           {route.name === 'admin' && selectedPage ? (
             <AdminHub pageId={selectedPage.id} pagesById={pagesById} roles={roles}
               accessError={access.error} comingLater={adminUpcoming} onNavigate={navigateById} />
-          ) : selectedPage && <div className="report-page"><div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
-            <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1><p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
+          ) : selectedPage && <div className="report-page" ref={reportPageRef}>{filterBar}<div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
+            <div className="report-title-line">
+              <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1>
+              {asOfPageId && <span className="report-asof" role="status">{reportAsOf ?? 'As of —'}</span>}
+            </div>
+            <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
-              ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById} />
+              ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById}
+                routeTab={route.name === 'report' ? route.tab ?? null : null}
+                routeSlice={route.name === 'report' ? route.slice ?? null : null}
+                onRouteState={route.name === 'report' ? updateReportRoute : undefined} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
                 <button type="button" className="button button-primary" onClick={openScopePopover}>Choose scope</button></div>}
           </div>}
@@ -699,7 +1010,11 @@ function App({ pages }) {
             ...registered.filter((page) => page.kind === 'admin' && adminPageAllowed(page.id, roles)).map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
             ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
             { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
-            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => { openScopePopover(); setPaletteOpen(false); } }] : []),
+            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => {
+              if (route.name === 'home') setFilterOpenSignal((value) => value + 1);
+              else openScopePopover();
+              setPaletteOpen(false);
+            } }] : []),
           ].filter((item) => item.label.toLowerCase().includes(search.toLowerCase())).map((item) => <button key={`${item.detail}-${item.label}`} type="button" onClick={item.action}>
             <span>{item.label}</span><small>{item.detail}</small><span aria-hidden="true">↵</span></button>)}</div>
           <div className="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> to navigate <kbd>Esc</kbd> to close</div>

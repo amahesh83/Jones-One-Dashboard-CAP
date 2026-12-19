@@ -1,17 +1,18 @@
 export default `
 .supplier-po-counts { min-width: 0; }
-.supplier-po-intro { max-width: 920px; margin: 0 0 14px; }
-.supplier-po-intro .eyebrow { margin: 0 0 6px; color: var(--muted); }
-.supplier-po-intro p:not(.eyebrow) { margin: 7px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.supplier-po-intro .supplier-po-synthetic { color: var(--status-text); font-weight: 700; }
-.supplier-po-intro strong { color: var(--text); }
-.supplier-po-version { margin: 0 0 12px; color: var(--muted); font-size: 11px; }
+.supplier-po-scope { margin: 0 0 14px; padding: 11px 14px; }
+.supplier-po-scope p { margin: 4px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.supplier-po-scope strong { color: var(--text); }
+.supplier-po-scope .supplier-po-synthetic { color: var(--status-text); font-weight: 700; }
+.supplier-po-scope .supplier-po-version { margin: 0; font-size: 11px; }
+.supplier-po-row-count { margin: 0 0 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.supplier-po-export-note { margin: 0 0 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .supplier-po-status { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .supplier-po-error { color: var(--error-text); font-size: 11px; line-height: 1.5; }
 .supplier-po-error .btn { margin-left: 6px; }
 .supplier-po-hint { margin: 0 0 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.supplier-po-chips { margin-bottom: var(--s4); }
-.supplier-po-headline { margin-bottom: var(--s4); }
+.supplier-po-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.supplier-po-headline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s5); width: 100%; }
 .supplier-po-chart-card { min-width: 0; margin: 0 0 16px; padding: 15px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .supplier-po-chart-card h2 { margin: 0 0 5px; font-size: 14px; }
 .supplier-po-chart { display: grid; gap: 7px; margin-top: 10px; }
@@ -20,7 +21,7 @@ export default `
 .supplier-po-fill { position: absolute; top: 2px; bottom: 2px; left: 0; border-radius: 99px; background: var(--accent); }
 .supplier-po-bar-value { overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
 .supplier-po-table-hint { margin: 0 0 7px; color: var(--muted); font-size: 9px; line-height: 1.4; }
-.supplier-po-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
+.supplier-po-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .supplier-po-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .supplier-po-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .supplier-po-table th, .supplier-po-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
@@ -32,13 +33,15 @@ export default `
 .supplier-po-exports legend { min-width: 110px; padding: 0; font-size: 11px; font-weight: 700; }
 .supplier-po-exports > p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 @media (max-width: 680px) {
-  .supplier-po-intro p:not(.eyebrow) { font-size: 11px; }
+  .supplier-po-scope p { font-size: 11px; }
   .supplier-po-chart-card { padding: 12px 9px; }
   .supplier-po-bar-row { grid-template-columns: minmax(84px, 1fr) minmax(58px, .9fr) minmax(50px, .6fr); gap: 6px; font-size: 10px; }
+  .supplier-po-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
   .supplier-po-table { min-width: 620px; font-size: 10px; }
   .supplier-po-table th, .supplier-po-table td { padding: 7px; }
   .supplier-po-exports fieldset { gap: 6px; }
   .supplier-po-exports legend { width: 100%; }
-  .supplier-po-headline { flex-wrap: wrap; }
+  .supplier-po-headline { gap: var(--s3); }
 }
+@media (max-width: 1100px) { .supplier-po-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 `;

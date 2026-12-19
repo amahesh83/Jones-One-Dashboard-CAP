@@ -36,6 +36,10 @@ Paid follows the pinned reference's payment and clearing events, grouped by even
 
 Amounts are exact decimal strings. Vendor payment is positive; a reversal is negative on its own date. Key-21 and unclassified classes keep their source sign. Document and local currencies are grouped independently; there are no cross-currency totals or FX conversion. No `PAID_NET` field or total is exposed.
 
+## Fiscal-year scope and the four classes
+
+Owner decision recorded in issue #58, comment posted 2026-12-17T02:44:42Z UTC: the fiscal-year view attributes every event by its **event date** (payment posting date for down payments and explicit partial payments, clearing date for ordinary cleared payments, reversal date for a reversal), never by the source document year. Cash vendor payments stay in `VENDOR_PAYMENT`; posting-key-21 and other cleared lines stay in `NON_CASH_21` and `UNCLASSIFIED`; down payments stay in `DOWN_PAYMENT` and out of the Paid total. Signs are as above: `VENDOR_PAYMENT`/`DOWN_PAYMENT` are positive and a reversal is negative on its own date; `NON_CASH_21` is debit plus, credit minus; `UNCLASSIFIED` is credit plus, debit minus. The independent oracle restatement is `docs/test-evidence/sql/apply/CTL_PAID_FOUR_CLASSES.sql` (event-month `PERIOD` from `EVT_DATE`, same four classes and signs). Missing reference coverage (no class rows for a class) is reported, never zero-filled; absent or differing class controls hold Paid off.
+
 ## Parity cases
 
 `parity/paid/input/ledger.csv` and `expected.json` adapt the canonical payment fixture and reference rule cases. Expected groups include the contributing payment and line keys. The case covers ZP and KZ, ZR exclusion, a reversal in its own month, settlement/key-21-only months with observed zero Paid, down-payment-only month without a Paid total, three-decimal BHD, zero-decimal JPY and separate local currency.
@@ -44,7 +48,10 @@ Amounts are exact decimal strings. Vendor payment is positive; a reversal is neg
 
 Compare the vendor-payment totals with the canonical payment golden controls and each class with the reference rule cases; all row keys must contribute exactly once to their class. Missing payment types, amounts or currency precision are unavailable, never zero. Real reconciliation requires bounded, owner-run SAP evidence and Finance sign-off.
 
+When Paid is staged, the class check compares the exact set of company, event month, basis, currency and entry-class groups, with their line counts and signed totals. Its refusal (`Paid class count or signed amount controls differ`) carries a value-free diagnostic: the number of source class controls, source and application group and line counts, and per entry-class/basis counts of only-source groups, only-application groups, line-count mismatches and signed-amount mismatches. It never prints an amount, company code, currency, month or document key, so a missing class reference is distinguishable from a real class mismatch without reading data.
+
 ## Open points
 
 - Verify the production source mapping for BSIK/BSAK fields, posting key 21 and payment document types with owner-run TST/QAS evidence.
 - Reconcile gross Paid and down-payment classes to Finance; verify net components before exposing `PAID_NET`.
+- Event-date fiscal-year reporting is not yet end-to-end: `load/plan.ts:63` still supplies rows by `GJAHR`; `load/controls.ts` now takes `period_filter: "none"` on a mapping (set it on `paid` and `paid_classes`) so Paid's event-month controls are not cut to the load year, and the oracle SQL still flags this as TODO.

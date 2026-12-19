@@ -1,4 +1,4 @@
-// Smoke test: choose companies, see the card, its explanation and the rows, and export them.
+// Smoke test: choose companies, see the card, its standard notes and calculation, the rows, and export them.
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
@@ -34,13 +34,22 @@ test('card, explanation, rows and export', async ({ page }) => {
   await expect(card.getByRole('cell', { name: 'BHD' }).first()).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Invoiced', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(card.getByText(/PO and non-PO origins stay separate/)).toBeVisible();
+  await expect(card.getByText('How is this calculated?')).toHaveCount(1);
   await card.getByText('How is this calculated?').click();
   await expect(card.getByText(/Data version 1,/)).toBeVisible();
+  await expect(card.getByText('Valuation', { exact: true })).toBeVisible();
+  await expect(card.getByText(/down payments are not invoices/i)).toBeVisible();
+  await expect(card.getByText('Date rule', { exact: true })).toBeVisible();
+  await expect(card.getByText('As of', { exact: true })).toBeVisible();
 
   const rows = page.getByRole('region', { name: 'Rows' });
   await expect(rows.getByRole('row')).toHaveCount(6); // the heading and five lines
+  // The paged rows table no longer tells users to focus and scroll it.
+  await expect(rows.getByText(/Focus and scroll this table/)).toHaveCount(0);
 
-  // The rows wrapper is a keyboard-focusable scroll region at narrow widths.
+  // The rows wrapper is a keyboard-focusable scroll region at narrow widths;
+  // it never adds a vertical scrollbar duplicating the page scroll.
   const rowsTable = page.getByRole('region', { name: 'Invoiced rows table' });
   for (const width of [680, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -52,7 +61,11 @@ test('card, explanation, rows and export', async ({ page }) => {
       scrollWidth: element.scrollWidth,
       clientWidth: element.clientWidth,
       scrollLeft: element.scrollLeft,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
     }));
+    expect(dimensions.scrollHeight, `invoiced rows vertical fit at ${width}px`)
+      .toBeLessThanOrEqual(dimensions.clientHeight + 1);
     if (width === 320) expect(dimensions.scrollWidth).toBeGreaterThan(dimensions.clientWidth);
     if (dimensions.scrollWidth > dimensions.clientWidth) {
       expect(dimensions.scrollLeft, `invoiced rows scroll at ${width}px`).toBeGreaterThan(0);
@@ -156,4 +169,393 @@ test('tabs switch panels, a bar slice filters rows on the server, and the drawer
   await expect(page.getByRole('button', { name: 'Export Excel' })).toBeVisible();
   await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(card.getByRole('heading', { name: 'Invoiced by company' })).toBeVisible();
+});
+
+test('a direct month slice link shows the month chip, filters rows and Clear month keeps the company scope', async ({ page }) => {
+  const linesUrls = [];
+  const summaryUrls = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/odata/v4/invoiced/Lines?')) linesUrls.push(request.url());
+    if (request.url().includes('/odata/v4/invoiced/summary(')) summaryUrls.push(request.url());
+  });
+  await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByLabel('Posted from').fill('2026-01-01');
+  await page.getByLabel('Posted to').fill('2026-02-28');
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const scope = page.getByRole('region', { name: 'Applied scope' });
+  const monthChip = page.locator('.invoiced-month-chip');
+  await expect(monthChip).toBeVisible();
+  await expect(monthChip).toContainText('January 2026');
+  await expect(monthChip.getByRole('button', { name: 'Clear month' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(scope).toContainText('Applied company scope: S001');
+  await expect(scope).toContainText('Applied invoice posting-date range: 2026-01-01 to 2026-02-28 (inclusive)');
+  await expect(scope).toContainText('Currency basis: Document and local, shown separately per currency.');
+
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
+  // The month slice narrows the server filter to January only inside the global range.
+  await expect.poll(() => linesUrls.some((url) => new URL(url).searchParams.get('$filter')
+    === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31')).toBe(true);
+  const filteredUrl = new URL(linesUrls.find((url) => new URL(url).searchParams.get('$filter')
+    === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31'));
+  expect(filteredUrl.searchParams.get('companies')).toBe('S001');
+  expect(filteredUrl.searchParams.get('expected_version')).toMatch(/^\d+$/);
+  await expect.poll(() => summaryUrls.length).toBe(1);
+  expect(summaryUrls[0]).toContain('date_from=2026-01-01');
+  expect(summaryUrls[0]).toContain('date_to=2026-02-28');
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
+    .toBe('#/report/invoiced/rows?slice=month=2026-01');
+
+  const cleared = page.waitForResponse((response) => {
+    if (response.request().method() !== 'GET' || !response.url().includes('/odata/v4/invoiced/Lines?')) return false;
+    return new URL(response.url()).searchParams.get('$filter')
+      === 'posting_date ge 2026-01-01 and posting_date le 2026-02-28';
+  });
+  await monthChip.getByRole('button', { name: 'Clear month' }).click();
+  const clearedUrl = new URL((await cleared).url());
+  expect(clearedUrl.searchParams.get('companies')).toBe('S001');
+  expect(clearedUrl.searchParams.get('$filter')).toBe('posting_date ge 2026-01-01 and posting_date le 2026-02-28');
+  await expect(page.locator('.invoiced-month-chip')).toHaveCount(0);
+  // Company scope, global posting period and currency basis are untouched.
+  await expect(scope).toContainText('Applied company scope: S001');
+  await expect(scope).toContainText('Applied invoice posting-date range: 2026-01-01 to 2026-02-28 (inclusive)');
+  await expect(scope).toContainText('Currency basis: Document and local, shown separately per currency.');
+  await expect.poll(() => summaryUrls.length).toBe(1);
+  await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/report/invoiced/rows');
+  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
+});
+
+test('browser Back and Forward restore the report tab, slice chip and filtered rows', async ({ page }) => {
+  await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const monthChip = page.locator('.invoiced-month-chip');
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(monthChip).toContainText('January 2026');
+  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
+  await expect(monthChip).toContainText('January 2026');
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
+    .toBe('#/report/invoiced/exports?slice=month=2026-01');
+
+  const restoredLines = page.waitForResponse((response) => response.request().method() === 'GET'
+    && response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === 'posting_date ge 2026-01-01 and posting_date le 2026-01-31');
+  await page.goBack();
+  await restoredLines;
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(monthChip).toContainText('January 2026');
+  await expect(rows.getByRole('cell', { name: 'S001', exact: true }).first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
+    .toBe('#/report/invoiced/rows?slice=month=2026-01');
+
+  await page.goForward();
+  await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
+  await expect(monthChip).toContainText('January 2026');
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
+    .toBe('#/report/invoiced/exports?slice=month=2026-01');
+});
+
+// scope.jsx marks each date input required while the other has a value, so the
+// shell cannot submit a one-sided posting-date range; only complete pairs reach postingBounds.
+test('a month slice outside the global posting-date range shows an honest no-match state without widening the scope', async ({ page }) => {
+  const linesRequests = [];
+  const summaryUrls = [];
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, async (route) => {
+    summaryUrls.push(route.request().url());
+    await route.fulfill({ json: {
+      readiness: 'ready', version: 12, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [],
+      totals: [{ company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.000000', lines: 1 }],
+    } });
+  });
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({
+    json: { version: 12, not_published: [], groups: [] },
+  }));
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, (route) => {
+    linesRequests.push(route.request().url());
+    return route.fulfill({ json: { value: [] } });
+  });
+  await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByLabel('Posted from').fill('2026-02-01');
+  await page.getByLabel('Posted to').fill('2026-02-28');
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  await expect(page.locator('.invoiced-month-chip')).toContainText('January 2026');
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByText('No invoice lines: January 2026 is outside the selected posting-date range 2026-02-01 to 2026-02-28. The scope is not widened.')).toBeVisible();
+  await expect.poll(() => summaryUrls.length).toBe(1);
+  expect(summaryUrls[0]).toContain('date_from=2026-02-01');
+  expect(summaryUrls[0]).toContain('date_to=2026-02-28');
+  expect(summaryUrls[0]).not.toContain('2026-01-01');
+  expect(linesRequests).toEqual([]);
+});
+
+test('a late Lines response from the previous slice cannot overwrite the new slice', async ({ page }) => {
+  let releaseOld;
+  let startOld;
+  let oldFinished;
+  const oldGate = new Promise((resolve) => { releaseOld = resolve; });
+  const oldStarted = new Promise((resolve) => { startOld = resolve; });
+  const oldHandlerFinished = new Promise((resolve) => { oldFinished = resolve; });
+  const row = (document_key) => ({
+    company_code: 'S001', posting_date: '2026-01-15', document_key, line_key: '1',
+    net_document: '10.00', currency_document: 'BHD', net_local: '1.00', currency_local: 'BHD',
+  });
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => route.fulfill({ json: {
+    readiness: 'ready', version: 13, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [],
+    totals: [{ company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.00', lines: 1 }],
+  } }));
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({
+    json: { version: 13, not_published: [], groups: [] },
+  }));
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, async (route) => {
+    const filter = new URL(route.request().url()).searchParams.get('$filter') ?? '';
+    if (filter.includes('2026-01-01')) {
+      startOld();
+      await oldGate;
+      try {
+        await route.fulfill({ json: { value: [row('OLD-LATE-ROW')] } });
+      } catch { /* the obsolete request is expected to be aborted when the slice changes */ }
+      oldFinished();
+      return;
+    }
+    await route.fulfill({ json: { value: [row('NEW-ROW')] } });
+  });
+  await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  await oldStarted;
+
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced/rows?slice=month%3D2026-03'; });
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(page.locator('.invoiced-month-chip')).toContainText('March 2026');
+  await expect(rows.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+  releaseOld();
+  await oldHandlerFinished;
+  await expect(rows.getByText('OLD-LATE-ROW')).toHaveCount(0);
+  await expect(rows.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+});
+
+test('Rows sorts on the server with aria-sort and pages with a truthful total and page count', async ({ page }) => {
+  const summary = {
+    readiness: 'ready', version: 31, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [],
+    totals: [{ company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.00', lines: 120 }],
+  };
+  const lines = Array.from({ length: 120 }, (_, index) => ({
+    company_code: 'S001', posting_date: '2026-02-03', document_key: `DOC-${String(index + 1).padStart(3, '0')}`,
+    line_key: '1', origin: 'PO', net_document: '10.00', currency_document: 'BHD', net_local: '20.00', currency_local: 'BHD',
+  }));
+  const requests = [];
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => route.fulfill({ json: summary }));
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({ json: { version: 31, not_published: [], groups: [] } }));
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    const top = Number(url.searchParams.get('$top'));
+    const skip = Number(url.searchParams.get('$skip'));
+    return route.fulfill({ json: { '@odata.count': lines.length, value: lines.slice(skip, skip + top) } });
+  });
+  await page.goto('/#/report/invoiced/rows');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByText('Showing 1–50 of 120 rows')).toBeVisible();
+  await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 1 of 3');
+  await expect(rows.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+  await expect(rows.getByRole('button', { name: 'Next page' })).toBeEnabled();
+
+  // At desktop width the table fits, so it has no horizontal scroll region;
+  // its column headers stick below the top bar while the page scrolls.
+  const rowsTableRegion = rows.getByRole('region', { name: 'Invoiced rows table' });
+  await expect(rowsTableRegion).not.toHaveClass(/report-rows-scroll-x/);
+  const companyHeader = rows.getByRole('columnheader', { name: 'Company' });
+  await rowsTableRegion.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+  await page.evaluate(() => globalThis.scrollBy(0, 300));
+  const sticky = await companyHeader.evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    const rect = node.getBoundingClientRect();
+    const topbar = globalThis.document.querySelector('.topbar')?.getBoundingClientRect();
+    return {
+      position: style.position,
+      top: rect.top,
+      topbarBottom: topbar ? topbar.bottom : 0,
+      backgroundColor: style.backgroundColor,
+    };
+  });
+  expect(sticky.position).toBe('sticky');
+  expect(sticky.top).toBeGreaterThanOrEqual(sticky.topbarBottom - 1);
+  expect(sticky.top).toBeLessThan(sticky.topbarBottom + 40);
+  expect(sticky.backgroundColor).toMatch(/^rgb\(/);
+  await page.evaluate(() => globalThis.scrollTo(0, 0));
+  expect(requests[0].searchParams.get('$orderby')).toBe('company_code,posting_date,document_key,line_key');
+  expect(requests[0].searchParams.get('$top')).toBe('50');
+  expect(requests[0].searchParams.get('$skip')).toBe('0');
+  expect(requests[0].searchParams.get('$count')).toBe('true');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rows.getByRole('columnheader', { name: 'Posted' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Company, ascending/)).toBeVisible();
+
+  const ascResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$orderby') === 'posting_date,company_code,document_key,line_key');
+  await rows.getByRole('button', { name: 'Posted' }).click();
+  await ascResponse;
+  await expect(rows.getByRole('columnheader', { name: 'Posted' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Posted, ascending/)).toBeVisible();
+
+  const descResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$orderby') === 'posting_date desc,company_code,document_key,line_key');
+  await rows.getByRole('button', { name: 'Posted' }).click();
+  await descResponse;
+  await expect(rows.getByRole('columnheader', { name: 'Posted' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rows.getByText(/Sorted by Posted, descending/)).toBeVisible();
+
+  const page2Response = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$skip') === '50');
+  await rows.getByRole('button', { name: 'Next page' }).click();
+  await page2Response;
+  await expect(rows.getByText('Showing 51–100 of 120 rows')).toBeVisible();
+  await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 2 of 3');
+  const page3Response = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$skip') === '100');
+  await rows.getByRole('button', { name: 'Next page' }).click();
+  await page3Response;
+  await expect(rows.getByText('Showing 101–120 of 120 rows')).toBeVisible();
+  await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 3 of 3');
+  await expect(rows.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  await expect(rows.getByRole('button', { name: 'Previous page' })).toBeEnabled();
+
+  const resizeResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$top') === '25');
+  await rows.getByLabel('Rows per page').selectOption('25');
+  await resizeResponse;
+  await expect(rows.getByText('Showing 1–25 of 120 rows')).toBeVisible();
+  await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 1 of 5');
+  expect(requests.at(-1).searchParams.get('$skip')).toBe('0');
+});
+
+test('Rows quick chips and currency filter apply on the server, clear, and offer no free-text search', async ({ page }) => {
+  const summary = {
+    readiness: 'ready', version: 32, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [],
+    totals: [
+      { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.00', lines: 1 },
+      { company_code: 'S002', basis: 'DOCUMENT', currency: 'JPY', origin: 'NON_PO', total: '20.00', lines: 1 },
+    ],
+  };
+  const row = (company_code, document_key) => ({
+    company_code, posting_date: '2026-02-03', document_key, line_key: '1', origin: 'PO',
+    net_document: '10.00', currency_document: 'BHD', net_local: '20.00', currency_local: 'JPY',
+  });
+  const requests = [];
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => route.fulfill({ json: summary }));
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({ json: { version: 32, not_published: [], groups: [] } }));
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    const filter = url.searchParams.get('$filter') ?? '';
+    const selectedCompany = /company_code eq '([^']+)'/.exec(filter)?.[1] ?? 'S001';
+    return route.fulfill({ json: { '@odata.count': 1, value: [row(selectedCompany, `FILTER-${requests.length}`)] } });
+  });
+  await page.goto('/#/report/invoiced/rows');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByLabel('All companies I can access').check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const rows = page.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByText(/No free-text search: the service has no text-search contract for these rows/)).toBeVisible();
+  await expect(rows.getByRole('searchbox')).toHaveCount(0);
+  await expect(rows.getByRole('textbox')).toHaveCount(0);
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0].searchParams.has('$filter')).toBe(false);
+
+  await rows.getByRole('group', { name: 'Company filter' }).getByRole('button', { name: 'S001', exact: true }).click();
+  await rows.getByRole('group', { name: 'Basis filter' }).getByRole('button', { name: 'Document' }).click();
+  await rows.getByRole('group', { name: 'Currency filter' }).getByRole('button', { name: 'BHD', exact: true }).click();
+  await rows.getByRole('group', { name: 'Origin filter' }).getByRole('button', { name: 'PO', exact: true }).click();
+  expect(requests).toHaveLength(1); // draft chips do not query until Apply
+
+  const applied = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$filter')
+      === "company_code eq 'S001' and currency_document eq 'BHD' and origin eq 'PO'");
+  await rows.getByRole('button', { name: 'Apply filters' }).click();
+  const appliedUrl = new URL((await applied).url());
+  expect(appliedUrl.searchParams.get('companies')).toBe('all');
+  await expect(rows.getByText(/Applied filters: Company: S001 · Basis: Document · Currency: BHD · Origin: PO\./)).toBeVisible();
+  await expect(rows.getByRole('group', { name: 'Currency filter' })
+    .getByRole('button', { name: 'BHD', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  const cleared = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === null);
+  await rows.getByRole('button', { name: 'Clear filters' }).click();
+  await cleared;
+  await expect(rows.getByText(/Applied filters: none\./)).toBeVisible();
+  await expect(rows.getByRole('group', { name: 'Company filter' })
+    .getByRole('button', { name: 'S001', exact: true })).toHaveAttribute('aria-pressed', 'false');
+
+  await rows.getByRole('group', { name: 'Basis filter' }).getByRole('button', { name: 'Local' }).click();
+  await rows.getByRole('group', { name: 'Currency filter' }).getByRole('button', { name: 'JPY', exact: true }).click();
+  const local = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === "currency_local eq 'JPY'");
+  await rows.getByRole('button', { name: 'Apply filters' }).click();
+  await local;
+});
+
+test('Rows request errors are shown in the table and Retry recovers', async ({ page }) => {
+  const summary = {
+    readiness: 'ready', version: 33, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [],
+    totals: [{ company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.00', lines: 1 }],
+  };
+  const row = {
+    company_code: 'S001', posting_date: '2026-02-03', document_key: 'RETRY-ROW', line_key: '1',
+    net_document: '10.00', currency_document: 'BHD', net_local: '20.00', currency_local: 'BHD',
+  };
+  let calls = 0;
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => route.fulfill({ json: summary }));
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({ json: { version: 33, not_published: [], groups: [] } }));
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, (route) => {
+    calls += 1;
+    if (calls === 1) {
+      return route.fulfill({
+        status: 503, contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'Service temporarily unavailable', code: 'Unavailable' } }),
+      });
+    }
+    return route.fulfill({ json: { '@odata.count': 1, value: [row] } });
+  });
+  await page.goto('/#/report/invoiced/rows');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const rows = page.getByRole('region', { name: 'Rows' });
+  const alert = rows.getByRole('alert');
+  await expect(alert).toContainText('Rows could not be loaded: Service temporarily unavailable.');
+  await expect(rows.getByRole('cell', { name: 'RETRY-ROW' })).toHaveCount(0);
+  await alert.getByRole('button', { name: 'Retry rows' }).click();
+  await expect(rows.getByRole('cell', { name: 'RETRY-ROW' })).toBeVisible();
+  await expect(rows.getByRole('alert')).toHaveCount(0);
+  await expect(rows.getByText('Showing 1–1 of 1 rows')).toBeVisible();
 });

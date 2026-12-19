@@ -26,7 +26,7 @@ Each included goods receipt event (EKBE `VGABE=1`) is valued at the current PO p
 The source's Received control totals hold every in-scope receipt event, pre-exclusion: the ones the build counts and the ones it lists. Before the check, each listed receipt is taken back out, counts and amounts separately:
 
 - **DOCUMENT**: one line and the document amount.
-- **LOCAL**: one line only. The local leg of a listed receipt is never subtracted, and never fabricated from `DMBTR`, the company currency or a rate the receipt's own currency contradicts. A nonzero local money residual therefore stays in the group.
+- **LOCAL**: one line, and the local amount when the receipt can be valued by the same PO rate/TCURF rule as a counted receipt (a `history_currency_mismatch` receipt whose PO currency, company currency and rate are known). The local leg is never fabricated from `DMBTR`, the company currency or a guessed rate: a receipt that cannot be valued (`blank_po_currency`, `no_po_rate`) is subtracted by count only, and its money residual stays in the group.
 - **Blank PO currency**: no currency group exists on either side, so a count-only `UNVALUED`/`XXX` marker is put on both sides. It carries no amount and keeps the company/month present for the publish guard.
 - A group is removed only when it ends with no lines and no money. A listed receipt with no source group, or one that over-subtracts it, refuses the stage by name; this is never a silently failed version.
 
@@ -36,13 +36,13 @@ A money residual after subtraction fails the stage (`Control totals differ: ...`
 
 The control is read pre-exclusion from one kept load (its client, source and snapshot), after selecting exactly the categories the app builds with (default `BSTYP='F'`, `PO`; never a blanket all-category filter) and at `VGABE='1'`. Every PO line stays in, whatever its `EXCL_REASON`. Only then is it re-aggregated at company, posting month, basis and currency: `CATEGORY` is never an extra published key. A receipt with a blank document currency has no currency group and is exchanged as a count-only `UNVALUED`/`XXX` marker with no amount.
 
-Where the LOCAL excluded contribution is not independently known under the approved rule, LOCAL is taken out by count only (one line), never valued from the PO rate, `DMBTR` or the company currency. A nonzero LOCAL money residual is a counted-money failure, not a LIST failure: the stage holds and the last-good version stays live.
+Where the LOCAL excluded contribution can be valued by the same PO rate/TCURF rule as a counted receipt (`history_currency_mismatch`), it is taken out on the LOCAL basis together with its line. Where it cannot (`blank_po_currency`, `no_po_rate`), LOCAL is taken out by count only (one line), never valued from `DMBTR`, the company currency or a guessed rate. A nonzero LOCAL money residual from an unvalued receipt is a counted-money failure, not a LIST failure: the stage holds and the last-good version stays live.
 
 Rows with no usable company, period or currency are structural stops or orphans, not listed receipts: they are counted separately and never folded into the control groups.
 
 ### Post-exclusion pitfall: double subtraction
 
-If the control relation is already post-exclusion (the listed receipts are already gone), subtracting them again double-subtracts. The reconciliation must refuse that by name (`over-subtracts source group ...`), never pass silently and never drop the group. A group absent from the source refuses too and is never treated as zero; a group present with zero is kept and distinguished from an absent one. Each listed receipt is taken out exactly once: a repeated listed record cannot increase the reconciled counts -- it is refused when the group has no line left, and otherwise leaves a mismatch that fails the stage, never a pass.
+If the control relation is already post-exclusion (the listed receipts are already gone), subtracting them again double-subtracts. The reconciliation must refuse that by name (`over-subtracts source group ...`), never pass silently and never drop the group. A group absent from the source refuses too and is never treated as zero; a group present with zero is kept and distinguished from an absent one. Each listed receipt is taken out exactly once: a repeated listed record cannot increase the reconciled counts -- it is refused when the group has no line left, and otherwise leaves a mismatch that fails the stage, never a pass. A repeated source or actual control group is refused before any map can collapse it, never silently deduplicated.
 
 ## Data-quality closures (F4)
 
@@ -60,3 +60,5 @@ F7 keeps the STOPs: malformed values (currency, date, amount), blank amounts, am
 ## Parity
 
 Synthetic events and expected values are in `parity/received/`. They include document rounding before foreign conversion, indirect rates with non-unit factors, same-currency lines carrying an unused rate, zero BPMNG, and a credit rounded to zero. Expected event strings follow the reference collector's `unsigned_zero` normalization. The calculation is a pure event valuation; inclusion/category/date filtering and SAP field extraction belong to the later load/wiring step. Reference tests: `tests/test_po_line_publish.py` (goods receipt valuation, zero handling, and rate cases), `tests/test_money_publish_guard.py` (currency rounding).
+
+Independent benchmark SQL (owner-run, read-only, NOT APPLIED): [received-benchmark.sql](../runbooks/received-benchmark.sql).

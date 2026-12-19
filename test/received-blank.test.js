@@ -250,7 +250,7 @@ for (const [label, patch, pattern] of [
   });
 }
 
-test('a listed receipt whose local money cannot be subtracted fails the stage and keeps the last good version live', async () => {
+test('a listed history-currency receipt is valued on the LOCAL basis, so the pre-exclusion control reconciles and publishes', async () => {
   const db = await emptyDb();
   const first = await loadPack(db, { receipts: [{ EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' }] });
   const goodBuilt = await buildReceived(db, first);
@@ -259,14 +259,20 @@ test('a listed receipt whose local money cannot be subtracted fails the stage an
   assert.equal(good.status, 'checked');
   await publishMeasure(db, 'received', good.version);
 
-  const second = await loadPack(db, { receipts: [{ EBELN: '4500000027', BELNR: '5000000041', HSWAE: 'BHD', BPMNG: '10.000' }] });
+  const second = await loadPack(db, { receipts: [
+    { EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' },
+    { EBELN: '4500000027', BELNR: '5000000041', HSWAE: '', BPMNG: '10.000' },
+  ] });
   const built = await buildReceived(db, second);
-  assert.deepEqual(built.exceptions.map((e) => e.code), ['history_currency_mismatch']);
-  const held = await stageReceived(db, second,
-    [total('DOCUMENT', 'BHD', 1, '10.000'), total('LOCAL', 'JPY', 1, '100')], { exceptions: built.exceptions });
-  assert.equal(held.status, 'failed');
-  assert.match(held.problem, /Control totals differ: S001 2026-01 LOCAL JPY/);
-  assert.equal(await activeVersion(db, 'received'), good.version, 'the last good version stays live');
+  assert.deepEqual(built.exceptions.map((e) => [e.code, e.amount_document, e.amount_local]),
+    [['history_currency_mismatch', '10.000', '100']]);
+  // Source pre-exclusion: both receipts, so its LOCAL total holds the listed receipt's local leg (100)
+  // as well as the counted one (100). Subtracting both legs reconciles and the new version publishes.
+  const staged = await stageReceived(db, second,
+    [total('DOCUMENT', 'BHD', 2, '20.000'), total('LOCAL', 'JPY', 2, '200')], { exceptions: built.exceptions });
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  await publishMeasure(db, 'received', staged.version);
+  assert.equal(await activeVersion(db, 'received'), staged.version);
 });
 
 // Handover §4 P1.2/P1.5: the control is re-aggregated at company/month/basis/currency only AFTER the
@@ -325,9 +331,84 @@ test('a pre-exclusion control with a listed zero-local receipt reconciles and pu
   assert.equal(await activeVersion(db, 'received'), staged.version);
 });
 
-// Handover §4 P1.4-P1.5: the listed receipt's LOCAL contribution is not independently known, so only
-// its line is taken out. The money stays as a residual, the stage holds, and the last-good stays live.
-test('a LOCAL residual from a listed receipt holds the stage and keeps the active version', async () => {
+// Issue #58 shape on synthetic data (invented company/PO/receipt keys, no real documents): 7
+// pre-exclusion receipts for DOCUMENT GBP / LOCAL SAR: 5 listed history-currency receipts and 2
+// counted. The five listed receipts are subtracted once each, including their local leg valued by
+// the same PO rate/TCURF rule; an unexplained DOCUMENT money residual is not hidden and holds the stage.
+test('issue #58 shape: 5 listed of 7 receipts subtract once; DOCUMENT and LOCAL reconcile exactly', async () => {
+  const db = await emptyDb();
+  const load_id = await loadPack(db, { receipts: [
+    { EBELN: '4900000058', EBELP: '00030', BELNR: '5100000001', BUZEI: '0003', HSWAE: 'GBP', BPMNG: '1.000' },
+    { EBELN: '4900000058', EBELP: '00030', BELNR: '5100000002', BUZEI: '0001', HSWAE: 'GBP', BPMNG: '2.000' },
+    { EBELN: '4900000058', EBELP: '00030', BELNR: '5100000003', BUZEI: '0002', HSWAE: 'GBP', BPMNG: '3.000' },
+    { EBELN: '4900000058', EBELP: '00030', BELNR: '5100000004', BUZEI: '0004', HSWAE: 'GBP', BPMNG: '4.000' },
+    { EBELN: '4900000058', EBELP: '00030', BELNR: '5100000005', BUZEI: '0005', HSWAE: 'GBP', BPMNG: '5.000' },
+    { EBELN: '4900000058', EBELP: '00030', BELNR: '5100000006', BUZEI: '0006', HSWAE: 'SAR', BPMNG: '0.500' },
+    { EBELN: '4900000058', EBELP: '00030', BELNR: '5100000007', BUZEI: '0007', HSWAE: 'SAR', BPMNG: '0.250' },
+  ] });
+  await insert(db, load_id, 'jod.raw.T001', [{ BUKRS: 'Z001', WAERS: 'SAR', BUTXT: 'Synthetic Z001' }]);
+  await insert(db, load_id, 'jod.raw.EKKO', [{
+    EBELN: '4900000058', BUKRS: 'Z001', BSTYP: 'F', WAERS: 'GBP', BEDAT: '20260110', WKURS: '10.00000',
+  }]);
+  await insert(db, load_id, 'jod.raw.EKPO', [{
+    EBELN: '4900000058', EBELP: '00030', NETWR: '155.00', NETPR: '10.00', PEINH: 1,
+  }]);
+  await insert(db, load_id, 'jod.raw.TCURF', [{
+    KURST: 'M', FCURR: 'GBP', TCURR: 'SAR', GDATU: '79739889', FFACT: 1, TFACT: 1,
+  }]);
+  const built = await buildReceived(db, load_id);
+  assert.equal(built.exceptions.length, 5);
+  assert.ok(built.exceptions.every((e) => e.code === 'history_currency_mismatch' && e.currency_document === 'GBP'
+    && e.currency_local === 'SAR' && e.company_code === 'Z001' && e.line_key === '00030'), JSON.stringify(built.exceptions));
+  const core = await db.run(SELECT.from('jod.core.ReceivedEvents').where({ load_id }));
+  assert.equal(core.length, 2);
+
+  // Source pre-exclusion totals: all 7 receipts. DOCUMENT = 5 listed documents (150.00) + counted (7.50);
+  // LOCAL = listed local legs (1500.00) + counted (75.00), valued by the same PO rate/TCURF rule.
+  const source = [
+    total('DOCUMENT', 'GBP', 7, '157.50', 'Z001'),
+    total('LOCAL', 'SAR', 7, '1575.00', 'Z001'),
+  ].map((row) => ({ ...row, period: '2026-01' }));
+  const staged = await stageReceived(db, load_id, source, { exceptions: built.exceptions });
+  assert.deepEqual([staged.status, staged.problem], ['checked', ''],
+    'the five listed DOCUMENT and LOCAL legs are subtracted once each');
+  await publishMeasure(db, 'received', staged.version);
+  assert.equal(await activeVersion(db, 'received'), staged.version);
+
+  // An unexplained DOCUMENT source residual (the issue #58 money mismatch) is not hidden: the DOCUMENT
+  // group is named and the stage holds, while the LOCAL basis reconciles with its listed local leg.
+  const db2 = await emptyDb();
+  const load2 = await loadPack(db2, { receipts: [
+    { EBELN: '4900000058', EBELP: '00030', BELNR: '5100000001', BUZEI: '0003', HSWAE: 'GBP', BPMNG: '1.000' },
+    { EBELN: '4900000058', EBELP: '00030', BELNR: '5100000006', BUZEI: '0006', HSWAE: 'SAR', BPMNG: '0.500' },
+  ] });
+  await insert(db2, load2, 'jod.raw.T001', [{ BUKRS: 'Z001', WAERS: 'SAR', BUTXT: 'Synthetic Z001' }]);
+  await insert(db2, load2, 'jod.raw.EKKO', [{
+    EBELN: '4900000058', BUKRS: 'Z001', BSTYP: 'F', WAERS: 'GBP', BEDAT: '20260110', WKURS: '10.00000',
+  }]);
+  await insert(db2, load2, 'jod.raw.EKPO', [{
+    EBELN: '4900000058', EBELP: '00030', NETWR: '15.00', NETPR: '10.00', PEINH: 1,
+  }]);
+  await insert(db2, load2, 'jod.raw.TCURF', [{
+    KURST: 'M', FCURR: 'GBP', TCURR: 'SAR', GDATU: '79739889', FFACT: 1, TFACT: 1,
+  }]);
+  const built2 = await buildReceived(db2, load2);
+  assert.equal(built2.exceptions.length, 1);
+  // Source DOCUMENT is 0.01 above the app valuation of the two receipts: after subtracting the listed
+  // document amount the expected DOCUMENT money still differs from the counted rows.
+  const held = await stageReceived(db2, load2, [
+    { ...total('DOCUMENT', 'GBP', 2, '15.01', 'Z001'), period: '2026-01' },
+    { ...total('LOCAL', 'SAR', 2, '150.00', 'Z001'), period: '2026-01' },
+  ], { exceptions: built2.exceptions });
+  assert.equal(held.status, 'failed');
+  assert.match(held.problem, /Control totals differ: .*DOCUMENT GBP/);
+  assert.doesNotMatch(held.problem, /LOCAL SAR/, 'the LOCAL basis reconciled');
+  assert.equal(await activeVersion(db2, 'received'), null);
+});
+
+// Handover §4 P1.4-P1.5: the listed receipt's LOCAL leg is subtracted when valued, so a source LOCAL
+// total that does not include that leg leaves a residual, the stage holds, and the last-good stays live.
+test('a source LOCAL total missing the listed local leg holds the stage and keeps the active version', async () => {
   const db = await emptyDb();
   const first = await loadPack(db, { receipts: [{ EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' }] });
   const goodBuilt = await buildReceived(db, first);
@@ -337,14 +418,20 @@ test('a LOCAL residual from a listed receipt holds the stage and keeps the activ
   assert.deepEqual([good.status, good.problem], ['checked', '']);
   await publishMeasure(db, 'received', good.version);
 
-  const second = await loadPack(db, { receipts: [{ EBELN: '4500000027', BELNR: '5000000041', HSWAE: '', BPMNG: '5.000' }] });
+  const second = await loadPack(db, { receipts: [
+    { EBELN: '4500000020', BELNR: '5000000040', BPMNG: '10.000' },
+    { EBELN: '4500000027', BELNR: '5000000041', HSWAE: '', BPMNG: '5.000' },
+  ] });
   const built = await buildReceived(db, second);
-  assert.deepEqual(built.exceptions.map((e) => [e.code, e.amount_document]), [['history_currency_mismatch', '5.000']]);
+  assert.deepEqual(built.exceptions.map((e) => [e.code, e.amount_document, e.amount_local]),
+    [['history_currency_mismatch', '5.000', '50']]);
+  // The DOCUMENT source holds both documents (10 + 5) and reconciles; the LOCAL source holds only the
+  // counted 100, so subtracting the listed local leg (50) leaves a residual and the stage fails.
   const held = await stageReceived(db, second,
-    [total('DOCUMENT', 'BHD', 1, '5.000'), total('LOCAL', 'JPY', 1, '50')], { exceptions: built.exceptions });
+    [total('DOCUMENT', 'BHD', 2, '15.000'), total('LOCAL', 'JPY', 2, '100')], { exceptions: built.exceptions });
   assert.equal(held.status, 'failed');
   assert.match(held.problem, /Control totals differ: S001 2026-01 LOCAL JPY/);
-  assert.doesNotMatch(held.problem, /DOCUMENT BHD/, 'the DOCUMENT group was emptied and removed');
+  assert.doesNotMatch(held.problem, /DOCUMENT BHD/, 'the DOCUMENT group reconciled');
   assert.equal(await activeVersion(db, 'received'), good.version, 'the last good version stays live');
 });
 

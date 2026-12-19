@@ -1,0 +1,432 @@
+// Shared report Rows table: sortable headers (server $orderby), allow-listed
+// quick filters with explicit Apply/Clear, server-side scoped paging, and a
+// visible applied-filter/sort summary and row count. Presentation only: all
+// allow-list checks, query building and page maths live in report-rows.js.
+//
+// The table never filters or sorts rows in the browser. Each query is its own
+// request; a changed scope, filter, sort or page aborts the old request and a
+// late response is ignored, so stale rows can never show against new state.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  DEFAULT_PAGE_SIZE,
+  PAGE_SIZES,
+  buildRowsQuery,
+  filterSummary,
+  isAllowedField,
+  normalizePage,
+  normalizePageSize,
+  normalizeSort,
+  orderByClause,
+  pageInfo,
+  parseCount,
+  sanitizeFilters,
+  toggleSort,
+} from './report-rows.js';
+
+const ROWS_STYLES = `
+.report-rows-summary, .report-rows-note, .report-rows-count { color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; margin: 4px 0; }
+.report-rows-filters { margin: 8px 0 10px; }
+.report-rows-filters fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; }
+.report-rows-filters legend { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--sub, var(--muted)); padding: 0 4px; }
+.report-rows-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.report-rows-filter-label { font-size: 11px; font-weight: 700; color: var(--muted); min-width: 64px; }
+.report-rows-filter-empty { font-size: 11px; color: var(--muted); }
+.report-rows-filter-hint { margin: 6px 0 0; font-size: 10px; color: var(--muted); }
+.report-rows-filter-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.report-rows-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+.report-rows-sort:hover { color: var(--text); }
+.report-rows-sort-mark { font-size: 9px; }
+.report-rows-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; }
+.report-rows-page-size { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.report-rows-page-size select { font: inherit; }
+.report-rows-error { color: var(--bad, var(--text)); }
+/* The page owns the vertical scroll; horizontal scrolling is enabled only when
+   the table genuinely overflows its region (or at phone widths). The column
+   headers stick to the top of the table region while the page scrolls. */
+.report-rows .report-rows-table-wrap { overflow-x: visible; overflow-y: visible; }
+.report-rows .report-rows-table-wrap.report-rows-scroll-x { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
+.report-rows .report-rows-table-wrap:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.report-rows .report-rows-table-wrap thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); box-shadow: inset 0 -1px 0 var(--border); }
+@media (max-width: 680px) {
+  .report-rows .report-rows-table-wrap { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
+}
+`;
+
+function scrollTableWithKeyboard(event) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  event.currentTarget.scrollLeft += event.key === 'ArrowRight'
+    ? Math.round(event.currentTarget.clientWidth * 0.8)
+    : -Math.round(event.currentTarget.clientWidth * 0.8);
+}
+
+function countTextFor(info, paged) {
+  if (info.totalKnown) {
+    if (info.total === 0) return '0 rows in this selection.';
+    return `Showing ${info.rangeStart}–${info.rangeEnd} of ${info.total} rows`;
+  }
+  const rows = info.rowCount;
+  const base = rows === 0
+    ? `No rows on page ${info.page + 1}`
+    : `Showing ${rows} row${rows === 1 ? '' : 's'} on page ${info.page + 1}`;
+  if (!paged) return base;
+  return `${base} · ${info.hasNext ? 'more rows may be available' : 'end of rows on this page'}`;
+}
+
+export function ReportRows({
+  ariaLabel = 'Rows',
+  heading = 'Rows',
+  tableLabel = 'Rows table',
+  tableClassName = 'plain-table',
+  columns = [],
+  rowKey,
+  service,
+  entity,
+  params,
+  basePredicates = [],
+  filterFields = [],
+  filters,
+  onApplyFilters,
+  onClearFilters,
+  filterHint,
+  showFilters = false,
+  sortSpec = {},
+  sort,
+  onSortChange,
+  defaultSort,
+  paged = false,
+  blocked = false,
+  blockedMessage,
+  emptyMessage = 'No rows in this selection.',
+  loadingMessage = 'Loading rows…',
+  errorMessage = 'Rows could not be loaded',
+  onRefresh,
+  onOpenRow,
+  onShowAllRows,
+  pageSizes = PAGE_SIZES,
+  defaultPageSize = DEFAULT_PAGE_SIZE,
+}) {
+  const controlledFilters = filters !== undefined;
+  const [localFilters, setLocalFilters] = useState(() => sanitizeFilters(filters ?? {}, filterFields));
+  const cleanFilters = sanitizeFilters(controlledFilters ? filters : localFilters, filterFields);
+  const appliedKey = JSON.stringify(cleanFilters);
+  const [draft, setDraft] = useState(cleanFilters);
+
+  useEffect(() => {
+    setDraft(cleanFilters);
+  }, [appliedKey]);
+
+  const controlledSort = sort !== undefined && sort !== null;
+  const [localSort, setLocalSort] = useState(() => normalizeSort(defaultSort ?? sort, sortSpec));
+  const activeSort = normalizeSort(controlledSort ? sort : localSort, sortSpec);
+
+  function changeSort(field) {
+    const next = toggleSort(activeSort, field, sortSpec);
+    if (!controlledSort) setLocalSort(next);
+    onSortChange?.(next);
+  }
+
+  // Page number is scoped to the current criteria: changing scope, filter or sort
+  // starts again at page 1 without an effect-timing extra request.
+  const criteriaKey = JSON.stringify({
+    params,
+    basePredicates,
+    filters: cleanFilters,
+    order: orderByClause(activeSort, sortSpec),
+  });
+  const [pageState, setPageState] = useState({
+    key: null,
+    page: 0,
+    size: normalizePageSize(defaultPageSize, pageSizes),
+  });
+  const pageSize = normalizePageSize(pageState.size, pageSizes);
+  const currentPage = paged && pageState.key === criteriaKey ? pageState.page : 0;
+
+  const blockedKey = blocked ? `blocked:${blockedMessage ?? ''}` : null;
+  const url = blocked ? null : buildRowsQuery({
+    service,
+    entity,
+    params,
+    basePredicates,
+    filters: cleanFilters,
+    filterFields,
+    sort: activeSort,
+    sortSpec,
+    page: currentPage,
+    pageSize,
+    count: true,
+  });
+  const stateKey = url ?? blockedKey;
+
+  const [state, setState] = useState({
+    key: null, status: 'loading', rows: [], total: null, more: false, error: null,
+  });
+  const [retry, setRetry] = useState(0);
+  const seqRef = useRef(0);
+  const tableWrapRef = useRef(null);
+  const tableRef = useRef(null);
+  const [scrollX, setScrollX] = useState(false);
+
+  useEffect(() => {
+    if (!url) {
+      seqRef.current += 1;
+      setState({ key: blockedKey, status: 'blocked', rows: [], total: null, more: false, error: null });
+      return undefined;
+    }
+    const controller = new AbortController();
+    const seq = ++seqRef.current;
+    setState({ key: url, status: 'loading', rows: [], total: null, more: false, error: null });
+    const load = async () => {
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+            status: response.status, code: body.error?.code,
+          });
+        }
+        const body = await response.json();
+        if (controller.signal.aborted || seq !== seqRef.current) return;
+        const value = Array.isArray(body?.value) ? body.value : [];
+        const total = parseCount(body?.['@odata.count']);
+        setState({ key: url, status: 'ready', rows: value, total, more: value.length === pageSize, error: null });
+      } catch (error) {
+        if (error?.name === 'AbortError' || controller.signal.aborted || seq !== seqRef.current) return;
+        setState({ key: url, status: 'error', rows: [], total: null, more: false, error });
+      }
+    };
+    load();
+    return () => controller.abort();
+  }, [url, blockedKey, pageSize, retry]);
+
+  const active = state.key === stateKey
+    ? state
+    : { key: stateKey, status: url ? 'loading' : 'blocked', rows: [], total: null, more: false, error: null };
+  const info = pageInfo({
+    page: currentPage,
+    pageSize,
+    rowCount: active.rows.length,
+    total: active.total,
+    more: active.more,
+  });
+
+  useLayoutEffect(() => {
+    const wrap = tableWrapRef.current;
+    const table = tableRef.current;
+    if (!wrap || !table) {
+      setScrollX(false);
+      return undefined;
+    }
+    const measure = () => {
+      const needed = table.getBoundingClientRect().width > wrap.clientWidth + 1;
+      setScrollX((current) => (current === needed ? current : needed));
+    };
+    measure();
+    let observer;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(measure);
+      observer.observe(wrap);
+      observer.observe(table);
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [stateKey, active.status, active.rows.length, columns.length, pageSize, blocked]);
+
+  const labelFor = (key) => sortSpec.labels?.[key]
+    ?? columns.find((column) => column.key === key)?.label
+    ?? key;
+  const tieLabels = [...new Set((Array.isArray(sortSpec.tieBreakers) ? sortSpec.tieBreakers : [])
+    .filter((field) => field !== activeSort.field && isAllowedField(field, sortSpec.allowed)))]
+    .map(labelFor);
+  const sortText = activeSort.field
+    ? `Sorted by ${labelFor(activeSort.field)}, ${activeSort.direction === 'desc' ? 'descending' : 'ascending'}`
+      + `${tieLabels.length ? `; ties by ${tieLabels.join(', ')}` : ''}.`
+    : 'Default order.';
+  const appliedText = filterSummary(cleanFilters, filterFields) || 'none';
+
+  function toggleDraft(key, value) {
+    setDraft((now) => {
+      const next = { ...now };
+      if (next[key] === value) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  }
+
+  function applyFilters() {
+    const clean = sanitizeFilters(draft, filterFields);
+    if (!controlledFilters) setLocalFilters(clean);
+    onApplyFilters?.(clean);
+  }
+
+  function clearFilters() {
+    setDraft({});
+    if (!controlledFilters) setLocalFilters({});
+    onClearFilters?.();
+  }
+
+  function goToPage(next) {
+    setPageState({ key: criteriaKey, page: normalizePage(next), size: pageSize });
+  }
+
+  function changePageSize(value) {
+    setPageState({ key: criteriaKey, page: 0, size: normalizePageSize(value, pageSizes) });
+  }
+
+  const errorText = active.error?.code === 'VersionChanged'
+    ? 'The data has changed since this view was loaded. Refresh to load the latest version.'
+    : `${errorMessage}${active.error?.message ? `: ${active.error.message}` : ''}.`;
+
+  return (
+    <section className="report-rows" aria-label={ariaLabel}>
+      <style>{ROWS_STYLES}</style>
+      {heading && <h2>{heading}</h2>}
+      <p className="report-rows-summary">
+        Applied filters: {appliedText}. {sortText}
+      </p>
+      {showFilters && (
+        <form className="report-rows-filters" onSubmit={(event) => { event.preventDefault(); applyFilters(); }}>
+          <fieldset>
+            <legend>Quick filters</legend>
+            {filterFields.map((field) => {
+              const options = Array.isArray(field.options) ? field.options : [];
+              return (
+                <div className="report-rows-filter" key={field.key} role="group" aria-label={`${field.label ?? field.key} filter`}>
+                  <span className="report-rows-filter-label">{field.label ?? field.key}</span>
+                  {options.length === 0 && <span className="report-rows-filter-empty">No values in this scope.</span>}
+                  {options.map((option) => {
+                    const value = typeof option === 'string' ? option : option.value;
+                    const label = typeof option === 'string' ? option : (option.label ?? option.value);
+                    const pressed = draft[field.key] === value;
+                    return (
+                      <button
+                        type="button"
+                        key={value}
+                        className={`chip${pressed ? ' active' : ''}`}
+                        aria-pressed={pressed}
+                        onClick={() => toggleDraft(field.key, value)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+            {filterHint && <p className="report-rows-filter-hint">{filterHint}</p>}
+          </fieldset>
+          <div className="report-rows-filter-actions">
+            <button type="submit" className="btn primary sm">Apply filters</button>
+            <button type="button" className="btn ghost sm" onClick={clearFilters}>Clear filters</button>
+          </div>
+        </form>
+      )}
+      <p className="report-rows-note">
+        No free-text search: the service has no text-search contract for these rows. Filters and sorting
+        are sent to the server; rows are never filtered or sorted in the browser.
+      </p>
+      {blocked && <p role="status">{blockedMessage}</p>}
+      {!blocked && (
+        <div
+          ref={tableWrapRef}
+          className={`table-wrap report-rows-table-wrap${scrollX ? ' report-rows-scroll-x' : ''}`}
+          role="region"
+          aria-label={tableLabel}
+          tabIndex="0"
+          onKeyDown={scrollTableWithKeyboard}
+        >
+          <table className={tableClassName} ref={tableRef}>
+            {tableLabel && <caption className="visually-hidden">{tableLabel}</caption>}
+            <thead>
+              <tr>
+                {columns.map((column) => {
+                  const canSort = column.sortable !== false && isAllowedField(column.key, sortSpec.allowed);
+                  const isActive = canSort && activeSort.field === column.key;
+                  const ariaSort = canSort
+                    ? (isActive ? (activeSort.direction === 'asc' ? 'ascending' : 'descending') : 'none')
+                    : undefined;
+                  return (
+                    <th key={column.key} scope="col" aria-sort={ariaSort}>
+                      {canSort ? (
+                        <button type="button" className="report-rows-sort" onClick={() => changeSort(column.key)}>
+                          {column.label}
+                          <span className="report-rows-sort-mark" aria-hidden="true">
+                            {isActive ? (activeSort.direction === 'asc' ? ' ▲' : ' ▼') : ''}
+                          </span>
+                        </button>
+                      ) : column.label}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {active.rows.map((row, index) => (
+                <tr
+                  key={rowKey ? rowKey(row, index) : index}
+                  onClick={onOpenRow ? () => onOpenRow(row) : undefined}
+                >
+                  {columns.map((column) => (
+                    <td key={column.key} className={column.amount ? 'amount' : undefined}>
+                      {column.render ? column.render(row) : row[column.key]}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {!blocked && active.status === 'loading' && <p role="status">{loadingMessage}</p>}
+      {!blocked && active.status === 'error' && (
+        <p role="alert" className="report-rows-error">
+          {errorText}{' '}
+          {active.error?.code === 'VersionChanged' && onRefresh
+            ? <button type="button" className="linkish" onClick={onRefresh}>Refresh</button>
+            : <button type="button" className="linkish" onClick={() => setRetry((n) => n + 1)}>Retry rows</button>}
+        </p>
+      )}
+      {!blocked && active.status === 'ready' && (
+        <p className="report-rows-count" role="status">{countTextFor(info, paged)}</p>
+      )}
+      {!blocked && active.status === 'ready' && active.rows.length === 0 && (
+        <p role="status">{emptyMessage}</p>
+      )}
+      {!blocked && paged && active.status === 'ready' && (
+        <div className="report-rows-pager">
+          <button
+            type="button"
+            className="btn ghost sm"
+            disabled={!info.hasPrev}
+            onClick={() => goToPage(info.page - 1)}
+          >
+            Previous page
+          </button>
+          <span className="report-rows-page-number">
+            Page {info.page + 1}{info.totalKnown ? ` of ${Math.max(1, info.totalPages)}` : ''}
+          </span>
+          <button
+            type="button"
+            className="btn ghost sm"
+            disabled={!info.hasNext}
+            onClick={() => goToPage(info.page + 1)}
+          >
+            Next page
+          </button>
+          <label className="report-rows-page-size">
+            Rows per page
+            <select value={pageSize} onChange={(event) => changePageSize(event.target.value)}>
+              {pageSizes.map((size) => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
+      {!blocked && !paged && active.status === 'ready' && active.rows.length > 0 && onShowAllRows && (
+        <button type="button" className="btn ghost sm" onClick={onShowAllRows}>View full rows table</button>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,117 @@
+// Typed report drill state carried in the hash query `?slice=`.
+// Pure functions only: no imports, no React, no browser globals, so unit
+// tests can import this file in Node and route state survives refresh,
+// direct links and Back/Forward.
+
+export const SLICE_KEYS = Object.freeze([
+  'month',
+  'company',
+  'basis',
+  'currency',
+  'origin',
+  'bucket',
+  'ageGroup',
+]);
+
+const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+const COMPANY_PATTERN = /^[A-Z0-9]{1,4}$/;
+const CURRENCY_PATTERN = /^[A-Z]{3}$/;
+const BUCKET_PATTERN = /^[A-Z_]{1,24}$/;
+const AGE_GROUP_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
+
+const validators = new Map([
+  ['month', (value) => typeof value === 'string' && MONTH_PATTERN.test(value)],
+  ['company', (value) => typeof value === 'string' && COMPANY_PATTERN.test(value)],
+  ['basis', (value) => value === 'DOCUMENT' || value === 'LOCAL'],
+  ['currency', (value) => typeof value === 'string' && CURRENCY_PATTERN.test(value)],
+  ['origin', (value) => value === 'PO' || value === 'NON_PO'],
+  ['bucket', (value) => typeof value === 'string' && BUCKET_PATTERN.test(value)],
+  ['ageGroup', (value) => typeof value === 'string' && AGE_GROUP_PATTERN.test(value)],
+]);
+
+// Build a clean plain object from an internal null-prototype map, in the
+// fixed SLICE_KEYS order. Only allow-listed keys can be copied, so names
+// such as __proto__, constructor and prototype can never become own keys.
+function toPlainObject(internal) {
+  const result = {};
+  for (const key of SLICE_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(internal, key)) {
+      result[key] = internal[key];
+    }
+  }
+  return result;
+}
+
+export function parseSlice(text) {
+  const internal = Object.create(null);
+  if (typeof text !== 'string' || text === '') return toPlainObject(internal);
+
+  for (const pair of text.split(';')) {
+    if (pair === '') continue;
+    const equalsAt = pair.indexOf('=');
+    if (equalsAt <= 0) continue;
+    const key = pair.slice(0, equalsAt);
+    const value = pair.slice(equalsAt + 1);
+    if (!validators.has(key)) continue;
+    if (!validators.get(key)(value)) continue;
+    // Last valid value wins.
+    internal[key] = value;
+  }
+
+  return toPlainObject(internal);
+}
+
+export function serializeSlice(value) {
+  if (!value || typeof value !== 'object') return '';
+  const pieces = [];
+  for (const key of SLICE_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    const item = value[key];
+    if (!validators.get(key)(item)) continue;
+    pieces.push(`${key}=${item}`);
+  }
+  return pieces.join(';');
+}
+
+export function clearSliceKey(value, key) {
+  const source = value && typeof value === 'object' ? value : {};
+  const internal = Object.create(null);
+  for (const allowed of SLICE_KEYS) {
+    if (allowed === key) continue;
+    if (!Object.prototype.hasOwnProperty.call(source, allowed)) continue;
+    const item = source[allowed];
+    if (!validators.get(allowed)(item)) continue;
+    internal[allowed] = item;
+  }
+  return toPlainObject(internal);
+}
+
+function isLeapYear(year) {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+export function sliceMonthRange(month) {
+  if (typeof month !== 'string' || !MONTH_PATTERN.test(month)) return null;
+  const [yearText, monthText] = month.split('-');
+  const year = Number(yearText);
+  const monthNumber = Number(monthText);
+  const daysInMonth = [
+    31,
+    isLeapYear(year) ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ];
+  const lastDay = daysInMonth[monthNumber - 1];
+  return {
+    from: `${month}-01`,
+    to: `${month}-${String(lastDay).padStart(2, '0')}`,
+  };
+}

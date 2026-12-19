@@ -201,3 +201,133 @@ test('commitment ageing refuses canonical keys wider than its CORE columns befor
   await assert.rejects(buildCommitmentAgeing(app.db, load_id, longLine, options()), /keys exceed CORE storage width/);
   assert.deepEqual(await app.db.run(cds.ql.SELECT.from('jod.core.CommitmentAgeingCoverage').where({ load_id })), []);
 });
+
+// Same database, but every SELECT answer is passed through a transform before the stage compares it.
+function withReadTransform(db, transform) {
+  return {
+    run: async (query, ...rest) => {
+      const rows = await db.run(query, ...rest);
+      return Array.isArray(rows) ? transform(rows) : rows;
+    },
+    tx: (...args) => db.tx(...args),
+  };
+}
+
+test('commitment ageing staging accepts stored CORE rows whatever column order the database returns them in', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  const reversed = (rows) => rows.map((row) => Object.fromEntries(Object.entries(row).reverse()));
+  const staged = await stageCommitmentAgeing(withReadTransform(app.db, reversed), load_id, result);
+  assert.equal(staged.status, 'checked');
+});
+
+test('commitment ageing staging accepts stored CORE rows with upper-case column names and padded codes', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  const upper = (rows) => rows.map((row) => row && typeof row === 'object'
+    ? Object.fromEntries(Object.entries(row).map(([key, value]) => [key.toUpperCase(),
+      typeof value === 'string' && key === 'time_zone' ? ` ${value} ` : value])) : row);
+  const staged = await stageCommitmentAgeing(withReadTransform(app.db, upper), load_id, result);
+  assert.equal(staged.status, 'checked');
+});
+
+test('commitment ageing staging rejects a case-colliding duplicate column', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  const colliding = (rows) => rows.map((row) => row && typeof row === 'object' && 'included_lines' in row
+    ? { ...row, INCLUDED_LINES: row.included_lines } : row);
+  await assert.rejects(stageCommitmentAgeing(withReadTransform(app.db, colliding), load_id, result),
+    /Commitment ageing CORE coverage differs from the calculated results/);
+});
+
+test('commitment ageing staging compares business_date whatever shape the database driver returns', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  const asDate = (rows) => rows.map((row) => {
+    if (!row || typeof row !== 'object' || !('business_date' in row)) return row;
+    const day = String(row.business_date).slice(0, 10);
+    return { ...row, business_date: row.company_code === 'S001'
+      ? new Date(`${day}T00:00:00.000Z`) : `${day}T02:30:00+02:00` };
+  });
+  const staged = await stageCommitmentAgeing(withReadTransform(app.db, asDate), load_id, result);
+  assert.equal(staged.status, 'checked');
+});
+
+test('commitment ageing staging rejects a malformed stored date instead of slicing it', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  const malformed = (rows) => rows.map((row) => row && typeof row === 'object' && 'business_date' in row
+    ? { ...row, business_date: `${String(row.business_date).slice(0, 10)}Tjunk` } : row);
+  await assert.rejects(stageCommitmentAgeing(withReadTransform(app.db, malformed), load_id, result),
+    /Commitment ageing CORE coverage differs from the calculated results/);
+});
+
+test('commitment ageing staging accepts stored booleans as 1/0 and integers as strings', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  const { company_code } = result.coverage[0];
+  result.coverage[0].lines_truncated = true;
+  await app.db.run(cds.ql.UPDATE('jod.core.CommitmentAgeingCoverage')
+    .set({ lines_truncated: true }).where({ load_id, company_code }));
+  const variants = (rows) => rows.map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    const next = { ...row };
+    if ('lines_truncated' in next) next.lines_truncated = next.lines_truncated ? 1 : 0;
+    for (const field of ['included_lines', 'lines_outside_window', 'max_lookback_days', 'age_days', 'lines']) {
+      if (field in next && typeof next[field] === 'number') next[field] = String(next[field]);
+    }
+    return next;
+  });
+  const staged = await stageCommitmentAgeing(withReadTransform(app.db, variants), load_id, result);
+  assert.equal(staged.status, 'checked');
+});
+
+test('commitment ageing staging rejects a blank stored count even when the calculated count is zero', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options({ business_date: '2028-02-15' }));
+  assert.ok(result.coverage.every((row) => row.included_lines === 0));
+  const blankCounts = (rows) => rows.map((row) => row && typeof row === 'object' && 'included_lines' in row
+    ? { ...row, included_lines: '' } : row);
+  await assert.rejects(stageCommitmentAgeing(withReadTransform(app.db, blankCounts), load_id, result),
+    /Commitment ageing CORE coverage differs from the calculated results/);
+  assert.equal((await app.db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'commitment-ageing' }))).length, 0);
+});
+
+test('commitment ageing staging rejects a garbage stored boolean even when the calculated value is false', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  assert.ok(result.coverage.every((row) => row.lines_truncated === false));
+  const garbage = (rows) => rows.map((row) => row && typeof row === 'object' && 'lines_truncated' in row
+    ? { ...row, lines_truncated: 'garbage' } : row);
+  await assert.rejects(stageCommitmentAgeing(withReadTransform(app.db, garbage), load_id, result),
+    /Commitment ageing CORE coverage differs from the calculated results/);
+  assert.equal((await app.db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'commitment-ageing' }))).length, 0);
+});
+
+test('commitment ageing staging still rejects a stored coverage value that differs from the calculated result', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  await app.db.run(cds.ql.UPDATE('jod.core.CommitmentAgeingCoverage')
+    .set({ included_lines: 999 }).where({ load_id, company_code: 'S001' }));
+  await assert.rejects(stageCommitmentAgeing(app.db, load_id, result),
+    /Commitment ageing CORE coverage differs from the calculated results/);
+  assert.equal((await app.db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'commitment-ageing' }))).length, 0);
+});

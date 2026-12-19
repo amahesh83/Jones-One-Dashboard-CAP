@@ -24,16 +24,22 @@
 //     is absent or zero the panel is omitted entirely (plan section 4.5: an
 //     unpublished check yields no count, never a design number).
 //
-// Rules kept (plan section 2): the browser only formats. Every money figure
-// below is the exact string the service returned, rendered verbatim; nothing
-// is summed, netted or converted, and currencies are never combined. Chart
-// bar/arc lengths are presentation scaling only (the BigInt magnitude pattern
-// already used by pages/invoiced and pages/fiscal-trend); they never change a
-// displayed figure. Unknown is shown as an em dash, never as zero. When a
-// service is unpublished (424 SourceNotPublished) the card/panel shows the
-// dash and "Not published yet".
+// Rules kept (plan section 2): the browser only formats. Money is never
+// coerced through Number, summed, netted or converted, and currencies are
+// never combined. The four KPI cards show ONE compact primary figure (string
+// rounding display-only); every exact returned string stays verbatim in the
+// card's Details. Chart bar/arc lengths are presentation scaling only (the
+// BigInt magnitude pattern already used by pages/invoiced and
+// pages/fiscal-trend); they never change a displayed figure. Unknown is shown
+// as an em dash, never as zero. When a service is unpublished (424
+// SourceNotPublished) the card/panel shows the dash and "Not published yet".
 import { useEffect, useRef, useState } from 'react';
 import { dated, text } from './api.js';
+import {
+  DEFAULT_ORDER, clearOrder, loadOrder, moveSection, normalizeOrder, saveOrder,
+} from './home-layout.js';
+import { HomeChart } from './home-chart.jsx';
+import { buildMonthDrill } from './home-drill.js';
 import styles from './home-styles.js';
 
 const INVOICED = 'odata/v4/invoiced/';
@@ -44,7 +50,26 @@ const FISCAL = 'odata/v4/fiscal-periods/';
 const FISCAL_COLUMNS = ['version', 'company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin', 'total', 'lines'];
 const FISCAL_ORDER = ['company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin'];
 const FISCAL_PAGE = 200;
-const HIDDEN_KEY = 'jod-home-hidden-panels';
+// V3 "Customize Home" order: four fixed section slots, saved in this browser only.
+// The key is namespaced by host so two deployments on one browser profile do
+// not share a layout. The browser profile is the user preference identity; it
+// stores layout order only, never emails or financial data.
+function orderStorageKey() {
+  try {
+    const host = window.location?.hostname;
+    return `jones-one:v3:home-order:${typeof host === 'string' && host ? host : 'local'}`;
+  } catch {
+    return 'jones-one:v3:home-order:local';
+  }
+}
+const SECTION_LABELS = {
+  figures: 'Key figures',
+  insights: 'Trends and breakdowns',
+  attention: 'Needs You',
+  areas: 'Business areas',
+};
+const LAYOUT_NOTE = 'Changes apply only after Save layout.';
+const DEFAULT_LAYOUT_NOTE = 'Default order restored in the draft.';
 
 const DEFAULT_AREAS = [
   { id: 'procurement', name: 'Procurement', blurb: 'Purchase orders, commitments, receipts and ageing.' },
@@ -96,6 +121,40 @@ function maxMagnitude(amounts, scale) {
   return largest;
 }
 
+// Display-only compact amount from the exact decimal string: one half-up
+// rounding to two decimals at the chosen k/m scale. The suffix comes from the
+// unrounded magnitude, promoting to the next suffix when the rounded result
+// reaches it (for example 999995 -> 1.00m, 999994.995 -> 999.99k). String and
+// BigInt only; money never passes through Number(). The unrounded string stays
+// in the title and Details.
+function formatCompactAmount(amount) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(amount).trim());
+  if (!match) return String(amount);
+  const negative = match[1] === '-';
+  const fraction = match[3] ?? '';
+  const magnitude = BigInt(match[2] + fraction);
+  if (magnitude === 0n) return '0.00';
+  const scale = 10n ** BigInt(fraction.length);
+  const roundHundredths = (divisor) => {
+    const numerator = magnitude * 100n;
+    const denominator = scale * divisor;
+    const quotient = numerator / denominator;
+    return numerator % denominator * 2n >= denominator ? quotient + 1n : quotient;
+  };
+  let suffix = '';
+  let divisor = 1n;
+  if (magnitude >= 1000000n * scale) { suffix = 'm'; divisor = 1000000n; }
+  else if (magnitude >= 1000n * scale) { suffix = 'k'; divisor = 1000n; }
+  let rounded = roundHundredths(divisor);
+  while (rounded >= 100000n && suffix !== 'm') {
+    suffix = suffix === '' ? 'k' : 'm';
+    divisor *= 1000n;
+    rounded = roundHundredths(divisor);
+  }
+  if (rounded === 0n) return '0.00';
+  return `${negative ? '-' : ''}${rounded / 100n}.${String(rounded % 100n).padStart(2, '0')}${suffix}`;
+}
+
 // Hundredths of a percent as a plain string, without parsing money text.
 function formatPct(hundredths) {
   return `${hundredths / 100n}.${String(hundredths % 100n).padStart(2, '0')}`;
@@ -111,12 +170,6 @@ function barWidthPct(amount, largest, scale) {
   const magnitude = exactSigned(amount, scale);
   const absolute = magnitude < 0n ? -magnitude : magnitude;
   return formatPct(absolute * 5000n / largest);
-}
-
-// Vertical position (hundredths of a percent from the bottom, 10% to 90%).
-function yHundredths(amount, largest, scale) {
-  if (!largest) return 5000n;
-  return 5000n + exactSigned(amount, scale) * 4000n / largest;
 }
 
 async function read(url, signal) {
@@ -154,6 +207,13 @@ function coverageMeta(data, noDates, selectedLabel) {
   return `Version ${version} · Coverage ${coverage}${selectedLabel ? ` · Selected ${selectedLabel}` : ''}`;
 }
 
+// Short, honest date basis per card. A selected range is shown only where it
+// applies (Open Commitment is date-free).
+function dateBasisText(dateBasis, noDates, selectedLabel) {
+  if (noDates) return 'no date range applies';
+  return selectedLabel ? `${dateBasis} (${selectedLabel})` : dateBasis;
+}
+
 // Shared loading / unpublished / error block for a panel. Loading and 424 are
 // role=status; other failures are an alert with a refresh.
 function PanelStatus({ label, state, onRefresh }) {
@@ -172,19 +232,42 @@ function PanelStatus({ label, state, onRefresh }) {
   return null;
 }
 
-// One KPI card. The heading button stretches over the whole card (see
-// home-styles.js .home-kpi-open::after), so the whole card opens the report;
-// the refresh button in an error state sits above that overlay.
-function KpiCard({ label, reportId, state, noDates = false, selectedLabel = null, onOpen, onRefresh }) {
+// One KPI card. The heading button stretches over the card (see
+// home-styles.js .home-kpi-open::after), so the card opens the report; the
+// Details block and the refresh button sit above that overlay.
+//
+// One primary figure only, never a stack. Single-company scope presents the
+// company-currency figure only when exactly one returned LOCAL row covers that
+// basis and currency. Several LOCAL rows (for example Invoiced returns one per
+// origin) are never summed or reduced to one origin: the card says no single
+// LOCAL row exists and Details lists each origin-labelled row. With no LOCAL
+// row, the first returned row is shown as a basis+origin subtotal. Multi-company
+// and All have no pooled headline: Group EUR has no server contract, so they
+// say so and count the returned currencies. Every returned exact row stays
+// verbatim in Details with version and coverage.
+function KpiCard({
+  label, reportId, state, dateBasis, noDates = false, selectedLabel = null, singleCompany,
+  onOpen, onRefresh,
+}) {
   const data = state.data;
-  const totals = data ? sortedTotals(data.totals) : [];
-  const figuresText = totals.map((item) => `${item.total} ${item.currency}`).join(', ');
+  const returnedTotals = data?.totals ?? [];
+  const totals = data ? sortedTotals(returnedTotals) : [];
+  const localRows = returnedTotals.filter((item) => item.basis === 'LOCAL');
+  const singleLocalRow = localRows.length === 1 ? localRows[0] : null;
+  const fallbackRow = localRows.length === 0 ? returnedTotals[0] ?? null : null;
+  const primary = singleCompany ? (singleLocalRow ?? fallbackRow) : null;
+  const ambiguousLocal = singleCompany && localRows.length > 1;
+  const compact = primary ? `${primary.currency} ${formatCompactAmount(primary.total)}` : '';
+  const basisText = dateBasisText(dateBasis, noDates, selectedLabel);
+  const currencyCount = distinctInOrder(totals.map((item) => item.currency)).length;
+  const currenciesText = `${currencyCount} ${currencyCount === 1 ? 'currency' : 'currencies'} returned`;
   const readiness = data ? readinessText(data.readiness) : '';
   const unpublished = isUnpublished(state.error);
+  const openLabel = primary ? `Open ${label} report: ${compact}` : `Open ${label} report`;
   return (
-    <article className="card hoverable kpi home-kpi">
+    <article className="card hoverable kpi home-kpi" data-kpi={reportId}>
       <button type="button" className="home-kpi-open" onClick={() => onOpen(reportId)}
-        aria-label={figuresText ? `Open ${label} report: ${figuresText}` : `Open ${label} report`}>
+        aria-label={openLabel}>
         <span className="kpi-label home-kpi-label">{label}</span>
         <span className="home-kpi-arrow" aria-hidden="true">›</span>
       </button>
@@ -206,22 +289,49 @@ function KpiCard({ label, reportId, state, noDates = false, selectedLabel = null
         </p>
       </>}
       {!state.loading && data && <>
-        {totals.length === 0 && <span className="home-kpi-value">—</span>}
-        {totals.map((item) => (
-          <span className="home-kpi-fig" key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin ?? ''}`}>
-            <span className="home-kpi-value" title={`Exact amount as returned: ${item.total} ${item.currency}`}>
-              {item.total} {item.currency}
-            </span>
-            <span className="home-kpi-sub">
-              {item.company_code} · {basisLabel(item.basis)}{item.origin ? ` · ${originLabel(item.origin)}` : ''} · {item.lines} lines
-            </span>
+        {singleCompany && primary && <>
+          <span className="home-kpi-value" title={`Exact amount as returned: ${primary.total} ${primary.currency}`}>
+            {compact}
           </span>
-        ))}
+          <span className="home-kpi-sub home-kpi-basis">
+            {singleLocalRow
+              ? `Company currency · ${primary.currency} · ${basisText}`
+              : `${basisLabel(primary.basis)} subtotal${primary.origin ? ` (${originLabel(primary.origin)})` : ''} · ${primary.currency} · ${basisText}`}
+          </span>
+        </>}
+        {singleCompany && !primary && ambiguousLocal && <>
+          <span className="home-kpi-reason">No single returned LOCAL row - see Details</span>
+          <span className="home-kpi-sub home-kpi-basis">
+            {localRows.length} LOCAL rows returned · {basisText}
+          </span>
+        </>}
+        {singleCompany && !primary && !ambiguousLocal && <>
+          <span className="home-kpi-value">—</span>
+          <span className="home-kpi-sub home-kpi-basis">{basisText}</span>
+        </>}
+        {!singleCompany && <>
+          <span className="home-kpi-reason">Group EUR not available for this selection</span>
+          <span className="home-kpi-sub home-kpi-basis">{currenciesText} · {basisText}</span>
+        </>}
         {readiness && <span className="home-kpi-status">{readiness}</span>}
         {data.not_published?.length > 0 && (
           <span className="home-kpi-status">Not published yet for: {data.not_published.join(', ')}</span>
         )}
-        <span className="home-kpi-meta">{coverageMeta(data, noDates, selectedLabel)}</span>
+        <details className="home-kpi-details">
+          <summary aria-label={`${label} details`}>Details</summary>
+          <div className="home-kpi-details-body">
+            {totals.length === 0 && <p className="home-kpi-none">No exact rows returned for this selection.</p>}
+            {totals.map((item) => (
+              <span className="home-kpi-fig" key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin ?? ''}`}>
+                <span className="home-kpi-exact">{item.total} {item.currency}</span>
+                <span className="home-kpi-sub">
+                  {item.company_code} · {basisLabel(item.basis)}{item.origin ? ` · ${originLabel(item.origin)}` : ''} · {item.lines} lines
+                </span>
+              </span>
+            ))}
+            <span className="home-kpi-meta">{coverageMeta(data, noDates, selectedLabel)}</span>
+          </div>
+        </details>
       </>}
     </article>
   );
@@ -328,54 +438,79 @@ function periodsWithGaps(sortedRows) {
   return result;
 }
 
-function TrendPoint({ row, style, colour, onOpen }) {
-  const label = `Open Fiscal Trend report: ${row.company_code} ${basisLabel(row.basis)} ${row.currency} `
-    + `${originLabel(row.origin)} ${periodLabel(row)}: ${row.total} ${row.currency}`;
-  return (
-    <button type="button" className="home-trend-point" style={{ ...style, borderColor: colour }}
-      title={`Exact amount as returned: ${row.total} ${row.currency}`} aria-label={label}
-      onClick={() => onOpen('fiscal-trend')} />
-  );
+const seriesLabel = (group) => `${group.company_code} · ${basisLabel(group.basis)} · ${group.currency} · ${originLabel(group.origin)}`;
+
+// One HomeChart series at a time: the selected series' returned periods, with
+// numbered gaps inside a fiscal year kept as null months (never zero). Values
+// stay the exact total strings returned by FiscalPeriodService.Periods.
+function chartRowsOf(group) {
+  return periodsWithGaps(group.rows).map((entry) => {
+    if (entry.unknown) {
+      return {
+        key: periodKey(entry),
+        label: periodLabel(entry),
+        value: null,
+        currency: group.currency,
+      };
+    }
+    const { row } = entry;
+    // Month and exact amount only: line counts belong to the Invoiced report's Rows.
+    return {
+      key: periodKey(row),
+      label: periodLabel(row),
+      value: row.total,
+      currency: row.currency,
+      fiscal_year: row.fiscal_year,
+      fiscal_period: row.fiscal_period,
+      company_code: row.company_code,
+      basis: row.basis,
+      origin: row.origin,
+    };
+  });
 }
 
-function TrendPanel({ state, onOpen, onRefresh, onLoadMore }) {
+function TrendPanel({ state, view, onRefresh, onLoadMore }) {
   const [mode, setMode] = useState('bars');
   const [currencyChoice, setCurrencyChoice] = useState('');
+  const [seriesChoice, setSeriesChoice] = useState('');
+  const [drillNotice, setDrillNotice] = useState('');
   const rows = state.data?.rows ?? [];
   const currencies = distinctInOrder(rows.map((row) => row.currency));
   const currency = currencies.includes(currencyChoice) ? currencyChoice : currencies[0];
   const selectedRows = currency ? rows.filter((row) => row.currency === currency) : [];
   const series = seriesGroups(selectedRows);
-  const scale = scaleOf(selectedRows.map((row) => row.total));
-  const largest = maxMagnitude(selectedRows.map((row) => row.total), scale);
-  const unionPeriods = [...new Map(selectedRows.map((row) => [periodKey(row), row])).values()]
-    .sort((left, right) => left.fiscal_year.localeCompare(right.fiscal_year) || left.fiscal_period - right.fiscal_period);
-  const unionIndex = new Map(unionPeriods.map((row, index) => [periodKey(row), index]));
-  const xHundredths = (index) => (unionPeriods.length <= 1 ? 5000n : 400n + BigInt(Math.round(9200 * index / (unionPeriods.length - 1))));
+  const activeSeries = series.find((group) => group.key === seriesChoice) ?? series[0] ?? null;
+  const chartRows = activeSeries ? chartRowsOf(activeSeries) : [];
 
-  // Line presentation: one polyline per consecutive run of a series, with a
-  // real button at every returned point (exact value in title and aria-label).
-  const lines = [];
-  if (mode === 'line') {
-    series.forEach((group, groupIndex) => {
-      let run = [];
-      const flush = () => {
-        if (run.length > 1) {
-          lines.push({
-            key: `${group.key}|${run[0].row.fiscal_year}|${run[0].row.fiscal_period}`,
-            colour: SERIES_COLOURS[groupIndex % SERIES_COLOURS.length],
-            points: run.map(({ row, index }) => `${formatPct(xHundredths(index))},${formatPct(10000n - yHundredths(row.total, largest, scale))}`).join(' '),
-          });
-        }
-        run = [];
-      };
-      unionPeriods.forEach((period, index) => {
-        const row = group.byPeriod.get(periodKey(period));
-        if (row) run.push({ row, index });
-        else flush();
-      });
-      flush();
-    });
+  function selectCurrency(next) {
+    setCurrencyChoice(next);
+    setDrillNotice('');
+  }
+
+  function selectSeries(next) {
+    setSeriesChoice(next);
+    setDrillNotice('');
+  }
+
+  // Every HomeChart point, bar and exact-table action uses this same drill:
+  // calendar-month fiscal periods open Invoiced Rows filtered to that month
+  // and the row's company, basis and currency. Special periods and months
+  // outside the applied global posting-date range show a plain reason instead.
+  function openMonth(chartRow) {
+    if (!chartRow || chartRow.value === null || chartRow.value === undefined) return;
+    const result = buildMonthDrill({
+      fiscal_year: chartRow.fiscal_year,
+      fiscal_period: chartRow.fiscal_period,
+      company_code: chartRow.company_code,
+      basis: chartRow.basis,
+      currency: chartRow.currency,
+    }, view ?? {});
+    if (!result.ok) {
+      setDrillNotice(result.reason);
+      return;
+    }
+    setDrillNotice('');
+    window.location.hash = result.hash;
   }
 
   return (
@@ -405,86 +540,32 @@ function TrendPanel({ state, onOpen, onRefresh, onLoadMore }) {
         <p role="status" className="home-status">No fiscal-period rows were returned for this scope. Amounts are unknown, not zero.</p>
       )}
       {state.data && rows.length > 0 && <>
-        <CurrencyChips label="Invoice trend currency" currencies={currencies} selected={currency} onSelect={setCurrencyChoice} />
-        <p className="home-series-legend">
-          {series.map((group, index) => (
-            <span key={group.key}>
-              <span className="home-dot" aria-hidden="true" style={{ background: SERIES_COLOURS[index % SERIES_COLOURS.length] }} />
-              {group.company_code} · {basisLabel(group.basis)} · {group.currency} · {originLabel(group.origin)}
-            </span>
-          ))}
-        </p>
-        {mode === 'line' && (
-          <div className="home-line-wrap">
-            <svg className="home-line-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-              {lines.map((line) => (
-                <polyline key={line.key} points={line.points} fill="none" style={{ stroke: line.colour }}
-                  strokeWidth="2" vectorEffect="non-scaling-stroke" />
+        <div className="home-trend-selectors">
+          <CurrencyChips label="Invoice trend currency" currencies={currencies} selected={currency} onSelect={selectCurrency} />
+          {series.length > 1 && (
+            <div className="chips home-trend-series" role="group" aria-label="Invoice trend series">
+              {series.map((group) => (
+                <button type="button" key={group.key}
+                  className={`chip${group.key === activeSeries?.key ? ' active' : ''}`}
+                  aria-pressed={group.key === activeSeries?.key}
+                  onClick={() => selectSeries(group.key)}>
+                  {seriesLabel(group)}
+                </button>
               ))}
-            </svg>
-            {selectedRows.map((row) => {
-              const groupIndex = series.findIndex((group) => group.key
-                === [row.company_code, row.basis, row.currency, row.origin].join('|'));
-              return (
-                <TrendPoint key={`${row.company_code}|${row.basis}|${row.currency}|${row.origin}|${periodKey(row)}`} row={row}
-                  colour={SERIES_COLOURS[groupIndex % SERIES_COLOURS.length]}
-                  style={{
-                    left: `${formatPct(xHundredths(unionIndex.get(periodKey(row))))}%`,
-                    top: `${formatPct(10000n - yHundredths(row.total, largest, scale))}%`,
-                  }}
-                  onOpen={onOpen} />
-              );
-            })}
-          </div>
-        )}
-        {mode === 'line' && unionPeriods.length > 0 && (
-          <p className="home-axis" aria-hidden="true">
-            <span>{periodLabel(unionPeriods[0])}</span>
-            <span>{periodLabel(unionPeriods[unionPeriods.length - 1])}</span>
-          </p>
-        )}
-        {mode === 'bars' && series.map((group, groupIndex) => (
-          <div className="home-series" key={group.key}>
-            <h3>{group.company_code} · {basisLabel(group.basis)} · {group.currency} · {originLabel(group.origin)}</h3>
-            <div className="home-bars">
-              {periodsWithGaps(group.rows).map((entry) => {
-                if (entry.unknown) {
-                  return (
-                    <div className="home-bar-row home-bar-gap" key={`${group.key}|${entry.fiscal_year}|${entry.fiscal_period}`}>
-                      <span className="home-bar-label">{periodLabel(entry)}</span>
-                      <span>No row returned · unknown</span>
-                      <span aria-hidden="true" />
-                    </div>
-                  );
-                }
-                const { row } = entry;
-                const negative = String(row.total).startsWith('-') && row.total !== '0';
-                const exact = `Exact amount as returned: ${row.total} ${row.currency}`;
-                return (
-                  <button type="button" className="home-bar-row" key={`${group.key}|${periodKey(row)}`}
-                    title={exact}
-                    aria-label={`${periodLabel(row)} ${row.total} ${row.currency}. Open the Fiscal Trend report: `
-                      + `${group.company_code} ${basisLabel(group.basis)} ${group.currency} ${originLabel(group.origin)}.`}
-                    onClick={() => onOpen('fiscal-trend')}>
-                    <span className="home-bar-label">{periodLabel(row)}</span>
-                    <span className="home-bar-track" aria-hidden="true">
-                      <span className={`home-bar-fill${negative ? ' negative' : ''}`}
-                        style={{ width: `${barWidthPct(row.total, largest, scale)}%`, background: SERIES_COLOURS[groupIndex % SERIES_COLOURS.length] }} />
-                    </span>
-                    <span className="home-bar-value">{' '}{row.total} {row.currency}</span>
-                  </button>
-                );
-              })}
             </div>
-          </div>
-        ))}
-        <p className="home-table-hint">Focus the table and use arrow keys to scroll on narrow screens.</p>
-        <ExactTable label="Exact invoice trend rows"
-          caption={`Exact fiscal period amounts for the selected ${currency} currency, as returned by the Fiscal periods service`}
-          columns={[['company_code', 'Company'], ['fiscal_year', 'Fiscal year'], ['fiscal_period', 'Period'],
-            ['basis', 'Basis'], ['currency', 'Currency'], ['origin', 'Origin'], ['total', 'Exact amount'], ['lines', 'Lines']]}
-          rows={selectedRows}
-          rowKey={(row) => `${row.company_code}|${row.fiscal_year}|${row.fiscal_period}|${row.basis}|${row.currency}|${row.origin}`} />
+          )}
+        </div>
+        {activeSeries && <>
+          <h3 className="home-trend-series-title">{seriesLabel(activeSeries)}</h3>
+          <HomeChart
+            rows={chartRows}
+            mode={mode}
+            currency={activeSeries.currency}
+            onOpen={openMonth}
+            emptyReason="No fiscal-period amounts in this series. Amounts are unknown, not zero."
+          />
+          {drillNotice && <p role="status" className="home-status home-trend-drill-note">{drillNotice}</p>}
+        </>}
         {state.data.more && (
           <button type="button" className="home-more" disabled={state.loadingMore} onClick={onLoadMore}>
             {state.loadingMore ? 'Loading periods…' : 'Load more periods'}
@@ -659,12 +740,13 @@ function CompanyPanel({ pair, onOpen, onRefresh }) {
   );
 }
 
-function readHiddenPanels() {
+// Accessing window.localStorage itself can throw when storage is blocked; the
+// home-layout helpers accept a missing or throwing store and fall back safely.
+function browserStorage() {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(HIDDEN_KEY) ?? '[]');
-    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+    return window.localStorage;
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -685,18 +767,27 @@ function areaList(areas) {
 
 const EMPTY_SUMMARY = { loading: true, data: null, error: null };
 
-export function HomePage({ view, onNavigate, areas, needsYouCount }) {
+export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) {
   const [reload, setReload] = useState(0);
   const [invoicedPair, setInvoicedPair] = useState({ loading: true, data: null, spend: null, spendError: null, error: null });
   const [paid, setPaid] = useState({ ...EMPTY_SUMMARY });
   const [committed, setCommitted] = useState({ ...EMPTY_SUMMARY });
   const [openCommitment, setOpenCommitment] = useState({ ...EMPTY_SUMMARY });
   const [trend, setTrend] = useState({ loading: true, loadingMore: false, data: null, error: null });
-  const [hiddenPanels, setHiddenPanels] = useState(readHiddenPanels);
+  const storageKey = orderStorageKey();
+  const [order, setOrder] = useState(() => loadOrder(browserStorage(), storageKey).order);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [draftOrder, setDraftOrder] = useState(order);
+  const [layoutStatus, setLayoutStatus] = useState(LAYOUT_NOTE);
+  const customizeTrigger = useRef(null);
+  const customizeDialog = useRef(null);
+  const pendingMoveFocus = useRef(null);
   const trendController = useRef(null);
 
   const companies = view?.companies ?? '';
   const hasScope = Boolean(companies);
+  const companyCodes = companies === 'all' ? [] : companies.split(',').map((code) => code.trim()).filter(Boolean);
+  const singleCompany = hasScope && companies !== 'all' && companyCodes.length === 1;
   const selectedLabel = view?.from && view?.to ? `${view.from} to ${view.to}` : null;
   const appliedCompanies = companies === 'all' ? 'All accessible companies' : companies.split(',').join(', ');
   const refreshAll = () => setReload((value) => value + 1);
@@ -795,26 +886,67 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
     }
   }
 
-  const showPanel = (id) => !hiddenPanels.includes(id);
-  function togglePanel(id, visible) {
-    const next = visible ? hiddenPanels.filter((item) => item !== id) : [...hiddenPanels, id];
-    setHiddenPanels(next);
-    try {
-      window.localStorage.setItem(HIDDEN_KEY, JSON.stringify(next));
-    } catch {
-      // Layout only: if storage is unavailable the toggle still applies now.
-    }
+  const needsYouVisible = needsYouCount > 0;
+
+  // Customize Home dialog: draft order only; Save applies and persists it,
+  // while Cancel, Close and Escape discard the draft. Reordering only moves
+  // the existing sections (same React keys), so no measure is refetched and
+  // the shell scope and in-panel filters are untouched.
+  function openCustomize() {
+    setDraftOrder([...order]);
+    setLayoutStatus(LAYOUT_NOTE);
+    setCustomizeOpen(true);
   }
 
-  const needsYouVisible = needsYouCount > 0;
-  const panelChoices = [
-    { id: 'kpis', label: 'Key figures' },
-    { id: 'trend', label: 'Invoice trend' },
-    { id: 'supplier', label: 'Spend by supplier class' },
-    { id: 'company', label: 'Invoiced by company' },
-    ...(needsYouVisible ? [{ id: 'needs', label: 'Needs you' }] : []),
-    { id: 'areas', label: 'Business areas' },
-  ];
+  function closeCustomize() {
+    setCustomizeOpen(false);
+    if (customizeDialog.current?.open) customizeDialog.current.close();
+    customizeTrigger.current?.focus();
+  }
+
+  function moveDraft(id, direction) {
+    const from = draftOrder.indexOf(id);
+    const to = from + direction;
+    if (from === -1 || to < 0 || to >= draftOrder.length) return;
+    const next = moveSection(draftOrder, id, direction);
+    pendingMoveFocus.current = { id, direction };
+    setDraftOrder(next);
+    setLayoutStatus(`${SECTION_LABELS[id]} is now position ${to + 1} of ${next.length}`);
+  }
+
+  function resetDraft() {
+    setDraftOrder([...DEFAULT_ORDER]);
+    setLayoutStatus(DEFAULT_LAYOUT_NOTE);
+  }
+
+  function saveLayout() {
+    const next = normalizeOrder(draftOrder);
+    setOrder(next);
+    const storage = browserStorage();
+    if (next.every((id, index) => id === DEFAULT_ORDER[index])) clearOrder(storage, storageKey);
+    else saveOrder(storage, storageKey, next);
+    closeCustomize();
+  }
+
+  useEffect(() => {
+    if (!customizeOpen) return;
+    const dialog = customizeDialog.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, [customizeOpen]);
+
+  // After a move, keep focus on that row's enabled move button: the same
+  // direction when still enabled, else the other enabled button at the edge.
+  useEffect(() => {
+    if (!customizeOpen || !pendingMoveFocus.current) return;
+    const { id, direction } = pendingMoveFocus.current;
+    pendingMoveFocus.current = null;
+    const dialog = customizeDialog.current;
+    if (!dialog) return;
+    const buttons = [...dialog.querySelectorAll(`button[data-move="${id}"]`)];
+    const target = buttons.find((button) => Number(button.dataset.direction) === direction && !button.disabled)
+      ?? buttons.find((button) => !button.disabled);
+    target?.focus();
+  }, [customizeOpen, draftOrder]);
 
   if (!hasScope) {
     return (
@@ -827,6 +959,7 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
               <h1>Financial overview</h1>
             </div>
           </header>
+          {filterBar}
           <section className="card home-panel" aria-label="Choose a scope">
             <h2>Choose a scope to continue</h2>
             <p className="home-status">
@@ -848,85 +981,138 @@ export function HomePage({ view, onNavigate, areas, needsYouCount }) {
             <p className="eyebrow">HOME</p>
             <h1>Financial overview</h1>
             <p className="home-scope-line">
-              <strong>Applied companies:</strong> {appliedCompanies}. Invoiced, Paid and Committed use the
-              selected posting dates ({selectedLabel ?? 'No posting-date range selected'}); Open Commitment and
-              fiscal periods are date-free, and their coverage is shown in each panel. Each measure has its
-              own version. There is no shared cross-service snapshot.
+              <strong>Applied companies:</strong> {appliedCompanies}. Selected date range: {selectedLabel ?? 'none'}.
             </p>
             <p className="home-scope-line" role="note"><strong>Synthetic data · not reconciled or certified to SAP.</strong></p>
           </div>
+          <button type="button" className="btn home-customize-trigger" ref={customizeTrigger}
+            onClick={openCustomize}>Customize Home</button>
         </header>
+        {filterBar}
 
-        {showPanel('kpis') && (
-          <section className="home-kpis" aria-label="Key figures">
-            <h2 className="visually-hidden">Key figures</h2>
-            <KpiCard label="Invoiced" reportId="invoiced"
-              state={{ loading: invoicedPair.loading, data: invoicedPair.data, error: invoicedPair.error }}
-              selectedLabel={selectedLabel} onOpen={onOpen} onRefresh={refreshAll} />
-            <KpiCard label="Paid" reportId="paid" state={paid}
-              selectedLabel={selectedLabel} onOpen={onOpen} onRefresh={refreshAll} />
-            <KpiCard label="Committed" reportId="committed" state={committed}
-              selectedLabel={selectedLabel} onOpen={onOpen} onRefresh={refreshAll} />
-            <KpiCard label="Open commitment" reportId="open-commitment" state={openCommitment} noDates
-              onOpen={onOpen} onRefresh={refreshAll} />
-          </section>
-        )}
+        {order.map((id) => {
+          if (id === 'figures') {
+            return (
+              <section className="home-kpis" aria-label="Key figures" data-home-section="figures" key={id}>
+                <h2 className="visually-hidden">Key figures</h2>
+                <KpiCard label="Invoiced" reportId="invoiced" dateBasis="posting dates"
+                  state={{ loading: invoicedPair.loading, data: invoicedPair.data, error: invoicedPair.error }}
+                  selectedLabel={selectedLabel} singleCompany={singleCompany}
+                  onOpen={onOpen} onRefresh={refreshAll} />
+                <KpiCard label="Paid" reportId="paid" state={paid} dateBasis="event month"
+                  selectedLabel={selectedLabel} singleCompany={singleCompany}
+                  onOpen={onOpen} onRefresh={refreshAll} />
+                <KpiCard label="Committed" reportId="committed" state={committed} dateBasis="PO document date"
+                  selectedLabel={selectedLabel} singleCompany={singleCompany}
+                  onOpen={onOpen} onRefresh={refreshAll} />
+                <KpiCard label="Open Commitment" reportId="open-commitment" state={openCommitment}
+                  dateBasis="no date range applies" noDates singleCompany={singleCompany}
+                  onOpen={onOpen} onRefresh={refreshAll} />
+              </section>
+            );
+          }
+          if (id === 'insights') {
+            return (
+              <div data-home-section="insights" key={id}>
+                <div className="home-chart-grid">
+                  <TrendPanel state={trend} view={view} onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
+                  <DonutPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
+                </div>
+                <CompanyPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
+              </div>
+            );
+          }
+          if (id === 'attention') {
+            // Needs you keeps its existing published-check count gate; the
+            // section wrapper still participates in the order when its
+            // content is gated off (no visible panel when no count).
+            return (
+              <div data-home-section="attention" key={id} hidden={!needsYouVisible}>
+                {needsYouVisible && (
+                  <section className="card home-panel" aria-label="Needs you">
+                    <h2>Needs you</h2>
+                    <p className="home-needs-count">{needsYouCount}</p>
+                    <p className="home-note">
+                      {needsYouCount === 1 ? 'published check needs attention.' : 'published checks need attention.'}
+                    </p>
+                    <button type="button" className="btn" onClick={() => onOpen('needs')}>View Needs you</button>
+                  </section>
+                )}
+              </div>
+            );
+          }
+          return (
+            <section className="card home-panel" aria-label="Business areas" data-home-section="areas" key={id}>
+              <h2>Business areas</h2>
+              <div className="home-areas">
+                {areaList(areas).map((area) => (
+                  // No aria-label: the content names the button with its visible
+                  // name, blurb and "Open area overview" action, so
+                  // label-content-name-mismatch cannot object to the visible "›".
+                  <button type="button" className="card hoverable home-area" key={area.id}
+                    onClick={() => onOpen(`area:${area.id}`)}>
+                    <span className="home-area-name">{area.name}</span>
+                    {area.blurb && <span className="home-area-blurb"> {area.blurb}</span>}
+                    <span className="home-area-open"> Open area <span aria-hidden="true">›</span><span className="visually-hidden"> overview</span></span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          );
+        })}
 
-        {showPanel('trend') && (
-          <TrendPanel state={trend} onOpen={onOpen} onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
-        )}
-
-        {showPanel('supplier') && (
-          <DonutPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
-        )}
-
-        {showPanel('company') && (
-          <CompanyPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
-        )}
-
-        {needsYouVisible && showPanel('needs') && (
-          <section className="card home-panel" aria-label="Needs you">
-            <h2>Needs you</h2>
-            <p className="home-needs-count">{needsYouCount}</p>
-            <p className="home-note">
-              {needsYouCount === 1 ? 'published check needs attention.' : 'published checks need attention.'}
-            </p>
-            <button type="button" className="btn" onClick={() => onOpen('needs')}>View Needs you</button>
-          </section>
-        )}
-
-        {showPanel('areas') && (
-          <section className="card home-panel" aria-label="Business areas">
-            <h2>Business areas</h2>
-            <div className="home-areas">
-              {areaList(areas).map((area) => (
-                // No aria-label: the content names the button with its visible
-                // name, blurb and "Open area overview" action, so
-                // label-content-name-mismatch cannot object to the visible "›".
-                <button type="button" className="card hoverable home-area" key={area.id}
-                  onClick={() => onOpen(`area:${area.id}`)}>
-                  <span className="home-area-name">{area.name}</span>
-                  {area.blurb && <span className="home-area-blurb"> {area.blurb}</span>}
-                  <span className="home-area-open"> Open area <span aria-hidden="true">›</span><span className="visually-hidden"> overview</span></span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        <details className="card home-customise">
-          <summary>Customise panels</summary>
-          <p className="home-customise-note">Layout only. Hidden panels stay hidden on this device.</p>
-          <div className="home-customise-grid">
-            {panelChoices.map((panel) => (
-              <label key={panel.id}>
-                <input type="checkbox" checked={showPanel(panel.id)}
-                  onChange={(event) => togglePanel(panel.id, event.target.checked)} />
-                Show {panel.label}
-              </label>
-            ))}
-          </div>
+        <details className="home-scope-details">
+          <summary>How this page is scoped</summary>
+          <p>
+            Invoiced uses posting dates, Paid uses event month and Committed uses PO document date; Open
+            Commitment and fiscal periods are date-free, and their coverage is shown in each panel. Each
+            measure has its own version. There is no shared cross-service snapshot.
+          </p>
         </details>
+
+        {customizeOpen && (
+          <dialog ref={customizeDialog} className="home-dialog" aria-labelledby="home-customize-title"
+            onCancel={(event) => { event.preventDefault(); closeCustomize(); }}>
+            <div className="home-dialog-head">
+              <div>
+                <h2 id="home-customize-title">Customize Home</h2>
+                <p className="home-dialog-note">Move any section up or down. Your scope and filters stay as they are.</p>
+              </div>
+              <button type="button" className="home-dialog-close" onClick={closeCustomize}>Close</button>
+            </div>
+            <ol className="home-order-list">
+              {draftOrder.map((id, index) => (
+                <li className="home-order-row" key={id}>
+                  <span className="home-order-name">
+                    <span className="home-order-num" aria-hidden="true">{index + 1}</span>
+                    {SECTION_LABELS[id]}
+                  </span>
+                  <span className="home-order-actions">
+                    <button type="button" data-move={id} data-direction="-1"
+                      aria-label={`Move ${SECTION_LABELS[id]} up`} disabled={index === 0}
+                      onClick={() => moveDraft(id, -1)}>
+                      <span aria-hidden="true">↑</span>
+                    </button>
+                    <button type="button" data-move={id} data-direction="1"
+                      aria-label={`Move ${SECTION_LABELS[id]} down`} disabled={index === draftOrder.length - 1}
+                      onClick={() => moveDraft(id, 1)}>
+                      <span aria-hidden="true">↓</span>
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <p className="home-dialog-status" role="status" aria-live="polite">{layoutStatus}</p>
+            <p className="home-dialog-note">Saved in this browser only.</p>
+            <div className="home-dialog-foot">
+              <button type="button" className="btn ghost" onClick={resetDraft}>Reset to default</button>
+              <span className="home-dialog-buttons">
+                <button type="button" className="btn ghost" onClick={closeCustomize}>Cancel</button>
+                <button type="button" className="btn primary" onClick={saveLayout}>Save layout</button>
+              </span>
+            </div>
+          </dialog>
+        )}
 
         <footer className="foot-note">
           <span>Synthetic data · not reconciled or certified to SAP</span>

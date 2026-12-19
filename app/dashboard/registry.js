@@ -559,6 +559,44 @@ export function entriesByArea(area) {
   return entries.filter((entry) => entry.area === area);
 }
 
+// Readiness states as the library and rail present them. A held or upcoming route is
+// never labelled or grouped as published.
+export const READINESS_STATUS = {
+  ready: { key: 'published', label: 'Published' },
+  held: { key: 'held', label: 'Held' },
+  upcoming: { key: 'upcoming', label: 'Upcoming' },
+};
+
+/** Status key and label for a readiness value; anything unknown is Upcoming. */
+export function readinessStatus(readiness) {
+  return READINESS_STATUS[readiness] ?? READINESS_STATUS.upcoming;
+}
+
+/**
+ * A page's readiness from the registry, by page object or id. A page with no registry
+ * entry is never treated as published: it resolves to 'upcoming'.
+ */
+export function pageReadiness(pageOrId) {
+  const id = typeof pageOrId === 'string' ? pageOrId : pageOrId?.id;
+  const readiness = typeof id === 'string' ? registryById.get(id)?.readiness : null;
+  return readiness === 'ready' || readiness === 'held' ? readiness : 'upcoming';
+}
+
+/**
+ * Split registered report pages into published, held and upcoming groups from each page's
+ * registry readiness. Non-report entries are ignored. An optional lookup can replace the
+ * registry lookup (used by tests with synthetic pages).
+ */
+export function partitionReports(pages, readinessOf = pageReadiness) {
+  const groups = { published: [], held: [], upcoming: [] };
+  for (const page of Array.isArray(pages) ? pages : []) {
+    if (page?.kind !== 'report') continue;
+    const status = readinessStatus(readinessOf(page));
+    groups[status.key].push(page);
+  }
+  return groups;
+}
+
 const lookup = (value) => registryById.get(value) ?? byPath.get(value) ?? byAlias.get(value) ?? null;
 
 /**

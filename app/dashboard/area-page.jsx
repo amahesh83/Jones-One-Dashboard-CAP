@@ -194,7 +194,7 @@ const FETCHERS = {
         asOf: null,
         notPublished: [],
         readiness: null,
-        note: null,
+        note: 'Age buckets shown as returned · first 200 returned rows only · buckets are partial when more exist',
       },
     };
   },

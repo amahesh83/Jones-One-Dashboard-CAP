@@ -210,6 +210,8 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   await expect(ageingSummary.getByText('225.50')).toHaveCount(0);
   await expect(ageingSummary.getByText('-18.00')).toHaveCount(0);
   await expect(ageingSummary.getByRole('button', { name: 'Open ageing report — the Payables Ageing report' })).toBeVisible();
+  await expect(ageingSummary.locator('.area-footnote')).toContainText('first 200 returned rows only');
+  await expect(ageingSummary.locator('.area-footnote')).toContainText('buckets are partial when more exist');
   expect(record.ageingGroupsUrl).toContain('companies=S001');
   expect(record.ageingGroupsUrl).toContain('expected_version=41');
   expect(record.ageingGroupsUrl).toContain('top=200');
@@ -401,6 +403,71 @@ test('an unpublished source shows an honest dash with a reason, never zero', asy
   await expect(headline.getByText('0.00')).toHaveCount(0);
   // Other panels are independent of the unpublished one.
   await expect(page.getByRole('region', { name: 'Paid headline' })).toContainText('400.00');
+});
+
+test('Payables invoice ageing panel shows an honest empty state with no fake amounts', async ({ page }) => {
+  await routes(page);
+  await page.unroute('**/odata/v4/payables-ageing/Groups**');
+  await page.route('**/odata/v4/payables-ageing/Groups**', async (route) => route.fulfill({ json: { value: [] } }));
+  await page.goto('/#/area/payables');
+  await chooseScope(page);
+  const summary = page.getByRole('region', { name: 'Invoice ageing by bucket' });
+  await expect(summary.getByText('— No matching rows.')).toBeVisible();
+  await expect(summary.getByText(/No rows were returned for this selection/)).toBeVisible();
+  await expect(summary.getByText(/An empty result does not mean a zero amount/)).toBeVisible();
+  await expect(summary.locator('table')).toHaveCount(0);
+  await expect(summary.locator('.area-ageing-note')).toHaveCount(0);
+  await expect(summary.getByText(/150\.00|75\.50|-20\.00|225\.50/)).toHaveCount(0);
+  await expect(summary.getByText('0.00')).toHaveCount(0);
+});
+
+test('Payables invoice ageing panel shows the unpublished state independently', async ({ page }) => {
+  await routes(page);
+  await page.unroute('**/odata/v4/payables-ageing/Groups**');
+  await page.route('**/odata/v4/payables-ageing/Groups**', async (route) => route.fulfill({
+    status: 424,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Payables Ageing has not been published for this selection' } }),
+  }));
+  await page.goto('/#/area/payables');
+  await chooseScope(page);
+  const summary = page.getByRole('region', { name: 'Invoice ageing by bucket' });
+  await expect(summary.getByText('— Not published yet.')).toBeVisible();
+  await expect(summary.getByText(/No published data for this selection/)).toBeVisible();
+  await expect(summary.locator('table')).toHaveCount(0);
+  await expect(summary.getByText(/150\.00|75\.50|-20\.00|225\.50/)).toHaveCount(0);
+  await expect(summary.getByText('0.00')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Invoiced headline' }).getByText('1200.00')).toBeVisible();
+});
+
+test('Payables invoice ageing panel withholds values on version change and offers refresh', async ({ page }) => {
+  const record = await routes(page);
+  let failGroups = true;
+  await page.unroute('**/odata/v4/payables-ageing/Groups**');
+  await page.route('**/odata/v4/payables-ageing/Groups**', async (route) => {
+    record.ageingGroupsUrl = route.request().url();
+    if (failGroups) {
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published publication changed' } }),
+      });
+    }
+    return route.fulfill({ json: payablesAgeingGroups });
+  });
+  await page.goto('/#/area/payables');
+  await chooseScope(page);
+  const summary = page.getByRole('region', { name: 'Invoice ageing by bucket' });
+  await expect(summary.getByRole('alert')).toContainText('The data version changed while this panel was loading, so its previous values are withheld.');
+  await expect(summary.locator('table')).toHaveCount(0);
+  await expect(summary.getByText(/150\.00|75\.50|-20\.00|225\.50/)).toHaveCount(0);
+  await expect(summary.getByText('0.00')).toHaveCount(0);
+  failGroups = false;
+  await summary.getByRole('button', { name: 'Refresh' }).click();
+  await expect(summary.getByRole('row', { name: 'S001 DOCUMENT BHD 0-30 150.00 posting_date 2026-03-31 2' })).toBeVisible();
+  await expect(summary.locator('.area-footnote')).toContainText('first 200 returned rows only');
+  await expect(summary.locator('.area-footnote')).toContainText('buckets are partial when more exist');
+  expect(record.ageingGroupsUrl).toContain('expected_version=41');
 });
 
 test('without a scope every panel asks for one instead of loading figures', async ({ page }) => {

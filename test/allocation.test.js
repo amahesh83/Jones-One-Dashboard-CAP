@@ -166,7 +166,7 @@ test('allocation refuses orphan account rows and source-control count mismatches
 // The purchasing scenario's 4500000001/00010 line splits by QUANTITY over three account rows of
 // 33.375 each (company S001); one row's MENGE is mutated per case. The BHD/JPY rate must exist
 // for the line to be valued and its EKKN rows read at all.
-async function purchasingEkkn(t, mutate) {
+async function purchasingEkkn(t, mutate, options = {}) {
   const model = await cds.load(['db', 'srv']);
   const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
   db.model = cds.compile.for.nodejs(model);
@@ -174,9 +174,16 @@ async function purchasingEkkn(t, mutate) {
   const load_id = await loadSynthetic(db, 'purchasing');
   await db.run(cds.ql.INSERT.into('jod.raw.TCURF').entries({ load_id, source: 'synthetic', MANDT: '300',
     KURST: 'M', FCURR: 'BHD', TCURR: 'JPY', GDATU: '79739898', FFACT: 1, TFACT: 1 }));
-  if (mutate) {
-    const changed = await db.run(cds.ql.UPDATE('jod.raw.EKKN').set(mutate.set)
-      .where({ load_id, MANDT: '300', EBELN: '4500000001', EBELP: '00010', ...(mutate.zekkn ? { ZEKKN: mutate.zekkn } : {}) }));
+  if (options.company) {
+    // Relabel the buying company S001 (header and local-currency master) for the recorded BE01 report.
+    await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BUKRS: options.company })
+      .where({ load_id, MANDT: '300', BUKRS: 'S001' }));
+    await db.run(cds.ql.UPDATE('jod.raw.T001').set({ BUKRS: options.company })
+      .where({ load_id, MANDT: '300', BUKRS: 'S001' }));
+  }
+  for (const change of [].concat(mutate ?? [])) {
+    const changed = await db.run(cds.ql.UPDATE('jod.raw.EKKN').set(change.set)
+      .where({ load_id, MANDT: '300', EBELN: '4500000001', EBELP: '00010', ...(change.zekkn ? { ZEKKN: change.zekkn } : {}) }));
     assert.ok(changed >= 1, 'the account row was updated');
   }
   return { db, load_id };
@@ -228,6 +235,29 @@ test('a blank chosen weight refuses via the named blank-amount path, not the agg
   assert.deepEqual([error.records[0].company_code, error.records[0].table_name, error.records[0].field_name,
     error.records[0].document, error.records[0].item], ['S001', 'EKKN', 'MENGE', '4500000001', '00010-01']);
   assert.doesNotMatch(error.message, /PO line\(s\)/);
+});
+
+test('the strict rule refuses any zero or negative account share before rounding at the measure', () => {
+  const line = input.lines[0];
+  const base = { cost_center: 'CC10', wbs_element: '', gl_account: '600000' };
+  const withShares = (shares) => ({ ...line, shares: shares.map((share, index) => ({
+    ...base, account_line: String(index + 1).padStart(3, '0'), distribution: 'QUANTITY', share })) });
+  assert.throws(() => allocatePlanned([withShares(['1', '0', '1', '1'])], input.options), /positive shares required/);
+  assert.throws(() => allocatePlanned([withShares(['1', '-1', '1', '1'])], input.options), /positive shares required/);
+  assert.throws(() => allocatePlanned([withShares(['0', '0', '0', '0'])], input.options), /positive shares required/);
+});
+
+test('recorded BE01 case: one PO line with a zero and a negative quantity share refuses under the strict rule', async (t) => {
+  // Synthetic purchasing fixture relabelled to company BE01 (issue #58): 4500000001/00010 splits by
+  // QUANTITY over three account rows; one weight is zero and one is negative, the third is positive.
+  const { db, load_id } = await purchasingEkkn(t, [
+    { set: { MENGE: '0.000' }, zekkn: '01' },
+    { set: { MENGE: '-10.000' }, zekkn: '02' },
+  ], { company: 'BE01' });
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+  assert.equal(error.message, 'Allocation: 1 PO line(s) in company BE01 has an account line with no positive quantity share (QUANTITY split; rows positive 1 / zero 1 / negative 1 / blank 0; total weight positive; line conservation true)');
+  assertNoKeysOrSharesLeak(error.message);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id }))).length, 0);
 });
 
 test('a normal positive split still allocates exactly and conserves every line (FULL-07 case)', async (t) => {

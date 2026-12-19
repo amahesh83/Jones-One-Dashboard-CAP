@@ -26,13 +26,50 @@ The initial scope expressions, scope maintainers and optional IT scope are not s
 
 ## Non-positive share diagnostic (aggregates only; policy unchanged)
 
-Rule A4 still refuses a split whose chosen distribution (`SINGLE`/`PERCENT`/`QUANTITY`/`VALUE`, in that precedence) yields a zero or negative account-row weight. The refusal is not loosened: no equal split, no normalisation, no dropping of rows and nothing is moved to Unassigned. The treatment of zero/negative weights remains **OPEN for an owner/Finance decision** (handover P5); until that decision is recorded, the refusal stands and these tests stay.
+Rule A4 still refuses a split whose chosen distribution (`SINGLE`/`PERCENT`/`QUANTITY`/`VALUE`, in that precedence) yields a zero or negative account-row weight. The refusal is not loosened: no equal split, no normalisation, no dropping of rows and nothing is moved to Unassigned. **Owner decision 18 Dec: Option A - keep the strict refusal.** The treatment of zero/negative weights is decided: the strict rule is in force, no rule or code change is made, and these refusal tests stay. Option B below is kept only as a future design and is not approved.
 
 What changed is only the refusal's text in the load build (`buildAllocationFromLoad`). Instead of naming the PO line, the build now scans every selected line's chosen weights, aggregates the offending lines per company and distribution, and refuses once with counts only, for example:
 
 `Allocation: 2 PO line(s) in company S001 have an account line with no positive quantity share (QUANTITY split; rows positive 3 / zero 1 / negative 0 / blank 0; total weight positive; line conservation true)`
 
 Per company and distribution the diagnostic carries: the number of affected PO lines; the account-row counts by weight sign (positive / zero / negative / blank) over those lines; whether the summed chosen weight is positive, zero or negative (`total weight …`); and `line conservation true` when every affected line's chosen weights total positive (a positive proportional denominator), otherwise `false`. The message starts with `Allocation:` and names the offending distribution. It contains no PO number, line key, share, amount or currency — counts, the company code and the distribution kind only. A blank chosen weight never reaches this diagnostic: it refuses through the named `blank_amount_text` problem (`EKKN`, its field, company and line in the problem record), exactly as before. Which lines are selected and which are allocated is unchanged; a fully positive split allocates exactly as before.
+
+## Conditional zero-share rule: future Option B design (not approved, not implemented)
+
+The recorded #58 BE01 refusal is rule A4's strict refusal. It reproduces on the synthetic `purchasing`
+fixture relabelled to company BE01 (PO line 4500000001/00010, QUANTITY weights `0`, `-10`, `33.375`,
+total positive): the build refuses before writing with
+`Allocation: 1 PO line(s) in company BE01 has an account line with no positive quantity share (QUANTITY split; rows positive 1 / zero 1 / negative 1 / blank 0; total weight positive; line conservation true)`.
+Code audit of the current strict path found no demonstrated defect in rounding, share emission or scope
+filtering: the refusal is the deliberate A4 guard, and there is no SAP-evidence gate to admit a zero share.
+**Owner decision 18 Dec: Option A - the strict refusal stays in force.** Option B below is a future design
+only, not approved and not implemented; revisit it only with per-line SAP evidence.
+
+The earlier conditional proposal ("a zero share may carry zero only if SAP evidence confirms no value, the
+split carries the full value, and the line stays visible; otherwise the strict rule applies") would need
+all of the following. It applies to a **zero chosen weight only** and is not implemented or approved.
+Option B would also require `srv/core-allocation.ts` (outside this evidence slice), because its pre-build
+diagnostic refuses a zero weight before the pure measure is called.
+
+| Rule | Exact requirement |
+|---|---|
+| Z1 Evidence gate | Only an account line whose chosen weight is exactly zero may be considered, and only when recorded SAP evidence for that source account assignment confirms there is no value to carry. Missing/unrecorded evidence, a blank weight or a malformed weight never qualifies. |
+| Z2 Positive denominator | The line's chosen weights must total greater than zero from positive shares (distribution precedence unchanged: SINGLE, PERCENT total 100, QUANTITY total > 0, else VALUE). An all-zero split has no denominator and stays refused. Any negative weight stays refused, even when the total is positive or evidence exists. |
+| Z3 Distribution | SINGLE is unchanged (one account line, share 1; no zero case). PERCENT still requires shares totalling exactly 100. QUANTITY and VALUE accept a mixed zero+positive split only under Z1. |
+| Z4 Carry and rounding | The embedded line's signed amount `A` at currency precision `p` is split half-even per positive share: `round_half_even(A * w / W, p)` where `W` is the positive total weight. A zero share contributes exactly `0` at `p` decimals. The residue `R = A - sum(parts)` is added to the largest raw share (first `account_line` on a tie), which is positive, so a zero share never receives residue. Sum of emitted share amounts equals signed `A` exactly. |
+| Z5 No workaround | Full value is carried by the positive shares; no normalization, equal split, dropped row or move to Unassigned. Line and group `source_total` equal `allocated_total`. |
+| Z6 Visibility | Every account line of the split is emitted once in `account_line` order, including the zero-share row, with its `account_line`, cost centre/WBS, G/L account and category. Its amount is zero text at `p` decimals (`0.000` BHD, `0` JPY). It counts in `account_row_count` and `allocated_share_count`, not `unassigned_line_count`. Saved scopes match it like any row: a matching scope returns the zero-amount row, it is never silently hidden. |
+| Z7 Unchanged refusals | Blank chosen weight stays the named `blank_amount_text` problem on EKKN; malformed stays `malformed_value`; account lines lacking G/L or cost centre/WBS, inconsistent distributions, duplicate lines/accounts and control-count/source-total mismatches refuse as before. |
+
+Edge cases: **all-zero shares** refuse (Z2; no equal split); **mixed zero+positive** admits only the zero
+rows with evidence, zero carries zero and positives carry all of `A` (for example QUANTITY `0`, `33.375`,
+`33.375` on `100.125` BHD gives `0.000`, `50.063`, `50.062` after half-even and residue to the largest
+first-tied share); **negative share** refuses even in a positive-total split, mixed with zero or alone;
+**rounding residue** follows the largest positive raw share, first account line on a tie, never a zero
+share; a **positive weight that rounds to `0.00`** (such as `1` share of `0.01` among many) is ordinary
+positive-weight rounding, not a zero share; a **negative signed PO amount** with positive shares keeps the
+pinned reference half-even/remainder behavior (individual sign flip remains proposed only); a **zero
+signed amount** with positive shares yields zero amounts as today.
 
 ## Parity and evidence
 

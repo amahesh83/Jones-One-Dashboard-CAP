@@ -65,6 +65,16 @@ export const AREAS = [
             { title: 'Invoice origin (PO / No PO)', reportId: 'invoiced', call: 'invoiced-summary', kind: 'summaryCurrency', definitionId: 'invoiced' },
             { title: 'Paid by currency', reportId: 'paid', call: 'paid-summary', kind: 'summaryCurrency', definitionId: 'paid' },
           ],
+          supporting: [
+            {
+              label: 'Invoice ageing by bucket',
+              reportId: 'payables-ageing',
+              call: 'ageing-buckets',
+              kind: 'ageingBuckets',
+              definitionId: 'payables-ageing',
+              source: 'Service: payables-ageing/Groups',
+            },
+          ],
         },
         {
           id: 'open-invoice-ageing',
@@ -208,7 +218,7 @@ export const AREAS = [
         {
           id: 'company-comparison',
           title: 'Company comparison',
-          description: 'Invoiced totals by company and the fiscal period trend are read from separate services, each with its own data version and amount basis. They are shown side by side and never added together; no consolidated Group EUR amount is calculated here.',
+          description: 'Invoiced totals by company and the fiscal period trend are read from separate services, each with its own data version and amount basis. They are shown side by side and never added together.',
           definitionIds: ['invoiced-by-company', 'fiscal-trend'],
           figures: [
             {

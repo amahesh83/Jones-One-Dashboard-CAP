@@ -40,9 +40,11 @@ service PoAgeingService {
     bucket          : String(8);
     open_commitment : String(64);
     lines           : Integer;
+    total_lines     : Integer;
+    truncated       : Boolean;
     coverage        : Coverage;
     rows            : many LineRow;
   }
 
-  function detail(companies : String, group : String, expected_version : Integer) returns Detail;
+  function detail(companies : String, group : String, expected_version : Integer, skip : Integer, top : Integer) returns Detail;
 }

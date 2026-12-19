@@ -65,6 +65,23 @@ const supplierSpend = {
     ],
   }],
 };
+const payablesAgeingCoverage = {
+  value: [{
+    version: 41, company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD',
+    age_basis: 'posting_date', as_of: '2026-03-31',
+    source_rows: 4, open_rows: 3, cleared_rows: 1, eligible_rows: 3, zero_open_rows: 0,
+  }],
+};
+const payablesAgeingGroups = {
+  value: [
+    { version: 41, company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', bucket: '0-30',
+      age_basis: 'posting_date', as_of: '2026-03-31', total_text: '150.00', line_count: 2 },
+    { version: 41, company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', bucket: '31-60',
+      age_basis: 'posting_date', as_of: '2026-03-31', total_text: '75.50', line_count: 1 },
+    { version: 41, company_code: 'S001', basis: 'LOCAL', currency: 'JPY', bucket: '91+',
+      age_basis: 'posting_date', as_of: '2026-03-31', total_text: '-20.00', line_count: 1 },
+  ],
+};
 
 async function routes(page, { onInvoiced } = {}) {
   const record = {};
@@ -110,10 +127,12 @@ async function routes(page, { onInvoiced } = {}) {
     await route.fulfill({ json: dpcGroups });
   });
   await page.route('**/odata/v4/payables-ageing/Coverage**', async (route) => {
-    await route.fulfill({ json: { value: [] } });
+    record.ageingCoverageUrl = route.request().url();
+    await route.fulfill({ json: payablesAgeingCoverage });
   });
   await page.route('**/odata/v4/payables-ageing/Groups**', async (route) => {
-    await route.fulfill({ json: { value: [] } });
+    record.ageingGroupsUrl = route.request().url();
+    await route.fulfill({ json: payablesAgeingGroups });
   });
   return record;
 }
@@ -177,6 +196,25 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   await expect(paid.getByText('How this is calculated')).toBeVisible();
   await expect(frontDoor.getByRole('button', { name: /Open report — the Invoiced report/ })).toBeVisible();
   await expect(frontDoor.getByRole('button', { name: /Open report — the Paid report/ })).toBeVisible();
+
+  // The still-open supplier invoice question is answered from the same Payables Ageing read
+  // the report uses: exact buckets stay separate, basis and as-of are verbatim, no total or
+  // due/overdue claim is invented.
+  const ageingSummary = frontDoor.getByRole('region', { name: 'Invoice ageing by bucket' });
+  await expect(ageingSummary.getByRole('heading', { name: 'Invoice ageing by bucket' })).toBeVisible();
+  await expect(ageingSummary.getByRole('row', { name: 'S001 DOCUMENT BHD 0-30 150.00 posting_date 2026-03-31 2' })).toBeVisible();
+  await expect(ageingSummary.getByRole('row', { name: 'S001 DOCUMENT BHD 31-60 75.50 posting_date 2026-03-31 1' })).toBeVisible();
+  await expect(ageingSummary.getByRole('row', { name: 'S001 LOCAL JPY 91+ -20.00 posting_date 2026-03-31 1' })).toBeVisible();
+  await expect(ageingSummary.getByText(/no combined total is calculated/i)).toBeVisible();
+  await expect(ageingSummary.getByText(/due|overdue/i)).toHaveCount(0);
+  await expect(ageingSummary.getByText('225.50')).toHaveCount(0);
+  await expect(ageingSummary.getByText('-18.00')).toHaveCount(0);
+  await expect(ageingSummary.getByRole('button', { name: 'Open ageing report — the Payables Ageing report' })).toBeVisible();
+  expect(record.ageingGroupsUrl).toContain('companies=S001');
+  expect(record.ageingGroupsUrl).toContain('expected_version=41');
+  expect(record.ageingGroupsUrl).toContain('top=200');
+  await expect(page.locator('.area-page-note')).toHaveCount(1);
+  await expect(page.getByText(/Dashboard dates are not applied/i)).toHaveCount(1);
 
   const trend = frontDoor.getByRole('region', { name: 'Invoice trend by fiscal period' });
   await expect(trend.getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
@@ -256,8 +294,28 @@ test('Payables area shows headline, KPIs, charts and report links for a scope', 
   await expect(page.getByRole('region', { name: 'Invoiced headline' }).getByText('1200.00')).toBeVisible();
   await page.addScriptTag({ content: axe.source });
   const layout = page.locator('.area-layout');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const desktop = await page.evaluate(() => {
+    const doc = globalThis.document;
+    const grid = doc.querySelector('.area-figures');
+    const invoiced = doc.querySelector('[aria-label="Invoiced headline"]');
+    const band = invoiced?.querySelector('.headline-band');
+    const amount = invoiced?.querySelector('.area-headline-amount');
+    return {
+      gridWidth: grid?.clientWidth ?? 0,
+      bandWidth: band?.clientWidth ?? 0,
+      overflow: doc.documentElement.scrollWidth - doc.documentElement.clientWidth,
+      amountWhiteSpace: amount ? globalThis.getComputedStyle(amount).whiteSpace : null,
+    };
+  });
+  expect(desktop.bandWidth).toBeGreaterThanOrEqual(desktop.gridWidth - 2);
+  expect(desktop.overflow, 'at 1440px').toBeLessThanOrEqual(0);
+  expect(desktop.amountWhiteSpace).toBe('nowrap');
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth
+      - globalThis.document.documentElement.clientWidth),
+    `page overflow at ${width}px`).toBeLessThanOrEqual(0);
     expect(await layout.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(await layout.evaluate((el) => el.clientWidth));
     const violations = await layout.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
     expect(violations, `at ${width}px`).toEqual([]);
@@ -349,7 +407,9 @@ test('without a scope every panel asks for one instead of loading figures', asyn
   await routes(page);
   await page.goto('/#/area/payables');
   await expect(page.getByRole('heading', { level: 1, name: 'Payables' })).toBeVisible();
+  await expect(page.locator('.area-scope-notice')).toHaveCount(1);
   await expect(page.getByText('Choose a scope to continue.').first()).toBeVisible();
+  await expect(page.locator('.area-scope-notice').locator('strong')).toHaveText('Choose a scope to continue.');
   await expect(page.getByRole('region', { name: 'Detailed reports' })
     .getByRole('button', { name: 'Open Invoiced report' })).toBeVisible();
 });
@@ -593,6 +653,8 @@ test('Group finance shows Company comparison with both services, unavailable con
   const frontDoor = page.getByRole('region', { name: 'Company comparison' });
   await expect(frontDoor.getByRole('heading', { level: 2, name: 'Company comparison' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Group finance key figures' })).toHaveCount(0);
+  await expect(frontDoor.getByText(/Group EUR/i)).toHaveCount(1);
+  await expect(page.getByText(/Dashboard dates are not applied/i)).toHaveCount(1);
   const description = frontDoor.locator('.area-section-desc');
   await expect(description).toContainText('Invoiced totals by company and the fiscal period trend are read from separate services');
   await expect(description).toContainText('Invoiced totals for each company from the invoiced summary');

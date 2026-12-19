@@ -55,7 +55,7 @@ test('CASH_PAYMENT entry on a non-ZP/KZ document is not counted today', () => {
   assert.equal(classifyPaidRow(row({ entry_type: 'CASH_PAYMENT', document_type: 'AB' })), undefined);
 });
 
-test('posting key 21 is NON_CASH_21 today on any non-ZR document and entry type', () => {
+test('posting key 21 is NON_CASH_21 today on non-ZR documents for CREDIT_OFFSET, CASH_PAYMENT and CLEARING entries', () => {
   for (const document_type of ['AB', 'ZP', 'KZ', 'SA']) {
     for (const entry_type of ['CREDIT_OFFSET', 'CASH_PAYMENT', 'CLEARING']) {
       const debit = row({ document_type, entry_type, posting_key: '21', debit_credit: 'S' });
@@ -83,8 +83,10 @@ test('clearing row on a ZP document is UNCLASSIFIED today (reference skips the c
   assertClass(row({ entry_type: 'CLEARING', document_type: 'ZP', posting_key: '25', debit_credit: 'H' }), 'UNCLASSIFIED', 1);
 });
 
-// Candidate pattern (#58): reversed payment row (reversal Y) for VENDOR_PAYMENT.
-test('reversed ZP cash-payment row is VENDOR_PAYMENT with sign -1 today (reference skips reversed-payment clearings - #58)', () => {
+// Candidate pattern (#58): reversed payment row (reversal Y) for VENDOR_PAYMENT. The row contract
+// carries the reversal flag directly (no reversal-pair link), so a ZP cash-payment row with
+// reversal Y stands in for a vendor reversal; the reference emits a negative VENDOR_PAYMENT event too.
+test('reversed ZP cash-payment row is VENDOR_PAYMENT with sign -1 today (same negative sign as the reference vendor reversal - #58)', () => {
   assertClass(row({ entry_type: 'CASH_PAYMENT', document_type: 'ZP', reversal: 'Y' }), 'VENDOR_PAYMENT', -1);
 });
 

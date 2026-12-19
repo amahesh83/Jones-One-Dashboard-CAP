@@ -1,4 +1,4 @@
-// Pure helpers for the Home invoice-trend chart primitive.
+﻿// Pure helpers for the Home invoice-trend chart primitive.
 //
 // No React, no DOM, no external chart library. Money stays an exact decimal
 // string: parsing and magnitude comparison use BigInt only, never Number on a
@@ -67,6 +67,40 @@ export function formatDecimal(unscaled, scale, options = {}) {
   return fraction ? `${sign}${whole}.${fraction}` : `${sign}${whole}`;
 }
 
+// Compact display text for one y-axis tick only. Ordinary values below 1,000
+// stay as returned; longer magnitudes round half-up to two decimals at k/m/b/t
+// using BigInt only, so a long exact label (22008067.690000) cannot widen or
+// clip the plot. The exact returned value stays in the chart table and point
+// aria labels; this helper never feeds a data value or total.
+export function compactTickLabel(label) {
+  const parsed = parseDecimal(label);
+  if (!parsed) return String(label ?? '');
+  if (parsed.magnitude === 0n) return '0';
+  const suffixes = ['', 'k', 'm', 'b', 't'];
+  const baseScale = 10n ** BigInt(parsed.scale);
+  if (parsed.magnitude < 1000n * baseScale) return String(label).trim();
+  let index = 0;
+  let divisor = 1n;
+  while (index < suffixes.length - 1 && parsed.magnitude >= divisor * 1000n * baseScale) {
+    divisor *= 1000n;
+    index += 1;
+  }
+  const roundHundredths = () => {
+    const numerator = parsed.magnitude * 100n;
+    const denominator = baseScale * divisor;
+    const quotient = numerator / denominator;
+    return (numerator % denominator) * 2n >= denominator ? quotient + 1n : quotient;
+  };
+  let rounded = roundHundredths();
+  while (rounded >= 100000n && index < suffixes.length - 1) {
+    index += 1;
+    divisor *= 1000n;
+    rounded = roundHundredths();
+  }
+  if (rounded === 0n) return '0';
+  const sign = parsed.negative ? '-' : '';
+  return `${sign}${rounded / 100n}.${String(rounded % 100n).padStart(2, '0')}${suffixes[index]}`;
+}
 export function hasValue(value) {
   return parseDecimal(value) !== null;
 }

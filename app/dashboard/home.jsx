@@ -39,7 +39,8 @@ import {
   DEFAULT_ORDER, clearOrder, loadOrder, moveSection, normalizeOrder, saveOrder,
 } from './home-layout.js';
 import { HomeChart } from './home-chart.jsx';
-import { buildMonthDrill } from './home-drill.js';
+import { buildMonthDrill, fiscalPeriodMonth, monthLabel, monthWithinRange } from './home-drill.js';
+import { serializeSlice, sliceMonthRange } from './report-slice.js';
 import styles from './home-styles.js';
 
 const INVOICED = 'odata/v4/invoiced/';
@@ -232,22 +233,56 @@ function PanelStatus({ label, state, onRefresh }) {
   return null;
 }
 
+// Slice for the Invoiced Rows page that matches the returned rows behind a
+// single-company figure. Company and basis always travel; currency travels
+// when all matching rows share one currency, and origin only when one row
+// matches, so the rows page is never narrowed to a subset it did not display.
+function matchingRowsSlice(localRows, primary) {
+  const source = localRows.length > 0 ? localRows : (primary ? [primary] : []);
+  if (source.length === 0) return null;
+  const companies = new Set(source.map((item) => item.company_code));
+  const bases = new Set(source.map((item) => item.basis));
+  const currencies = new Set(source.map((item) => item.currency));
+  const origins = new Set(source.map((item) => item.origin));
+  if (companies.size !== 1 || bases.size !== 1) return null;
+  const [company] = companies;
+  const [basis] = bases;
+  if (!company || !basis) return null;
+  const base = serializeSlice({ company, basis });
+  if (!base || base !== `company=${company};basis=${basis}`) return null;
+  const slice = { company, basis };
+  if (currencies.size === 1) {
+    const [currency] = currencies;
+    const withCurrency = serializeSlice({ company, basis, currency });
+    if (withCurrency === `${base};currency=${currency}`) {
+      slice.currency = currency;
+      const [origin] = origins;
+      if (origins.size === 1 && (origin === 'PO' || origin === 'NON_PO')) {
+        const withOrigin = serializeSlice({ company, basis, currency, origin });
+        if (withOrigin === `${withCurrency};origin=${origin}`) slice.origin = origin;
+      }
+    }
+  }
+  return slice;
+}
+
 // One KPI card. The heading button stretches over the card (see
 // home-styles.js .home-kpi-open::after), so the card opens the report; the
-// Details block and the refresh button sit above that overlay.
+// Details block, the View matching rows action and the refresh button sit above
+// that overlay.
 //
-// One primary figure only, never a stack. Single-company scope presents the
-// company-currency figure only when exactly one returned LOCAL row covers that
-// basis and currency. Several LOCAL rows (for example Invoiced returns one per
-// origin) are never summed or reduced to one origin: the card says no single
-// LOCAL row exists and Details lists each origin-labelled row. With no LOCAL
-// row, the first returned row is shown as a basis+origin subtotal. Multi-company
-// and All have no pooled headline: Group EUR has no server contract, so they
-// say so and count the returned currencies. Every returned exact row stays
-// verbatim in Details with version and coverage.
+// One headline only, never a stack. Single-company scope shows each returned
+// LOCAL row as its own exact compact figure (EUR 32.50m · DKK 1.20m, or one
+// origin-labelled figure per LOCAL row when one currency has several origins),
+// never summed across currencies or origins. With no LOCAL row at all, the card
+// plainly says only Document rows were returned and names the first returned
+// row's basis and origin subtotal. Multi-company and All have no pooled
+// headline: Group EUR has no server contract, so they say so and count the
+// returned currencies. Every returned exact row stays verbatim in Details with
+// version and coverage.
 function KpiCard({
   label, reportId, state, dateBasis, noDates = false, selectedLabel = null, singleCompany,
-  onOpen, onRefresh,
+  onOpen, onRefresh, onViewRows,
 }) {
   const data = state.data;
   const returnedTotals = data?.totals ?? [];
@@ -256,14 +291,32 @@ function KpiCard({
   const singleLocalRow = localRows.length === 1 ? localRows[0] : null;
   const fallbackRow = localRows.length === 0 ? returnedTotals[0] ?? null : null;
   const primary = singleCompany ? (singleLocalRow ?? fallbackRow) : null;
-  const ambiguousLocal = singleCompany && localRows.length > 1;
-  const compact = primary ? `${primary.currency} ${formatCompactAmount(primary.total)}` : '';
+  const multiLocal = singleCompany && localRows.length > 1;
+  const sameCurrencyOrigins = (row) => localRows.filter((item) => item.currency === row.currency).length > 1;
+  const localFigures = localRows.map((row) => {
+    const originPart = sameCurrencyOrigins(row) && row.origin ? ` (${originLabel(row.origin)})` : '';
+    return `${row.currency} ${formatCompactAmount(row.total)}${originPart}`;
+  });
+  const compact = primary
+    ? `${primary.currency} ${formatCompactAmount(primary.total)}`
+    : localFigures.join(' · ');
+  const valueTitle = primary
+    ? `Exact amount as returned: ${primary.total} ${primary.currency}`
+    : multiLocal
+      ? `Exact amounts as returned: ${localRows.map((row) => `${row.total} ${row.currency}`
+        + `${sameCurrencyOrigins(row) && row.origin ? ` (${originLabel(row.origin)})` : ''}`).join(' · ')}`
+      : undefined;
   const basisText = dateBasisText(dateBasis, noDates, selectedLabel);
   const currencyCount = distinctInOrder(totals.map((item) => item.currency)).length;
   const currenciesText = `${currencyCount} ${currencyCount === 1 ? 'currency' : 'currencies'} returned`;
   const readiness = data ? readinessText(data.readiness) : '';
   const unpublished = isUnpublished(state.error);
-  const openLabel = primary ? `Open ${label} report: ${compact}` : `Open ${label} report`;
+  const onlyDocument = singleCompany && localRows.length === 0 && returnedTotals.length > 0
+    && returnedTotals.every((item) => item.basis === 'DOCUMENT');
+  const matchingSlice = singleCompany && reportId === 'invoiced'
+    ? matchingRowsSlice(localRows, primary)
+    : null;
+  const openLabel = compact ? `Open ${label} report: ${compact}` : `Open ${label} report`;
   return (
     <article className="card hoverable kpi home-kpi" data-kpi={reportId}>
       <button type="button" className="home-kpi-open" onClick={() => onOpen(reportId)}
@@ -289,23 +342,44 @@ function KpiCard({
         </p>
       </>}
       {!state.loading && data && <>
-        {singleCompany && primary && <>
-          <span className="home-kpi-value" title={`Exact amount as returned: ${primary.total} ${primary.currency}`}>
-            {compact}
+        {singleCompany && compact && <>
+          <span className="home-kpi-headline">
+            <span className="home-kpi-value" title={valueTitle}>{compact}</span>
+            {matchingSlice && (
+              <button type="button" className="home-kpi-rows"
+                title={`View Invoiced rows for ${matchingSlice.company} · ${basisLabel(matchingSlice.basis)}`
+                  + `${matchingSlice.currency ? ` · ${matchingSlice.currency}` : ''}`
+                  + `${matchingSlice.origin ? ` · ${originLabel(matchingSlice.origin)}` : ''}`}
+                onClick={() => onViewRows?.(matchingSlice)}>View matching rows</button>
+            )}
           </span>
-          <span className="home-kpi-sub home-kpi-basis">
-            {singleLocalRow
-              ? `Company currency · ${primary.currency} · ${basisText}`
-              : `${basisLabel(primary.basis)} subtotal${primary.origin ? ` (${originLabel(primary.origin)})` : ''} · ${primary.currency} · ${basisText}`}
-          </span>
+          {multiLocal && (
+            <span className="home-kpi-sub home-kpi-basis">
+              Local basis · {distinctInOrder(localRows.map((item) => item.currency)).join(', ')} · {basisText}
+            </span>
+          )}
+          {!multiLocal && singleLocalRow && (
+            <span className="home-kpi-sub home-kpi-basis">
+              Company currency · {primary.currency} · {basisText}
+            </span>
+          )}
+          {!multiLocal && !singleLocalRow && (
+            <span className="home-kpi-sub home-kpi-basis">
+              {`${basisLabel(primary.basis)} subtotal${primary.origin ? ` (${originLabel(primary.origin)})` : ''} · ${primary.currency} · ${basisText}`}
+            </span>
+          )}
+          {multiLocal && (
+            <span className="home-kpi-status">
+              Each returned LOCAL row is shown separately; currencies and origins are never summed.
+            </span>
+          )}
+          {onlyDocument && (
+            <span className="home-kpi-status">
+              Only Document rows were returned; no LOCAL row exists for this selection.
+            </span>
+          )}
         </>}
-        {singleCompany && !primary && ambiguousLocal && <>
-          <span className="home-kpi-reason">No single returned LOCAL row - see Details</span>
-          <span className="home-kpi-sub home-kpi-basis">
-            {localRows.length} LOCAL rows returned · {basisText}
-          </span>
-        </>}
-        {singleCompany && !primary && !ambiguousLocal && <>
+        {singleCompany && !compact && <>
           <span className="home-kpi-value">—</span>
           <span className="home-kpi-sub home-kpi-basis">{basisText}</span>
         </>}
@@ -469,17 +543,30 @@ function chartRowsOf(group) {
   });
 }
 
-function TrendPanel({ state, view, onRefresh, onLoadMore }) {
+function TrendPanel({ state, view, singleCompany, onRefresh, onLoadMore }) {
   const [mode, setMode] = useState('bars');
   const [currencyChoice, setCurrencyChoice] = useState('');
   const [seriesChoice, setSeriesChoice] = useState('');
   const [drillNotice, setDrillNotice] = useState('');
   const rows = state.data?.rows ?? [];
   const currencies = distinctInOrder(rows.map((row) => row.currency));
-  const currency = currencies.includes(currencyChoice) ? currencyChoice : currencies[0];
+  const allSeries = seriesGroups(rows);
+  const localSeries = singleCompany ? allSeries.filter((group) => group.basis === 'LOCAL') : [];
+  const noLocalSeries = singleCompany && rows.length > 0 && localSeries.length === 0;
+  // For one selected company the first displayed series is the company/local
+  // view when the service returned one; otherwise the first returned series
+  // (Document) stays selected and the panel says why. The chips below remain
+  // the explicit switch; one series is drawn at a time and never combined.
+  const defaultCurrency = singleCompany && localSeries.length > 0
+    ? localSeries[0].currency
+    : currencies[0];
+  const currency = currencies.includes(currencyChoice) ? currencyChoice : defaultCurrency;
   const selectedRows = currency ? rows.filter((row) => row.currency === currency) : [];
   const series = seriesGroups(selectedRows);
-  const activeSeries = series.find((group) => group.key === seriesChoice) ?? series[0] ?? null;
+  const preferredSeries = singleCompany
+    ? series.find((group) => group.basis === 'LOCAL') ?? series[0]
+    : series[0];
+  const activeSeries = series.find((group) => group.key === seriesChoice) ?? preferredSeries ?? null;
   const chartRows = activeSeries ? chartRowsOf(activeSeries) : [];
 
   function selectCurrency(next) {
@@ -555,6 +642,11 @@ function TrendPanel({ state, view, onRefresh, onLoadMore }) {
             </div>
           )}
         </div>
+        {noLocalSeries && (
+          <p role="note" className="home-note home-trend-local-note">
+            No LOCAL fiscal-period series was returned for this company, so the Document series is shown.
+          </p>
+        )}
         {activeSeries && <>
           <h3 className="home-trend-series-title">{seriesLabel(activeSeries)}</h3>
           <HomeChart
@@ -577,7 +669,9 @@ function TrendPanel({ state, view, onRefresh, onLoadMore }) {
 }
 
 // --- Spend by supplier class (invoiced/supplierSpend) ------------------------
-function DonutPanel({ pair, onOpen, onRefresh }) {
+function DonutPanel({
+  pair, onOpen, onRefresh, narrow, narrowSuggestion, onNarrow, onClearNarrow,
+}) {
   const [groupChoice, setGroupChoice] = useState('');
   const spend = pair.spend;
   const groups = spend ? [...spend.groups].sort((left, right) => basisRank(left.basis) - basisRank(right.basis)) : [];
@@ -618,9 +712,28 @@ function DonutPanel({ pair, onOpen, onRefresh }) {
         calculated here. Supplier-key mapping is not certified or reconciled to SAP.
       </p>
       <PanelStatus label="Spend by supplier class" state={pair} onRefresh={onRefresh} />
+      {narrow && (
+        <p role="note" className="home-status">
+          Supplier classes narrowed to {narrow.label} ({narrow.from} to {narrow.to}).{' '}
+          <button type="button" className="home-more" onClick={onClearNarrow}>Show full selected range</button>
+        </p>
+      )}
       {!pair.loading && !pair.error && pair.spendError && (
         pair.spendError.code === 'TooManyRows'
-          ? <p role="note" className="home-status">The supplier-class breakdown exceeds the service row limit. Narrow the supported Invoiced posting-date range and retry.</p>
+          ? (
+            <>
+              <p role="note" className="home-status">
+                The supplier-class breakdown exceeds the service row limit: {pair.spendError.message}.
+                Narrow the supported Invoiced posting-date range and retry.
+              </p>
+              {narrowSuggestion && (!narrow || narrow.month !== narrowSuggestion.month) && (
+                <button type="button" className="home-more"
+                  onClick={() => onNarrow(narrowSuggestion)}>
+                  Narrow supplier classes to {narrowSuggestion.label}
+                </button>
+              )}
+            </>
+          )
           : <p role="alert" className="home-error">Supplier-class breakdown could not be loaded: {pair.spendError.message}. The Invoiced summary remains available.</p>
       )}
       {spend && groups.length === 0 && <p role="status" className="home-status">No supplier class amounts in this scope.</p>}
@@ -750,6 +863,31 @@ function browserStorage() {
   }
 }
 
+// A one-click supported narrowing for the supplier-class breakdown when the
+// service reports TooManyRows: the latest returned calendar-month fiscal period
+// inside the applied posting-date range (or the range's final month when the
+// trend has not loaded a row). Never widens the scope and never reads all rows.
+function supplierNarrowSuggestion(trend, view) {
+  const rows = trend?.data?.rows ?? [];
+  const from = typeof view?.from === 'string' ? view.from : '';
+  const to = typeof view?.to === 'string' ? view.to : '';
+  let latest = null;
+  for (const row of rows) {
+    const month = fiscalPeriodMonth(row?.fiscal_year, row?.fiscal_period);
+    if (!month) continue;
+    if ((from || to) && !monthWithinRange(month, from, to)) continue;
+    if (!latest || month > latest) latest = month;
+  }
+  if (!latest && to) {
+    const endMonth = to.slice(0, 7);
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(endMonth) && monthWithinRange(endMonth, from, to)) latest = endMonth;
+  }
+  if (!latest) return null;
+  const range = sliceMonthRange(latest);
+  if (!range) return null;
+  return { month: latest, label: monthLabel(latest), from: range.from, to: range.to };
+}
+
 function areaList(areas) {
   if (Array.isArray(areas) && areas.length > 0) {
     return areas.map((area, index) => {
@@ -769,6 +907,7 @@ const EMPTY_SUMMARY = { loading: true, data: null, error: null };
 
 export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) {
   const [reload, setReload] = useState(0);
+  const [supplierRange, setSupplierRange] = useState(null);
   const [invoicedPair, setInvoicedPair] = useState({ loading: true, data: null, spend: null, spendError: null, error: null });
   const [paid, setPaid] = useState({ ...EMPTY_SUMMARY });
   const [committed, setCommitted] = useState({ ...EMPTY_SUMMARY });
@@ -790,12 +929,28 @@ export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) 
   const singleCompany = hasScope && companies !== 'all' && companyCodes.length === 1;
   const selectedLabel = view?.from && view?.to ? `${view.from} to ${view.to}` : null;
   const appliedCompanies = companies === 'all' ? 'All accessible companies' : companies.split(',').join(', ');
+  const scopeKey = `${companies}|${view?.from ?? ''}|${view?.to ?? ''}`;
+  const activeSupplierRange = supplierRange?.scope === scopeKey ? supplierRange : null;
+  const supplierView = activeSupplierRange
+    ? { ...view, from: activeSupplierRange.from, to: activeSupplierRange.to }
+    : view;
   const refreshAll = () => setReload((value) => value + 1);
   const onOpen = (target) => { if (typeof onNavigate === 'function') onNavigate(target); };
+  const onViewRows = (slice) => {
+    const serialized = serializeSlice(slice);
+    if (!serialized) return;
+    window.location.hash = `#/report/invoiced/rows?slice=${encodeURIComponent(serialized)}`;
+  };
+
+  useEffect(() => {
+    if (supplierRange && supplierRange.scope !== scopeKey) setSupplierRange(null);
+  }, [scopeKey, supplierRange]);
 
   // Invoiced summary and its supplier-class breakdown, pinned to the summary
   // version. A breakdown version conflict withholds
   // the invoiced-derived panels; other breakdown failures keep the summary.
+  // The summary always covers the shell scope; supplierSpend alone may be
+  // narrowed to one supported month by the TooManyRows narrowing action.
   useEffect(() => {
     if (!hasScope) return undefined;
     const controller = new AbortController();
@@ -806,7 +961,7 @@ export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) 
         let spend = null;
         let spendError = null;
         try {
-          spend = await read(`${INVOICED}supplierSpend(companies=${text(companies)}${dated(view)},expected_version=${summary.version})`, controller.signal);
+          spend = await read(`${INVOICED}supplierSpend(companies=${text(companies)}${dated(supplierView)},expected_version=${summary.version})`, controller.signal);
         } catch (error) {
           if (error.code === 'VersionChanged' || error.status === 409) {
             throw Object.assign(error, { code: 'VersionChanged' });
@@ -824,7 +979,7 @@ export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) 
       }
     })();
     return () => controller.abort();
-  }, [hasScope, companies, view, reload]);
+  }, [hasScope, companies, view, reload, activeSupplierRange?.from, activeSupplierRange?.to]);
 
   // Paid, Committed and Open Commitment summaries are independent measures,
   // each on its own version. Open Commitment takes no dates (its summary
@@ -998,7 +1153,7 @@ export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) 
                 <KpiCard label="Invoiced" reportId="invoiced" dateBasis="posting dates"
                   state={{ loading: invoicedPair.loading, data: invoicedPair.data, error: invoicedPair.error }}
                   selectedLabel={selectedLabel} singleCompany={singleCompany}
-                  onOpen={onOpen} onRefresh={refreshAll} />
+                  onOpen={onOpen} onRefresh={refreshAll} onViewRows={onViewRows} />
                 <KpiCard label="Paid" reportId="paid" state={paid} dateBasis="event month"
                   selectedLabel={selectedLabel} singleCompany={singleCompany}
                   onOpen={onOpen} onRefresh={refreshAll} />
@@ -1015,8 +1170,13 @@ export function HomePage({ view, onNavigate, areas, needsYouCount, filterBar }) 
             return (
               <div data-home-section="insights" key={id}>
                 <div className="home-chart-grid">
-                  <TrendPanel state={trend} view={view} onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
-                  <DonutPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
+                  <TrendPanel state={trend} view={view} singleCompany={singleCompany}
+                    onRefresh={refreshAll} onLoadMore={loadMoreTrend} />
+                  <DonutPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll}
+                    narrow={activeSupplierRange}
+                    narrowSuggestion={supplierNarrowSuggestion(trend, view)}
+                    onNarrow={(target) => setSupplierRange({ ...target, scope: scopeKey })}
+                    onClearNarrow={() => setSupplierRange(null)} />
                 </div>
                 <CompanyPanel pair={invoicedPair} onOpen={onOpen} onRefresh={refreshAll} />
               </div>

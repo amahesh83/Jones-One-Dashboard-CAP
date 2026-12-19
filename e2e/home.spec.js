@@ -266,14 +266,18 @@ for (const theme of ['light', 'dark']) {
       .getByRole('cell', { name: '-125.2500', exact: true })).toBeVisible();
     await company.getByRole('button', { name: 'BHD', exact: true }).click();
 
-    // Invoice trend: one series at a time through the shared HomeChart,
-    // monthly periods only (no Quarter control), gap months stay unknown
-    // (never zero), line/bars toggle works and the exact-values table shares
-    // the same month drill action as the chart points.
+    // Invoice trend: for a single company the company/local series is the
+    // default when returned; one series at a time through the shared
+    // HomeChart, monthly periods only (no Quarter control), gap months stay
+    // unknown (never zero), line/bars toggle works and the exact-values table
+    // shares the same month drill action as the chart points.
     const trend = page.getByRole('region', { name: 'Invoice trend' });
     await expect(trend.getByText('Fiscal periods version 7')).toBeVisible();
     await expect(trend.getByRole('button', { name: /Quarter/ })).toHaveCount(0);
-    // The first BHD series has the missing February gap and special period 13.
+    await expect(trend.getByRole('heading', { name: 'S001 · Local · JPY · PO' })).toBeVisible();
+    // The BHD Document series is one explicit currency switch away and has the
+    // missing February gap and special period 13.
+    await trend.getByRole('button', { name: 'BHD', exact: true }).click();
     await expect(trend.getByRole('heading', { name: 'S001 · Document · BHD · No PO' })).toBeVisible();
     await expect(trend.locator('.home-chart-month', { hasText: '2026 / 02' })).toBeVisible();
     const janNonPo = 'Open 2026 / 01 invoices, -50.000 BHD';
@@ -532,13 +536,14 @@ test('single-company card falls back to the first returned row with its basis na
   await expect(invoicedCard.locator('.home-kpi-value'))
     .toHaveAttribute('title', 'Exact amount as returned: 1200.00 BHD');
   await expect(invoicedCard.getByText('Document subtotal (PO) · BHD · posting dates (2026-01-01 to 2026-03-31)')).toBeVisible();
+  await expect(invoicedCard.getByText('Only Document rows were returned; no LOCAL row exists for this selection.')).toBeVisible();
   await openDetails(invoicedCard);
   await expect(invoicedCard.getByText('1200.00 BHD')).toBeVisible();
   await expect(invoicedCard.getByText(/S001 · Document · PO · 2 lines/)).toBeVisible();
   await expect(kpis.locator('.home-kpi-value')).toHaveCount(4);
 });
 
-test('Invoiced card does not present one LOCAL origin subtotal as the company-currency total', async ({ page }) => {
+test('Invoiced card lists each returned LOCAL row separately and never sums origins into one company-currency total', async ({ page }) => {
   await routes(page, {
     summary: {
       ...invoice,
@@ -551,11 +556,16 @@ test('Invoiced card does not present one LOCAL origin subtotal as the company-cu
   await openHome(page);
   const kpis = page.getByRole('region', { name: 'Key figures' });
   const invoicedCard = kpiCard(page, 'invoiced');
-  await expect(kpis.getByRole('button', { name: 'Open Invoiced report', exact: true })).toBeVisible();
-  await expect(invoicedCard.locator('.home-kpi-reason'))
-    .toHaveText('No single returned LOCAL row - see Details');
-  await expect(invoicedCard.locator('.home-kpi-value')).toHaveCount(0);
-  await expect(invoicedCard.getByText('2 LOCAL rows returned · posting dates (2026-01-01 to 2026-03-31)')).toBeVisible();
+  await expect(kpis.getByRole('button', {
+    name: 'Open Invoiced report: JPY 100.00 (PO) · JPY 50.00 (No PO)',
+  })).toBeVisible();
+  await expect(invoicedCard.locator('.home-kpi-value'))
+    .toHaveText('JPY 100.00 (PO) · JPY 50.00 (No PO)');
+  await expect(invoicedCard.locator('.home-kpi-value'))
+    .toHaveAttribute('title', 'Exact amounts as returned: 100.0000 JPY (PO) · 50.0000 JPY (No PO)');
+  await expect(invoicedCard.getByText('Local basis · JPY · posting dates (2026-01-01 to 2026-03-31)')).toBeVisible();
+  await expect(invoicedCard.getByText('Each returned LOCAL row is shown separately; currencies and origins are never summed.')).toBeVisible();
+  await expect(invoicedCard).not.toContainText('No single returned LOCAL row');
   await expect(invoicedCard).not.toContainText('Company currency');
   await expect(invoicedCard).not.toContainText('150');
   await openDetails(invoicedCard);
@@ -686,6 +696,7 @@ test('1440x900 fits four equal KPI cards and the first trend chart without page 
   await expect(scopeDetails).toContainText(/Invoiced uses posting dates, Paid uses event month and Committed uses PO document date/);
   await expect(scopeDetails).toContainText(/Each measure has its own version\. There is no shared cross-service snapshot\./);
   expect(await scopeDetails.evaluate((el) => el.open)).toBe(false);
+  await trend.getByRole('button', { name: 'BHD', exact: true }).click();
   await trend.getByRole('button', { name: 'S001 · Document · BHD · PO', exact: true }).click();
   await expect(trend.getByRole('heading', { name: 'S001 · Document · BHD · PO' })).toBeVisible();
   const chartBox = await trend.locator('.home-chart-plot').first().boundingBox();
@@ -776,7 +787,7 @@ test('Customize Home reorders sections with Save, announces moves, keeps focus a
   await expect(kpiCard(page, 'committed').locator('.home-kpi-value')).toHaveText('JPY 40.00k');
   await expect(kpiCard(page, 'open-commitment').locator('.home-kpi-value')).toHaveText('JPY 123.45');
   const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
-  await expect(trend.getByRole('heading', { name: 'S001 · Document · BHD · No PO' })).toBeVisible();
+  await expect(trend.getByRole('heading', { name: 'S001 · Local · JPY · PO' })).toBeVisible();
   const donut = page.getByRole('region', { name: 'Spend by supplier class' });
   await expect(donut.getByText('777.123400 BHD')).toBeVisible();
 
@@ -912,6 +923,7 @@ test('Home invoice trend month point drills into Invoiced Rows with month, compa
   });
   await openHome(page);
   const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
+  await trend.getByRole('button', { name: 'BHD', exact: true }).click();
   await trend.getByRole('button', { name: 'S001 · Document · BHD · PO', exact: true }).click();
   await trend.locator('.home-chart-bar[aria-label="Open 2026 / 01 invoices, 80.000 BHD"]').click();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
@@ -936,6 +948,7 @@ test('Home invoice trend exact-values table drill equals the point action', asyn
   });
   await openHome(page);
   const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
+  await trend.getByRole('button', { name: 'BHD', exact: true }).click();
   await trend.getByRole('button', { name: 'S001 · Document · BHD · PO', exact: true }).click();
   await trend.getByText('View exact chart amounts').click();
   const pointLabel = await trend.locator('.home-chart-bar').first().getAttribute('aria-label');
@@ -958,6 +971,7 @@ test('Home invoice trend refuses special periods and months outside the posting-
   await openHome(page, { from: '2026-02-01', to: '2026-02-28' });
   const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
   // Period 13 is a special period with no calendar month.
+  await trend.getByRole('button', { name: 'BHD', exact: true }).click();
   await trend.locator('.home-chart-bar[aria-label="Open 2025 / 13 invoices, 50.000 BHD"]').click();
   await expect(trend.getByRole('status')).toContainText('special period with no calendar month');
   expect(await page.evaluate(() => globalThis.location.hash)).not.toContain('/report/');
@@ -968,6 +982,134 @@ test('Home invoice trend refuses special periods and months outside the posting-
     .toContainText('January 2026 is outside the applied posting-date range 2026-02-01 to 2026-02-28');
   await expect(page.getByRole('heading', { name: 'Financial overview', exact: true })).toBeVisible();
   expect(linesUrls).toEqual([]);
+});
+
+test('Invoiced card shows each returned LOCAL currency as its own compact figure without summing', async ({ page }) => {
+  await routes(page, {
+    summary: {
+      ...invoice,
+      totals: [
+        { company_code: 'S001', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '32500000.00', lines: 12 },
+        { company_code: 'S001', basis: 'LOCAL', currency: 'DKK', origin: 'PO', total: '1200000.0000', lines: 4 },
+        { company_code: 'S001', basis: 'DOCUMENT', currency: 'USD', origin: 'PO', total: '9999999.99', lines: 2 },
+      ],
+    },
+  });
+  await openHome(page);
+  const invoicedCard = kpiCard(page, 'invoiced');
+  await expect(invoicedCard.locator('.home-kpi-value')).toHaveText('EUR 32.50m · DKK 1.20m');
+  await expect(invoicedCard.locator('.home-kpi-value'))
+    .toHaveAttribute('title', 'Exact amounts as returned: 32500000.00 EUR · 1200000.0000 DKK');
+  await expect(invoicedCard.getByText('Local basis · EUR, DKK · posting dates (2026-01-01 to 2026-03-31)')).toBeVisible();
+  await expect(invoicedCard).not.toContainText('No single returned LOCAL row');
+  await expect(invoicedCard).not.toContainText('33.70m');
+  await openDetails(invoicedCard);
+  await expect(invoicedCard.getByText('32500000.00 EUR')).toBeVisible();
+  await expect(invoicedCard.getByText('1200000.0000 DKK')).toBeVisible();
+  await expect(invoicedCard.getByText('9999999.99 USD')).toBeVisible();
+});
+
+test('single-company Invoice trend defaults to the company/local series and switches explicitly', async ({ page }) => {
+  await routes(page);
+  await openHome(page);
+  const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
+  await expect(trend.getByRole('heading', { name: 'S001 · Local · JPY · PO' })).toBeVisible();
+  await expect(trend.locator('.home-chart-bar[aria-label="Open 2026 / 01 invoices, 300.000 JPY"]')).toBeVisible();
+  await expect(trend.getByText(/No LOCAL fiscal-period series/)).toHaveCount(0);
+  // The currency chips remain an explicit one-series-at-a-time switch.
+  await trend.getByRole('button', { name: 'BHD', exact: true }).click();
+  await expect(trend.getByRole('heading', { name: 'S001 · Document · BHD · No PO' })).toBeVisible();
+  await expect(trend.locator('.home-chart-bar[aria-label="Open 2026 / 01 invoices, 80.000 BHD"]')).toHaveCount(0);
+  await expect(trend.getByRole('heading', { name: 'S001 · Local · JPY · PO' })).toHaveCount(0);
+});
+
+test('Invoice trend keeps Document and says why when no LOCAL series was returned', async ({ page }) => {
+  await routes(page, { periods: fiscalRows.filter((row) => row.basis !== 'LOCAL') });
+  await openHome(page);
+  const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
+  await expect(trend.getByRole('heading', { name: 'S001 · Document · BHD · No PO' })).toBeVisible();
+  await expect(trend.getByText('No LOCAL fiscal-period series was returned for this company, so the Document series is shown.'))
+    .toBeVisible();
+});
+
+test('long invoice trend axis labels are compacted while exact values stay in the table and aria labels', async ({ page }) => {
+  const longValue = '22008067.690000';
+  await routes(page, {
+    periods: [
+      { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 1, basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: longValue, lines: 5 },
+    ],
+  });
+  await openHome(page);
+  const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
+  await expect(trend.getByRole('heading', { name: 'S001 · Local · EUR · PO' })).toBeVisible();
+  const maxTick = trend.locator('.home-chart-tick.max');
+  await expect(maxTick).toHaveText('22.01m');
+  await expect(maxTick).toHaveAttribute('title', `Exact axis value: ${longValue}`);
+  await expect(trend.locator(`.home-chart-bar[aria-label="Open 2026 / 01 invoices, ${longValue} EUR"]`)).toBeVisible();
+  await trend.getByText('View exact chart amounts').click();
+  await expect(trend.locator('.home-chart-table tbody tr').first().locator('td.home-chart-amount'))
+    .toHaveText(longValue);
+});
+
+test('Invoiced key figure opens matching Invoiced Rows in one step keeping company, period and currency', async ({ page }) => {
+  const linesUrls = [];
+  await routes(page);
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, async (route) => {
+    linesUrls.push(route.request().url());
+    await route.fulfill({ json: { value: [] } });
+  });
+  await openHome(page);
+  const invoicedCard = kpiCard(page, 'invoiced');
+  await expect(invoicedCard.getByRole('button', { name: 'View matching rows', exact: true })).toBeVisible();
+  await expect(kpiCard(page, 'paid').getByRole('button', { name: 'View matching rows' })).toHaveCount(0);
+  await expect(kpiCard(page, 'committed').getByRole('button', { name: 'View matching rows' })).toHaveCount(0);
+  await expect(kpiCard(page, 'open-commitment').getByRole('button', { name: 'View matching rows' })).toHaveCount(0);
+  await invoicedCard.getByRole('button', { name: 'View matching rows', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash)))
+    .toBe('#/report/invoiced/rows?slice=company=S001;basis=LOCAL;currency=JPY;origin=NON_PO');
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => linesUrls.length).toBeGreaterThan(0);
+  const filtered = linesUrls.map((url) => new URL(url))
+    .find((url) => (url.searchParams.get('$filter') ?? '').includes('posting_date'));
+  expect(filtered.searchParams.get('companies')).toBe('S001');
+  expect(filtered.searchParams.get('$filter')).toContain('posting_date ge 2026-01-01');
+  expect(filtered.searchParams.get('$filter')).toContain('posting_date le 2026-03-31');
+});
+
+test('TooManyRows supplier classes offer a one-click supported month narrowing and keep the exact reason', async ({ page }) => {
+  const supplierUrls = [];
+  await routes(page, {
+    onSupplier: async (url) => {
+      supplierUrls.push(url.href);
+      if (url.href.includes('date_from=2026-03-01')) return supplier;
+      return {
+        status: 422,
+        json: { error: { code: 'TooManyRows', message: 'Narrow the filter: more than 100,000 Invoiced rows' } },
+      };
+    },
+  });
+  await openHome(page);
+  const donut = page.getByRole('region', { name: 'Spend by supplier class' });
+  await expect(donut.getByText(/The supplier-class breakdown exceeds the service row limit: Narrow the filter: more than 100,000 Invoiced rows\./))
+    .toBeVisible();
+  await expect(donut.getByText(/Narrow the supported Invoiced posting-date range and retry/)).toBeVisible();
+  const narrowButton = donut.getByRole('button', { name: 'Narrow supplier classes to March 2026' });
+  await expect(narrowButton).toBeVisible();
+  await narrowButton.click();
+  await expect(donut.getByText(/Supplier classes narrowed to March 2026 \(2026-03-01 to 2026-03-31\)/))
+    .toBeVisible();
+  await expect(donut.getByText('777.123400 BHD')).toBeVisible();
+  const narrowedHref = supplierUrls.find((href) => href.includes('date_from=2026-03-01'));
+  expect(narrowedHref).toBeTruthy();
+  expect(narrowedHref).toContain('date_to=2026-03-31');
+  expect(narrowedHref).toContain("companies='S001'");
+  expect(narrowedHref).toContain('expected_version=21');
+  expect(narrowedHref).not.toContain('$top');
+  // The Invoiced summary still covers the full applied scope, not the narrow month.
+  await expect(kpiCard(page, 'invoiced').locator('.home-kpi-value')).toHaveText('JPY -125.25');
+  await expect(kpiCard(page, 'invoiced').getByText('Company currency · JPY · posting dates (2026-01-01 to 2026-03-31)'))
+    .toBeVisible();
 });
 
 test('Home filter dialog keeps the draft separate, validates dates and shows Group EUR unavailable', async ({ page }) => {

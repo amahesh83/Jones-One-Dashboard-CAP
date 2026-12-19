@@ -11,9 +11,48 @@
 import { useEffect, useState } from 'react';
 import { dated, text } from './api.js';
 import { areaById } from './areas.js';
+import { REPORT_DEFINITIONS } from './library.jsx';
+import { UpcomingBadge } from './upcoming.jsx';
 import styles from './area-page-styles.js';
 
 const PAGE_TOP = 200;
+
+// Page-local additions for the sectioned (Payables) layout. Kept here so the existing
+// area-page-styles.js stays untouched for the other four areas' flat layout.
+const SECTION_STYLES = `
+.area-section { display: grid; gap: var(--s3); min-width: 0; }
+.area-section + .area-section { padding-top: var(--s4); border-top: 1px solid var(--border); }
+.area-section-head { display: flex; align-items: center; gap: var(--s2); }
+.area-section-head h2 { margin: 0; font-size: 16px; }
+.area-section-secondary .area-section-head h2 { font-size: 14px; font-weight: 700; }
+.area-section-desc { margin: 0; max-width: 760px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.area-section-links { margin: 0; }
+.area-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: var(--s4); }
+.area-figures > * { min-width: 0; }
+.area-figures .headline-band { margin-bottom: 0; }
+.area-figures .area-state { margin-top: var(--s2); }
+.area-supporting h3 { margin: 0 0 var(--s3); font-size: 14px; }
+.area-supporting-row { display: grid; gap: var(--s2); }
+.area-supporting-row + .area-supporting-row { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
+.area-supporting-row-label { margin: 0; font-size: 11px; font-weight: 700; color: var(--muted); overflow-wrap: anywhere; }
+.area-supporting-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: var(--s2); margin: 0; }
+.area-supporting-metrics > div { min-width: 0; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-card); }
+.area-supporting-metrics dt { font-size: 11px; line-height: 1.4; color: var(--muted); }
+.area-supporting-metrics dd { margin: 2px 0 0; font-size: 16px; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.area-upcoming { border-style: dashed; }
+.area-upcoming-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s2); }
+.area-upcoming h3 { margin: 0; font-size: 14px; }
+.area-upcoming p { margin: 0 0 var(--s2); font-size: 12px; line-height: 1.6; color: var(--muted); }
+.area-upcoming p strong { color: var(--text); }
+.area-upcoming p:last-child { margin-bottom: 0; }
+.area-notice { border-style: dashed; }
+.area-notice-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s2); }
+.area-notice h3 { margin: 0; font-size: 14px; }
+.area-notice p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.area-how { margin-top: var(--s3); font-size: 11px; line-height: 1.5; color: var(--muted); }
+.area-how summary { cursor: pointer; font-weight: 700; color: color-mix(in srgb, var(--accent2) 70%, var(--text)); }
+.area-how p { margin: var(--s2) 0 0; }
+`;
 
 async function readJson(url, signal) {
   const response = await fetch(url, { signal });
@@ -90,6 +129,7 @@ const FETCHERS = {
     const payload = summaryPayload(spend, 'Supplier classes pinned to the Invoiced summary version');
     payload.meta.coveredFrom = summary.covered_from ?? null;
     payload.meta.coveredTo = summary.covered_to ?? null;
+    payload.meta.readiness = spend.readiness ?? summary.readiness ?? null;
     payload.meta.notPublished = spend.not_published ?? [];
     return payload;
   },
@@ -107,7 +147,7 @@ const FETCHERS = {
   ),
   'dpc-groups': async (view, signal) => entityPayload(
     await readRows(`odata/v4/down-payment-chains/Groups?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,currency,certified_period,certified_running_total,awaiting_release,released,payable,retention_held,paid,still_to_pay&$orderby=company_code,currency&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Dashboard dates are not applied · Certified running total is separate from period measures · first 200 returned rows only',
+    'Dashboard dates are not applied · Certified running total is separate from period measures · Paid is posted money, kept separate from requests · no FI totals · first 200 returned rows only',
   ),
   'fiscal-periods': async (view, signal) => entityPayload(
     await readRows(`odata/v4/fiscal-periods/Periods?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,fiscal_year,fiscal_period,basis,currency,origin,total,lines&$orderby=company_code,fiscal_year,fiscal_period,basis,currency,origin&$top=${PAGE_TOP}&$skip=0`, signal),
@@ -164,7 +204,18 @@ function itemsForDescriptor(descriptor, payload) {
   if (descriptor.kind === 'entity') {
     const rows = Array.isArray(payload.rows) ? payload.rows : [];
     return rows.map((row) => ({
-      label: joinLabel(row.company_code, row.currency),
+      // Include basis, origin and fiscal period only when the entity returns them (for example
+      // fiscal periods); the other entity reads have none of these fields and keep their
+      // company/currency label.
+      label: joinLabel(
+        row.company_code,
+        row.basis ? basisLabel(row.basis) : null,
+        row.origin ? originLabel(row.origin) : null,
+        row.currency,
+        row.fiscal_year && row.fiscal_period !== undefined && row.fiscal_period !== null
+          ? `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`
+          : null,
+      ),
       value: valueText(row[descriptor.field]),
       currency: row.currency ?? '',
     }));
@@ -226,14 +277,16 @@ function barsForChart(descriptor, payload) {
       currency: row.currency ?? '',
     }));
     const unit = descriptor.valueKind === 'count'
-      ? (currency ? `Count · ${currency}` : 'Count')
+      ? (descriptor.field === 'po_count'
+        ? (currency ? `PO count · currency ${currency} (not spend)` : 'PO count (not spend)')
+        : (currency ? `Count · ${currency}` : 'Count'))
       : `Amount in ${currency}`;
     const notes = [];
     if (currencies.some((value) => value !== currency)) {
       notes.push('Only the first currency is charted here; the other currencies are in the report.');
     }
     if (descriptor.field === 'po_count' && rows.some((row) => row.vendor_code)) {
-      notes.push('Not ranked by PO count: rows are ordered by company, vendor and currency and capped at the first 200 returned rows.');
+      notes.push('This is a sample, not a ranking. Not ranked by PO count: rows are ordered by company, vendor and currency and capped at the first 200 returned rows. Purchase order counts are not spend.');
     }
     return { bars, unit, extraNote: notes.join(' ') };
   }
@@ -317,20 +370,26 @@ function classifyError(error) {
   return 'error';
 }
 
-function emptyText(meta) {
+function emptyMessage(meta) {
   if (meta?.readiness === 'wrong-period') {
-    return `No data for these dates. The data covers ${meta.coveredFrom ?? '—'} to ${meta.coveredTo ?? '—'}.`;
+    return {
+      title: '— No rows for this date range.',
+      body: `The published data covers ${meta.coveredFrom ?? '—'} to ${meta.coveredTo ?? '—'}. Widen or change the date range. An empty result does not mean a zero amount.`,
+    };
   }
-  if (meta?.readiness === 'no-data') return 'No rows were returned for this selection.';
-  return 'No rows were returned for this selection.';
+  return {
+    title: '— No matching rows.',
+    body: 'No rows were returned for this selection. An empty result does not mean a zero amount.',
+  };
 }
 
-function footnoteText(meta) {
+function footnoteText(meta, asOfLabel = 'Loaded', source = null) {
   if (!meta) return '';
   const parts = [
+    source,
     meta.version === null || meta.version === undefined ? 'No data version returned' : `Data version ${meta.version}`,
     meta.coveredFrom && meta.coveredTo ? `Coverage ${meta.coveredFrom} to ${meta.coveredTo}` : null,
-    meta.asOf ? `Loaded ${meta.asOf}` : null,
+    meta.asOf ? `${asOfLabel} ${meta.asOf}` : null,
     meta.readiness === 'partial' ? 'Partial coverage for the selected dates' : null,
     meta.notPublished?.length ? `Not published for: ${meta.notPublished.join(', ')}` : null,
     meta.note,
@@ -339,7 +398,10 @@ function footnoteText(meta) {
 }
 
 function panelFootnote(descriptor, payload) {
-  return [footnoteText(payload?.meta), basisOmittedNote(payload, descriptor)].filter(Boolean).join(' · ');
+  return [
+    footnoteText(payload?.meta, descriptor?.asOfLabel ?? 'Loaded', descriptor?.source ?? null),
+    basisOmittedNote(payload, descriptor),
+  ].filter(Boolean).join(' · ');
 }
 
 function StatePanel({ state, label, error, meta, onRetry }) {
@@ -360,7 +422,8 @@ function StatePanel({ state, label, error, meta, onRetry }) {
       <button type="button" className="btn sm" onClick={onRetry}>Refresh</button></p>;
   }
   if (state === 'empty') {
-    return <p className="area-state"><strong>— No data returned.</strong> {emptyText(meta)} An empty result does not mean a zero amount.</p>;
+    const empty = emptyMessage(meta);
+    return <p className="area-state"><strong>{empty.title}</strong> {empty.body}</p>;
   }
   return <p role="alert" className="area-state area-state-error">{label} could not be loaded: {error?.message ?? 'unknown error'}.
     <button type="button" className="btn sm" onClick={onRetry}>Retry</button></p>;
@@ -374,6 +437,19 @@ function panelState({ hasScope, result, count }) {
 }
 
 // --- panels ---
+
+function HowCalculated({ descriptor }) {
+  const definition = descriptor.definitionId ? REPORT_DEFINITIONS[descriptor.definitionId] : null;
+  const extra = descriptor.how ?? null;
+  if (!definition && !extra) return null;
+  return (
+    <details className="area-how">
+      <summary>How this is calculated</summary>
+      {definition && <p>{definition}</p>}
+      {extra && <p>{extra}</p>}
+    </details>
+  );
+}
 
 function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry }) {
   const items = result?.status === 'ready' ? itemsForDescriptor(descriptor, result.payload) : [];
@@ -405,7 +481,10 @@ function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, 
         </button>
       </div>
       {state === 'ready' ? (
-        <p className="area-footnote">{panelFootnote(descriptor, result.payload)}</p>
+        <>
+          <p className="area-footnote">{panelFootnote(descriptor, result.payload)}</p>
+          <HowCalculated descriptor={descriptor} />
+        </>
       ) : (
         <StatePanel state={state} label={descriptor.label} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
       )}
@@ -445,13 +524,13 @@ function KpiCard({ descriptor, result, hasScope, reportTitle, onNavigate, onRetr
   );
 }
 
-function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry }) {
+function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry, headingLevel }) {
   const { bars, unit, extraNote } = result?.status === 'ready'
     ? barsForChart(descriptor, result.payload)
     : { bars: [], unit: '', extraNote: '' };
   const state = panelState({ hasScope, result, count: bars.length });
   const widths = state === 'ready' ? barWidths(bars) : [];
-  const Heading = descriptor.featured ? 'h2' : 'h3';
+  const Heading = headingLevel ?? (descriptor.featured ? 'h2' : 'h3');
   return (
     <section className={`card area-chart${descriptor.featured ? ' area-chart-featured' : ''}`} aria-label={descriptor.title}>
       <Heading>{descriptor.title}</Heading>
@@ -475,7 +554,142 @@ function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onR
         <StatePanel state={state} label={descriptor.title} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
       )}
       {state === 'ready' && extraNote && <p className="area-chart-note">{extraNote}</p>}
-      {state === 'ready' && <p className="area-footnote">{footnoteText(result.payload.meta)}</p>}
+      {state === 'ready' && <p className="area-footnote">{footnoteText(result.payload.meta, descriptor.asOfLabel ?? 'Loaded', descriptor.source ?? null)}</p>}
+      {state === 'ready' && <HowCalculated descriptor={descriptor} />}
+    </section>
+  );
+}
+
+// Supporting detail under a section title (e.g. Invoice Timing coverage counts): returned fields
+// shown as labelled values, never a headline figure or a KPI card.
+function SupportingPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry }) {
+  const rows = result?.status === 'ready' && Array.isArray(result.payload.rows) ? result.payload.rows : [];
+  const state = panelState({ hasScope, result, count: rows.length });
+  const metrics = Array.isArray(descriptor.metrics) ? descriptor.metrics : [];
+  return (
+    <section className="card area-supporting" aria-label={descriptor.label}>
+      <h3>{descriptor.label}</h3>
+      {state === 'ready' ? (
+        <>
+          {rows.map((row, index) => (
+            <div className="area-supporting-row" key={`${row.company_code ?? 'row'}|${index}`}>
+              <p className="area-supporting-row-label">{joinLabel(row.company_code, row.currency)}</p>
+              <dl className="area-supporting-metrics">
+                {metrics.map((metric) => {
+                  const value = valueText(row[metric.field]);
+                  return (
+                    <div key={metric.field} data-field={metric.field}>
+                      <dt>{metric.label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </div>
+          ))}
+          <p className="kpi-status">
+            <button type="button" className="linkish" onClick={() => onNavigate(descriptor.reportId)}
+              aria-label={`Open report — the ${reportTitle} report`}>
+              Open report <span aria-hidden="true">→</span>
+            </button>
+          </p>
+          <p className="area-footnote">{footnoteText(result.payload.meta, descriptor.asOfLabel ?? 'Loaded', descriptor.source ?? null)}</p>
+          <HowCalculated descriptor={descriptor} />
+        </>
+      ) : (
+        <StatePanel state={state} label={descriptor.label} error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
+      )}
+    </section>
+  );
+}
+
+function UnavailablePanel({ item }) {
+  return (
+    <div className="card area-notice" role="group" aria-label={`${item.title}: Unavailable`}>
+      <div className="area-notice-head">
+        <h3>{item.title}</h3>
+        <span className="badge illus">Unavailable</span>
+      </div>
+      <p>{item.reason}</p>
+    </div>
+  );
+}
+
+function UpcomingPanel({ item, showTitle, onNavigate }) {
+  return (
+    <div className="card area-upcoming" role="group" aria-label={`${item.title}: Upcoming`}>
+      <div className="area-upcoming-head">
+        {showTitle && <h3>{item.title}</h3>}
+        <UpcomingBadge />
+      </div>
+      <p><strong>Missing dependency:</strong> {item.dependency}</p>
+      <p><strong>Owner:</strong> {item.owner}</p>
+      {item.id && (
+        <button type="button" className="linkish" onClick={() => onNavigate(item.id)}
+          aria-label={`Open upcoming destination — ${item.title}`}>
+          Open upcoming destination <span aria-hidden="true">→</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SectionDescription({ section }) {
+  const definitions = (section.definitionIds ?? []).map((id) => REPORT_DEFINITIONS[id]).filter(Boolean);
+  const parts = [section.description, ...definitions].filter(Boolean);
+  if (!parts.length) return null;
+  return <p className="area-section-desc">{parts.join(' ')}</p>;
+}
+
+function SectionBlock({ areaId, section, resultFor, hasScope, titleFor, onNavigate, onRetry }) {
+  const headingId = `area-section-${areaId}-${section.id}`;
+  const reportTitleFor = (descriptor, fallback) => descriptor.reportTitle ?? titleFor(descriptor.reportId, fallback);
+  return (
+    <section className={`area-section${section.secondary ? ' area-section-secondary' : ''}`} aria-labelledby={headingId}>
+      <div className="area-section-head">
+        <h2 id={headingId}>{section.title}</h2>
+      </div>
+      <SectionDescription section={section} />
+      {Array.isArray(section.links) && section.links.length > 0 && (
+        <p className="area-section-links">
+          {section.links.map((link) => (
+            <button key={link.reportId} type="button" className="linkish" onClick={() => onNavigate(link.reportId)}
+              aria-label={link.ariaLabel ?? `${link.label} — the ${titleFor(link.reportId, link.label)} report`}>
+              {link.label} <span aria-hidden="true">→</span>
+            </button>
+          ))}
+        </p>
+      )}
+      {Array.isArray(section.figures) && section.figures.length > 0 && (
+        <div className="area-figures">
+          {section.figures.map((descriptor) => (
+            <HeadlinePanel key={`${descriptor.call}|${descriptor.label}`} descriptor={descriptor}
+              result={resultFor(descriptor.call)} hasScope={hasScope}
+              reportTitle={reportTitleFor(descriptor, descriptor.label)} onNavigate={onNavigate} onRetry={onRetry} />
+          ))}
+        </div>
+      )}
+      {(section.unavailable ?? []).map((item) => (
+        <UnavailablePanel key={item.id ?? item.title} item={item} />
+      ))}
+      {Array.isArray(section.charts) && section.charts.length > 0 && (
+        <div className="area-charts">
+          {section.charts.map((descriptor) => (
+            <ChartPanel key={`${descriptor.call}|${descriptor.title}`} descriptor={descriptor}
+              result={resultFor(descriptor.call)} hasScope={hasScope}
+              reportTitle={reportTitleFor(descriptor, descriptor.title)} onNavigate={onNavigate} onRetry={onRetry}
+              headingLevel="h3" />
+          ))}
+        </div>
+      )}
+      {(section.supporting ?? []).map((descriptor) => (
+        <SupportingPanel key={`${descriptor.call}|${descriptor.label}`} descriptor={descriptor}
+          result={resultFor(descriptor.call)} hasScope={hasScope}
+          reportTitle={reportTitleFor(descriptor, descriptor.label)} onNavigate={onNavigate} onRetry={onRetry} />
+      ))}
+      {(section.upcoming ?? []).map((item) => (
+        <UpcomingPanel key={item.id ?? item.title} item={item} showTitle={item.title !== section.title} onNavigate={onNavigate} />
+      ))}
     </section>
   );
 }
@@ -533,6 +747,17 @@ function SidePanels({ reports, comingLater, needsYou, onNavigate }) {
   );
 }
 
+function descriptorsFor(sources) {
+  if (Array.isArray(sources.sections)) {
+    return sources.sections.flatMap((section) => [
+      ...(section.figures ?? []),
+      ...(section.charts ?? []),
+      ...(section.supporting ?? []),
+    ]);
+  }
+  return [sources.headline, ...sources.kpis, ...sources.charts];
+}
+
 export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavigate, needsYou }) {
   const area = areaById.get(areaId);
   const [results, setResults] = useState({});
@@ -547,8 +772,7 @@ export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavig
     if (!area || !view?.companies) { setResults({}); return undefined; }
     const controller = new AbortController();
     setResults({});
-    const descriptors = [area.sources.headline, ...area.sources.kpis, ...area.sources.charts];
-    for (const call of [...new Set(descriptors.map((descriptor) => descriptor.call))]) {
+    for (const call of [...new Set(descriptorsFor(area.sources).map((descriptor) => descriptor.call))]) {
       const fetcher = FETCHERS[call];
       if (!fetcher) continue;
       fetcher(view, controller.signal)
@@ -580,11 +804,17 @@ export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavig
   }
 
   const resultFor = (call) => results[call];
-  const { headline, kpis, charts } = area.sources;
+  const { headline, kpis, charts, sections } = area.sources;
+  // Sectioned areas already list their own upcoming items in the main column, so keep the same
+  // destination out of the sidebar Coming-later list: each destination is listed once.
+  const sectionUpcomingIds = new Set(
+    (Array.isArray(sections) ? sections : []).flatMap((section) => (section.upcoming ?? []).map((item) => item.id)),
+  );
+  const sidebarComingLater = comingLater.filter((entry) => !sectionUpcomingIds.has(entry.id));
 
   return (
     <>
-      <style>{styles}</style>
+      <style>{styles}{SECTION_STYLES}</style>
       <div className="page-head">
         <div>
           <p className="eyebrow">Area</p>
@@ -594,28 +824,35 @@ export function AreaPage({ areaId, view, reports = [], comingLater = [], onNavig
       </div>
       <div className="area-layout">
         <div className="area-main">
-          <HeadlinePanel descriptor={headline} result={resultFor(headline.call)} hasScope={hasScope}
-            reportTitle={titleFor(headline.reportId, headline.label)} onNavigate={go} onRetry={retry} />
-          <section aria-label={`${area.name} key figures`}>
-            <div className="kpi-grid">
-              {kpis.map((descriptor) => (
-                <KpiCard key={`${descriptor.call}|${descriptor.label}`} descriptor={descriptor}
-                  result={resultFor(descriptor.call)} hasScope={hasScope}
-                  reportTitle={titleFor(descriptor.reportId, descriptor.label)} onNavigate={go} onRetry={retry} />
-              ))}
-            </div>
-          </section>
-          <section aria-label={`${area.name} charts`}>
-            <div className="area-charts">
-              {charts.map((descriptor) => (
-                <ChartPanel key={`${descriptor.call}|${descriptor.title}`} descriptor={descriptor}
-                  result={resultFor(descriptor.call)} hasScope={hasScope}
-                  reportTitle={titleFor(descriptor.reportId, descriptor.title)} onNavigate={go} onRetry={retry} />
-              ))}
-            </div>
-          </section>
+          {Array.isArray(sections) ? sections.map((section) => (
+            <SectionBlock key={section.id} areaId={area.id} section={section} resultFor={resultFor}
+              hasScope={hasScope} titleFor={titleFor} onNavigate={go} onRetry={retry} />
+          )) : (
+            <>
+              <HeadlinePanel descriptor={headline} result={resultFor(headline.call)} hasScope={hasScope}
+                reportTitle={titleFor(headline.reportId, headline.label)} onNavigate={go} onRetry={retry} />
+              <section aria-label={`${area.name} key figures`}>
+                <div className="kpi-grid">
+                  {kpis.map((descriptor) => (
+                    <KpiCard key={`${descriptor.call}|${descriptor.label}`} descriptor={descriptor}
+                      result={resultFor(descriptor.call)} hasScope={hasScope}
+                      reportTitle={titleFor(descriptor.reportId, descriptor.label)} onNavigate={go} onRetry={retry} />
+                  ))}
+                </div>
+              </section>
+              <section aria-label={`${area.name} charts`}>
+                <div className="area-charts">
+                  {charts.map((descriptor) => (
+                    <ChartPanel key={`${descriptor.call}|${descriptor.title}`} descriptor={descriptor}
+                      result={resultFor(descriptor.call)} hasScope={hasScope}
+                      reportTitle={titleFor(descriptor.reportId, descriptor.title)} onNavigate={go} onRetry={retry} />
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
         </div>
-        <SidePanels reports={reports} comingLater={comingLater} needsYou={needsYou} onNavigate={go} />
+        <SidePanels reports={reports} comingLater={sidebarComingLater} needsYou={needsYou} onNavigate={go} />
       </div>
     </>
   );

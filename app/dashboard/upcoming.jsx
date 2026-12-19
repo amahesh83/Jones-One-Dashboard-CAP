@@ -12,7 +12,6 @@ const groups = [
     ['payables-overview', 'Payables', 'The separate payables overview needs published payables measures and coverage.'],
     ['ap-worklist', 'Invoices and AP worklist', 'The supported invoice worklist and its source coverage are still pending.'],
     ['supplier-accounts', 'Supplier account detail', 'The supplier account detail service is not available yet.'],
-    ['invoice-ageing', 'Supplier invoice ageing', 'The payables-ageing measure is published, but its read service and page are not yet published.'],
     ['due-dates', 'Due dates and timeliness', 'Due-date and timeliness information has not been extracted yet.'],
     ['blocked-parked', 'Blocked and parked invoices', 'Block reasons and parked-invoice coverage are not available yet.'],
   ]],

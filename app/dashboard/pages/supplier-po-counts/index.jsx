@@ -1,9 +1,12 @@
+import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/po-counts/';
+const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
 const PAGE_SIZE = 200;
 const CHART_SIZE = 8;
 
@@ -80,8 +83,8 @@ function CountChart({ rows, currency }) {
     <section className="supplier-po-chart-card" aria-labelledby="supplier-po-chart-heading">
       <h2 id="supplier-po-chart-heading">Distinct ORDERED POs by supplier</h2>
       <p className="supplier-po-hint">
-        First {chartRows.length} returned groups for {currency} in service order; the exact table below lists every
-        returned group for this currency. Counts are not sorted, added or combined here.
+        First {chartRows.length} returned groups for {currency} in service order (not ranked); the exact table lists
+        every returned group for this currency. Counts are not sorted, added or combined here.
       </p>
       <div className="supplier-po-chart" role="img"
         aria-label={`Distinct ORDERED PO counts for currency ${currency}, first ${chartRows.length} groups in service order`}>
@@ -169,11 +172,59 @@ function Exports({ companies, version, onError }) {
   );
 }
 
+function AppliedScope({ view, data }) {
+  const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
+  return (
+    <section className="supplier-po-scope panel" aria-label="Applied scope">
+      <p className="supplier-po-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
+      <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
+      <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
+      {data && (
+        <p className="supplier-po-version">
+          {data.version === null
+            ? 'No vendor count rows were returned. Publication state is unknown.'
+            : `Data version ${data.version}`}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Headline({ data, selectedCurrency, filteredRows }) {
+  if (!data || filteredRows.length === 0) {
+    return (
+      <div className="supplier-po-headline">
+        <div className="txt">
+          <span className="big">—</span>
+          <span className="cap">
+            {data
+              ? 'No vendor count groups in this currency; counts are unknown, not zero.'
+              : 'No vendor count figure is shown until the report loads.'}
+          </span>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="supplier-po-headline">
+      <div className="txt">
+        <span className="big">{selectedCurrency}</span>
+        <span className="cap">
+          Distinct ORDERED PO counts by supplier in this currency · {filteredRows.length} returned groups currently loaded — not a total of purchase orders
+        </span>
+      </div>
+      <span className="spacer" />
+      <span className="badge eur">{selectedCurrency}</span>
+    </div>
+  );
+}
+
 function Page({ view }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(null);
   const [reload, setReload] = useState(0);
+  const [tab, setTab] = useState('overview');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -201,82 +252,132 @@ function Page({ view }) {
   const filteredRows = selectedCurrency === null ? [] : rows.filter((row) => (row.currency ?? '—') === selectedCurrency);
   const showVendorName = rows.some((row) => row.vendor_name !== null && row.vendor_name !== undefined && row.vendor_name !== '');
 
-  return (
-    <section className="supplier-po-counts" aria-label="Suppliers by PO count">
-      <style>{styles}</style>
-      <div className="supplier-po-intro">
-        <p className="eyebrow">SUPPLIERS</p>
-        <p className="supplier-po-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
-        <p>
-          Distinct ORDERED purchase orders by supplier, exactly as returned by the PO counts service.
-          Counts stay separate by company, supplier and currency; no combined total is shown.
-        </p>
-        <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
-        <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
-        {data && (
-          <p className="supplier-po-version">
-            {data.version === null
-              ? 'No vendor count rows were returned. Publication state is unknown.'
-              : `Data version ${data.version}`}
-          </p>
-        )}
-      </div>
+  // One status block, rendered in the active tab panel, so each worded state
+  // (loading, not published, version changed, error) stays distinct and offers
+  // a way to recover.
+  const status = error && isUnpublished(error) ? (
+    <UnpublishedStatus />
+  ) : error ? (
+    <p role="alert" className="supplier-po-error">
+      {isVersionChanged(error)
+        ? 'The data version changed while this report was loading or exporting. The previous values are withheld. '
+        : `Suppliers by PO count could not be loaded: ${error.message}. `}
+      <button className="btn sm" type="button" onClick={refresh}>
+        {isVersionChanged(error) ? 'Refresh counts' : 'Retry counts'}
+      </button>
+    </p>
+  ) : !data ? (
+    <p role="status" className="supplier-po-status">Loading suppliers by PO count…</p>
+  ) : null;
 
-      {error && isUnpublished(error) && <UnpublishedStatus />}
-      {error && !isUnpublished(error) && (
-        <p role="alert" className="supplier-po-error">
-          {isVersionChanged(error)
-            ? 'The data version changed while this report was loading or exporting. The previous values are withheld. '
-            : `Suppliers by PO count could not be loaded: ${error.message}. `}
-          <button className="btn sm" type="button" onClick={refresh}>
-            {isVersionChanged(error) ? 'Refresh counts' : 'Retry counts'}
-          </button>
-        </p>
-      )}
-      {!data && !error && <p role="status" className="supplier-po-status">Loading suppliers by PO count…</p>}
+  const emptyStatus = data && rows.length === 0 ? (
+    <p role="status" className="supplier-po-status">
+      No vendor count groups in this published scope. An empty result does not establish a zero count.
+    </p>
+  ) : null;
 
-      {data && rows.length === 0 && (
-        <p role="status" className="supplier-po-status">
-          No vendor count groups in this published scope. An empty result does not establish a zero count.
-        </p>
-      )}
+  const rowCount = data && rows.length > 0 ? (
+    <p className="supplier-po-row-count">
+      Showing {filteredRows.length} of {rows.length} returned vendor count group{rows.length === 1 ? '' : 's'} for {selectedCurrency}.
+      All service pages are loaded; counts stay separate by company, vendor and currency.
+    </p>
+  ) : null;
 
+  const filterBar = data && rows.length > 0 ? (
+    <div className="supplier-po-chips" role="group" aria-label="Supplier PO count currencies">
+      {currencies.map((currency) => (
+        <button key={currency} type="button" data-currency={currency} aria-pressed={currency === selectedCurrency}
+          className={`chip${currency === selectedCurrency ? ' active' : ''}`} onClick={() => setSelected(currency)}>
+          {currency}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
+  const overview = (
+    <>
+      {status}
+      {emptyStatus}
       {data && rows.length > 0 && (
         <>
-          <div className="chips supplier-po-chips" role="group" aria-label="Supplier PO count currencies">
-            {currencies.map((currency) => (
-              <button key={currency} type="button" data-currency={currency} aria-pressed={currency === selectedCurrency}
-                className={`chip${currency === selectedCurrency ? ' active' : ''}`} onClick={() => setSelected(currency)}>
-                {currency}
-              </button>
-            ))}
-          </div>
-
-          <div className="headline-band supplier-po-headline">
-            <div className="txt">
-              <span className="big">{selectedCurrency}</span>
-              <span className="cap">
-                Distinct ORDERED PO counts by supplier in this currency · {filteredRows.length} returned groups currently loaded — not a total of purchase orders
-              </span>
-            </div>
-            <span className="spacer" />
-            <span className="badge eur">{selectedCurrency}</span>
-          </div>
-
+          {rowCount}
           <CountChart rows={filteredRows} currency={selectedCurrency} />
           <CountsTable rows={filteredRows} showVendorName={showVendorName} />
+        </>
+      )}
+    </>
+  );
 
-          {data.version !== null && <Exports companies={view.companies} version={data.version} onError={handleError} />}
-
-          <p className="foot-note">
-            <span>Source: PO counts service (Vendors)</span>
-            <span>{data.version === null ? 'Data version unknown' : `Data version ${data.version}`}</span>
-            <span>Vendor names are shown only where the service returns them</span>
-            <span>Read only · subject to reconciliation</span>
-          </p>
+  const rowsPanel = (
+    <section aria-label="Rows">
+      <h2>Rows</h2>
+      {status}
+      {emptyStatus}
+      {data && rows.length > 0 && (
+        <>
+          {rowCount}
+          <CountsTable rows={filteredRows} showVendorName={showVendorName} />
         </>
       )}
     </section>
+  );
+
+  const exportsPanel = (
+    <>
+      {status}
+      {data && data.version !== null ? (
+        <section aria-label="Exports">
+          <h2>Exports</h2>
+          <p className="supplier-po-export-note">
+            Exports cover the applied company scope ({appliedCompanies}) at data version {data.version}. The selected
+            dashboard date range is not applied, and each exported row carries its service publication coverage. The
+            currency chip does not change the export.
+          </p>
+          <Exports companies={view.companies} version={data.version} onError={handleError} />
+        </section>
+      ) : data ? (
+        <p role="status" className="supplier-po-status">
+          Exports are available when vendor count rows are shown for this scope. Publication state is unknown.
+        </p>
+      ) : null}
+    </>
+  );
+
+  const calculation = [
+    ...calculationLines(SUPPLIER_PO_COUNTS_NOTES),
+    ...(data && data.version !== null && data.version !== undefined
+      ? [{ label: 'Data version', text: `Data version ${data.version}.` }]
+      : []),
+  ];
+
+  return (
+    <div className="supplier-po-counts">
+      <style>{styles}</style>
+      <ReportFrame
+        ariaLabel="Suppliers by PO count"
+        eyebrow="Suppliers / report"
+        definition={SUPPLIER_PO_COUNTS_NOTES.definition}
+        calculation={calculation}
+        scopeBar={<AppliedScope view={view} data={data} />}
+        headline={<Headline data={data} selectedCurrency={selectedCurrency} filteredRows={filteredRows} />}
+        tab={tab}
+        onTabChange={setTab}
+        filterBar={filterBar}
+        overview={overview}
+        rows={rowsPanel}
+        exports={exportsPanel}
+        footNote={data
+          ? (
+            <>
+              <span>Source: PO counts service (Vendors)</span>
+              <span>{data.version === null ? 'Data version unknown' : `Data version ${data.version}`}</span>
+              <span>Vendor names are shown only where the service returns them</span>
+              <span>Read only · subject to reconciliation</span>
+            </>
+          )
+          : 'Source: PO counts service (Vendors) · Vendor names are shown only where the service returns them · Read only · subject to reconciliation'}
+      />
+    </div>
   );
 }
 

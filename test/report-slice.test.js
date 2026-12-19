@@ -16,6 +16,7 @@ test('SLICE_KEYS is the fixed allow-list in order', () => {
     'currency',
     'origin',
     'bucket',
+    'ageGroup',
   ]);
 });
 
@@ -35,6 +36,51 @@ test('round trips a full slice', () => {
   );
   assert.deepEqual(parseSlice(text), slice);
   assert.deepEqual(parseSlice(serializeSlice(slice)), slice);
+});
+
+test('ageGroup is an allow-listed URL-safe key with a strict pattern', () => {
+  const key = 'eyJtZWFzdXJlIjoiY29tbWl0bWVudC1hZ2VpbmciLCJ2ZXJzaW9uIjoxMn0';
+  const full = {
+    month: '2025-02',
+    company: '1000',
+    basis: 'LOCAL',
+    currency: 'USD',
+    origin: 'NON_PO',
+    bucket: 'OPEN_PO_AGE',
+    ageGroup: key,
+  };
+  const text = serializeSlice(full);
+  assert.equal(
+    text,
+    `month=2025-02;company=1000;basis=LOCAL;currency=USD;origin=NON_PO;bucket=OPEN_PO_AGE;ageGroup=${key}`,
+  );
+  assert.deepEqual(parseSlice(text), full);
+  assert.deepEqual(parseSlice(serializeSlice(full)), full);
+  assert.deepEqual(parseSlice(`ageGroup=${key}`), { ageGroup: key });
+  assert.equal(serializeSlice({ ageGroup: key }), `ageGroup=${key}`);
+  // Only [A-Za-z0-9_-], 1 to 512 characters, is accepted.
+  assert.deepEqual(parseSlice('ageGroup='), {});
+  assert.deepEqual(parseSlice('ageGroup=abc='), {});
+  assert.deepEqual(parseSlice('ageGroup=abc/def'), {});
+  assert.deepEqual(parseSlice('ageGroup=abc+def'), {});
+  assert.deepEqual(parseSlice('ageGroup=abc;def'), { ageGroup: 'abc' });
+  assert.deepEqual(parseSlice('ageGroup=abc def'), {});
+  assert.deepEqual(parseSlice('ageGroup=abc.def'), {});
+  assert.deepEqual(parseSlice('ageGroup=abc:def'), {});
+  assert.deepEqual(parseSlice('ageGroup=abc%3Ddef'), {});
+  assert.deepEqual(parseSlice(`ageGroup=${'A'.repeat(512)}`), { ageGroup: 'A'.repeat(512) });
+  assert.deepEqual(parseSlice(`ageGroup=${'A'.repeat(513)}`), {});
+  assert.deepEqual(serializeSlice({ ageGroup: '4500000001-00010' }), 'ageGroup=4500000001-00010');
+  assert.equal(serializeSlice({ ageGroup: 'abc/def' }), '');
+  assert.deepEqual(clearSliceKey(full, 'ageGroup'), {
+    month: '2025-02',
+    company: '1000',
+    basis: 'LOCAL',
+    currency: 'USD',
+    origin: 'NON_PO',
+    bucket: 'OPEN_PO_AGE',
+  });
+  assert.deepEqual(clearSliceKey({ ageGroup: key, company: '1000' }, 'ageGroup'), { company: '1000' });
 });
 
 test('invalid values are ignored for each key and never thrown', () => {

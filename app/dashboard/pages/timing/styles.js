@@ -14,7 +14,7 @@ export default `
 .invoice-timing-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 9px; }
 .invoice-timing-heading h2 { margin: 0; color: var(--text); font-size: 15px; }
 .invoice-timing-hint { margin: 0 0 7px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
-.invoice-timing-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+.invoice-timing-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; }
 .invoice-timing-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .invoice-timing-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .invoice-timing-table th, .invoice-timing-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: nowrap; }
@@ -40,8 +40,10 @@ export default `
 @media (max-width: 680px) {
   .invoice-timing-intro p { font-size: 11px; }
   .invoice-timing-heading { align-items: flex-start; }
+  .invoice-timing-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
   .invoice-timing-table { min-width: 1100px; font-size: 10px; }
   .invoice-timing-table th, .invoice-timing-table td { padding: 7px; }
   .invoice-timing-exports { gap: 12px; }
 }
+@media (max-width: 1100px) { .invoice-timing-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 `;

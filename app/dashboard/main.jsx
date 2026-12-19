@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 import { AREAS, areaById, areaName } from './areas.js';
 import { ReportsLibrary } from './library.jsx';
-import { buildHash, hashForArea, parseHash } from './router.js';
+import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
 import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
@@ -96,17 +96,20 @@ const TREE_KEY = 'jod-report-tree';
 const PHONE_QUERY = '(max-width: 680px)';
 
 // Rail status dots: distinct shape and colour per readiness, paired with the legend text
-// and each dot's accessible name. Published is a filled circle, Held a filled square and
-// Upcoming a hollow dashed ring, so the states differ without relying on colour alone.
+// and each dot's accessible name. A working screen is "Report available" (a filled
+// circle), Held a filled square and Upcoming a hollow dashed ring, so the states differ
+// without relying on colour alone. Data availability for the selected scope is not
+// known here; each report states it, so the rail never invents a live data state.
 const REPORT_STATUS_STYLES = `
 .report-row { position: relative; display: grid; min-width: 0; }
 .report-row > .report-link { width: 100%; padding-right: 24px; }
 .report-row > .availability-dot { position: absolute; top: 50%; right: 7px; transform: translateY(-50%); pointer-events: none; }
-.availability-dot.dot-published { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 50%; background: #80b9fb; }
+.availability-dot.dot-available { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 50%; background: #80b9fb; }
 .availability-dot.dot-held { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 2px; background: #ffd790; }
 .availability-dot.dot-upcoming { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 1.5px dashed #c5d4e9; border-radius: 50%; background: transparent; }
 .availability-legend { display: flex; flex-wrap: wrap; gap: 4px 9px; margin: 0 5px 8px; color: var(--nav-muted); font-size: 9px; line-height: 1.35; }
 .availability-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.availability-legend-note { flex-basis: 100%; }
 `;
 
 function ReportStatusDot({ page }) {
@@ -130,12 +133,23 @@ function AvailabilityLegend() {
         return (
           <span className="availability-legend-item" key={status.key}>
             <span className={`availability-dot dot-${status.key}`} aria-hidden="true" />
-            <span>{status.label} report</span>
+            <span>{readiness === 'ready' ? status.label : `${status.label} report`}</span>
           </span>
         );
       })}
+      <span className="availability-legend-note">Data status is shown in the report.</span>
     </div>
   );
+}
+
+// Old admin links such as #/admin/settings-admin resolve to the canonical page;
+// the address is rewritten without adding a history entry.
+function canonicalAdminHash(route) {
+  if (route.name !== 'admin' || !route.id) return null;
+  const raw = window.location.hash;
+  if (!raw.startsWith('#/admin/')) return null;
+  const rawId = raw.slice('#/admin/'.length).split('?')[0];
+  return Object.hasOwn(ADMIN_ROUTE_ALIASES, rawId) ? buildHash(route) : null;
 }
 
 function phoneWidth() {
@@ -432,6 +446,8 @@ function App({ pages }) {
     const onHashChange = () => {
       const parsed = parseHash(window.location.hash);
       if (parsed.name === 'skip') return;
+      const canonical = canonicalAdminHash(parsed);
+      if (canonical) window.history.replaceState(null, '', canonical);
       setRoute(parsed);
       setPaletteOpen(false);
       setSearch('');
@@ -441,6 +457,13 @@ function App({ pages }) {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  // A direct visit to a legacy admin hash (for example #/admin/settings-admin)
+  // resolves through the router and rewrites the address to the canonical route.
+  useEffect(() => {
+    const canonical = canonicalAdminHash(route);
+    if (canonical) window.history.replaceState(null, '', canonical);
+  }, [route]);
 
   // Only the active area group stays open: navigation to an area or report
   // expands that group and collapses every other one, so the rail never turns

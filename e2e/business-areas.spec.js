@@ -33,7 +33,7 @@ async function openComingLater(card) {
   await card.locator('details > summary').click();
 }
 
-test('lists each area with its published reports and collapsed coming-later lists', async ({ page }) => {
+test('lists each area with its available reports and collapsed coming-later lists', async ({ page }) => {
   const serviceRequests = [];
   page.on('request', (request) => {
     if (request.url().includes('/odata/')) serviceRequests.push(request.url());
@@ -44,11 +44,14 @@ test('lists each area with its published reports and collapsed coming-later list
   await expect(page.getByRole('heading', { level: 1, name: 'Reports' })).toBeVisible();
   await expect(page.getByText('Report library', { exact: true })).toBeVisible();
   await expect(library.locator('.library-area-card')).toHaveCount(5);
-  // Honest grouping labels: every area shows its Published group and the intro says
-  // held and upcoming routes are kept out of it.
+  // Honest grouping labels: every area shows its Report available group (a working
+  // screen, not a claim that data is live), and the intro says data status is shown
+  // in the report and held and upcoming routes are kept out of this list.
+  await expect(library.locator('.library-intro')).toContainText('Whether data is available for your selection is shown in the report.');
   await expect(library.locator('.library-intro')).toContainText('Held and upcoming routes are listed separately');
   for (const area of await library.locator('.library-area-card').all()) {
-    await expect(area.getByRole('heading', { level: 3, name: 'Published' })).toBeVisible();
+    await expect(area.getByRole('heading', { level: 3, name: 'Report available' })).toBeVisible();
+    await expect(area.getByRole('heading', { level: 3, name: 'Published' })).toHaveCount(0);
     await expect(area.locator('.library-status-group')).toHaveCount(0);
   }
 
@@ -117,7 +120,7 @@ test('lists each area with its published reports and collapsed coming-later list
   expect(serviceRequests.length).toBe(initialServiceRequests);
 });
 
-test('held and upcoming routes are never grouped as published reports', () => {
+test('held and upcoming routes are never grouped as available reports', () => {
   const pages = [
     { id: 'invoiced', title: 'Invoiced', kind: 'report', area: 'payables', order: 10 },
     { id: 'held-report', title: 'Held report', kind: 'report', area: 'payables', order: 11, reason: 'Documented hold' },
@@ -126,13 +129,14 @@ test('held and upcoming routes are never grouped as published reports', () => {
   ];
   const readiness = { invoiced: 'ready', 'held-report': 'held', 'upcoming-report': 'upcoming' };
   const groups = partitionReports(pages, (page) => readiness[page.id] ?? pageReadiness(page));
-  expect(groups.published.map((page) => page.id)).toEqual(['invoiced']);
+  expect(groups.available.map((page) => page.id)).toEqual(['invoiced']);
   expect(groups.held.map((page) => page.id)).toEqual(['held-report']);
   expect(groups.upcoming.map((page) => page.id)).toEqual(['upcoming-report']);
-  // Real registered reports use their registry readiness; unknown ids are never published.
+  // Real registered reports use their registry readiness; unknown ids are never available.
   expect(pageReadiness('invoiced')).toBe('ready');
   expect(pageReadiness({ id: 'not-in-the-registry' })).toBe('upcoming');
-  expect(readinessStatus('ready')).toEqual({ key: 'published', label: 'Published' });
+  // Ready means the screen exists, labelled Report available, not data live/Published.
+  expect(readinessStatus('ready')).toEqual({ key: 'available', label: 'Report available' });
   expect(readinessStatus('held')).toEqual({ key: 'held', label: 'Held' });
   expect(readinessStatus('upcoming')).toEqual({ key: 'upcoming', label: 'Upcoming' });
 });

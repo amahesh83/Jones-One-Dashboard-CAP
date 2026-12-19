@@ -499,7 +499,7 @@ export const entries = [
     label: 'Admin Settings',
     kind: 'admin',
     path: '#/admin/admin-settings',
-    aliases: [],
+    aliases: ['#/admin/settings-admin'],
     roles: ['DASH_Admin'],
     readiness: 'ready',
     reason: null,
@@ -559,10 +559,12 @@ export function entriesByArea(area) {
   return entries.filter((entry) => entry.area === area);
 }
 
-// Readiness states as the library and rail present them. A held or upcoming route is
-// never labelled or grouped as published.
+// Readiness states as the library and rail present them. A ready entry means the
+// report screen exists, not that its data is live: data availability depends on the
+// selection and is reported by the report itself, never guessed from this registry.
+// A held or upcoming route is never labelled as available.
 export const READINESS_STATUS = {
-  ready: { key: 'published', label: 'Published' },
+  ready: { key: 'available', label: 'Report available' },
   held: { key: 'held', label: 'Held' },
   upcoming: { key: 'upcoming', label: 'Upcoming' },
 };
@@ -583,12 +585,12 @@ export function pageReadiness(pageOrId) {
 }
 
 /**
- * Split registered report pages into published, held and upcoming groups from each page's
+ * Split registered report pages into available, held and upcoming groups from each page's
  * registry readiness. Non-report entries are ignored. An optional lookup can replace the
  * registry lookup (used by tests with synthetic pages).
  */
 export function partitionReports(pages, readinessOf = pageReadiness) {
-  const groups = { published: [], held: [], upcoming: [] };
+  const groups = { available: [], held: [], upcoming: [] };
   for (const page of Array.isArray(pages) ? pages : []) {
     if (page?.kind !== 'report') continue;
     const status = readinessStatus(readinessOf(page));

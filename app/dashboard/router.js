@@ -11,6 +11,17 @@ const decode = (value) => {
   }
 };
 
+// Legacy admin route ids kept so old links resolve to the canonical page id.
+export const ADMIN_ROUTE_ALIASES = {
+  'settings-admin': 'admin-settings',
+};
+
+export function canonicalAdminId(id) {
+  return typeof id === 'string' && Object.hasOwn(ADMIN_ROUTE_ALIASES, id)
+    ? ADMIN_ROUTE_ALIASES[id]
+    : id;
+}
+
 const idOf = (value) => (value && typeof value === 'object' ? value.id : value);
 
 export function parseHash(hash) {
@@ -78,7 +89,7 @@ export function parseHash(hash) {
     }
     case 'admin':
       if (segments.length > 2) return { name: 'notFound' };
-      return { name: 'admin', id: tail ?? null };
+      return { name: 'admin', id: canonicalAdminId(tail) ?? null };
     case 'upcoming':
       return tail && segments.length === 2 ? { name: 'upcoming', id: tail } : { name: 'notFound' };
     default:
@@ -107,7 +118,7 @@ export function buildHash(route) {
       return `#/report/${encodeURIComponent(route.id ?? '')}${tab}${slice}`;
     }
     case 'admin':
-      return route.id ? `#/admin/${encodeURIComponent(route.id)}` : '#/admin';
+      return route.id ? `#/admin/${encodeURIComponent(canonicalAdminId(route.id))}` : '#/admin';
     case 'upcoming':
       return `#/upcoming/${encodeURIComponent(route.id ?? '')}`;
     default:

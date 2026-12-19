@@ -9,11 +9,13 @@
 // report's heading; coming-later entries call it with the page id only.
 //
 // Honest status grouping: registered pages of kind 'report' are split by the readiness of
-// their registry entry. Only readiness 'ready' entries appear as published reports; 'held'
+// their registry entry. Only readiness 'ready' entries appear as available reports; 'held'
 // and 'upcoming' entries are listed in their own labelled groups with the registry reason,
-// never under Published. Counts are computed from the rendered published list, never
-// hard-coded, and a page id already rendered under an earlier area is not rendered again, so
-// no report is listed twice on this screen.
+// never under Report available. A working screen is "Report available", not live data:
+// data availability depends on the chosen scope and is shown by the report itself, so this
+// static list never invents a data state. Counts are computed from the rendered available
+// list, never hard-coded, and a page id already rendered under an earlier area is not
+// rendered again, so no report is listed twice on this screen.
 //
 // Coming later: each area carries a collapsed list built from the upcoming entries whose
 // parent group maps to it (procurement, payables, suppliers and projects keep their names;
@@ -121,7 +123,7 @@ function StatusReportList({ id, heading, statusKey, pages, onNavigate }) {
 export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNavigate }) {
   const orderedAreas = [...areas].sort(byOrder);
   const reportPages = (Array.isArray(pages) ? pages : []).filter((page) => page?.kind === 'report');
-  const { published, held, upcoming: upcomingRegistered } = partitionReports(reportPages);
+  const { available, held, upcoming: upcomingRegistered } = partitionReports(reportPages);
   const publicUpcoming = (Array.isArray(upcoming) ? upcoming : []).filter((entry) => entry && !entry.admin);
   const moreComingLater = publicUpcoming.filter((entry) => !AREA_FOR_PARENT[entry.parent]);
 
@@ -141,10 +143,10 @@ export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNaviga
       <style>{`${styles}${STATUS_STYLES}`}</style>
       <p className="eyebrow">Report library</p>
       <h1>Reports</h1>
-      <p className="muted library-intro">Published reports grouped by area. Held and upcoming routes are listed separately and are never counted as published.</p>
+      <p className="muted library-intro">Reports available in each area. Whether data is available for your selection is shown in the report. Held and upcoming routes are listed separately and are never counted as available.</p>
       <div className="library-areas">
         {orderedAreas.map((area) => {
-          const reports = takeForArea(published, area.id);
+          const reports = takeForArea(available, area.id);
           const heldReports = takeForArea(held, area.id);
           const upcomingReports = takeForArea(upcomingRegistered, area.id);
           const comingLater = publicUpcoming.filter((entry) => AREA_FOR_PARENT[entry.parent] === area.id);
@@ -158,9 +160,9 @@ export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNaviga
                 </div>
                 <span className="library-area-count">{reports.length} report{reports.length === 1 ? '' : 's'}</span>
               </header>
-              <h3 className="library-status-heading" id={`library-published-${area.id}`}>Published</h3>
+              <h3 className="library-status-heading" id={`library-available-${area.id}`}>Report available</h3>
               {reports.length ? (
-                <ul className="library-reports" aria-labelledby={`library-published-${area.id}`}>
+                <ul className="library-reports" aria-labelledby={`library-available-${area.id}`}>
                   {reports.map((page) => {
                     const definition = REPORT_DEFINITIONS[page.id];
                     return (
@@ -179,7 +181,7 @@ export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNaviga
                   })}
                 </ul>
               ) : (
-                <p className="muted library-empty">No published reports in this area yet.</p>
+                <p className="muted library-empty">No reports available in this area yet.</p>
               )}
               <StatusReportList id={`library-held-${area.id}`} heading="Held" statusKey="held"
                 pages={heldReports} onNavigate={onNavigate} />

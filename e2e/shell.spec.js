@@ -337,6 +337,11 @@ test('admin gate: a viewer sees no Admin entry, no palette admin pages and no ad
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Admin sections' })).toHaveCount(0);
+
+  // The legacy Admin Settings link also stays behind the gate.
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/settings-admin'; });
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Admin Settings catalogue' })).toHaveCount(0);
 });
 
 test('admin gate: technical sees Admin with Data Feeds only', async ({ page }) => {
@@ -382,6 +387,16 @@ test('admin gate: admin sees all four sections and the Coming later list', async
   await expect(page).toHaveURL(/#\/admin\/snapshots$/);
   await expect(page.getByRole('heading', { name: 'Snapshots', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+
+  // The legacy admin settings link resolves to the canonical route.
+  await page.route(/\/odata\/v4\/settings\/list\(\)$/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }),
+  }));
+  await page.evaluate(() => { globalThis.location.hash = '#/admin/settings-admin'; });
+  await expect(page).toHaveURL(/#\/admin\/admin-settings$/);
+  await expect(page.getByRole('heading', { name: 'Admin Settings', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Admin Settings catalogue' })).toBeVisible();
+  await expect(page.getByText('No settings were returned. Available settings and values are unknown.')).toBeVisible();
 });
 
 test('admin gate: a non-403 access failure shows Admin with an error state and no usable pages', async ({ page }) => {
@@ -658,16 +673,19 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 });
 
-test('rail report dots distinguish published, held and upcoming with accessible names and a legend', async ({ page }) => {
+test('rail report dots distinguish available, held and upcoming with accessible names and a legend', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
 
-  // A short legend sits with the rail tree where the dots appear.
+  // A short legend sits with the rail tree where the dots appear. A ready route is
+  // "Report available" (screen exists); data availability is shown in each report.
   const legend = page.getByRole('group', { name: 'Report status legend' });
   await expect(legend).toBeVisible();
-  for (const label of ['Published report', 'Held report', 'Upcoming report']) {
+  for (const label of ['Report available', 'Held report', 'Upcoming report']) {
     await expect(legend.getByText(label, { exact: true })).toBeVisible();
   }
+  await expect(legend.getByText('Data status is shown in the report.', { exact: true })).toBeVisible();
+  await expect(legend.getByText('Published', { exact: true })).toHaveCount(0);
   const dotStyles = await legend.locator('.availability-dot').evaluateAll((dots) => dots.map((dot) => {
     const style = globalThis.getComputedStyle(dot);
     return {
@@ -678,12 +696,12 @@ test('rail report dots distinguish published, held and upcoming with accessible 
     };
   }));
   const byKey = Object.fromEntries(dotStyles.map((style) => [style.key, style]));
-  expect(Object.keys(byKey).sort()).toEqual(['held', 'published', 'upcoming']);
-  // Published is a filled blue circle, Held a filled square in a different colour, and
+  expect(Object.keys(byKey).sort()).toEqual(['available', 'held', 'upcoming']);
+  // Available is a filled blue circle, Held a filled square in a different colour, and
   // Upcoming a hollow dashed ring: distinguishable without relying on colour alone.
-  expect(byKey.published.background).not.toBe(byKey.held.background);
-  expect(byKey.published.radius).not.toBe(byKey.held.radius);
-  expect(byKey.published.borderStyle).toBe('none');
+  expect(byKey.available.background).not.toBe(byKey.held.background);
+  expect(byKey.available.radius).not.toBe(byKey.held.radius);
+  expect(byKey.available.borderStyle).toBe('none');
   expect(byKey.held.borderStyle).toBe('none');
   expect(byKey.upcoming.background).toBe('rgba(0, 0, 0, 0)');
   expect(byKey.upcoming.borderStyle).toBe('dashed');
@@ -693,9 +711,9 @@ test('rail report dots distinguish published, held and upcoming with accessible 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
   const invoiced = reportsNav.getByRole('button', { name: 'Invoiced', exact: true });
   await expect(invoiced).toBeVisible();
-  const invoicedDot = reportsNav.getByRole('img', { name: 'Published: Invoiced', exact: true });
+  const invoicedDot = reportsNav.getByRole('img', { name: 'Report available: Invoiced', exact: true });
   await expect(invoicedDot).toBeVisible();
-  await expect(invoicedDot).toHaveClass(/dot-published/);
+  await expect(invoicedDot).toHaveClass(/dot-available/);
   await expect(invoicedDot).toHaveAttribute('data-readiness', 'ready');
 
   // The pinned and recent rail uses the same dot and accessible name.
@@ -703,7 +721,7 @@ test('rail report dots distinguish published, held and upcoming with accessible 
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   const pinned = page.getByRole('navigation', { name: 'Pinned and recent reports' });
   await expect(pinned.getByRole('button', { name: 'Invoiced', exact: true })).toBeVisible();
-  await expect(pinned.getByRole('img', { name: 'Published: Invoiced', exact: true })).toBeVisible();
+  await expect(pinned.getByRole('img', { name: 'Report available: Invoiced', exact: true })).toBeVisible();
 });
 
 test('scope picker and company list add no nested scroll and keep opaque surfaces in both themes', async ({ page }) => {

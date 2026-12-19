@@ -9,7 +9,7 @@ import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
 import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
 import { CompanyPicker, FilterBar, scopeDraftFromView } from './scope.jsx';
-import { entryFor } from './registry.js';
+import { entryFor, pageReadiness, readinessStatus } from './registry.js';
 import { SettingsPage } from './settings.jsx';
 import { upcoming, UpcomingPage } from './upcoming.jsx';
 import AdminHub, { adminPageAllowed } from './admin.jsx';
@@ -94,6 +94,49 @@ const upcomingAreaFor = (entry) => {
 const RECENT_KEY = 'jod-recent-reports';
 const TREE_KEY = 'jod-report-tree';
 const PHONE_QUERY = '(max-width: 680px)';
+
+// Rail status dots: distinct shape and colour per readiness, paired with the legend text
+// and each dot's accessible name. Published is a filled circle, Held a filled square and
+// Upcoming a hollow dashed ring, so the states differ without relying on colour alone.
+const REPORT_STATUS_STYLES = `
+.report-row { position: relative; display: grid; min-width: 0; }
+.report-row > .report-link { width: 100%; padding-right: 24px; }
+.report-row > .availability-dot { position: absolute; top: 50%; right: 7px; transform: translateY(-50%); pointer-events: none; }
+.availability-dot.dot-published { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 50%; background: #80b9fb; }
+.availability-dot.dot-held { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 2px; background: #ffd790; }
+.availability-dot.dot-upcoming { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 1.5px dashed #c5d4e9; border-radius: 50%; background: transparent; }
+.availability-legend { display: flex; flex-wrap: wrap; gap: 4px 9px; margin: 0 5px 8px; color: var(--nav-muted); font-size: 9px; line-height: 1.35; }
+.availability-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+`;
+
+function ReportStatusDot({ page }) {
+  const readiness = pageReadiness(page);
+  const status = readinessStatus(readiness);
+  return (
+    <span
+      className={`availability-dot dot-${status.key}`}
+      role="img"
+      aria-label={`${status.label}: ${page.title}`}
+      data-readiness={readiness}
+    />
+  );
+}
+
+function AvailabilityLegend() {
+  return (
+    <div className="availability-legend" role="group" aria-label="Report status legend">
+      {['ready', 'held', 'upcoming'].map((readiness) => {
+        const status = readinessStatus(readiness);
+        return (
+          <span className="availability-legend-item" key={status.key}>
+            <span className={`availability-dot dot-${status.key}`} aria-hidden="true" />
+            <span>{status.label} report</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 
 function phoneWidth() {
   try {
@@ -722,6 +765,7 @@ function App({ pages }) {
 
   return (
     <div className={`app-shell menu-${menuPosition}${compactHeader ? ' compact-header' : ''}`}>
+      <style>{REPORT_STATUS_STYLES}</style>
       <a ref={skipLinkRef} className="skip-link" href="#main-content" onClick={(event) => {
         event.preventDefault();
         mainContentRef.current?.focus();
@@ -765,6 +809,7 @@ function App({ pages }) {
           <a className="all-reports-link" href="#/reports" onClick={() => setMenuOpen(false)}>
             <span>All reports</span><span aria-hidden="true">→</span>
           </a>
+          <AvailabilityLegend />
           {!treeOpen && activeTreeLabel && (
             <p className="tree-active-summary" aria-current="page" title={activeTreeLabel}>
               <span className="tree-active-dot" aria-hidden="true" />
@@ -796,12 +841,15 @@ function App({ pages }) {
                     {expanded && entries.length > 0 && (
                       <div className="area-reports" id={`area-reports-${area.id}`}>
                         {entries.map((page) => (
-                          <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
-                            key={page.id} onClick={() => navigateById(page.id)}
-                            title={page.title}
-                            aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
-                            <span>{page.title}</span><span className="availability-dot" aria-hidden="true" />
-                          </button>
+                          <div className="report-row" key={page.id}>
+                            <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
+                              onClick={() => navigateById(page.id)}
+                              title={page.title}
+                              aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
+                              <span>{page.title}</span>
+                            </button>
+                            <ReportStatusDot page={page} />
+                          </div>
                         ))}
                       </div>
                     )}
@@ -817,12 +865,15 @@ function App({ pages }) {
             <div className="reports-label pinned-recent-label">PINNED &amp; RECENT</div>
             <nav className="pinned-nav" aria-label="Pinned and recent reports">
               {recentPages.map((page) => (
-                <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
-                  key={page.id} onClick={() => navigateById(page.id)}
-                  title={page.title}
-                  aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
-                  <span>{page.title}</span><span className="availability-dot" aria-hidden="true" />
-                </button>
+                <div className="report-row" key={page.id}>
+                  <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
+                    onClick={() => navigateById(page.id)}
+                    title={page.title}
+                    aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
+                    <span>{page.title}</span>
+                  </button>
+                  <ReportStatusDot page={page} />
+                </div>
               ))}
             </nav>
           </div>

@@ -14,6 +14,7 @@
 import {
   axisTicks,
   barGeometry,
+  compactTickLabel,
   hasDrawableValues,
   hasValue,
   lineSegments,
@@ -113,8 +114,9 @@ export function HomeChart({ rows, mode = 'line', currency, onOpen, emptyReason }
         <div className="home-chart-body">
           <div className="home-chart-y-axis">
             {tickEntries.map(([tickKey, tick]) => (
-              <span key={tickKey} className={`home-chart-tick ${tickKey}`} style={{ top: `${tick.y}%` }}>
-                {tick.label}
+              <span key={tickKey} className={`home-chart-tick ${tickKey}`}
+                style={{ top: `${tick.y}%` }} title={`Exact axis value: ${tick.label}`}>
+                {compactTickLabel(tick.label)}
               </span>
             ))}
           </div>

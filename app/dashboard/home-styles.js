@@ -24,6 +24,10 @@ export default `
 .home-kpi-label { font-size: 11px; color: var(--muted); font-weight: 600; }
 .home-kpi-arrow { color: var(--accent2); font-weight: 700; }
 .home-kpi-value { display: block; font-size: 20px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.home-kpi-headline { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px var(--s2); min-width: 0; }
+.home-kpi-headline .home-kpi-value { min-width: 0; }
+.home-kpi-rows { position: relative; z-index: 1; flex: 0 0 auto; min-height: 24px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 10px; font-weight: 650; white-space: nowrap; }
+.home-kpi-rows:hover { border-color: var(--accent); background: var(--accent-soft); }
 .home-kpi-reason { display: block; font-size: 12px; font-weight: 650; line-height: 1.35; color: var(--text); }
 .home-kpi-sub { display: block; color: var(--muted); font-size: 10px; line-height: 1.45; }
 .home-kpi-basis { overflow-wrap: anywhere; }

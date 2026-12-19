@@ -7,6 +7,7 @@ import {
   axisTicks,
   barGeometry,
   chartDomain,
+  compactTickLabel,
   decimalMagnitude,
   decimalScale,
   formatDecimal,
@@ -81,6 +82,27 @@ test('formatDecimal formats exact BigInt magnitudes without Number', () => {
   assert.equal(formatDecimal(50000n, 3, { trim: true }), '50');
   assert.equal(formatDecimal(50005n, 3, { trim: true }), '50.005');
   assert.throws(() => formatDecimal(1, 2), TypeError);
+});
+
+test('compactTickLabel compacts long axis labels only and handles boundaries', () => {
+  // Zero and small labels stay compact/unchanged for ordinary axes.
+  assert.equal(compactTickLabel('0'), '0');
+  assert.equal(compactTickLabel('0.00'), '0');
+  assert.equal(compactTickLabel('-0.00'), '0');
+  assert.equal(compactTickLabel('100.00'), '100.00');
+  assert.equal(compactTickLabel('50.005'), '50.005');
+  // Negative magnitudes keep the sign and round half-up at the same scale.
+  assert.equal(compactTickLabel('-22008067.690000'), '-22.01m');
+  assert.equal(compactTickLabel('-125.2500'), '-125.2500');
+  // Exactly one million is one million, not one thousand.
+  assert.equal(compactTickLabel('1000000'), '1.00m');
+  assert.equal(compactTickLabel('1000000.00'), '1.00m');
+  // Rounding at the suffix boundary promotes 999.995k to 1.00m.
+  assert.equal(compactTickLabel('999999.995'), '1.00m');
+  assert.equal(compactTickLabel('999994.995'), '999.99k');
+  // A very long exact decimal rounds once with BigInt only.
+  assert.equal(compactTickLabel('9007199254740993.125000'), '9007.20t');
+  assert.equal(compactTickLabel('bad'), 'bad');
 });
 
 test('hasValue and hasDrawableValues distinguish gaps from zero', () => {

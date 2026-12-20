@@ -85,6 +85,25 @@ const WORKSPACE_NAV = [
   { id: 'favourites', label: 'My favourites', icon: 'star', unavailable: true },
 ];
 
+const UNAVAILABLE_NAV_NOTE = 'unavailable-nav-note';
+
+// The signed-in name may be supplied by an access/profile payload in future;
+// initials fall back to the workspace mark when no name is available.
+function accessName(mine) {
+  for (const candidate of [mine?.displayName, mine?.name, mine?.user?.displayName, mine?.user?.name]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return null;
+}
+
+function userInitials(name) {
+  if (typeof name !== 'string') return 'JO';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'JO';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 // Destinations reachable from the palette and breadcrumb fallback.
 const NAV = [
   { id: 'home', label: 'Overview', icon: 'home' },
@@ -222,7 +241,7 @@ function App({ pages }) {
   // entry with the hub's error state and no page usable. The shell owns this
   // single fetch (loadAccess below) and shares its settled state with the
   // Settings Access section, so visiting Settings never refetches myAccess().
-  const [access, setAccess] = useState({ roles: null, error: null });
+  const [access, setAccess] = useState({ roles: null, name: null, error: null });
   const [route, setRoute] = useState(() => {
     const parsed = parseHash(window.location.hash);
     return parsed.name === 'skip' ? { name: 'home' } : parsed;
@@ -382,16 +401,16 @@ function App({ pages }) {
   // error, any other failure (including a malformed roles payload) keeps
   // roles [] with the error object the Admin hub displays.
   const loadAccess = useCallback(async () => {
-    setAccess({ roles: null, error: null });
+    setAccess({ roles: null, name: null, error: null });
     try {
       const mine = await json('odata/v4/companies/myAccess()');
       // No trailing period: the hub alert adds its own sentence break.
       if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
-      setAccess({ roles: mine.roles, error: null });
+      setAccess({ roles: mine.roles, name: accessName(mine), error: null });
     } catch (failure) {
       setAccess(failure.status === 401 || failure.status === 403
-        ? { roles: [], error: null }
-        : { roles: [], error: failure });
+        ? { roles: [], name: null, error: null }
+        : { roles: [], name: null, error: failure });
     }
   }, []);
 
@@ -786,6 +805,9 @@ function App({ pages }) {
         </div>
         <nav className="primary-nav rail-nav" id="primary-nav" aria-label="Primary">
           <div className="navhead">Workspace</div>
+          <p id={UNAVAILABLE_NAV_NOTE} className="visually-hidden">
+            Compare companies and My favourites are not yet available and will be added in a later update.
+          </p>
           {WORKSPACE_NAV.map((item) => {
             const active = route.name === item.id;
             const badgeCount = item.id === 'needs' && needsYouPublished?.count > 0 ? needsYouPublished.count : 0;
@@ -795,7 +817,8 @@ function App({ pages }) {
             if (item.unavailable) {
               return (
                 <button key={item.id} className="navitem nav-link nav-unavailable" type="button" disabled
-                  aria-disabled="true" title={`${item.label} — available in a later update`}>
+                  aria-disabled="true" aria-describedby={UNAVAILABLE_NAV_NOTE}
+                  title={`${item.label} — available in a later update`}>
                   <Icon name={item.icon} />
                   <span className="nav-label">{item.label}</span>
                   <span className="visually-hidden"> — not yet available</span>
@@ -954,7 +977,7 @@ function App({ pages }) {
             </button>
             <button ref={profileButtonRef} className="avatar" type="button" title="Profile and preferences"
               aria-haspopup="dialog" aria-expanded={profileOpen} onClick={() => setProfileOpen(true)}>
-              <span>JO</span><span className="visually-hidden">Profile and preferences</span>
+              <span>{userInitials(access.name)}</span><span className="visually-hidden">Profile and preferences</span>
             </button>
           </div>
         </header>

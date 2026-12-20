@@ -135,6 +135,8 @@ export function NavPair({
         className="navtoggle"
         aria-label={toggleName}
         aria-expanded={expanded}
+        // The controlled region is rendered only while expanded, so the
+        // reference is omitted when collapsed instead of pointing at a missing id.
         aria-controls={expanded ? subnavId : undefined}
         title={label}
         onClick={onToggle}

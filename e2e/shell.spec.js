@@ -29,6 +29,17 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
 
+  // Unavailable workspace destinations expose their reason beyond the title,
+  // and the avatar falls back to the workspace initials when no name is returned.
+  const primaryNav = page.getByRole('navigation', { name: 'Primary' });
+  for (const label of ['Compare companies', 'My favourites']) {
+    const unavailable = primaryNav.getByRole('button', { name: new RegExp(label) });
+    await expect(unavailable).toBeDisabled();
+    await expect(unavailable).toHaveAttribute('aria-describedby', 'unavailable-nav-note');
+  }
+  await expect(page.locator('#unavailable-nav-note')).toContainText('later update');
+  await expect(page.locator('.avatar > span:first-child')).toHaveText('JO');
+
   // Home has one filter entry: the compact filter bar, not a top-bar trigger.
   const filterBar = page.getByRole('region', { name: 'Report filters' });
   const editFilters = filterBar.getByRole('button', { name: 'Edit filters' });
@@ -198,6 +209,67 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'All reports' })).toBeVisible();
+});
+
+test('downloads modal opens from the toolbar and profile, returns focus on Escape, lists and clears downloads', async ({ page }) => {
+  await mockMyAccess(page, ['DASH_Viewer'], {
+    payload: { roles: ['DASH_Viewer'], displayName: 'Dana Okafor' },
+  });
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  // Avatar initials derive from the signed-in name when the access response supplies one.
+  await expect(page.locator('.avatar > span:first-child')).toHaveText('DO');
+
+  // Apply a company scope so the Invoiced export is available, then request CSV.
+  const filterBar = page.getByRole('region', { name: 'Report filters' });
+  await filterBar.getByRole('button', { name: 'Edit filters' }).click();
+  const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await filterDialog.getByRole('checkbox', { name: 'S001' }).check();
+  await filterDialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(filterDialog).toHaveCount(0);
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const download = await downloadPromise;
+  const filename = download.suggestedFilename();
+  expect(filename).toMatch(/^jod_invoiced_v\d+\.csv$/);
+
+  // Toolbar path: the modal lists the requested filename and Escape returns focus to its trigger.
+  const downloadsButton = page.getByRole('button', { name: 'Downloads', exact: true });
+  await downloadsButton.click();
+  const downloadsDialog = page.getByRole('dialog', { name: 'Downloads' });
+  await expect(downloadsDialog).toBeVisible();
+  await expect(downloadsDialog.locator('.downloads-list')).toContainText(filename);
+  await expect(downloadsDialog.locator('.downloads-list')).toContainText('Requested');
+  await page.keyboard.press('Escape');
+  await expect(downloadsDialog).toHaveCount(0);
+  await expect(downloadsButton).toBeFocused();
+
+  // Profile handoff opens the same modal; Escape returns focus to the profile trigger.
+  const profileButton = page.getByRole('button', { name: /Profile and preferences/ });
+  await profileButton.click();
+  const profileDialog = page.getByRole('dialog', { name: 'My workspace' });
+  await expect(profileDialog).toBeVisible();
+  await profileDialog.getByRole('button', { name: /^Downloads/ }).click();
+  await expect(profileDialog).toHaveCount(0);
+  const handoffDialog = page.getByRole('dialog', { name: 'Downloads' });
+  await expect(handoffDialog).toBeVisible();
+  await expect(handoffDialog.locator('.downloads-list')).toContainText(filename);
+  await page.keyboard.press('Escape');
+  await expect(handoffDialog).toHaveCount(0);
+  await expect(profileButton).toBeFocused();
+
+  // The session entry can be cleared, leaving the empty-session status.
+  await downloadsButton.click();
+  const clearDialog = page.getByRole('dialog', { name: 'Downloads' });
+  await clearDialog.getByRole('button', { name: 'Clear session history' }).click();
+  await expect(clearDialog.locator('.downloads-list')).toHaveCount(0);
+  await expect(clearDialog.getByRole('status')).toContainText('No downloads requested in this session.');
+  await expect(clearDialog).not.toContainText(filename);
+  await page.keyboard.press('Escape');
+  await expect(downloadsButton).toBeFocused();
 });
 
 test('hash routes support Back, the area toggle, recent reports and not-found', async ({ page }) => {
@@ -569,10 +641,12 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await expect(reportsNav.locator('.navset .navlabel > span')).toHaveText([
     'Procurement', 'Finance & Payables', 'Projects & Margins', 'Suppliers', 'Group finance',
   ]);
-  // Desktop rail is the approved 248px rail and keeps the page within the viewport.
+  // Desktop rail is exactly the approved 248px rail, dropping to 223px below 1220px.
   const railBox = await rail.boundingBox();
-  expect(railBox.width).toBeGreaterThanOrEqual(235);
-  expect(railBox.width).toBeLessThanOrEqual(260);
+  expect(railBox.width).toBe(248);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await expect.poll(async () => (await rail.boundingBox()).width).toBe(223);
+  await page.setViewportSize({ width: 1440, height: 900 });
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 
   // The chevron only toggles; long report names keep their full title.

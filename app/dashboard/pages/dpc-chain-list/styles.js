@@ -5,6 +5,12 @@ export default `
 .dpcl-intro p { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .dpcl-intro .dpcl-synthetic { color: var(--status-text); font-weight: 700; }
 .dpcl-intro strong { color: var(--text); }
+.dpcl-group-note { color: var(--muted); font-size: 11px; }
+.dpcl-figure { min-width: 0; }
+.dpcl-figure .eyebrow { margin: 0 0 8px; }
+.dpcl-figure-big { margin: 0 0 8px; color: var(--text); font-size: clamp(1.7rem, 3vw, 2.35rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dpcl-figure p { margin-bottom: 6px; font-size: 12px; line-height: 1.5; }
+.dpcl-chart-bars { display: grid; gap: 2px; }
 .dpcl-version { margin: 0 0 6px; color: var(--text-muted-strong); font-size: 11px; }
 .dpcl-count { margin: 0 0 14px; color: var(--text-muted-strong); font-size: 11px; }
 .dpcl-table-hint { margin: 0 0 8px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
@@ -16,6 +22,8 @@ export default `
 .dpcl-table thead th { color: var(--text-muted-strong); font-size: 10px; font-weight: 700; }
 .dpcl-table tbody th { font-weight: 600; }
 .dpcl-table .dpcl-number { text-align: right; font-variant-numeric: tabular-nums; }
+.dpcl-table thead th:first-child { position: sticky; left: 0; z-index: 3; background: var(--panel-solid, var(--panel)); }
+.dpcl-table tbody th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid, var(--panel)); }
 .dpcl-table details summary { color: var(--accent); cursor: pointer; }
 .dpcl-table details code { display: block; max-width: 360px; white-space: normal; overflow-wrap: anywhere; }
 .dpcl-status, .dpcl-error { color: var(--text-muted-strong); font-size: 11px; line-height: 1.55; }

@@ -126,7 +126,7 @@ test('tabs switch panels, a bar slice filters rows on the server, and the drawer
   // Keyboard: a row button opens the drawer; Tab cycles inside it (never
   // behind the backdrop), Esc closes it and returns focus to the row.
   const rowButton = page.getByRole('region', { name: 'Rows' })
-    .getByRole('button', { name: /Details for document/ }).first();
+    .getByRole('button', { name: /View details for document/ }).first();
   await rowButton.click();
   const dialog = page.getByRole('dialog', { name: 'Invoice line details' });
   await expect(dialog).toBeVisible();
@@ -347,11 +347,11 @@ test('a late Lines response from the previous slice cannot overwrite the new sli
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced/rows?slice=month%3D2026-03'; });
   const rows = page.getByRole('region', { name: 'Rows' });
   await expect(page.locator('.invoiced-month-chip')).toContainText('March 2026');
-  await expect(rows.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+  await expect(rows.getByRole('cell', { name: 'NEW-ROW', exact: true })).toBeVisible();
   releaseOld();
   await oldHandlerFinished;
   await expect(rows.getByText('OLD-LATE-ROW')).toHaveCount(0);
-  await expect(rows.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+  await expect(rows.getByRole('cell', { name: 'NEW-ROW', exact: true })).toBeVisible();
 });
 
 test('Rows sorts on the server with aria-sort and pages with a truthful total and page count', async ({ page }) => {
@@ -484,9 +484,9 @@ test('Rows quick chips and currency filter apply on the server, clear, and offer
   await page.getByRole('button', { name: 'Show' }).click();
 
   const rows = page.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByText(/No free-text search: the service has no text-search contract for these rows/)).toBeVisible();
-  await expect(rows.getByRole('searchbox')).toHaveCount(0);
-  await expect(rows.getByRole('textbox')).toHaveCount(0);
+  await expect(rows.getByText(/Search loaded rows only: the service has no text-search contract for these rows/)).toBeVisible();
+  await expect(rows.getByLabel('Search loaded rows')).toBeVisible();
+  await expect(rows.getByRole('searchbox')).toHaveCount(1);
   await expect.poll(() => requests.length).toBe(1);
   expect(requests[0].searchParams.has('$filter')).toBe(false);
 
@@ -553,9 +553,71 @@ test('Rows request errors are shown in the table and Retry recovers', async ({ p
   const rows = page.getByRole('region', { name: 'Rows' });
   const alert = rows.getByRole('alert');
   await expect(alert).toContainText('Rows could not be loaded: Service temporarily unavailable.');
-  await expect(rows.getByRole('cell', { name: 'RETRY-ROW' })).toHaveCount(0);
+  await expect(rows.getByRole('cell', { name: 'RETRY-ROW', exact: true })).toHaveCount(0);
   await alert.getByRole('button', { name: 'Retry rows' }).click();
-  await expect(rows.getByRole('cell', { name: 'RETRY-ROW' })).toBeVisible();
+  await expect(rows.getByRole('cell', { name: 'RETRY-ROW', exact: true })).toBeVisible();
   await expect(rows.getByRole('alert')).toHaveCount(0);
   await expect(rows.getByText('Showing 1–1 of 1 rows')).toBeVisible();
+});
+
+test('Invoiced target report shell: back link, question, date semantics, coverage, basis control, loaded search and Continue exploring', async ({ page }) => {
+  const summary = {
+    readiness: 'ready', version: 61, covered_from: '2026-01-01', covered_to: '2026-01-31', not_published: [],
+    totals: [
+      { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '100.00', lines: 1 },
+      { company_code: 'S001', basis: 'LOCAL', currency: 'JPY', origin: 'NON_PO', total: '2000', lines: 1 },
+    ],
+  };
+  const lines = [
+    { company_code: 'S001', posting_date: '2026-01-10', document_key: 'DOC-KEEP', line_key: '1', origin: 'PO', net_document: '100.00', currency_document: 'BHD', net_local: '2000', currency_local: 'JPY' },
+    { company_code: 'S001', posting_date: '2026-01-11', document_key: 'DOC-OTHER', line_key: '1', origin: 'NON_PO', net_document: '10.00', currency_document: 'BHD', net_local: '200', currency_local: 'JPY' },
+  ];
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => route.fulfill({ json: summary }));
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({ json: { version: 61, not_published: [], groups: [] } }));
+  await page.route(/\/odata\/v4\/invoiced\/Lines\?/, (route) => route.fulfill({ json: { '@odata.count': lines.length, value: lines } }));
+  await page.goto('/#/report/invoiced');
+  const panel = page.getByRole('region', { name: 'Invoiced', exact: true });
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByLabel('Posted from').fill('2026-01-01');
+  await page.getByLabel('Posted to').fill('2026-01-31');
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  await expect(panel.getByRole('link', { name: /Finance & Payables/ })).toHaveAttribute('href', '#/area/payables');
+  await expect(panel.getByRole('button', { name: 'Pin Invoiced' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /Definition/ })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Which invoices came through without a PO?' })).toBeVisible();
+  await expect(panel.getByText('Posting date · 2026-01-01 to 2026-01-31 inclusive')).toBeVisible();
+  await expect(panel.getByRole('button', { name: '1 / 1 reporting' })).toBeVisible();
+  await expect(panel.getByText('2 published total groups')).toBeVisible();
+  await expect(panel.getByText('2 invoice lines in this selection')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Invoiced by company' })).toHaveAttribute('href', '#/report/invoiced-by-company');
+  await expect(panel.getByRole('link', { name: 'Spend by supplier class' })).toHaveAttribute('href', '#/report/supplier-classes');
+  await expect(panel.getByRole('link', { name: 'Invoice Timing' })).toHaveAttribute('href', '#/report/invoice-timing');
+
+  await panel.locator('.report-frame-company').click();
+  await expect(page.getByRole('dialog', { name: 'Report scope' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Report scope' })).toHaveCount(0);
+
+  const basis = panel.getByRole('group', { name: 'Currency basis' });
+  await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
+  await basis.getByRole('button', { name: 'Document' }).click();
+  await expect(basis.getByRole('button', { name: 'Document' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.locator('.report-frame-slice-chip').filter({ hasText: 'Basis: Document' })).toBeVisible();
+  const chart = panel.locator('.company-bars');
+  await expect(chart.getByRole('heading', { name: 'Document · BHD' })).toBeVisible();
+  await expect(chart.getByRole('heading', { name: 'Local · JPY' })).toHaveCount(0);
+
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  const search = rows.getByLabel('Search loaded rows');
+  await search.fill('DOC-KEEP');
+  await expect(rows.getByRole('cell', { name: 'DOC-KEEP', exact: true })).toBeVisible();
+  await expect(rows.getByRole('cell', { name: 'DOC-OTHER', exact: true })).toHaveCount(0);
+  await search.fill('no-such-invoice');
+  await expect(rows.getByText('No loaded rows match this search. Search loaded rows only.')).toBeVisible();
+  await search.fill('');
+  await expect(rows.getByRole('cell', { name: 'DOC-OTHER', exact: true })).toBeVisible();
 });

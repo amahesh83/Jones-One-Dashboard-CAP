@@ -365,3 +365,80 @@ test('Rebuild & republish is disabled while a run is going and reports a refused
   await expect(panel.getByRole('alert')).toContainText('Could not start the rebuild: A run is already going. Wait for it to finish.');
   expect(state.posts).toEqual([{ rebuild: true }]);
 });
+
+test('source health counts real catalogue states, links to the filtered catalogue and feed details separate latest attempt from last good', async ({ page }) => {
+  await mockDiagnostics(page);
+  await mockFeeds(page);
+  await mockMyAccess(page);
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+
+  const health = page.getByRole('region', { name: 'Source health' });
+  await expect(health.getByRole('button', { name: /^Ready: 1 feed\. Loaded from a real load\./ })).toBeVisible();
+  await expect(health.getByRole('button', { name: /^Partial: 1 feed\. Synthetic only\./ })).toBeVisible();
+  await expect(health.getByRole('button', { name: /^Held: 1 feed\. Not loaded\./ })).toBeVisible();
+  await expect(health.getByRole('button', { name: /^Ready: 1 feed\./ })).toContainText('EKKO');
+  await expect(health.getByRole('button', { name: /^Held: 1 feed\./ })).toContainText('MSEG');
+
+  await health.getByRole('button', { name: /^Partial: 1 feed\./ }).click();
+  await expect(page.getByRole('tab', { name: 'Data catalogue' })).toHaveAttribute('aria-selected', 'true');
+  const panel = page.getByRole('region', { name: 'Data Feeds catalogue' });
+  await expect(panel.getByLabel('Load status')).toHaveValue('synthetic only');
+  await expect(panel.getByRole('row')).toHaveCount(2);
+  await expect(panel.getByRole('row', { name: /SAPPCE_TDPC01/ })).toBeVisible();
+
+  await panel.getByRole('button', { name: 'View details for SAPPCE_TDPC01' }).click();
+  const detail = panel.getByRole('region', { name: 'Feed details for SAPPCE_TDPC01' });
+  await expect(detail.getByText('Load count')).toBeVisible();
+  await expect(detail.getByText('load-101')).toBeVisible();
+  await expect(detail.getByText('2026-12-11T08:00:00Z')).toBeVisible();
+  await expect(detail.getByText('Last successful (checked version)')).toBeVisible();
+  await expect(detail.getByText('Not available')).toBeVisible();
+  await detail.getByRole('button', { name: 'Review exceptions' }).click();
+  await expect(page.getByRole('tab', { name: 'Exceptions' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('region', { name: 'Run diagnostics and exceptions' })).toBeVisible();
+});
+
+test('run outcome, affected measures and current run identity sit above the buttons, distinct from the last good run', async ({ page }) => {
+  const good = {
+    run_id: 'run-good-1', started_at: '2026-12-14T09:00:00Z', finished_at: '2026-12-14T09:40:00Z',
+    requested_by: 'admin', year: '2025', status: 'published', load_id: 'load-1', problem: '',
+    measures: [{ measure: 'invoiced', status: 'published', version: 4, problem: '' }],
+  };
+  const latest = {
+    run_id: 'run-current-2', started_at: '2026-12-15T09:00:00Z', finished_at: '2026-12-15T09:20:00Z',
+    requested_by: 'admin', year: '2025', status: 'partial', load_id: 'load-2',
+    problem: 'One measure was refused by the publish step',
+    measures: [
+      { measure: 'invoiced', status: 'published', version: 5, problem: '' },
+      { measure: 'paid', status: 'publish-refused', version: 3, problem: 'Publish step refused it' },
+    ],
+  };
+  await page.route(/\/odata\/v4\/run\/runs\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ value: [latest, good] }),
+  }));
+  await page.route(/\/odata\/v4\/feeds\/feeds\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ value: [] }),
+  }));
+  await mockMyAccess(page);
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('tab', { name: 'Run & publish' }).click();
+
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  const summary = panel.getByRole('region', { name: 'Latest run outcome' });
+  await expect(summary.getByText('Partly published')).toBeVisible();
+  await expect(summary.getByText('run-current-2')).toBeVisible();
+  await expect(summary.getByText('Finished', { exact: true })).toBeVisible();
+  await expect(summary.getByText('Failure reported — see the run details below.')).toBeVisible();
+  await expect(summary.getByRole('listitem').filter({ hasText: 'paid' })).toContainText('Publish refused');
+  await expect(summary.getByText(/Run run-good-1/)).toBeVisible();
+  await expect(summary.getByText('invoiced')).toHaveCount(0);
+
+  const summaryBox = await summary.boundingBox();
+  const actionsBox = await panel.getByRole('button', { name: 'Start run now' }).boundingBox();
+  expect(summaryBox.y + summaryBox.height).toBeLessThanOrEqual(actionsBox.y + 1);
+  await expect(panel.getByRole('alert')).toContainText('One measure was refused by the publish step');
+});

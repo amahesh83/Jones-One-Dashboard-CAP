@@ -8,42 +8,81 @@ const POLL_MAX_MS = 60000;
 const STUCK_MINUTES = 10;
 
 const styles = `
-.run-panel { min-width: 0; margin: 0 0 18px; padding: 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); }
-.run-panel h2 { margin: 0 0 4px; font-size: 18px; }
-.run-panel p { margin: 6px 0; color: var(--text-muted-strong); font-size: 13px; line-height: 1.55; }
-.run-panel .run-eyebrow { margin: 0 0 5px; color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .1em; }
+.run-panel { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0; padding: 21px 23px; border: 1px solid var(--ad-line, #e1e7f0); border-radius: 17px; background: var(--ad-paper, #ffffff); color: var(--ad-ink, #142340); box-shadow: var(--ad-shadow); }
+.run-panel h2 { margin: 0; font-size: 1.14rem; line-height: 1.35; letter-spacing: -.025em; font-weight: 680; }
+.run-panel h3 { margin: 0 0 5px; font-size: .92rem; font-weight: 650; }
+.run-panel p { margin: 0; color: var(--ad-sub, #556680); font-size: .84rem; line-height: 1.55; }
+.run-panel .run-eyebrow { margin: 0 0 4px; color: var(--ad-blue, #295adc); font-size: .77rem; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
 .run-panel-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-.run-panel button { min-height: 36px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font: inherit; font-weight: 650; }
-.run-panel button[disabled] { cursor: not-allowed; opacity: .55; }
-.run-panel button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; }
-.run-panel .run-confirm { margin: 10px 0; padding: 11px; border: 1px solid var(--amber); border-radius: 9px; background: var(--warning-bg); color: var(--status-text); }
-.run-panel .run-confirm p { color: var(--status-text); }
+.run-panel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.run-panel button { display: inline-flex; align-items: center; justify-content: center; min-height: 41px; padding: 0 14px; border: 1px solid var(--ad-line, #e1e7f0); border-radius: 10px; background: var(--ad-paper, #ffffff); color: var(--ad-ink, #142340); box-shadow: var(--ad-shadow); cursor: pointer; font: inherit; font-size: .9rem; font-weight: 560; white-space: normal; }
+.run-panel button:hover { background: var(--ad-mist, #f0f4fb); color: var(--ad-blue, #295adc); }
+.run-panel button.run-primary { background: #285ae2; border-color: #285ae2; color: #ffffff; }
+.run-panel button.run-primary:hover { background: #194aca; border-color: #194aca; color: #ffffff; }
+.run-panel button[disabled] { cursor: not-allowed; opacity: .48; }
+.run-panel button:focus-visible { outline: 3px solid var(--focus, #5993fa); outline-offset: 3px; }
+.run-panel .run-confirm { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--ad-amber, #b35210) 42%, var(--ad-line, #e1e7f0)); border-radius: 10px; background: color-mix(in srgb, var(--ad-amber, #b35210) 10%, var(--ad-paper, #ffffff)); color: var(--ad-ink, #142340); }
+.run-panel .run-confirm p { color: var(--ad-ink, #142340); }
 .run-panel .run-confirm button + button { margin-left: 8px; }
-.run-panel progress { display: block; width: 100%; height: 16px; margin: 8px 0 4px; accent-color: var(--accent); }
-.run-panel p.run-big { margin: 6px 0 0; font-size: 20px; font-weight: 750; color: var(--text); }
-.run-facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 8px 0; font-size: 13px; }
-.run-facts dt { color: var(--text-muted-strong); }
-.run-facts dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.run-tag { display: inline-block; padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 11px; font-weight: 700; }
-.run-tag-published, .run-tag-canary { border-color: var(--teal); background: var(--surface-soft); }
-.run-tag-partial, .run-tag-running, .run-tag-queued { border-color: var(--amber); background: var(--warning-bg); color: var(--status-text); }
-.run-tag-failed { border-color: var(--error-text); color: var(--error-text); }
-.run-panel .run-warn { color: var(--error-text); font-weight: 650; }
-.run-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; }
-.run-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; margin-top: 8px; }
-.run-table { width: 100%; border-collapse: collapse; font-size: 12px; color: var(--text); }
-.run-table th, .run-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-.run-table thead th { background: var(--surface-soft); color: var(--text-muted-strong); font-size: 11px; }
+.run-panel progress { display: block; width: 100%; height: 14px; margin: 6px 0 2px; accent-color: #285ae2; }
+.run-panel p.run-big { margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--ad-ink, #142340); }
+.run-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: .86rem; }
+.run-facts dt { color: var(--ad-sub, #556680); }
+.run-facts dd { margin: 0; color: var(--ad-ink, #142340); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.run-tag { display: inline-block; max-width: 100%; padding: 4px 9px; border-radius: 6px; font-size: .8rem; font-weight: 600; white-space: normal; color: var(--ad-sub, #556680); background: var(--ad-mist, #f0f4fb); }
+.run-tag-published, .run-tag-canary { color: var(--ad-teal, #008472); background: var(--ad-paper, #ffffff); border: 1px solid color-mix(in srgb, var(--ad-teal, #008472) 30%, var(--ad-paper, #ffffff)); }
+.run-tag-partial, .run-tag-running, .run-tag-queued { color: var(--ad-amber, #b35210); background: var(--ad-paper, #ffffff); border: 1px solid color-mix(in srgb, var(--ad-amber, #b35210) 30%, var(--ad-paper, #ffffff)); }
+.run-tag-failed { color: var(--ad-danger, #b42318); background: var(--ad-paper, #ffffff); border: 1px solid color-mix(in srgb, var(--ad-danger, #b42318) 32%, var(--ad-paper, #ffffff)); }
+.run-panel .run-warn { color: var(--ad-danger, #b42318); font-weight: 600; }
+.run-summary { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 16px; border: 1px solid var(--ad-line, #e1e7f0); border-radius: 13px; background: var(--ad-mist, #f0f4fb); }
+.run-summary-outcome { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; min-width: 0; }
+.run-summary-line { min-width: 0; font-size: .9rem; font-weight: 600; color: var(--ad-ink, #142340); overflow-wrap: anywhere; }
+.run-summary-grid { min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 18px; }
+.run-summary-block { min-width: 0; }
+.run-summary-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 0; font-size: .8rem; }
+.run-summary-facts dt { color: var(--ad-sub, #556680); }
+.run-summary-facts dd { margin: 0; color: var(--ad-ink, #142340); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.run-affected { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.run-affected li { padding: 3px 8px; border: 1px solid var(--ad-line, #e1e7f0); border-radius: 7px; background: var(--ad-paper, #ffffff); font-size: .78rem; line-height: 1.4; overflow-wrap: anywhere; }
+.run-affected b { font-weight: 650; }
+.run-table-wrap:focus-visible { outline: 3px solid var(--focus, #5993fa); outline-offset: 3px; }
+.run-table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; border: 1px solid var(--ad-line, #e1e7f0); border-radius: 10px; margin-top: 4px; }
+.run-table { width: 100%; border-collapse: collapse; font-size: .8rem; color: var(--ad-ink, #142340); }
+.run-table th, .run-table td { padding: 8px 10px; border-bottom: 1px solid var(--ad-line, #e1e7f0); text-align: left; vertical-align: top; }
+.run-table thead th { background: var(--ad-mist, #f0f4fb); color: var(--ad-sub, #556680); font-size: .76rem; font-weight: 600; }
 .run-table tbody tr:last-child th, .run-table tbody tr:last-child td { border-bottom: 0; }
-.run-measure-counts { font-weight: 650; color: var(--text); }
-.run-panel .run-measure-note { margin: 4px 0 0; }
-.run-panel progress.run-measure-progress { margin: 4px 0 8px; }
+.run-measure-counts { margin: 0; font-weight: 600; color: var(--ad-ink, #142340); }
+.run-panel .run-measure-note { margin: 0; }
+.run-panel progress.run-measure-progress { margin: 0; }
+.run-panel details { min-width: 0; }
+.run-panel summary { cursor: pointer; font-weight: 560; }
+.run-panel summary:hover { color: var(--ad-blue, #295adc); }
+@media (max-width: 825px) {
+  .run-summary-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 630px) {
+  .run-panel { padding: 16px; }
+  .run-panel-head { align-items: flex-start; flex-direction: column; }
+  .run-panel-actions { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-panel button { transition: none !important; }
+}
 `;
 
 const MEASURE_STATUS = {
   published: 'Published',
   'not-published': 'Built, not published (totals differ or are missing)',
   'publish-refused': 'Checked, but the publish step refused it',
+  'build-failed': 'Build failed',
+  queued: 'Queued',
+  running: 'Running',
+  skipped: 'Skipped',
+};
+const MEASURE_SHORT = {
+  published: 'Published',
+  'not-published': 'Not published',
+  'publish-refused': 'Publish refused',
   'build-failed': 'Build failed',
   queued: 'Queued',
   running: 'Running',
@@ -145,6 +184,100 @@ export function duration(seconds) {
 const when = (value) => (value ? new Date(value).toLocaleString() : 'not yet');
 const count = (value) => (typeof value === 'number' ? value.toLocaleString() : 'not available');
 
+function phaseLabel(run) {
+  if (run.status === 'queued') return 'Waiting for a task';
+  if (run.status === 'running') {
+    if (run.progress?.phase === 'building') return 'Building and checking measures';
+    if (run.progress?.phase === 'loading') return 'Loading from the source';
+    return 'Starting';
+  }
+  return 'Finished';
+}
+
+function outcomeLine(run) {
+  if (run.status === 'published') return 'Every checked measure went live.';
+  if (run.status === 'partial') return 'Some measures could not go live; the others kept their last good version.';
+  if (run.status === 'failed') return 'The run did not finish, so no new version went live.';
+  if (run.status === 'canary') return 'One company was checked; nothing was built or published.';
+  if (run.status === 'queued') return 'The request is waiting to be picked up by a task.';
+  if (run.status === 'running') return 'The run is in progress.';
+  return 'The service returned an unknown run status.';
+}
+
+// Outcome and affected measures sit above the run buttons, with the current
+// run ID, phase and failure kept separate from the last good publication.
+function RunOutcome({ runs, feeds }) {
+  if (!runs) return null;
+  const latest = runs[0];
+  const publishedRun = runs.find((run) => run.status === 'published');
+  const checkedLoadAt = (feeds ?? [])
+    .map((feed) => feed.last_good_at)
+    .filter(Boolean)
+    .sort()
+    .at(-1) ?? null;
+  if (!latest) {
+    return (
+      <div className="run-summary" role="region" aria-label="Latest run outcome">
+        <div className="run-summary-outcome">
+          <p role="status">No run has been started yet.</p>
+        </div>
+        <div className="run-summary-grid">
+          <div className="run-summary-block">
+            <h3>Last good version</h3>
+            <p>{publishedRun
+              ? `${publishedRun.run_id} · finished ${when(publishedRun.finished_at)}`
+              : checkedLoadAt ? `Checked load at ${checkedLoadAt}` : 'No published run or checked load is on record.'}</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  const measures = Array.isArray(latest.measures) ? latest.measures : [];
+  const affected = measures.filter((measure) => measure.status !== 'published');
+  const failure = latest.problem
+    ? 'Failure reported — see the run details below.'
+    : latest.status === 'failed' ? 'Failed; no detail was reported.' : 'None reported';
+  const lastGood = publishedRun
+    ? `Run ${publishedRun.run_id} · finished ${when(publishedRun.finished_at)}`
+    : checkedLoadAt ? `Checked load at ${checkedLoadAt}` : 'No published run or checked load is on record.';
+  return (
+    <div className="run-summary" role="region" aria-label="Latest run outcome">
+      <div className="run-summary-outcome">
+        <span className={`run-tag run-tag-${latest.status}`}>{RUN_STATUS[latest.status] ?? latest.status}</span>
+        <span className="run-summary-line">{outcomeLine(latest)}</span>
+      </div>
+      <div className="run-summary-grid">
+        <div className="run-summary-block">
+          <h3>Current run</h3>
+          <dl className="run-summary-facts">
+            <dt>Run ID</dt><dd>{latest.run_id ?? 'Not assigned yet'}</dd>
+            <dt>Phase</dt><dd>{phaseLabel(latest)}</dd>
+            <dt>Failure</dt><dd>{failure}</dd>
+          </dl>
+        </div>
+        <div className="run-summary-block">
+          <h3>Last good version</h3>
+          <dl className="run-summary-facts">
+            <dt>Published</dt><dd>{lastGood}</dd>
+          </dl>
+        </div>
+        <div className="run-summary-block">
+          <h3>Affected measures</h3>
+          {affected.length > 0 ? (
+            <ul className="run-affected">
+              {affected.map((measure) => (
+                <li key={measure.measure}><b>{measure.measure}</b> · {MEASURE_SHORT[measure.status] ?? measure.status}</li>
+              ))}
+            </ul>
+          ) : (
+            <p>{measures.length > 0 ? 'Every reported measure is published.' : 'No measure results have been reported yet.'}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Running({ run, now }) {
   const p = run.progress;
   const elapsed = (now - new Date(run.started_at).getTime()) / 1000;
@@ -210,7 +343,7 @@ function Finished({ run }) {
   );
 }
 
-export default function RunPanel() {
+export default function RunPanel({ feeds = null }) {
   const [runs, setRuns] = useState(null);
   const [error, setError] = useState(null);
   const [hidden, setHidden] = useState(false);
@@ -312,26 +445,27 @@ export default function RunPanel() {
             <p className="run-eyebrow">ADMIN · LOAD AND PUBLISH</p>
             <h2>Latest run</h2>
           </div>
-          <div>
-            {!confirming && !confirmingRebuild && <button type="button" disabled={running || starting || !runs} onClick={() => setConfirming(true)}>Start run now</button>}
-            {!confirming && !confirmingRebuild && (
-              <button ref={rebuildTrigger} type="button" disabled={running || starting || !runs}
-                onClick={() => setConfirmingRebuild(true)}>Rebuild &amp; republish</button>
-            )}
-            {' '}<button type="button" onClick={() => load()}>Refresh</button>
-          </div>
+        </div>
+        <RunOutcome runs={runs} feeds={feeds} />
+        <div className="run-panel-actions">
+          {!confirming && !confirmingRebuild && <button type="button" className="run-primary" disabled={running || starting || !runs} onClick={() => setConfirming(true)}>Start run now</button>}
+          {!confirming && !confirmingRebuild && (
+            <button ref={rebuildTrigger} type="button" disabled={running || starting || !runs}
+              onClick={() => setConfirmingRebuild(true)}>Rebuild &amp; republish</button>
+          )}
+          <button type="button" onClick={() => load()}>Refresh</button>
         </div>
         {confirming && (
           <div className="run-confirm" role="group" aria-label="Confirm starting a run">
             <p>This loads the whole year from SAP QAS, rebuilds every measure and publishes the ones whose totals match. It takes about 40 minutes and only one run can go at a time.</p>
-            <button type="button" disabled={starting} onClick={start}>{starting ? 'Starting…' : 'Yes, start the run'}</button>
+            <button type="button" className="run-primary" disabled={starting} onClick={start}>{starting ? 'Starting…' : 'Yes, start the run'}</button>
             <button type="button" disabled={starting} onClick={() => setConfirming(false)}>Cancel</button>
           </div>
         )}
         {confirmingRebuild && (
           <div className="run-confirm" role="group" aria-label="Confirm rebuilding and republishing">
             <p>This rebuilds the measures that need it from the load already kept in the dashboard, without reading SAP again. Measures whose totals match are republished; the others keep their last good version. It takes a while, and only one run can go at a time.</p>
-            <button type="button" autoFocus disabled={starting} onClick={rebuild}>{starting ? 'Starting…' : 'Yes, rebuild and republish'}</button>
+            <button type="button" className="run-primary" autoFocus disabled={starting} onClick={rebuild}>{starting ? 'Starting…' : 'Yes, rebuild and republish'}</button>
             <button type="button" disabled={starting} onClick={() => { refocusRebuild.current = true; setConfirmingRebuild(false); }}>Cancel</button>
           </div>
         )}
@@ -342,12 +476,10 @@ export default function RunPanel() {
         )}
         {error && <p role="alert" className="run-warn">Run status could not be read: {error.message}. It will keep trying while a run is going.</p>}
         {!runs && !error && <p role="status">Loading run status…</p>}
-        {runs && !latest && <p role="status">No run has been started yet.</p>}
         {latest && (
-          <>
-            <p><span className={`run-tag run-tag-${latest.status}`}>{RUN_STATUS[latest.status] ?? latest.status}</span></p>
+          <div className="run-current">
             {latest.status === 'running' ? <Running run={latest} now={now} /> : latest.status === 'queued' ? <Queued run={latest} now={now} /> : <Finished run={latest} />}
-          </>
+          </div>
         )}
         {older.length > 0 && (
           <details>

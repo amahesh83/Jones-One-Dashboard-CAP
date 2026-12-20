@@ -10,7 +10,7 @@
 // ranking for a single company.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { dated, text } from './api.js';
-import { Icon, ScopeBand, openScopeDialog } from './compare-common.jsx';
+import { Icon, openScopeDialog } from './compare-common.jsx';
 import {
   OVERVIEW_DEFAULT_ORDER, clearOverviewOrder, loadOverviewOrder, moveOverviewSection,
   normalizeOverviewOrder, saveOverviewOrder, singleCurrencyOrder,
@@ -21,9 +21,10 @@ import {
 } from './compare-model.js';
 import {
   BusinessActivityPanel, FinancialsPanel, IndicatorCards, NeedsAttentionPanel,
-  PerformancePanel, PinnedReportsPanel, PublicationCoveragePanel, SingleCompanyDetail,
-  TopBusinessExceptions,
+  PerformancePanel, PinnedReportsPanel, PublicationCoveragePanel, SelectionScopeBand,
+  SingleCompanyDetail, TopBusinessExceptions,
 } from './compare-panels.jsx';
+import { isSignInFailure, sanitizeServiceError } from './service-state.js';
 import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, DisplaySettingsDialog, ThresholdsDialog,
 } from './compare-dialogs.jsx';
@@ -83,14 +84,26 @@ const HOME_SOURCE_KEYS = ['companies', 'invoiced', 'paid', 'committed', 'open', 
 const HOME_EMPTY_VERSIONS = Object.fromEntries(HOME_SOURCE_KEYS.map((key) => [key, 0]));
 
 async function homeRead(url, signal) {
-  const response = await fetch(url, { signal });
+  let response;
+  try {
+    response = await fetch(url, { signal });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw Object.assign(new Error('the service could not be reached'), { kind: 'network' });
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
       status: response.status, code: body.error?.code,
     });
   }
-  return response.json();
+  try {
+    return await response.json();
+  } catch {
+    throw Object.assign(new Error('the service returned an unexpected response instead of JSON'), {
+      status: response.status, kind: 'malformed',
+    });
+  }
 }
 
 function homeFiscalUrl(companies, skip, version) {
@@ -360,11 +373,19 @@ function safeDeniedError(error) {
 
 // Permission failures never pass a server message through to the panel text:
 // a denied role must not see restricted names or details from an error body.
+// Other failures are also sanitised so parser/HTML/network internals never
+// reach the screen.
+function safePanelError(error) {
+  if (!error) return error;
+  if (isAccessDeniedError(error)) return safeDeniedError(error);
+  return sanitizeServiceError(error, 'the service could not be loaded');
+}
+
 function safePanelState(state) {
   if (!state) return state;
   let next = state;
-  if (state.error && isAccessDeniedError(state.error)) next = { ...next, error: safeDeniedError(state.error) };
-  if (state.spendError && isAccessDeniedError(state.spendError)) next = { ...next, spendError: safeDeniedError(state.spendError) };
+  if (state.error) next = { ...next, error: safePanelError(state.error) };
+  if (state.spendError) next = { ...next, spendError: safePanelError(state.spendError) };
   return next;
 }
 
@@ -380,11 +401,14 @@ function SourceErrorNotices({ sources, onRetry }) {
         const failure = error ?? state?.error;
         const denied = isAccessDeniedError(failure);
         const version = !denied && isVersionError(failure);
+        const signIn = !denied && !version && isSignInFailure(failure);
         const message = denied
           ? `${label}: Access denied. You do not have permission to view this data.`
           : version
             ? `${label}: data version changed. Previous values are withheld.`
-            : `${label} could not be loaded: ${failure.message}.`;
+            : signIn
+              ? `${label}: Sign-in required. Sign in again, then retry.`
+              : `${label} could not be loaded: ${failure.message}.`;
         return (
           <div className="jo-source-error" key={key} role="alert" data-home-error={key}>
             <span>{message}</span>
@@ -496,7 +520,8 @@ export function HomePage({
     : normalizeOverviewOrder(order);
   const states = useMemo(() => ({
     invoiced: panel.invoiced, paid: panel.paid, committed: panel.committed, open: panel.open,
-  }), [panel.invoiced, panel.paid, panel.committed, panel.open]);
+    fiscal: panel.fiscal, poCompanies: panel.poCompanies, poVendors: panel.poVendors,
+  }), [panel.invoiced, panel.paid, panel.committed, panel.open, panel.fiscal, panel.poCompanies, panel.poVendors]);
   const performance = useMemo(() => performanceRows({
     companies,
     invoicedState: panel.invoiced,
@@ -709,6 +734,7 @@ export function HomePage({
             states={states}
             poCompanies={panel.poCompanies}
             fiscal={panel.fiscal}
+            gaps={gaps}
             onOpen={onOpen}
             onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
             onOpenScope={openScope}
@@ -831,11 +857,12 @@ export function HomePage({
           <AccessDeniedPanel onRetry={() => data.refreshKeys(HOME_SOURCE_KEYS)} />
         ) : (
           <>
-            <ScopeBand
+            <SelectionScopeBand
               companies={companies}
               groups={groups}
               selectedCurrency={selectedCurrency}
               view={view}
+              companyList={data.companies}
               onOpenHelp={() => setCurrencyHelpOpen(true)}
               onOpenCoverage={() => setCoverageFocus(null)}
             />

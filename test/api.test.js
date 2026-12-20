@@ -62,14 +62,16 @@ test('request passes options and surfaces the service status and code', async ()
   }
 });
 
-test('request falls back to a plain status error when the body is not JSON', async () => {
+test('request classifies 503 as a concise retryable service error', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new globalThis.Response('not json', { status: 503 });
   try {
     await assert.rejects(request('/down'), (error) => {
       assert.equal(error.status, 503);
-      assert.equal(error.code, undefined);
-      assert.match(error.message, /Request failed \(503\)/);
+      assert.equal(error.kind, 'service-error');
+      assert.equal(error.retryable, true);
+      assert.equal(error.requiresSignIn, false);
+      assert.match(error.message, /temporarily unavailable/i);
       return true;
     });
   } finally {

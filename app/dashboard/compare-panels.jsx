@@ -14,8 +14,8 @@ import {
   activityModel, basisLabel, buildActivityDrill, canonicalCodes, compareDescThenCode,
   countOf, exactBarWidth, explicitCodes, figureOfRows, formatMoney,
   invoiceCounts, isUnpublishedError, isVersionError, maxExactMagnitude, measureCoverage,
-  noPoIndicator, originLabel, parseExact, ratioPercent, rowsForCompany, sliceHashForInvoiced,
-  topSupplier,
+  noPoIndicator, originLabel, parseExact, publicationSourceLabel, ratioPercent, rowsForCompany,
+  scopeSummary, sliceHashForInvoiced, topSupplier,
 } from './compare-model.js';
 import {
   axisTicks, barGeometry, compactTickLabel, hasDrawableValues, lineSegments, pointPositions,
@@ -309,9 +309,15 @@ export function IndicatorCards({
 }
 
 // --- Needs attention -------------------------------------------------------
+function sourceListText(keys) {
+  const list = Array.isArray(keys) ? keys : [];
+  return list.map((key) => publicationSourceLabel(key)).join(', ');
+}
+
 export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCoverage }) {
   const tasks = [];
-  if (Number.isSafeInteger(needsYouCount) && needsYouCount > 0) {
+  const needsYouKnown = Number.isSafeInteger(needsYouCount);
+  if (needsYouKnown && needsYouCount > 0) {
     tasks.push({
       id: 'unresolved-origin',
       label: 'Unresolved invoice origins',
@@ -324,14 +330,32 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
     });
   }
   const gapCount = gaps?.count || 0;
-  const partialSources = gaps?.partialSources ?? [];
+  const partialSources = Array.isArray(gaps?.partialSources) ? gaps.partialSources : [];
+  const unavailableSources = Array.isArray(gaps?.unavailableSources) ? gaps.unavailableSources : [];
+  const checkingSources = Array.isArray(gaps?.checkingSources) ? gaps.checkingSources : [];
+  const checking = Boolean(gaps?.checking);
+  const otherUnavailable = unavailableSources.filter((key) => !partialSources.includes(key));
+  if (checking) {
+    tasks.push({
+      id: 'publication-checking',
+      label: 'Checking publication coverage',
+      explanation: checkingSources.length > 0
+        ? `Waiting for ${sourceListText(checkingSources)}; counts are not final until every required check settles.`
+        : 'Waiting for the required checks; counts are not final until they settle.',
+      pending: true,
+      icon: 'clock',
+      tone: CC[0],
+      action: () => onOpenCoverage?.(),
+      actionLabel: 'Open publication coverage',
+    });
+  }
   if (gapCount > 0 || partialSources.length > 0) {
     tasks.push({
       id: 'publication-gaps',
       label: 'Publication gaps',
       explanation: gapCount > 0
-        ? 'Selected companies are missing at least one published measure for this selection.'
-        : 'A published measure is partial or unavailable for this selection.',
+        ? `Selected companies are missing at least one published measure for this selection.${Array.isArray(gaps?.companies) && gaps.companies.length > 0 ? ` Missing: ${gaps.companies.join(', ')}.` : ''}`
+        : `Partial or unavailable published measures: ${sourceListText(partialSources)}.`,
       count: gapCount > 0 ? gapCount : partialSources.length,
       countWord: gapCount > 0 ? 'companies' : 'measures',
       icon: 'alert',
@@ -340,7 +364,34 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
       actionLabel: 'Open publication coverage',
     });
   }
+  if (otherUnavailable.length > 0) {
+    tasks.push({
+      id: 'checks-unavailable',
+      label: 'Some checks unavailable',
+      explanation: `Cannot confirm no issues: ${sourceListText(otherUnavailable)} could not be confirmed.`,
+      count: otherUnavailable.length,
+      countWord: 'checks',
+      icon: 'alert',
+      tone: CC[3],
+      action: () => onOpenCoverage?.(),
+      actionLabel: 'Open publication coverage',
+    });
+  }
   const visible = tasks.slice(0, 3);
+  let emptyText = null;
+  if (visible.length === 0) {
+    if (checking) {
+      emptyText = 'Checking publication coverage and current issues…';
+    } else if (gaps?.allClear === true && needsYouKnown) {
+      emptyText = 'No current issues in the published data for this selection.';
+    } else if (gaps?.allClear === true) {
+      emptyText = 'Some checks unavailable — cannot confirm no issues: the unresolved invoice origins check is unavailable or still checking.';
+    } else if (unavailableSources.length > 0) {
+      emptyText = `Some checks unavailable — cannot confirm no issues: ${sourceListText(unavailableSources)} could not be confirmed.`;
+    } else {
+      emptyText = 'Some checks unavailable — cannot confirm no issues.';
+    }
+  }
   return (
     <section className="jo-panel jo-queue" aria-label="Needs attention">
       <div className="jo-between">
@@ -351,9 +402,9 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
         </button>
       </div>
       {visible.length === 0 ? (
-        <p className="jo-space jo-muted">No current issues in the published data for this selection.</p>
+        <p className="jo-space jo-muted" role="status" data-checks-state={checking ? 'checking' : gaps?.allClear ? 'clear' : 'unavailable'}>{emptyText}</p>
       ) : (
-        <div>
+        <div role="status" aria-label="Current attention items">
           {visible.map((task) => (
             <div className="jo-taskline" key={task.id} style={{ '--tone': task.tone }}>
               <button type="button" className="jo-item" onClick={task.action}>
@@ -362,7 +413,9 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
                   <strong>{task.label}</strong>
                   <small>{task.explanation}</small>
                 </span>
-                <b>{task.count} <small>{task.countWord ?? ''}</small></b>
+                {task.pending
+                  ? <b>Checking…</b>
+                  : <b>{task.count} <small>{task.countWord ?? ''}</small></b>}
                 <Icon name="right" />
                 <span className="visually-hidden">{task.actionLabel}.</span>
               </button>
@@ -370,7 +423,7 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
           ))}
         </div>
       )}
-      <p className="jo-meta jo-space">Issue counts are independent across categories and are never added together.</p>
+      <p className="jo-meta jo-space">Issue counts are independent across categories and are never added together. Issues are only called clear after every required check succeeds.</p>
     </section>
   );
 }
@@ -580,12 +633,26 @@ export function TopBusinessExceptions({
   }
 
   const gapCount = gaps?.count ?? 0;
-  const partialSources = gaps?.partialSources ?? [];
-  const gapText = gapCount > 0
-    ? `${gapCount} compan${gapCount === 1 ? 'y' : 'ies'} missing at least one published measure${gaps?.companies?.length ? `: ${gaps.companies.join(', ')}` : ''}.`
-    : partialSources.length > 0
-      ? `Partial or unavailable published measures: ${partialSources.join(', ')}.`
-      : 'No publication gaps in the published data for this selection.';
+  const partialSources = Array.isArray(gaps?.partialSources) ? gaps.partialSources : [];
+  const unavailableSources = Array.isArray(gaps?.unavailableSources) ? gaps.unavailableSources : [];
+  let gapText;
+  if (gaps?.checking) {
+    gapText = 'Checking publication gaps…';
+  } else if (gapCount > 0) {
+    gapText = `${gapCount} compan${gapCount === 1 ? 'y' : 'ies'} missing at least one published measure${gaps?.companies?.length ? `: ${gaps.companies.join(', ')}` : ''}.`
+      + (partialSources.length > 0 ? ` Partial or unavailable measures: ${sourceListText(partialSources)}.` : '')
+      + (unavailableSources.some((key) => !partialSources.includes(key))
+        ? ` Some checks unavailable — cannot confirm no issues: ${sourceListText(unavailableSources.filter((key) => !partialSources.includes(key)))} could not be confirmed.`
+        : '');
+  } else if (partialSources.length > 0) {
+    gapText = `Partial or unavailable published measures: ${sourceListText(partialSources)}.`;
+  } else if (unavailableSources.length > 0) {
+    gapText = `Some checks unavailable — cannot confirm no publication gaps: ${sourceListText(unavailableSources)} could not be confirmed.`;
+  } else if (gaps?.allClear === true) {
+    gapText = 'No publication gaps in the published data for this selection.';
+  } else {
+    gapText = 'Publication gaps status unavailable.';
+  }
 
   return (
     <section className="jo-panel" role="region" aria-label="Top business exceptions" data-panel="exceptions">
@@ -1349,9 +1416,44 @@ export function SingleCompanyDetail({
   );
 }
 
+// --- Scope band shared by touched Overview/Compare screens -----------------
+// Same markup and classes as compare-common ScopeBand, but the description
+// comes from scopeSummary so All companies / specific selection / truly none
+// can never contradict the header selection button.
+export function SelectionScopeBand({
+  companies, groups, selectedCurrency, view, onOpenHelp, onOpenCoverage, companyList = null,
+}) {
+  const summary = scopeSummary({ companies, groups, view, companyList });
+  const desc = summary.desc;
+  const period = view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates';
+  return (
+    <div className="jo-scopeband scopeband" role="note" aria-label="Scope and currency">
+      <div className="jo-scopeband-main">
+        <button type="button" className="jo-scopeband-btn" onClick={onOpenHelp}
+          aria-label={`Which currency am I seeing? ${desc}`}>
+          <Icon name="bank" />
+          <strong>{desc}</strong>
+        </button>
+        <span className="jo-scopeband-meta">Company code currency · Period {period}</span>
+      </div>
+      <div className="jo-scopeband-side">
+        <span className="jo-scopeband-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.</span>
+        <button type="button" className="jo-scopeband-btn" onClick={onOpenHelp}>
+          <Icon name="info" /> Currency help
+        </button>
+        {onOpenCoverage && (
+          <button type="button" className="jo-scopeband-btn" onClick={onOpenCoverage}>
+            Review company coverage
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // --- Publication coverage and pinned reports -------------------------------
 export function PublicationCoveragePanel({
-  companies, states, poCompanies, fiscal, onOpen, onOpenCoverage, onOpenScope,
+  companies, states, poCompanies, fiscal, gaps = null, onOpen, onOpenCoverage, onOpenScope,
 }) {
   const sources = [
     ['Invoiced', states.invoiced, false, 'posting dates'],
@@ -1360,11 +1462,26 @@ export function PublicationCoveragePanel({
     ['Open Commitment', states.open, true, 'no date range applies'],
   ];
   const missing = new Set();
-  for (const [key, state] of [['invoiced', states.invoiced], ['paid', states.paid], ['committed', states.committed], ['open', states.open]]) {
+  for (const state of [states.invoiced, states.paid, states.committed, states.open]) {
     if (state?.data) {
       for (const code of canonicalCodes(state.data.not_published)) missing.add(code);
     }
-    if (state?.error && isUnpublishedError(state.error)) missing.add(key);
+  }
+  if (gaps?.checking) {
+    return (
+      <section className="jo-panel" aria-label="Publication coverage" data-panel="coverage">
+        <div className="jo-between jo-panel-head">
+          <div>
+            <h2>Publication coverage</h2>
+            <p className="jo-muted">Each measure keeps its own publication version and date basis. No shared cross-service snapshot is claimed.</p>
+          </div>
+        </div>
+        <p role="status" className="jo-state jo-loading">
+          Checking publication coverage… {Array.isArray(gaps.checkingSources) && gaps.checkingSources.length > 0
+            ? `Waiting for ${sourceListText(gaps.checkingSources)}.` : ''}
+        </p>
+      </section>
+    );
   }
   const poRows = poCompanies?.data?.rows ?? [];
   const poVersion = poCompanies?.data?.version ?? null;
@@ -1425,6 +1542,19 @@ export function PublicationCoveragePanel({
         <p className="jo-note jo-space" role="note">
           Companies with at least one missing publication for this selection: {[...missing].sort().join(', ')}.
           Missing data is never shown as zero.
+        </p>
+      )}
+      {Array.isArray(gaps?.partialSources) && gaps.partialSources.length > 0 && (
+        <p className="jo-note jo-space" role="note">
+          Partial or unavailable published measures: {sourceListText(gaps.partialSources)}.
+          {Array.isArray(gaps.unavailableSources) && gaps.unavailableSources.length > 0
+            ? ` Some checks unavailable — cannot confirm no issues: ${sourceListText(gaps.unavailableSources)} could not be confirmed.` : ''}
+        </p>
+      )}
+      {Array.isArray(gaps?.unavailableSources) && gaps.unavailableSources.length > 0
+        && !(Array.isArray(gaps?.partialSources) && gaps.partialSources.length > 0) && (
+        <p className="jo-note jo-space" role="note">
+          Some checks unavailable — cannot confirm no publication gaps: {sourceListText(gaps.unavailableSources)} could not be confirmed.
         </p>
       )}
       <div className="jo-actions jo-space">

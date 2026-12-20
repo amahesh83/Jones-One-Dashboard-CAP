@@ -327,7 +327,11 @@ test('empty service results stay unknown rather than displaying zero', async ({ 
   for (const card of await cards.all()) await expect(card.locator('b')).toHaveText(/—|…/);
   await expect(finance(page).getByText(/No activity in published data/).first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Business activity' })).toContainText('No fiscal-period rows were returned for this scope. Counts are unknown, not zero.');
-  await expect(page.getByRole('region', { name: 'Needs attention' })).toContainText('No current issues');
+  // Fiscal periods and PO counts returned no versioned rows, so checks are unavailable: never claim all clear.
+  const attention = page.getByRole('region', { name: 'Needs attention' });
+  await expect(attention).not.toContainText('No current issues');
+  await expect(attention).toContainText('Some checks unavailable');
+  await expect(attention).toContainText(/cannot confirm no issues/i);
   const details = await openExactDetails(page);
   await expect(details).toContainText('No data returned for this selection; amounts are unknown, not zero.');
   await expect(page.getByText('$0')).toHaveCount(0);

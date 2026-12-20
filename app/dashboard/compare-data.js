@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { dated, text } from './api.js';
 import { isUnpublishedError, isVersionError } from './compare-model.js';
+import { sanitizeServiceError } from './service-state.js';
 
 const INVOICED = 'odata/v4/invoiced/';
 const PAID = 'odata/v4/paid/';
@@ -25,14 +26,26 @@ const FISCAL_PAGE = 200;
 const ENTITY_PAGE = 200;
 
 async function read(url, signal) {
-  const response = await fetch(url, { signal });
+  let response;
+  try {
+    response = await fetch(url, { signal });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw Object.assign(new Error('the service could not be reached'), { kind: 'network' });
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+    throw sanitizeServiceError(Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
       status: response.status, code: body.error?.code,
+    }), `Request failed (${response.status})`);
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw Object.assign(new Error('the service returned an unexpected response instead of JSON'), {
+      status: response.status, kind: 'malformed',
     });
   }
-  return response.json();
 }
 
 function fiscalUrl(companies, skip, version) {

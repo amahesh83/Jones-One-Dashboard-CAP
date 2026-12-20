@@ -14,8 +14,8 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // the slice restores the unfiltered Companies/Vendors reads. Exports always
 // cover the full company scope. Counts are shown exactly as returned, per
 // company and measure; nothing is combined across companies.
-import { useEffect, useState } from 'react';
-import { json, request, save, text } from '../../api.js';
+import { useEffect, useRef, useState } from 'react';
+import { json, request, text } from '../../api.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import styles from './styles.js';
@@ -69,7 +69,8 @@ async function readDataset(companies, slice = null) {
 }
 
 function Coverage({ row }) {
-  return <>{row.date_from} – {row.date_to}</>;
+  const dateText = (value) => (value === null || value === undefined ? 'Not available' : String(value));
+  return <>{dateText(row.date_from)} – {dateText(row.date_to)}</>;
 }
 
 // Shared rows table columns and server-side sort allow-lists. Name columns are
@@ -198,13 +199,22 @@ function CompanyChart({ rows, version, sliceCompany, onSlice }) {
   );
 }
 
-function Exports({ companies, version, onError }) {
+function Exports({ companies, version, generationRef, onError }) {
   async function download(view, format) {
+    const startedGeneration = generationRef.current;
     try {
       const response = await request(`${SERVICE}export${view}(companies=${text(companies)},format='${format}',expected_version=${version})`);
-      await save(response, `jod_po-counts-${view.toLowerCase()}_v${version}.${format}`);
+      if (generationRef.current !== startedGeneration) return;
+      const blob = await response.blob();
+      if (generationRef.current !== startedGeneration) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `jod_po-counts-${view.toLowerCase()}_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
     } catch (failure) {
-      onError(failure);
+      if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return (
@@ -224,7 +234,7 @@ function Exports({ companies, version, onError }) {
           </fieldset>
         );
       })}
-      <p>Exports include the service publication coverage shown above. The dashboard date range is not applied.</p>
+      <p>Exports include the service publication coverage shown above. The dashboard date range is not applied. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
     </div>
   );
 }
@@ -244,6 +254,7 @@ function AppliedScope({ view, data }) {
 }
 
 function Headline({ data, error, slice }) {
+  const shown = (value) => (value === null || value === undefined ? 'Not available' : String(value));
   if (!data) {
     return (
       <span className="txt">
@@ -273,10 +284,10 @@ function Headline({ data, error, slice }) {
           className={`txt po-counts-headline-figure${slice?.company_code === row.company_code ? ' active' : ''}`}
           key={`${row.company_code}|${row.date_from}|${row.date_to}`}
         >
-          <span className="big">{row.po_headers}</span>
-          <span className="cap">{row.company_code} · PO headers · coverage {row.date_from} – {row.date_to}</span>
-          <span className="big">{row.po_lines}</span>
-          <span className="cap">{row.company_code} · eligible PO lines · coverage {row.date_from} – {row.date_to}</span>
+          <span className="big">{shown(row.po_headers)}</span>
+          <span className="cap">{row.company_code} · PO headers · coverage {shown(row.date_from)} – {shown(row.date_to)}</span>
+          <span className="big">{shown(row.po_lines)}</span>
+          <span className="cap">{row.company_code} · eligible PO lines · coverage {shown(row.date_from)} – {shown(row.date_to)}</span>
         </span>
       ))}
     </>
@@ -291,6 +302,7 @@ function Page({ view }) {
   const [slice, setSlice] = useState(null);
   const [companySort, setCompanySort] = useState(() => normalizeSort(null, COMPANY_SORT));
   const [vendorSort, setVendorSort] = useState(() => normalizeSort(null, VENDOR_SORT));
+  const generationRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -304,13 +316,23 @@ function Page({ view }) {
     return () => { active = false; };
   }, [view, reload, slice]);
 
+  useEffect(() => {
+    generationRef.current += 1;
+  }, [view, reload]);
+  useEffect(() => () => { generationRef.current += 1; }, []);
+
   function refresh() {
+    generationRef.current += 1;
     setReload((value) => value + 1);
   }
 
-  function handleError(failure) {
+  function handleError(failure, startedGeneration = generationRef.current) {
+    if (startedGeneration !== generationRef.current) return;
+    if (failure?.status === 409 || failure?.code === 'VersionChanged') {
+      generationRef.current += 1;
+      setData(null);
+    }
     setError(failure);
-    if (failure.code === 'VersionChanged') setData(null);
   }
 
   function applySlice(next) {
@@ -462,8 +484,8 @@ function Page({ view }) {
       {data && data.version !== null ? (
         <section aria-label="Exports">
           <h2>Exports</h2>
-          <p className="po-counts-exports-note">Exports cover the full company scope in the scope bar above. A Rows slice does not change the export.</p>
-          <Exports companies={view.companies} version={data.version} onError={handleError} />
+          <p className="po-counts-exports-note">Exports cover the full company scope in the scope bar above. Rows filters, sort and slice do not change the export.</p>
+          <Exports companies={view.companies} version={data.version} generationRef={generationRef} onError={handleError} />
         </section>
       ) : data ? (
         <p role="status">Exports are available when count rows are shown for this scope. Change the scope and choose Show again.</p>

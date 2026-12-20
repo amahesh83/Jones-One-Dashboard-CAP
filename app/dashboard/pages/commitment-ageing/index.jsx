@@ -4,7 +4,7 @@ import { ReportRows } from '../../report-rows.jsx';
 import { odataLiteral } from '../../report-rows.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { request, text } from '../../api.js';
 import styles from './styles.js';
 
 // Commitment Ageing inside ReportFrame: snapshot coverage, the age-bucket
@@ -443,14 +443,24 @@ function AgeBucketChart({ rows, more, version, onSlice }) {
   </section>;
 }
 
-function Exports({ companies, version, generation, onError }) {
+function Exports({ companies, version, generationRef, onError }) {
   async function download(entity, format) {
-    const startedGeneration = generation;
+    const startedGeneration = generationRef.current;
     const functionName = entity === 'Coverage' ? 'exportCoverage' : 'exportGroups';
     try {
       const response = await request(`${SERVICE}${functionName}(companies=${text(companies)},format='${format}',expected_version=${version})`);
-      await save(response, `jod_commitment-ageing-${entity.toLowerCase()}_v${version}.${format}`);
-    } catch (failure) { onError(failure, startedGeneration); }
+      if (generationRef.current !== startedGeneration) return;
+      const blob = await response.blob();
+      if (generationRef.current !== startedGeneration) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `jod_commitment-ageing-${entity.toLowerCase()}_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (failure) {
+      if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
+    }
   }
   return <div className="commitment-ageing-exports">
     <div role="group" aria-label="Export Commitment Ageing coverage"><span>Coverage</span>
@@ -479,6 +489,7 @@ function Page({ view }) {
   const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
 
   useEffect(() => {
+    generationRef.current += 1;
     const controller = new AbortController();
     controllerRef.current = controller;
     cacheRef.current.clear();
@@ -504,11 +515,13 @@ function Page({ view }) {
       if (controllerRef.current === controller) controllerRef.current = null;
     };
   }, [view, reload]);
+  useEffect(() => () => { generationRef.current += 1; }, []);
 
   function handleFailure(failure, generation = generationRef.current) {
     if (generation !== generationRef.current) return;
     setError(failure);
     if (isVersionConflict(failure)) {
+      generationRef.current += 1;
       controllerRef.current?.abort();
       dataRef.current = null;
       setData(null);
@@ -805,8 +818,8 @@ function Page({ view }) {
       {status}
       {!snapshot && !error && <p role="status" className="commitment-ageing-status">Loading Commitment Ageing snapshot…</p>}
       {snapshot?.version !== null && snapshot?.version !== undefined && <>
-        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope above. A Rows slice does not change the export.</p>
-        <Exports companies={view.companies} version={snapshot.version} generation={generationRef.current} onError={handleFailure} />
+        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <Exports companies={view.companies} version={snapshot.version} generationRef={generationRef} onError={handleFailure} />
       </>}
       {snapshot && snapshot.version === null && <p role="status" className="commitment-ageing-status">Exports are unavailable without a snapshot version for this scope.</p>}
     </>
@@ -841,8 +854,8 @@ function Page({ view }) {
     <details className="report-frame-export-menu commitment-ageing-export-menu">
       <summary className="btn primary sm">Export</summary>
       <div className="commitment-ageing-export-menu-body panel">
-        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope and are pinned to snapshot version {snapshot.version}. A Rows age-bucket slice does not change the export.</p>
-        <Exports companies={view.companies} version={snapshot.version} generation={generationRef.current} onError={handleFailure} />
+        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope and are pinned to snapshot version {snapshot.version}. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <Exports companies={view.companies} version={snapshot.version} generationRef={generationRef} onError={handleFailure} />
       </div>
     </details>
   ) : null;

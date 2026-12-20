@@ -4,7 +4,7 @@ import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { request, text } from '../../api.js';
 import styles from './styles.js';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
@@ -224,13 +224,22 @@ function CompanyChart({ groups, more, version, onSlice }) {
   </section>;
 }
 
-function Exports({ companies, version, onError }) {
+function Exports({ companies, version, generationRef, onError }) {
   async function download(format) {
+    const startedGeneration = generationRef.current;
     try {
       const response = await request(`${SERVICE}exportGroups(companies=${text(companies)},format='${format}',expected_version=${version})`);
-      await save(response, `jod_open-commitment_v${version}.${format}`);
+      if (generationRef.current !== startedGeneration) return;
+      const blob = await response.blob();
+      if (generationRef.current !== startedGeneration) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `jod_open-commitment_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
     } catch (failure) {
-      onError(failure);
+      if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return (
@@ -249,9 +258,11 @@ function Page({ view }) {
   const [slice, setSlice] = useState(null);
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, GROUPS_SORT));
   const controllerRef = useRef(null);
+  const generationRef = useRef(0);
   const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
 
   useEffect(() => {
+    generationRef.current += 1;
     const controller = new AbortController();
     controllerRef.current = controller;
     setData(null);
@@ -267,18 +278,22 @@ function Page({ view }) {
       if (controllerRef.current === controller) controllerRef.current = null;
     };
   }, [view, reload]);
+  useEffect(() => () => { generationRef.current += 1; }, []);
 
   function refreshReport() {
+    generationRef.current += 1;
     setSlice(null);
     setReload((value) => value + 1);
   }
 
-  function handleError(failure) {
-    setError(failure);
-    if (failure.code === 'VersionChanged') {
+  function handleError(failure, startedGeneration = generationRef.current) {
+    if (startedGeneration !== generationRef.current) return;
+    if (failure?.status === 409 || failure?.code === 'VersionChanged') {
+      generationRef.current += 1;
       controllerRef.current?.abort();
       setData(null);
     }
+    setError(failure);
   }
 
   function applySlice(partial) {
@@ -405,8 +420,8 @@ function Page({ view }) {
       {status}
       {loadingStatus}
       {data?.version !== null && data?.version !== undefined && <>
-        <p className="open-commitment-table-hint">Exports cover the full company scope above. A Rows slice does not change the export.</p>
-        <Exports companies={view.companies} version={data.version} onError={handleError} />
+        <p className="open-commitment-table-hint">Exports cover the full company scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <Exports companies={view.companies} version={data.version} generationRef={generationRef} onError={handleError} />
       </>}
       {data && data.version === null && <p role="status" className="open-commitment-status">Exports are available when a group version is returned for this scope.</p>}
     </>

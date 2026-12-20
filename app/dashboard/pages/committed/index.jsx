@@ -306,6 +306,7 @@ function Page({ view }) {
       ariaLabel="Committed report"
       eyebrow="Procurement / report"
       definition={COMMITTED_NOTES.definition}
+      question="What did we commit to buying?"
       calculation={calculationLines(COMMITTED_NOTES)}
       scopeBar={scopeBar}
       headline={(

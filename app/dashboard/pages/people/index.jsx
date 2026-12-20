@@ -496,6 +496,7 @@ function Page({ view }) {
         ariaLabel="People report"
         eyebrow="Procurement / report"
         definition={PEOPLE_NOTES.definition}
+        question="Who is creating the orders?"
         calculation={calculationLines(PEOPLE_NOTES)}
         scopeBar={<AppliedScope view={view} version={version} loaded={loaded} />}
         headline={(

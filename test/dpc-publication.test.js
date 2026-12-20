@@ -5,6 +5,7 @@ import { loadSynthetic } from '../load/synthetic.ts';
 import { JOBS } from '../load/run-now.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
+import { activeVersion } from '../srv/publish.ts';
 
 const model = await cds.load(['db', 'srv']);
 async function database(t) {
@@ -334,4 +335,100 @@ test('all-listed shape stages, and a zero-company-only shape is a named unavaila
     /Down-payment inputs are unavailable, not zero/);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id: zeroLoad }))).length, 0);
   assert.equal((await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id: zeroLoad }))).length, 0);
+});
+
+// --- FI control gaps on a real source (load/run-now.ts DPC job + fiControlGaps): a missing K or J control
+// is refused before staging, an explicit zero passes, and FI money outside every group is refused.
+const rawTables = Object.entries(model.definitions)
+  .filter(([name, def]) => name.startsWith('jod.raw.') && def.kind === 'entity' && name !== 'jod.raw.Loads').map(([name]) => name);
+async function realSource(db, load_id) {
+  for (const table of rawTables) await db.run(cds.ql.UPDATE(table).set({ source: 'qas-extract' }).where({ load_id }));
+  await db.run(cds.ql.UPDATE('jod.raw.Loads').set({ source: 'qas-extract' }).where({ load_id }));
+}
+const versionsFor = (db, load_id) => db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'down-payment-chains', load_id }));
+
+test('real-source DPC with matching K and J FI controls stages checked and publishes version 1', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await realSource(db, load_id);
+  const staged = await dpcJob.run(db, load_id, jobControls(source_counts, reconciledFi), jobCtx(db, load_id));
+  assert.deepEqual(staged, { version: 1, status: 'checked', problem: '' });
+  await publishDpc(db, staged.version);
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1);
+});
+
+test('real-source DPC refuses a group whose J (retention) control is missing and leaves the active version alone', async (t) => {
+  const db = await database(t);
+  const first = await loadSynthetic(db, 'down-payments');
+  await realSource(db, first);
+  const published = await dpcJob.run(db, first, jobControls(source_counts, reconciledFi), jobCtx(db, first));
+  await publishDpc(db, published.version);
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1);
+
+  const noJ = await loadSynthetic(db, 'down-payments');
+  await realSource(db, noJ);
+  const fiWithoutJ = reconciledFi.filter((row) => row.SP_GL_IND !== 'J');
+  await assert.rejects(dpcJob.run(db, noJ, jobControls(source_counts, fiWithoutJ), jobCtx(db, noJ)),
+    /No FI control for down-payment chains: S003\/EUR\/retention_held/);
+  assert.equal((await versionsFor(db, noJ)).length, 0, 'nothing is staged for the refused load');
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1, 'the active version did not move');
+});
+
+test('real-source DPC refuses a group whose K (awaiting release) control is missing', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await realSource(db, load_id);
+  const fiWithoutK = reconciledFi.filter((row) => row.SP_GL_IND !== 'K');
+  await assert.rejects(dpcJob.run(db, load_id, jobControls(source_counts, fiWithoutK), jobCtx(db, load_id)),
+    /No FI control for down-payment chains: S003\/EUR\/awaiting_release/);
+  assert.equal((await versionsFor(db, load_id)).length, 0);
+});
+
+test('real-source DPC accepts an explicit zero K control but refuses the same fixture without K rows', async (t) => {
+  const db = await database(t);
+  const explicitZeroK = { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '0.00' };
+  const retentionOnly = { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '100.00' };
+  const passLoad = await loadSynthetic(db, 'down-payments');
+  await realSource(db, passLoad);
+  const staged = await dpcJob.run(db, passLoad, jobControls(source_counts, [explicitZeroK, retentionOnly]), jobCtx(db, passLoad));
+  assert.deepEqual(staged, { version: 1, status: 'checked', problem: '' });
+  const [group] = await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id: passLoad }));
+  assert.equal(Number(group.awaiting_control), 0);
+  assert.equal(group.awaiting_verdict, 'reconciled');
+  assert.equal(group.retention_verdict, 'reconciled');
+
+  const absentLoad = await loadSynthetic(db, 'down-payments');
+  await realSource(db, absentLoad);
+  await assert.rejects(dpcJob.run(db, absentLoad, jobControls(source_counts, [retentionOnly]), jobCtx(db, absentLoad)),
+    /No FI control for down-payment chains: S003\/EUR\/awaiting_release/);
+  assert.equal((await versionsFor(db, absentLoad)).length, 0);
+});
+
+test('real-source DPC refuses FI money outside every down-payment group, and accepts an explicit zero for an empty company', async (t) => {
+  const db = await database(t);
+  const extraMoney = { BUKRS: 'S004', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '5.00' };
+  const withMoney = await loadSynthetic(db, 'down-payments');
+  await realSource(db, withMoney);
+  await assert.rejects(dpcJob.run(db, withMoney, jobControls(source_counts, [...reconciledFi, extraMoney]), jobCtx(db, withMoney)),
+    /FI control has money with no down-payment group: S004\/EUR\/awaiting_release/);
+  assert.equal((await versionsFor(db, withMoney)).length, 0);
+
+  const zeroOnly = await loadSynthetic(db, 'down-payments');
+  await realSource(db, zeroOnly);
+  const staged = await dpcJob.run(db, zeroOnly,
+    jobControls([...source_counts, zeroCountsS004], [...reconciledFi, zeroFiS004]), jobCtx(db, zeroOnly));
+  assert.equal(staged.status, 'checked');
+  const [group] = await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id: zeroOnly }));
+  assert.equal(group.company_code, 'S003');
+});
+
+test('real-source DPC controls for one currency cannot satisfy a group in another currency', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await realSource(db, load_id);
+  const movedCurrency = reconciledFi.map((row) => ({ ...row, CURRENCY: 'USD' }));
+  await assert.rejects(dpcJob.run(db, load_id, jobControls(source_counts, movedCurrency), jobCtx(db, load_id)),
+    (error) => /No FI control for down-payment chains: S003\/EUR\/awaiting_release, S003\/EUR\/retention_held/.test(error.message)
+      && /FI control has money with no down-payment group: S003\/USD\/retention_held/.test(error.message));
+  assert.equal((await versionsFor(db, load_id)).length, 0);
 });

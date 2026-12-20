@@ -107,4 +107,27 @@ button.po-count-chart-slice:focus-visible { outline: 3px solid color-mix(in srgb
 .po-overview-detail-facts dd { margin: 2px 0 0; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
 .po-overview-detail .po-overview-card { background: var(--surface); box-shadow: none; }
 @media (max-width: 520px) { .po-overview-detail-head { flex-direction: column; } .po-overview-detail-facts { grid-template-columns: 1fr; } }
+/* Jones One report target additions */
+.po-overview-applied-scope { border-radius: 14px; background: var(--surface-tint); border-color: color-mix(in srgb, var(--accent) 20%, var(--line)); }
+.report-frame-controls .report-frame-period, .report-frame-controls .report-frame-basis-tag { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.po-count-chart { margin: 0; border-radius: 17px; background: var(--panel-solid); box-shadow: none; }
+.po-overview-chart-state { min-width: 0; padding: 18px 20px; }
+.po-overview-chart-state h2 { margin: 0 0 6px; font-size: 18px; }
+.po-overview-chart-state p { margin: 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
+.po-overview-figure { display: grid; gap: 8px; margin: 0; min-width: 0; color: var(--text); font-size: 12px; line-height: 1.5; }
+.po-overview-figure > p { margin: 0; color: var(--text-muted-strong); }
+.po-overview-figure .po-overview-figure-value { color: var(--text); font-size: 28px; font-weight: 700; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.po-overview-figure-facts { display: grid; gap: 6px; margin: 4px 0 0; }
+.po-overview-figure-facts > div { display: flex; justify-content: space-between; gap: 10px; padding-top: 6px; border-top: 1px solid var(--line); }
+.po-overview-figure-facts dt { color: var(--text-muted-strong); }
+.po-overview-figure-facts dd { margin: 0; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+.report-frame-results-head .report-frame-result-count { min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.report-frame-export-menu { position: relative; }
+.report-frame-export-menu > summary { list-style: none; cursor: pointer; }
+.report-frame-export-menu > summary::-webkit-details-marker { display: none; }
+.report-frame-export-menu > summary::after { content: ' ▾'; font-size: 11px; }
+.report-frame-export-menu[open] > summary::after { content: ' ▴'; }
+.po-overview-export-menu-body { position: absolute; right: 0; z-index: 6; display: grid; gap: 8px; width: min(420px, 86vw); max-height: min(420px, 70vh); overflow: auto; margin-top: 6px; padding: 12px; text-align: left; }
+.po-overview-export-menu-row { display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--text-muted-strong); font-size: 11px; }
+.po-overview-export-menu-row > span { color: var(--text); font-weight: 650; }
 `;

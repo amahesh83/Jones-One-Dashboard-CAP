@@ -79,3 +79,87 @@ export function clearOrder(storage, key) {
     return false;
   }
 }
+
+// --- Jones One target Overview sections ------------------------------------
+// The approved Overview has five reorderable sections in this mixed/All order:
+// Business indicators, Activity and priorities (Business activity + Needs
+// attention), Company performance (Financials by currency + Company
+// performance), Publication coverage, and Pinned reports. The older four-id
+// model above stays exported unchanged for existing stored layouts and tests.
+export const OVERVIEW_SECTION_IDS = Object.freeze([
+  'indicators', 'activity', 'financials', 'coverage', 'pinned',
+]);
+export const OVERVIEW_DEFAULT_ORDER = Object.freeze([
+  'indicators', 'activity', 'financials', 'coverage', 'pinned',
+]);
+export const OVERVIEW_STORAGE_VERSION = 1;
+
+export function normalizeOverviewOrder(value) {
+  const order = [];
+  if (Array.isArray(value)) {
+    for (const id of value) {
+      if (typeof id === 'string' && OVERVIEW_SECTION_IDS.includes(id) && !order.includes(id)) order.push(id);
+    }
+  }
+  for (const id of OVERVIEW_DEFAULT_ORDER) {
+    if (!order.includes(id)) order.push(id);
+  }
+  return order;
+}
+
+export function moveOverviewSection(order, id, direction) {
+  const next = normalizeOverviewOrder(order);
+  if (direction !== -1 && direction !== 1) return next;
+  const from = typeof id === 'string' ? next.indexOf(id) : -1;
+  if (from === -1) return next;
+  const to = from + direction;
+  if (to < 0 || to >= next.length) return next;
+  [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}
+
+// Single local currency moves the financial cards and same-currency comparison
+// ahead of Business activity by default, as in the reference executive(). A
+// saved personal order always wins, exactly as the user rearranged it.
+export function singleCurrencyOrder(order, persisted = false) {
+  const normalized = normalizeOverviewOrder(order);
+  if (persisted) return normalized;
+  return ['financials', 'activity', 'indicators', 'coverage', 'pinned'];
+}
+
+export function loadOverviewOrder(storage, key) {
+  try {
+    const raw = storage.getItem(key);
+    if (typeof raw !== 'string') return { order: [...OVERVIEW_DEFAULT_ORDER], persisted: false };
+    const envelope = JSON.parse(raw);
+    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+      return { order: [...OVERVIEW_DEFAULT_ORDER], persisted: false };
+    }
+    if (envelope.version !== OVERVIEW_STORAGE_VERSION || !Array.isArray(envelope.order)) {
+      return { order: [...OVERVIEW_DEFAULT_ORDER], persisted: false };
+    }
+    return { order: normalizeOverviewOrder(envelope.order), persisted: true };
+  } catch {
+    return { order: [...OVERVIEW_DEFAULT_ORDER], persisted: false };
+  }
+}
+
+export function saveOverviewOrder(storage, key, order) {
+  try {
+    if (!storage || typeof storage.setItem !== 'function') return false;
+    storage.setItem(key, JSON.stringify({ version: OVERVIEW_STORAGE_VERSION, order: normalizeOverviewOrder(order) }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearOverviewOrder(storage, key) {
+  try {
+    if (!storage || typeof storage.removeItem !== 'function') return false;
+    storage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}

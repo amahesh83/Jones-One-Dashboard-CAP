@@ -42,7 +42,7 @@ function createPaidRows(count) {
   return Array.from({ length: count }, (_, index) => paidRow(index));
 }
 
-async function mockPaid(page, { rows = createPaidRows(1), failNextPageOnce = false, failExportOnce = false, holdNextPage = false } = {}) {
+async function mockPaid(page, { rows = createPaidRows(1), failNextPageOnce = false, failExportOnce = false, holdNextPage = false, summary = null } = {}) {
   const requests = [];
   let nextPageFailed = false;
   let exportFailed = false;
@@ -102,6 +102,10 @@ async function mockPaid(page, { rows = createPaidRows(1), failNextPageOnce = fal
       await route.fulfill({ status: 200, contentType: xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv', body: 'synthetic Paid export' });
       return;
     }
+    if (path.includes('/summary(') && summary) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(summary) });
+      return;
+    }
     await route.continue();
   });
   return { requests, nextPageStarted, releaseNextPage };
@@ -158,7 +162,7 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   await expect(panel.getByText('As of', { exact: true })).toBeVisible();
   await expect(panel.getByText('Data version 9.', { exact: true })).toBeVisible();
   await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
-  await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026-01 NON_CASH_21 DOCUMENT BHD 2026 1500000002 002 5100000002 0.000000' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026-02 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000003 003 5100000003 -110.000000' })).toBeVisible();
@@ -347,7 +351,8 @@ test('Paid tabs, server slice and row drawer', async ({ page }) => {
 
   // Keyboard: a row button opens the drawer; Esc closes it and returns focus.
   // The open drawer passes axe in both themes, with its facts heading at h3.
-  const rowButton = panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' }).getByRole('button', { name: '1500000001', exact: true });
+  const rowButton = panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })
+    .getByRole('button', { name: 'View details for payment 1500000001 line 001', exact: true });
   await rowButton.click();
   const dialog = page.getByRole('dialog', { name: 'Paid line details' });
   await expect(dialog).toBeVisible();
@@ -496,9 +501,9 @@ test('Paid Rows quick chips and currency filter apply on the server, clear, and 
   const panel = page.getByRole('region', { name: 'Paid report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByText(/No free-text search: the service has no text-search contract for these rows/)).toBeVisible();
-  await expect(rows.getByRole('searchbox')).toHaveCount(0);
-  await expect(rows.getByRole('textbox')).toHaveCount(0);
+  await expect(rows.getByText(/Search loaded rows only: the service has no text-search contract for these rows/)).toBeVisible();
+  await expect(rows.getByLabel('Search loaded rows')).toBeVisible();
+  await expect(rows.getByRole('searchbox')).toHaveCount(1);
   await expect(rows.getByText('Showing 1–3 of 3 rows')).toBeVisible();
   const before = requests.filter(({ path }) => path.endsWith('/Lines')).length;
 
@@ -622,4 +627,58 @@ test('a late Lines response from the previous sort cannot overwrite the new sort
   releaseHeld();
   await expect(panel.getByText('9999999999')).toHaveCount(0);
   await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
+});
+
+test('Paid target report shell: back link, question, date semantics, coverage, chart drill, loaded search and Continue exploring', async ({ page }) => {
+  const summary = {
+    version: 9, readiness: 'ready', covered_from: '2026-01', covered_to: '2026-02', not_published: [],
+    totals: [
+      { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', total: '110.000000', lines: 2 },
+      { company_code: 'S001', basis: 'LOCAL', currency: 'JPY', total: '1100.000000', lines: 1 },
+    ],
+  };
+  const { requests } = await mockPaid(page, { rows: createPaidRows(3), summary });
+  await openPaid(page);
+  const panel = page.getByRole('region', { name: 'Paid report' });
+  await expect(panel.getByRole('link', { name: /Finance & Payables/ })).toHaveAttribute('href', '#/area/payables');
+  await expect(panel.getByRole('heading', { name: 'Which payments were released?' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Vendor payment lines by company' })).toBeVisible();
+  await expect(panel.getByText('Event month · 2026-01-15 to 2026-02-20 inclusive')).toBeVisible();
+  await expect(panel.getByRole('button', { name: '1 / 1 reporting' })).toBeVisible();
+  await expect(panel.getByText('3 payment event rows in this selection')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+  await expect(panel.locator('.paid-figure')).toContainText('Net Paid is withheld');
+  await expect(panel.locator('.paid-figure')).toContainText('Version 9');
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Invoiced' })).toHaveAttribute('href', '#/report/invoiced');
+  await expect(panel.getByRole('link', { name: 'Payables Ageing' })).toHaveAttribute('href', '#/report/payables-ageing');
+
+  await panel.locator('.report-frame-company').click();
+  await expect(page.getByRole('dialog', { name: 'Report scope' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Report scope' })).toHaveCount(0);
+
+  const drill = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$filter')?.includes("company_code eq 'S001'")
+    && new URL(response.url()).searchParams.get('$filter')?.includes("basis eq 'DOCUMENT'")
+    && new URL(response.url()).searchParams.get('$filter')?.includes("currency eq 'BHD'"));
+  await panel.locator('.report-chart-bar').first().click();
+  const drillUrl = new URL((await drill).url());
+  expect(drillUrl.searchParams.get('$filter')).toContain("company_code eq 'S001'");
+  expect(drillUrl.searchParams.get('$filter')).toContain("basis eq 'DOCUMENT'");
+  expect(drillUrl.searchParams.get('$filter')).toContain("currency eq 'BHD'");
+  await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  const sliceChips = panel.locator('.report-frame-slice-chip');
+  await expect(sliceChips.filter({ hasText: 'Company: S001' })).toBeVisible();
+  await expect(sliceChips.filter({ hasText: 'Basis: Document' })).toBeVisible();
+  await expect(sliceChips.filter({ hasText: 'Currency: BHD' })).toBeVisible();
+
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await expect(rows.getByText(/Search loaded rows only: the service has no text-search contract/)).toBeVisible();
+  const search = rows.getByLabel('Search loaded rows');
+  await search.fill('no-such-payment');
+  await expect(rows.getByText('No loaded rows match this search. Search loaded rows only.')).toBeVisible();
+  await search.fill('');
+  await expect(rows.getByRole('row', { name: /VENDOR_PAYMENT DOCUMENT BHD/ }).first()).toBeVisible();
+  expect(requests.some(({ path }) => path.includes('/summary('))).toBe(true);
 });

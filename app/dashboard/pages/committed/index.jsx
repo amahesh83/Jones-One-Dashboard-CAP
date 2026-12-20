@@ -4,7 +4,7 @@ import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { request, text } from '../../api.js';
 import styles from './styles.js';
 
 // Committed inside ReportFrame: a bounded metadata read establishes the live
@@ -116,13 +116,23 @@ function rowsFilterFields(probe, view, slice) {
   ];
 }
 
-function Exports({ view, period, version, generation, onError }) {
+function Exports({ view, period, version, generationRef, onError }) {
   async function download(format) {
-    const startedGeneration = generation;
+    const startedGeneration = generationRef.current;
     try {
       const response = await request(`${SERVICE}exportLines(companies=${text(view.companies)},date_from='${period.from}',date_to='${period.to}',format='${format}',expected_version=${version})`);
-      await save(response, `jod_committed_v${version}.${format}`);
-    } catch (failure) { onError(failure, startedGeneration); }
+      if (generationRef.current !== startedGeneration) return;
+      const blob = await response.blob();
+      if (generationRef.current !== startedGeneration) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `jod_committed_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (failure) {
+      if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
+    }
   }
   return <div className="committed-exports" aria-label="Export Committed rows">
     <button type="button" onClick={() => download('csv')}>Export CSV</button>
@@ -162,6 +172,7 @@ function Page({ view }) {
     });
     return () => controller.abort();
   }, [view, reload]);
+  useEffect(() => () => { generationRef.current += 1; }, []);
 
   function handleError(failure, generation = generationRef.current) {
     if (generation !== generationRef.current) return;
@@ -282,8 +293,8 @@ function Page({ view }) {
       {status}
       {probe && !period && <p className="committed-export-note">Select a complete dashboard date range to enable CSV and Excel exports; exports require both PO document-date boundaries.</p>}
       {probe && probe.version !== null && period && !period.invalid && <>
-        <p className="committed-table-hint">Exports cover the full company and document-date scope above. A Rows slice does not change the export.</p>
-        <Exports view={view} period={period} version={probe.version} generation={generationRef.current} onError={handleError} />
+        <p className="committed-table-hint">Exports cover the full company and document-date scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <Exports view={view} period={period} version={probe.version} generationRef={generationRef} onError={handleError} />
       </>}
       {probe && period && !period.invalid && probe.version === null && <p role="status" className="committed-status">Exports are available when a row version is returned for this scope.</p>}
     </>

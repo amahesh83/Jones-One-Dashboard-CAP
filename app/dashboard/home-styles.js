@@ -318,6 +318,7 @@ export default `
 }
 @media (prefers-reduced-motion: reduce) {
   .home *, .compare-page *, .jo-dialog, .jo-dialog * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  .jo-card:hover { transform: none !important; }
 }
 @media (forced-colors: active) {
   .jo-card, .jo-panel, .jo-dialog, .jo-moneycard { border: 1px solid CanvasText; }

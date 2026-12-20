@@ -31,7 +31,7 @@ test('every report and reference route opens by direct URL with its title and co
   await installAcceptanceRoutes(page, { roles: ['DASH_Viewer'] });
   await page.goto('/');
   await expect(page.locator('#main-content')).toBeVisible();
-  await chooseScope(page, { companies: ['IE01'] });
+  await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-02-28' });
   for (const route of ROUTES) {
     await page.evaluate((hash) => { globalThis.location.hash = hash; }, route.path);
     await expect(page, `${route.id} route stays on its hash`).toHaveURL(new RegExp(`${route.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
@@ -40,12 +40,18 @@ test('every report and reference route opens by direct URL with its title and co
     await expect(page.getByRole('heading', { level: 1 }), `${route.id} single h1`).toHaveCount(1);
     const text = (await page.locator('#main-content').innerText()).replace(/\u00a0/g, ' ');
     expect(text, `${route.id} not an error/not-found screen`).not.toMatch(/Page not found|Something went wrong/i);
-    if (route.question) expect(text, `${route.id} decision question`).toContain(route.question);
-    // Export eligibility: capability appears only for the 12 export-capable reports.
+    if (route.question) expect.soft(text, `${route.id} decision question`).toContain(route.question);
+    // Export eligibility: actionable CSV/Excel controls appear only for the 12
+    // export-capable reports. The Exports tab itself exists on ReportFrame pages
+    // that explain why no export file is available (for example Payables Ageing).
     const exportTab = page.getByRole('tab', { name: 'Exports' });
-    const exportButton = page.getByRole('button', { name: /Export CSV|Export Excel/i });
-    const hasExportUi = (await exportTab.count()) > 0 || (await exportButton.count()) > 0;
-    expect(hasExportUi, `${route.id} export eligibility`).toBe(route.exports.length > 0);
+    if (await exportTab.count()) {
+      await expect(exportTab, `${route.id} Exports tab`).toBeVisible();
+      await exportTab.click();
+    }
+    const exportControls = page.getByRole('button', { name: /Export (?:CSV|Excel)|Download (?:CSV|Excel)|\bCSV\b|\bExcel\b/i });
+    const hasExportUi = (await exportControls.count()) > 0;
+    expect.soft(hasExportUi, `${route.id} export eligibility`).toBe(route.exports.length > 0);
     // The alias #/information reaches the same reference page.
     if (route.id === 'information') {
       await page.evaluate(() => { globalThis.location.hash = '#/information'; });
@@ -71,12 +77,19 @@ test('all five area tiles and the All reports library expose each report once in
     expect(occurrences, `library entry ${route.title}`).toBeGreaterThanOrEqual(1);
   }
   // Search in the library finds by question and title and opens the report.
-  const search = page.getByRole('textbox', { name: /search|find a report/i })
-    .or(page.getByRole('searchbox', { name: /search|find a report/i })).first();
-  await expect(search, 'All reports library search').toBeVisible();
-  await expect(search).toBeEnabled();
-  await search.fill('Which invoices came through without a PO?');
-  await expect(page.getByRole('button', { name: /Invoiced/ }).or(page.getByRole('link', { name: /Invoiced/ })).first()).toBeVisible();
+  const findReport = page.getByRole('button', { name: /Find a report|Search/i })
+    .or(page.getByRole('textbox', { name: /search|find a report/i })).first();
+  await expect(findReport, 'All reports library search control').toBeVisible();
+  await expect(findReport).toBeEnabled();
+  await findReport.click();
+  const librarySearch = page.getByRole('dialog').getByRole('textbox').or(page.getByRole('searchbox')).first();
+  await expect(librarySearch, 'All reports library search input').toBeVisible();
+  await expect(librarySearch).toBeEnabled();
+  await librarySearch.fill('Which invoices came through without a PO?');
+  await expect(page.getByRole('dialog').getByRole('button', { name: /Invoiced/ })
+    .or(page.getByRole('dialog').getByRole('link', { name: /Invoiced/ })).first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   // Five area tiles navigate to the matching area route.
   for (const [area, id] of [['Procurement', 'procurement'], ['Finance & Payables', 'payables'],
     ['Projects & Margins', 'projects'], ['Suppliers', 'suppliers'], ['Group finance', 'group-finance']]) {

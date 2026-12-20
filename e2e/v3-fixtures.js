@@ -405,6 +405,126 @@ export async function installAcceptanceRoutes(page, options = {}) {
     conversionRequests: [],
   };
 
+  const paidVersion = state.version + 1;
+  const committedVersion = state.version + 1;
+  const RECEIVED_VERSION = 7;
+  const TIMING_VERSION = 11;
+  const DPC_VERSION = 11;
+  const OPEN_COMMITMENT_VERSION = 8;
+  const LIFECYCLE_VERSION = 8;
+
+  const paidRows = [
+    {
+      version: paidVersion, company_code: 'IE01', month: '2026-01', entry_class: 'VENDOR_PAYMENT',
+      basis: 'DOCUMENT', currency: 'EUR', source_year: '2026', payment_key: '1500000001',
+      line_key: '001', event_key: '5100000001', amount: '110.000000',
+    },
+    {
+      version: paidVersion, company_code: 'IE01', month: '2026-02', entry_class: 'VENDOR_PAYMENT',
+      basis: 'DOCUMENT', currency: 'EUR', source_year: '2026', payment_key: '1500000002',
+      line_key: '001', event_key: '5100000002', amount: '-110.000000',
+    },
+  ];
+
+  const committedRows = [
+    {
+      version: committedVersion, company_code: 'IE01', document_key: '4500000010', line_key: '00010',
+      category: 'PO', document_date: '2026-01-15', amount_document: '100.000000',
+      currency_document: 'EUR', amount_local: '100.000000', currency_local: 'EUR',
+    },
+    {
+      version: committedVersion, company_code: 'IE01', document_key: '4500000011', line_key: '00020',
+      category: 'PO', document_date: '2026-02-10', amount_document: '60.000000',
+      currency_document: 'EUR', amount_local: '60.000000', currency_local: 'EUR',
+    },
+  ];
+
+  const receivedRows = [
+    {
+      version: RECEIVED_VERSION, company_code: 'IE01', document_key: '4500000001', line_key: '00010',
+      year_key: '2026', receipt_key: '5100000001', receipt_line: '000001', account_assignment: '00',
+      posting_date: '2026-01-15', amount_document: '125.000000', currency_document: 'EUR',
+      amount_local: '125.000000', currency_local: 'EUR',
+    },
+  ];
+
+  const timingCoverageRows = [
+    {
+      version: TIMING_VERSION, company_code: 'IE01', loaded_at: '2026-02-28T00:00:00.000Z',
+      source_invoice_count: 5, pair_rows: 3, ambiguous_invoices: 2,
+    },
+  ];
+  const timingGroupRows = [
+    {
+      version: TIMING_VERSION, company_code: 'IE01', metric_revision: 'invoice-timing-v1',
+      definition: 'Invoice posting date minus unambiguous receipt posting date in whole calendar days.',
+      status: 'available', measured: 3, unknown: 2, ambiguous_invoices: 2, median_days: '0.0',
+      exception_count: 0, earliest_exception_days: null, latest_exception_days: null,
+    },
+  ];
+
+  const dpcCoverageRows = [
+    {
+      version: DPC_VERSION, company_code: 'IE01', period_from: '2026-01-01', period_through: '2026-02-28',
+      running_from: '2026-01-01', running_through: '2026-02-28', chain_rows: 4, document_rows: 7,
+      segment_rows: 13,
+    },
+  ];
+  const dpcGroupRows = [
+    {
+      version: DPC_VERSION, company_code: 'IE01', currency: 'EUR', certified_period: '100.000000',
+      certified_running_total: '165.000000', awaiting_release: '15.250000', released: '90.000000',
+      payable: '80.000000', retention_held: '10.000000', paid: '40.000000', still_to_pay: '40.000000',
+      reconciliation_verdict: 'mismatch', awaiting_ledger: '15.250000', awaiting_control: null,
+      awaiting_difference: null, awaiting_verdict: 'not_available', retention_ledger: '-10.000000',
+      retention_control: '-9.000000', retention_difference: '-1.000000', retention_verdict: 'mismatch',
+      contributing_row_keys: '["D1/1","D1/2"]',
+    },
+  ];
+  const dpcChainRows = [
+    {
+      version: DPC_VERSION, company_code: 'IE01', currency: 'EUR', chain_id: 'C100',
+      purchase_order: '4500001', purchase_order_item: '10', vendor_code: 'V001',
+      flags: '["end-of-job"]', certified_period: '100.000000',
+      certified_running_total: '165.000000', awaiting_release: '15.250000', released: '90.000000',
+      payable: '80.000000', retention_held: '10.000000', paid: '40.000000',
+      still_to_pay: '40.000000', contributing_row_keys: '["D1/1","D1/2"]',
+    },
+  ];
+
+  const openCommitmentRows = [
+    {
+      version: OPEN_COMMITMENT_VERSION, company_code: 'IE01', category: 'PO', basis: 'DOCUMENT',
+      currency: 'EUR', open_commitment: '30.000000', line_count: 1,
+    },
+    {
+      version: OPEN_COMMITMENT_VERSION, company_code: 'IE01', category: 'PO', basis: 'LOCAL',
+      currency: 'EUR', open_commitment: '30.000000', line_count: 1,
+    },
+  ];
+
+  const lifecycleRows = [
+    {
+      version: LIFECYCLE_VERSION, company_code: 'IE01', group_kind: 'PO_LINE', category: 'PO',
+      dimension: 'DELIVERY', status: 'OPEN', currency: 'EUR', line_count: 3, document_net: '50.000000',
+    },
+  ];
+
+  const listBody = (url, rows, version = null) => {
+    if (version !== null) {
+      const expected = url.searchParams.get('expected_version');
+      if (expected && expected !== String(version)) return null;
+    }
+    const codes = selectedCodes(url.searchParams.get('companies'), state);
+    const predicates = parseFilter(url.searchParams.get('$filter'));
+    const filtered = rows
+      .filter((row) => codes.includes(row.company_code))
+      .filter((row) => matchesFilter(row, predicates));
+    const skip = Number(url.searchParams.get('$skip') ?? 0);
+    const top = Number(url.searchParams.get('$top') ?? 200);
+    return { '@odata.count': filtered.length, value: filtered.slice(skip, skip + top) };
+  };
+
   // Last registered wins in Playwright: generic data fallback first, then the
   // shell's own access/company endpoints, then optional per-test hooks.
   await page.route(/\/odata\/v4\//, async (route) => {
@@ -475,6 +595,50 @@ export async function installAcceptanceRoutes(page, options = {}) {
         headers: { 'content-disposition': `attachment; filename="${exported.filename}"` },
       });
     }
+    if (decoded.endsWith('/paid/Lines')) {
+      const body = listBody(url, paidRows, paidVersion);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
+    if (decoded.endsWith('/committed/Lines')) {
+      const body = listBody(url, committedRows, committedVersion);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
+    if (decoded.endsWith('/received/Events')) {
+      const body = listBody(url, receivedRows, RECEIVED_VERSION);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      if (url.searchParams.get('$select') === 'version') {
+        const first = body.value[0];
+        return json(route, { value: first ? [{ version: first.version }] : [] });
+      }
+      return json(route, body);
+    }
+    if (decoded.endsWith('/invoice-timing/Coverage')) {
+      const body = listBody(url, timingCoverageRows, TIMING_VERSION);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
+    if (decoded.endsWith('/invoice-timing/Groups')) {
+      const body = listBody(url, timingGroupRows, TIMING_VERSION);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
+    if (decoded.endsWith('/down-payment-chains/Coverage')) {
+      const body = listBody(url, dpcCoverageRows, DPC_VERSION);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
+    if (decoded.endsWith('/down-payment-chains/Groups')) {
+      const body = listBody(url, dpcGroupRows, DPC_VERSION);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
+    if (decoded.endsWith('/down-payment-chains/Chains')) {
+      const body = listBody(url, dpcChainRows, DPC_VERSION);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
     if (decoded.includes('/paid/summary(')) return json(route, simpleSummary(state, parseCallArgs(route.request().url()), {}));
     if (decoded.includes('/committed/summary(')) {
       return json(route, simpleSummary(state, parseCallArgs(route.request().url()), {
@@ -509,13 +673,20 @@ export async function installAcceptanceRoutes(page, options = {}) {
       const codes = selectedCodes(url.searchParams.get('companies'), state);
       return json(route, { value: PO_COUNT_VENDORS.filter((row) => codes.includes(row.company_code)) });
     }
-    if (decoded.includes('/open-commitment/Groups')) return json(route, { value: [] });
+    if (decoded.endsWith('/open-commitment/Groups')) {
+      const body = listBody(url, openCommitmentRows, OPEN_COMMITMENT_VERSION);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
     if (decoded.includes('/commitment-ageing/Coverage') || decoded.includes('/commitment-ageing/Groups')) {
       const table = decoded.endsWith('/Coverage') ? [{ version: 11, company_code: 'IE01', business_date: '2026-02-28', time_zone: 'Europe/London', metric_revision: 'v1', max_lookback_days: 365, categories: 'PO', included_states: 'ACTIVE', included_lines: 2, lines_outside_window: 0, lines_truncated: 0 }] : [];
       return json(route, { value: table });
     }
-    if (decoded.endsWith('/lifecycle/Statuses')) return json(route, { value: [] });
-    if (decoded.includes('/down-payment-chains/')) return json(route, { value: [] });
+    if (decoded.endsWith('/lifecycle/Statuses')) {
+      const body = listBody(url, lifecycleRows, LIFECYCLE_VERSION);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
     if (decoded.includes('/invoice-timing/') || decoded.includes('/payables-ageing/') || decoded.includes('/people/') || decoded.includes('/received/')) {
       return odataError(route, 424, 'SourceNotPublished', 'This measure has not been published for the selection');
     }

@@ -20,6 +20,8 @@ test('Comparison: Performance, Order volume and Financials in order; weighted ra
   await chooseScope(page, { companies: ['IE01', 'AE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/compare'; });
   await expect(page.getByRole('heading', { name: 'Compare companies', level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: /\bAED\b/ }).first(), 'Compare EUR/AED financials load').toBeVisible();
+  await expect(page.getByRole('button', { name: /\bEUR\b/ }).first(), 'Compare EUR financials load').toBeVisible();
   const text = await mainText(page);
   const order = ['Performance', 'Order volume', 'Financials'].map((label) => ({ label, at: text.search(new RegExp(label, 'i')) }));
   for (const item of order) expect(item.at, item.label).toBeGreaterThanOrEqual(0);
@@ -37,6 +39,7 @@ test('Comparison: Performance, Order volume and Financials in order; weighted ra
 
 test('Action centre: origin exceptions are actionable, No PO and unresolved are different states, badge agrees with categories', async ({ page }) => {
   const state = await installAcceptanceRoutes(page, {
+    roles: ['DASH_Viewer', 'DASH_Analyst'],
     handle: async (route) => {
       const path = decodeURIComponent(new URL(route.request().url()).pathname);
       if (path.endsWith('/incomplete-origin/Coverage')) {
@@ -72,6 +75,8 @@ test('Action centre: origin exceptions are actionable, No PO and unresolved are 
   await expect(actionLink).toBeVisible();
   await actionLink.click();
   await expect(page.getByRole('heading', { name: 'Action centre', level: 1 })).toBeVisible();
+  await expect(page.getByText(/Checking the published incomplete-origin groups/)).toHaveCount(0);
+  await expect(page.locator('#main-content')).toContainText('Unresolved invoice origins');
   const text = await mainText(page);
   for (const pattern of [/losing margin|margin at risk/i, /unresolved|incomplete origin/i, /overdue orders/i,
     /90 days|commitments older/i, /publication gap/i]) {
@@ -117,6 +122,11 @@ test('Favourites: star/unstar persists across reload, keeps pinned and recent di
   await page.reload();
   await expect(page.getByRole('heading', { name: 'My favourites', level: 1 })).toBeVisible();
   expect(await mainText(page)).toMatch(/Invoiced/);
+
+  // Scope is shell state and is not persisted; reapply it before opening reports again.
+  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await expect(page.locator('#main-content')).toBeVisible();
+  await chooseScope(page, { companies: ['IE01'] });
 
   // Visit another report so Recent differs from Pinned, then unstar Invoiced.
   await page.evaluate(() => { globalThis.location.hash = '#/report/po-overview'; });

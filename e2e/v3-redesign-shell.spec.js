@@ -117,17 +117,26 @@ test('Shell: rail group order, one blue active row, transparent child controls a
   expect(inactive.background).toBe('rgba(0, 0, 0, 0)');
   expect(inactive.image).toBe('none');
 
-  // Chevron toggles only the report list; it does not navigate or clear selection.
+  // The active area auto-expands its report list (existing rail contract);
+  // the chevron only toggles the list and does not navigate or clear selection.
   const toggle = procurement.wrapper.locator('button[aria-expanded]').first();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const beforeToggle = await page.evaluate(() => globalThis.location.hash);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(await page.evaluate(() => globalThis.location.hash)).toBe(beforeToggle);
+  const stillSelected = await procurement.wrapper.evaluate((node) => {
+    const style = globalThis.getComputedStyle(node);
+    return /gradient/.test(style.backgroundImage) || style.backgroundColor !== 'rgba(0, 0, 0, 0)';
+  });
+  expect(stillSelected, 'collapsed active area stays selected').toBe(true);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expect(await page.evaluate(() => globalThis.location.hash)).toBe(beforeToggle);
   const procurementControls = await toggle.getAttribute('aria-controls');
   expect(procurementControls, 'chevron aria-controls target').toBeTruthy();
   const procurementNames = (await page.locator(`#${procurementControls}`).getByRole('button').allInnerTexts()).map((item) => item.trim());
-  expect(procurementNames).toEqual(AREAS[0].reports);
+  expect.soft(procurementNames, 'Procurement report order').toEqual(AREAS[0].reports);
 
   // Each area opens by label and lists its exact reports in order via the chevron.
   for (const area of AREAS) {
@@ -140,7 +149,7 @@ test('Shell: rail group order, one blue active row, transparent child controls a
     const controls = await toggleButton.getAttribute('aria-controls');
     expect(controls, `${area.label} chevron aria-controls target`).toBeTruthy();
     const names = (await page.locator(`#${controls}`).getByRole('button').allInnerTexts()).map((item) => item.trim());
-    expect(names).toEqual(area.reports);
+    expect.soft(names, `${area.label} report order`).toEqual(area.reports);
     // Selecting a child report highlights the child and its parent area.
     const firstReport = area.reports[0];
     const reportButton = rail.getByRole('button', { name: firstReport, exact: true }).first();
@@ -168,14 +177,19 @@ test('Keyboard: nav selection and expansion are independent and Back restores th
   expect(await page.evaluate(() => globalThis.location.hash)).toBe(startHash);
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  // Label keyboard activation navigates.
+  // Label keyboard activation navigates and the active area auto-expands its tree.
   await procurement.label.focus();
   await page.keyboard.press('Enter');
   await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/area/procurement');
-  // Expand again and open the first report with Enter; Back returns to the area and restores focus context.
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  // Chevron keyboard toggles collapse and expand without leaving the area, then open the first report.
   await toggle.focus();
   await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(await page.evaluate(() => globalThis.location.hash)).toBe('#/area/procurement');
+  await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(await page.evaluate(() => globalThis.location.hash)).toBe('#/area/procurement');
   const controls = await toggle.getAttribute('aria-controls');
   const firstReport = page.locator(`#${controls || 'area-tree-list'}`).getByRole('button', { name: 'PO Overview', exact: true }).first();
   await firstReport.focus();

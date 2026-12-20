@@ -3,7 +3,7 @@
 // Acceptance.csv ids proven here: Admin, Preferences, plus the route rows for
 // Data Feeds, Snapshots, Admin Settings and Users & Access.
 import { expect, test } from '@playwright/test';
-import { installAcceptanceRoutes } from './v3-fixtures.js';
+import { installAcceptanceRoutes, chooseScope } from './v3-fixtures.js';
 
 async function mainText(page) {
   return (await page.locator('#main-content').innerText()).replace(/\u00a0/g, ' ');
@@ -93,8 +93,8 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
       await expect.poll(currentTheme).toMatch(/dark/i);
       await page.reload();
       await expect.poll(currentTheme, { message: 'theme persists across reload' }).toMatch(/dark/i);
-      // Compact/exact, line/bars, density and top menu options exist.
-      for (const pattern of [/Compact/i, /Exact/i, /Line/i, /Bars/i, /Relaxed/i, /Compact density/i, /Side/i, /Top/i]) {
+      // Compact/exact, line/bars, spacing (density) and top menu options exist.
+      for (const pattern of [/Compact/i, /Exact/i, /Line/i, /Bars/i, /Relaxed/i, /Spacing/i, /Side/i, /Top/i]) {
         expect(main, `appearance preference ${pattern}`).toMatch(pattern);
       }
     }
@@ -104,8 +104,10 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
   await expect(page.locator('#main-content')).toBeVisible();
   const stateful = await installAcceptanceRoutes(page);
+  await chooseScope(page, { companies: ['IE01'] });
   const main = page.locator('#main-content');
   await expect(main).toBeVisible();
+  await expect(main.locator('[data-home-section]').first()).toBeVisible();
   const customize = page.getByRole('button', { name: /Customize Home|Customise Home|Reorder/i }).first();
   await expect(customize).toBeVisible();
   await customize.click();
@@ -138,6 +140,8 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
   const savedOrder = await main.locator('[data-home-section]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-home-section')));
   await page.reload();
   await expect(page.locator('#main-content')).toBeVisible();
+  await chooseScope(page, { companies: ['IE01'] });
+  await expect(page.locator('#main-content [data-home-section]').first()).toBeVisible();
   const reloadedOrder = await page.locator('#main-content [data-home-section]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-home-section')));
   expect(reloadedOrder).toEqual(savedOrder);
   // Restore defaults is available and changes only after Save.

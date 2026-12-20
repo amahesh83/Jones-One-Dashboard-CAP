@@ -3,12 +3,14 @@ import test from 'node:test';
 import {
   SLICE_KEYS,
   SLICE_LABELS,
+  captureDetailReturn,
   carrySlice,
   clearSliceKey,
   describeSlice,
   isValidDetailKey,
   mergeSlice,
   parseSlice,
+  planDetailRestore,
   serializeSlice,
   sliceMonthLabel,
   sliceMonthRange,
@@ -346,4 +348,36 @@ test('isValidDetailKey accepts only an opaque URL-safe identity', () => {
   for (const value of ['', 'a b', 'a/b', 'a?b', 'a=b', 'a;b', 'a.b', 'a:b', 'a%3Db', 'A'.repeat(513), null, undefined, 42, {}]) {
     assert.equal(isValidDetailKey(value), false, JSON.stringify(value));
   }
+});
+
+test('full-page detail return state remembers the trigger and scroll offset', () => {
+  const focused = () => {};
+  const rowTrigger = { isConnected: true, focus: focused };
+  const other = { isConnected: true, focus: focused };
+  const removed = { isConnected: false, focus: focused };
+
+  const snapshot = captureDetailReturn({ trigger: rowTrigger, active: other, scrollY: 640 });
+  assert.equal(snapshot.focus, rowTrigger, 'prefers the remembered trigger');
+  assert.equal(snapshot.scrollY, 640);
+
+  // A detached trigger falls back to the currently focused control.
+  const fallback = captureDetailReturn({ trigger: removed, active: other, scrollY: '120' });
+  assert.equal(fallback.focus, other);
+  assert.equal(fallback.scrollY, 120);
+
+  // Nothing focusable is stored as null rather than a stale node.
+  assert.deepEqual(captureDetailReturn({ trigger: removed, active: null, scrollY: -5 }), { focus: null, scrollY: 0 });
+  assert.deepEqual(captureDetailReturn({ trigger: {}, active: null, scrollY: NaN }), { focus: null, scrollY: 0 });
+  assert.deepEqual(captureDetailReturn(), { focus: null, scrollY: 0 });
+  assert.deepEqual(captureDetailReturn(null), { focus: null, scrollY: 0 });
+
+  // Restore plan returns connected focusable node and safe scroll; removed
+  // nodes become null focus so Back never throws after a re-render.
+  const restore = planDetailRestore(snapshot);
+  assert.equal(restore.focus, rowTrigger);
+  assert.equal(restore.scrollY, 640);
+  assert.deepEqual(planDetailRestore({ focus: removed, scrollY: '90' }), { focus: null, scrollY: 90 });
+  assert.deepEqual(planDetailRestore({ focus: {}, scrollY: -1 }), { focus: null, scrollY: 0 });
+  assert.equal(planDetailRestore(null), null);
+  assert.equal(planDetailRestore('bad'), null);
 });

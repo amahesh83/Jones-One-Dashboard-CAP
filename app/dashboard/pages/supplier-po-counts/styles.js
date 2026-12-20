@@ -13,6 +13,19 @@ export default `
 .supplier-po-hint { margin: 0 0 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .supplier-po-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .supplier-po-headline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s5); width: 100%; }
+.supplier-po-group-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.supplier-po-figure { flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.supplier-po-figure .eyebrow { margin: 0; }
+.supplier-po-figure .txt { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.supplier-po-figure .big { color: var(--text); font-size: clamp(1.7rem, 3vw, 2.35rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.15; overflow-wrap: anywhere; }
+.supplier-po-figure .cap { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.supplier-po-figure p.muted { margin: 0; font-size: 12px; line-height: 1.5; }
+.supplier-po-row-count-block { margin: 0 0 10px; }
+.supplier-po-order-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.supplier-po-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 11px; }
+.supplier-po-pager-text { color: var(--muted); }
+.supplier-po-table tbody th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid, var(--panel)); }
+.supplier-po-table thead th:first-child { position: sticky; left: 0; z-index: 3; background: var(--panel-solid, var(--panel)); }
 .supplier-po-chart-card { min-width: 0; margin: 0 0 16px; padding: 15px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .supplier-po-chart-card h2 { margin: 0 0 5px; font-size: 14px; }
 .supplier-po-chart { display: grid; gap: 7px; margin-top: 10px; }

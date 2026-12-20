@@ -71,6 +71,10 @@ function feedDetailId(table) {
   return `data-feed-detail-${String(table ?? '').replace(/[^A-Za-z0-9_-]/g, '-') || 'unknown'}`;
 }
 
+function feedDetailButtonId(table) {
+  return `data-feed-detail-button-${String(table ?? '').replace(/[^A-Za-z0-9_-]/g, '-') || 'unknown'}`;
+}
+
 function scrollTable(event) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   event.preventDefault();
@@ -161,6 +165,7 @@ function FeedTable({ feeds, selectedTable, onSelect }) {
               <td>{display(feed.last_good_at)}</td>
               <td>
                 <button type="button" className="data-feeds-detail-button"
+                  id={feedDetailButtonId(feed.table)}
                   aria-label={`View details for ${display(feed.table)}`}
                   aria-expanded={selectedTable === feed.table}
                   aria-controls={feedDetailId(feed.table)}
@@ -176,7 +181,8 @@ function FeedTable({ feeds, selectedTable, onSelect }) {
 
 function FeedDetail({ feed, onClose, onReviewExceptions, canReviewExceptions }) {
   return (
-    <section className="panel data-feeds-detail" id={feedDetailId(feed.table)} aria-label={`Feed details for ${display(feed.table)}`}>
+    <section className="panel data-feeds-detail" id={feedDetailId(feed.table)} aria-label={`Feed details for ${display(feed.table)}`}
+      onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
       <div className="data-feeds-detail-head">
         <div>
           <p className="eyebrow">Feed detail</p>
@@ -211,6 +217,9 @@ function Page() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('run');
   const [detailTable, setDetailTable] = useState(null);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const focusAfterClose = useRef(null);
+  const focusTabAfter = useRef(null);
   // The Exceptions tab exists only when the diagnostics service answers 200 for this user (D5);
   // the panel reports that, and a 403 removes the tab rather than leaving a dead one.
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(true);
@@ -222,6 +231,20 @@ function Page() {
   useEffect(() => {
     if (!diagnosticsVisible && activeTab === 'exceptions') setActiveTab('run');
   }, [diagnosticsVisible, activeTab]);
+
+  useEffect(() => {
+    if (detailTable !== null || focusAfterClose.current === null) return;
+    const table = focusAfterClose.current;
+    focusAfterClose.current = null;
+    document.getElementById(feedDetailButtonId(table))?.focus();
+  }, [detailTable]);
+
+  useEffect(() => {
+    if (focusTabAfter.current === null) return;
+    const id = focusTabAfter.current;
+    focusTabAfter.current = null;
+    document.getElementById(`data-feeds-tab-${id}`)?.focus();
+  }, [activeTab, focusRequest]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -252,11 +275,27 @@ function Page() {
     ? (feeds ?? []).find((feed) => feed.table === detailTable) ?? null
     : null;
 
+  function focusTab(id) {
+    focusTabAfter.current = id;
+    setActiveTab(id);
+    setFocusRequest((value) => value + 1);
+  }
+
+  function closeDetail(returnFocus = true) {
+    if (returnFocus && detailTable) focusAfterClose.current = detailTable;
+    setDetailTable(null);
+  }
+
   function showAffected(status) {
     setDetailTable(null);
     setQuery('');
     setStatusFilter(status);
-    setActiveTab('catalogue');
+    focusTab('catalogue');
+  }
+
+  function reviewExceptions() {
+    setDetailTable(null);
+    focusTab('exceptions');
   }
 
   function onTabKeyDown(event) {
@@ -357,8 +396,8 @@ function Page() {
             {detailFeed && (
               <FeedDetail
                 feed={detailFeed}
-                onClose={() => setDetailTable(null)}
-                onReviewExceptions={() => { setDetailTable(null); setActiveTab('exceptions'); }}
+                onClose={() => closeDetail()}
+                onReviewExceptions={reviewExceptions}
                 canReviewExceptions={diagnosticsVisible}
               />
             )}

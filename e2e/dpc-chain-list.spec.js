@@ -79,13 +79,14 @@ async function openScope(page) {
 async function openList(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/dpc-chain-list'; });
+  await expect(page.getByText('Choose a scope to continue')).toBeVisible();
   await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-03-31');
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/dpc-chain-list'; });
   await expect(page.getByRole('region', { name: 'Down Payment Chain List', exact: true })).toBeVisible();
 }
 
@@ -290,4 +291,44 @@ test('a chain with blank or whitespace-only company or currency does not slice r
   await expect(blankBars.first()).toHaveAttribute('aria-pressed', 'false');
   expect(mock.requests.filter(({ query }) => query.get('$filter'))).toHaveLength(0);
   await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
+});
+
+test('Down Payment Chain List target report shell: back link, question, document currency, coverage, loaded search, figure and Continue exploring', async ({ page }) => {
+  await mockChains(page);
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+
+  await expect(panel.getByRole('link', { name: /Projects & Margins/ })).toHaveAttribute('href', '#/area/projects');
+  const pin = panel.getByRole('button', { name: 'Pin Down Payment Chain List' });
+  await pin.click();
+  await expect(panel.getByRole('button', { name: 'Unpin Down Payment Chain List' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'Unpin Down Payment Chain List' }).click();
+  await panel.getByRole('button', { name: /Definition/ }).click();
+  const definition = page.getByRole('dialog');
+  await expect(definition.getByText(/source mapping unverified/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close definition' }).click();
+
+  await expect(panel.getByRole('heading', { name: 'Which contracts explain the balance?' })).toBeVisible();
+  await expect(panel.getByText(/No dashboard date filter · Published data · version 11\./)).toBeVisible();
+  await expect(panel.getByText('Document currency', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Dates not applied')).toBeVisible();
+  await expect(panel.locator('.dpcl-figure')).toContainText('3');
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+
+  await panel.getByRole('button', { name: '2 / 2 reporting' }).click();
+  const coverageDialog = page.getByRole('dialog');
+  await expect(coverageDialog.getByText('Report coverage')).toBeVisible();
+  await expect(coverageDialog.getByText(/2 chains loaded/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close report coverage' }).click();
+
+  const search = panel.getByLabel('Search loaded rows');
+  await search.fill('C200');
+  await expect(panel.getByRole('row', { name: /S002 JPY C200/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
+
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Down Payment Chains' })).toHaveAttribute('href', '#/report/down-payment-summary');
+  await expect(panel.getByRole('link', { name: 'Committed' })).toHaveAttribute('href', '#/report/committed');
 });

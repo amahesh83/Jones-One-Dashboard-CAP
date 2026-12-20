@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { switchTheme } from './theme-readiness.js';
 
 const VERSION = 12;
 const LONG_AMOUNT = '12345678901234567890.123456';
@@ -175,11 +176,7 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   await page.screenshot({ path: 'test-results/commitment-ageing-desktop.png' });
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') {
-      await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-      await page.waitForFunction(() => {
-        const tab = globalThis.document.querySelector('.report-frame .tab.active');
-        return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
-      });
+      await switchTheme(page, 'dark');
     }
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 }); expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);

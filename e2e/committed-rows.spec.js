@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { switchTheme } from './theme-readiness.js';
 
 const VERSION = 7;
 const amount = '-12345678901234567890.123456';
@@ -125,11 +126,7 @@ test('Committed shows exact signed rows by inclusive PO document date and versio
   await page.addScriptTag({ content: axe.source });
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') {
-      await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-      await page.waitForFunction(() => {
-        const tab = globalThis.document.querySelector('.report-frame .tab.active');
-        return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
-      });
+      await switchTheme(page, 'dark');
     }
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 }); expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);

@@ -67,13 +67,14 @@ async function openScope(page) {
 }
 
 async function openTiming(page, { companies = ['S001', 'S002'], dates = true } = {}) {
-  await page.goto('/'); await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.goto('/#/report/invoice-timing');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Invoice Timing' })).toBeVisible();
   await openScope(page);
   if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
   else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
   if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-01-31'); }
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
   await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toBeVisible();
 }
 
@@ -324,4 +325,31 @@ test('Invoice Timing load-more under a company slice keeps $filter and pinning f
     expect(query.get('$filter')).toContain("company_code eq 'S001'");
     expect(query.get('expected_version')).toBe('11');
   }
+});
+
+test('Invoice Timing target report shell: back link, question, snapshot coverage, chart, loaded search and Continue exploring', async ({ page }) => {
+  await mockTiming(page);
+  await openTiming(page);
+  const panel = page.getByRole('region', { name: 'Invoice Timing report' });
+  await expect(panel.getByRole('link', { name: /Finance & Payables/ })).toHaveAttribute('href', '#/area/payables');
+  await expect(panel.getByRole('heading', { name: 'Where are invoices taking longer to process?' })).toBeVisible();
+  await expect(panel.getByText('As-of snapshot · 2026-12-12T15:45:00.000Z')).toBeVisible();
+  await expect(panel.getByRole('button', { name: '2 / 2 reporting' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Source invoices by company' })).toBeVisible();
+  await expect(panel.locator('.invoice-timing-figure')).toContainText('2 coverage rows loaded');
+  await expect(panel.getByText('Loaded: 2 coverage rows · 2 result rows')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Payables Ageing' })).toHaveAttribute('href', '#/report/payables-ageing');
+  await expect(panel.getByRole('link', { name: 'Invoiced' })).toHaveAttribute('href', '#/report/invoiced');
+
+  const search = panel.getByLabel('Search loaded rows');
+  await search.fill('S002');
+  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row')).toHaveCount(2);
+  await expect(panel.getByRole('region', { name: 'Invoice Timing results table' }).getByRole('row')).toHaveCount(2);
+  await search.fill('no-such-company');
+  await expect(panel.getByText('No loaded coverage rows match this loaded-row search.')).toBeVisible();
+  await expect(panel.getByText('No loaded result rows match this loaded-row search.')).toBeVisible();
+  await search.fill('');
+  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row')).toHaveCount(3);
 });

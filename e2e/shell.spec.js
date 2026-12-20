@@ -75,8 +75,9 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(filterDialog.getByRole('checkbox', { name: 'S001' })).not.toBeChecked();
   await expect(filterDialog.getByLabel('Period')).toHaveValue('All dates');
   await expect(filterDialog.getByLabel('Posted from')).toHaveCount(0);
-  await filterDialog.getByRole('button', { name: 'Apply filters' }).click();
-  await expect(filterDialog.getByRole('alert')).toContainText('Choose at least one company');
+  const applyFilters = filterDialog.getByRole('button', { name: 'Apply filters' });
+  await expect(applyFilters).toBeDisabled();
+  await expect(applyFilters).toHaveAttribute('aria-disabled', 'true');
   expect(summaryRequests).toBe(0);
 
   // Esc closes the dialog, discards it and returns focus to the bar's opener.

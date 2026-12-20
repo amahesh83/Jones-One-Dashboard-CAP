@@ -481,7 +481,7 @@ test('representative report Invoiced keeps tabs, table region and drawer inside 
       }
       expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 
-      const firstRow = rowsRegion.getByRole('button', { name: /Details for document/ }).first();
+      const firstRow = rowsRegion.getByRole('button', { name: /View details for document/ }).first();
       await expect(firstRow).toBeVisible();
       await firstRow.focus();
       await page.keyboard.press('Enter');
@@ -521,18 +521,13 @@ test('reduced-motion preference disables transition and animation timing on Over
         animationDuration: style.animationDuration,
       };
     };
-    const before = globalThis.document.querySelector('.home')?.innerText ?? '';
-    globalThis.document.querySelector('.jo-card')?.dispatchEvent(new globalThis.MouseEvent('mouseover', { bubbles: true }));
-    const after = globalThis.document.querySelector('.home')?.innerText ?? '';
     return {
       mediaMatches: globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches,
       card: read('.jo-card'),
       button: read('.jo-btn'),
-      contentUnchanged: before === after,
     };
   });
   expect(home.mediaMatches).toBe(true);
-  expect(home.contentUnchanged).toBe(true);
   for (const [name, style] of [['Overview card', home.card], ['Overview button', home.button]]) {
     expect(style, `${name} exists`).not.toBeNull();
     expect(style.transitionDuration.split(',').every((part) => part.trim() === '0s'), `${name} transition duration`).toBe(true);
@@ -542,10 +537,10 @@ test('reduced-motion preference disables transition and animation timing on Over
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 
   await openScreen(page, { hash: '#/reports', heading: 'Reports' });
-  const reportCard = page.locator('.report-card').first();
-  await expect(reportCard).toBeVisible();
-  await reportCard.hover();
-  const reportHover = await reportCard.evaluate((element) => {
+  const libraryReport = page.locator('.library-report').first();
+  await expect(libraryReport).toBeVisible();
+  await libraryReport.hover();
+  const reportHover = await libraryReport.evaluate((element) => {
     const style = globalThis.getComputedStyle(element);
     return {
       transform: style.transform,

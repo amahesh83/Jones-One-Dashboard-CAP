@@ -567,7 +567,9 @@ function App({ pages }) {
       setRoute(parsed);
       setPaletteOpen(false);
       setProfileOpen(false);
-      setDownloadsOpen(false);
+      // The toolbar Downloads button both opens the session dialog and routes
+      // to the Downloads page, so a hash change to that page keeps it open.
+      if (parsed.name !== 'downloads') setDownloadsOpen(false);
       setSearch('');
       setMenuOpen(false);
       setScopeOpen(false);
@@ -1085,7 +1087,11 @@ function App({ pages }) {
               <Icon name="search" /><span>Search</span>{' '}<kbd>Ctrl K</kbd>
             </button>
             <button ref={downloadsButtonRef} className="icbtn downloads-button" type="button" aria-label="Downloads" title="Downloads"
-              onClick={() => { downloadsOpenerRef.current = downloadsButtonRef.current; setDownloadsOpen(true); }}>
+              onClick={() => {
+                downloadsOpenerRef.current = downloadsButtonRef.current;
+                navigateTo({ name: 'downloads' });
+                setDownloadsOpen(true);
+              }}>
               <Icon name="export" />
             </button>
             <button className="icbtn help-button" type="button" aria-label="Help and definitions" title="Help"

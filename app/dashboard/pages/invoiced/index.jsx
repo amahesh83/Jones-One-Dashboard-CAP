@@ -1,4 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
+import { ExportDialog } from '../../export-dialog.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
@@ -22,7 +23,7 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // widened past the shell's posting-date range, and a disjoint range shows an
 // honest no-match state instead of widening the scope.
 import { useEffect, useRef, useState } from 'react';
-import { dated, json, text } from '../../api.js';
+import { dated, json, save, text } from '../../api.js';
 import { clearSliceKey, parseSlice, serializeSlice, sliceMonthRange } from '../../report-slice.js';
 import styles from './styles.js';
 
@@ -635,39 +636,32 @@ function RowDrawer({ row, onClose, basis = null }) {
   );
 }
 
-function Export({ view, version, onError, activeBasis = null }) {
-  const controllers = useRef(new Set());
+function Export({
+  view, version, onError, activeBasis = null, coverageNote, unpublishedCompanies, isoCurrencies,
+  appliedFilters, exclusions, rowCount,
+}) {
+  const [open, setOpen] = useState(false);
 
-  useEffect(() => () => {
-    controllers.current.forEach((controller) => controller.abort());
-    controllers.current.clear();
-  }, []);
-
-  async function download(format) {
-    const controller = new AbortController();
-    controllers.current.add(controller);
-    try {
-      const response = await fetch(`${SERVICE}exportLines(companies=${text(view.companies)},format='${format}',`
-        + `expected_version=${version}${dated(view)})`, { signal: controller.signal });
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
-          status: response.status, code: body.error?.code,
-        });
-      }
-      const blob = await response.blob();
-      if (controller.signal.aborted) return;
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = `jod_invoiced_v${version}.${format}`;
-      link.click();
-      URL.revokeObjectURL(link.href);
-    } catch (error) {
-      if (!controller.signal.aborted) onError(error);
-    } finally {
-      controllers.current.delete(controller);
+  async function download(format, signal) {
+    onError(null);
+    const response = await fetch(`${SERVICE}exportLines(companies=${text(view.companies)},format='${format}',`
+      + `expected_version=${version}${dated(view)})`, { signal });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+        status: response.status, code: body.error?.code,
+      });
     }
+    if (signal.aborted) return;
+    await save(response, `jod_invoiced_v${version}.${format}`);
   }
+
+  const basisText = activeBasis === 'DOCUMENT'
+    ? 'Document currency view selected; the server export includes both Document and Local currency columns'
+    : activeBasis === 'LOCAL'
+      ? 'Local currency view selected; the server export includes both Document and Local currency columns'
+      : 'Company currency view (Document and Local kept separate); the server export includes both Document and Local currency columns';
+
   return (
     <section aria-label="Exports">
       <h2>Exports</h2>
@@ -675,11 +669,32 @@ function Export({ view, version, onError, activeBasis = null }) {
         Exports cover the company scope and posting dates in the scope bar above. A Rows slice does not change the export.
         {' '}The server exports each line with both document and local currency columns and does not accept a currency
         basis filter{activeBasis === 'DOCUMENT' ? ', so the Document currency view does not narrow the exported columns' : activeBasis === 'LOCAL' ? ', so the Local currency view does not narrow the exported columns' : ''}.
+        {' '}Choose Export CSV or Export Excel to review the scope and row limit before saving.
       </p>
       <p>
-        <button type="button" onClick={() => download('csv')}>Export CSV</button>{' '}
-        <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+        <button type="button" className="btn primary sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>Export CSV</button>{' '}
+        <button type="button" className="btn ghost sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>Export Excel</button>
       </p>
+      {open && (
+        <ExportDialog
+          reportTitle="Invoiced"
+          dataset="Invoiced rows"
+          companies={companyScopeText(view.companies)}
+          coverageNote={coverageNote}
+          unpublishedCompanies={unpublishedCompanies}
+          dateRange={view.from && view.to ? `${view.from} to ${view.to} inclusive` : 'All posting dates'}
+          version={version}
+          basis={basisText}
+          isoCurrencies={isoCurrencies}
+          appliedFilters={appliedFilters}
+          exclusions={exclusions}
+          rowCount={rowCount}
+          rowLimit={5000}
+          onDownload={download}
+          onError={onError}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </section>
   );
 }
@@ -985,6 +1000,34 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     items: coverageItems,
   } : undefined;
 
+  const exportIsoCurrencies = card
+    ? [...new Set(card.totals.map((item) => item.currency).filter(Boolean))]
+    : [];
+  const exportAppliedFilters = [
+    slice?.company_code && `Company code: ${slice.company_code}`,
+    slice?.basis && `Basis: ${basisLabel(slice.basis)}`,
+    slice?.currency && `Currency: ${slice.currency}`,
+    slice?.origin && `Origin: ${originLabel(slice.origin)}`,
+    slice?.month && `Posting month: ${monthLabel(slice.month)}`,
+    slice?.bucket && `Supplier class: ${SUPPLIER_CLASSES.find(([key]) => key === slice.bucket)?.[1] ?? slice.bucket} (display only)`,
+    activeBasis && !slice?.basis && `Currency basis (view only): ${basisLabel(activeBasis)}`,
+  ].filter(Boolean);
+  const exportExclusions = [
+    'Rows slice filters, sorting and on-screen search do not narrow the export: the server exports all matching rows in the full company scope.',
+    `The server export has no currency basis filter and includes both Document and Local currency columns${activeBasis ? `, even when the ${basisLabel(activeBasis)} currency view is selected` : ''}.`,
+    'Supplier class is not a Lines field, so a supplier class slice does not filter exported rows.',
+    'Company names are withheld in the export file; only company codes are written.',
+    ...(notPublished.length > 0 ? [`Companies not published for this scope are excluded: ${notPublished.join(', ')}.`] : []),
+  ];
+  const exportRowCount = !bounds.noOverlap && !sliceHasDimensions(slice) && !slice?.month && Number.isInteger(linesCount)
+    ? linesCount
+    : null;
+  const exportCoverageNote = card
+    ? (card.readiness === 'partial'
+      ? `Partial coverage: published data covers ${card.covered_from} to ${card.covered_to}.`
+      : `Published data covers ${card.covered_from} to ${card.covered_to}.`)
+    : '';
+
   const figure = card ? (
     <div className="invoiced-figure">
       <p className="eyebrow">Invoiced totals</p>
@@ -1040,7 +1083,18 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     <>
       {status}
       {totalsShown ? (
-        <Export view={view} version={card.version} onError={setError} activeBasis={activeBasis} />
+        <Export
+          view={view}
+          version={card.version}
+          onError={setError}
+          activeBasis={activeBasis}
+          coverageNote={exportCoverageNote}
+          unpublishedCompanies={notPublished}
+          isoCurrencies={exportIsoCurrencies}
+          appliedFilters={exportAppliedFilters}
+          exclusions={exportExclusions}
+          rowCount={exportRowCount}
+        />
       ) : card ? (
         <p role="status">Exports are available when invoiced totals are shown for this scope. Change the scope and choose Show again.</p>
       ) : null}

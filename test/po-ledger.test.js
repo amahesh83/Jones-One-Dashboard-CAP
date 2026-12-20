@@ -35,6 +35,7 @@ test('a foreign-currency PO is valued at its own rate, with receipts and invoice
     net_document: '100.125', currency_document: 'BHD', net_local: '1000', currency_local: 'JPY',
     consumed_document: '', consumed_local: '', delivery_completed: 'N', final_invoice: 'N', invoice_expected: 'Y',
     received_document: '60.000', received_local: '600', invoiced_document: '40.000', invoiced_local: '400',
+    history_settled: 'N',
   });
   // 4500000006/10: JPY PO in a BHD company, indirect rate -4: 100 JPY * 1 / (4 * 100) = 0.250 BHD. Invoice 1.20 stored JPY = 120.
   const indirect = line(ledger, '4500000006');
@@ -53,6 +54,31 @@ test('a deleted line keeps what was consumed before deletion, never more than it
   assert.deepEqual([returned.return_item, returned.net_document, returned.received_document, returned.invoiced_document], ['Y', '10.000', '0.000', '0.000']);
   // A line that is not deleted carries no consumed value.
   assert.equal(line(ledger, '4500000001').consumed_document, '');
+});
+
+test('history_settled proves a deleted line only from exact raw zero history legs', async (t) => {
+  const { db, load_id } = await database(t);
+  const event = (fields) => ({ load_id, source: 'synthetic', MANDT: '300', EBELN: '4500000002', EBELP: '00010',
+    ZEKKN: '00', GJAHR: '2026', BUZEI: '0001', BUDAT: '20260201', WAERS: 'BHD', WRBTR: '0.00', DMBTR: '0.00',
+    HSWAE: 'JPY', BPMNG: '0.000', MENGE: '0.000', ...fields });
+  // Fixture history: receipt +20 BHD, invoice 200.00 BHD / 2.00 JPY. Matching reversals make every raw leg zero.
+  await db.run(INSERT.into('jod.raw.EKBE').entries([
+    event({ VGABE: '1', BELNR: '5000000901', SHKZG: 'H', BPMNG: '20.000', MENGE: '20.000' }),
+    event({ VGABE: '2', BELNR: '5100000901', SHKZG: 'H', WRBTR: '200.00', DMBTR: '2.00', BPMNG: '20.000', MENGE: '20.000' }),
+  ]));
+  const proven = line(await poLedger(db, load_id, '2026'), '4500000002');
+  assert.deepEqual([proven.history_settled, proven.consumed_document, proven.consumed_local], ['Y', '0.000', '0']);
+  // An active line, or a deleted line with no history, is not 'Y'.
+  assert.equal(line(await poLedger(db, load_id, '2026'), '4500000001').history_settled, 'N');
+  await db.run(DELETE.from('jod.raw.EKBE').where({ load_id, EBELN: '4500000002' }));
+  const noHistory = line(await poLedger(db, load_id, '2026'), '4500000002');
+  assert.deepEqual([noHistory.history_settled, noHistory.consumed_document], ['', '0.000']);
+  // A negative raw receipt leg that floors to zero is still not settled.
+  await db.run(INSERT.into('jod.raw.EKBE').entries([
+    event({ VGABE: '1', BELNR: '5000000902', SHKZG: 'H', BPMNG: '20.000', MENGE: '20.000' }),
+  ]));
+  const negative = line(await poLedger(db, load_id, '2026'), '4500000002');
+  assert.deepEqual([negative.history_settled, negative.consumed_document, negative.received_document], ['N', '0.000', '0.000']);
 });
 
 test('states, categories and flags come from the PO, and the cohort is the year of the PO date', async (t) => {

@@ -25,7 +25,7 @@ export default `
 .supplier-po-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 11px; }
 .supplier-po-pager-text { color: var(--muted); }
 .supplier-po-table tbody th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid, var(--panel)); }
-.supplier-po-table thead th:first-child { left: 0; z-index: 3; }
+.supplier-po-table thead th:first-child { position: sticky; left: 0; z-index: 3; background: var(--panel-solid, var(--panel)); }
 .supplier-po-chart-card { min-width: 0; margin: 0 0 16px; padding: 15px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .supplier-po-chart-card h2 { margin: 0 0 5px; font-size: 14px; }
 .supplier-po-chart { display: grid; gap: 7px; margin-top: 10px; }

@@ -434,6 +434,7 @@ function Page({ view }) {
         ariaLabel="Open Commitment report"
         eyebrow="Procurement / report"
         definition={OPEN_COMMITMENT_NOTES.definition}
+        question="What value is still outstanding?"
         calculation={calculationLines(OPEN_COMMITMENT_NOTES)}
         scopeBar={scopeBar}
         headline={(

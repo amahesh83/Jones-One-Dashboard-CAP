@@ -356,7 +356,7 @@ const ROW_TABLES = {
     tableLabel: 'PO count coverage by company',
     loadingMessage: 'Loading PO count rows…',
     tieBreakers: ['company_code', 'date_from', 'date_to'],
-    rowKey: (row) => row.company_code,
+    rowKey: (row) => `${row.company_code}|${row.date_from}|${row.date_to}`,
     columns: [
       textColumn('company_code', 'Company'),
       textColumn('date_from', 'Service coverage from'),
@@ -438,7 +438,7 @@ const ROW_SORTS = Object.fromEntries(Object.entries(ROW_TABLES).map(([name, tabl
   labels: Object.fromEntries(table.columns.map(({ key, label }) => [key, label])),
 }]));
 
-function DatasetRows({ name, companies, version, slice, paged, sort, onSortChange, onRefresh, onShowAllRows }) {
+function DatasetRows({ name, companies, version, slice, paged, blocked = false, sort, onSortChange, onRefresh, onShowAllRows }) {
   const table = ROW_TABLES[name];
   return <ReportRows
     ariaLabel={table.ariaLabel}
@@ -456,6 +456,8 @@ function DatasetRows({ name, companies, version, slice, paged, sort, onSortChang
     sort={sort}
     onSortChange={onSortChange}
     paged={paged}
+    blocked={blocked}
+    blockedMessage="No rows were returned. Publication status and measures are unknown; an empty result does not mean zero."
     emptyMessage="No rows were returned. Publication status and measures are unknown; an empty result does not mean zero."
     loadingMessage={table.loadingMessage}
     onRefresh={onRefresh}
@@ -642,7 +644,7 @@ function CountBars({ rows, version, more, companies, onSlice, sliceCompany }) {
           const company = <span className="po-count-chart-company">{row.company_code}{' '}</span>;
           const value = <span className="po-count-chart-value">{shown}</span>;
           const ariaLabel = `${row.company_code} ${shown}, ${label}, filter rows by company ${row.company_code}`;
-          return <li key={row.company_code}>
+          return <li key={`${row.company_code}|${row.date_from}|${row.date_to}`}>
             {onSlice ? (
               <button type="button" className="po-count-chart-slice" aria-label={ariaLabel} aria-pressed={sliceCompany === row.company_code} title={ariaLabel}
                 onClick={() => onSlice(row.company_code)}>{company}{value}</button>
@@ -750,7 +752,7 @@ function OverviewExports({ states, companies, generationRef, onFailure }) {
     <details className="report-frame-export-menu po-overview-export-menu">
       <summary className="btn primary sm">Export</summary>
       <div className="po-overview-export-menu-body panel">
-        <p className="po-overview-hint">Each export covers the full applied company scope and is pinned to the version its service shows. A Rows company slice does not change exports.</p>
+        <p className="po-overview-hint">Each export covers the full applied company scope and is pinned to the version its service shows. Rows filters, sort and slice do not change exports. The service caps exports at 5,000 rows; a larger result is refused.</p>
         {datasets.map(({ keyName, label }) => {
           const state = states[keyName];
           const version = state.data?.version;
@@ -916,6 +918,14 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     setDetailPage(0);
     if (previous.ageGroup !== null && next.ageGroup === null) restoreListState();
   }, [routeTab, routeSlice]);
+
+  // A new company slice starts its local ageing table at page 1 with no
+  // expanded group carried over from the previous slice.
+  const sliceCompany = slice?.company_code ?? null;
+  useEffect(() => {
+    setExpandedGroup(null);
+    setAgePage(0);
+  }, [sliceCompany]);
 
   // One group detail page fetch, pinned to the group key's version. A 409 keeps
   // the last-good lines on screen and never silently switches to newer numbers.
@@ -1141,6 +1151,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     version={version}
     slice={slice}
     paged={paged}
+    blocked={version === null}
     sort={sorts[name]}
     onSortChange={(next) => setSorts((current) => ({
       ...current,
@@ -1266,7 +1277,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const exportsPanel = (
     <section aria-label="Exports">
       <h2>Exports</h2>
-      <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. A Rows slice does not change any export.</p>
+      <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. Rows filters, sort and slice do not change any export. Each service caps exports at 5,000 rows; a larger result is refused.</p>
       <div className="po-overview-grid">
         {exportSection({ name: 'PO count coverage', exportName: 'PO count coverage', keyName: 'counts' })}
         {exportSection({ name: 'Open Commitment groups', exportName: 'Open Commitment groups', keyName: 'commitment' })}

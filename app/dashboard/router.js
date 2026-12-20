@@ -60,6 +60,12 @@ export function parseHash(hash) {
       return segments.length === 1 ? { name: 'needs' } : { name: 'notFound' };
     case 'reports':
       return segments.length === 1 ? { name: 'reports' } : { name: 'notFound' };
+    case 'compare':
+      return segments.length === 1 ? { name: 'compare' } : { name: 'notFound' };
+    case 'favourites':
+      return segments.length === 1 ? { name: 'favourites' } : { name: 'notFound' };
+    case 'downloads':
+      return segments.length === 1 ? { name: 'downloads' } : { name: 'notFound' };
     case 'information':
       return segments.length === 1 ? { name: 'information' } : { name: 'notFound' };
     case 'settings': {
@@ -106,6 +112,12 @@ export function buildHash(route) {
       return '#/needs';
     case 'reports':
       return '#/reports';
+    case 'compare':
+      return '#/compare';
+    case 'favourites':
+      return '#/favourites';
+    case 'downloads':
+      return '#/downloads';
     case 'information':
       return '#/information';
     case 'settings':

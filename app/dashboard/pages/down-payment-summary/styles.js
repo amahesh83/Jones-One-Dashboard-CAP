@@ -3,6 +3,12 @@ export default `
 .dpc-intro p { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .dpc-intro .dpc-synthetic { color: var(--status-text); font-weight: 700; }
 .dpc-intro strong { color: var(--text); }
+.dpc-group-note { color: var(--muted); font-size: 11px; }
+.dpc-figure { min-width: 0; }
+.dpc-figure .eyebrow { margin: 0 0 8px; }
+.dpc-figure-big { margin: 0 0 8px; color: var(--text); font-size: clamp(1.7rem, 3vw, 2.35rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dpc-figure p { margin-bottom: 6px; font-size: 12px; line-height: 1.5; }
+.dpc-chart-bars { display: grid; gap: 2px; }
 .dpc-version { margin: 0 0 14px; color: var(--text-muted-strong); font-size: 11px; }
 .dpc-table-hint { margin: 0 0 8px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
 .dpc-section { margin: 20px 0 26px; }
@@ -17,6 +23,8 @@ export default `
 .dpc-table thead th { color: var(--text-muted-strong); font-size: 10px; font-weight: 700; }
 .dpc-table tbody th { font-weight: 600; }
 .dpc-table .dpc-number { text-align: right; font-variant-numeric: tabular-nums; }
+.dpc-table thead th:first-child { position: sticky; left: 0; z-index: 3; background: var(--panel-solid, var(--panel)); }
+.dpc-table tbody th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid, var(--panel)); }
 .dpc-table details summary { color: var(--accent); cursor: pointer; }
 .dpc-table details code { display: block; max-width: 360px; white-space: normal; overflow-wrap: anywhere; }
 .dpc-status, .dpc-error { color: var(--text-muted-strong); font-size: 11px; line-height: 1.55; }

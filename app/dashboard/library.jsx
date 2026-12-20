@@ -421,13 +421,16 @@ function PinButton({ id, title, pinned, onTogglePin, describedBy }) {
 // ---------------------------------------------------------------------------
 const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
 
-function compareForArea(areaId, a, b) {
-  const order = REPORT_ORDER[areaId];
+function compareForArea(areaId, areaReportIds, a, b) {
+  const order = Array.isArray(areaReportIds) && areaReportIds.length
+    ? areaReportIds : REPORT_ORDER[areaId];
   const aIndex = order ? order.indexOf(a.id) : -1;
   const bIndex = order ? order.indexOf(b.id) : -1;
   const aRank = aIndex === -1 ? 1000 + (a.order ?? 0) : aIndex;
   const bRank = bIndex === -1 ? 1000 + (b.order ?? 0) : bIndex;
-  return aRank - bRank || String(a.title ?? '').localeCompare(String(b.title ?? ''));
+  return aRank - bRank
+    || String(a.title ?? '').localeCompare(String(b.title ?? ''))
+    || String(a.id ?? '').localeCompare(String(b.id ?? ''));
 }
 
 function ComingLaterList({ entries, onNavigate }) {
@@ -500,9 +503,9 @@ export function ReportsLibrary({
   // Rendered report ids, shared across areas and status groups: a page registered under two
   // areas (or listed twice) still appears exactly once, under the first area in area order.
   const rendered = new Set();
-  const takeForArea = (list, areaId) => list
-    .filter((page) => page.area === areaId && !rendered.has(page.id))
-    .sort((a, b) => compareForArea(areaId, a, b))
+  const takeForArea = (list, area) => list
+    .filter((page) => page.area === area.id && !rendered.has(page.id))
+    .sort((a, b) => compareForArea(area.id, area.reportIds, a, b))
     .map((page) => {
       rendered.add(page.id);
       return page;
@@ -546,9 +549,9 @@ export function ReportsLibrary({
 
       <div className="library-areas">
         {orderedAreas.map((area) => {
-          const reports = takeForArea(available, area.id);
-          const heldReports = takeForArea(held, area.id);
-          const upcomingReports = takeForArea(upcomingRegistered, area.id);
+          const reports = takeForArea(available, area);
+          const heldReports = takeForArea(held, area);
+          const upcomingReports = takeForArea(upcomingRegistered, area);
           const comingLater = publicUpcoming.filter((entry) => AREA_FOR_PARENT[entry.parent] === area.id);
           const iconName = AREA_ICON[area.id] ?? 'folder';
           return (

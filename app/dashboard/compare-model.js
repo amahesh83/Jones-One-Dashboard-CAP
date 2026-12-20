@@ -246,6 +246,81 @@ export function initialCurrency(companies, groups) {
   return groups[0]?.currency ?? '';
 }
 
+// Scope wording shared by Overview and Compare companies. It always describes
+// the actual applied selection: All companies (with or without its authorised
+// rows yet), a specific single or multi company selection, or truly none. It
+// never says "No company selected" while a scope is selected or still loading.
+export function scopeSummary({ companies = [], groups = null, view = null, companyList = null } = {}) {
+  const list = Array.isArray(companies) ? companies : [];
+  const count = list.length;
+  const companyGroups = Array.isArray(groups) ? groups : currencyGroups(list);
+  const selected = typeof view?.companies === 'string' && view.companies.length > 0;
+  const all = view?.companies === 'all';
+  const loading = Boolean(companyList?.loading);
+  const rowsKnown = Array.isArray(companyList?.rows);
+  const hasCompanyRows = rowsKnown && companyList.rows.length > 0;
+  const loadingList = loading && !hasCompanyRows;
+  const listError = Boolean(companyList?.error);
+  const noRowsSettled = rowsKnown && !loading && !listError && companyList.rows.length === 0;
+  if (!selected) {
+    return {
+      state: 'none', selected: false, all: false, count: 0,
+      desc: 'No company selected', selectionText: 'Choose companies',
+    };
+  }
+  if (all && loadingList) {
+    return {
+      state: 'checking', selected: true, all: true, count,
+      desc: 'All companies · checking authorised companies…', selectionText: 'All companies · checking…',
+    };
+  }
+  if (all && noRowsSettled) {
+    return {
+      state: 'empty', selected: true, all: true, count: 0,
+      desc: 'All companies · no authorised companies', selectionText: 'All companies (0)',
+    };
+  }
+  if (all && count === 0) {
+    if (listError) {
+      return {
+        state: 'unavailable', selected: true, all: true, count: 0,
+        desc: 'All companies · authorised list unavailable', selectionText: 'All companies · list unavailable',
+      };
+    }
+    return {
+      state: 'empty', selected: true, all: true, count: 0,
+      desc: 'All companies · no authorised companies', selectionText: 'All companies (0)',
+    };
+  }
+  if (!all && count === 0) {
+    return {
+      state: 'empty', selected: true, all: false, count: 0,
+      desc: 'Selected companies · no valid company code', selectionText: 'Choose companies',
+    };
+  }
+  const single = count === 1 ? list[0] : null;
+  const unknownCurrency = loadingList ? 'checking currency…' : 'currency unavailable';
+  const prefix = all ? `All companies (${count})` : `${count} companies selected`;
+  let desc;
+  if (single && !all) {
+    desc = `${single.code} · ${single.currency || unknownCurrency}`;
+  } else if (single && all) {
+    desc = `${prefix} · ${single.code} · ${single.currency || unknownCurrency}`;
+  } else if (companyGroups.length === 1 && companyGroups[0].currency !== 'UNSPECIFIED') {
+    desc = `${prefix} · ${companyGroups[0].currency} · same currency`;
+  } else if (companyGroups.length > 1) {
+    desc = `${prefix} · ${companyGroups.length} currencies · amounts kept separate`;
+  } else {
+    desc = `${prefix} · ${unknownCurrency}`;
+  }
+  const selectionText = all
+    ? `All companies (${count})`
+    : count === 1
+      ? desc
+      : `${count} companies`;
+  return { state: 'selected', selected: true, all, count, desc, selectionText };
+}
+
 // --- summary helpers -------------------------------------------------------
 
 export function isUnpublishedError(error) {
@@ -302,7 +377,7 @@ export function invoiceCounts(invoicedData) {
 // scope. Never labels a legitimate direct invoice as an error.
 export function noPoIndicator(invoicedState, selectedCodesList) {
   if (!invoicedState || invoicedState.loading) {
-    return { state: 'loading', reason: 'Loading Invoiced summary…' };
+    return { state: 'loading', reason: 'Checking Invoiced summary…' };
   }
   if (invoicedState.error) {
     if (isUnpublishedError(invoicedState.error)) {
@@ -438,21 +513,144 @@ export function measureCoverage(state, groupCodes) {
 
 // --- company performance and indicators ------------------------------------
 
-export function publicationGaps({ invoiced, paid, committed, open }) {
+export const PUBLICATION_SOURCE_LABELS = Object.freeze({
+  invoiced: 'Invoiced',
+  paid: 'Paid',
+  committed: 'Committed',
+  open: 'Open Commitment',
+  fiscal: 'Fiscal periods',
+  poCompanies: 'PO counts',
+  poVendors: 'Supplier PO counts',
+});
+
+export function publicationSourceLabel(key) {
+  return PUBLICATION_SOURCE_LABELS[key] ?? String(key);
+}
+
+// Publication gaps are derived only from settled service truth. A service
+// still checking is never treated as clear; a failed, stale, unpublished or
+// version-less service is never treated as clear either. `partialSources`
+// keeps its existing meaning (a 424 source or a partial-readiness summary)
+// while the new arrays let the screen say explicitly that checks are still
+// running or unavailable. Only an all-settled, fully published, gap-free set
+// returns allClear true.
+export function publicationGaps(states = {}) {
+  const sourceStates = states && typeof states === 'object' && !Array.isArray(states) ? states : {};
+  const keys = Object.keys(sourceStates).filter((key) => Object.hasOwn(PUBLICATION_SOURCE_LABELS, key));
   const missing = new Set();
-  const sources = [];
-  for (const [key, state] of Object.entries({ invoiced, paid, committed, open })) {
-    if (!state) continue;
-    if (state.error && isUnpublishedError(state.error)) {
-      sources.push(key);
-      continue;
+  const partialSources = [];
+  const unavailableSources = [];
+  const checkingSources = [];
+  const failedSources = [];
+  const staleSources = [];
+  const unpublishedSources = [];
+  const unknownSources = [];
+  const checks = [];
+  for (const key of keys) {
+    const state = sourceStates[key];
+    let status = 'unknown';
+    let codes = [];
+    let detail = '';
+    let partialReadiness = false;
+    if (!state) {
+      status = 'unknown';
+      detail = 'No check state was returned.';
+    } else if (state.loading) {
+      status = 'checking';
+      detail = 'Still checking.';
+    } else if (state.error) {
+      if (isUnpublishedError(state.error)) {
+        status = 'unpublished';
+        detail = 'Not published for this selection.';
+      } else if (isVersionError(state.error)) {
+        status = 'stale';
+        detail = 'Version changed; refresh required.';
+      } else {
+        status = 'failed';
+        detail = 'Could not be loaded.';
+      }
+    } else if (!state.data) {
+      status = 'unknown';
+      detail = 'No data was returned.';
+    } else {
+      const data = state.data;
+      const summaryLike = Array.isArray(data.not_published) || Array.isArray(data.totals) || typeof data.readiness === 'string';
+      if (summaryLike) {
+        codes = canonicalCodes(data.not_published);
+        for (const code of codes) missing.add(code);
+        partialReadiness = data.readiness === 'partial';
+        if (partialReadiness || codes.length > 0) {
+          status = 'partial';
+          detail = codes.length > 0 ? `Not published for: ${codes.join(', ')}.` : 'Partial coverage.';
+        } else if (data.readiness === 'no-data' || data.readiness === 'wrong-period') {
+          status = 'empty';
+          detail = data.readiness === 'wrong-period' ? 'Outside the published period.' : 'Published empty result.';
+        } else if (data.readiness === 'ready') {
+          status = 'published';
+          detail = 'Published.';
+        } else if (data.version === null || data.version === undefined) {
+          status = 'unknown';
+          detail = 'No row version returned; publication status unknown.';
+        } else {
+          status = 'published';
+          detail = 'Published.';
+        }
+      } else if (Array.isArray(data.rows)) {
+        if (data.version === null || data.version === undefined) {
+          status = 'unknown';
+          detail = data.rows.length > 0
+            ? 'No row version returned; publication status unknown.'
+            : 'Empty result with no row version; publication status unknown.';
+        } else {
+          status = data.rows.length > 0 ? 'published' : 'empty';
+          detail = data.rows.length > 0 ? 'Published.' : 'Published empty result.';
+        }
+      } else {
+        status = 'unknown';
+        detail = 'Unrecognised response; publication status unknown.';
+      }
     }
-    if (state.data && Array.isArray(state.data.not_published)) {
-      for (const code of canonicalCodes(state.data.not_published)) missing.add(code);
+    if (status === 'checking') checkingSources.push(key);
+    if (status === 'unpublished') {
+      unpublishedSources.push(key);
+      partialSources.push(key);
     }
-    if (state.data && state.data.readiness === 'partial') sources.push(key);
+    if (status === 'partial' && partialReadiness && !partialSources.includes(key)) partialSources.push(key);
+    if (status === 'failed') failedSources.push(key);
+    if (status === 'stale') staleSources.push(key);
+    if (status === 'unknown') unknownSources.push(key);
+    if (['unpublished', 'failed', 'stale', 'unknown'].includes(status)) unavailableSources.push(key);
+    checks.push({ key, label: publicationSourceLabel(key), status, codes, detail });
   }
-  return { companies: [...missing].sort(), count: missing.size, partialSources: [...new Set(sources)] };
+  const companies = [...missing].sort();
+  const checking = checkingSources.length > 0;
+  const unavailable = [...new Set(unavailableSources)].sort();
+  const partial = [...new Set(partialSources)];
+  const allClear = checking === false
+    && companies.length === 0
+    && partial.length === 0
+    && unavailable.length === 0;
+  let status = 'clear';
+  if (checking) status = 'checking';
+  else if (companies.length > 0 || partial.length > 0) status = 'gaps';
+  else if (unavailable.length > 0) status = 'unavailable';
+  return {
+    companies,
+    count: companies.length,
+    partialSources: partial,
+    unavailableSources: unavailable,
+    checkingSources,
+    failedSources,
+    staleSources,
+    unpublishedSources,
+    unknownSources,
+    checks,
+    checking,
+    settled: !checking,
+    unavailableCount: unavailable.length,
+    allClear,
+    status,
+  };
 }
 
 // Top supplier by PO count from po-counts/Vendors, role-safe: the service
@@ -460,7 +658,7 @@ export function publicationGaps({ invoiced, paid, committed, open }) {
 // vendor/company/currency row is shown, never joined across companies.
 export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }) {
   if (!vendorState || vendorState.loading || !poCompaniesState || poCompaniesState.loading) {
-    return { state: 'loading', reason: 'Loading supplier PO counts…' };
+    return { state: 'loading', reason: 'Checking supplier PO counts…' };
   }
   if (vendorState.error) {
     if (isUnpublishedError(vendorState.error)) {

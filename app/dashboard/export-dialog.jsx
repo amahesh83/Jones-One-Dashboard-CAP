@@ -5,7 +5,7 @@
 // that it is unknown) and the server's row limit. Downloads run through the
 // caller's authorised service endpoint with an AbortController, so closing the
 // dialog cancels an in-flight request and no file is saved on failure.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Modal } from './ui.jsx';
 
 const DIALOG_STYLES = `
@@ -19,8 +19,13 @@ const DIALOG_STYLES = `
 .export-dialog-facts ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 .export-dialog-status { margin: 0; color: var(--muted); font-size: .85rem; }
 .export-dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.export-dialog-format { display: flex; align-items: center; gap: 10px; margin: 0 auto 0 0; padding: 0; border: 0; min-width: 0; }
+.export-dialog-format legend { padding: 0; margin-right: 2px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.export-dialog-format label { display: inline-flex; align-items: center; gap: 5px; font-size: .86rem; cursor: pointer; }
+.export-dialog-format input { margin: 0; }
 @media (max-width: 520px) {
   .export-dialog-facts > div { grid-template-columns: 1fr; gap: 2px; }
+  .export-dialog-format { flex-basis: 100%; }
 }
 `;
 
@@ -44,12 +49,15 @@ export function ExportDialog({
   exclusions = [],
   rowCount = null,
   rowLimit = 5000,
+  initialFormat = 'csv',
   onDownload,
   onError,
   onClose,
 }) {
   const controllerRef = useRef(null);
   const mountedRef = useRef(true);
+  const formatName = useId();
+  const [format, setFormat] = useState(initialFormat === 'xlsx' ? 'xlsx' : 'csv');
   const [busy, setBusy] = useState(null);
 
   useEffect(() => () => {
@@ -104,9 +112,35 @@ export function ExportDialog({
       className="export-dialog"
       footer={(
         <div className="export-dialog-actions">
+          <fieldset className="export-dialog-format">
+            <legend>File format</legend>
+            <label>
+              <input
+                type="radio"
+                name={formatName}
+                value="csv"
+                checked={format === 'csv'}
+                disabled={Boolean(busy)}
+                onChange={() => setFormat('csv')}
+              />
+              CSV
+            </label>
+            <label>
+              <input
+                type="radio"
+                name={formatName}
+                value="xlsx"
+                checked={format === 'xlsx'}
+                disabled={Boolean(busy)}
+                onChange={() => setFormat('xlsx')}
+              />
+              Excel
+            </label>
+          </fieldset>
           <button type="button" className="btn ghost sm" onClick={cancel}>Cancel</button>
-          <button type="button" className="btn primary sm" disabled={Boolean(busy)} onClick={() => start('csv')}>Export CSV</button>
-          <button type="button" className="btn ghost sm" disabled={Boolean(busy)} onClick={() => start('xlsx')}>Export Excel</button>
+          <button type="button" className="btn primary sm" disabled={Boolean(busy)} onClick={() => start(format)}>
+            {format === 'xlsx' ? 'Download Excel' : 'Download CSV'}
+          </button>
         </div>
       )}
     >
@@ -126,6 +160,10 @@ export function ExportDialog({
         <div>
           <dt>View / dataset</dt>
           <dd>{factValue(dataset || `${reportTitle} rows`)}</dd>
+        </div>
+        <div>
+          <dt>File format</dt>
+          <dd>{format === 'xlsx' ? 'Excel workbook (.xlsx)' : 'CSV (.csv)'}</dd>
         </div>
         <div>
           <dt>Selected companies</dt>

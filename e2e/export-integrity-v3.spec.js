@@ -53,7 +53,7 @@ test('downloads are real files, history is session-only and stores no business v
   const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
   await expect(exportDialog).toBeVisible();
   const csvEvent = page.waitForEvent('download');
-  await exportDialog.getByRole('button', { name: 'Export CSV' }).click();
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   const csvDownload = await csvEvent;
   expect(csvDownload.suggestedFilename()).toBe('jod_invoiced_v1.csv');
   await expect(exportDialog).toHaveCount(0);
@@ -73,7 +73,7 @@ test('downloads are real files, history is session-only and stores no business v
   await page.getByRole('button', { name: 'Export Excel' }).click();
   await expect(exportDialog).toBeVisible();
   const xlsxEvent = page.waitForEvent('download');
-  await exportDialog.getByRole('button', { name: 'Export Excel' }).click();
+  await exportDialog.getByRole('button', { name: 'Download Excel' }).click();
   const xlsxDownload = await xlsxEvent;
   expect(xlsxDownload.suggestedFilename()).toBe('jod_invoiced_v1.xlsx');
   await expect(exportDialog).toHaveCount(0);

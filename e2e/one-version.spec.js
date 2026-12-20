@@ -29,7 +29,7 @@ test('a newer version asks for a refresh, and Refresh shows it', async ({ page, 
   await page.getByRole('button', { name: 'Export CSV' }).click();
   const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
   await expect(exportDialog).toBeVisible();
-  await exportDialog.getByRole('button', { name: 'Export CSV' }).click();
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   await expect(exportDialog).toHaveCount(0);
   const alert = page.getByRole('alert');
   await expect(alert).toContainText('The data has changed since this view was loaded');

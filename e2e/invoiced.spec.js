@@ -80,7 +80,7 @@ test('card, explanation, rows and export', async ({ page }) => {
   const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
   await expect(exportDialog).toBeVisible();
   const download = page.waitForEvent('download');
-  await exportDialog.getByRole('button', { name: 'Export CSV' }).click();
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   expect((await download).suggestedFilename()).toBe('jod_invoiced_v1.csv');
   await expect(exportDialog).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);

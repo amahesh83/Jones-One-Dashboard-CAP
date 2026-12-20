@@ -28,7 +28,7 @@ function unzip(bytes) {
   return files;
 }
 
-async function openInvoicedWithAllCompanies(page) {
+async function openInvoicedWithAllCompanies(page, { openExportsTab = true } = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
@@ -39,8 +39,10 @@ async function openInvoicedWithAllCompanies(page) {
   await page.getByLabel('All companies I can access').check();
   await page.getByRole('button', { name: 'Show' }).click();
   await expect(scopeDialog).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Exports' }).click();
-  await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
+  if (openExportsTab) {
+    await page.getByRole('tab', { name: 'Exports' }).click();
+    await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
+  }
 }
 
 test('Invoiced Exports opens a scoped accessible dialog; Escape closes it, locks scroll and returns focus', async ({ page }) => {
@@ -71,8 +73,10 @@ test('Invoiced Exports opens a scoped accessible dialog; Escape closes it, locks
   expect(text).toMatch(/Rows slice filters, sorting and on-screen search do not narrow the export/i);
   expect(text).toMatch(/Company names are withheld/i);
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Export CSV' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Export Excel' })).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: 'CSV' })).toBeChecked();
+  await expect(dialog.getByRole('radio', { name: 'Excel' })).not.toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Download CSV' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Download Excel' })).toHaveCount(0);
 
   // Background scroll lock and focus inside the native modal.
   expect(await page.evaluate(() => globalThis.document.documentElement.classList.contains('modal-open'))).toBe(true);
@@ -94,6 +98,52 @@ test('Invoiced Exports opens a scoped accessible dialog; Escape closes it, locks
   expect(requested).toBe(false);
 });
 
+test('Active Rows slice filters say on-screen only and the clicked Export Excel preselects Excel', async ({ page }) => {
+  await openInvoicedWithAllCompanies(page, { openExportsTab: false });
+  const bar = page.locator('.company-bar-row').first();
+  await expect(bar).toBeVisible();
+  const label = await bar.getAttribute('aria-label');
+  const code = /^([A-Z0-9]+)/.exec(label ?? '')?.[1];
+  expect(code).toBeTruthy();
+  await bar.click();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.report-frame-slice-chip').filter({ hasText: `Company: ${code}` })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  const exportExcel = page.getByRole('button', { name: 'Export Excel' });
+  await exportExcel.click();
+  const dialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(dialog).toBeVisible();
+  const text = await dialog.innerText();
+  expect(text).toMatch(new RegExp(`Company code: ${code} \\(on-screen only; not applied to export\\)`));
+  expect(text).toMatch(/Basis: (Document|Local) \(on-screen only; not applied to export\)/i);
+  expect(text).toMatch(/Currency: [A-Z]{3} \(on-screen only; not applied to export\)/i);
+  expect(text).toMatch(/Origin: [^;(]+\(on-screen only; not applied to export\)/i);
+  expect(text).toMatch(/Row count\s*Unknown until/i);
+
+  // The clicked tab button carries its format into the dialog.
+  await expect(dialog.getByRole('radio', { name: 'Excel' })).toBeChecked();
+  await expect(dialog.getByRole('radio', { name: 'CSV' })).not.toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Download Excel' })).toBeVisible();
+  expect(text).toMatch(/File format\s*Excel workbook \(\.xlsx\)/i);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(exportExcel).toBeFocused();
+
+  // Switching the format control updates the truthful download label.
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: 'CSV' })).toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Download CSV' })).toBeVisible();
+  await dialog.getByRole('radio', { name: 'Excel' }).check();
+  await expect(dialog.getByRole('button', { name: 'Download Excel' })).toBeVisible();
+  await dialog.getByRole('radio', { name: 'CSV' }).check();
+  await expect(dialog.getByRole('button', { name: 'Download CSV' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
 test('Invoiced dialog downloads genuine version-pinned CSV/XLSX and records session Downloads history only', async ({ page }) => {
   const exportUrls = [];
   page.on('request', (request) => {
@@ -108,11 +158,13 @@ test('Invoiced dialog downloads genuine version-pinned CSV/XLSX and records sess
   // CSV through the real authorised export endpoint.
   await page.getByRole('button', { name: 'Export CSV' }).click();
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: 'CSV' })).toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Download CSV' })).toBeVisible();
   const versionMatch = /Data version (\d+)/i.exec(await dialog.innerText());
   expect(versionMatch).not.toBeNull();
   const shownVersion = versionMatch[1];
   const csvEvent = page.waitForEvent('download');
-  await dialog.getByRole('button', { name: 'Export CSV' }).click();
+  await dialog.getByRole('button', { name: 'Download CSV' }).click();
   const csvDownload = await csvEvent;
   expect(csvDownload.suggestedFilename()).toBe(`jod_invoiced_v${shownVersion}.csv`);
   const csv = await readFile(await csvDownload.path(), 'utf8');
@@ -129,8 +181,10 @@ test('Invoiced dialog downloads genuine version-pinned CSV/XLSX and records sess
   // XLSX is a genuine zipped workbook for the same scope/version.
   await page.getByRole('button', { name: 'Export Excel' }).click();
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: 'Excel' })).toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Download Excel' })).toBeVisible();
   const xlsxEvent = page.waitForEvent('download');
-  await dialog.getByRole('button', { name: 'Export Excel' }).click();
+  await dialog.getByRole('button', { name: 'Download Excel' }).click();
   const xlsxDownload = await xlsxEvent;
   expect(xlsxDownload.suggestedFilename()).toBe(`jod_invoiced_v${shownVersion}.xlsx`);
   const xlsxBytes = await readFile(await xlsxDownload.path());
@@ -221,7 +275,7 @@ test('Invoiced export dialog shows 409/422/403 errors honestly, pins expected_ve
     await expect(dialog).toBeVisible();
     const version = /Data version (\d+)/i.exec(await dialog.innerText())?.[1];
     expect(version).toBeTruthy();
-    await dialog.getByRole('button', { name: 'Export CSV' }).click();
+    await dialog.getByRole('button', { name: 'Download CSV' }).click();
     const alert = page.getByRole('alert');
     await expect(alert).toBeVisible();
     await expect(alert).toContainText(alertPattern);
@@ -237,7 +291,7 @@ test('Invoiced export dialog shows 409/422/403 errors honestly, pins expected_ve
   downloaded = false;
   await tabExportCsv.click();
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: 'Export CSV' }).click();
+  await dialog.getByRole('button', { name: 'Download CSV' }).click();
   await expect.poll(() => Boolean(releaseHang)).toBe(true);
   await expect(dialog.getByRole('status')).toContainText('Preparing CSV export');
   await dialog.getByRole('button', { name: 'Cancel' }).click();

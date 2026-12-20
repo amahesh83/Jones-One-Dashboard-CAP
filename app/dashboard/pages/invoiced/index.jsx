@@ -640,7 +640,7 @@ function Export({
   view, version, onError, activeBasis = null, coverageNote, unpublishedCompanies, isoCurrencies,
   appliedFilters, exclusions, rowCount,
 }) {
-  const [open, setOpen] = useState(false);
+  const [openFormat, setOpenFormat] = useState(null);
 
   async function download(format, signal) {
     onError(null);
@@ -672,10 +672,10 @@ function Export({
         {' '}Choose Export CSV or Export Excel to review the scope and row limit before saving.
       </p>
       <p>
-        <button type="button" className="btn primary sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>Export CSV</button>{' '}
-        <button type="button" className="btn ghost sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>Export Excel</button>
+        <button type="button" className="btn primary sm" aria-haspopup="dialog" onClick={() => setOpenFormat('csv')}>Export CSV</button>{' '}
+        <button type="button" className="btn ghost sm" aria-haspopup="dialog" onClick={() => setOpenFormat('xlsx')}>Export Excel</button>
       </p>
-      {open && (
+      {openFormat && (
         <ExportDialog
           reportTitle="Invoiced"
           dataset="Invoiced rows"
@@ -690,9 +690,10 @@ function Export({
           exclusions={exclusions}
           rowCount={rowCount}
           rowLimit={5000}
+          initialFormat={openFormat}
           onDownload={download}
           onError={onError}
-          onClose={() => setOpen(false)}
+          onClose={() => setOpenFormat(null)}
         />
       )}
     </section>
@@ -1009,9 +1010,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     slice?.currency && `Currency: ${slice.currency}`,
     slice?.origin && `Origin: ${originLabel(slice.origin)}`,
     slice?.month && `Posting month: ${monthLabel(slice.month)}`,
-    slice?.bucket && `Supplier class: ${SUPPLIER_CLASSES.find(([key]) => key === slice.bucket)?.[1] ?? slice.bucket} (display only)`,
-    activeBasis && !slice?.basis && `Currency basis (view only): ${basisLabel(activeBasis)}`,
-  ].filter(Boolean);
+    slice?.bucket && `Supplier class: ${SUPPLIER_CLASSES.find(([key]) => key === slice.bucket)?.[1] ?? slice.bucket}`,
+    activeBasis && !slice?.basis && `Currency basis: ${basisLabel(activeBasis)}`,
+  ].filter(Boolean).map((entry) => `${entry} (on-screen only; not applied to export)`);
   const exportExclusions = [
     'Rows slice filters, sorting and on-screen search do not narrow the export: the server exports all matching rows in the full company scope.',
     `The server export has no currency basis filter and includes both Document and Local currency columns${activeBasis ? `, even when the ${basisLabel(activeBasis)} currency view is selected` : ''}.`,

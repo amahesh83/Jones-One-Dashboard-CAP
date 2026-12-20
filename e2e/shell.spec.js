@@ -144,7 +144,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
   await expect(exportDialog).toBeVisible();
   let download = page.waitForEvent('download');
-  await exportDialog.getByRole('button', { name: 'Export CSV' }).click();
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   let csv = await readFile(await (await download).path(), 'utf8');
   expect(csv).toContain('S002');
   expect(csv).not.toContain('S001');
@@ -170,7 +170,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.getByRole('button', { name: 'Export CSV' }).click();
   await expect(exportDialog).toBeVisible();
   download = page.waitForEvent('download');
-  await exportDialog.getByRole('button', { name: 'Export CSV' }).click();
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   csv = await readFile(await (await download).path(), 'utf8');
   expect(csv).toContain('S002');
   expect(csv).not.toContain('S001');
@@ -258,7 +258,7 @@ test('downloads modal opens from the toolbar and profile, returns focus on Escap
   const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
   await expect(exportDialog).toBeVisible();
   const downloadPromise = page.waitForEvent('download');
-  await exportDialog.getByRole('button', { name: 'Export CSV' }).click();
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   const download = await downloadPromise;
   const filename = download.suggestedFilename();
   expect(filename).toMatch(/^jod_invoiced_v\d+\.csv$/);

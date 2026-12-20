@@ -19,15 +19,18 @@ const listed = async (user) => (await call(user, 'companies/myCompanies()')).bod
 
 test('with nothing published nobody gets names, not even an admin, though a load is in the database', async () => {
   await loadSynthetic(db, 'invoiced'); // loaded, not checked and not taken live
-  assert.deepEqual(await listed('admin'), [{ code: 'S001', name: null }, { code: 'S002', name: null }]);
+  assert.deepEqual(await listed('admin'), [
+    { code: 'S001', name: null, currency: null }, { code: 'S002', name: null, currency: null },
+  ]);
 });
 
-test('once published, an admin gets names and a viewer does not', async () => {
+test('once published, an admin gets names and a viewer does not; both get the local ISO currency', async () => {
   await publishSynthetic(db);
   assert.deepEqual(await listed('admin'), [
-    { code: 'S001', name: 'Synthetic Company 01' }, { code: 'S002', name: 'Synthetic Company 02' },
+    { code: 'S001', name: 'Synthetic Company 01', currency: 'JPY' },
+    { code: 'S002', name: 'Synthetic Company 02', currency: 'BHD' },
   ]);
-  assert.deepEqual(await listed('viewer'), [{ code: 'S001', name: null }]);
+  assert.deepEqual(await listed('viewer'), [{ code: 'S001', name: null, currency: 'JPY' }]);
 });
 
 test('the list is the caller\'s own companies, and signing in without access or a role gets nothing', async () => {

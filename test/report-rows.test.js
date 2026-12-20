@@ -6,7 +6,10 @@ import test from 'node:test';
 import {
   DEFAULT_PAGE_SIZE,
   PAGE_SIZES,
+  VISIBLE_ROWS,
   buildRowsQuery,
+  drillName,
+  filterLoadedRows,
   filterPredicates,
   filterSummary,
   normalizePage,
@@ -18,6 +21,7 @@ import {
   parseCount,
   sanitizeFilters,
   toggleSort,
+  visibleWindow,
 } from '../app/dashboard/report-rows.js';
 
 const LINES_SORT = {
@@ -306,4 +310,72 @@ test('without a count only the current page and a full-page more hint are known'
   assert.equal(unknown.page, 0);
   assert.equal(unknown.pageSize, 50);
   assert.equal(unknown.hasNext, false);
+});
+
+test('filterLoadedRows searches only supplied loaded rows, case-insensitively', () => {
+  const rows = [
+    { company_code: 'S001', document_key: 'DOC-A', amount: '10.00' },
+    { company_code: 'S002', document_key: 'INV-B', amount: '20.00' },
+    { company_code: 'S001', document_key: 'DOC-C', amount: null },
+  ];
+  assert.deepEqual(filterLoadedRows(rows, ''), rows);
+  assert.notEqual(filterLoadedRows(rows, ''), rows, 'blank query returns a copy');
+  assert.deepEqual(filterLoadedRows(rows, '  doc- ').map((row) => row.document_key), ['DOC-A', 'DOC-C']);
+  assert.deepEqual(filterLoadedRows(rows, 's002', { columns: ['company_code'] }), [rows[1]]);
+  assert.deepEqual(filterLoadedRows(rows, '10.00', { columns: ['amount'] }), [rows[0]]);
+  assert.deepEqual(filterLoadedRows(rows, 'DOC', { columns: [{ key: 'document_key' }] }), [rows[0], rows[2]]);
+  assert.deepEqual(filterLoadedRows(rows, 'INV', { getText: (row) => row.document_key }), [rows[1]]);
+  assert.deepEqual(filterLoadedRows(rows, 'no-such-value'), []);
+  assert.deepEqual(filterLoadedRows(null, 'x'), []);
+  assert.deepEqual(filterLoadedRows('nope', 'x'), []);
+  // Default search reads flat row values, not object internals.
+  assert.deepEqual(filterLoadedRows([{ note: { hidden: 'needle' }, label: 'other' }], 'needle'), []);
+});
+
+test('visibleWindow presents loaded rows in pages without dropping records', () => {
+  assert.equal(VISIBLE_ROWS, 20);
+  const rows = Array.from({ length: 45 }, (_, index) => ({ id: index + 1 }));
+  const first = visibleWindow(rows);
+  assert.equal(first.page, 0);
+  assert.equal(first.pageSize, 20);
+  assert.equal(first.total, 45);
+  assert.equal(first.pages, 3);
+  assert.equal(first.rangeStart, 1);
+  assert.equal(first.rangeEnd, 20);
+  assert.equal(first.rows.length, 20);
+  assert.equal(first.hasPrev, false);
+  assert.equal(first.hasNext, true);
+
+  const last = visibleWindow(rows, 2);
+  assert.equal(last.rangeStart, 41);
+  assert.equal(last.rangeEnd, 45);
+  assert.equal(last.rows.length, 5);
+  assert.equal(last.hasPrev, true);
+  assert.equal(last.hasNext, false);
+
+  const clamped = visibleWindow(rows, 99);
+  assert.equal(clamped.page, 2);
+  assert.equal(clamped.rows.length, 5);
+
+  const empty = visibleWindow([], 3);
+  assert.equal(empty.total, 0);
+  assert.equal(empty.pages, 0);
+  assert.equal(empty.rangeStart, 0);
+  assert.equal(empty.rangeEnd, 0);
+  assert.equal(empty.rows.length, 0);
+
+  const invalid = visibleWindow(rows, 'x', 'bad');
+  assert.equal(invalid.pageSize, 20);
+  assert.equal(invalid.page, 0);
+  assert.equal(visibleWindow(null, 0).rows.length, 0);
+  assert.equal(visibleWindow(rows, 0, 15).rows.length, 15);
+});
+
+test('drillName uses the row identifier when supplied', () => {
+  assert.equal(drillName('Open details', { id: 'A1' }, (row) => row.id), 'Open details: A1');
+  assert.equal(drillName('Open details', { id: 'A1' }), 'Open details');
+  assert.equal(drillName('', { id: 'A1' }, (row) => row.id), 'Open details: A1');
+  assert.equal(drillName('View', { id: ' ' }, (row) => row.id), 'View');
+  assert.equal(drillName('View', {}, null), 'View');
+  assert.equal(drillName(null, {}, () => 'X'), 'Open details: X');
 });

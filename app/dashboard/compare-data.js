@@ -1,0 +1,257 @@
+// Shared service reads for the Overview and Compare companies screens.
+//
+// Preserves every existing Home read and its version rules: Invoiced summary
+// and its supplierSpend breakdown pinned to the summary version, Paid,
+// Committed and date-free Open Commitment summaries, and paged fiscal periods
+// pinned to the first page version. Adds only existing published reads the
+// target needs: companies/myCompanies() for role-safe identities and ISO
+// currency, po-counts/Companies and po-counts/Vendors (bounded to 200 rows).
+// Each source keeps its own loading, error and publication state; a slow old
+// scope response is aborted and discarded.
+import { useEffect, useRef, useState } from 'react';
+import { dated, text } from './api.js';
+import { isUnpublishedError, isVersionError } from './compare-model.js';
+
+const INVOICED = 'odata/v4/invoiced/';
+const PAID = 'odata/v4/paid/';
+const COMMITTED = 'odata/v4/committed/';
+const OPEN_COMMITMENT = 'odata/v4/open-commitment/';
+const FISCAL = 'odata/v4/fiscal-periods/';
+const PO_COUNTS = 'odata/v4/po-counts/';
+const COMPANIES = 'odata/v4/companies/';
+const FISCAL_COLUMNS = ['version', 'company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin', 'total', 'lines'];
+const FISCAL_ORDER = ['company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin'];
+const FISCAL_PAGE = 200;
+const ENTITY_PAGE = 200;
+
+async function read(url, signal) {
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+      status: response.status, code: body.error?.code,
+    });
+  }
+  return response.json();
+}
+
+function fiscalUrl(companies, skip, version) {
+  const expected = version === null ? '' : `&expected_version=${version}`;
+  return `${FISCAL}Periods?companies=${encodeURIComponent(companies)}${expected}`
+    + `&$select=${FISCAL_COLUMNS.join(',')}&$orderby=${FISCAL_ORDER.join(',')}&$top=${FISCAL_PAGE}&$skip=${skip}`;
+}
+
+async function readFiscalPage(companies, skip, version, signal) {
+  const { value = [] } = await read(fiscalUrl(companies, skip, version), signal);
+  const rows = Array.isArray(value) ? value : [];
+  const rowVersion = version ?? rows[0]?.version ?? null;
+  if (rows.some((row) => row.version !== rowVersion)) {
+    throw Object.assign(new Error('The service returned fiscal periods from different versions.'), { code: 'VersionChanged' });
+  }
+  return { rows, version: rowVersion, more: rows.length === FISCAL_PAGE };
+}
+
+async function readEntity(url, signal) {
+  const { value = [] } = await read(url, signal);
+  const rows = Array.isArray(value) ? value : [];
+  const rowVersion = rows[0]?.version ?? null;
+  if (rows.some((row) => (row.version ?? null) !== rowVersion) || (rows.length && rowVersion === null)) {
+    throw Object.assign(new Error('The service returned rows from different or unknown versions.'), { code: 'VersionChanged' });
+  }
+  return { rows, version: rowVersion };
+}
+
+async function readCompanies(signal) {
+  const data = await read(`${COMPANIES}myCompanies()`, signal);
+  return Array.isArray(data?.value) ? data.value : [];
+}
+
+const EMPTY_SUMMARY = { loading: true, data: null, error: null };
+
+export function useOverviewData(view) {
+  const [reload, setReload] = useState(0);
+  const [companies, setCompanies] = useState({ loading: true, rows: [], error: null });
+  const [invoiced, setInvoiced] = useState({ loading: true, data: null, spend: null, spendError: null, error: null });
+  const [paid, setPaid] = useState({ ...EMPTY_SUMMARY });
+  const [committed, setCommitted] = useState({ ...EMPTY_SUMMARY });
+  const [open, setOpen] = useState({ ...EMPTY_SUMMARY });
+  const [fiscal, setFiscal] = useState({ loading: true, loadingMore: false, data: null, error: null });
+  const [poCompanies, setPoCompanies] = useState({ loading: true, data: null, error: null });
+  const [poVendors, setPoVendors] = useState({ loading: true, data: null, error: null });
+  const [supplierRange, setSupplierRange] = useState(null);
+  const fiscalController = useRef(null);
+
+  const companiesList = view?.companies ?? '';
+  const hasScope = Boolean(companiesList);
+  const from = typeof view?.from === 'string' ? view.from : '';
+  const to = typeof view?.to === 'string' ? view.to : '';
+  const scopeKey = `${companiesList}|${from}|${to}`;
+  const activeSupplierRange = supplierRange?.scope === scopeKey ? supplierRange : null;
+  const supplierFrom = activeSupplierRange ? activeSupplierRange.from : from;
+  const supplierTo = activeSupplierRange ? activeSupplierRange.to : to;
+  const scopeView = { companies: companiesList, from, to };
+
+  // Companies are scope-free (the caller's own authorised list only) and are
+  // loaded once per mount or explicit refresh, not on every scope change.
+  useEffect(() => {
+    const controller = new globalThis.AbortController();
+    // Keep the already-loaded authorised company list visible during a refresh
+    // so panels are not unmounted; replace it when the fresh read settles.
+    setCompanies((current) => ({ loading: true, rows: current.rows, error: null }));
+    readCompanies(controller.signal)
+      .then((rows) => { if (!controller.signal.aborted) setCompanies({ loading: false, rows, error: null }); })
+      .catch((error) => { if (!controller.signal.aborted) setCompanies({ loading: false, rows: [], error }); });
+    return () => controller.abort();
+  }, [reload]);
+
+  useEffect(() => {
+    if (supplierRange && supplierRange.scope !== scopeKey) setSupplierRange(null);
+  }, [scopeKey, supplierRange]);
+
+  // Invoiced summary and its supplier-class breakdown pinned to that summary
+  // version. A version conflict withholds both; TooManyRows keeps the summary.
+  useEffect(() => {
+    if (!hasScope) return undefined;
+    const controller = new globalThis.AbortController();
+    setInvoiced({ loading: true, data: null, spend: null, spendError: null, error: null });
+    (async () => {
+      try {
+        const summary = await read(`${INVOICED}summary(companies=${text(companiesList)}${dated(scopeView)})`, controller.signal);
+        let spend = null;
+        let spendError = null;
+        const supplierView = { from: supplierFrom, to: supplierTo };
+        try {
+          spend = await read(`${INVOICED}supplierSpend(companies=${text(companiesList)}${dated(supplierView)},expected_version=${summary.version})`, controller.signal);
+        } catch (error) {
+          if (isVersionError(error)) throw Object.assign(error, { code: 'VersionChanged' });
+          spendError = error;
+        }
+        if (!spendError && spend.version !== summary.version) {
+          throw Object.assign(new Error('The Invoiced and supplier-class versions differ.'), { code: 'VersionChanged' });
+        }
+        if (!controller.signal.aborted) setInvoiced({ loading: false, data: summary, spend, spendError, error: null });
+      } catch (error) {
+        if (!controller.signal.aborted) setInvoiced({ loading: false, data: null, spend: null, spendError: null, error });
+      }
+    })();
+    return () => controller.abort();
+  }, [hasScope, companiesList, from, to, reload, supplierFrom, supplierTo]);
+
+  // Paid, Committed and Open Commitment are independent measures on their own
+  // versions. Open Commitment takes no dates (its summary is date-free).
+  useEffect(() => {
+    if (!hasScope) return undefined;
+    const controller = new globalThis.AbortController();
+    const load = async (setter, url) => {
+      setter({ loading: true, data: null, error: null });
+      try {
+        const data = await read(url, controller.signal);
+        if (!controller.signal.aborted) setter({ loading: false, data, error: null });
+      } catch (error) {
+        if (!controller.signal.aborted) setter({ loading: false, data: null, error });
+      }
+    };
+    load(setPaid, `${PAID}summary(companies=${text(companiesList)}${dated(scopeView)})`);
+    load(setCommitted, `${COMMITTED}summary(companies=${text(companiesList)}${dated(scopeView)})`);
+    load(setOpen, `${OPEN_COMMITMENT}summary(companies=${text(companiesList)})`);
+    return () => controller.abort();
+  }, [hasScope, companiesList, from, to, reload]);
+
+  useEffect(() => {
+    if (!hasScope) return undefined;
+    const controller = new globalThis.AbortController();
+    fiscalController.current = controller;
+    setFiscal({ loading: true, loadingMore: false, data: null, error: null });
+    readFiscalPage(companiesList, 0, null, controller.signal)
+      .then((first) => {
+        if (!controller.signal.aborted) setFiscal({ loading: false, loadingMore: false, data: first, error: null });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setFiscal({ loading: false, loadingMore: false, data: null, error });
+      });
+    return () => {
+      controller.abort();
+      if (fiscalController.current === controller) fiscalController.current = null;
+    };
+  }, [hasScope, companiesList, reload]);
+
+  // PO counts by company and vendor rows: bounded entity reads (200 rows),
+  // counts only, service publication coverage dates (dashboard dates do not
+  // apply). Vendor names are withheld by the service for roles that may not
+  // see them because no $select asks for vendor_name.
+  useEffect(() => {
+    if (!hasScope) return undefined;
+    const controller = new globalThis.AbortController();
+    setPoCompanies({ loading: true, data: null, error: null });
+    const url = `${PO_COUNTS}Companies?companies=${encodeURIComponent(companiesList)}`
+      + `&$select=version,company_code,date_from,date_to,po_headers,po_lines`
+      + `&$orderby=company_code&$top=${ENTITY_PAGE}&$skip=0`;
+    readEntity(url, controller.signal)
+      .then((data) => { if (!controller.signal.aborted) setPoCompanies({ loading: false, data, error: null }); })
+      .catch((error) => { if (!controller.signal.aborted) setPoCompanies({ loading: false, data: null, error }); });
+    return () => controller.abort();
+  }, [hasScope, companiesList, reload]);
+
+  useEffect(() => {
+    if (!hasScope) return undefined;
+    const controller = new globalThis.AbortController();
+    setPoVendors({ loading: true, data: null, error: null });
+    const url = `${PO_COUNTS}Vendors?companies=${encodeURIComponent(companiesList)}`
+      + `&$orderby=company_code,vendor_code,currency&$top=${ENTITY_PAGE}&$skip=0`;
+    readEntity(url, controller.signal)
+      .then((data) => { if (!controller.signal.aborted) setPoVendors({ loading: false, data, error: null }); })
+      .catch((error) => { if (!controller.signal.aborted) setPoVendors({ loading: false, data: null, error }); });
+    return () => controller.abort();
+  }, [hasScope, companiesList, reload]);
+
+  async function loadMoreFiscal() {
+    const controller = fiscalController.current;
+    if (!fiscal.data?.more || fiscal.data.version === null || fiscal.loadingMore || !controller || controller.signal.aborted) return;
+    setFiscal((current) => ({ ...current, loadingMore: true, error: null }));
+    try {
+      const next = await readFiscalPage(companiesList, fiscal.data.rows.length, fiscal.data.version, controller.signal);
+      if (!controller.signal.aborted) {
+        setFiscal((current) => (current.data && current.data.version === next.version
+          ? { ...current, data: { ...current.data, rows: [...current.data.rows, ...next.rows], more: next.more }, loadingMore: false }
+          : current));
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setFiscal({
+          loading: false,
+          loadingMore: false,
+          data: isVersionError(error) ? null : fiscal.data,
+          error,
+        });
+      }
+    }
+  }
+
+  function refresh() { setReload((value) => value + 1); }
+
+  function narrowSupplier(range) { setSupplierRange({ ...range, scope: scopeKey }); }
+  function clearSupplierNarrow() { setSupplierRange(null); }
+
+  return {
+    reload,
+    refresh,
+    scopeKey,
+    hasScope,
+    view: scopeView,
+    companies,
+    invoiced,
+    paid,
+    committed,
+    open,
+    fiscal,
+    poCompanies,
+    poVendors,
+    supplierRange: activeSupplierRange,
+    narrowSupplier,
+    clearSupplierNarrow,
+    loadMoreFiscal,
+    isUnpublishedError,
+  };
+}
+
+export default useOverviewData;

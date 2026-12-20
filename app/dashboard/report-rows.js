@@ -200,3 +200,111 @@ export function pageInfo({ page = 0, pageSize = DEFAULT_PAGE_SIZE, rowCount = 0,
     hasNext: current + 1 < totalPages,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Jones One shared report table helpers (section 7).
+// ---------------------------------------------------------------------------
+
+// Target presentation size for already-loaded rows. Transport page sizes stay
+// page-specific (PAGE_SIZES / DEFAULT_PAGE_SIZE above, or a page's own 50/200
+// read limits); this constant only slices rows a page already holds.
+export const VISIBLE_ROWS = 20;
+
+function cellText(row, column) {
+  if (row === null || row === undefined) return '';
+  if (typeof column === 'function') {
+    const value = column(row);
+    return value === null || value === undefined ? '' : String(value);
+  }
+  if (typeof column === 'string') {
+    const value = row[column];
+    return value === null || value === undefined ? '' : String(value);
+  }
+  if (column && typeof column === 'object') {
+    if (typeof column.getText === 'function') {
+      const value = column.getText(row);
+      return value === null || value === undefined ? '' : String(value);
+    }
+    const key = column.key;
+    if (typeof key === 'string') {
+      const value = row[key];
+      return value === null || value === undefined ? '' : String(value);
+    }
+  }
+  return '';
+}
+
+function rowSearchText(row, columns) {
+  if (Array.isArray(columns) && columns.length > 0) {
+    return columns.map((column) => cellText(row, column)).join(' ').toLowerCase();
+  }
+  if (row && typeof row === 'object') {
+    return Object.values(row)
+      .filter((value) => typeof value === 'string' || typeof value === 'number')
+      .map((value) => String(value))
+      .join(' ')
+      .toLowerCase();
+  }
+  return String(row ?? '').toLowerCase();
+}
+
+/**
+ * Search only the rows already loaded on the page. A blank query returns the
+ * rows unchanged; matching is case-insensitive across the supplied columns (or
+ * every flat value when no columns are given). This is never a server search
+ * and the UI must label it "Search loaded rows".
+ */
+export function filterLoadedRows(rows, query, { columns, getText } = {}) {
+  if (!Array.isArray(rows)) return [];
+  const needle = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  if (!needle) return [...rows];
+  const useGetter = typeof getText === 'function';
+  return rows.filter((row) => {
+    const haystack = useGetter
+      ? String(getText(row) ?? '').toLowerCase()
+      : rowSearchText(row, columns);
+    return haystack.includes(needle);
+  });
+}
+
+/**
+ * Presentation window over loaded rows (default 20 visible). It never drops
+ * records: `total` is the full loaded count and the page is clamped to the
+ * available range. Range bounds are 1-based inclusive like pageInfo.
+ */
+export function visibleWindow(rows, page = 0, size = VISIBLE_ROWS) {
+  const list = Array.isArray(rows) ? rows : [];
+  const requested = Number(size);
+  const pageSize = Number.isInteger(requested) && requested > 0 && requested <= 500 ? requested : VISIBLE_ROWS;
+  const total = list.length;
+  const pages = total === 0 ? 0 : Math.ceil(total / pageSize);
+  let current = normalizePage(page);
+  if (pages > 0 && current >= pages) current = pages - 1;
+  if (pages === 0) current = 0;
+  const start = current * pageSize;
+  const end = Math.min(total, start + pageSize);
+  return {
+    rows: list.slice(start, end),
+    page: current,
+    pageSize,
+    total,
+    pages,
+    rangeStart: total ? start + 1 : 0,
+    rangeEnd: total ? end : 0,
+    hasPrev: current > 0,
+    hasNext: current + 1 < pages,
+  };
+}
+
+/**
+ * Accessible name helper for a row drill control. Pages supply an identifier
+ * getter; it falls back to the configured label without inventing an id.
+ */
+export function drillName(label, row, identifier) {
+  const base = typeof label === 'string' && label.trim() ? label.trim() : 'Open details';
+  if (typeof identifier === 'function') {
+    const id = identifier(row);
+    if (id !== null && id !== undefined && String(id).trim() !== '') return `${base}: ${String(id).trim()}`;
+  }
+  return base;
+}

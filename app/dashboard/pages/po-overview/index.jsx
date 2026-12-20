@@ -228,6 +228,103 @@ function firstPage(rows, singular, plural) {
     : 'No rows currently loaded; absence does not establish zero.';
 }
 
+const PINNED_KEY = 'jod-pinned-reports';
+const PINNED_LIMIT = 20;
+const CARD_INFO = {
+  counts: { name: 'PO counts' },
+  commitment: { name: 'Open Commitment' },
+  ageing: { name: 'Commitment Ageing' },
+  lifecycle: { name: 'Lifecycle statuses' },
+};
+
+function readPinned(id) {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PINNED_KEY) ?? '[]');
+    return Array.isArray(parsed) && parsed.includes(id);
+  } catch {
+    return false;
+  }
+}
+
+function togglePinned(id) {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PINNED_KEY) ?? '[]');
+    const current = Array.isArray(parsed) ? parsed.filter((value) => typeof value === 'string') : [];
+    const next = current.includes(id)
+      ? current.filter((value) => value !== id)
+      : [...current, id].slice(-PINNED_LIMIT);
+    window.localStorage.setItem(PINNED_KEY, JSON.stringify(next));
+    return next.includes(id);
+  } catch {
+    return null;
+  }
+}
+
+function openScopePicker() {
+  if (typeof document === 'undefined') return;
+  const trigger = document.querySelector('.scope-summary, .scope-prompt');
+  if (trigger instanceof HTMLElement) trigger.click();
+}
+
+function blockingCardError(state) {
+  if (!state.error) return null;
+  if (state.error.kind === 'export' && state.data) return null;
+  return state.error;
+}
+
+function serviceOverview(states) {
+  const errors = KEYS.map((key) => blockingCardError(states[key])).filter(Boolean);
+  const reporting = KEYS.filter((key) => {
+    const state = states[key];
+    return !state.loading && !blockingCardError(state) && state.data && state.data.version !== null;
+  }).length;
+  const anyLoading = KEYS.some((key) => states[key].loading);
+  let state = 'ready';
+  if (anyLoading) state = 'loading';
+  else if (errors.some((failure) => isConflict(failure.error))) state = 'version-changed';
+  else if (errors.some((failure) => failure.error?.code === 'SourceNotPublished')) state = 'unpublished';
+  else if (errors.length) state = 'error';
+  else if (reporting < KEYS.length) state = 'no-activity';
+  return { state, reporting, total: KEYS.length };
+}
+
+function cardCoverageState(key, state) {
+  const failure = blockingCardError(state);
+  if (state.loading) return { state: 'loading', stateLabel: 'Loading' };
+  if (failure) {
+    if (isConflict(failure.error)) {
+      return { state: 'error', stateLabel: 'Version changed', detail: 'Refresh the report to load the latest service version.' };
+    }
+    if (failure.error?.code === 'SourceNotPublished') {
+      return { state: 'unpublished', stateLabel: 'Not published', detail: 'No published data is available for this selection.' };
+    }
+    return { state: 'error', stateLabel: 'Error', detail: failure.error?.message ?? 'Service could not be loaded.' };
+  }
+  if (!state.data) return { state: 'missing', stateLabel: 'Unavailable' };
+  if (state.data.version === null) {
+    return { state: 'missing', stateLabel: 'No rows or version returned', detail: 'Empty results do not establish zero; publication status is unknown.' };
+  }
+  const detail = key === 'ageing'
+    ? `${state.data.coverage.rows.length} coverage rows and ${state.data.groups.rows.length} age groups loaded; first page bounded to ${PAGE_SIZE} rows.`
+    : `${state.data.rows.length} rows loaded; first page bounded to ${PAGE_SIZE} rows.`;
+  return { state: 'ready', stateLabel: `Published · version ${state.data.version}`, detail };
+}
+
+function loadedRowSummary(states) {
+  return KEYS.map((key) => {
+    const state = states[key];
+    const name = CARD_INFO[key].name;
+    if (state.loading) return `${name}: loading`;
+    if (state.error && !state.data) return `${name}: unavailable`;
+    if (!state.data) return `${name}: unavailable`;
+    if (key === 'ageing') {
+      return `${name}: ${state.data.coverage.rows.length} coverage ${state.data.coverage.rows.length === 1 ? 'row' : 'rows'}, ${state.data.groups.rows.length} ${state.data.groups.rows.length === 1 ? 'age group' : 'age groups'}`;
+    }
+    const count = state.data.rows.length;
+    return `${name}: ${count} ${count === 1 ? 'row' : 'rows'}`;
+  }).join(' · ');
+}
+
 function scrollTable(event) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   event.preventDefault();
@@ -642,6 +739,41 @@ function Export({ name, keyName, companies, version, generationRef, onFailure })
     version={version} generationRef={generationRef} onFailure={onFailure} />;
 }
 
+function OverviewExports({ states, companies, generationRef, onFailure }) {
+  const datasets = [
+    { keyName: 'counts', label: 'PO count coverage' },
+    { keyName: 'commitment', label: 'Open Commitment groups' },
+    { keyName: 'ageing', label: 'Commitment Ageing' },
+    { keyName: 'lifecycle', label: 'Lifecycle status groups' },
+  ];
+  return (
+    <details className="report-frame-export-menu po-overview-export-menu">
+      <summary className="btn primary sm">Export</summary>
+      <div className="po-overview-export-menu-body panel">
+        <p className="po-overview-hint">Each export covers the full applied company scope and is pinned to the version its service shows. A Rows company slice does not change exports.</p>
+        {datasets.map(({ keyName, label }) => {
+          const state = states[keyName];
+          const version = state.data?.version;
+          if (version === null || version === undefined) {
+            return (
+              <p className="po-overview-hint" key={keyName}>
+                {label}: {state.loading ? 'loading…' : 'no version returned; version-pinned export unavailable.'}
+              </p>
+            );
+          }
+          return (
+            <div className="po-overview-export-menu-row" key={keyName}>
+              <span>{label} · version {version}</span>
+              <ExportButtons name={label} keyName={keyName} companies={companies}
+                version={version} generationRef={generationRef} onFailure={onFailure} />
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
 function ageingAsOf(state) {
   if (state.loading) return 'As of: loading…';
   if (state.error || !state.data) return 'As of: —';
@@ -705,6 +837,7 @@ function AppliedScope({ companies, dashboardDates, scopeText }) {
       <p>{scopeText} Selected dashboard dates: {dashboardDates}. Each service has its own independent version; versions are not compared as one shared snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <p>No dataset on this page is filtered by posting date. If a section has no matching rows, narrowing or widening the dashboard date range will not change it; change the company scope instead. On the linked Committed and Received reports, widen the date range there.</p>
+      <p>Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined across companies or currencies.</p>
       <p>Activate a company in the PO counts chart to filter every service on the server by that company. Exports cover the full company scope above.</p>
     </section>
   );
@@ -713,6 +846,7 @@ function AppliedScope({ companies, dashboardDates, scopeText }) {
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const initialRoute = parsedRoute(routeSlice);
   const initialTab = routeTab === 'rows' || routeTab === 'exports' ? routeTab : 'overview';
+  const [pinned, setPinned] = useState(() => readPinned('po-overview'));
   const [states, setStates] = useState(INITIAL);
   const [sorts, setSorts] = useState(() => Object.fromEntries(Object.keys(ROW_TABLES)
     .map((name) => [name, normalizeSort(null, ROW_SORTS[name])])));
@@ -1016,10 +1150,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     onShowAllRows={() => changeTab('rows')}
   />;
 
-  const countsContent = (data) => <>
-    <CountBars rows={data.rows} version={data.version} more={data.more} companies={companies} onSlice={applySlice} sliceCompany={slice?.company_code} />
-    {rowsFor('counts', data.version)}
-  </>;
+  const countsContent = (data) => rowsFor('counts', data.version);
   const commitmentContent = (data) => rowsFor('commitment', data.version);
   const ageingContent = (data) => <>
     <p className="po-overview-hint">Outside-window lines may be older or future-dated. Amounts and counts remain separate by company, basis, currency, category, and bucket. Each group can open its matching published PO lines; the line list is the capped published prefix per company, not the full PO line record.</p>
@@ -1241,6 +1372,60 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       </section>
     );
   }
+  const overviewStatus = serviceOverview(states);
+  const coverageInfo = {
+    reporting: overviewStatus.reporting,
+    total: overviewStatus.total,
+    note: `${PO_OVERVIEW_NOTES.calculation.asOf} Each service publishes independently; reporting counts cards with a returned service version, not companies. Empty or failed cards are not shown as complete, and dashboard dates are not applied.`,
+    items: KEYS.map((key) => {
+      const info = cardCoverageState(key, states[key]);
+      return {
+        code: CARD_INFO[key].name,
+        state: info.state,
+        stateLabel: info.stateLabel,
+        detail: info.detail,
+      };
+    }),
+  };
+  const overviewMessage = overviewStatus.state === 'loading'
+    ? 'Loading four independent services; each card below shows its own version and state.'
+    : overviewStatus.state === 'ready'
+      ? 'Four independent services; each card below shows its own version and state.'
+      : 'One or more independent services need attention; each card keeps its own version and state.';
+  const countsState = states.counts;
+  const countsChartNode = countsState.data && !countsState.loading ? (
+    <CountBars rows={countsState.data.rows} version={countsState.data.version} more={countsState.data.more}
+      companies={companies} onSlice={applySlice} sliceCompany={slice?.company_code} />
+  ) : (
+    <section className="report-chart panel po-overview-chart-state" aria-label="PO counts chart">
+      <h2>PO counts by company</h2>
+      <p>{countsState.error
+        ? 'The PO counts chart is unavailable while its service reports a problem. The card below keeps its own state.'
+        : 'Loading the PO counts chart…'}</p>
+    </section>
+  );
+  const overviewFigure = (
+    <figure className="po-overview-figure" aria-label="PO Overview figure">
+      <p className="eyebrow">Four independent services</p>
+      <p className="po-overview-figure-value">{overviewStatus.reporting} / {overviewStatus.total}</p>
+      <p>Published under a known version. Each service keeps its own version, date basis, error and export state; no shared snapshot or cross-currency total is formed.</p>
+      <dl className="po-overview-figure-facts">
+        {KEYS.map((key) => {
+          const state = states[key];
+          const failure = blockingCardError(state);
+          let value = 'Unavailable';
+          if (state.loading) value = 'Loading…';
+          else if (failure && isConflict(failure.error)) value = 'Version changed';
+          else if (failure?.error?.code === 'SourceNotPublished') value = 'Not published';
+          else if (failure) value = 'Unavailable';
+          else if (!state.data) value = 'Unavailable';
+          else if (state.data.version === null) value = 'No rows or version returned';
+          else value = `Version ${state.data.version}`;
+          return <div key={key}><dt>{CARD_INFO[key].name}</dt><dd>{value}</dd></div>;
+        })}
+      </dl>
+    </figure>
+  );
   if (ageGroupRaw !== null) {
     return <><style>{styles}</style>{renderDetail()}</>;
   }
@@ -1250,9 +1435,32 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="PO Overview"
-        eyebrow="Procurement / report"
+        reportTitle="PO Overview"
+        backLabel="Back to Procurement"
+        backHref="#/area/procurement"
+        pinned={pinned}
+        onTogglePin={() => setPinned((current) => {
+          const next = togglePinned('po-overview');
+          return next === null ? !current : next;
+        })}
         definition={PO_OVERVIEW_NOTES.definition}
+        definitionDetails={[
+          { label: 'Services', text: 'PO counts, Open Commitment, Commitment Ageing and Lifecycle; each keeps its own live version and no cross-service snapshot is claimed.' },
+          { label: 'Currency basis', text: 'Document and company local currency stay separate per company. Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined in the browser.' },
+        ]}
+        availableFilters={['company_code']}
         calculation={calculationLines(PO_OVERVIEW_NOTES)}
+        dateSemantics="none"
+        from={view.from}
+        to={view.to}
+        serviceState={overviewStatus.state}
+        serviceMessage={overviewMessage}
+        companyLabel={companies}
+        onOpenCompanyPicker={openScopePicker}
+        periodControl={<><span className="tag report-frame-period">All dates · not applied</span><span className="tag report-frame-basis-tag">Document &amp; company currency separate</span></>}
+        question="Where are orders getting stuck?"
+        explanation="Read PO counts, open commitments, commitment ageing and lifecycle statuses from four independent services. Each publishes at its own version and date basis; no figure is summed across services, currencies or bases."
+        coverage={coverageInfo}
         scopeBar={<AppliedScope companies={companies} dashboardDates={dashboardDates} scopeText={scopeText} />}
         headline={<FrontDoorHeadline states={states} />}
         tab={tab}
@@ -1263,6 +1471,15 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         filterBar={slice ? (
           <span className="po-overview-slice-note">Rows in every service are filtered on the server by company. Exports cover the full company scope at each service version.</span>
         ) : null}
+        chart={countsChartNode}
+        figure={overviewFigure}
+        resultCount={<span className="muted">Loaded rows by service: {loadedRowSummary(states)}</span>}
+        exportAction={<OverviewExports states={states} companies={view.companies} generationRef={generations} onFailure={fail} />}
+        explore={[
+          { key: 'commitment-ageing', label: 'Commitment Ageing', description: 'Which commitments have been open the longest?', href: '#/report/commitment-ageing' },
+          { key: 'received', label: 'Received', description: 'What was received and when?', href: '#/report/received' },
+          { key: 'po-counts', label: 'PO counts', description: 'How many orders and lines were placed?', href: '#/report/po-counts' },
+        ]}
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}

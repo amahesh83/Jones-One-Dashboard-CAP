@@ -47,14 +47,22 @@ test('shows global publication summary and only loads history for the selected m
   });
 
   const panel = await openSnapshots(page);
+  const sections = page.getByRole('navigation', { name: 'Admin sections' });
+  expect(await sections.locator('.admin-hub-tabs button').allTextContents()).toEqual(['Data Feeds', 'Snapshots', 'Admin Settings', 'Users & Access']);
+  const snapshotsSection = sections.getByRole('button', { name: 'Snapshots', exact: true });
+  await expect(snapshotsSection).toHaveAttribute('aria-current', 'page');
+  await expect(snapshotsSection).toHaveAttribute('tabindex', '0');
+  await expect(sections.getByRole('button', { name: 'Data Feeds', exact: true })).toHaveAttribute('tabindex', '-1');
   await expect(page.getByRole('heading', { name: 'Snapshots', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(panel.getByText('Admin-only snapshot history · read-only')).toBeVisible();
   await expect(panel.getByText(/Dashboard company and posting-date selections do not filter/)).toBeVisible();
   await expect(panel.getByText(/not SAP or Finance certification/)).toBeVisible();
   await expect(panel.getByText(/group names, not amounts/)).toBeVisible();
-  await expect(panel.getByRole('row', { name: /invoiced 7 2026-12-10T08:15:00Z View versions for invoiced/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /paid 2 Not available View versions for paid/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /invoiced 7 6 2026-12-10T08:15:00Z Recovery target available \(2\) View versions for invoiced/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /paid 2 Not available Not available No earlier version View versions for paid/ })).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: 'Previous' })).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: 'Eligibility' })).toBeVisible();
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatch(/\/odata\/v4\/snapshots\/overview\(\)$/);
   expect(requests[0]).not.toMatch(/[?&](?:companies|date_from|date_to|\$filter)=/);
@@ -63,8 +71,10 @@ test('shows global publication summary and only loads history for the selected m
   await viewInvoiced.focus();
   await page.keyboard.press('Enter');
   const history = panel.getByRole('region', { name: 'invoiced version history table' });
-  await expect(history.getByRole('row', { name: /7 checked Not available 2026-12-10T08:10:00Z Not available Yes/ })).toBeVisible();
-  await expect(history.getByRole('row', { name: /6 failed Invoiced, Paid 2026-12-09T08:10:00Z 2026-12-09T07:50:00Z No/ })).toBeVisible();
+  await expect(history.getByRole('row', { name: /7 checked Not available 2026-12-10T08:10:00Z Not available Yes No No/ })).toBeVisible();
+  await expect(history.getByRole('row', { name: /6 failed Invoiced, Paid 2026-12-09T08:10:00Z 2026-12-09T07:50:00Z No Yes Yes/ })).toBeVisible();
+  await expect(history.getByRole('columnheader', { name: 'Previous' })).toBeVisible();
+  await expect(history.getByRole('columnheader', { name: 'Recovery target' })).toBeVisible();
   expect(requests).toHaveLength(2);
   expect(requests[1]).toContain("measure='invoiced'");
   expect(requests[1]).not.toMatch(/[?&](?:companies|date_from|date_to|\$filter)=/);

@@ -1,0 +1,1375 @@
+// The Jones One target Overview and Compare companies panels: indicators,
+// Business activity, Needs attention, Financials by currency, Company
+// performance, publication links and pinned reports.
+//
+// Every figure is a string the service returned. Money is only formatted;
+// counts may be added as counts, and rates use BigInt over the same published
+// population. Missing data is an explicit unavailable state, never zero.
+import { useEffect, useState } from 'react';
+import {
+  CompanyIdentity, Icon, IdentityButton, PanelState, Segmented, ThresholdsButton, goHash,
+} from './compare-common.jsx';
+import {
+  THRESHOLDS,
+  activityModel, basisLabel, buildActivityDrill, canonicalCodes, compareDescThenCode,
+  countOf, exactBarWidth, explicitCodes, figureOfRows, formatMoney,
+  invoiceCounts, isUnpublishedError, isVersionError, maxExactMagnitude, measureCoverage,
+  noPoIndicator, originLabel, parseExact, ratioPercent, rowsForCompany, sliceHashForInvoiced,
+  topSupplier,
+} from './compare-model.js';
+import {
+  axisTicks, barGeometry, compactTickLabel, hasDrawableValues, lineSegments, pointPositions,
+} from './home-chart.js';
+import { MonthDetailDialog } from './compare-dialogs.jsx';
+
+const CC = ['#3669ee', '#00ac94', '#9665e5', '#e48537', '#357bb0'];
+
+function shortMonth(label) {
+  const match = /^([A-Za-z]+)\s+(\d{4})$/.exec(label ?? '');
+  return match ? `${match[1].slice(0, 3)} ${match[2]}` : (label ?? '');
+}
+
+// --- Business activity chart (counts, gap-aware) ---------------------------
+export function ActivityChart({ rows, mode = 'line', seriesLabel, onSelect }) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (list.length === 0 || !hasDrawableValues(list)) {
+    return <p role="status" className="jo-state jo-empty">No published counts for this selection. Counts are unknown, not zero.</p>;
+  }
+  const isBars = mode === 'bars';
+  const ticks = axisTicks(list);
+  const points = pointPositions(list);
+  const bars = barGeometry(list);
+  const segments = lineSegments(points);
+  const tickEntries = [['max', ticks.max], ['half', ticks.half], ['zero', ticks.zero]];
+  return (
+    <div className="jo-gframe" data-mode={isBars ? 'bars' : 'line'}>
+      {tickEntries.map(([key, tick]) => (
+        <span key={key} className={`jo-gtick ${key}`} style={{ top: `${tick.y}%` }} title={`Axis value: ${tick.label}`}>
+          {compactTickLabel(tick.label)}
+        </span>
+      ))}
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        <line x1="0" x2="100" y1={ticks.max.y} y2={ticks.max.y} vectorEffect="non-scaling-stroke" className="jo-gridline" />
+        <line x1="0" x2="100" y1={ticks.half.y} y2={ticks.half.y} vectorEffect="non-scaling-stroke" className="jo-gridline" />
+        <line x1="0" x2="100" y1={ticks.zero.y} y2={ticks.zero.y} vectorEffect="non-scaling-stroke" className="jo-zeroline" />
+        {!isBars && segments.map((segment, index) => (
+          <polyline key={`segment-${index}`} className="jo-line" fill="none" vectorEffect="non-scaling-stroke"
+            points={segment.map((point) => `${point.x},${point.y}`).join(' ')} />
+        ))}
+        {!isBars && points.map((point) => (point.hasValue ? (
+          <circle key={`point-${point.key}`} className="jo-dotpoint" cx={point.x} cy={point.y} r="1.4"
+            vectorEffect="non-scaling-stroke" />
+        ) : null))}
+        {isBars && bars.map((bar) => (bar.hasValue && bar.height !== null ? (
+          <rect key={`bar-${bar.key}`} className="jo-bar" x={bar.x} y={bar.y} width={bar.width}
+            height={bar.height} rx="1" />
+        ) : null))}
+      </svg>
+      <div className="jo-ghit">
+        {list.map((row) => (row.gap ? (
+          <span key={row.key} className="jo-ghit-gap" aria-hidden="true">
+            <em>{shortMonth(row.label)}</em>
+          </span>
+        ) : (
+          <button type="button" key={row.key}
+            onClick={() => onSelect?.(row)}>
+            <em>{shortMonth(row.label)}</em>
+            <span className="jo-tooltip" role="presentation">
+              {row.label}<br />{seriesLabel} · {row.value}
+            </span>
+            <span className="visually-hidden"> {row.label} · {row.value} {seriesLabel}. Select month for details.</span>
+          </button>
+        )))}
+      </div>
+    </div>
+  );
+}
+
+// --- Business activity -----------------------------------------------------
+export function BusinessActivityPanel({
+  fiscalState, view, companies, selectedCurrency, singleCompany,
+  chartMode, onChartModeChange, onRefresh, onLoadMoreFiscal, onOpen,
+}) {
+  const [mode, setMode] = useState('volume');
+  const [originChoice, setOriginChoice] = useState('all');
+  const [selectedMonth, setSelectedMonth] = useState('');
+  const [monthOpen, setMonthOpen] = useState(false);
+  const explicit = explicitCodes(view);
+  const singleCode = singleCompany && companies.length === 1 ? companies[0].code : null;
+  const model = activityModel({
+    fiscalState,
+    view,
+    selectedCodesList: explicit,
+    selectedCurrency,
+    mode,
+    originChoice: singleCompany ? originChoice : 'all',
+  });
+  const selectedRow = selectedMonth ? model.rows?.find((row) => row.month === selectedMonth) : null;
+  const drill = selectedRow ? buildActivityDrill({
+    month: selectedRow.month,
+    company: singleCode,
+    basis: model.basis,
+    currency: model.currency,
+    origin: model.origin,
+    view,
+  }) : null;
+  const scopeIdentity = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${selectedCurrency ?? ''}`;
+  useEffect(() => {
+    setSelectedMonth('');
+    setMonthOpen(false);
+  }, [scopeIdentity, mode, originChoice]);
+  const clearMonth = () => { setSelectedMonth(''); setMonthOpen(false); };
+  const volumeLegend = singleCode && originChoice === 'PO'
+    ? 'PO-only invoice lines'
+    : 'Invoice lines';
+  const exceptionLegend = 'Invoice lines without PO';
+  return (
+    <section className="jo-panel" aria-label="Business activity" data-panel="business-activity">
+      <div className="jo-between jo-panel-head">
+        <div>
+          <h2>Business activity</h2>
+          <p className="jo-muted">
+            Monthly counts from published fiscal periods{singleCode ? ` for ${singleCode}` : ''}. Counts, not amounts.
+          </p>
+        </div>
+        <Segmented
+          label="Activity measure"
+          options={[{ value: 'volume', label: 'Volume' }, { value: 'exceptions', label: 'Exceptions' }]}
+          value={mode}
+          onChange={(next) => { setMode(next); setSelectedMonth(''); setMonthOpen(false); }}
+        />
+      </div>
+      <div className="jo-legend" aria-label="Activity series">
+        <span className="jo-dotlabel"><i className="jo-dot" style={{ '--c': CC[0] }} aria-hidden="true" />
+          {mode === 'exceptions' ? exceptionLegend : volumeLegend}
+        </span>
+        <span className="jo-dotlabel jo-muted"><i className="jo-dot" style={{ '--c': '#9aa9bf' }} aria-hidden="true" />
+          {mode === 'exceptions' ? 'Overdue orders · not published' : 'Placed orders · not published monthly'}
+        </span>
+      </div>
+      {singleCompany && mode === 'volume' && (
+        <div className="jo-subcontrols">
+          <Segmented
+            label="Invoice origin series"
+            options={[{ value: 'all', label: 'All origins' }, { value: 'PO', label: 'PO only' }]}
+            value={originChoice}
+            onChange={(next) => setOriginChoice(next)}
+          />
+          <span className="jo-meta">PO-only trend is an invoice-line count, separate from all origins.</span>
+        </div>
+      )}
+      <PanelState label="Fiscal periods" state={fiscalState} onRefresh={onRefresh} />
+      {!fiscalState.loading && !fiscalState.error && model.status === 'empty' && (
+        <p role="status" className="jo-state jo-empty">{model.reason}</p>
+      )}
+      {!fiscalState.loading && !fiscalState.error && model.status === 'ready' && (
+        <>
+          <p className="jo-meta jo-space">
+            Basis {basisLabel(model.basis)} · Currency view {model.currency && model.currency !== 'UNSPECIFIED' ? model.currency : 'all selected'}
+            {model.version !== null && model.version !== undefined ? ` · Fiscal periods version ${model.version}` : ''}
+            {view?.from && view?.to ? ` · Months overlapping ${view.from} to ${view.to}` : ''}
+          </p>
+          {model.specialExcluded > 0 && (
+            <p className="jo-note" role="note">
+              {model.specialExcluded} special fiscal period {model.specialExcluded === 1 ? 'row' : 'rows'} (13–16) have no
+              calendar month and are not plotted.
+            </p>
+          )}
+          {selectedRow && (
+            <button type="button" className="jo-chip jo-chip-removable"
+              onClick={clearMonth}>
+              <span className="visually-hidden">Clear month </span>
+              Month: {selectedRow.label} <span aria-hidden="true">×</span>
+            </button>
+          )}
+          <ActivityChart
+            rows={model.rows}
+            mode={chartMode}
+            seriesLabel={model.seriesLabel}
+            onSelect={(row) => { setSelectedMonth(row.month); setMonthOpen(true); }}
+          />
+          {model.invalidLines && (
+            <p className="jo-note" role="note">Some returned line counts were missing, so the affected month stays a gap.</p>
+          )}
+        </>
+      )}
+      <p className="jo-note jo-space" role="note">
+        {model.ordersUnavailable}
+        {mode === 'exceptions' ? ' Published No-PO invoice lines are shown; direct invoices may be legitimate.' : ''}
+      </p>
+      <div className="jo-between jo-panel-foot">
+        <small>Monthly counts · Select a month for exact counts and the month drill.</small>
+        <Segmented
+          label="Activity chart type"
+          options={[{ value: 'line', label: 'Line' }, { value: 'bars', label: 'Bars' }]}
+          value={chartMode}
+          onChange={(next) => onChartModeChange?.(next)}
+        />
+      </div>
+      <div className="jo-actions jo-space">
+        {model.ready && model.more && (
+          <button type="button" className="jo-btn" disabled={fiscalState.loadingMore} onClick={onLoadMoreFiscal}>
+            {fiscalState.loadingMore ? 'Loading periods…' : 'Load more periods'}
+          </button>
+        )}
+        {typeof onOpen === 'function' && (
+          <button type="button" className="jo-textbtn" onClick={() => onOpen('fiscal-trend')}>
+            Open Fiscal Trend for invoice amounts
+          </button>
+        )}
+      </div>
+      {selectedRow && monthOpen && (
+        <MonthDetailDialog
+          row={selectedRow}
+          model={model}
+          drill={drill}
+          singleCompanyCode={singleCode}
+          onClose={() => setMonthOpen(false)}
+        />
+      )}
+    </section>
+  );
+}
+
+// --- Indicators ------------------------------------------------------------
+export function IndicatorCards({
+  invoicedState, vendorState, poCompaniesState, selectedCodes, onOpen, onOpenSupplier,
+}) {
+  const noPo = noPoIndicator(invoicedState, selectedCodes);
+  const supplier = topSupplier({ vendorState, poCompaniesState, selectedCodesList: selectedCodes });
+  const cards = [];
+  cards.push({
+    key: 'overdue',
+    label: 'Overdue orders',
+    icon: 'alert',
+    value: '—',
+    sub: 'Overdue status not published',
+    detail: 'Overdue order status is not published by the current services; no count is inferred.',
+    action: () => onOpen?.('area:procurement'),
+    actionLabel: 'Open Procurement to review orders',
+  });
+  cards.push({
+    key: 'no-po',
+    label: 'Invoices without PO',
+    icon: 'invoice',
+    value: noPo.state === 'ready' && noPo.rate !== null ? `${noPo.rate}%` : '—',
+    sub: noPo.state === 'ready'
+      ? `${noPo.text} · basis ${basisLabel(noPo.basis)}${noPo.partial ? ' · partial' : ''}`
+      : noPo.reason ?? 'Unavailable',
+    detail: noPo.state === 'ready'
+      ? 'Direct invoices without a PO divided by all invoice posting lines on the same basis. A direct invoice may be legitimate and is not automatically an error.'
+      : noPo.reason ?? 'Unavailable',
+    action: () => goHash(sliceHashForInvoiced({ origin: 'NON_PO' })),
+    actionLabel: 'Open Invoiced rows with the No PO origin',
+  });
+  cards.push({
+    key: 'margin',
+    label: 'Margin at risk',
+    icon: 'layers',
+    value: '—',
+    sub: 'Project forecasts not published',
+    detail: 'Project revenue, cost and forecast evidence is not published or certified; no risk count is fabricated.',
+    action: () => onOpen?.('area:projects'),
+    actionLabel: 'Open Projects & Margins',
+  });
+  cards.push({
+    key: 'supplier',
+    label: 'Top supplier share',
+    icon: 'bank',
+    value: supplier.state === 'ready' && supplier.rate !== null ? `${supplier.rate}%` : '—',
+    sub: supplier.state === 'ready'
+      ? `${supplier.roleSafeLabel} · ${supplier.text}`
+      : supplier.reason ?? 'Unavailable',
+    detail: supplier.state === 'ready'
+      ? `Top returned supplier PO count within ${supplier.companyCode}${supplier.currency ? ` in ${supplier.currency}` : ''}. ${supplier.partial ? 'Based on the first 200 returned supplier rows.' : ''} Supplier identity is not joined across companies.`
+      : supplier.reason ?? 'Unavailable',
+    action: () => (typeof onOpenSupplier === 'function' ? onOpenSupplier() : goHash('#/report/supplier-po-counts')),
+    actionLabel: 'Open supplier PO counts',
+  });
+  if (cards[3]?.sub && supplier.state === 'ready' && supplier.partial) {
+    cards[3].sub += ' · first 200 returned supplier rows';
+  }
+  return (
+    <div className="jo-cards" role="group" aria-label="Business indicators">
+      {cards.map((card) => (
+        <button type="button" className="jo-card jo-hcard" key={card.key} data-indicator={card.key}
+          onClick={card.action}>
+          <span className="jo-card-row">
+            <span className="jo-icwell" aria-hidden="true"><Icon name={card.icon} /></span>
+            <span className="jo-card-label">{card.label}</span>
+            <Icon name="right" className="jo-card-arrow" />
+          </span>
+          <b className="jo-big">{card.value}</b>
+          <small>{card.sub}</small>
+          <span className="visually-hidden"> {card.detail} {card.actionLabel}.</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// --- Needs attention -------------------------------------------------------
+export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCoverage }) {
+  const tasks = [];
+  if (Number.isSafeInteger(needsYouCount) && needsYouCount > 0) {
+    tasks.push({
+      id: 'unresolved-origin',
+      label: 'Unresolved invoice origins',
+      explanation: 'Published origin check found invoice groups missing an expected origin.',
+      count: needsYouCount,
+      icon: 'invoice',
+      tone: CC[1],
+      action: () => onOpenNeeds?.(),
+      actionLabel: 'Open the Action centre for unresolved invoice origins',
+    });
+  }
+  const gapCount = gaps?.count || 0;
+  const partialSources = gaps?.partialSources ?? [];
+  if (gapCount > 0 || partialSources.length > 0) {
+    tasks.push({
+      id: 'publication-gaps',
+      label: 'Publication gaps',
+      explanation: gapCount > 0
+        ? 'Selected companies are missing at least one published measure for this selection.'
+        : 'A published measure is partial or unavailable for this selection.',
+      count: gapCount > 0 ? gapCount : partialSources.length,
+      countWord: gapCount > 0 ? 'companies' : 'measures',
+      icon: 'alert',
+      tone: CC[3],
+      action: () => onOpenCoverage?.(),
+      actionLabel: 'Open publication coverage',
+    });
+  }
+  const visible = tasks.slice(0, 3);
+  return (
+    <section className="jo-panel jo-queue" aria-label="Needs attention">
+      <div className="jo-between">
+        <h2>Needs attention</h2>
+        <button type="button" className="jo-textbtn" onClick={() => onOpenNeeds?.()}
+          aria-label="View all in the Action centre">
+          View all <Icon name="right" />
+        </button>
+      </div>
+      {visible.length === 0 ? (
+        <p className="jo-space jo-muted">No current issues in the published data for this selection.</p>
+      ) : (
+        <div>
+          {visible.map((task) => (
+            <div className="jo-taskline" key={task.id} style={{ '--tone': task.tone }}>
+              <button type="button" className="jo-item" onClick={task.action}>
+                <span className="jo-taskbadge" aria-hidden="true"><Icon name={task.icon} /></span>
+                <span className="jo-tasktext">
+                  <strong>{task.label}</strong>
+                  <small>{task.explanation}</small>
+                </span>
+                <b>{task.count} <small>{task.countWord ?? ''}</small></b>
+                <Icon name="right" />
+                <span className="visually-hidden">{task.actionLabel}.</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="jo-meta jo-space">Issue counts are independent across categories and are never added together.</p>
+    </section>
+  );
+}
+
+// --- Financials ------------------------------------------------------------
+function exactCompare(left, right) {
+  const a = parseExact(typeof left === 'string' ? left : null);
+  const b = parseExact(typeof right === 'string' ? right : null);
+  if (!a || !b) return 0;
+  const scale = Math.max(a.scale, b.scale);
+  const na = (a.negative ? -a.magnitude : a.magnitude) * 10n ** BigInt(scale - a.scale);
+  const nb = (b.negative ? -b.magnitude : b.magnitude) * 10n ** BigInt(scale - b.scale);
+  return na === nb ? 0 : na > nb ? 1 : -1;
+}
+
+function compareSortValue(left, right, key) {
+  if (key === 'name') return String(left ?? '').localeCompare(String(right ?? ''));
+  if (typeof left === 'bigint' && typeof right === 'bigint') return left === right ? 0 : left > right ? 1 : -1;
+  if (typeof left === 'string' && typeof right === 'string') return exactCompare(left, right);
+  return 0;
+}
+
+function sortCompanyRows(rows, sort) {
+  const pick = (row) => {
+    switch (sort.key) {
+      case 'po': return row.poCount;
+      case 'invPo': return row.invoicedPoValue;
+      case 'invNonPo': return row.invoicedNonPoValue;
+      case 'committed': return row.committedValue;
+      case 'open': return row.openValue;
+      default: return row.name || row.code;
+    }
+  };
+  return [...rows].sort((left, right) => {
+    const a = pick(left);
+    const b = pick(right);
+    if (a === null || a === undefined) {
+      if (b === null || b === undefined) return left.code.localeCompare(right.code);
+      return 1;
+    }
+    if (b === null || b === undefined) return -1;
+    const compared = compareSortValue(a, b, sort.key);
+    if (compared !== 0) return sort.dir === 'asc' ? compared : -compared;
+    return left.code.localeCompare(right.code);
+  });
+}
+
+function figureText(figures) {
+  if (!Array.isArray(figures) || figures.length === 0) return '—';
+  return figures.map((figure) => figure.text).join(' · ');
+}
+
+export function CompanyAmountsTable({
+  rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency',
+}) {
+  const [sort, setSort] = useState({ key: 'name', dir: 'asc' });
+  const sorted = sortable ? sortCompanyRows(rows, sort) : rows;
+  const toggleSort = (key) => setSort((current) => ({
+    key,
+    dir: current.key === key && current.dir === 'asc' ? 'desc' : 'asc',
+  }));
+  const header = (key, label) => {
+    if (!sortable) return <th scope="col" key={key}>{label}</th>;
+    const active = sort.key === key;
+    return (
+      <th scope="col" key={key} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+        <button type="button" className="jo-sortbtn" onClick={() => toggleSort(key)}>
+          {label} {active ? (sort.dir === 'asc' ? '▴' : '▾') : ''}
+        </button>
+      </th>
+    );
+  };
+  const scrollTable = (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const step = Math.round(event.currentTarget.clientWidth * 0.8);
+    event.currentTarget.scrollLeft += event.key === 'ArrowRight' ? step : -step;
+  };
+  return (
+    <div className="jo-table-wrap jo-space" role="region" aria-label={regionLabel} tabIndex="0" onKeyDown={scrollTable}>
+      <table className="jo-table jo-company-table">
+        <caption className="visually-hidden">
+          Company amounts in each company’s own code currency; no total row and no combined total across currencies
+        </caption>
+        <thead>
+          <tr>
+            {header('name', 'Company')}
+            {header('po', 'PO count')}
+            {header('invPo', 'Invoiced · PO')}
+            {header('invNonPo', 'Invoiced · No PO')}
+            {header('committed', 'Committed')}
+            {header('open', 'Open balance')}
+            <th scope="col">PO &amp; invoice data</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((row) => {
+            const company = {
+              code: row.code, name: row.name, currency: row.currency, nameWithheld: row.nameWithheld,
+            };
+            return (
+              <tr key={row.code}>
+                <th scope="row">
+                  <IdentityButton company={company} onClick={() => onOpenCompany?.(company)}
+                    label={`Open company details for ${row.code}`} />
+                </th>
+                <td className="jo-right">{row.poCount === null ? '—' : row.poCount.toString()}</td>
+                <td className="jo-right">{figureText(row.invoicedPo)}</td>
+                <td className="jo-right">{figureText(row.invoicedNonPo)}</td>
+                <td className="jo-right">{figureText(row.committed)}</td>
+                <td className="jo-right">{figureText(row.open)}</td>
+                <td>
+                  <button type="button" className={`jo-tag ${row.status === 'Complete' || row.status === 'Published zero' ? 'good' : row.status === 'Checking' ? '' : 'warn'}`}
+                    title={row.statusDetail}
+                    onClick={() => onOpenCoverage?.(row.code)}>
+                    {row.status}
+                    <span className="visually-hidden"> PO and invoice data for {row.code}: {row.statusDetail} Open publication coverage.</span>
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function exactSigned(amount, scale) {
+  const parsed = parseExact(typeof amount === 'string' ? amount : null);
+  if (!parsed) return 0n;
+  const magnitude = parsed.magnitude * 10n ** BigInt(scale - parsed.scale);
+  return parsed.negative ? -magnitude : magnitude;
+}
+
+function scaleOf(values) {
+  let scale = 0;
+  for (const value of values) {
+    const parsed = parseExact(typeof value === 'string' ? value : null);
+    if (parsed && parsed.scale > scale) scale = parsed.scale;
+  }
+  return scale;
+}
+
+function pctHundredths(hundredths) {
+  return `${hundredths / 100n}.${String(hundredths % 100n).padStart(2, '0')}`;
+}
+
+const BUCKET_LABELS = {
+  CREDITOR: 'Creditor', SUBCONTRACTOR: 'Subcontractor', INTERNAL_EMPLOYEE: 'Internal employee',
+  INTERCOMPANY: 'Intercompany', PROVISIONAL_OTHER: 'Provisional other', UNCLASSIFIED: 'Unclassified',
+};
+const SERIES_COLOURS = ['var(--blue, var(--accent))', 'var(--teal, var(--good))', '#4688c7', '#b7791f', '#8b67c9', '#c2517d'];
+
+function SupplierClassDetails({
+  invoicedState, narrow, narrowSuggestion, onNarrow, onClearNarrow, onOpen, onRefresh,
+}) {
+  const [groupChoice, setGroupChoice] = useState('');
+  const spend = invoicedState.spend;
+  const groups = spend
+    ? [...spend.groups].sort((left, right) => (left.basis === 'DOCUMENT' ? 0 : 1) - (right.basis === 'DOCUMENT' ? 0 : 1))
+    : [];
+  const groupKeyOf = (group) => `${group.company_code}|${group.basis}|${group.currency}`;
+  const group = groups.find((item) => groupKeyOf(item) === groupChoice) ?? groups[0];
+  let arcs = null;
+  if (group) {
+    const scale = scaleOf([group.invoiced, ...group.buckets.map((bucket) => bucket.amount)]);
+    const total = exactSigned(group.invoiced, scale);
+    const magnitudes = group.buckets.map((bucket) => exactSigned(bucket.amount, scale));
+    if (total > 0n && magnitudes.every((magnitude) => magnitude >= 0n)) {
+      let cumulative = 0n;
+      arcs = group.buckets.map((bucket, index) => {
+        const segment = magnitudes[index] * 10000n / total;
+        const arc = {
+          key: bucket.bucket,
+          colour: SERIES_COLOURS[index % SERIES_COLOURS.length],
+          dasharray: `${pctHundredths(segment)} ${pctHundredths(10000n - segment)}`,
+          dashoffset: pctHundredths(cumulative === 0n ? 0n : 10000n - cumulative),
+        };
+        cumulative += segment;
+        return arc;
+      });
+    }
+  }
+  const unreadable = invoicedState.error && (isVersionError(invoicedState.error) || isUnpublishedError(invoicedState.error));
+  return (
+    <div className="jo-supplier-classes jo-space">
+      <h3>Spend by supplier class</h3>
+      <p className="jo-note">
+        Buckets exactly as returned by company, basis and currency; amounts only, no shares are calculated here.
+        Supplier-key mapping is not certified or reconciled to SAP.
+      </p>
+      {unreadable && <PanelState label="Supplier class breakdown" state={{ error: invoicedState.error }} onRefresh={onRefresh} />}
+      {!invoicedState.loading && !unreadable && invoicedState.spendError && (
+        invoicedState.spendError.code === 'TooManyRows' ? (
+          <>
+            <p role="note" className="jo-state">
+              The supplier-class breakdown exceeds the service row limit: {invoicedState.spendError.message}.
+              Narrow the supported Invoiced posting-date range and retry.
+            </p>
+            {narrowSuggestion && (!narrow || narrow.month !== narrowSuggestion.month) && (
+              <button type="button" className="jo-btn" onClick={() => onNarrow?.(narrowSuggestion)}>
+                Narrow supplier classes to {narrowSuggestion.label}
+              </button>
+            )}
+          </>
+        ) : (
+          <p role="alert" className="jo-state jo-error">
+            Supplier-class breakdown could not be loaded: {invoicedState.spendError.message}. The Invoiced summary remains available.
+          </p>
+        )
+      )}
+      {narrow && (
+        <p role="note" className="jo-state">
+          Supplier classes narrowed to {narrow.label} ({narrow.from} to {narrow.to}).{' '}
+          <button type="button" className="jo-linkish" onClick={onClearNarrow}>Show full selected range</button>
+        </p>
+      )}
+      {spend && groups.length === 0 && <p role="status" className="jo-state">No supplier class amounts in this scope.</p>}
+      {spend?.not_published?.length > 0 && (
+        <p role="note" className="jo-state">Supplier classes not loaded yet for: {spend.not_published.join(', ')}.</p>
+      )}
+      {group && (
+        <>
+          {groups.length > 1 && (
+            <div className="jo-chips" role="group" aria-label="Supplier class group">
+              {groups.map((item) => (
+                <button type="button" key={groupKeyOf(item)}
+                  className={`jo-chip${groupKeyOf(item) === groupKeyOf(group) ? ' active' : ''}`}
+                  aria-pressed={groupKeyOf(item) === groupKeyOf(group)}
+                  onClick={() => setGroupChoice(groupKeyOf(item))}>
+                  {item.company_code} · {basisLabel(item.basis)} · {item.currency}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="jo-donut-wrap">
+            {arcs ? (
+              <svg className="jo-donut" viewBox="0 0 42 42" role="img"
+                aria-label={`Supplier class donut for ${group.company_code}, ${basisLabel(group.basis)} basis, ${group.currency}. Amounts are listed beside the chart.`}>
+                <circle cx="21" cy="21" r="15.9155" fill="none" strokeWidth="6" style={{ stroke: 'var(--mist, var(--panel2))' }} />
+                <g transform="rotate(-90 21 21)">
+                  {arcs.map((arc) => (
+                    <circle key={arc.key} cx="21" cy="21" r="15.9155" fill="none" strokeWidth="6" pathLength="100"
+                      style={{ stroke: arc.colour }} strokeDasharray={arc.dasharray} strokeDashoffset={arc.dashoffset} />
+                  ))}
+                </g>
+              </svg>
+            ) : (
+              <p role="status" className="jo-state">
+                Donut not drawn for this group because a returned amount is negative or the group total is not
+                positive. The returned amounts are listed beside this note.
+              </p>
+            )}
+            <div>
+              <ul className="jo-legend-list">
+                {group.buckets.map((bucket, index) => (
+                  <li key={bucket.bucket}>
+                    <button type="button"
+                      title={`Exact amount as returned: ${bucket.amount} ${group.currency}`}
+                      onClick={() => onOpen?.('invoiced')}>
+                      <span className="jo-dot" aria-hidden="true"
+                        style={{ background: SERIES_COLOURS[index % SERIES_COLOURS.length] }} />
+                      <span>{BUCKET_LABELS[bucket.bucket] ?? bucket.bucket}</span>
+                      <span className="jo-right">{bucket.amount} {group.currency}</span>
+                      <span className="visually-hidden">
+                        {' '}Open the Invoiced report: {group.company_code} {basisLabel(group.basis)} {group.currency}.
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <p className="jo-meta">Invoiced in this group: {group.invoiced} {group.currency}</p>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ExactMeasuresDetails({
+  states, onRefresh, invoicedState, narrow, narrowSuggestion, onNarrow, onClearNarrow, onOpen,
+}) {
+  const defs = [
+    ['invoiced', 'Invoiced', states.invoiced, false, true],
+    ['paid', 'Paid', states.paid, false, false],
+    ['committed', 'Committed', states.committed, false, false],
+    ['open', 'Open Commitment', states.open, true, false],
+  ];
+  return (
+    <details className="jo-details jo-space">
+      <summary>All measures and exact amounts</summary>
+      <div className="jo-details-body">
+        <p className="jo-note">
+          Exact strings as returned, one row per company, basis, currency and origin. Nothing is summed or converted
+          here. Each measure keeps its own version and coverage.
+        </p>
+        {defs.map(([key, label, state, noDates, origin]) => {
+          const data = state?.data;
+          const rows = Array.isArray(data?.totals) ? data.totals : [];
+          const notPublished = canonicalCodes(data?.not_published);
+          const status = state?.loading ? 'Loading…'
+            : isUnpublishedError(state?.error) ? 'Not published yet'
+              : state?.error ? (isVersionError(state.error) ? 'Version changed' : 'Could not be loaded')
+                : data ? 'Published' : 'Unknown';
+          return (
+            <section className="jo-measure-detail" key={key} aria-label={`${label} exact totals`}>
+              <div className="jo-between">
+                <h3>{label}</h3>
+                <span className="jo-tag">{status}</span>
+              </div>
+              {state?.error && <PanelState label={label} state={state} onRefresh={onRefresh} />}
+              <p className="jo-meta">
+                {data ? `Version ${data.version ?? 'unknown'} · ` : ''}
+                {noDates ? 'No date range applies' : data?.covered_from && data?.covered_to
+                  ? `Coverage ${data.covered_from} to ${data.covered_to}` : 'Coverage unavailable'}
+                {notPublished.length > 0 ? ` · Not published: ${notPublished.join(', ')}` : ''}
+                {data?.readiness ? ` · Readiness ${data.readiness}` : ''}
+              </p>
+              {rows.length > 0 ? (
+                <div className="jo-table-wrap" role="region" aria-label={`${label} returned rows`} tabIndex="0">
+                  <table className="jo-table jo-mini">
+                    <caption className="visually-hidden">{label} exact returned totals</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Company</th><th scope="col">Basis</th><th scope="col">Currency</th>
+                        {origin && <th scope="col">Origin</th>}
+                        <th scope="col">Exact amount</th><th scope="col">Lines</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row, index) => (
+                        <tr key={`${row.company_code}|${row.basis}|${row.currency}|${row.origin ?? ''}|${index}`}>
+                          <th scope="row">{row.company_code}</th>
+                          <td>{basisLabel(row.basis)}</td>
+                          <td>{row.currency}</td>
+                          {origin && <td>{originLabel(row.origin)}</td>}
+                          <td className="jo-right">{row.total}</td>
+                          <td className="jo-right">{row.lines ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                !state?.loading && !state?.error && (
+                  <p className="jo-muted">
+                    {data?.readiness === 'no-data'
+                      ? 'No data returned for this selection; amounts are unknown, not zero.'
+                      : 'No exact rows returned for this selection.'}
+                  </p>
+                )
+              )}
+              {key === 'invoiced' && (
+                <SupplierClassDetails
+                  invoicedState={invoicedState}
+                  narrow={narrow}
+                  narrowSuggestion={narrowSuggestion}
+                  onNarrow={onNarrow}
+                  onClearNarrow={onClearNarrow}
+                  onOpen={onOpen}
+                  onRefresh={onRefresh}
+                />
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
+export function FinancialsPanel({
+  companies, groups, currency, onCurrencyChange, states, poState,
+  exact, onExactChange, onOpen, onOpenCompany, onOpenScope, onOpenCoverage,
+  onOpenCurrencyHelp, onRefresh, invoicedState, narrow, narrowSuggestion,
+  onNarrow, onClearNarrow, variant = 'home', singleCompany = false,
+}) {
+  const [selectedMetric, setSelectedMetric] = useState('invoiced');
+  const group = groups.find((item) => item.currency === currency) ?? groups[0] ?? { currency: '', codes: [], companies: [] };
+  const groupCompanies = (Array.isArray(companies) ? companies : []).filter((company) => company.currency === group.currency);
+  const groupCodes = groupCompanies.map((company) => company.code);
+  const metricDefs = [
+    { key: 'invoiced', label: 'Invoiced', state: states.invoiced, report: 'invoiced', dateBasis: 'posting dates', noDates: false },
+    { key: 'committed', label: 'Committed', state: states.committed, report: 'committed', dateBasis: 'PO document date', noDates: false },
+    { key: 'open', label: 'Open balance', state: states.open, report: 'open-commitment', dateBasis: 'no date range applies', noDates: true },
+  ];
+  const activeMetric = metricDefs.find((metric) => metric.key === selectedMetric) ?? metricDefs[0];
+  const tableRows = (Array.isArray(companies) ? companies : []).map((company) => {
+    const currencyFor = company.currency || null;
+    const invoicedData = states.invoiced?.data ?? null;
+    const invoiceRows = rowsForCompany(invoicedData, company.code, currencyFor);
+    const invoicePo = invoiceRows.rows.filter((row) => row.origin === 'PO');
+    const invoiceNonPo = invoiceRows.rows.filter((row) => row.origin === 'NON_PO');
+    const committed = rowsForCompany(states.committed?.data, company.code, currencyFor);
+    const open = rowsForCompany(states.open?.data, company.code, currencyFor);
+    const poRow = (poState?.data?.rows ?? []).find((row) => row?.company_code === company.code);
+    const counts = invoicedData ? invoiceCounts(invoicedData) : { byCompany: new Map() };
+    const countEntry = counts.byCompany.get(company.code) ?? null;
+    const totalLines = countEntry ? countEntry.total : null;
+    const nonPoLines = countEntry ? countEntry.nonPo : null;
+    const poCount = poRow ? countOf(poRow.po_headers) : null;
+    const invoicesMissing = Boolean(states.invoiced?.error && !isVersionError(states.invoiced.error))
+      || canonicalCodes(invoicedData?.not_published).includes(company.code)
+      || invoicedData?.readiness === 'wrong-period';
+    const poMissing = Boolean(poState?.error) || !poRow;
+    let status = 'Complete';
+    let statusDetail = 'PO counts and Invoiced summary are published for this company.';
+    if (states.invoiced?.loading || poState?.loading) {
+      status = 'Checking';
+      statusDetail = 'Checking the published PO counts and Invoiced summary.';
+    } else if (poMissing && invoicesMissing) {
+      status = 'Missing';
+      statusDetail = 'No PO counts or Invoiced summary for this company.';
+    } else if (poMissing || invoicesMissing) {
+      status = 'Partial';
+      statusDetail = poMissing ? 'PO counts are not published for this company; invoices are available.'
+        : 'Invoices are not published for this company; PO counts are available.';
+    } else if (poCount === 0n && totalLines !== null && totalLines === 0n) {
+      status = 'Published zero';
+      statusDetail = 'Both sources are published and report zero activity for this company.';
+    }
+    return {
+      code: company.code,
+      name: company.name,
+      nameWithheld: company.nameWithheld,
+      currency: company.currency,
+      invoicedPo: figureOfRows(invoicePo, exact),
+      invoicedNonPo: figureOfRows(invoiceNonPo, exact),
+      invoicedPoValue: invoicePo[0]?.total ?? null,
+      invoicedNonPoValue: invoiceNonPo[0]?.total ?? null,
+      committed: figureOfRows(committed.rows, exact),
+      committedValue: committed.rows[0]?.total ?? null,
+      open: figureOfRows(open.rows, exact),
+      openValue: open.rows[0]?.total ?? null,
+      poCount,
+      totalLines,
+      nonPoLines,
+      status,
+      statusDetail,
+    };
+  });
+
+  const cards = metricDefs.map((metric, index) => {
+    const state = metric.state;
+    const coverage = measureCoverage(state, groupCodes);
+    const singleGroupCompany = groupCompanies.length === 1 ? groupCompanies[0] : null;
+    let value = '—';
+    let small = coverage.label;
+    let exactTitle;
+    if (state?.loading) value = '…';
+    else if (state?.error) {
+      small = isUnpublishedError(state.error) ? 'Not published yet'
+        : isVersionError(state.error) ? 'Version changed · refresh required'
+          : 'Could not be loaded';
+    } else if (singleGroupCompany) {
+      const rows = rowsForCompany(state?.data, singleGroupCompany.code, group.currency);
+      const figures = figureOfRows(rows.rows, exact);
+      if (figures && figures.length > 0) {
+        value = figures.map((figure) => figure.text).join(' · ');
+        exactTitle = `Exact amount${figures.length === 1 ? '' : 's'} as returned: ${figures
+          .map((figure) => `${figure.exactAmount} ${figure.currency}`).join(' · ')}`;
+        small = `${basisLabel(rows.basis)} · ${group.currency} · ${metric.dateBasis}`
+          + (coverage.partial ? ` · ${coverage.label}` : '');
+      } else if (state?.data?.readiness === 'no-data') {
+        small = 'No activity in published data';
+      }
+    } else {
+      small = `${coverage.label}${coverage.missing?.length ? ` · Not published: ${coverage.missing.join(', ')}` : ''}`;
+    }
+    const version = state?.data?.version;
+    const covered = state?.data?.covered_from && state?.data?.covered_to
+      ? `${state.data.covered_from} to ${state.data.covered_to}` : null;
+    return {
+      ...metric,
+      index, coverage, value, small, exactTitle, singleGroupCompany, version, covered,
+      report: metric.report,
+      title: singleGroupCompany ? undefined : 'No approved same-currency total is published; separate reported companies are shown below.',
+    };
+  });
+
+  const barItems = [];
+  if (groupCompanies.length > 1 && activeMetric.state?.data && !activeMetric.state.error) {
+    for (const company of groupCompanies) {
+      const { rows } = rowsForCompany(activeMetric.state.data, company.code, group.currency);
+      for (const row of rows) {
+        barItems.push({ company, row, value: row.total });
+      }
+    }
+    barItems.sort((left, right) => compareDescThenCode(
+      left.value, right.value, `${left.company.code}|${left.row.origin ?? ''}`, `${right.company.code}|${right.row.origin ?? ''}`,
+    ));
+  }
+  const maxBar = maxExactMagnitude(barItems.map((item) => item.value));
+
+  const heading = group.currency !== '' && groups.length === 1 && !singleCompany
+    ? 'Financials'
+    : 'Financials by currency';
+  const subtitle = singleCompany && groupCompanies.length === 1
+    ? `${groupCompanies[0].name || groupCompanies[0].code} · ${groupCompanies[0].code} · ${group.currency || 'ISO unavailable'} — Invoiced across all origins`
+    : groups.length === 1 && group.currency !== 'UNSPECIFIED'
+      ? `Selected companies · ${group.currency} · same currency · separate reported amounts`
+      : 'Select a currency to compare companies on the same scale. Company amounts stay separate.';
+
+  return (
+    <section className="jo-panel jo-finance" aria-label="Financials" data-panel="financials">
+      <div className="jo-between jo-panel-head">
+        <div>
+          <h2>{heading}</h2>
+          <p className="jo-muted">{subtitle}</p>
+        </div>
+        <div className="jo-actions">
+          <Segmented
+            label="Amount display"
+            options={[{ value: 'compact', label: 'Compact' }, { value: 'exact', label: 'Exact' }]}
+            value={exact ? 'exact' : 'compact'}
+            onChange={(next) => onExactChange?.(next === 'exact')}
+          />
+          {singleCompany && onOpenScope && (
+            <button type="button" className="jo-btn" onClick={onOpenScope}>Add companies</button>
+          )}
+          <button type="button" className="jo-textbtn" onClick={onOpenCurrencyHelp}>
+            How totals work
+          </button>
+        </div>
+      </div>
+      {groups.length > 1 && (
+        <div className="jo-moneytabs" role="group" aria-label="Financial currency">
+          {groups.map((item) => {
+            if (item.currency === 'UNSPECIFIED') {
+              return <span key="unspecified" className="jo-tag warn">Currency unavailable · {item.count}</span>;
+            }
+            return (
+              <button type="button" key={item.currency}
+                className={item.currency === group.currency ? 'picked' : ''}
+                aria-pressed={item.currency === group.currency}
+                onClick={() => onCurrencyChange?.(item.currency)}>
+                <b>{item.currency}</b> <small>{item.count}</small>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {groupCompanies.length === 0 && !states.invoiced?.loading && (
+        <p className="jo-state" role="status">No company currency is known for this selection; amounts are not shown.</p>
+      )}
+      {groupCompanies.length > 0 && (
+        <>
+          <div className="jo-moneycards" role="group" aria-label="Same-currency measures">
+            {cards.map((card) => {
+              const isPicked = groupCompanies.length > 1 && selectedMetric === card.key;
+              const content = (
+                <>
+                  <span className="jo-dotlabel"><i className="jo-dot" style={{ '--c': CC[[0, 2, 3][card.index] ?? 0] }} aria-hidden="true" />{card.label}</span>
+                  <b title={card.exactTitle}>{card.value}</b>
+                  <small>{card.small}</small>
+                </>
+              );
+              if (groupCompanies.length > 1) {
+                return (
+                  <button type="button" key={card.key}
+                    className={`jo-moneycard${isPicked ? ' picked' : ''}`}
+                    aria-pressed={isPicked}
+                    title={card.title}
+                    onClick={() => setSelectedMetric(card.key)}>
+                    {content}
+                  </button>
+                );
+              }
+              const company = card.singleGroupCompany;
+              return (
+                <button type="button" key={card.key} className="jo-moneycard"
+                  onClick={() => onOpen?.(card.report)}>
+                  {content}
+                  <span className="visually-hidden">Open {card.label} report for {company.code}.</span>
+                </button>
+              );
+            })}
+          </div>
+          <ul className="jo-coverage-list" aria-label="Measure coverage">
+            {cards.map((card) => (
+              <li key={card.key}>
+                <strong>{card.label}</strong> {card.coverage.label}
+                {card.coverage.missing?.length ? ` · Not published: ${card.coverage.missing.join(', ')}` : ''}
+                {card.version !== null && card.version !== undefined ? ` · Version ${card.version}` : ''}
+                {card.covered ? ` · Coverage ${card.covered}` : ''}
+              </li>
+            ))}
+          </ul>
+          {groupCompanies.length > 1 && (
+            <p className="jo-note" role="note">
+              No same-currency total is published by the server for this scope; separate reported companies are shown
+              instead. The browser never adds company amounts together or averages percentages.
+            </p>
+          )}
+          {groupCompanies.length > 1 && (
+            <div className="jo-bars jo-space">
+              <div className="jo-between">
+                <h3>{cards.find((card) => card.key === selectedMetric)?.label ?? 'Invoiced'} · {group.currency}</h3>
+                <small>Select an amount above to change the chart</small>
+              </div>
+              {barItems.length === 0 ? (
+                <p className="jo-muted">No published amounts for this measure and currency.</p>
+              ) : barItems.map((item) => {
+                const company = item.company;
+                const origin = item.row.origin ? ` · ${originLabel(item.row.origin)}` : '';
+                const amount = `${item.row.currency} ${formatMoney(item.row.total, exact)}`;
+                return (
+                  <button type="button" className="jo-rank" key={`${company.code}|${item.row.origin ?? ''}`}
+                    title={`Exact amount as returned: ${item.row.total} ${item.row.currency}`}
+                    onClick={() => onOpenCompany?.(company)}>
+                    <span className="jo-rank-label">{company.code} · {company.name || 'Name withheld for your role'}{origin}</span>
+                    <span className="jo-bar" aria-hidden="true">
+                      <i style={{ width: `${exactBarWidth(item.value, maxBar)}%`, '--c': CC[[0, 2, 3][metricDefs.findIndex((metric) => metric.key === selectedMetric)] ?? 0] }} />
+                    </span>
+                    <b>{amount}</b>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <CompanyAmountsTable
+            rows={tableRows}
+            sortable={variant === 'compare'}
+            onOpenCompany={onOpenCompany}
+            onOpenCoverage={onOpenCoverage}
+            regionLabel={variant === 'compare' ? 'Company financials' : 'Company amounts by currency'}
+          />
+          <p className="jo-note" role="note">
+            Amounts stay in each company’s own code currency; there is no total column and no cross-currency sum.
+            Invoiced is shown separately for PO and No PO origins, so PO-only invoicing stays distinct.
+          </p>
+          <ExactMeasuresDetails
+            states={states}
+            onRefresh={onRefresh}
+            invoicedState={invoicedState}
+            narrow={narrow}
+            narrowSuggestion={narrowSuggestion}
+            onNarrow={onNarrow}
+            onClearNarrow={onClearNarrow}
+            onOpen={onOpen}
+          />
+        </>
+      )}
+    </section>
+  );
+}
+
+// --- Company performance ---------------------------------------------------
+export function PerformancePanel({
+  rows, limit = 5, heading = 'Company performance', subtitle,
+  showCompareAll = false, compareAllExpanded = false, onCompareAllToggle,
+  onOpen, onOpenCompany, onOpenCoverage, onOpenThresholds,
+  singleCompany = false, examineAll = false,
+}) {
+  if (singleCompany) return null;
+  const shown = limit ? rows.slice(0, limit) : rows;
+  const defaultSubtitle = compareAllExpanded
+    ? `Comparison of all ${rows.length} selected companies · rates, denominators and coverage · project forecast as of date not published`
+    : 'Compare rates across currencies · Project forecast as of date not published';
+  return (
+    <section
+      className="jo-panel jo-tablebox"
+      role="region"
+      aria-label={heading}
+      data-panel="performance"
+      data-compare-view={compareAllExpanded ? 'all' : 'top-five'}
+    >
+      <div className="jo-between jo-pad">
+        <div>
+          <h2>{heading}</h2>
+          <p className="jo-muted">{subtitle ?? defaultSubtitle}</p>
+        </div>
+        <div className="jo-actions">
+          {showCompareAll && onCompareAllToggle && (
+            <button type="button" className={compareAllExpanded ? 'jo-btn' : 'jo-textbtn'}
+              onClick={onCompareAllToggle}>
+              {compareAllExpanded ? 'Back to five companies' : 'Compare all'}
+              {!compareAllExpanded && <Icon name="right" />}
+            </button>
+          )}
+          <ThresholdsButton onClick={() => onOpenThresholds?.(true)} />
+        </div>
+      </div>
+      <div className="jo-table-wrap" role="region" aria-label="Company rates table" tabIndex="0">
+        <table className="jo-table jo-performance-table">
+          <caption className="visually-hidden">Company performance rates with count context and coverage</caption>
+          <thead>
+            <tr>
+              <th scope="col">Company</th>
+              <th scope="col">Overdue POs</th>
+              <th scope="col">Invoices without PO</th>
+              <th scope="col">Margin change</th>
+              <th scope="col">PO &amp; invoice data</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => {
+              const company = {
+                code: row.code, name: row.name, currency: row.currency, nameWithheld: row.nameWithheld,
+              };
+              const rate = row.invoiceRate;
+              // Compare the one-decimal percentage as BigInt tenths; no JS Number.
+              const rateTenths = rate && /^\d+\.\d$/.test(rate)
+                ? BigInt(rate.replace('.', '')) : null;
+              const overThreshold = rateTenths !== null && rateTenths >= BigInt(THRESHOLDS.directPct) * 10n;
+              return (
+                <tr key={row.code}>
+                  <th scope="row">
+                    <IdentityButton company={company} onClick={() => onOpenCompany?.(company)}
+                      label={`Open company details for ${row.code}`} />
+                  </th>
+                  <td>
+                    <button type="button" className="jo-tag jo-cellbtn"
+                      title={row.overdueReason}
+                      onClick={() => onOpen?.('area:procurement')}>
+                      —
+                      <span className="visually-hidden"> Overdue POs for {row.code}: not published. {row.overdueReason} Open Procurement.</span>
+                    </button>
+                  </td>
+                  <td>
+                    {row.totalLines === null || row.totalLines === undefined ? (
+                      <span className="jo-tag" title="No published invoice line count for this company.">—</span>
+                    ) : (
+                      <button type="button" className={`jo-tag jo-cellbtn ${overThreshold ? 'warn' : 'good'}`}
+                        title={`${row.nonPoLines} of ${row.totalLines} invoice posting lines have no PO on the published basis${rate ? ` (${rate}%)` : ''}. Illustration threshold: ${THRESHOLDS.directPct}%. Direct invoices may be legitimate.`}
+                        onClick={() => goHash(sliceHashForInvoiced({ company: row.code, origin: 'NON_PO' }))}>
+                        {rate ? `${rate}%` : '—'} <small>{row.nonPoLines} of {row.totalLines} lines</small>
+                        <span className="visually-hidden"> Invoices without PO for {row.code}. Open Invoiced rows with No PO origin.</span>
+                      </button>
+                    )}
+                  </td>
+                  <td>
+                    <button type="button" className="jo-tag jo-cellbtn"
+                      title={row.marginReason}
+                      onClick={() => onOpen?.('area:projects')}>
+                      — pp
+                      <span className="visually-hidden"> Margin change for {row.code}: not published. {row.marginReason} Open Projects and Margins.</span>
+                    </button>
+                  </td>
+                  <td>
+                    <button type="button" className={`jo-tag jo-cellbtn ${row.status === 'Complete' || row.status === 'Published zero' ? 'good' : row.status === 'Checking' ? '' : 'warn'}`}
+                      title={row.statusDetail}
+                      onClick={() => onOpenCoverage?.(row.code)}>
+                      {row.status}
+                      <span className="visually-hidden"> PO and invoice data for {row.code}: {row.statusDetail} Open publication coverage.</span>
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="jo-between jo-subbar">
+        <small>
+          {compareAllExpanded ? 'Comparison view · ' : ''}
+          Ordered by overdue count (not published; stable company code order) · showing {shown.length} of {rows.length} companies
+          {examineAll || compareAllExpanded ? ' · Rates use each company’s own denominator; no percentage is averaged.' : ''}
+        </small>
+        <span className="jo-meta">
+          Illustration thresholds: {THRESHOLDS.overduePct}% overdue · {THRESHOLDS.directPct}% direct invoices · {THRESHOLDS.marginPp} pp margin decline — not policy.
+        </span>
+      </div>
+    </section>
+  );
+}
+
+export function SingleCompanyDetail({
+  company, states, poState, onOpen, onOpenScope, onOpenCompany, onOpenCoverage,
+}) {
+  if (!company) return null;
+  const poRow = (poState?.data?.rows ?? []).find((row) => row?.company_code === company.code);
+  const invoicedData = states.invoiced?.data ?? null;
+  const counts = invoicedData ? invoiceCounts(invoicedData) : { byCompany: new Map(), basis: null };
+  const countEntry = counts.byCompany.get(company.code) ?? null;
+  const rate = countEntry ? ratioPercent(countEntry.nonPo, countEntry.total) : null;
+  const rowsFor = (state) => rowsForCompany(state?.data, company.code, company.currency);
+  return (
+    <section className="jo-panel" aria-label="Company detail" data-panel="company-detail">
+      <div className="jo-between jo-panel-head">
+        <div>
+          <h2>Company detail</h2>
+          <p className="jo-muted">One company selected. Add companies to compare; no ranking is shown.</p>
+        </div>
+        <div className="jo-actions">
+          <button type="button" className="jo-btn" onClick={() => onOpenCompany?.(company)}>
+            Open company details
+          </button>
+          <button type="button" className="jo-btn primary" onClick={() => onOpenScope?.()}>
+            Add companies
+          </button>
+        </div>
+      </div>
+      <div className="jo-single-identity">
+        <CompanyIdentity company={company} />
+        <span className="jo-tag">Scoped company</span>
+      </div>
+      <div className="jo-field jo-between">
+        <span>Purchase orders (published PO counts)</span>
+        <b>{poRow ? `${poRow.po_headers} POs · ${poRow.po_lines} lines` : 'Not published'}</b>
+      </div>
+      <div className="jo-field jo-between">
+        <span>PO counts coverage dates</span>
+        <b>{poRow?.date_from && poRow?.date_to ? `${poRow.date_from} to ${poRow.date_to}` : '—'}</b>
+      </div>
+      {[['Invoiced', states.invoiced, false], ['Paid', states.paid, false], ['Committed', states.committed, false], ['Open balance', states.open, true]].map(([label, state, noDates]) => {
+        const rows = rowsFor(state);
+        const figures = figureOfRows(rows.rows, true);
+        const coverage = measureCoverage(state, [company.code]);
+        return (
+          <div className="jo-field" key={label}>
+            <div className="jo-between">
+              <span><strong>{label}</strong> · {coverage.label}</span>
+              <span className="jo-muted">
+                {state?.data?.version !== undefined && state?.data?.version !== null ? `Version ${state.data.version}` : ''}
+                {state?.data?.covered_from && state?.data?.covered_to && !noDates
+                  ? ` · Coverage ${state.data.covered_from} to ${state.data.covered_to}` : noDates ? ' · No date range applies' : ''}
+              </span>
+            </div>
+            {figures && figures.length > 0 ? (
+              <p className="jo-figure-line">{figures.map((figure) => figure.text).join(' · ')}</p>
+            ) : (
+              <p className="jo-muted">
+                {state?.loading ? 'Loading…'
+                  : isUnpublishedError(state?.error) ? 'Not published for this selection.'
+                    : state?.error ? (isVersionError(state.error) ? 'Version changed; refresh required.' : 'Could not be loaded.')
+                      : state?.data ? 'No rows returned for this company on the published basis.' : 'Status unavailable.'}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      <div className="jo-field jo-between">
+        <span>Invoices without PO (invoice lines)</span>
+        <b>{countEntry ? `${countEntry.nonPo.toString()} of ${countEntry.total.toString()} lines${rate !== null ? ` · ${rate}%` : ''} · basis ${basisLabel(counts.basis)}` : '—'}</b>
+      </div>
+      <div className="jo-field jo-between">
+        <span>Overdue orders</span>
+        <b>Not published by the current services</b>
+      </div>
+      <div className="jo-field jo-between">
+        <span>Project margin change</span>
+        <b>Project forecasts not published</b>
+      </div>
+      <div className="jo-panel-foot jo-between">
+        <button type="button" className="jo-textbtn" onClick={() => onOpen?.('invoiced')}>Open Invoiced</button>
+        <button type="button" className="jo-textbtn" onClick={() => onOpenCoverage?.(company.code)}>Publication coverage</button>
+      </div>
+    </section>
+  );
+}
+
+// --- Publication coverage and pinned reports -------------------------------
+export function PublicationCoveragePanel({
+  companies, states, poCompanies, fiscal, onOpen, onOpenCoverage, onOpenScope,
+}) {
+  const sources = [
+    ['Invoiced', states.invoiced, false, 'posting dates'],
+    ['Paid', states.paid, false, 'event month'],
+    ['Committed', states.committed, false, 'PO document date'],
+    ['Open Commitment', states.open, true, 'no date range applies'],
+  ];
+  const missing = new Set();
+  for (const [key, state] of [['invoiced', states.invoiced], ['paid', states.paid], ['committed', states.committed], ['open', states.open]]) {
+    if (state?.data) {
+      for (const code of canonicalCodes(state.data.not_published)) missing.add(code);
+    }
+    if (state?.error && isUnpublishedError(state.error)) missing.add(key);
+  }
+  const poRows = poCompanies?.data?.rows ?? [];
+  const poVersion = poCompanies?.data?.version ?? null;
+  const fiscalVersion = fiscal?.data?.version ?? null;
+  return (
+    <section className="jo-panel" aria-label="Publication coverage" data-panel="coverage">
+      <div className="jo-between jo-panel-head">
+        <div>
+          <h2>Publication coverage</h2>
+          <p className="jo-muted">
+            Each measure keeps its own publication version and date basis. No shared cross-service snapshot is claimed.
+          </p>
+        </div>
+        <div className="jo-actions">
+          {onOpenCoverage && (
+            <button type="button" className="jo-btn" onClick={() => onOpenCoverage(null)}>Review company coverage</button>
+          )}
+        </div>
+      </div>
+      <div className="jo-coverage-list jo-space" role="list">
+        {sources.map(([label, state, noDates, basisText]) => {
+          const data = state?.data;
+          const missingCodes = canonicalCodes(data?.not_published);
+          const status = state?.loading ? 'Loading…'
+            : isUnpublishedError(state?.error) ? 'Not published'
+              : isVersionError(state?.error) ? 'Version changed'
+                : state?.error ? 'Unavailable'
+                  : data ? (data.readiness === 'partial' ? 'Partial coverage'
+                    : data.readiness === 'no-data' ? 'No activity'
+                      : data.readiness === 'wrong-period' ? 'Outside published period' : 'Published')
+                    : 'Unknown';
+          return (
+            <div className="jo-field jo-between" role="listitem" key={label}>
+              <span>
+                <strong>{label}</strong> · {basisText}
+                {data?.version !== undefined && data?.version !== null ? ` · Version ${data.version}` : ''}
+                {data?.covered_from && data?.covered_to && !noDates ? ` · Coverage ${data.covered_from} to ${data.covered_to}` : ''}
+                {missingCodes.length > 0 ? ` · Not published: ${missingCodes.join(', ')}` : ''}
+              </span>
+              <span className={`jo-tag ${status === 'Published' ? 'good' : status === 'Loading…' || status === 'Unknown' ? '' : 'warn'}`}>{status}</span>
+            </div>
+          );
+        })}
+        <div className="jo-field jo-between" role="listitem">
+          <span><strong>PO counts</strong> · service coverage dates per company{poVersion !== null ? ` · Version ${poVersion}` : ''}</span>
+          <span className={`jo-tag ${poCompanies?.error ? 'warn' : 'good'}`}>
+            {poCompanies?.loading ? 'Loading…' : poCompanies?.error ? 'Unavailable' : `${poRows.length} compan${poRows.length === 1 ? 'y' : 'ies'} returned`}
+          </span>
+        </div>
+        <div className="jo-field jo-between" role="listitem">
+          <span><strong>Fiscal periods</strong> · date-free monthly periods{fiscalVersion !== null ? ` · Version ${fiscalVersion}` : ''}</span>
+          <span className={`jo-tag ${fiscal?.error ? 'warn' : 'good'}`}>
+            {fiscal?.loading ? 'Loading…' : fiscal?.error ? (isUnpublishedError(fiscal.error) ? 'Not published' : 'Unavailable') : 'Published'}
+          </span>
+        </div>
+      </div>
+      {missing.size > 0 && (
+        <p className="jo-note jo-space" role="note">
+          Companies with at least one missing publication for this selection: {[...missing].sort().join(', ')}.
+          Missing data is never shown as zero.
+        </p>
+      )}
+      <div className="jo-actions jo-space">
+        <button type="button" className="jo-btn" onClick={() => onOpen?.('reports')}>All reports</button>
+        <button type="button" className="jo-btn" onClick={() => onOpen?.('needs')}>Action centre</button>
+        <button type="button" className="jo-btn" onClick={() => onOpen?.('information')}>Information</button>
+        {onOpenScope && <button type="button" className="jo-btn" onClick={onOpenScope}>Change companies</button>}
+      </div>
+      <details className="jo-details jo-space">
+        <summary>How this page is scoped</summary>
+        <p>
+          Invoiced uses posting dates, Paid uses event month and Committed uses PO document date; Open
+          Commitment and fiscal periods are date-free, and their coverage is shown in each panel. Each
+          measure has its own version. There is no shared cross-service snapshot.
+        </p>
+        <p>
+          {Array.isArray(companies) ? companies.length : 0} selected compan{(companies?.length ?? 0) === 1 ? 'y' : 'ies'}
+          {' '}listed from your authorised companies only. Unpublished companies are excluded from figures and named
+          in the missing-publication lists; restricted companies are never disclosed.
+        </p>
+      </details>
+    </section>
+  );
+}
+
+const DEFAULT_AREAS = [
+  { id: 'procurement', name: 'Procurement', blurb: 'Purchase orders, commitments, receipts and ageing.' },
+  { id: 'payables', name: 'Finance & Payables', blurb: 'Invoiced, paid, invoice timing and open invoice ageing.' },
+  { id: 'projects', name: 'Projects & Margins', blurb: 'Down-payment chains, chain lines and margin forecasts when published.' },
+  { id: 'suppliers', name: 'Suppliers', blurb: 'Spend by supplier class and suppliers by PO count.' },
+  { id: 'group-finance', name: 'Group finance', blurb: 'Fiscal trend and invoiced comparisons by company.' },
+];
+
+export function PinnedReportsPanel({ areas, onOpen }) {
+  const list = Array.isArray(areas) && areas.length > 0
+    ? areas.map((area) => ({
+      id: area.id ?? area.name ?? area.title,
+      name: area.name ?? area.title ?? area.id,
+      blurb: area.blurb ?? area.description ?? '',
+    }))
+    : DEFAULT_AREAS;
+  return (
+    <section className="jo-panel" aria-label="Pinned reports" data-panel="pinned">
+      <div className="jo-between jo-panel-head">
+        <div>
+          <h2>Pinned reports</h2>
+          <p className="jo-muted">Your pinned and recently viewed reports live in My favourites. Star any report to keep it there.</p>
+        </div>
+        <div className="jo-actions">
+          <button type="button" className="jo-btn" onClick={() => onOpen?.('reports')}>
+            <Icon name="folder" /> All reports
+          </button>
+          <button type="button" className="jo-btn" onClick={() => onOpen?.('favourites')}>
+            <Icon name="star" /> My favourites
+          </button>
+        </div>
+      </div>
+      <div className="jo-areas" role="region" aria-label="Business areas">
+        <h3>Explore by business area</h3>
+        <div className="jo-area-grid">
+          {list.map((area) => (
+            <button type="button" className="jo-area" key={area.id} onClick={() => onOpen?.(`area:${area.id}`)}>
+              <span className="jo-area-name">{area.name}</span>
+              {area.blurb && <span className="jo-area-blurb"> {area.blurb}</span>}
+              <span className="jo-area-open">Open area <span aria-hidden="true">›</span><span className="visually-hidden"> overview</span></span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}

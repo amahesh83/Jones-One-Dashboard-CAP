@@ -329,6 +329,30 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
     identity_rows: identityRows, fi_adjustments: fiAdjustments, adjusted_controls: adjustedControls, card_text: DPC_CARD_TEXT };
 }
 
+/**
+ * The FI control gaps that make a group's reconciliation unavailable or leave FI money unaccounted for:
+ * `missing` names every group/account whose K (`awaiting_release`) or J (`retention_held`) control has no
+ * FI row (an explicit zero is a control; absent rows are not), and `unmatched` names every nonzero control
+ * total with no down-payment group for its company and currency. A zero control-only group is allowed.
+ */
+export function fiControlGaps(
+  groups: Array<Pick<DpcGroup, 'company' | 'currency' | 'reconciliation'>>,
+  fiControls: Row[],
+): { missing: string[]; unmatched: string[] } {
+  const accounts = ['awaiting_release', 'retention_held'] as const;
+  const missing: string[] = [];
+  for (const group of groups) for (const account of accounts) {
+    if (group.reconciliation[account].control === null) missing.push(`${group.company}/${group.currency}/${account}`);
+  }
+  const groupKeys = new Set(groups.map((group) => `${group.company}/${group.currency}`));
+  const unmatched: string[] = [];
+  for (const [key, total] of controlTotals(fiControls)) {
+    const [company, currency] = key.split('/');
+    if (compareDecimal(total, ZERO) !== 0 && !groupKeys.has(`${company}/${currency}`)) unmatched.push(key);
+  }
+  return { missing: [...new Set(missing)].sort(), unmatched: [...new Set(unmatched)].sort() };
+}
+
 function controlTotals(rows: Row[]): Map<string, Decimal> {
   const totals = new Map<string, Decimal>();
   for (const row of rows) {

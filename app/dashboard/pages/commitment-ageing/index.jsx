@@ -1,4 +1,4 @@
-import { ReportFrame } from '../../report-frame.jsx';
+import { ReportFrame, ReportSegmented } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { odataLiteral } from '../../report-rows.js';
@@ -37,14 +37,86 @@ const GROUP_ORDER = ['company_code', 'basis', 'currency', 'category', 'bucket'];
 const COVERAGE_ORDER_CLAUSE = COVERAGE_ORDER.join(',');
 const GROUP_ORDER_CLAUSE = GROUP_ORDER.join(',');
 
+const SLICE_FIELDS = [
+  { key: 'company_code', label: 'Company' },
+  { key: 'basis', label: 'Basis' },
+  { key: 'currency', label: 'Currency' },
+  { key: 'category', label: 'Category' },
+  { key: 'bucket', label: 'Age bucket' },
+];
+const SLICE_FIELD_KEYS = SLICE_FIELDS.map(({ key }) => key);
+const PINNED_KEY = 'jod-pinned-reports';
+const PINNED_LIMIT = 20;
+
+function readPinned(id) {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PINNED_KEY) ?? '[]');
+    return Array.isArray(parsed) && parsed.includes(id);
+  } catch {
+    return false;
+  }
+}
+
+function togglePinned(id) {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PINNED_KEY) ?? '[]');
+    const current = Array.isArray(parsed) ? parsed.filter((value) => typeof value === 'string') : [];
+    const next = current.includes(id)
+      ? current.filter((value) => value !== id)
+      : [...current, id].slice(-PINNED_LIMIT);
+    window.localStorage.setItem(PINNED_KEY, JSON.stringify(next));
+    return next.includes(id);
+  } catch {
+    return null;
+  }
+}
+
+function openScopePicker() {
+  if (typeof document === 'undefined') return;
+  const trigger = document.querySelector('.scope-summary, .scope-prompt');
+  if (trigger instanceof HTMLElement) trigger.click();
+}
+
+function uniqueValues(values) {
+  return [...new Set(values.filter((value) => typeof value === 'string' && value !== ''))].sort();
+}
+
+function withCurrent(values, current) {
+  const list = [...values];
+  if (typeof current === 'string' && current !== '' && !list.includes(current)) list.push(current);
+  return list;
+}
+
+function makeSliceLabel(slice) {
+  return SLICE_FIELD_KEYS
+    .map((key) => (slice && typeof slice[key] === 'string' ? slice[key] : ''))
+    .filter((value) => value !== '')
+    .join(' · ');
+}
+
+function groupsSlicePredicates(slice) {
+  if (!slice || typeof slice !== 'object') return [];
+  const predicates = [];
+  if (typeof slice.company_code === 'string' && /^[A-Za-z0-9]{1,4}$/.test(slice.company_code)) {
+    predicates.push(`company_code eq ${odataLiteral(slice.company_code)}`);
+  }
+  if (slice.basis === 'DOCUMENT' || slice.basis === 'LOCAL') {
+    predicates.push(`basis eq ${odataLiteral(slice.basis)}`);
+  }
+  if (typeof slice.currency === 'string' && /^[A-Z]{3}$/.test(slice.currency)) {
+    predicates.push(`currency eq ${odataLiteral(slice.currency)}`);
+  }
+  if (typeof slice.category === 'string' && /^[A-Za-z0-9_+.-]{1,40}$/.test(slice.category)) {
+    predicates.push(`category eq ${odataLiteral(slice.category)}`);
+  }
+  if (typeof slice.bucket === 'string' && /^[A-Za-z0-9_+.-]{1,24}$/.test(slice.bucket)) {
+    predicates.push(`bucket eq ${odataLiteral(slice.bucket)}`);
+  }
+  return predicates;
+}
+
 function groupsSliceFilter(slice) {
-  return [
-    `company_code eq ${odataLiteral(slice.company_code)}`,
-    `basis eq ${odataLiteral(slice.basis)}`,
-    `currency eq ${odataLiteral(slice.currency)}`,
-    `category eq ${odataLiteral(slice.category)}`,
-    `bucket eq ${odataLiteral(slice.bucket)}`,
-  ].join(' and ');
+  return groupsSlicePredicates(slice).join(' and ');
 }
 
 function listUrl(entity, companies, skip, version) {
@@ -239,7 +311,8 @@ function CoverageRows({ view, version, paged, onRefresh }) {
 }
 
 function GroupsRows({ view, version, slice, paged, onRefresh }) {
-  const filtered = Boolean(slice);
+  const filter = groupsSliceFilter(slice);
+  const filtered = filter !== '';
   return (
     <ReportRows
       ariaLabel="Commitment Ageing groups rows"
@@ -251,7 +324,7 @@ function GroupsRows({ view, version, slice, paged, onRefresh }) {
       service={SERVICE}
       entity="Groups"
       params={rowsParams(view.companies, version, GROUP_COLUMNS)}
-      basePredicates={filtered ? [groupsSliceFilter(slice)] : []}
+      basePredicates={filtered ? [filter] : []}
       sortSpec={GROUP_SORT}
       defaultSort={GROUP_DEFAULT_SORT}
       paged={paged}
@@ -395,6 +468,7 @@ function Page({ view }) {
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState('overview');
   const [slice, setSlice] = useState(null);
+  const [pinned, setPinned] = useState(() => readPinned('commitment-ageing'));
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
   const dataRef = useRef(null);
@@ -541,7 +615,28 @@ function Page({ view }) {
 
   function applySlice(partial) {
     if (snapshot?.version === null || snapshot?.version === undefined) return;
-    setSlice({ ...partial, version: snapshot.version, companies: view.companies });
+    const next = {};
+    for (const key of SLICE_FIELD_KEYS) {
+      if (typeof partial?.[key] === 'string' && partial[key] !== '') next[key] = partial[key];
+    }
+    if (!Object.keys(next).length) return;
+    setSlice({ ...next, version: snapshot.version, companies: view.companies, label: partial.label ?? makeSliceLabel(next) });
+    setTab('rows');
+  }
+
+  function applyGroupFilter(field, value) {
+    if (snapshot?.version === null || snapshot?.version === undefined) return;
+    const base = effectiveSlice ?? {};
+    const next = {};
+    for (const key of SLICE_FIELD_KEYS) {
+      const candidate = key === field ? value : base[key];
+      if (typeof candidate === 'string' && candidate !== '') next[key] = candidate;
+    }
+    if (!Object.keys(next).length) {
+      setSlice(null);
+      return;
+    }
+    setSlice({ ...next, version: snapshot.version, companies: view.companies, label: makeSliceLabel(next) });
     setTab('rows');
   }
 
@@ -555,9 +650,105 @@ function Page({ view }) {
     setReload((value) => value + 1);
   }
 
-  const versionChanged = isVersionConflict(error);
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const coverageRows = snapshot?.coverage ?? [];
+  const groupRows = snapshot?.groups ?? [];
+  const coverageCompanies = uniqueValues(coverageRows.map((row) => row.company_code));
+  const selectedCompanies = view.companies === 'all'
+    ? null
+    : uniqueValues(view.companies.split(',').map((code) => code.trim()).filter(Boolean));
+  const businessDates = uniqueValues(coverageRows.map((row) => row.business_date));
+  const asOfText = businessDates.length === 0
+    ? undefined
+    : businessDates.length === 1 ? businessDates[0] : `${businessDates.length} dates (${businessDates.join(', ')})`;
+  const versionChanged = isVersionConflict(error);
+  const unpublished = error?.code === 'SourceNotPublished';
+  const snapshotState = error
+    ? (versionChanged ? 'version-changed' : unpublished ? 'unpublished' : 'error')
+    : !snapshot ? 'loading' : snapshot.version === null ? 'no-activity' : 'ready';
+  const companyOptions = withCurrent(uniqueValues([
+    ...groupRows.map((row) => row.company_code),
+    ...coverageRows.map((row) => row.company_code),
+  ]), effectiveSlice?.company_code);
+  const currencyOptions = withCurrent(uniqueValues(groupRows.map((row) => row.currency)), effectiveSlice?.currency);
+  const categoryOptions = withCurrent(uniqueValues([
+    ...groupRows.map((row) => row.category),
+    ...coverageRows.flatMap((row) => String(row.categories ?? '').split(',').map((value) => value.trim())),
+  ]), effectiveSlice?.category);
+  const bucketOptions = withCurrent(uniqueValues(groupRows.map((row) => row.bucket)), effectiveSlice?.bucket);
+  const coverageItems = [];
+  if (snapshot) {
+    for (const row of coverageRows) {
+      coverageItems.push({
+        code: row.company_code,
+        state: 'ready',
+        stateLabel: 'Published snapshot',
+        detail: `As of ${row.business_date ?? 'not returned'} · ${row.time_zone ?? 'time zone not returned'} · look-back ${row.max_lookback_days ?? 'not returned'} days · ${row.included_lines ?? 'not returned'} included lines · metric ${row.metric_revision ?? 'not returned'}${row.lines_truncated ? ' · line list truncated' : ''}${row.lines_outside_window ? ` · ${row.lines_outside_window} outside-window lines` : ''}; categories ${row.categories ?? 'not returned'}, states ${row.included_states ?? 'not returned'}.`,
+      });
+    }
+    if (selectedCompanies && !snapshot.coverageMore) {
+      const seen = new Set(coverageRows.map((row) => row.company_code));
+      for (const code of selectedCompanies) {
+        if (!seen.has(code)) {
+          coverageItems.push({
+            code,
+            state: 'missing',
+            stateLabel: 'No coverage row returned',
+            detail: 'No coverage row was returned for this company in the selected scope; absence does not establish zero.',
+          });
+        }
+      }
+    }
+  } else if (!error && selectedCompanies) {
+    for (const code of selectedCompanies) {
+      coverageItems.push({ code, state: 'loading', stateLabel: 'Loading', detail: 'Waiting for the snapshot coverage read.' });
+    }
+  }
+  const coverageInfo = {
+    reporting: coverageCompanies.length,
+    ...(selectedCompanies ? { total: selectedCompanies.length } : {}),
+    note: `${snapshot && snapshot.version !== null ? `Snapshot version ${snapshot.version}. ` : ''}Coverage is per company as returned by the service; business_date, time_zone and max_lookback_days are shown as published and are never replaced by the host clock. Dashboard dates are not applied.${snapshot?.coverageMore ? ' Coverage rows continue beyond the first page.' : ''}${selectedCompanies ? '' : ' All accessible companies are selected; the total authorised company count is not returned, so only reporting companies are listed.'}`,
+    items: coverageItems,
+  };
+  const filtersDisabled = !snapshot || snapshot.version === null || snapshot.version === undefined;
+  const filterBar = (
+    <div className="commitment-ageing-filters" role="group" aria-label="Commitment Ageing filters">
+      <label className="commitment-ageing-filter">
+        <span>Company</span>
+        <select aria-label="Company" value={effectiveSlice?.company_code ?? ''} disabled={filtersDisabled}
+          onChange={(event) => applyGroupFilter('company_code', event.target.value)}>
+          <option value="">All selected</option>
+          {companyOptions.map((code) => <option key={code} value={code}>{code}</option>)}
+        </select>
+      </label>
+      <label className="commitment-ageing-filter">
+        <span>Currency</span>
+        <select aria-label="Currency" value={effectiveSlice?.currency ?? ''} disabled={filtersDisabled}
+          onChange={(event) => applyGroupFilter('currency', event.target.value)}>
+          <option value="">All currencies</option>
+          {currencyOptions.map((code) => <option key={code} value={code}>{code}</option>)}
+        </select>
+      </label>
+      <label className="commitment-ageing-filter">
+        <span>Category</span>
+        <select aria-label="Category" value={effectiveSlice?.category ?? ''} disabled={filtersDisabled}
+          onChange={(event) => applyGroupFilter('category', event.target.value)}>
+          <option value="">All categories</option>
+          {categoryOptions.map((code) => <option key={code} value={code}>{code}</option>)}
+        </select>
+      </label>
+      <label className="commitment-ageing-filter">
+        <span>Age bucket</span>
+        <select aria-label="Age bucket" value={effectiveSlice?.bucket ?? ''} disabled={filtersDisabled}
+          onChange={(event) => applyGroupFilter('bucket', event.target.value)}>
+          <option value="">All buckets</option>
+          {bucketOptions.map((code) => <option key={code} value={code}>{code}</option>)}
+        </select>
+      </label>
+      {effectiveSlice && <span className="commitment-ageing-slice-note">Age-bucket rows are filtered on the server; snapshot coverage is unchanged. Options come from the loaded snapshot rows.</span>}
+    </div>
+  );
   const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="commitment-ageing-error">
     {versionChanged ? 'The snapshot version changed while this report was loading, paging, or exporting. Previous values and export actions are withheld. '
       : `Commitment Ageing could not be loaded or exported: ${error.message}. `}
@@ -568,6 +759,7 @@ function Page({ view }) {
       <p className="commitment-ageing-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this age snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
+      <p>Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined across companies or currencies.</p>
       {snapshot && <p className="commitment-ageing-version">{snapshot.version === null ? 'No row version was returned for this empty scope; values and exports requiring a snapshot version are unavailable.' : `Data version ${snapshot.version}`}</p>}
     </section>
   );
@@ -583,8 +775,6 @@ function Page({ view }) {
         </section>
         <section className="commitment-ageing-section" aria-labelledby="commitment-ageing-groups-heading">
           <div className="commitment-ageing-section-heading"><h2 id="commitment-ageing-groups-heading">Open commitment by age bucket</h2></div>
-          <AgeBucketChart rows={snapshot.groups} more={snapshot.groupsMore} version={snapshot.version}
-            onSlice={(partial) => applySlice(partial)} />
           <p className="commitment-ageing-table-hint">Showing the first {PREVIEW_ROWS} loaded groups; the Rows tab shows every loaded group.</p>
           <p className="commitment-ageing-table-hint">Amounts and line counts remain separate by company, basis, currency, category, and bucket.</p>
           <GroupsRows key="overview-groups" view={view} version={snapshot.version} slice={null} paged={false} onRefresh={refreshReport} />
@@ -622,13 +812,85 @@ function Page({ view }) {
     </>
   );
 
+  const snapshotReady = snapshot && snapshot.version !== null && snapshot.version !== undefined;
+  const chartNode = snapshotReady ? (
+    <AgeBucketChart rows={snapshot.groups} more={snapshot.groupsMore} version={snapshot.version}
+      onSlice={(partial) => applySlice(partial)} />
+  ) : null;
+  const figureNode = snapshotReady ? (
+    <figure className="commitment-ageing-figure" aria-label="Commitment Ageing figure">
+      <p className="eyebrow">Snapshot in scope</p>
+      <p className="commitment-ageing-figure-value">{snapshot.groups.length} group rows loaded</p>
+      <p>Signed open commitment by whole-day age bucket. Amounts and line counts stay separate by company, basis, currency, category and bucket; no total is added across currencies or bases.</p>
+      <dl className="commitment-ageing-figure-facts">
+        <div><dt>Snapshot version</dt><dd>{snapshot.version}</dd></div>
+        <div><dt>Business date</dt><dd>{businessDates.length ? businessDates.join(', ') : 'Not returned'}</dd></div>
+        <div><dt>Coverage rows</dt><dd>{snapshot.coverage.length} loaded{snapshot.coverageMore ? ' (more may exist)' : ''}</dd></div>
+        <div><dt>Age buckets</dt><dd>{uniqueValues(snapshot.groups.map((row) => row.bucket)).join(', ') || 'None loaded'}</dd></div>
+      </dl>
+    </figure>
+  ) : null;
+  const resultCountNode = (
+    <span className="muted">
+      {snapshot
+        ? `Snapshot loaded rows: ${snapshot.groups.length} age-bucket groups · ${snapshot.coverage.length} coverage rows${effectiveSlice ? ' · age-bucket rows filtered on the Rows tab' : ''}`
+        : error ? 'No rows loaded for this selection.' : 'Loading Commitment Ageing snapshot…'}
+    </span>
+  );
+  const exportActionNode = snapshotReady ? (
+    <details className="report-frame-export-menu commitment-ageing-export-menu">
+      <summary className="btn primary sm">Export</summary>
+      <div className="commitment-ageing-export-menu-body panel">
+        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope and are pinned to snapshot version {snapshot.version}. A Rows age-bucket slice does not change the export.</p>
+        <Exports companies={view.companies} version={snapshot.version} generation={generationRef.current} onError={handleFailure} />
+      </div>
+    </details>
+  ) : null;
+
   return <div className="commitment-ageing">
     <style>{styles}</style>
     <ReportFrame
       ariaLabel="Commitment Ageing report"
-      eyebrow="Procurement / report"
+      reportTitle="Commitment Ageing"
+      backLabel="Back to Procurement"
+      backHref="#/area/procurement"
+      pinned={pinned}
+      onTogglePin={() => setPinned((current) => {
+        const next = togglePinned('commitment-ageing');
+        return next === null ? !current : next;
+      })}
       definition={COMMITMENT_AGEING_NOTES.definition}
+      definitionDetails={[
+        { label: 'Currency basis', text: 'Document and company local currency stay separate by company, basis, currency and category. Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined in the browser.' },
+        { label: 'Snapshot', text: 'Coverage returns business_date, time_zone, max_lookback_days and truncation; Groups hold open_commitment and lines by whole-day age bucket. The Lines entity exists but is not exposed on this page.' },
+      ]}
+      availableFilters={['company_code', 'basis', 'currency', 'category', 'bucket']}
       calculation={calculationLines(COMMITMENT_AGEING_NOTES)}
+      dateSemantics="as-of"
+      asOf={asOfText}
+      from={view.from}
+      to={view.to}
+      serviceState={snapshotState}
+      dataVersion={snapshot?.version ?? undefined}
+      serviceMessage={snapshot && snapshot.version === null ? 'No row version was returned for this scope; version-pinned rows and exports are unavailable.' : undefined}
+      companyLabel={companies}
+      onOpenCompanyPicker={openScopePicker}
+      periodControl={<>
+        <span className="tag report-frame-period">As-of snapshot · dashboard dates not applied</span>
+        <span className="commitment-ageing-header-basis">
+          <ReportSegmented ariaLabel="Currency basis" className="commitment-ageing-basis-segmented"
+            options={[
+              { value: '', label: 'All bases' },
+              { value: 'LOCAL', label: 'Company' },
+              { value: 'DOCUMENT', label: 'Document' },
+            ]}
+            value={effectiveSlice?.basis ?? ''}
+            onChange={(value) => applyGroupFilter('basis', value)} />
+        </span>
+      </>}
+      question="Which commitments have been open the longest?"
+      explanation="Open commitment is aged by whole UTC calendar days from the PO document date to the workspace business date, in whole-day buckets. Coverage and Groups publish as one snapshot version; a chart bar or filter re-queries Groups on the server while snapshot coverage stays unchanged."
+      coverage={coverageInfo}
       scopeBar={scopeBar}
       headline={(
         <span className="txt">
@@ -642,9 +904,15 @@ function Page({ view }) {
       slice={effectiveSlice}
       onSliceChange={onSliceChange}
       sliceLabel={effectiveSlice?.label}
-      filterBar={effectiveSlice ? (
-        <span className="commitment-ageing-slice-note">Age-bucket rows are filtered on the server by company, basis, currency, category and bucket. Snapshot coverage is unchanged.</span>
-      ) : null}
+      filterBar={filterBar}
+      chart={chartNode}
+      figure={figureNode}
+      resultCount={resultCountNode}
+      exportAction={exportActionNode}
+      explore={[
+        { key: 'open-commitment', label: 'Open Commitment', description: 'What value is still outstanding?', href: '#/report/open-commitment' },
+        { key: 'po-overview', label: 'PO Overview', description: 'Where are orders getting stuck?', href: '#/report/po-overview' },
+      ]}
       overview={overview}
       rows={rowsPanel}
       exports={exportsPanel}

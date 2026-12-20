@@ -5,8 +5,9 @@
 @impl    : './companies-service.ts'
 service CompaniesService {
   type Company {
-    code : String(4);
-    name : String;
+    code     : String(4);
+    name     : String;
+    currency : String(3); // local ISO currency from the published load; null when unavailable
   }
   // The caller's dashboard roles (full DASH_* names, in hierarchy order), for the UI admin gate.
   type MyAccess {

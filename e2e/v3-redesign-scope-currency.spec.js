@@ -16,6 +16,26 @@ async function mainText(page) {
   return (await page.locator('#main-content').innerText()).replace(/\u00a0/g, ' ');
 }
 
+// Wait until in-flight Home reads have settled so request-count assertions
+// measure only the dialog action under test.
+async function settleRequests(page, state) {
+  await expect.poll(async () => {
+    const count = state.requests.length;
+    await page.waitForTimeout(200);
+    return state.requests.length === count;
+  }, { message: 'Home requests settle' }).toBe(true);
+}
+
+async function isSelected(locator) {
+  return locator.evaluate((element) => {
+    const pressed = element.getAttribute('aria-pressed');
+    if (pressed !== null) return pressed === 'true';
+    const checked = element.getAttribute('aria-checked');
+    if (checked !== null) return checked === 'true';
+    return Boolean(element.checked);
+  });
+}
+
 test('Overview All: four indicators, activity, priorities, grouped money, company performance and coverage links', async ({ page }) => {
   await installAcceptanceRoutes(page);
   await openHome(page);
@@ -33,12 +53,11 @@ test('Overview All: four indicators, activity, priorities, grouped money, compan
   expect(indexes[2].at).toBeLessThan(indexes[3].at);
   // Company performance shows at most five companies; it never pools currencies into one total.
   const perf = page.getByRole('region', { name: /Company performance/i });
-  if (await perf.count()) {
-    const rows = await perf.locator('tbody tr').count();
-    expect(rows).toBeGreaterThan(0);
-    expect(rows).toBeLessThanOrEqual(5);
-    await expect(perf).toContainText(/overdue|No reported/i);
-  }
+  await expect(perf, 'Company performance region').toBeVisible();
+  const rows = await perf.locator('tbody tr').count();
+  expect(rows, 'Company performance rows').toBeGreaterThan(0);
+  expect(rows, 'Company performance rows cap').toBeLessThanOrEqual(5);
+  await expect(perf).toContainText(/overdue|No reported/i);
   expect(text).not.toMatch(/Group EUR\s*[:(]?\s*(?:EUR|€)?\s*\d/);
   await expect(page.getByText(/Group EUR unavailable/i).first()).toBeVisible();
   // Publication/coverage detail is reachable and pins/favourites are linked.
@@ -51,6 +70,7 @@ test('Overview single: IE01 then AE01 with the same period changes ISO and data;
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-01-31' });
   await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
   await expect.poll(() => state.requests.some((request) => decodeURIComponent(request.url).includes("companies='IE01'") || decodeURIComponent(request.url).includes('companies=IE01'))).toBe(true);
+  await expect(page.getByText(/100(?:\.00)?/).first(), 'IE01 invoiced amount loads').toBeVisible();
   let text = await mainText(page);
   expect(text).toContain('EUR');
   expect(text).toMatch(/100(?:\.00)?/);
@@ -62,16 +82,23 @@ test('Overview single: IE01 then AE01 with the same period changes ISO and data;
   expect(text).toMatch(/Open balance|Open Commitment/i);
 
   // Exact vs compact presentation reconciles to the same exact amount.
-  const exact = page.getByRole('button', { name: /^Exact$/ }).or(page.getByRole('radio', { name: /^Exact$/ }));
-  if (await exact.count()) {
-    await exact.first().click();
-    expect(await mainText(page)).toMatch(/100\.00/);
-    await page.getByRole('button', { name: /^Compact$/ }).or(page.getByRole('radio', { name: /^Compact$/ })).first().click();
-  }
+  const exact = page.getByRole('button', { name: /^Exact$/ }).or(page.getByRole('radio', { name: /^Exact$/ })).first();
+  const compact = page.getByRole('button', { name: /^Compact$/ }).or(page.getByRole('radio', { name: /^Compact$/ })).first();
+  await expect(exact, 'Exact presentation control').toBeVisible();
+  await expect(exact).toBeEnabled();
+  await expect(compact, 'Compact presentation control').toBeVisible();
+  await expect(compact).toBeEnabled();
+  await exact.click();
+  await expect.poll(() => isSelected(exact)).toBe(true);
+  expect(await mainText(page)).toMatch(/100\.00/);
+  await compact.click();
+  await expect.poll(() => isSelected(compact)).toBe(true);
+  expect(await mainText(page)).toMatch(/100\.00/);
 
   // Same period, second company: data and ISO change, no combined EUR/AED amount.
   await chooseScope(page, { companies: ['AE01'], from: '2026-01-01', to: '2026-01-31' });
   await expect.poll(() => state.requests.some((request) => decodeURIComponent(request.url).includes("companies='AE01'") || decodeURIComponent(request.url).includes('companies=AE01'))).toBe(true);
+  await expect(page.getByText(/200(?:\.00)?/).first(), 'AE01 invoiced amount loads').toBeVisible();
   text = await mainText(page);
   expect(text).toContain('AED');
   expect(text).toMatch(/200(?:\.00)?/);
@@ -84,6 +111,9 @@ test('Same ISO: two additive EUR publishers plus one unpublished show coverage 2
   await openHome(page);
   await chooseScope(page, { companies: ['EU02', 'EU03', 'EU04'] });
   await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByText(/100(?:\.00)?/).first(), 'EU02 invoiced amount loads').toBeVisible();
+  await expect(page.getByText(/200(?:\.00)?/).first(), 'EU03 invoiced amount loads').toBeVisible();
+  await expect(page.getByText(/EU04/).first(), 'EU04 listed as not published').toBeVisible();
   const text = await mainText(page);
   expect(text).toMatch(/2\s*(?:\/|of)\s*3/);
   expect(text).toMatch(/partial/i);
@@ -100,6 +130,8 @@ test('Mixed: EUR 100 and AED 200 never render a combined 300; ISO chips change o
   await openHome(page);
   await chooseScope(page, { companies: ['IE01', 'AE01'] });
   await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByText(/100(?:\.00)?/).first(), 'IE01 invoiced amount loads').toBeVisible();
+  await expect(page.getByText(/200(?:\.00)?/).first(), 'AE01 invoiced amount loads').toBeVisible();
   let text = await mainText(page);
   expect(text).not.toMatch(/\b300(?:\.\d+)?\b/);
   expect(text).not.toMatch(/(?:total|combined)[^\n]{0,30}(?:EUR|AED)[^\n]{0,20}\d+\s*(?:EUR|AED)/i);
@@ -113,13 +145,14 @@ test('Mixed: EUR 100 and AED 200 never render a combined 300; ISO chips change o
 
   // Selecting an ISO chip keeps the global company scope and changes only applicable chart/rows.
   const aedChip = page.getByRole('button', { name: /\bAED\b/ }).first();
-  if (await aedChip.count()) {
-    await aedChip.click();
-    text = await mainText(page);
-    expect(text).not.toMatch(/\b300(?:\.\d+)?\b/);
-    expect(text).toContain('AED');
-    expect(text).toMatch(/200(?:\.00)?/);
-  }
+  await expect(aedChip, 'AED currency chip').toBeVisible();
+  await expect(aedChip).toBeEnabled();
+  await aedChip.click();
+  await expect.poll(() => isSelected(aedChip)).toBe(true);
+  text = await mainText(page);
+  expect(text).not.toMatch(/\b300(?:\.\d+)?\b/);
+  expect(text).toContain('AED');
+  expect(text).toMatch(/200(?:\.00)?/);
   // The selected company set did not change and no conversion request was made.
   expect(state.conversionRequests).toEqual([]);
   await expect(page.getByText(/Synthetic Dirham Company One|AE01/).first()).toBeVisible();
@@ -132,16 +165,16 @@ test('Group EUR: local EUR selection keeps Group EUR unavailable with a reason a
   const text = await mainText(page);
   expect(text).toMatch(/Group EUR unavailable/i);
   expect(text).toMatch(/no approved|conversion|not convert|never converted/i);
-  const groupEur = page.getByRole('radio', { name: /Group EUR/i }).or(page.getByRole('checkbox', { name: /Group EUR/i }));
-  if (await groupEur.count()) await expect(groupEur.first()).toBeDisabled();
+  await expect(page.getByRole('radio', { name: /Group EUR/i }).or(page.getByRole('checkbox', { name: /Group EUR/i }))).toHaveCount(0);
   expect(state.conversionRequests).toEqual([]);
   const dialog = await openScopePicker(page);
   const reason = dialog.getByText(/Group EUR unavailable/i).or(dialog.getByText(/no approved server-side conversion/i));
   await expect(reason.first()).toBeVisible();
-  if (await dialog.getByRole('radio', { name: /Group EUR/i }).count()) {
-    await expect(dialog.getByRole('radio', { name: /Group EUR/i })).toBeDisabled();
-  }
+  const groupEur = dialog.getByRole('radio', { name: /Group EUR/i }).or(dialog.getByRole('checkbox', { name: /Group EUR/i })).first();
+  await expect(groupEur, 'Group EUR option in the scope dialog').toBeVisible();
+  await expect(groupEur).toBeDisabled();
   await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
   expect(text).not.toMatch(/Group EUR\s*[:(]?\s*(?:EUR\s*)?\d/);
 });
 
@@ -150,6 +183,7 @@ test('Drawer (company picker): draft isolated, search matches code/name/currency
   await openHome(page);
   // Start with IE01 applied so Cancel/Escape have something to keep.
   await chooseScope(page, { companies: ['IE01'] });
+  await settleRequests(page, state);
   const before = state.requests.length;
   let dialog = await openScopePicker(page);
   // No unauthorised company is listed (the fixture only authorises ACCEPTANCE_COMPANIES).
@@ -167,7 +201,7 @@ test('Drawer (company picker): draft isolated, search matches code/name/currency
   await search.fill('Dirham');
   await expect(dialog.getByRole('checkbox', { name: /AE01/ })).toBeVisible();
   await expect(dialog.getByRole('checkbox', { name: /IE01/ })).toHaveCount(0);
-  await expect(dialog.getByText(/1 selected|IE01/).first()).toBeVisible();
+  await expect(dialog.getByText(/1 (?:of \d+ )?selected/i).first()).toBeVisible();
   await search.fill('');
 
   // Draft changes do not fetch data; Apply is disabled at zero selection.
@@ -213,7 +247,9 @@ test('Document: select Document inside Invoiced then return Home; basis, scope a
   const dialog = await openScopePicker(page);
   await dialog.getByRole('checkbox', { name: /IE01/ }).first().check();
   const documentBasis = dialog.getByRole('radio', { name: /Document currency/i });
-  if (await documentBasis.count()) await documentBasis.check();
+  await expect(documentBasis, 'Document currency option in Invoiced').toBeVisible();
+  await expect(documentBasis).toBeEnabled();
+  await documentBasis.check();
   await dialog.getByRole('button', { name: /^(Apply|Show)/i }).last().click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText(/Document currency|Document/).first()).toBeVisible();
@@ -221,11 +257,10 @@ test('Document: select Document inside Invoiced then return Home; basis, scope a
   const summaryCall = state.requests.find((request) => request.url.includes('/invoiced/summary('));
   expect(summaryCall, 'Invoiced summary requested').toBeTruthy();
   const exportsTab = page.getByRole('tab', { name: 'Exports' });
-  if (await exportsTab.count()) {
-    await exportsTab.click();
-    await expect(page.getByRole('button', { name: /Export CSV/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Export Excel/i })).toBeVisible();
-  }
+  await expect(exportsTab, 'Invoiced Exports tab').toBeVisible();
+  await exportsTab.click();
+  await expect(page.getByRole('button', { name: /Export CSV/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Export Excel/i })).toBeVisible();
   // Returning Home restores the dashboard (local) basis; no document basis control on Home.
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
   await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
@@ -244,12 +279,13 @@ test('Periods: invalid/reversed dates cannot apply; as-of reports say Not applie
   const state = await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['IE01'] });
-  const requestCount = state.requests.length;
+  await settleRequests(page, state);
   const dialog = await openScopePicker(page);
   await dialog.getByLabel(/^Period$|Reporting period/i).first().selectOption({ label: 'Custom' });
   await dialog.getByLabel(/Posted from|^From$/i).first().fill('2026-02-01');
   await dialog.getByLabel(/Posted to|^To$/i).first().fill('2026-01-31');
   await expect(dialog.getByRole('alert').or(dialog.getByText(/on or before/i))).toBeVisible();
+  const requestCount = state.requests.length;
   await dialog.getByRole('button', { name: /^(Apply|Show)/i }).last().click();
   await expect(dialog).toBeVisible();
   expect(state.requests.length).toBe(requestCount);
@@ -282,7 +318,10 @@ test('Currency precision: tiny signed, reversal, large exact amount and true zer
   await expect(page.getByRole('dialog')).toHaveCount(0);
   // Rows carry the exact server text: no rounding of -0.001 to zero and no Number coercion of the large value.
   const rowsTab = page.getByRole('tab', { name: 'Rows' });
-  if (await rowsTab.count()) await rowsTab.click();
+  await expect(rowsTab, 'Invoiced Rows tab').toBeVisible();
+  await rowsTab.click();
+  const tinyRow = page.locator('tr', { hasText: '-0.001' }).first();
+  await expect(tinyRow, 'precision line rows finish loading').toBeVisible();
   const text = await mainText(page);
   expect(text).toContain('0.001');
   expect(text).toContain('-0.001');
@@ -290,8 +329,6 @@ test('Currency precision: tiny signed, reversal, large exact amount and true zer
   expect(text).toContain('9007199254740993.125');
   expect(text).toMatch(/-250\.000/);
   // Compact presentation never turns the small signed value into an apparent zero.
-  const tinyRow = page.locator('tr', { hasText: '-0.001' }).first();
-  await expect(tinyRow).toBeVisible();
   expect(await tinyRow.innerText()).not.toMatch(/(^|\s)0\.00(\s|$)/);
 
   // Zero denominator: no reported orders means no rate (dash / explanation), never 0% or 0.0%.
@@ -300,8 +337,11 @@ test('Currency precision: tiny signed, reversal, large exact amount and true zer
   await emptyPage.goto('/');
   await expect(emptyPage.locator('#main-content')).toBeVisible();
   await chooseScope(emptyPage, { companies: ['IE01'] });
+  await expect.poll(async () => (await emptyPage.locator('#main-content').innerText()).includes('Checking publication'), {
+    message: 'empty scope finishes loading before reading its state',
+  }).toBe(false);
   const emptyText = (await emptyPage.locator('#main-content').innerText()).replace(/\u00a0/g, ' ');
-  expect(emptyText).not.toMatch(/\b0(?:\.0+)?%/);
+  expect(emptyText).not.toMatch(/(?<![\d.])0(?:\.0+)?%/);
   expect(emptyText).toMatch(/—|No reported|No activity|Not published/i);
   await emptyPage.close();
 });

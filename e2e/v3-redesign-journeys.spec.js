@@ -101,8 +101,9 @@ test('Favourites: star/unstar persists across reload, keeps pinned and recent di
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   // Star the report from the report header.
-  const star = page.getByRole('button', { name: /star|favourite|pin/i }).first();
-  await expect(star).toBeVisible();
+  const star = page.getByRole('button', { name: /^(Pin|Unpin) Invoiced$/i }).first();
+  await expect(star, 'Report favourite star control').toBeVisible();
+  await expect(star).toBeEnabled();
   await star.click();
   await page.evaluate(() => { globalThis.location.hash = '#/favourites'; });
   await expect(page.getByRole('heading', { name: 'My favourites', level: 1 })).toBeVisible();
@@ -124,19 +125,20 @@ test('Favourites: star/unstar persists across reload, keeps pinned and recent di
   text = await mainText(page);
   const pinned = page.getByRole('region', { name: /Pinned/i });
   const recent = page.getByRole('region', { name: /Recently viewed/i });
-  if (await pinned.count() && await recent.count()) {
-    await expect(pinned).toContainText('Invoiced');
-    await expect(recent).toContainText('PO Overview');
-  } else {
-    expect(text).toMatch(/PO Overview/);
-  }
+  await expect(pinned, 'Pinned favourites region').toBeVisible();
+  await expect(recent, 'Recently viewed region').toBeVisible();
+  await expect(pinned).toContainText('Invoiced');
+  await expect(recent).toContainText('PO Overview');
   // Unstar from the report and check it disappears from pinned, not into Recent duplicates.
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
-  const unfav = page.getByRole('button', { name: /star|favourite|pin/i }).first();
+  const unfav = page.getByRole('button', { name: /^(Pin|Unpin) Invoiced$/i }).first();
+  await expect(unfav, 'Report favourite toggle').toBeVisible();
+  await expect(unfav).toBeEnabled();
   await unfav.click();
   await page.evaluate(() => { globalThis.location.hash = '#/favourites'; });
   const after = page.getByRole('region', { name: /Pinned/i });
-  if (await after.count()) await expect(after).not.toContainText('Invoiced');
+  await expect(after, 'Pinned region after unstar').toBeVisible();
+  await expect(after).not.toContainText('Invoiced');
 });
 
 test('Chart drill: January opens Invoiced Rows with company, month slice, version and chip; Clear and Back restore context', async ({ page }) => {
@@ -148,9 +150,13 @@ test('Chart drill: January opens Invoiced Rows with company, month slice, versio
   const january = page.getByRole('button', { name: /2026\s*\/\s*01|January 2026|Jan 2026/i }).first();
   await expect(january).toBeVisible();
   await january.click();
-  const inspect = page.getByRole('link', { name: /Inspect invoice|View invoice|Invoiced rows|Open Invoiced/i })
-    .or(page.getByRole('button', { name: /Inspect invoice|View invoice|Invoiced rows|Open Invoiced/i }));
-  if (await inspect.count()) await inspect.first().click();
+  const monthDialog = page.getByRole('dialog').first();
+  await expect(monthDialog, 'January month detail dialog').toBeVisible();
+  const inspect = monthDialog.getByRole('link', { name: /Inspect invoice|View invoice|Invoiced rows|Open Invoiced/i })
+    .or(monthDialog.getByRole('button', { name: /Inspect invoice|View invoice|Invoiced rows|Open Invoiced/i })).first();
+  await expect(inspect, 'Inspect invoice rows action').toBeVisible();
+  await expect(inspect).toBeEnabled();
+  await inspect.click();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
   await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('#/report/invoiced');
   await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('month=2026-01');
@@ -171,14 +177,13 @@ test('Chart drill: January opens Invoiced Rows with company, month slice, versio
 
   // Applicable detail drawer opens from the row and Escape returns focus.
   const rowButton = page.getByRole('button', { name: /Details for document|DD-IE01-2026-0001/i }).first();
-  if (await rowButton.count()) {
-    await rowButton.click();
-    const drawer = page.getByRole('dialog', { name: /Invoice line details|details/i }).first();
-    await expect(drawer).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(drawer).toHaveCount(0);
-    await expect(rowButton).toBeFocused();
-  }
+  await expect(rowButton, 'Invoiced row detail trigger').toBeVisible();
+  await rowButton.click();
+  const drawer = page.getByRole('dialog', { name: /Invoice line details|details/i }).first();
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(rowButton).toBeFocused();
 
   // Clear month keeps company and global range while removing only the month filter.
   await chip.click();
@@ -190,9 +195,17 @@ test('Chart drill: January opens Invoiced Rows with company, month slice, versio
       && filter.includes('posting_date le 2026-02-28') && !filter.includes('2026-01-31');
   })).toBe(true);
 
-  // Back returns Home with the same applied scope and period.
+  // Back returns Home with the same applied scope and period (Clear slice may add a history entry).
+  const atHomeHash = async () => {
+    const hash = await page.evaluate(() => globalThis.location.hash);
+    return hash === '#/home' || hash === '';
+  };
   await page.goBack();
-  await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/home');
+  if (!(await atHomeHash())) {
+    await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('#/report/invoiced');
+    await page.goBack();
+  }
+  await expect.poll(atHomeHash).toBe(true);
   await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
   const barText = await page.getByRole('region', { name: /Report filters/i }).or(page.locator('.scopeband')).first().innerText();
   expect(barText).toMatch(/IE01/);

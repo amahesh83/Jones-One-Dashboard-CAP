@@ -7,7 +7,9 @@
 // Route mocks are installed per page; unmatched reads return 424 so a spec can
 // never accidentally fall through to another dataset or write path.
 import { Buffer } from 'node:buffer';
+import { crc32, inflateRawSync } from 'node:zlib';
 import { expect } from '@playwright/test';
+import { toCsv, toXlsx } from '../srv/files.ts';
 
 export const DECIMALS = { AED: 2, BHD: 3, EUR: 2, GBP: 2, JPY: 0, JOD: 3, USD: 2 };
 
@@ -27,25 +29,42 @@ export const ACCEPTANCE_COMPANIES = [
 
 const scale = 6;
 
+// Exact decimal text -> integer at `scale` places. Unsupported precision is
+// rejected, never truncated: a seven-place or malformed synthetic amount is a
+// fixture error rather than silently altered money.
 function toScaled(text) {
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(text));
-  if (!match) throw new Error(`Not a plain decimal: ${text}`);
-  const fraction = (match[3] ?? '').slice(0, scale).padEnd(scale, '0');
-  const value = BigInt(`${match[2]}${fraction}`);
-  return match[1] === '-' ? -value : value;
+  const shown = String(text);
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(shown);
+  if (!match) throw new Error(`Not a plain decimal: ${shown}`);
+  const fraction = match[3] ?? '';
+  if (fraction.length > scale) {
+    throw new Error(`Unsupported decimal precision (more than ${scale} places): ${shown}`);
+  }
+  const value = BigInt(`${match[2]}${fraction.padEnd(scale, '0')}`);
+  return match[1] === '-' && value !== 0n ? -value : value;
 }
 
 export function addExact(left, right) {
   return toScaled(left) + toScaled(right);
 }
 
+// Integer at `scale` places -> exact text in the currency's own places. The
+// value must fit those places; trailing zeros beyond the currency scale are
+// harmless, any non-zero digit there is refused rather than rounded.
 function fixedScaled(value, currency) {
-  const places = DECIMALS[currency] ?? 2;
-  const digits = value.toString().replace('-', '').padStart(scale + 1, '0');
+  const places = DECIMALS[currency];
+  if (places === undefined) throw new Error(`Unknown currency scale: ${currency}`);
+  const negative = value < 0n;
+  const digits = (negative ? -value : value).toString().padStart(scale + 1, '0');
   const whole = digits.slice(0, digits.length - scale);
-  const fraction = digits.slice(digits.length - scale).slice(0, places);
-  const sign = value < 0n ? '-' : '';
-  return places ? `${sign}${whole}.${fraction}` : `${sign}${whole}`;
+  const fraction = digits.slice(digits.length - scale);
+  const kept = fraction.slice(0, places);
+  const rest = fraction.slice(places);
+  if (rest && /[1-9]/.test(rest)) {
+    throw new Error(`Amount exceeds ${currency} precision (${places} decimal places)`);
+  }
+  const text = places ? `${whole}.${kept}` : whole;
+  return `${negative ? '-' : ''}${text}`;
 }
 
 export function exactTotal(amounts, currency) {
@@ -89,13 +108,159 @@ export function precisionInvoiceLines() {
   ];
 }
 
+// ---- Invoiced export fixture: the service's own CSV/XLSX writers ------------
+
+// Column contract of InvoicedService.Lines (srv/invoiced-service.cds @jod.export.columns).
+export const INVOICED_EXPORT_COLUMNS = [
+  ['company_code', 'text'], ['posting_date', 'text'], ['document_key', 'text'], ['line_key', 'text'],
+  ['origin', 'text'], ['event_kind', 'text'], ['net_document', 'amount'], ['currency_document', 'text'],
+  ['net_local', 'amount'], ['currency_local', 'text'], ['reversal_document', 'text'], ['reversal_line', 'text'],
+];
+
+// Builds the genuine export bytes and its workbook sheet from the fixture state.
+// Amounts are encoded in their currency's own places with exact decimal
+// arithmetic; scope, sort order and posting-date bounds match the service.
+export function invoicedExport(state, args = {}) {
+  const codes = selectedCodes(args.companies ?? 'all', state);
+  const authorised = new Set(state.companies.map((company) => company.code));
+  const refused = codes.some((code) => !authorised.has(code));
+  const from = args.date_from ?? '';
+  const to = args.date_to ?? '';
+  const format = args.format ?? 'csv';
+  if (format !== 'csv' && format !== 'xlsx') throw new Error(`Unsupported export format: ${format}`);
+  const lines = refused ? [] : state.lines
+    .filter((row) => codes.includes(row.company_code))
+    .filter((row) => !from || row.posting_date >= from)
+    .filter((row) => !to || row.posting_date <= to)
+    .slice()
+    .sort((a, b) => [a.company_code, a.posting_date, a.document_key, a.line_key].join('\u0000')
+      .localeCompare([b.company_code, b.posting_date, b.document_key, b.line_key].join('\u0000')));
+  const rows = lines.map((row) => ({
+    company_code: row.company_code,
+    posting_date: row.posting_date,
+    document_key: row.document_key,
+    line_key: row.line_key,
+    origin: row.origin,
+    event_kind: row.event_kind,
+    net_document: fixedScaled(toScaled(row.net_document), row.currency_document),
+    currency_document: row.currency_document,
+    net_local: fixedScaled(toScaled(row.net_local), row.currency_local),
+    currency_local: row.currency_local,
+    reversal_document: row.reversal_document ?? '',
+    reversal_line: row.reversal_line ?? '',
+  }));
+  const about = [
+    ['product', 'Jones One Dashboard'],
+    ['view', 'Invoiced rows'],
+    ['definition', 'Signed, net of tax, credits and reversals netted, by posting date. No total across currencies.'],
+    ['data_version', String(state.version)],
+    ['companies', codes.join(' ')],
+    ['companies_not_published', codes.filter((code) => state.unpublished.includes(code)).join(' ') || 'none'],
+    ['posting_dates', from ? `${from} to ${to || from}` : 'all'],
+    ['company_names', 'withheld'],
+    ['exported_at', '2026-01-01T00:00:00.000Z'],
+    ['exported_by', 'synthetic-fixture'],
+    ['row_count', String(rows.length)],
+    ['status', 'unaudited management information'],
+  ];
+  const sheet = { columns: INVOICED_EXPORT_COLUMNS, rows, about };
+  return {
+    refused,
+    format,
+    sheet,
+    filename: `jod_invoiced_v${state.version}.${format}`,
+    contentType: format === 'xlsx'
+      ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      : 'text/csv; charset=utf-8',
+    bytes: format === 'xlsx' ? toXlsx(sheet) : toCsv(sheet),
+  };
+}
+
+function decodeXml(text) {
+  return text.replace(/&(lt|gt|quot|apos|amp|#13);/g, (_, entity) => ({
+    lt: '<', gt: '>', quot: '"', apos: "'", amp: '&', '#13': '\r',
+  })[entity]);
+}
+
+function zipEntries(bytes) {
+  const buffer = Buffer.from(bytes);
+  const end = buffer.lastIndexOf(Buffer.from('PK\u0005\u0006', 'latin1'));
+  if (end < 0) throw new Error('Not a ZIP workbook: no end-of-central-directory record');
+  const count = buffer.readUInt16LE(end + 10);
+  let at = buffer.readUInt32LE(end + 16);
+  const files = {};
+  for (let index = 0; index < count; index += 1) {
+    if (buffer.readUInt32LE(at) !== 0x02014b50) throw new Error('Malformed ZIP central directory');
+    const method = buffer.readUInt16LE(at + 10);
+    const checksum = buffer.readUInt32LE(at + 16);
+    const size = buffer.readUInt32LE(at + 20);
+    const nameLength = buffer.readUInt16LE(at + 28);
+    const extraLength = buffer.readUInt16LE(at + 30);
+    const commentLength = buffer.readUInt16LE(at + 32);
+    const local = buffer.readUInt32LE(at + 42);
+    const name = buffer.toString('utf8', at + 46, at + 46 + nameLength);
+    if (buffer.readUInt32LE(local) !== 0x04034b50) throw new Error('Malformed ZIP local header');
+    const localName = buffer.readUInt16LE(local + 26);
+    const localExtra = buffer.readUInt16LE(local + 28);
+    const start = local + 30 + localName + localExtra;
+    const packed = buffer.subarray(start, start + size);
+    const raw = method === 0 ? packed : method === 8 ? inflateRawSync(packed) : null;
+    if (!raw) throw new Error(`Unsupported ZIP compression method ${method}`);
+    if (crc32(raw) !== checksum) throw new Error(`ZIP checksum mismatch for ${name}`);
+    files[name] = raw.toString('utf8');
+    at += 46 + nameLength + extraLength + commentLength;
+  }
+  return files;
+}
+
+function rowCells(xml) {
+  return [...xml.matchAll(/<c(?:\s[^>]*)?(?:\/>|>([\s\S]*?)<\/c>)/g)].map((match) => {
+    const inner = match[1] ?? '';
+    const value = /<v>([\s\S]*?)<\/v>/.exec(inner)?.[1]
+      ?? /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/.exec(inner)?.[1];
+    return value === undefined ? '' : decodeXml(value);
+  });
+}
+
+// Opens an XLSX package as a workbook: verifies the OOXML parts, resolves the
+// workbook relationships and reads each worksheet's rows and typed cell text.
+export function readXlsxWorkbook(bytes) {
+  const files = zipEntries(bytes);
+  for (const part of ['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels']) {
+    if (!files[part]) throw new Error(`Workbook is missing ${part}`);
+  }
+  if (!/spreadsheetml/.test(files['[Content_Types].xml'])
+    || !/spreadsheetml\.sheet\.main\+xml/.test(files['[Content_Types].xml'])) {
+    throw new Error('Workbook content types do not declare a spreadsheet');
+  }
+  const targets = {};
+  for (const match of files['xl/_rels/workbook.xml.rels'].matchAll(/<Relationship\s+([^>]*?)\/>/g)) {
+    const id = /Id="([^"]*)"/.exec(match[1])?.[1];
+    const target = /Target="([^"]*)"/.exec(match[1])?.[1];
+    if (id && target) targets[id] = target;
+  }
+  const sheets = [...files['xl/workbook.xml'].matchAll(/<sheet\s+([^>]*?)\/>/g)].map((match) => {
+    const name = decodeXml(/name="([^"]*)"/.exec(match[1])?.[1] ?? '');
+    const id = /r:id="([^"]*)"/.exec(match[1])?.[1];
+    const target = targets[id];
+    if (!target) throw new Error(`Workbook sheet ${name} has no worksheet relationship`);
+    const part = target.startsWith('/') ? target.slice(1) : `xl/${target}`;
+    const xml = files[part];
+    if (!xml || !/<worksheet\b/.test(xml)) throw new Error(`Workbook part ${part} is not a worksheet`);
+    const rows = [...xml.matchAll(/<row(?:\s[^>]*)?>([\s\S]*?)<\/row>/g)].map((row) => rowCells(row[1]));
+    return { name, part, rows };
+  });
+  if (!sheets.length) throw new Error('Workbook declares no worksheets');
+  return { files, sheets };
+}
+
 export function parseCallArgs(url) {
   const decoded = decodeURIComponent(url);
   const open = decoded.indexOf('(', decoded.indexOf('/odata/v4/'));
   const close = decoded.indexOf(')', open);
   const args = {};
   if (open !== -1 && close !== -1) {
-    for (const match of decoded.slice(open + 1, close).matchAll(/(\w+)=([^,]+)/g)) {
+    for (const match of decoded.slice(open + 1, close).matchAll(/(\w+)=('(?:[^']|'')*'|[^,]*)/g)) {
       let value = match[2].trim();
       if (value.startsWith("'") && value.endsWith("'")) value = value.slice(1, -1);
       args[match[1]] = value;
@@ -303,20 +468,11 @@ export async function installAcceptanceRoutes(page, options = {}) {
       if (expected && expected !== String(state.version)) {
         return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
       }
-      const format = args.format ?? 'csv';
-      if (format === 'xlsx') {
-        return route.fulfill({
-          status: 200, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          body: Buffer.from('PK\u0003\u0004 synthetic workbook placeholder'),
-          headers: { 'content-disposition': `attachment; filename="jod_invoiced_v${state.version}.xlsx"` },
-        });
-      }
-      const text = ['company_code,posting_date,document_key,line_key,origin,event_kind,net_document,currency_document,net_local,currency_local',
-        ...state.lines.map((row) => [row.company_code, row.posting_date, row.document_key, row.line_key, row.origin, row.event_kind, row.net_document, row.currency_document, row.net_local, row.currency_local].join(',')),
-      ].join('\n');
+      const exported = invoicedExport(state, args);
+      if (exported.refused) return odataError(route, 403, 'Forbidden', 'Company scope is not permitted');
       return route.fulfill({
-        status: 200, contentType: 'text/csv', body: text,
-        headers: { 'content-disposition': `attachment; filename="jod_invoiced_v${state.version}.csv"` },
+        status: 200, contentType: exported.contentType, body: exported.bytes,
+        headers: { 'content-disposition': `attachment; filename="${exported.filename}"` },
       });
     }
     if (decoded.includes('/paid/summary(')) return json(route, simpleSummary(state, parseCallArgs(route.request().url()), {}));

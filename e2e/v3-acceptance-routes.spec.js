@@ -1,8 +1,8 @@
 // V3 redesign acceptance: every report and reference route opens by direct URL
 // with its title and export eligibility; no report is lost or duplicated.
-// Acceptance.csv ids proven here: the report/reference route rows 33-50 and
-// the export availability part of rows 55-66. Admin route rows 51-54 are proven
-// in v3-redesign-admin-prefs.spec.js.
+// Acceptance.csv ids proven here: All reports, the report/reference route rows
+// 33-50 and the export availability part of rows 55-66. Admin route rows 51-54
+// are proven in v3-redesign-admin-prefs.spec.js.
 import { expect, test } from '@playwright/test';
 import { installAcceptanceRoutes, chooseScope } from './v3-fixtures.js';
 
@@ -71,19 +71,20 @@ test('all five area tiles and the All reports library expose each report once in
     expect(occurrences, `library entry ${route.title}`).toBeGreaterThanOrEqual(1);
   }
   // Search in the library finds by question and title and opens the report.
-  const search = page.getByRole('textbox', { name: /search|find a report/i }).first();
-  if (await search.count()) {
-    await search.fill('Which invoices came through without a PO?');
-    await expect(page.getByRole('button', { name: /Invoiced/ }).or(page.getByRole('link', { name: /Invoiced/ })).first()).toBeVisible();
-  }
+  const search = page.getByRole('textbox', { name: /search|find a report/i })
+    .or(page.getByRole('searchbox', { name: /search|find a report/i })).first();
+  await expect(search, 'All reports library search').toBeVisible();
+  await expect(search).toBeEnabled();
+  await search.fill('Which invoices came through without a PO?');
+  await expect(page.getByRole('button', { name: /Invoiced/ }).or(page.getByRole('link', { name: /Invoiced/ })).first()).toBeVisible();
   // Five area tiles navigate to the matching area route.
   for (const [area, id] of [['Procurement', 'procurement'], ['Finance & Payables', 'payables'],
     ['Projects & Margins', 'projects'], ['Suppliers', 'suppliers'], ['Group finance', 'group-finance']]) {
     await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
     const tile = page.getByRole('button', { name: new RegExp(area) }).or(page.getByRole('link', { name: new RegExp(area) })).first();
-    if (await tile.count()) {
-      await tile.click();
-      await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe(`#/area/${id}`);
-    }
+    await expect(tile, `library area tile ${area}`).toBeVisible();
+    await expect(tile).toBeEnabled();
+    await tile.click();
+    await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe(`#/area/${id}`);
   }
 });

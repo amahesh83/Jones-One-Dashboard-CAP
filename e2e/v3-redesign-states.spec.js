@@ -3,7 +3,7 @@
 // Acceptance.csv ids proven here: Availability, Race, Exports, Downloads.
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { installAcceptanceRoutes, chooseScope, openScopePicker } from './v3-fixtures.js';
+import { installAcceptanceRoutes, chooseScope, openScopePicker, readXlsxWorkbook } from './v3-fixtures.js';
 
 async function mainText(page) {
   return (await page.locator('#main-content').innerText()).replace(/\u00a0/g, ' ');
@@ -218,8 +218,13 @@ test('Exports: export dialog states scope/version/limit, downloads genuine CSV/X
   await dialog.getByRole('button', { name: /Export CSV|Download CSV|Download/i }).last().click();
   const download = await downloadPromise;
   const csv = await readFile(await download.path(), 'utf8');
-  expect(csv).toContain('IE01,2026-01-15,DD-IE01-2026-0001,001,PO,INVOICE,100.000000,EUR');
-  expect(csv).toContain('IE01,2026-02-10,DD-IE01-2026-0002,001,NON_PO,INVOICE,60.000000,EUR');
+  expect(csv).toContain('IE01,2026-01-15,DD-IE01-2026-0001,001,PO,INVOICE,100.00,EUR,100.00,EUR,,');
+  expect(csv).toContain('IE01,2026-02-10,DD-IE01-2026-0002,001,NON_PO,INVOICE,60.00,EUR,60.00,EUR,,');
+  expect(csv).not.toMatch(/AE01,|EU02,|EU03,/);
+  expect(csv).toContain('# view,Invoiced rows');
+  expect(csv).toContain('# companies,IE01');
+  expect(csv).toContain('# data_version,5');
+  expect(csv).toContain('# row_count,2');
   expect(exportRequests.at(-1)).toContain('expected_version=5');
   expect(download.suggestedFilename()).toMatch(/invoiced.*v5.*\.csv/i);
 
@@ -239,7 +244,7 @@ test('Exports: export dialog states scope/version/limit, downloads genuine CSV/X
   }
   await expect(page.getByText(/Too many rows|narrow/i).first()).toBeVisible();
 
-  // XLSX is a real workbook download with matching filename.
+  // XLSX is a genuine workbook: open it as OOXML and verify sheets, headers, values, row count, currency codes and scope.
   failMode = '';
   await page.getByRole('tab', { name: 'Exports' }).click();
   await page.getByRole('button', { name: /Export Excel/i }).click();
@@ -248,8 +253,30 @@ test('Exports: export dialog states scope/version/limit, downloads genuine CSV/X
   await dialog.getByRole('button', { name: /Export Excel|Download Excel|Download/i }).last().click();
   const xlsx = await xlsxPromise;
   const bytes = await readFile(await xlsx.path());
-  expect(bytes.subarray(0, 2).toString('latin1')).toBe('PK');
   expect(xlsx.suggestedFilename()).toMatch(/invoiced.*v5.*\.xlsx/i);
+  const workbook = readXlsxWorkbook(bytes);
+  expect(workbook.sheets.map((sheet) => sheet.name)).toEqual(['Rows', 'About this export']);
+  const [rowsSheet, aboutSheet] = workbook.sheets;
+  expect(rowsSheet.rows[0], 'workbook header row').toEqual([
+    'company_code', 'posting_date', 'document_key', 'line_key', 'origin', 'event_kind', 'net_document',
+    'currency_document', 'net_local', 'currency_local', 'reversal_document', 'reversal_line',
+  ]);
+  expect(rowsSheet.rows.length, 'worksheet rows: header plus the selected company scope').toBe(3);
+  expect(rowsSheet.rows.slice(1), 'worksheet values and exact currency-scale amounts').toEqual([
+    ['IE01', '2026-01-15', 'DD-IE01-2026-0001', '001', 'PO', 'INVOICE', '100.00', 'EUR', '100.00', 'EUR', '', ''],
+    ['IE01', '2026-02-10', 'DD-IE01-2026-0002', '001', 'NON_PO', 'INVOICE', '60.00', 'EUR', '60.00', 'EUR', '', ''],
+  ]);
+  expect(rowsSheet.rows.slice(1).every((row) => row[7] === 'EUR' && row[9] === 'EUR'), 'currency codes stay attached').toBe(true);
+  expect(rowsSheet.rows.flat().some((cell) => /AE01|EU02|EU03|EU04|DD-AE01|DD-EU02/.test(cell)), 'workbook holds only selected company rows').toBe(false);
+  const notes = Object.fromEntries(aboutSheet.rows.map(([name, value]) => [name, value]));
+  expect(notes).toMatchObject({
+    view: 'Invoiced rows', data_version: '5', companies: 'IE01', row_count: '2',
+    posting_dates: 'all', company_names: 'withheld',
+  });
+  // Typed numeric amount cells and text identifiers prove it is a real workbook, not a placeholder.
+  const sheetXml = workbook.files['xl/worksheets/sheet1.xml'];
+  expect(sheetXml).toContain('<c><v>100.00</v></c>');
+  expect(sheetXml).toContain('<t xml:space="preserve">DD-IE01-2026-0001</t>');
 
   // Denial is explicit and produces no file.
   failMode = '403';

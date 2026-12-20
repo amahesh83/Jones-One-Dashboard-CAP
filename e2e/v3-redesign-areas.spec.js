@@ -13,6 +13,10 @@ async function mainText(page) {
   return (await page.locator('#main-content').innerText()).replace(/\u00a0/g, ' ');
 }
 
+async function areaLoaded(page, pattern) {
+  await expect(page.getByText(pattern)).toHaveCount(0);
+}
+
 function fulfil(route, body) {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 }
@@ -52,6 +56,8 @@ test('Procurement: order cards with denominators, origin/status visuals, aged pa
   await chooseScope(page, { companies: ['IE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/area/procurement'; });
   await expect(page.getByRole('heading', { name: 'Procurement', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('article', { name: 'Orders placed' }), 'Procurement indicators finish loading').toContainText('10 orders');
+  await areaLoaded(page, /Loading (orders placed|over 90 days|committed|open commitment|po headers by company)/i);
   const text = await mainText(page);
   for (const label of [/Orders placed/i, /Still open/i, /Overdue orders/i, /Over 90 days/i]) {
     expect(text, `Procurement card ${label}`).toMatch(label);
@@ -64,11 +70,17 @@ test('Procurement: order cards with denominators, origin/status visuals, aged pa
     expect(text, `Procurement report link ${report}`).toContain(report);
   }
   // Follow the aged commitments path into the ageing report.
-  const aged = page.getByRole('button', { name: /Over 90 days|Aged commitments/i })
-    .or(page.getByRole('link', { name: /Over 90 days|Aged commitments/i })).first();
+  const over90Card = page.getByRole('article', { name: /Over 90 days/i })
+    .or(page.getByRole('region', { name: /Over 90 days/i })).first();
+  await expect(over90Card, 'Over 90 days indicator card').toBeVisible();
+  const aged = over90Card.getByRole('button', { name: /Open report|Over 90 days|Aged commitments/i })
+    .or(over90Card.getByRole('link', { name: /Open report|Over 90 days|Aged commitments/i })).first();
+  await expect(aged, 'Over 90 days path to Commitment Ageing').toBeVisible();
+  await expect(aged).toBeEnabled();
   await aged.click();
   await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('#/report/commitment-ageing');
   await expect(page.getByRole('heading', { name: 'Commitment Ageing', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByText(/Loading Commitment Ageing snapshot/i)).toHaveCount(0);
   const ageingText = await mainText(page);
   expect(ageingText).toMatch(/91\+|91\s*[-–]\s*180|181\+/);
   expect(ageingText).toMatch(/2026-02-28|business date/i);
@@ -98,15 +110,18 @@ test('Finance & Payables: PO, No PO and unresolved origin slices, and a company 
   await chooseScope(page, { companies: ['IE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/area/payables'; });
   await expect(page.getByRole('heading', { name: 'Finance & Payables', exact: true, level: 1 })).toBeVisible();
+  await areaLoaded(page, /Loading (invoice origin|paid|po invoice trend|invoice ageing by bucket|invoice timing coverage)/i);
   const text = await mainText(page);
-  expect(text).toMatch(/\bPO\b|With PO/i);
-  expect(text).toMatch(/No PO/i);
+  expect(text).toMatch(/\bPO\b|With PO|With a PO/i);
+  expect(text).toMatch(/No PO|Without a PO/i);
   expect(text).toMatch(/Unresolved/i);
   // Origin counts are labelled; unresolved is not presented as a valid direct invoice.
   expect(text).toMatch(/\d+\s*(?:lines?|invoices?|%)|%|\bcount\b/i);
 
   // Selecting No PO filters the supported Invoiced report to that origin only.
-  const noPo = page.getByRole('button', { name: /^No PO\b|No PO/i }).or(page.getByRole('link', { name: /No PO/i })).first();
+  const noPo = page.getByRole('button', { name: /^No PO\b|No PO|Without a PO/i })
+    .or(page.getByRole('link', { name: /No PO|Without a PO/i })).first();
+  await expect(noPo, 'No PO origin control').toBeVisible();
   await noPo.click();
   await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('#/report/invoiced');
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
@@ -115,17 +130,18 @@ test('Finance & Payables: PO, No PO and unresolved origin slices, and a company 
     return url.includes('/invoiced/Lines') && url.includes("origin eq 'NON_PO'");
   })).toBe(true);
   const chipText = await mainText(page);
-  expect(chipText).toMatch(/No PO/i);
+  expect(chipText).toMatch(/No PO|Without a PO/i);
 
   // On the area, a single-company PO invoice trend is explicitly PO only.
   await page.evaluate(() => { globalThis.location.hash = '#/area/payables'; });
   await expect(page.getByRole('heading', { name: 'Finance & Payables', exact: true, level: 1 })).toBeVisible();
   const trend = page.getByRole('region', { name: /PO invoice trend|Invoice trend/i }).first();
   await expect(trend).toBeVisible();
+  await expect(trend, 'PO invoice trend data loads').toContainText(/IE01/);
   const trendText = await trend.innerText();
   expect(trendText).toMatch(/IE01|Synthetic Euro Company One/);
   expect(trendText).toMatch(/EUR/);
-  expect(trendText).toMatch(/PO only|PO invoices/i);
+  expect(trendText).toMatch(/PO[- ]only|PO invoices|PO-linked origins only/i);
   expect(trendText).not.toMatch(/No PO[^.\n]{0,20}trend/i);
 });
 
@@ -161,6 +177,8 @@ test('Suppliers: ranked PO-count bars and a vendor profile scoped to the selecte
   await chooseScope(page, { companies: ['IE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/area/suppliers'; });
   await expect(page.getByRole('heading', { name: 'Suppliers', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: /0000900001/ }).first(), 'Supplier PO-count bars load').toBeVisible();
+  await areaLoaded(page, /Loading (po count by supplier|spend by supplier class|invoiced by supplier class)/i);
   let text = await mainText(page);
   expect(text).toMatch(/Synthetic Supplier 01|0000900001/);
   expect(text).toMatch(/Top three|Concentration|Top suppliers/i);
@@ -189,6 +207,7 @@ test('Group finance: ISO selection drives one-currency chart/average; month open
   await chooseScope(page, { companies: ['IE01', 'AE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/area/group-finance'; });
   await expect(page.getByRole('heading', { name: 'Group finance', exact: true, level: 1 })).toBeVisible();
+  await areaLoaded(page, /Loading (invoiced by currency|invoiced by company|fiscal trend)/i);
   let text = await mainText(page);
   expect(text).toMatch(/Currency panel|Currencies|Currency/i);
   expect(text).toMatch(/Invoiced by month|Monthly invoiced/i);

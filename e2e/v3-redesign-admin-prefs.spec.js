@@ -17,12 +17,12 @@ test('Admin role matrix: data feeds for technical/admin only, other admin pages 
     { roles: ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin'], allowed: ['data-feeds', 'snapshots', 'admin-settings', 'users-access'] },
   ];
   const titles = { 'data-feeds': 'Data Feeds', snapshots: 'Snapshots', 'admin-settings': 'Admin Settings', 'users-access': 'Users & Access' };
+  const state = await installAcceptanceRoutes(page, { roles: cases[0].roles });
   for (const entry of cases) {
-    const tab = await page.context().newPage();
-    await installAcceptanceRoutes(tab, { roles: entry.roles });
-    await tab.goto('/');
-    await expect(tab.locator('#main-content')).toBeVisible();
-    const rail = tab.getByRole('complementary').first();
+    state.roles = entry.roles;
+    await page.goto('/');
+    await expect(page.locator('#main-content')).toBeVisible();
+    const rail = page.getByRole('complementary').first();
     const adminControl = rail.getByRole('button', { name: /^Administration$/i }).or(rail.getByRole('link', { name: /^Administration$/i }));
     if (entry.allowed.length === 0) {
       await expect(adminControl, `no Administration entry for ${entry.roles.join(',')}`).toHaveCount(0);
@@ -30,22 +30,21 @@ test('Admin role matrix: data feeds for technical/admin only, other admin pages 
       await expect(adminControl.first()).toBeVisible();
     }
     for (const [id, title] of Object.entries(titles)) {
-      await tab.evaluate((hash) => { globalThis.location.hash = hash; }, `#/admin/${id}`);
+      await page.evaluate((hash) => { globalThis.location.hash = hash; }, `#/admin/${id}`);
       if (entry.allowed.includes(id)) {
-        await expect(tab.getByRole('heading', { name: title, exact: true, level: 1 }), `${id} allowed for ${entry.roles.join(',')}`).toBeVisible();
+        await expect(page.getByRole('heading', { name: title, exact: true, level: 1 }), `${id} allowed for ${entry.roles.join(',')}`).toBeVisible();
       } else {
-        const denied = tab.getByRole('heading', { name: 'Page not found', level: 1 })
-          .or(tab.getByText(/not permitted|no access|denied|forbidden/i));
+        const denied = page.getByRole('heading', { name: 'Page not found', level: 1 })
+          .or(page.getByText(/not permitted|no access|denied|forbidden/i));
         await expect(denied.first(), `${id} denied for ${entry.roles.join(',')}`).toBeVisible();
-        await expect(tab.getByRole('heading', { name: title, exact: true, level: 1 })).toHaveCount(0);
+        await expect(page.getByRole('heading', { name: title, exact: true, level: 1 })).toHaveCount(0);
       }
     }
     // Production UI has no simulated role switch.
-    await tab.evaluate(() => { globalThis.location.hash = '#/settings/appearance'; });
-    await expect(tab.getByRole('heading', { name: 'Preferences', level: 1 }).or(tab.getByRole('heading', { name: 'Settings', level: 1 }))).toBeVisible();
-    const text = await mainText(tab);
+    await page.evaluate(() => { globalThis.location.hash = '#/settings/appearance'; });
+    await expect(page.getByRole('heading', { name: 'Preferences', level: 1 }).or(page.getByRole('heading', { name: 'Settings', level: 1 }))).toBeVisible();
+    const text = await mainText(page);
     expect(text).not.toMatch(/role preview|switch role|pretend sign-in|practice/i);
-    await tab.close();
   }
 });
 
@@ -79,19 +78,21 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
     expect(main).not.toMatch(/role preview|switch role|pretend sign-in/i);
     if (section === 'appearance') {
       // Dark and light theme both apply and persist.
-      const themeControl = page.getByRole('button', { name: /Switch to dark theme|Dark/i }).or(page.getByRole('radio', { name: /Dark/i })).first();
-      if (await themeControl.count()) {
-        await themeControl.click();
-        const theme = await page.evaluate(() => globalThis.document.documentElement.dataset.theme
-          || globalThis.document.documentElement.getAttribute('data-theme')
-          || globalThis.localStorage.getItem('jod-theme'));
-        expect(theme).toMatch(/dark/i);
-        await page.reload();
-        const persisted = await page.evaluate(() => globalThis.document.documentElement.dataset.theme
-          || globalThis.document.documentElement.getAttribute('data-theme')
-          || globalThis.localStorage.getItem('jod-theme'));
-        expect(persisted).toMatch(/dark/i);
-      }
+      const themeControl = page.getByRole('button', { name: /Switch to (?:dark|light) theme|Dark/i })
+        .or(page.getByRole('radio', { name: /Dark/i }))
+        .or(page.getByRole('combobox', { name: /Theme/i }))
+        .first();
+      await expect(themeControl, 'Theme control').toBeVisible();
+      await expect(themeControl).toBeEnabled();
+      const themeSelect = await themeControl.evaluate((element) => element.tagName === 'SELECT');
+      if (themeSelect) await themeControl.selectOption('dark');
+      else await themeControl.click();
+      const currentTheme = () => page.evaluate(() => globalThis.document.documentElement.dataset.theme
+        || globalThis.document.documentElement.getAttribute('data-theme')
+        || globalThis.localStorage.getItem('jod-theme'));
+      await expect.poll(currentTheme).toMatch(/dark/i);
+      await page.reload();
+      await expect.poll(currentTheme, { message: 'theme persists across reload' }).toMatch(/dark/i);
       // Compact/exact, line/bars, density and top menu options exist.
       for (const pattern of [/Compact/i, /Exact/i, /Line/i, /Bars/i, /Relaxed/i, /Compact density/i, /Side/i, /Top/i]) {
         expect(main, `appearance preference ${pattern}`).toMatch(pattern);
@@ -114,10 +115,11 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
   expect(await moveUp.count()).toBeGreaterThan(0);
   const firstSection = await main.locator('[data-home-section], section').first().getAttribute('data-home-section').catch(() => null);
   const beforeOrder = await main.locator('[data-home-section]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-home-section')));
-  if (beforeOrder.length > 1) {
-    const moveDown = dialog.getByRole('button', { name: new RegExp(`Move .* down|Move ${beforeOrder[0]}`, 'i') }).first();
-    if (await moveDown.count()) await moveDown.click();
-  }
+  expect(beforeOrder.length, 'Home has multiple reorderable sections').toBeGreaterThan(1);
+  const moveDown = dialog.getByRole('button', { name: new RegExp(`Move .* down|Move ${beforeOrder[0]}`, 'i') }).first();
+  await expect(moveDown, 'Move section down control').toBeVisible();
+  await expect(moveDown).toBeEnabled();
+  await moveDown.click();
   await dialog.getByRole('button', { name: /^Cancel$/i }).click();
   await expect(dialog).toHaveCount(0);
   const afterCancel = await main.locator('[data-home-section]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-home-section')));
@@ -128,7 +130,9 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
   await customize.click();
   const dialog2 = page.getByRole('dialog').last();
   const moveDown2 = dialog2.getByRole('button', { name: /Move .* down/i }).first();
-  if (await moveDown2.count() && !(await moveDown2.isDisabled())) await moveDown2.click();
+  await expect(moveDown2, 'Move section down control before save').toBeVisible();
+  await expect(moveDown2).toBeEnabled();
+  await moveDown2.click();
   await dialog2.getByRole('button', { name: /^Save/i }).click();
   await expect(dialog2).toHaveCount(0);
   const savedOrder = await main.locator('[data-home-section]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-home-section')));

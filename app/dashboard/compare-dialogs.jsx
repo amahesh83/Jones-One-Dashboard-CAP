@@ -63,7 +63,7 @@ export function CurrencyHelpDialog({ onClose, onOpenCoverage }) {
         conversion available for the group. Amounts are never converted, combined or added across currencies here.
       </p>
       {pair('One company', 'Local amounts in that company’s currency')}
-      {pair('Same currency', 'Separate reported amounts; total only when the server publishes one')}
+      {pair('Same currency', 'Separate reported amounts; no group total or contribution share is published, so none is calculated here')}
       {pair('Mixed currencies', 'Separate amounts by currency and company')}
       {pair('Group EUR', 'Unavailable — no approved server-side conversion contract')}
       {pair('Document currency', 'Available only inside supported reports')}
@@ -349,7 +349,9 @@ export function CompanyDrawer({
       </div>
       <div className="jo-field jo-between">
         <span>Invoice lines without PO</span>
-        <b>{countEntry ? `${countEntry.nonPo.toString()} of ${countEntry.total.toString()} lines${nonPoRate !== null ? ` · ${nonPoRate}%` : ''}` : '—'}</b>
+        <b>{countEntry
+          ? `${countEntry.nonPo.toString()} of ${countEntry.total.toString()} lines${nonPoRate !== null ? ` · ${nonPoRate}%` : ''} · basis ${basisLabel(counts.basis)}`
+          : '—'}</b>
       </div>
       <div className="jo-field jo-between">
         <span>Overdue orders</span>

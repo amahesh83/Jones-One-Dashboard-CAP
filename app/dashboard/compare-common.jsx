@@ -194,7 +194,7 @@ export function ScopeBand({ companies, groups, selectedCurrency, view, onOpenHel
       <div className="jo-scopeband-side">
         <span className="jo-scopeband-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.</span>
         <button type="button" className="jo-scopeband-btn" onClick={onOpenHelp}>
-          <Icon name="info" /> Group EUR unavailable
+          <Icon name="info" /> Currency help
         </button>
         {onOpenCoverage && (
           <button type="button" className="jo-scopeband-btn" onClick={onOpenCoverage}>

@@ -609,7 +609,9 @@ export function FilterBar({
           Edit filters
         </button>
       </div>
-      <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract is available. Currency is a view choice, not a conversion.</p>
+      {meta?.context !== 'home' && (
+        <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract is available. Currency is a view choice, not a conversion.</p>
+      )}
       {period.value.startsWith('Not applied') && <p className="filter-bar-note">{period.note}</p>}
       {dialogOpen && (
         <FilterDialog

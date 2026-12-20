@@ -430,7 +430,7 @@ function figureTitle(figures) {
 }
 
 export function CompanyAmountsTable({
-  rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency',
+  rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency', currency = null,
 }) {
   const [sort, setSort] = useState({ key: 'name', dir: 'asc' });
   const sorted = sortable ? sortCompanyRows(rows, sort) : rows;
@@ -459,7 +459,7 @@ export function CompanyAmountsTable({
     <div className="jo-table-wrap jo-space" role="region" aria-label={regionLabel} tabIndex="0" onKeyDown={scrollTable}>
       <table className="jo-table jo-company-table">
         <caption className="visually-hidden">
-          Company amounts in each company’s own code currency; no total row and no combined total across currencies
+          Company amounts in each company’s own code currency{currency ? `, showing ${currency} companies selected by the ISO currency chip` : ''}; no total row and no combined total across currencies
         </caption>
         <thead>
           <tr>
@@ -502,6 +502,116 @@ export function CompanyAmountsTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+// Top published business exceptions for a multi-company Home scope. Uses only
+// server-returned issue data: No-PO invoice posting-line counts from the
+// Invoiced summary and publication gaps from not_published. Counts only, with
+// the basis named; no rate, threshold or policy is invented, and a direct
+// invoice is not automatically an error.
+export function TopBusinessExceptions({
+  companies, states, gaps, onOpenCoverage,
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const list = Array.isArray(companies) ? companies : [];
+  const invoicedState = states?.invoiced;
+  const data = invoicedState?.data ?? null;
+  const counts = data ? invoiceCounts(data) : null;
+  const byCode = new Map(list.map((company) => [company.code, company]));
+  const rows = counts?.basis ? [...counts.byCompany.values()]
+    .filter((entry) => byCode.has(entry.code) && entry.nonPo > 0n)
+    .map((entry) => ({
+      ...byCode.get(entry.code),
+      code: entry.code,
+      nonPo: entry.nonPo.toString(),
+      total: entry.total.toString(),
+    }))
+    .sort((left, right) => compareDescThenCode(left.nonPo, right.nonPo, left.code, right.code))
+    : [];
+  const shown = expanded ? rows : rows.slice(0, 5);
+
+  let poBody;
+  if (invoicedState?.loading) {
+    poBody = <p role="status" className="jo-state jo-loading">Loading published business exceptions…</p>;
+  } else if (invoicedState?.error) {
+    poBody = (
+      <p role="status" className="jo-state">
+        {isUnpublishedError(invoicedState.error)
+          ? 'Invoiced summary is not published for this selection; No-PO invoice lines are unavailable, not zero.'
+          : isVersionError(invoicedState.error)
+            ? 'Invoiced summary version changed; refresh required before showing No-PO invoice lines.'
+            : 'Invoiced summary could not be loaded; No-PO invoice lines are unavailable.'}
+      </p>
+    );
+  } else if (data?.readiness === 'wrong-period') {
+    poBody = <p role="status" className="jo-state">No Invoiced data for the selected dates; No-PO invoice lines are unavailable.</p>;
+  } else if (!counts?.basis || rows.length === 0) {
+    poBody = (
+      <p role="status" className="jo-state">
+        No published No-PO invoice lines for this selection{counts?.basis ? ` on the ${basisLabel(counts.basis)} basis` : ''}.
+      </p>
+    );
+  } else {
+    poBody = (
+      <>
+        <ul className="jo-unavailable-list" aria-label="Top invoice lines without PO">
+          {shown.map((row) => (
+            <li key={row.code} className="jo-between">
+              <span>
+                <strong>{row.code}</strong> · {String(row.name || '').trim() || 'Name withheld for your role'} ·{' '}
+                {row.nonPo} of {row.total} invoice lines without PO · basis {basisLabel(counts.basis)}
+              </span>
+              <button type="button" className="jo-textbtn"
+                onClick={() => goHash(sliceHashForInvoiced({ company: row.code, origin: 'NON_PO' }))}>
+                Review {row.code} No PO lines
+              </button>
+            </li>
+          ))}
+        </ul>
+        {rows.length > 5 && (
+          <button type="button" className="jo-textbtn jo-space" aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}>
+            {expanded ? 'Show top 5 exceptions' : `Show all ${rows.length} exceptions`}
+          </button>
+        )}
+      </>
+    );
+  }
+
+  const gapCount = gaps?.count ?? 0;
+  const partialSources = gaps?.partialSources ?? [];
+  const gapText = gapCount > 0
+    ? `${gapCount} compan${gapCount === 1 ? 'y' : 'ies'} missing at least one published measure${gaps?.companies?.length ? `: ${gaps.companies.join(', ')}` : ''}.`
+    : partialSources.length > 0
+      ? `Partial or unavailable published measures: ${partialSources.join(', ')}.`
+      : 'No publication gaps in the published data for this selection.';
+
+  return (
+    <section className="jo-panel" role="region" aria-label="Top business exceptions" data-panel="exceptions">
+      <div className="jo-between jo-panel-head">
+        <div>
+          <h2>Top business exceptions</h2>
+          <p className="jo-muted">
+            Published No-PO invoice lines and publication gaps returned by the service. Counts only; no rate, threshold
+            or policy is invented, and a direct invoice may be legitimate.
+          </p>
+        </div>
+      </div>
+      <div className="jo-field jo-between">
+        <span><strong>Publication gaps</strong> · <span role="status">{gapText}</span></span>
+        {onOpenCoverage && (
+          <button type="button" className="jo-textbtn" onClick={() => onOpenCoverage(null)}>
+            Open publication coverage
+          </button>
+        )}
+      </div>
+      {poBody}
+      <p className="jo-meta jo-space">
+        Overdue order status and project margin forecasts are not published by the current services; no exception rate
+        or policy threshold is invented for them. Issue counts are not added together across categories.
+      </p>
+    </section>
   );
 }
 
@@ -766,7 +876,7 @@ export function FinancialsPanel({
     { key: 'open', label: 'Open balance', state: states.open, report: 'open-commitment', dateBasis: 'no date range applies', noDates: true },
   ];
   const activeMetric = metricDefs.find((metric) => metric.key === selectedMetric) ?? metricDefs[0];
-  const tableRows = (Array.isArray(companies) ? companies : []).map((company) => {
+  const tableRows = groupCompanies.map((company) => {
     const currencyFor = company.currency || null;
     const invoicedData = states.invoiced?.data ?? null;
     const invoiceRows = rowsForCompany(invoicedData, company.code, currencyFor);
@@ -877,7 +987,7 @@ export function FinancialsPanel({
     ? 'Financials'
     : 'Financials by currency');
   const subtitle = singleCompany && groupCompanies.length === 1
-    ? `${groupCompanies[0].name || groupCompanies[0].code} · ${groupCompanies[0].code} · ${group.currency || 'ISO unavailable'} — Invoiced across all origins`
+    ? `${String(groupCompanies[0].name || '').trim() || 'Name withheld for your role'} · ${groupCompanies[0].code} · ${group.currency || 'ISO unavailable'} — Invoiced across all origins`
     : groups.length === 1 && group.currency !== 'UNSPECIFIED'
       ? `Selected companies · ${group.currency} · same currency · separate reported amounts`
       : 'Select a currency to compare companies on the same scale. Company amounts stay separate.';
@@ -970,7 +1080,8 @@ export function FinancialsPanel({
           {groupCompanies.length > 1 && (
             <p className="jo-note" role="note">
               No same-currency total is published by the server for this scope; separate reported companies are shown
-              instead. The browser never adds company amounts together or averages percentages.
+              instead. The server also does not publish each company’s contribution share or percentage, so none is
+              calculated here; the browser never adds company amounts together or averages percentages.
             </p>
           )}
           {groupCompanies.length > 1 && (
@@ -999,12 +1110,18 @@ export function FinancialsPanel({
               })}
             </div>
           )}
+          {groups.length > 1 && (
+            <p className="jo-meta jo-space">
+              Company table shows {group.currency} companies only; select another ISO currency chip above to see its companies.
+            </p>
+          )}
           <CompanyAmountsTable
             rows={tableRows}
             sortable={variant === 'compare'}
             onOpenCompany={onOpenCompany}
             onOpenCoverage={onOpenCoverage}
             regionLabel={variant === 'compare' ? 'Company financials' : 'Company amounts by currency'}
+            currency={group.currency}
           />
           <p className="jo-note" role="note">
             Amounts stay in each company’s own code currency; there is no total column and no cross-currency sum.

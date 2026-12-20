@@ -400,10 +400,10 @@ export const entries = [
     currencyModes: ['DOCUMENT', 'LOCAL'],
     snapshot: true,
     grain: 'Fiscal period totals by version, company_code, fiscal_year, fiscal_period, basis, currency and origin with total and lines; period 1-12 map to calendar Jan-Dec (K4) and special periods 13-16 have no dates.',
-    pagingSort: 'Periods $top=200 with Load more; $orderby=company_code,fiscal_year,fiscal_period,basis,currency,origin; server $filter on exact four-digit fiscal_year and basis (ALL/DOCUMENT/LOCAL); no text search, slice or export control; dashboard dates not applied.',
-    coverage: 'Sources: fiscal-periods/Periods (FiscalPeriodService; unit fiscal-periods, fiscal-wiring; no parity/fiscal-periods directory found). Controls: company scope, version pins paging, 409 version conflict withholds rows, 424 SourceNotPublished, missing numbered periods shown as unknown. Gaps: not wrapped in ReportFrame; service compare and exportPeriods are unwired with no export control; no Quarter totals because the service returns monthly periods; the dateSemantics enum has no fiscal-period value so none is recorded with the fiscal year/period basis stated here; no Group EUR.',
+    pagingSort: 'Periods $top=200 paged with server sort (default company_code,fiscal_year,fiscal_period,basis,currency,origin) and server $filter on exact four-digit fiscal_year and basis (ALL/DOCUMENT/LOCAL); loaded-row text search; no slice; exportPeriods CSV/XLSX covers the applied company scope and displayed version; dashboard dates not applied.',
+    coverage: 'Sources: fiscal-periods/Periods and fiscal-periods/exportPeriods (FiscalPeriodService; unit fiscal-periods, fiscal-wiring; no parity/fiscal-periods directory found). Controls: company scope, version pins paging, sorting and export, 409 version conflict withholds rows and exports, 424 SourceNotPublished, export capped at 5,000 rows, missing numbered periods shown as unknown. Gaps: service compare is unwired with no compare control; fiscal-year and basis filters do not change the export; no Quarter totals because the service returns monthly periods; the dateSemantics enum has no fiscal-period value so none is recorded with the fiscal year/period basis stated here; no Group EUR.',
     drill: { overview: false, chart: false, rowDetail: false },
-    exportFormats: [],
+    exportFormats: ['csv', 'xlsx'],
   },
   {
     id: 'invoiced-by-company',

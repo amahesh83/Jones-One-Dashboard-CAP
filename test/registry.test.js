@@ -103,6 +103,14 @@ test('every entry carries the full shape with valid field values', () => {
   }
 });
 
+test('Fiscal Trend declares its shipped CSV/XLSX exports truthfully', () => {
+  const entry = entryFor('fiscal-trend');
+  assert.deepEqual(entry.exportFormats, ['csv', 'xlsx']);
+  assert.match(entry.coverage, /exportPeriods/);
+  assert.doesNotMatch(entry.coverage, /no export control|exportPeriods are unwired|not wrapped in ReportFrame/);
+  assert.doesNotMatch(entry.pagingSort, /no export control/);
+});
+
 test('every area is a real id in AREAS, and admin/reference pages have no area', () => {
   const areaIds = new Set(AREAS.map((area) => area.id));
   for (const entry of entries) {

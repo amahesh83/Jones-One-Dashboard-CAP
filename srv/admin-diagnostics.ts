@@ -22,6 +22,7 @@ import cds from '@sap/cds';
 import { heldCompanies, liveCompanies, roleOf } from './access.ts';
 import { settingValue } from './admin-settings.ts';
 import { recordExport } from './audit.ts';
+import { noStore } from './export.ts';
 import { toCsv, type Kind } from './files.ts';
 import { problemDef, PROBLEM_CATALOGUE } from './run-problems.ts';
 import { chosenCompanies, refuse } from './scope.ts';
@@ -331,6 +332,7 @@ async function exceptionReportCsvData(db: any, user: any, data: any) {
   const runPart = report.run_ids.join('+') || 'none';
   await recordExport(db, user.id, `exception-report:${runPart}:${report.measure ?? 'all'}`,
     { load_id: report.load_id, measure: report.measure, companies: scoped.join(','), format: 'csv', runs: report.run_ids }, report.rows.length, 0);
+  noStore();
   return {
     value: Readable.from([file]),
     $mediaContentType: CSV_TYPE,
@@ -456,6 +458,7 @@ async function runLogCsvData(db: any, user: any, data: any) {
   // Audited before the file leaves: if this fails the request fails and no file is sent.
   await recordExport(db, user.id, `run-log:${run_id}`,
     { run_id, load_id, companies: scoped.join(','), format: 'csv' }, knownRows, 0);
+  noStore();
   return {
     value: Readable.from([file]),
     $mediaContentType: CSV_TYPE,

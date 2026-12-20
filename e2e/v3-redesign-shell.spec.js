@@ -144,8 +144,7 @@ test('Shell: rail group order, one blue active row, transparent child controls a
     await row.label.click();
     await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe(`#/area/${area.id}`);
     const toggleButton = row.wrapper.locator('button[aria-expanded]').first();
-    if ((await toggleButton.getAttribute('aria-expanded')) !== 'true') await toggleButton.click();
-    await expect(toggleButton).toHaveAttribute('aria-expanded', 'true');
+    await expect(toggleButton, `${area.label} active area auto-expands`).toHaveAttribute('aria-expanded', 'true');
     const controls = await toggleButton.getAttribute('aria-controls');
     expect(controls, `${area.label} chevron aria-controls target`).toBeTruthy();
     const names = (await page.locator(`#${controls}`).getByRole('button').allInnerTexts()).map((item) => item.trim());

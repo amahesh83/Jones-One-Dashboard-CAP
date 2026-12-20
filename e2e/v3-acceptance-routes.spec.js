@@ -22,7 +22,7 @@ const ROUTES = [
   { id: 'dpc-chain-list', path: '#/report/dpc-chain-list', title: 'Down Payment Chain List', exports: ['csv', 'xlsx'], question: 'Which contracts explain the balance?' },
   { id: 'supplier-classes', path: '#/report/supplier-classes', title: 'Spend by supplier class', exports: [], question: 'Which supplier groups account for spend?' },
   { id: 'supplier-po-counts', path: '#/report/supplier-po-counts', title: 'Suppliers by PO count', exports: ['csv', 'xlsx'], question: 'Which suppliers receive the most orders?' },
-  { id: 'fiscal-trend', path: '#/report/fiscal-trend', title: 'Fiscal Trend', exports: [], question: 'How did spend change through the year?' },
+  { id: 'fiscal-trend', path: '#/report/fiscal-trend', title: 'Fiscal Trend', exports: ['csv', 'xlsx'], question: 'How did spend change through the year?' },
   { id: 'invoiced-by-company', path: '#/report/invoiced-by-company', title: 'Invoiced by company', exports: [], question: 'How much was invoiced in each company?' },
   { id: 'information', path: '#/report/information', title: 'Information', exports: [], question: null },
 ];

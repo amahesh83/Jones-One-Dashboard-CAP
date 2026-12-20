@@ -131,12 +131,14 @@ test('Mixed: EUR 100 and AED 200 never render a combined 300; ISO chips change o
   await chooseScope(page, { companies: ['IE01', 'AE01'] });
   await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
   await expect(page.getByText(/100(?:\.00)?/).first(), 'IE01 invoiced amount loads').toBeVisible();
-  await expect(page.getByText(/200(?:\.00)?/).first(), 'AE01 invoiced amount loads').toBeVisible();
+  // Currency readability isolates the company amounts table to one ISO group at a time.
+  const companyAmounts = page.getByRole('region', { name: 'Company amounts by currency' });
+  await expect(companyAmounts, 'EUR company amounts group loads').toContainText(/100(?:\.00)?/);
+  await expect(companyAmounts, 'EUR group isolates other-currency companies').not.toContainText('200');
   let text = await mainText(page);
   expect(text).not.toMatch(/\b300(?:\.\d+)?\b/);
   expect(text).not.toMatch(/(?:total|combined)[^\n]{0,30}(?:EUR|AED)[^\n]{0,20}\d+\s*(?:EUR|AED)/i);
   expect(text).toMatch(/100(?:\.00)?/);
-  expect(text).toMatch(/200(?:\.00)?/);
   expect(text).toMatch(/EUR/);
   expect(text).toMatch(/AED/);
   // No exchange-rate selector or conversion controls in global dashboards.
@@ -149,6 +151,8 @@ test('Mixed: EUR 100 and AED 200 never render a combined 300; ISO chips change o
   await expect(aedChip).toBeEnabled();
   await aedChip.click();
   await expect.poll(() => isSelected(aedChip)).toBe(true);
+  await expect(companyAmounts, 'AED company amounts group loads').toContainText(/200(?:\.00)?/);
+  await expect(companyAmounts, 'AED group isolates other-currency companies').not.toContainText('100');
   text = await mainText(page);
   expect(text).not.toMatch(/\b300(?:\.\d+)?\b/);
   expect(text).toContain('AED');

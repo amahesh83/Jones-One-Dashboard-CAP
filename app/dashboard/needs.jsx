@@ -1,17 +1,47 @@
-// Needs you / Action centre: the action queue over published exception checks. Today the only
-// check wired to a published service is the incomplete-invoice-origin publication
-// (IncompleteOriginService Groups/Coverage). Amounts are shown as the exact returned text and
-// never parsed, rounded, summed or converted here; the queue count is the number of returned
-// Group rows, and an unpublished check is shown as unavailable, never as zero. The shell wires
-// this component (nav badge, route, Home and area panels); fetchNeedsYou is the shared helper
-// those surfaces consume.
+// Action centre (route #/needs, historic name Needs you): the action queue over published
+// exception checks. Today the only check wired to a published service is the
+// incomplete-invoice-origin publication (IncompleteOriginService Groups/Coverage). Amounts are
+// shown as the exact returned text and never parsed, rounded, summed or converted here; the
+// queue count is the number of returned Group rows, and an unpublished check is shown as
+// unavailable, never as zero. The shell wires this component (nav badge, route, Home and area
+// panels); fetchNeedsYou is the shared helper those surfaces consume.
 //
 // The Jones One Action centre adds issue categories and a ranked Overdue by company panel.
 // Categories whose measures are not published are listed as awaiting data, never as zero; any
 // data supplied by the shell/adapters through the optional actionData prop is rendered with
-// its own state and suppression respects the optional roles list. Unknown/unresolved invoice
-// origin is explained separately from a valid No PO direct invoice.
+// its own state and suppression respects the optional roles list.
+//
+// Role contract for the shell integration owner:
+//   <NeedsYouPage view onNavigate actionData roles density />
+//   - roles: the authenticated DASH_* role names from the shell's companies/myAccess() fetch
+//     (the same array Settings receives as accessRoles). Missing, null, loading or empty roles
+//     fail safe to the viewer-only baseline: DASH_Viewer categories remain, while roles above
+//     viewer (for example DASH_Analyst for projects-margin) stay withheld until supplied.
+//     The existing role hierarchy applies; this component never changes role definitions.
+//   - density: optional 'relaxed' | 'compact'; when omitted the saved device preference
+//     (jod-density) is read so Settings' Spacing choice applies here too.
+//   - actionData.categories may supply counts/states as adapters become available. It never
+//     replaces a category's authorised role list or explicit report destination.
+//   - onNavigate(pageId, options) uses the shell's existing binding; only the supported
+//     { focusReportHeading: true } option is passed. The shell keeps company/period scope in
+//     its own state, so compatible scope survives navigation.
+//
+// Every category destination is an explicit registered route with its business meaning and
+// supported filters confirmed against registry.js and the report contracts:
+//   unresolved-origin   -> Invoiced (#/report/invoiced): origin is a supported Lines filter,
+//                          but unresolved-origin is a missing-origin group check, not a PO/
+//                          NON_PO origin value, so no unsupported slice is invented.
+//   overdue-orders      -> PO Overview (#/report/po-overview): no overdue-only filter exists;
+//                          the report states its own dimensions and availability.
+//   commitments-over-90 -> Commitment Ageing (#/report/commitment-ageing): published age
+//                          buckets (0-30, 31-60, 61-90, 91+); no unsupported route slice is set.
+//   publication-gaps    -> Information (#/information): authorised publication coverage and
+//                          measure metadata; it is not a data report.
+//   projects-margin     -> no project margin report is registered or published, so no action
+//                          is offered and an explanation is shown (never routed to Invoiced).
+// Unknown/unresolved invoice origin is explained separately from a valid No PO direct invoice.
 import { useEffect, useState } from 'react';
+import { entryFor, pageReadiness } from './registry.js';
 import styles from './needs-styles.js';
 
 const SERVICE = 'odata/v4/incomplete-origin/';
@@ -165,16 +195,34 @@ const ROLE_IMPLIES = {
   DASH_Admin: ['DASH_Technical', 'DASH_Analyst', 'DASH_Viewer'],
 };
 
-function rolesAllow(requiredRoles, roles) {
-  if (!Array.isArray(requiredRoles) || requiredRoles.length === 0) return true;
-  if (!Array.isArray(roles)) return true; // no role list supplied: do not hide the viewer check
+const VIEWER_ROLE = 'DASH_Viewer';
+
+// Fail closed: a missing, loading, null or empty role list uses the viewer-only baseline so
+// DASH_Viewer categories remain visible while protected/analyst categories stay withheld.
+// Explicit non-empty role lists apply the approved hierarchy exactly.
+export function rolesAllow(requiredRoles, roles) {
+  const required = Array.isArray(requiredRoles)
+    ? requiredRoles.filter((role) => typeof role === 'string' && role !== '')
+    : [];
+  if (required.length === 0) return true;
+  const supplied = Array.isArray(roles)
+    ? roles.filter((role) => typeof role === 'string' && role !== '')
+    : [];
+  const effective = supplied.length > 0 ? supplied : [VIEWER_ROLE];
   const held = new Set();
-  for (const role of roles) {
-    if (typeof role !== 'string') continue;
+  for (const role of effective) {
     held.add(role);
     for (const implied of ROLE_IMPLIES[role] ?? []) held.add(implied);
   }
-  return requiredRoles.some((role) => held.has(role));
+  return required.some((role) => held.has(role));
+}
+
+// A destination is usable only when it resolves to a registered, ready non-admin route.
+function validatedDestination(reportId) {
+  if (typeof reportId !== 'string' || reportId === '') return null;
+  const entry = entryFor(reportId);
+  if (!entry || entry.kind === 'admin' || pageReadiness(entry) !== 'ready') return null;
+  return entry.id;
 }
 
 // Approved issue categories. Categories whose measure contract is not wired yet keep their
@@ -183,36 +231,37 @@ function rolesAllow(requiredRoles, roles) {
 export const ACTION_CATEGORY_DEFS = [
   {
     id: 'projects-margin', label: 'Projects losing margin', detail: 'Forecast down 2+ percentage points',
-    icon: 'layers', tone: 3, roles: ['DASH_Analyst'],
+    icon: 'layers', tone: 3, roles: ['DASH_Analyst'], reportId: null,
     why: 'A project appears when its forecast margin is at least 2 percentage points below its budget margin.',
-    investigate: 'Open Projects & subcontracts and review the project margin bridge and forecast cost.',
+    investigate: 'Project forecast and margin measures are not published and no project margin report is registered yet. Use Projects & Margins for the published down payment chain reports.',
     unavailable: 'Project forecast and margin measures are not published for this scope yet; no project count is shown.',
+    destinationUnavailable: 'No project margin report is registered or published yet, so no report action is offered for this category.',
   },
   {
     id: 'unresolved-origin', label: 'Unresolved invoice origins', detail: 'Check the source document',
-    icon: 'invoice', tone: 2, roles: ['DASH_Viewer'],
+    icon: 'invoice', tone: 2, roles: ['DASH_Viewer'], reportId: 'invoiced',
     why: 'Each incomplete-origin group is missing at least one expected invoice origin for its company, basis and currency. Unknown origin means the source document could not be classified and needs investigation; No PO is a valid direct invoice origin and is not the same as unknown.',
     investigate: 'Open the Invoiced report for the affected company, basis and currency and check the missing origins against the source document. An unresolved record can require investigation while a valid direct invoice does not.',
   },
   {
     id: 'overdue-orders', label: 'Overdue orders', detail: 'Inspect outstanding deliveries',
-    icon: 'clock', tone: 1, roles: ['DASH_Viewer'],
+    icon: 'clock', tone: 1, roles: ['DASH_Viewer'], reportId: 'po-overview',
     why: 'An order appears when its delivery is later than the configured overdue tolerance on the published date.',
-    investigate: 'Open PO Overview or the Procurement area and inspect outstanding deliveries for the affected company.',
+    investigate: 'Open PO Overview and inspect its published commitment, ageing and lifecycle views for the affected company; overdue orders are not relabelled as open.',
     unavailable: 'An overdue-order measure is not published for this scope yet; open orders are not relabelled as overdue.',
   },
   {
     id: 'commitments-over-90', label: 'Commitments over 90 days', detail: 'Open orders older than 90 days',
-    icon: 'orders', tone: 4, roles: ['DASH_Viewer'],
+    icon: 'orders', tone: 4, roles: ['DASH_Viewer'], reportId: 'commitment-ageing',
     why: 'An order appears when it is still open and its PO document date is more than 90 days before the snapshot date.',
-    investigate: 'Open Commitment Ageing and inspect the 91–180 and 181+ day buckets for the affected company.',
+    investigate: 'Open Commitment Ageing and inspect the published 91+ day bucket for the affected company (buckets are 0-30, 31-60, 61-90 and 91+).',
     unavailable: 'No over-90-day task summary is wired for this queue yet; use Commitment Ageing for the published buckets.',
   },
   {
     id: 'publication-gaps', label: 'Publication gaps', detail: 'Check publication coverage',
-    icon: 'alert', tone: 5, roles: ['DASH_Viewer'],
+    icon: 'alert', tone: 5, roles: ['DASH_Viewer'], reportId: 'information',
     why: 'A company appears when a source needed for the selected scope has no published version or has incomplete coverage.',
-    investigate: 'Open the affected report or the Information page to review publication coverage for each source.',
+    investigate: 'Open Information to review publication coverage and measure metadata for each source.',
     unavailable: 'Publication gaps are not checked on this queue yet; an unavailable source is never counted as zero.',
   },
 ];
@@ -243,22 +292,29 @@ function categoryStates({ result, chosen, actionData, roles }) {
   return ACTION_CATEGORY_DEFS
     .filter((def) => rolesAllow(def.roles, roles))
     .map((def) => {
+      const destination = validatedDestination(def.reportId);
+      const identity = {
+        id: def.id,
+        roles: def.roles,
+        reportId: destination,
+        destinationAvailable: destination !== null,
+      };
       const external = externalCategory(actionData, def.id);
       if (external && typeof external === 'object') {
         const count = Number.isFinite(Number(external.count)) ? Number(external.count) : null;
         const state = external.state === 'published' || (external.state == null && count !== null)
           ? 'published' : (external.state ?? 'unavailable');
         return {
-          ...def, ...external, state, count,
+          ...def, ...external, ...identity, state, count,
           tag: external.tag ?? (state === 'unavailable' ? 'Awaiting data' : undefined),
         };
       }
       if (def.id !== 'unresolved-origin') {
-        return { ...def, state: 'unavailable', tag: 'Awaiting data' };
+        return { ...def, ...identity, state: 'unavailable', tag: 'Awaiting data' };
       }
       const status = unresolvedState(result, chosen);
       return {
-        ...def, ...status,
+        ...def, ...identity, ...status,
         tag: status.state === 'unavailable' ? 'Not published' : undefined,
       };
     });
@@ -296,19 +352,28 @@ function CoverageLine({ coverage }) {
 function TaskRow({ category, onNavigate }) {
   const count = Number.isFinite(Number(category.count)) ? Number(category.count) : 0;
   const unit = category.unit ?? '';
+  const destination = category.destinationAvailable ? category.reportId : null;
+  const canOpen = typeof destination === 'string' && destination !== '' && typeof onNavigate === 'function';
+  const copy = <span className="needs-task-copy">
+    <strong>{category.label}</strong>
+    <small>{category.detail}</small>
+  </span>;
   return (
-    <li className={`needs-task needs-task-tone-${category.tone ?? 1}`}>
+    <li className={`needs-task needs-task-tone-${category.tone ?? 1}`}
+      data-destination={destination ?? ''}>
       <div className="needs-task-main">
         <span className="needs-task-badge" aria-hidden="true"><TaskIcon name={category.icon} /></span>
-        <button type="button" className="needs-task-open"
-          onClick={() => onNavigate?.(category.reportId ?? 'invoiced')}>
-          <span className="needs-task-copy">
-            <strong>{category.label}</strong>
-            <small>{category.detail}</small>
-          </span>
-        </button>
+        {canOpen
+          ? <button type="button" className="needs-task-open"
+            onClick={() => onNavigate(destination, { focusReportHeading: true })}>
+            {copy}
+          </button>
+          : <div className="needs-task-static">{copy}</div>}
         <b className="needs-task-count">{count}{unit ? <small> {unit}</small> : null}</b>
       </div>
+      {!destination && category.destinationUnavailable && (
+        <p className="needs-task-destination" role="note">{category.destinationUnavailable}</p>
+      )}
       <details className="needs-task-detail">
         <summary>Why this task appears</summary>
         <p>{category.why}</p>
@@ -318,7 +383,10 @@ function TaskRow({ category, onNavigate }) {
   );
 }
 
+const OVERDUE_REPORT_ID = 'po-overview';
+
 function OverdueByCompany({ rows, onNavigate }) {
+  const destination = validatedDestination(OVERDUE_REPORT_ID);
   const list = (Array.isArray(rows) ? rows : [])
     .filter((row) => row && Number.isFinite(Number(row.late ?? row.count ?? row.overdue)))
     .sort((a, b) => {
@@ -337,16 +405,22 @@ function OverdueByCompany({ rows, onNavigate }) {
         const code = row.company_code ? String(row.company_code) : '';
         const name = row.name ?? row.company_name ?? code ?? 'Company';
         const label = code && name !== code ? `${name} (${code})` : name;
+        const copy = <span className="needs-overdue-copy">
+          <strong>{label}</strong>
+          <small>{late} overdue order{late === 1 ? '' : 's'}{row.rate ? ` · ${row.rate}` : ''}</small>
+        </span>;
         return (
           <li key={`${code}|${name}`}>
-            <button type="button" className="needs-overdue-row"
-              onClick={() => onNavigate?.(row.reportId ?? 'po-overview')}>
-              <span className="needs-overdue-copy">
-                <strong>{label}</strong>
-                <small>{late} overdue order{late === 1 ? '' : 's'}{row.rate ? ` · ${row.rate}` : ''}</small>
-              </span>
-              <TaskIcon name="right" />
-            </button>
+            {destination && typeof onNavigate === 'function'
+              ? <button type="button" className="needs-overdue-row"
+                onClick={() => onNavigate(destination, { focusReportHeading: true })}>
+                {copy}
+                <TaskIcon name="right" />
+              </button>
+              : <div className="needs-overdue-row needs-overdue-static">
+                {copy}
+                <small className="needs-overdue-note" role="note">PO Overview is not available, so no overdue-company action is offered.</small>
+              </div>}
           </li>
         );
       })}
@@ -354,10 +428,35 @@ function OverdueByCompany({ rows, onNavigate }) {
   );
 }
 
-export function NeedsYouPage({ view, onNavigate, actionData, roles }) {
+function readStoredDensity() {
+  try {
+    const value = typeof window !== 'undefined' && window.localStorage
+      ? window.localStorage.getItem('jod-density') : null;
+    return value === 'compact' ? 'compact' : 'relaxed';
+  } catch {
+    return 'relaxed';
+  }
+}
+
+function useDensityPreference(prop) {
+  const [stored, setStored] = useState(readStoredDensity);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const sync = () => setStored(readStoredDensity());
+    const onStorage = (event) => {
+      if (event.key === null || event.key === 'jod-density') sync();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  return prop === 'compact' || prop === 'relaxed' ? prop : stored;
+}
+
+export function NeedsYouPage({ view, onNavigate, actionData, roles, density: densityProp }) {
   const [result, setResult] = useState(undefined);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
+  const density = useDensityPreference(densityProp);
 
   useEffect(() => {
     if (!view?.companies) {
@@ -395,12 +494,15 @@ export function NeedsYouPage({ view, onNavigate, actionData, roles }) {
       ? 'Issue categories will appear here when the check finishes loading.'
       : 'No active issue categories to list yet.';
 
-  return <section className="needs-you" aria-label="Needs you">
+  const invoicedDestination = validatedDestination('invoiced');
+
+  return <section className={`needs-you${density === 'compact' ? ' needs-dense' : ''}`}
+    aria-label="Action centre" data-density={density}>
     <style>{styles}</style>
     <div className="needs-head">
       <div>
         <p className="eyebrow">Action queue</p>
-        <h1>Needs you</h1>
+        <h1>Action centre</h1>
         <p className="needs-sub">Published exception checks for the selected scope. A check that has not been
           published is shown as unavailable, never as zero.</p>
       </div>
@@ -417,7 +519,7 @@ export function NeedsYouPage({ view, onNavigate, actionData, roles }) {
     </div>}
 
     {chosen && error && <div className="needs-error" role="alert">
-      <p>Needs you could not be loaded: {error.message}. </p>
+      <p>Action centre could not be loaded: {error.message}. </p>
       <button type="button" className="btn" onClick={refresh}>Retry check</button>
     </div>}
 
@@ -512,8 +614,9 @@ export function NeedsYouPage({ view, onNavigate, actionData, roles }) {
         service returned no value for that total. Each group is missing at least one of its expected origins.
         Unknown origin is not the same as No PO: a direct invoice without a PO is valid, while an unresolved
         origin needs investigation in the source document.</p>
-      {typeof onNavigate === 'function' && <div className="needs-actions">
-        <button type="button" className="btn primary" onClick={() => onNavigate('invoiced')}>Open Invoiced report</button>
+      {invoicedDestination && typeof onNavigate === 'function' && <div className="needs-actions">
+        <button type="button" className="btn primary"
+          onClick={() => onNavigate(invoicedDestination, { focusReportHeading: true })}>Open Invoiced report</button>
       </div>}
     </>}
   </section>;

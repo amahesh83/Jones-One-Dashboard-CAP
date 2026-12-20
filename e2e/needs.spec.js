@@ -1,9 +1,9 @@
-// NeedsYouPage (app/dashboard/needs.jsx) is wired in the shell at #/needs:
-// the component's own <h1>Needs you</h1> is the page heading, and the nav
-// badge shows only a published fetchNeedsYou(view) count — never a design
-// number and never a zero. The badge number is aria-hidden; the nav button's
-// accessible name carries the count words, so the helpers below match the
-// button by a /^Needs you/ name.
+// NeedsYouPage (app/dashboard/needs.jsx) is wired in the shell at #/needs as
+// the Action centre: the component's own <h1>Action centre</h1> is the page
+// heading, and the nav badge shows only a published fetchNeedsYou(view)
+// count — never a design number and never a zero. The badge number is
+// aria-hidden; the nav button's accessible name carries the count words, so
+// the helpers below match the button by a /^Action centre/ name.
 //
 // Helper states are asserted here at component level (panel text + nav-button badge text +
 // network shape), because fetchNeedsYou is a module export, not a browser global. The requests
@@ -92,25 +92,28 @@ async function openNeeds(page, { scope = true } = {}) {
       await expect(page.getByRole('dialog', { name: 'Dashboard filters' })).toHaveCount(0);
     }
   }
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^Needs you\b/ }).click();
-  const panel = page.getByRole('region', { name: 'Needs you' });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^Action centre\b/ }).click();
+  const panel = page.getByRole('region', { name: 'Action centre' });
   await expect(panel).toBeVisible();
-  await expect(panel.getByRole('heading', { level: 1, name: 'Needs you' })).toBeVisible();
+  await expect(panel.getByRole('heading', { level: 1, name: 'Action centre' })).toBeVisible();
   await expect(panel.getByRole('heading', { level: 1 })).toHaveCount(1);
   return panel;
 }
 
 async function navButtonText(page) {
-  return page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^Needs you\b/ }).innerText();
+  return page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^Action centre\b/ }).innerText();
 }
 
-test('without a scope, Needs you asks for a scope and checks nothing', async ({ page }) => {
+test('without a scope, Action centre asks for a scope and checks nothing', async ({ page }) => {
   const mock = await mockIncompleteOrigin(page, { coverage: [], groups: [] });
   const panel = await openNeeds(page, { scope: false });
   await expect(panel.getByText('Action queue')).toBeVisible();
   await expect(panel.getByText(/Choose a scope to check/)).toBeVisible();
   await expect(panel.getByText(/nothing is checked and no count is shown/)).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
+  // Without roles from the shell (viewer-only fail-safe), the analyst-only project
+  // margin category is withheld rather than listed as awaiting data.
+  await expect(panel.getByText('Projects losing margin')).toHaveCount(0);
   expect(mock.requests.filter(({ path }) => path.includes('incomplete-origin'))).toHaveLength(0);
   expect(await navButtonText(page)).not.toMatch(/\d/);
 });
@@ -224,7 +227,7 @@ test('a published check with groups counts returned rows and shows verbatim tota
   // the visible number is aria-hidden and the button's accessible name carries the words.
   expect(await navButtonText(page)).toMatch(/\b2\b/);
   await expect(page.getByRole('navigation', { name: 'Primary' })
-    .getByRole('button', { name: 'Needs you, 2 incomplete-origin groups' })).toBeVisible();
+    .getByRole('button', { name: 'Action centre, 2 incomplete-origin groups' })).toBeVisible();
 
   const coverageReads = mock.requests.filter(({ path }) => path.endsWith('/Coverage'));
   const groupReads = mock.requests.filter(({ path }) => path.endsWith('/Groups'));
@@ -253,6 +256,17 @@ test('a published check with groups counts returned rows and shows verbatim tota
   await table.press('ArrowRight');
   expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
 
+  await expect(panel.getByText('Projects losing margin')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Open Invoiced report' }).click();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
+
+  // The category task itself opens the explicit Invoiced destination and moves focus to the
+  // report heading; the shell keeps the applied company scope.
+  await page.evaluate(() => { globalThis.location.hash = '#/needs'; });
+  const needsAgain = page.getByRole('region', { name: 'Action centre' });
+  await expect(needsAgain).toBeVisible();
+  await needsAgain.getByRole('button', { name: /Unresolved invoice origins/ }).click();
+  const invoicedHeading = page.getByRole('heading', { name: 'Invoiced', exact: true });
+  await expect(invoicedHeading).toBeVisible();
+  await expect(invoicedHeading).toBeFocused();
 });

@@ -24,7 +24,7 @@
 // collapsed Additional views panel. Admin entries (admin: true) are never part of the
 // library.
 import { useEffect, useMemo, useState } from 'react';
-import { entryFor, partitionReports } from './registry.js';
+import { entryFor, pageReadiness, partitionReports } from './registry.js';
 import { UpcomingLinks } from './upcoming.jsx';
 import styles from './library-styles.js';
 
@@ -129,15 +129,18 @@ function LineIcon({ name, className = 'library-ico' }) {
 // ---------------------------------------------------------------------------
 // Favourites storage. The existing recent-list key (`jod-recent-reports`, written by the shell
 // since UI-3) is read here without changing its shape or four-entry cap. Pinned report ids use
-// `jod-pinned-reports`; older favourite keys (including the preview's index list in
-// `jo.business.v3`) are read once as a fallback so earlier stars survive the upgrade. Only
-// report ids are stored — never rows, amounts, names, tokens or other data.
+// `jod-pinned-reports`; the preview's index list in `jo.business.v3` is read once as a fallback
+// so earlier preview stars survive the upgrade (verified against Jones-One-Target.html's
+// PREVIEW_CATALOG_IDS order). `jod-favourites` / `jod-favourite-reports` have no history in
+// this repository (git log -S finds no writer or reader before this slice), so they are not
+// read: unsupported legacy keys are dropped rather than guessed at. Only registered, ready
+// report ids are kept — never rows, amounts, names, tokens or other data.
 // ---------------------------------------------------------------------------
 export const PINNED_REPORTS_KEY = 'jod-pinned-reports';
 export const RECENT_REPORTS_KEY = 'jod-recent-reports';
+export const DENSITY_KEY = 'jod-density';
 export const PINNED_LIMIT = 20;
 export const RECENT_LIMIT = 4;
-const LEGACY_FAVOURITE_KEYS = ['jod-favourites', 'jod-favourite-reports'];
 const PREVIEW_STATE_KEY = 'jo.business.v3';
 // Preview catalogue order, used only when translating the preview's numeric pin indexes.
 const PREVIEW_CATALOG_IDS = [
@@ -192,16 +195,8 @@ export function normalizeReportIds(raw, validIds, limit = PINNED_LIMIT) {
 
 export function loadPinnedIds(storage, validIds, limit = PINNED_LIMIT) {
   if (!storage) return [];
-  const primary = readJson(storage, PINNED_REPORTS_KEY);
-  const primaryList = arrayFrom(primary);
-  if (primaryList) {
-    const normalized = normalizeReportIds(primaryList, validIds, limit);
-    if (normalized.length || primaryList.length === 0) return normalized;
-  }
-  for (const key of LEGACY_FAVOURITE_KEYS) {
-    const list = arrayFrom(readJson(storage, key));
-    if (list) return normalizeReportIds(list, validIds, limit);
-  }
+  const primaryList = arrayFrom(readJson(storage, PINNED_REPORTS_KEY));
+  if (primaryList) return normalizeReportIds(primaryList, validIds, limit);
   const preview = readJson(storage, PREVIEW_STATE_KEY);
   const previewPins = preview && typeof preview === 'object' && Array.isArray(preview.pins) ? preview.pins : null;
   if (previewPins) {
@@ -247,20 +242,94 @@ export function loadRecentIds(storage, validIds, limit = RECENT_LIMIT) {
   return [];
 }
 
-function pageIdsOf(pages) {
+export function saveRecentIds(storage, ids) {
+  if (!storage || typeof storage.setItem !== 'function') return false;
+  try {
+    const clean = [];
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (typeof id !== 'string' || id === '' || clean.includes(id)) continue;
+      clean.push(id);
+      if (clean.length >= RECENT_LIMIT) break;
+    }
+    storage.setItem(RECENT_REPORTS_KEY, JSON.stringify(clean));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Only registered, ready report pages are valid favourite/recent destinations. Held or
+// upcoming pages, admin entries and unknown ids never render as accessible links or stars.
+function availableReportPages(pages) {
   return (Array.isArray(pages) ? pages : [])
-    .filter((page) => page && page.kind === 'report')
-    .map((page) => page.id);
+    .filter((page) => page && page.kind === 'report' && pageReadiness(page) === 'ready');
+}
+
+function pageIdsOf(pages) {
+  return availableReportPages(pages).map((page) => page.id);
+}
+
+const pinnedListeners = new Set();
+function notifyPinnedChange() {
+  for (const listener of [...pinnedListeners]) {
+    try { listener(); } catch { /* a listener failure never breaks the star */ }
+  }
+}
+function subscribePinned(listener) {
+  pinnedListeners.add(listener);
+  return () => pinnedListeners.delete(listener);
+}
+
+// Exported so other owned surfaces (Settings' pinned card) stay in step with the stars.
+export function subscribePinnedReports(listener) {
+  return subscribePinned(listener);
+}
+
+export function notifyPinnedReportsChanged() {
+  notifyPinnedChange();
+}
+
+function sameIds(a, b) {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+// Load pins for the valid ids and clean stored data: stale/unavailable ids are removed and
+// verified preview pins are migrated into jod-pinned-reports. Only ids are ever stored.
+function syncPinnedStorage(storage, validIds, limit = PINNED_LIMIT) {
+  if (!storage) return [];
+  const raw = arrayFrom(readJson(storage, PINNED_REPORTS_KEY));
+  const normalized = loadPinnedIds(storage, validIds, limit);
+  if (raw) {
+    if (!sameIds(raw, normalized)) savePinnedIds(storage, normalized);
+  } else if (normalized.length) {
+    savePinnedIds(storage, normalized);
+  }
+  return normalized;
 }
 
 // Shared state for a screen showing the star beside reports. Props can override storage for
-// the shell integration owner; otherwise the public helpers above are used.
+// the shell integration owner; otherwise the public helpers above are used. Toggling updates
+// storage and all mounted star/favourites consumers immediately via the module listener and
+// cross-tab storage events.
 function usePinnedReports(pages, pinnedIdsProp, onTogglePinProp) {
   const validIds = useMemo(() => pageIdsOf(pages), [pages]);
   const key = validIds.join('|');
-  const [storedPinned, setStoredPinned] = useState(() => loadPinnedIds(browserStorage(), validIds));
+  const [storedPinned, setStoredPinned] = useState(() => syncPinnedStorage(browserStorage(), validIds));
   useEffect(() => {
-    setStoredPinned((previous) => normalizeReportIds(previous, validIds, PINNED_LIMIT));
+    const sync = () => {
+      const next = syncPinnedStorage(browserStorage(), validIds, PINNED_LIMIT);
+      setStoredPinned((previous) => (sameIds(previous, next) ? previous : next));
+    };
+    sync();
+    const unsubscribe = subscribePinned(sync);
+    const onStorage = (event) => {
+      if (event.key === null || event.key === PINNED_REPORTS_KEY || event.key === PREVIEW_STATE_KEY) sync();
+    };
+    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+    return () => {
+      unsubscribe();
+      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+    };
     // eslint-disable-next-line no-undef -- key captures validIds
   }, [key]);
   const controlled = Array.isArray(pinnedIdsProp);
@@ -268,35 +337,70 @@ function usePinnedReports(pages, pinnedIdsProp, onTogglePinProp) {
     ? normalizeReportIds(pinnedIdsProp, validIds, PINNED_LIMIT)
     : storedPinned;
   const togglePin = (id) => {
-    if (typeof onTogglePinProp === 'function') {
-      onTogglePinProp(id);
-      if (!controlled) {
-        setStoredPinned((previous) => {
-          const next = togglePinnedId(normalizeReportIds(previous, validIds, PINNED_LIMIT), id);
-          savePinnedIds(browserStorage(), next);
-          return next;
-        });
-      }
-      return;
-    }
-    setStoredPinned((previous) => {
-      const next = togglePinnedId(normalizeReportIds(previous, validIds, PINNED_LIMIT), id);
-      savePinnedIds(browserStorage(), next);
-      return next;
-    });
+    if (typeof onTogglePinProp === 'function') onTogglePinProp(id);
+    if (controlled) return;
+    const next = togglePinnedId(normalizeReportIds(storedPinned, validIds, PINNED_LIMIT), id);
+    setStoredPinned(next);
+    savePinnedIds(browserStorage(), next);
+    notifyPinnedChange();
   };
   return { pinnedIds, togglePin };
+}
+
+// Load recent ids and clean stored data (invalid, duplicate, unavailable entries removed).
+function syncRecentStorage(storage, validIds, limit = RECENT_LIMIT) {
+  if (!storage) return [];
+  const raw = arrayFrom(readJson(storage, RECENT_REPORTS_KEY));
+  const normalized = loadRecentIds(storage, validIds, limit);
+  if (raw) {
+    if (!sameIds(raw, normalized)) saveRecentIds(storage, normalized);
+  } else if (normalized.length) {
+    saveRecentIds(storage, normalized);
+  }
+  return normalized;
 }
 
 function useRecentReports(pages) {
   const validIds = useMemo(() => pageIdsOf(pages), [pages]);
   const key = validIds.join('|');
-  const [recentIds, setRecentIds] = useState(() => loadRecentIds(browserStorage(), validIds));
+  const [recentIds, setRecentIds] = useState(() => syncRecentStorage(browserStorage(), validIds));
   useEffect(() => {
-    setRecentIds(loadRecentIds(browserStorage(), validIds));
+    const sync = () => setRecentIds(syncRecentStorage(browserStorage(), validIds));
+    sync();
+    const onStorage = (event) => {
+      if (event.key === null || event.key === RECENT_REPORTS_KEY || event.key === PREVIEW_STATE_KEY) sync();
+    };
+    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+    return () => {
+      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+    };
     // eslint-disable-next-line no-undef -- key captures validIds
   }, [key]);
   return recentIds;
+}
+
+function readStoredDensity() {
+  try {
+    const value = typeof window !== 'undefined' && window.localStorage
+      ? window.localStorage.getItem(DENSITY_KEY) : null;
+    return value === 'compact' ? 'compact' : 'relaxed';
+  } catch {
+    return 'relaxed';
+  }
+}
+
+function useDensityPreference(prop) {
+  const [stored, setStored] = useState(readStoredDensity);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const sync = () => setStored(readStoredDensity());
+    const onStorage = (event) => {
+      if (event.key === null || event.key === DENSITY_KEY) sync();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  return prop === 'compact' || prop === 'relaxed' ? prop : stored;
 }
 
 function PinButton({ id, title, pinned, onTogglePin, describedBy }) {
@@ -336,7 +440,7 @@ function ComingLaterList({ entries, onNavigate }) {
   );
 }
 
-function StatusReportList({ id, heading, statusKey, pages, onNavigate, pinnedIds, onTogglePin }) {
+function StatusReportList({ id, heading, statusKey, pages, onNavigate }) {
   if (!pages.length) return null;
   return (
     <section className="library-status-group" aria-labelledby={id}>
@@ -348,6 +452,8 @@ function StatusReportList({ id, heading, statusKey, pages, onNavigate, pinnedIds
           const question = REPORT_QUESTIONS[page.id];
           const tag = statusKey === 'held' ? 'Held' : 'Upcoming';
           const titleId = `library-status-title-${statusKey}-${page.id}`;
+          // Held/upcoming destinations are not pinnable: no star or favourite link exposes
+          // a report that is not available.
           return (
             <li key={page.id} className="library-status-row">
               <button type="button" className={`library-status-report library-status-report-${statusKey}`}
@@ -361,10 +467,6 @@ function StatusReportList({ id, heading, statusKey, pages, onNavigate, pinnedIds
                   {entry?.reason && <small className="library-report-definition">{entry.reason}</small>}
                 </span>
               </button>
-              {typeof onTogglePin === 'function' && (
-                <PinButton id={page.id} title={page.title} pinned={pinnedIds.includes(page.id)}
-                  onTogglePin={onTogglePin} describedBy={titleId} />
-              )}
             </li>
           );
         })}
@@ -385,7 +487,9 @@ function openSearch(handler) {
 
 export function ReportsLibrary({
   pages = [], areas = [], upcoming = [], onNavigate, onSearch, pinnedIds: pinnedProp, onTogglePin,
+  density: densityProp,
 }) {
+  const density = useDensityPreference(densityProp);
   const orderedAreas = [...areas].sort(byOrder);
   const reportPages = (Array.isArray(pages) ? pages : []).filter((page) => page?.kind === 'report');
   const { available, held, upcoming: upcomingRegistered } = partitionReports(reportPages);
@@ -409,7 +513,8 @@ export function ReportsLibrary({
   ).size;
 
   return (
-    <section className="page-panel panel library" aria-label="Reports library">
+    <section className={`page-panel panel library${density === 'compact' ? ' library-dense' : ''}`}
+      aria-label="Reports library" data-density={density}>
       <style>{styles}</style>
       <div className="library-head">
         <div>
@@ -487,9 +592,9 @@ export function ReportsLibrary({
                 <p className="muted library-empty">No reports available in this area yet.</p>
               )}
               <StatusReportList id={`library-held-${area.id}`} heading="Held" statusKey="held"
-                pages={heldReports} onNavigate={onNavigate} pinnedIds={pinnedIds} onTogglePin={togglePin} />
+                pages={heldReports} onNavigate={onNavigate} />
               <StatusReportList id={`library-upcoming-${area.id}`} heading="Upcoming" statusKey="upcoming"
-                pages={upcomingReports} onNavigate={onNavigate} pinnedIds={pinnedIds} onTogglePin={togglePin} />
+                pages={upcomingReports} onNavigate={onNavigate} />
               <ComingLaterList entries={comingLater} onNavigate={onNavigate} />
             </article>
           );
@@ -533,6 +638,11 @@ export function ReportsLibrary({
 
 // ---------------------------------------------------------------------------
 // My favourites (`#/favourites`, entry component for the shell integration owner)
+// Props: pages (registered page list), onNavigate(pageId, options), optional onFindReports,
+// optional controlled pinnedIds / onTogglePin, and optional density ('relaxed' | 'compact';
+// defaults to the saved jod-density preference). Pinned and recent ids are read from
+// jod-pinned-reports / jod-recent-reports, filtered to registered ready reports, deduped and
+// capped; only ids are stored. Star/unstar updates every mounted consumer immediately.
 // ---------------------------------------------------------------------------
 function QuickReportRow({ page, pinned, onTogglePin, onOpen, idPrefix }) {
   const question = REPORT_QUESTIONS[page.id];
@@ -554,9 +664,10 @@ function QuickReportRow({ page, pinned, onTogglePin, onOpen, idPrefix }) {
 }
 
 export function FavouritesPage({
-  pages = [], onNavigate, onFindReports, pinnedIds: pinnedProp, onTogglePin,
+  pages = [], onNavigate, onFindReports, pinnedIds: pinnedProp, onTogglePin, density: densityProp,
 }) {
-  const reportPages = (Array.isArray(pages) ? pages : []).filter((page) => page?.kind === 'report');
+  const density = useDensityPreference(densityProp);
+  const reportPages = availableReportPages(pages);
   const pagesById = new Map(reportPages.map((page) => [page.id, page]));
   const { pinnedIds, togglePin } = usePinnedReports(pages, pinnedProp, onTogglePin);
   const recentIds = useRecentReports(pages);
@@ -569,12 +680,14 @@ export function FavouritesPage({
     if (typeof window !== 'undefined') window.location.hash = '#/reports';
   };
   const openReport = (id) => {
+    if (!pagesById.has(id)) return;
     if (typeof onNavigate === 'function') { onNavigate(id, { focusReportHeading: true }); return; }
     if (typeof window !== 'undefined') window.location.hash = `#/report/${encodeURIComponent(id)}`;
   };
 
   return (
-    <section className="page-panel panel library favourites" aria-label="My favourites">
+    <section className={`page-panel panel library favourites${density === 'compact' ? ' library-dense' : ''}`}
+      aria-label="My favourites" data-density={density}>
       <style>{styles}</style>
       <div className="favourites-head">
         <div>

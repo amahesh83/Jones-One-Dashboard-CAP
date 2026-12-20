@@ -1,7 +1,8 @@
 // Settings / Preferences: personal workspace sections (revamp plan 3.6 and the Jones One
 // Preferences target).
 //
-// Wiring contract (main.jsx owns it):
+// Wiring contract (main.jsx owns the shared shell props; the integration workstream wires
+// the optional display preferences globally):
 //   <SettingsPage section theme menuPosition compactHeader
 //     onTheme onMenuPosition onCompactHeader onOpenScope
 //     accessRoles accessLoading accessError onRetryAccess
@@ -18,12 +19,31 @@
 //     jod-header). onTheme(value), onMenuPosition(value) and
 //     onCompactHeader(boolean) update it through the shell setters. The menu
 //     option labels are the target Side/Top wording; the stored values stay
-//     left/top so existing stored preferences keep working.
+//     left/top so existing stored preferences keep working. This shell wiring
+//     already applies immediately and persists across reloads.
 //   - amountMode ('compact' | 'exact'), chartMode ('line' | 'bars') and density
 //     ('relaxed' | 'compact'): optional controlled props with optional
 //     callbacks. When not supplied the section reads and writes the device
-//     keys jod-amount-mode, jod-chart-mode and jod-density and mirrors the
-//     density/amount/chart attributes on <html> for the shell and charts.
+//     keys jod-amount-mode, jod-chart-mode and jod-density and mirrors
+//     data-amount-mode, data-chart-mode and data-dense on <html>.
+//     Implemented inside this slice: Spacing (jod-density) visibly compacts
+//     Preferences, All reports/My favourites and the Action centre as soon as
+//     it is chosen and after reload (library.jsx/needs.jsx read the same key).
+//     Shared integration still required for the rest:
+//       * Amounts: shell passes amountMode/onAmountMode (or reads
+//         jod-amount-mode) and report/chart components format figures compact
+//         vs exact from exact decimal strings (never JS Number; exact tooltip
+//         and table alternative). Until then this page states it is saved but
+//         not yet applied to report figures.
+//       * Charts: shell passes chartMode/onChartMode (or reads jod-chart-mode
+//         / data-chart-mode) and chart components choose line/bars where both
+//         are supported. Until then this page states it is saved but not yet
+//         applied to charts.
+//       * Spacing (other screens): shell passes density/onDensity (or toggles
+//         data-dense on <html> from jod-density at startup) so shared shell
+//         panels and report screens use the same compact spacing.
+//     Restore display defaults resets theme, amounts, charts, spacing, header
+//     and menu to light/compact/line/relaxed/comfortable/Side.
 //   - onOpenScope(companyCode?): opens the shell scope UI. main.jsx passes
 //     () => setScopeOpen(true), which opens the shell scope popover (UI-4);
 //     this page consumes that settled prop. Choosing a company here never
@@ -46,7 +66,8 @@ import { json } from './api.js';
 import { entries, entryFor } from './registry.js';
 import { DEFAULT_ORDER, clearOrder, loadOrder, moveSection, saveOrder } from './home-layout.js';
 import {
-  REPORT_QUESTIONS, loadPinnedIds, savePinnedIds, togglePinnedId,
+  PINNED_REPORTS_KEY, REPORT_QUESTIONS, loadPinnedIds, notifyPinnedReportsChanged,
+  savePinnedIds, subscribePinnedReports, togglePinnedId,
 } from './library.jsx';
 import styles from './settings-styles.js';
 
@@ -178,28 +199,33 @@ function SegmentedControl({ label, value, options, onChange }) {
 function AppearanceSection({
   theme, menuPosition, compactHeader, onTheme, onMenuPosition, onCompactHeader,
   amountMode, chartMode, density, onAmountMode, onChartMode, onDensity,
+  amountModeWired, chartModeWired, onRestoreDefaults, restoreStatus,
 }) {
   const choose = (setter, value) => { if (typeof setter === 'function') setter(value); };
   return <section className="card settings-card" aria-labelledby="settings-appearance-heading">
     <h2 id="settings-appearance-heading">Appearance</h2>
     <p className="settings-note">These choices apply to this workspace on this device.</p>
     <div className="settings-options">
-      <label><span><strong>Theme</strong><small>Choose a light or dark appearance.</small></span>
+      <label><span><strong>Theme</strong><small>Choose a light or dark appearance. Applies immediately and is remembered on this device.</small></span>
         <select aria-label="Theme" value={theme} onChange={(event) => choose(onTheme, event.target.value)}>
           <option value="light">Light</option><option value="dark">Dark</option>
         </select></label>
       <div className="settings-option-row">
-        <span><strong>Amounts</strong><small>Show compact figures or exact returned amounts.</small></span>
+        <span><strong>Amounts</strong><small>Show compact figures or exact returned amounts.{amountModeWired
+          ? ' Reports apply this choice.'
+          : ' Saved on this device; report figures apply it once the shared shell connects this preference.'}</small></span>
         <SegmentedControl label="Amounts" value={amountMode} onChange={onAmountMode}
           options={[{ value: 'compact', label: 'Compact' }, { value: 'exact', label: 'Exact' }]} />
       </div>
       <div className="settings-option-row">
-        <span><strong>Charts</strong><small>Choose lines or bars where a report offers both.</small></span>
+        <span><strong>Charts</strong><small>Choose lines or bars where a report offers both.{chartModeWired
+          ? ' Charts apply this choice.'
+          : ' Saved on this device; charts apply it once the shared shell connects this preference.'}</small></span>
         <SegmentedControl label="Charts" value={chartMode} onChange={onChartMode}
           options={[{ value: 'line', label: 'Line' }, { value: 'bars', label: 'Bars' }]} />
       </div>
       <div className="settings-option-row">
-        <span><strong>Spacing</strong><small>Choose relaxed or compact spacing.</small></span>
+        <span><strong>Spacing</strong><small>Choose relaxed or compact spacing. Applies immediately in Preferences, All reports, My favourites and the Action centre.</small></span>
         <SegmentedControl label="Spacing" value={density} onChange={onDensity}
           options={[{ value: 'relaxed', label: 'Relaxed' }, { value: 'compact', label: 'Compact' }]} />
       </div>
@@ -215,6 +241,10 @@ function AppearanceSection({
       <div className="settings-option-row settings-info-row">
         <span><strong>Company code currency</strong><small>Group EUR is unavailable. Document currency is available inside supported reports.</small></span>
       </div>
+    </div>
+    <div className="settings-appearance-foot">
+      <button type="button" className="settings-order-restore" onClick={onRestoreDefaults}>Restore display defaults</button>
+      <p role="status" className="settings-status settings-restore-status">{restoreStatus}</p>
     </div>
   </section>;
 }
@@ -410,13 +440,36 @@ export function SettingsPage({
   const [density, setDensity] = usePreference(
     densityProp, onDensity, PREFERENCE_KEYS.density, ['relaxed', 'compact'], 'relaxed',
   );
+  const [restoreStatus, setRestoreStatus] = useState('');
   const [pinnedIds, setPinnedIds] = useState(() => loadPinnedIds(browserStorage(), REPORT_PAGE_IDS));
+  useEffect(() => {
+    const sync = () => setPinnedIds(loadPinnedIds(browserStorage(), REPORT_PAGE_IDS));
+    const unsubscribe = subscribePinnedReports(sync);
+    const onStorage = (event) => {
+      if (event.key === null || event.key === PINNED_REPORTS_KEY) sync();
+    };
+    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+    return () => {
+      unsubscribe();
+      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const unpin = (id) => {
-    setPinnedIds((previous) => {
-      const next = togglePinnedId(previous, id);
-      savePinnedIds(browserStorage(), next);
-      return next;
-    });
+    const next = togglePinnedId(pinnedIds, id);
+    setPinnedIds(next);
+    savePinnedIds(browserStorage(), next);
+    notifyPinnedReportsChanged();
+  };
+  const amountModeWired = amountModeProp !== undefined || typeof onAmountMode === 'function';
+  const chartModeWired = chartModeProp !== undefined || typeof onChartMode === 'function';
+  const restoreDefaults = () => {
+    if (typeof onTheme === 'function') onTheme('light');
+    if (typeof onMenuPosition === 'function') onMenuPosition('left');
+    if (typeof onCompactHeader === 'function') onCompactHeader(false);
+    setAmountMode('compact');
+    setChartMode('line');
+    setDensity('relaxed');
+    setRestoreStatus('Display preferences restored to defaults.');
   };
 
   // Persist the presentation choices as harmless document attributes so the shell and charts
@@ -440,7 +493,8 @@ export function SettingsPage({
 
   return <>
     <style>{styles}</style>
-    <section className="settings-page" aria-label="Settings">
+    <section className={`settings-page${density === 'compact' ? ' settings-dense' : ''}`}
+      aria-label="Settings" data-density={density}>
       <header className="page-head">
         <div>
           <p className="eyebrow">Preferences</p>
@@ -465,7 +519,9 @@ export function SettingsPage({
               compactHeader={compactHeader} onTheme={onTheme} onMenuPosition={onMenuPosition}
               onCompactHeader={onCompactHeader}
               amountMode={amountMode} chartMode={chartMode} density={density}
-              onAmountMode={setAmountMode} onChartMode={setChartMode} onDensity={setDensity} />
+              onAmountMode={setAmountMode} onChartMode={setChartMode} onDensity={setDensity}
+              amountModeWired={amountModeWired} chartModeWired={chartModeWired}
+              onRestoreDefaults={restoreDefaults} restoreStatus={restoreStatus} />
             <HomeLayoutCard />
             <PinnedReportsCard pinnedIds={pinnedIds} onUnpin={unpin} />
           </div>}

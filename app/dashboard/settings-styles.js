@@ -51,6 +51,14 @@ export default `
    so mix it toward --text (the needs-styles pattern). */
 .settings-company-action { color: color-mix(in srgb, var(--accent2) 65%, var(--text)); font-weight: 700; white-space: nowrap; }
 .settings-coming { text-transform: none; letter-spacing: 0; }
+.settings-appearance-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: var(--s3); }
+.settings-restore-status { flex: 1 1 180px; min-width: 0; }
+/* Compact spacing preference (jod-density / data-density). Colour tokens are untouched. */
+.settings-dense .settings-stack { gap: 12px; }
+.settings-dense .settings-options label, .settings-dense .settings-option-row { min-height: 52px; }
+.settings-dense .settings-order-item { min-height: 40px; }
+.settings-dense .settings-order-button, .settings-dense .settings-pin-button { width: 34px; height: 34px; }
+.settings-dense .settings-pinned-item { grid-template-columns: minmax(0, 1fr) 34px; }
 
 .settings-order-list { display: grid; gap: 0; margin: 0 0 var(--s3); padding: 0; border-top: 1px solid var(--border); list-style: none; }
 .settings-order-item { display: flex; min-height: 48px; align-items: center; justify-content: space-between; gap: var(--s3); border-bottom: 1px solid var(--border); }

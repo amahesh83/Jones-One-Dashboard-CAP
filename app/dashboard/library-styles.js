@@ -110,6 +110,15 @@ export default `
 .library-empty-link strong { font-size: 13px; }
 .library-empty-link small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
+/* Compact spacing preference (jod-density / data-density). Colour tokens are untouched, so
+   settled light and dark contrast is unaffected. */
+.library-dense .library-head, .library-dense .favourites-head { margin-bottom: 12px; }
+.library-dense .library-areas, .library-dense .favourites-grid { gap: 11px; }
+.library-dense .library-area-card, .library-dense .favourites-panel, .library-dense .library-more { padding: 15px 16px; }
+.library-dense .library-tile { min-height: 150px; padding: 14px; }
+.library-dense .library-report { min-height: 48px; padding-top: 8px; padding-bottom: 8px; }
+.library-dense .library-quick { padding-top: 9px; padding-bottom: 9px; }
+
 @media (max-width: 1180px) {
   .library-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

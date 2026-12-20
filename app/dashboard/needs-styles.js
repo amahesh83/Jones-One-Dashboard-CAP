@@ -42,6 +42,8 @@ export default `
 .needs-task-badge { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; border-radius: 12px; background: color-mix(in srgb, var(--task-tone) 13%, var(--panel-solid)); color: color-mix(in srgb, var(--task-tone) 78%, var(--text)); }
 .needs-task-open { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; padding: 9px 4px; border: 0; border-radius: 10px; background: transparent; color: var(--text); cursor: pointer; font: inherit; text-align: left; }
 .needs-task-open:hover { background: var(--surface-soft); }
+.needs-task-static { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; padding: 9px 4px; color: var(--text); }
+.needs-task-destination { margin: 4px 0 6px 46px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-soft); color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .needs-task-open:focus-visible, .needs-task-detail summary:focus-visible, .needs-overdue-row:focus-visible { outline: 3px solid color-mix(in srgb, var(--focus, var(--accent)) 55%, transparent); outline-offset: 2px; border-radius: 8px; }
 .needs-task-copy { display: grid; min-width: 0; gap: 3px; }
 .needs-task-copy strong { color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
@@ -68,6 +70,9 @@ export default `
 .needs-overdue-list li:last-child { border-bottom: 0; }
 .needs-overdue-row { display: flex; width: 100%; min-width: 0; align-items: center; gap: 10px; padding: 11px 4px; border: 0; border-radius: 10px; background: transparent; color: var(--text); cursor: pointer; font: inherit; text-align: left; }
 .needs-overdue-row:hover { background: var(--surface-soft); }
+.needs-overdue-static { cursor: default; flex-wrap: wrap; }
+.needs-overdue-static:hover { background: transparent; }
+.needs-overdue-note { flex: 1 1 100%; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .needs-overdue-copy { display: grid; min-width: 0; flex: 1 1 auto; gap: 2px; }
 .needs-overdue-copy strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .needs-overdue-copy small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -84,6 +89,14 @@ export default `
 .needs-coverage { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
 .needs-note { max-width: 960px; margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
 .needs-actions { margin-top: var(--s4); }
+/* Compact spacing preference (jod-density / data-density). Colours are unchanged, so
+   settled light and dark contrast is unaffected. */
+.needs-dense .needs-head { margin-bottom: 12px; }
+.needs-dense .needs-centre-grid { gap: 11px; margin-bottom: 12px; }
+.needs-dense .needs-panel { padding: 15px; }
+.needs-dense .needs-task-open, .needs-dense .needs-task-static, .needs-dense .needs-overdue-row { padding-top: 6px; padding-bottom: 6px; }
+.needs-dense .needs-table th, .needs-dense .needs-table td { padding-top: 8px; padding-bottom: 8px; }
+.needs-dense .needs-task-detail { margin-bottom: 2px; }
 @media (max-width: 900px) {
   .needs-centre-grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -94,7 +107,7 @@ export default `
   .needs-table { min-width: 720px; font-size: 11px; }
   .needs-table th, .needs-table td { padding: 8px; }
   .needs-summary-line { font-size: 14px; }
-  .needs-task-detail { margin-left: 0; }
+  .needs-task-detail, .needs-task-destination { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .needs-you * { transition: none !important; }

@@ -57,21 +57,18 @@ async function openScope(page) {
 async function openSupplierPoCounts(page, requests) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await expandSuppliers(page);
+  await page.getByRole('navigation', { name: 'Registered reports' })
+    .getByRole('button', { name: 'Suppliers by PO count', exact: true }).click();
+  // The report is opened before a scope is chosen, so the shell shows its
+  // empty state and the report reads nothing until Show applies the scope.
+  await expect(page.getByText('Choose a scope to continue')).toBeVisible();
+  if (requests) requests.length = 0;
   await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-03-31');
   await page.getByRole('button', { name: 'Show' }).click();
-  // Show applies in place on Home (the shell does not auto-nav away from
-  // home/area/needs), and Home reads summaries, not po-counts — so no
-  // transient po-counts read precedes selecting the supplier report. Clear
-  // the capture anyway so request assertions below describe only reads made
-  // after Suppliers by PO count is selected.
-  await expect(page.getByRole('region', { name: 'Financial overview' })).toBeVisible();
-  if (requests) requests.length = 0;
-  await expandSuppliers(page);
-  await page.getByRole('navigation', { name: 'Registered reports' })
-    .getByRole('button', { name: 'Suppliers by PO count', exact: true }).click();
   return page.getByRole('region', { name: 'Suppliers by PO count' });
 }
 
@@ -143,6 +140,10 @@ test('Suppliers by PO count reads only Vendors, switches isolated currencies and
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await page.waitForFunction(() => {
+    const tab = globalThis.document.querySelector('.report-frame .tab.active');
+    return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+  });
   expect(await violations(panel)).toEqual([]);
 
   // Exports live only on the Exports tab, not on Overview.
@@ -195,6 +196,9 @@ test('Suppliers by PO count pins later pages to the first-read version', async (
     await route.continue();
   });
   const panel = await openSupplierPoCounts(page, requests);
+  // All pages are loaded; the presentation shows 20 rows at a time, so the
+  // second-page row is found through the loaded-row search without a new read.
+  await panel.getByLabel('Search loaded rows').fill('V9999');
   await expect(panel.getByRole('row', { name: 'S001 V9999 EUR 2025-01-01 – 2025-01-31 201' })).toBeVisible();
   const reads = requests.filter(({ path }) => path.endsWith('/Vendors'));
   expect(reads).toHaveLength(2);
@@ -327,4 +331,46 @@ test('Suppliers by PO count chart shows only the first eight returned groups in 
   const table = panel.getByRole('region', { name: 'Supplier PO counts table' });
   await expect(table.getByRole('row', { name: 'S001 V109 EUR 2025-01-01 – 2025-01-31 60' })).toBeVisible();
   await expect(table.getByRole('row', { name: 'S001 V1010 EUR 2025-01-01 – 2025-01-31 80' })).toBeVisible();
+});
+
+test('Suppliers by PO count target report shell: back link, question, date semantics, coverage, loaded search, paging and Continue exploring', async ({ page }) => {
+  const requests = await mockVendors(page, await serveRows(vendorRows));
+  const panel = await openSupplierPoCounts(page, requests);
+
+  await expect(panel.getByRole('link', { name: /Suppliers/ })).toHaveAttribute('href', '#/area/suppliers');
+  const pin = panel.getByRole('button', { name: 'Pin Suppliers by PO count' });
+  await pin.click();
+  await expect(panel.getByRole('button', { name: 'Unpin Suppliers by PO count' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'Unpin Suppliers by PO count' }).click();
+  await panel.getByRole('button', { name: /Definition/ }).click();
+  await expect(page.getByRole('dialog').getByText(/Suppliers by PO count/).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Close definition' }).click();
+
+  await expect(panel.getByRole('heading', { name: 'Which suppliers receive the most orders?' })).toBeVisible();
+  await expect(panel.getByText(/No dashboard date filter · Published data · version 7\./)).toBeVisible();
+  await expect(panel.getByText('Currency does not apply to this report')).toBeVisible();
+  await expect(panel.getByText('Dates not applied')).toBeVisible();
+
+  await panel.getByRole('button', { name: '1 / 1 reporting' }).click();
+  const coverageDialog = page.getByRole('dialog');
+  await expect(coverageDialog.getByText('Report coverage')).toBeVisible();
+  await expect(coverageDialog.getByText('S001')).toBeVisible();
+  await page.getByRole('button', { name: 'Close report coverage' }).click();
+
+  await expect(panel.getByText('2 returned vendor count groups for EUR')).toBeVisible();
+  const search = panel.getByLabel('Search loaded rows');
+  await search.fill('V200');
+  await expect(panel.getByRole('region', { name: 'Supplier PO counts table' })
+    .getByRole('row', { name: 'S001 V200 EUR 2025-01-01 – 2025-01-31 7' })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Supplier PO counts table' })
+    .getByRole('row', { name: /V100/ })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(panel.getByRole('row', { name: 'S001 V100 EUR 2025-01-01 – 2025-01-31 4' })).toBeVisible();
+  await expect(panel.getByText(/Page 1 of 1/)).toBeVisible();
+
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Spend by supplier class' })).toHaveAttribute('href', '#/report/supplier-classes');
+  await expect(panel.getByRole('link', { name: 'PO counts' })).toHaveAttribute('href', '#/report/po-counts');
+  expect(requests.filter(({ path }) => path.endsWith('/Vendors'))).toHaveLength(1);
 });

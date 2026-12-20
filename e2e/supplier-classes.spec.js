@@ -100,8 +100,8 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
   await expect(panel.getByRole('region', { name: 'Supplier class amounts table' })
     .getByRole('row', { name: 'S001 DOCUMENT BHD Creditor 777.123400 1200.000000' })).toBeVisible();
   await expect(panel.getByText('-125.2500 JPY')).toHaveCount(0);
-  await expect(panel.locator('.headline-band')).toContainText('BHD');
-  await expect(panel.locator('.headline-band')).not.toContainText('JPY');
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('BHD');
+  await expect(panel.locator('.supplier-classes-figure')).not.toContainText('JPY');
   expect(record.summaryUrls[0]).toContain("companies='S001'");
   expect(record.summaryUrls[0]).toContain('date_from=2026-01-01');
   expect(record.summaryUrls[0]).toContain('date_to=2026-03-31');
@@ -118,9 +118,9 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
     .getByRole('row', { name: 'S001 LOCAL JPY Creditor -100.5000 -125.2500' })).toBeVisible();
   await expect(panel.getByText('777.123400 BHD')).toHaveCount(0);
   await expect(panel.getByText('1200.000000 BHD')).toHaveCount(0);
-  await expect(panel.locator('.headline-band')).toHaveCount(1);
-  await expect(panel.locator('.headline-band')).toContainText('JPY');
-  await expect(panel.locator('.headline-band')).not.toContainText('BHD');
+  await expect(panel.locator('.supplier-classes-figure')).toHaveCount(1);
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('JPY');
+  await expect(panel.locator('.supplier-classes-figure')).not.toContainText('BHD');
 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await panel.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(await panel.evaluate((element) => element.clientWidth));
@@ -133,6 +133,10 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await page.waitForFunction(() => {
+    const tab = globalThis.document.querySelector('.report-frame .tab.active');
+    return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+  });
   expect(await violations(panel)).toEqual([]);
 });
 
@@ -166,7 +170,7 @@ test('Spend by supplier class keeps an empty result unknown rather than showing 
   const panel = await openSupplierClasses(page);
   await expect(panel.getByText(/No supplier class amounts in this scope\. An empty result does not establish a zero amount\./)).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
-  await expect(panel.locator('.headline-band')).toHaveCount(0);
+  await expect(panel.locator('.supplier-classes-figure')).toHaveCount(0);
   await expect(panel.getByText('0.000000', { exact: true })).toHaveCount(0);
 });
 
@@ -222,4 +226,55 @@ test('Spend by supplier class keeps the exact class rows on Rows and points Expo
     .toHaveAttribute('href', '#/report/invoiced');
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Export Excel' })).toHaveCount(0);
+});
+
+test('Spend by supplier class target report shell: back link, question, date semantics, coverage, basis control, loaded search and Continue exploring', async ({ page }) => {
+  await mockInvoiced(page);
+  const panel = await openSupplierClasses(page);
+
+  await expect(panel.locator('a.report-frame-back')).toContainText('Suppliers');
+  await expect(panel.locator('a.report-frame-back')).toHaveAttribute('href', '#/area/suppliers');
+  const pin = panel.getByRole('button', { name: 'Pin Spend by supplier class' });
+  await pin.click();
+  await expect(panel.getByRole('button', { name: 'Unpin Spend by supplier class' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'Unpin Spend by supplier class' }).click();
+  await expect(panel.getByRole('button', { name: /Definition/ })).toBeVisible();
+  await panel.getByRole('button', { name: /Definition/ }).click();
+  const definition = page.getByRole('dialog');
+  await expect(definition.getByText('Spend by supplier class', { exact: false }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Close definition' }).click();
+
+  await expect(panel.getByRole('heading', { name: 'Which supplier groups account for spend?' })).toBeVisible();
+  await expect(panel.getByText(/Posting date . 2026-01-01 to 2026-03-31 inclusive/)).toBeVisible();
+  await expect(panel.getByText(/Published data . version 21/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'On-screen only' })).toHaveCount(0);
+  await expect(panel.getByText('On-screen only')).toBeVisible();
+
+  const coverage = panel.getByRole('button', { name: '1 / 1 reporting' });
+  await coverage.click();
+  const coverageDialog = page.getByRole('dialog');
+  await expect(coverageDialog.getByText('Report coverage')).toBeVisible();
+  await expect(coverageDialog.getByText('S001')).toBeVisible();
+  await page.getByRole('button', { name: 'Close report coverage' }).click();
+
+  const basis = panel.getByRole('group', { name: 'Currency basis' });
+  await expect(basis.getByRole('button', { name: 'Document' })).toHaveAttribute('aria-pressed', 'true');
+  await basis.getByRole('button', { name: 'Company' }).click();
+  await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('JPY');
+  await basis.getByRole('button', { name: 'Document' }).click();
+  await expect(panel.getByRole('button', { name: 'S001 · Document · BHD' })).toHaveAttribute('aria-pressed', 'true');
+
+  await expect(panel.getByText('4 supplier class rows in 2 groups loaded')).toBeVisible();
+  const search = panel.getByLabel('Search loaded rows');
+  await search.fill('Unclassified');
+  await expect(panel.getByRole('button', { name: 'S001 · Document · BHD' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toBeVisible();
+
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Suppliers by PO count' })).toHaveAttribute('href', '#/report/supplier-po-counts');
+  await expect(panel.getByRole('link', { name: 'Invoiced', exact: true })).toHaveAttribute('href', '#/report/invoiced');
 });

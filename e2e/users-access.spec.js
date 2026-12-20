@@ -108,6 +108,14 @@ test('lists/searches users and separately saves role, companies, and existing si
   await expect(pat.getByText('No company grants are visible to this admin.')).toBeVisible();
   await expect(panel.getByText('PRIVATE-COMPANY-NAME-ONE')).toHaveCount(0);
 
+  const leeSummary = lee.getByRole('region', { name: 'Effective access summary for lee@example.test' });
+  const patSummary = pat.getByRole('region', { name: 'Effective access summary for pat@example.test' });
+  await expect(leeSummary).toContainText('viewer role · sign-in enabled · 1 visible company grant');
+  await expect(patSummary).toContainText('analyst role · sign-in disabled · no dashboard access until enabled · 0 visible company grants');
+  const summaryBox = await leeSummary.boundingBox();
+  const grantListBox = await lee.locator('.users-access-companies').boundingBox();
+  expect(summaryBox.y).toBeLessThan(grantListBox.y);
+
   const search = panel.getByRole('searchbox', { name: 'Search loaded users by sign-in ID' });
   await search.fill('missing@example.test');
   await expect(panel.getByText('No loaded user IDs match “missing@example.test”.')).toBeVisible();
@@ -117,6 +125,7 @@ test('lists/searches users and separately saves role, companies, and existing si
   await lee.getByRole('button', { name: 'Save role and sign-in status — lee@example.test', exact: true }).click();
   await expect(lee.getByText('Role and sign-in status for lee@example.test succeeded; the access directory was refreshed.')).toBeVisible();
   await expect(lee.getByRole('combobox', { name: 'Role for lee@example.test' })).toHaveValue('analyst');
+  await expect(lee.getByRole('region', { name: 'Effective access summary for lee@example.test' })).toContainText('analyst role · sign-in enabled · 1 visible company grant');
 
   await lee.getByRole('checkbox', { name: 'Grant S001 to lee@example.test', exact: true }).uncheck();
   await lee.getByRole('checkbox', { name: 'Grant S002 to lee@example.test', exact: true }).check();

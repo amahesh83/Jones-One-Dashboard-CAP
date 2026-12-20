@@ -505,7 +505,12 @@ test('admin gate: a non-403 access failure shows Admin with an error state and n
   await expect(page.getByRole('heading', { name: 'Admin', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(page.getByRole('alert')).toContainText('Admin access could not be checked');
-  await expect(page.getByRole('alert')).toContainText('Synthetic access service unavailable');
+  await expect(page.getByRole('alert')).toContainText('The service is temporarily unavailable. Try again.');
+  await expect(page.getByRole('alert')).toContainText('Admin pages are not shown until access can be checked');
+  await expect(page.locator('#main-content')).not.toContainText('Synthetic access service unavailable');
+  // A 5xx access check is not a confirmed sign-in failure: no session-expired prompt.
+  await expect(page.locator('[data-session-expired="true"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reload and sign in' })).toHaveCount(0);
   await expect(sections.getByRole('button', { name: 'Data Feeds' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toHaveCount(0);
 });
@@ -566,9 +571,13 @@ for (const [label, payload] of [
 }
 
 test('admin gate: a companies failure settles the gate denied instead of checking forever', async ({ page }) => {
+  let companiesAvailable = false;
   await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, (route) => route.fulfill({
-    status: 500, contentType: 'application/json',
-    body: JSON.stringify({ error: { message: 'Synthetic companies service unavailable' } }),
+    status: companiesAvailable ? 200 : 500,
+    contentType: 'application/json',
+    body: JSON.stringify(companiesAvailable
+      ? { value: [{ code: 'S001', name: 'Synthetic Company 01', currency: 'EUR' }] }
+      : { error: { message: 'Synthetic companies service unavailable' } }),
   }));
   // Even an Admin myAccess response must not surface: the gate is chained
   // after myCompanies() succeeds, so a companies failure settles it denied.
@@ -580,14 +589,34 @@ test('admin gate: a companies failure settles the gate denied instead of checkin
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(filterDialog).toBeVisible();
-  await expect(filterDialog.getByRole('alert')).toContainText('Synthetic companies service unavailable');
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' })).toHaveCount(0);
+  const filterAlert = filterDialog.getByRole('alert');
+  await expect(filterAlert).toContainText('The service is temporarily unavailable. Try again.');
+  await expect(filterAlert).not.toContainText('Synthetic companies service unavailable');
+  // Non-auth 5xx offers a retry and never prompts sign-in.
+  await expect(page.locator('[data-session-expired="true"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reload and sign in' })).toHaveCount(0);
+  const retry = filterAlert.getByRole('button', { name: 'Retry' });
+  await expect(retry).toBeVisible();
+  const primaryNav = page.getByRole('navigation', { name: 'Primary' });
+  await expect(primaryNav.getByRole('button', { name: 'Admin' })).toHaveCount(0);
 
   await page.evaluate(() => { globalThis.location.hash = '#/admin'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.getByText('Checking admin access…')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Admin sections' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toHaveCount(0);
+
+  // Retry after the service recovers reloads the companies and access gate.
+  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await expect(page.getByRole('region', { name: 'Report filters' })).toBeVisible();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await expect(filterDialog).toBeVisible();
+  await expect(filterDialog.getByRole('alert')).toContainText('The service is temporarily unavailable. Try again.');
+  companiesAvailable = true;
+  await filterDialog.getByRole('alert').getByRole('button', { name: 'Retry' }).click();
+  await expect(filterDialog.getByRole('alert')).toHaveCount(0);
+  await expect(primaryNav.getByRole('button', { name: 'Admin' })).toBeVisible();
+  await expect(filterDialog.getByRole('checkbox', { name: 'S001' })).toBeVisible();
 });
 
 test('shell chrome, open palette and upcoming page pass axe in both themes and fit 680px and 320px', async ({ page }) => {

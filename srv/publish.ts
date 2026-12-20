@@ -230,8 +230,10 @@ export interface InvoicedStageOptions {
 export async function stageInvoiced(db: any, load_id: string, expected: ControlTotal[], options: InvoicedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const exceptions = options.exceptions ?? [];
-  const adjusted = withMarkers(adjustExpected(expected, exceptions, 'total'), exceptions, 'total');
   await persistMeasureExceptions(db, { run_id: options.run_id, load_id, measure: 'invoiced' }, exceptions);
+  // Markers on both sides would let an all-listed batch with no independent source totals look checked.
+  if (!expected.length && exceptions.length) throw new Error('No Invoiced control totals from the source: the listed rows cannot certify an empty population');
+  const adjusted = withMarkers(adjustExpected(expected, exceptions, 'total'), exceptions, 'total');
   return stageMeasure(db, 'invoiced', load_id, adjusted, async (load) => {
     const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
     const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {

@@ -37,6 +37,12 @@
 .payables-ageing-figure .eyebrow { margin: 0; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
 .payables-ageing-figure-value { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .payables-ageing-figure p { margin: 0; font-size: 11px; line-height: 1.5; }
+.payables-ageing-chart-series { margin-top: 14px; }
+.payables-ageing-chart-series-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
+.payables-ageing-chart-series-head h3 { margin: 0; color: var(--text); font-size: 12px; }
+.payables-ageing-chart-series-head p { margin: 0; font-size: 10px; line-height: 1.45; }
+.payables-ageing-chart-series .report-chart-bars { margin-top: 6px; }
+.report-frame .payables-ageing-chart-series .report-chart-bar:disabled { cursor: not-allowed; opacity: .65; }
 .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 @media (max-width: 680px) {
   .payables-ageing-intro p:not(.eyebrow) { font-size: 11px; }

@@ -219,9 +219,17 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   }
   expect(await violations(panel)).toEqual([]);
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-  await page.waitForFunction(() => {
-    const tab = globalThis.document.querySelector('.report-frame .tab.active');
-    return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
+  await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate(async () => {
+    await new Promise((resolve) => {
+      globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve));
+    });
+    while (globalThis.document.getAnimations()
+      .some((animation) => animation.playState === 'running' || animation.playState === 'pending')) {
+      await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+    }
   });
   expect(await violations(panel)).toEqual([]);
 
@@ -314,9 +322,13 @@ test('leaving Paid aborts a pending later-page request', async ({ page }) => {
   await expect(rows.getByRole('button', { name: 'Next page' })).toBeVisible();
   await rows.getByRole('button', { name: 'Next page' }).click();
   await mock.nextPageStarted;
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Home' }).click();
-  await expect.poll(() => page.evaluate(() => globalThis.paidAbortedOffsets)).toEqual(['50']);
-  mock.releaseNextPage();
+  try {
+    await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Overview' }).click();
+    await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => globalThis.paidAbortedOffsets)).toEqual(['50']);
+  } finally {
+    mock.releaseNextPage();
+  }
 });
 
 test('Paid tabs, server slice and row drawer', async ({ page }) => {

@@ -8,9 +8,13 @@ import styles from './styles.js';
 // Payables Ageing inside ReportFrame: published aggregate coverage on Overview, the exact
 // age-bucket groups on Rows, and an honest unsupported state on Exports (the service has no
 // export function). Coverage and Groups are read pinned to one publication version with
-// 200-row paging. No figure is summed, converted or combined in the browser; total_text and
-// line_count are shown exactly as returned, and age_basis/as_of are shown verbatim with no
-// default or inference. The measure is a synthetic aggregate publication, not SAP-certified.
+// 200-row paging. Company, basis and currency filter both Coverage and Groups on the server;
+// an age bucket filters Groups only because Coverage has no bucket field. A chart bar applies
+// the bar's complete supported company/basis/currency/bucket slice, resets paging, and is
+// shown as removable chips. No figure is summed, converted or combined in the browser;
+// total_text and line_count are shown exactly as returned, and age_basis/as_of are shown
+// verbatim with no default or inference. The measure is a synthetic aggregate publication,
+// not SAP-certified.
 const SERVICE = 'odata/v4/payables-ageing/';
 const PAYABLES_AGEING_NOTES = notesFor('payables-ageing');
 const PAGE_SIZE = 200;
@@ -20,7 +24,11 @@ const GROUP_COLUMNS = ['version', 'company_code', 'basis', 'currency', 'bucket',
 const COVERAGE_ORDER = ['company_code', 'basis', 'currency'];
 const GROUP_ORDER = ['company_code', 'basis', 'currency', 'bucket'];
 const EMPTY_FILTERS = Object.freeze({});
-const FILTER_LABELS = Object.freeze({ basis: 'Basis', currency: 'Currency', bucket: 'Age bucket' });
+const FILTER_LABELS = Object.freeze({ company_code: 'Company', basis: 'Basis', currency: 'Currency', bucket: 'Age bucket' });
+const SLICE_KEYS = ['company_code', 'basis', 'currency', 'bucket'];
+const COMPANY_PATTERN = /^[A-Za-z0-9]{1,4}$/;
+const CURRENCY_PATTERN = /^[A-Z]{3}$/;
+const BUCKET_PATTERN = /^[A-Za-z0-9+._-]{1,32}$/;
 
 function readPinned(id) {
   try {
@@ -89,14 +97,13 @@ function basisLabel(basis) {
 }
 
 function filterText(filters, entity) {
+  const clean = sanitizeAgeingFilters(filters);
   const parts = [];
-  if (filters?.basis === 'DOCUMENT' || filters?.basis === 'LOCAL') parts.push(`basis eq '${filters.basis}'`);
-  if (typeof filters?.currency === 'string' && /^[A-Z]{3}$/.test(filters.currency)) {
-    parts.push(`currency eq '${filters.currency}'`);
-  }
-  if (entity === 'Groups' && typeof filters?.bucket === 'string'
-    && /^[A-Za-z0-9+._-]{1,32}$/.test(filters.bucket)) {
-    parts.push(`bucket eq '${filters.bucket.replaceAll("'", "''")}'`);
+  if (clean.company_code) parts.push(`company_code eq '${clean.company_code.replaceAll("'", "''")}'`);
+  if (clean.basis) parts.push(`basis eq '${clean.basis}'`);
+  if (clean.currency) parts.push(`currency eq '${clean.currency}'`);
+  if (entity === 'Groups' && clean.bucket) {
+    parts.push(`bucket eq '${clean.bucket.replaceAll("'", "''")}'`);
   }
   return parts.join(' and ');
 }
@@ -128,16 +135,23 @@ async function readPage(entity, companies, skip, version, signal, filters = EMPT
   return { rows: value, version: rowVersion, more: value.length === PAGE_SIZE };
 }
 
-async function readSnapshot(companies, signal, filters = EMPTY_FILTERS) {
-  let coverage = await readPage('Coverage', companies, 0, null, signal, filters);
-  let version = coverage.version;
+async function readSnapshot(companies, signal, filters = EMPTY_FILTERS, pinnedVersion = null) {
+  let coverage;
   let groups;
-  if (version !== null) {
+  let version = pinnedVersion;
+  if (version !== null && version !== undefined) {
+    coverage = await readPage('Coverage', companies, 0, version, signal, filters);
     groups = await readPage('Groups', companies, 0, version, signal, filters);
   } else {
-    groups = await readPage('Groups', companies, 0, null, signal, filters);
-    version = groups.version;
-    if (version !== null) coverage = await readPage('Coverage', companies, 0, version, signal, filters);
+    coverage = await readPage('Coverage', companies, 0, null, signal, filters);
+    version = coverage.version;
+    if (version !== null) {
+      groups = await readPage('Groups', companies, 0, version, signal, filters);
+    } else {
+      groups = await readPage('Groups', companies, 0, null, signal, filters);
+      version = groups.version;
+      if (version !== null) coverage = await readPage('Coverage', companies, 0, version, signal, filters);
+    }
   }
   if ((coverage.version !== null && coverage.version !== version)
     || (groups.version !== null && groups.version !== version)) {
@@ -174,10 +188,35 @@ function asOfText(value) {
 
 function sanitizeAgeingFilters(filters) {
   const clean = {};
+  if (typeof filters?.company_code === 'string' && COMPANY_PATTERN.test(filters.company_code)) clean.company_code = filters.company_code;
   if (filters?.basis === 'DOCUMENT' || filters?.basis === 'LOCAL') clean.basis = filters.basis;
-  if (typeof filters?.currency === 'string' && /^[A-Z]{3}$/.test(filters.currency)) clean.currency = filters.currency;
-  if (typeof filters?.bucket === 'string' && /^[A-Za-z0-9+._-]{1,32}$/.test(filters.bucket)) clean.bucket = filters.bucket;
+  if (typeof filters?.currency === 'string' && CURRENCY_PATTERN.test(filters.currency)) clean.currency = filters.currency;
+  if (typeof filters?.bucket === 'string' && BUCKET_PATTERN.test(filters.bucket)) clean.bucket = filters.bucket;
   return clean;
+}
+
+function displayFilterValue(key, value) {
+  return key === 'basis' ? basisLabel(value) : String(value);
+}
+
+function describeSlice(filters) {
+  const clean = sanitizeAgeingFilters(filters);
+  const parts = SLICE_KEYS.filter((key) => clean[key] !== undefined)
+    .map((key) => `${FILTER_LABELS[key]}: ${displayFilterValue(key, clean[key])}`);
+  return parts.length ? parts.join(' · ') : 'none';
+}
+
+function coverageSliceSentence(filters) {
+  const clean = sanitizeAgeingFilters(filters);
+  if (!Object.keys(clean).length) return 'No report slice filter is applied.';
+  const parts = [];
+  if (clean.company_code) parts.push(`company ${clean.company_code}`);
+  if (clean.basis) parts.push(`basis ${basisLabel(clean.basis)}`);
+  if (clean.currency) parts.push(`currency ${clean.currency}`);
+  const bucket = clean.bucket
+    ? `; age bucket ${clean.bucket} applies to Groups only because Coverage has no age-bucket field`
+    : '';
+  return `Applied slice: ${parts.join(' · ')}${bucket}. Coverage rows are filtered on the server by company, basis and currency.`;
 }
 
 function exactMagnitude(amount, scale) {
@@ -244,7 +283,48 @@ function GroupsTable({ rows, emptyMessage }) {
   </>;
 }
 
-function AgeingChart({ groups, activeBucket, onBucket }) {
+function groupSeries(groups) {
+  const series = [];
+  const byKey = new Map();
+  for (const row of groups) {
+    const key = `${row.company_code ?? ''}|${row.basis ?? ''}|${row.currency ?? ''}`;
+    let item = byKey.get(key);
+    if (!item) {
+      item = {
+        key,
+        company_code: row.company_code,
+        basis: row.basis,
+        currency: row.currency,
+        age_basis: row.age_basis,
+        as_of: row.as_of,
+        rows: [],
+      };
+      byKey.set(key, item);
+      series.push(item);
+    }
+    item.rows.push(row);
+  }
+  return series;
+}
+
+function exactBarSlice(row) {
+  const candidate = {
+    company_code: row.company_code,
+    basis: row.basis,
+    currency: row.currency,
+    bucket: row.bucket,
+  };
+  if (SLICE_KEYS.some((key) => typeof candidate[key] !== 'string')) return null;
+  const clean = sanitizeAgeingFilters(candidate);
+  return SLICE_KEYS.every((key) => clean[key] === candidate[key]) ? clean : null;
+}
+
+function sameSlice(filters, slice) {
+  const clean = sanitizeAgeingFilters(filters);
+  return Boolean(slice) && SLICE_KEYS.every((key) => clean[key] === slice[key]);
+}
+
+function AgeingChart({ groups, filters, onSlice }) {
   if (!groups.length) {
     return (
       <section className="report-chart panel" aria-label="Open amount by age bucket chart">
@@ -254,55 +334,69 @@ function AgeingChart({ groups, activeBucket, onBucket }) {
       </section>
     );
   }
-  const first = groups[0];
-  const groupKey = `${first.company_code}|${first.basis}|${first.currency}`;
-  const rows = groups.filter((row) => `${row.company_code}|${row.basis}|${row.currency}` === groupKey);
-  const scale = Math.max(0, ...rows.map((row) => String(valueText(row.total_text)).split('.')[1]?.length ?? 0));
-  const magnitudes = rows.map((row) => exactMagnitude(valueText(row.total_text), scale));
-  const max = magnitudes.reduce((largest, value) => {
-    const magnitude = value < 0n ? -value : value;
-    return magnitude > largest ? magnitude : largest;
-  }, 0n);
-
+  const series = groupSeries(groups);
   return (
     <section className="report-chart panel" aria-label="Open amount by age bucket chart">
       <div className="report-chart-head">
         <div>
           <h2>Open amount by age bucket</h2>
-          <p className="muted">{first.company_code} · {basisLabel(first.basis)} · {first.currency} · age basis {ageBasisText(first.age_basis)} · as of {asOfText(first.as_of)}</p>
+          <p className="muted">Exact published open amounts by company, basis, currency and age bucket. Each company, basis and currency group uses its own relative scale; currencies and amount bases are never combined.</p>
         </div>
       </div>
-      <div className="report-chart-bars" role="group" aria-label="Open amount by age bucket bars">
-        {rows.map((row, index) => {
-          const amount = valueText(row.total_text);
-          const magnitude = magnitudes[index];
-          const ariaLabel = `${row.bucket} ${amount} ${row.currency} open amount, ${row.company_code} ${basisLabel(row.basis)} age bucket ${row.bucket}: ${valueText(row.line_count)} open lines. Filter rows by this age bucket.`;
-          return (
-            <button
-              type="button"
-              key={`${row.bucket}|${index}`}
-              className={`rank insightBar report-chart-bar${activeBucket === row.bucket ? ' active' : ''}`}
-              aria-pressed={activeBucket === row.bucket}
-              title={ariaLabel}
-              onClick={() => onBucket(row.bucket)}
-            >
-              <span>{valueText(row.bucket)}</span>
-              <span className="report-chart-bar-track" aria-hidden="true">
-                <i style={{ width: `${barWidth(magnitude, max)}%` }} />
-              </span>
-              <b>{amount} {row.currency}</b>
-              <span className="visually-hidden"> — Filter rows by age bucket {valueText(row.bucket)} for {row.company_code} {basisLabel(row.basis)} {row.currency}: {amount} {row.currency}, {valueText(row.line_count)} open lines.</span>
-            </button>
-          );
-        })}
-      </div>
-      <p className="report-chart-note muted">Showing {first.company_code} · {basisLabel(first.basis)} · {first.currency} only; exact aggregate totals stay separate by company, basis, currency and bucket. Select a bucket to filter the age-bucket rows.</p>
+      {series.map((item) => {
+        const scale = Math.max(0, ...item.rows.map((row) => String(valueText(row.total_text)).split('.')[1]?.length ?? 0));
+        const magnitudes = item.rows.map((row) => exactMagnitude(valueText(row.total_text), scale));
+        const max = magnitudes.reduce((largest, value) => {
+          const magnitude = value < 0n ? -value : value;
+          return magnitude > largest ? magnitude : largest;
+        }, 0n);
+        return (
+          <div className="payables-ageing-chart-series" key={item.key} role="group"
+            aria-label={`${valueText(item.company_code)} ${basisLabel(item.basis)} ${valueText(item.currency)} age buckets`}>
+            <div className="payables-ageing-chart-series-head">
+              <h3>{valueText(item.company_code)} · {basisLabel(item.basis)} · {valueText(item.currency)}</h3>
+              <p className="muted">age basis {ageBasisText(item.age_basis)} · as of {asOfText(item.as_of)} · each series uses its own relative scale</p>
+            </div>
+            <div className="report-chart-bars" role="group"
+              aria-label={`${valueText(item.company_code)} ${basisLabel(item.basis)} ${valueText(item.currency)} age bucket bars`}>
+              {item.rows.map((row, index) => {
+                const amount = valueText(row.total_text);
+                const magnitude = magnitudes[index];
+                const slice = exactBarSlice(row);
+                const active = slice ? sameSlice(filters, slice) : false;
+                const ariaLabel = `Filter rows by company ${valueText(row.company_code)}, basis ${basisLabel(row.basis)}, currency ${valueText(row.currency)}, age bucket ${valueText(row.bucket)}. Published ${amount} ${valueText(row.currency)}, ${valueText(row.line_count)} open lines.`;
+                const unavailable = slice ? '' : ' This bar cannot filter rows because its company, basis, currency or age bucket is missing or invalid.';
+                return (
+                  <button
+                    type="button"
+                    key={`${row.company_code}|${row.basis}|${row.currency}|${row.bucket}|${index}`}
+                    className={`rank insightBar report-chart-bar${active ? ' active' : ''}`}
+                    aria-pressed={active}
+                    disabled={!slice}
+                    title={`${ariaLabel}${unavailable}`}
+                    onClick={slice ? () => onSlice(slice) : undefined}
+                  >
+                    <span>{valueText(row.bucket)}</span>
+                    <span className="report-chart-bar-track" aria-hidden="true">
+                      <i style={{ width: `${barWidth(magnitude, max)}%` }} />
+                    </span>
+                    <b>{amount} {valueText(row.currency)}</b>
+                    <span className="visually-hidden"> — {ariaLabel}{unavailable}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+      <p className="report-chart-note muted">Exact aggregate totals stay separate by company, basis, currency and age bucket. Select a bucket to filter Coverage and Groups on the server by the complete supported slice; Coverage has no age-bucket field, so the bucket applies to Groups only. With an age-bucket slice active, the chart keeps the loaded pre-bucket groups so another bar replaces the slice.</p>
     </section>
   );
 }
 
 function AgeingFilters({ draft, options, onChange, onApply, onClear }) {
   const groups = [
+    ['company_code', 'Company', options.companies.map((value) => ({ value, label: value }))],
     ['basis', 'Basis', [{ value: 'DOCUMENT', label: 'Document' }, { value: 'LOCAL', label: 'Local' }]],
     ['currency', 'Currency', options.currencies.map((value) => ({ value, label: value }))],
     ['bucket', 'Age bucket', options.buckets.map((value) => ({ value, label: value }))],
@@ -334,7 +428,7 @@ function AgeingFilters({ draft, options, onChange, onApply, onClear }) {
             ))}
           </div>
         ))}
-        <p className="payables-ageing-filter-hint">Basis and currency filter Coverage and Groups on the server; an age bucket filters Groups only (Coverage has no bucket field).</p>
+        <p className="payables-ageing-filter-hint">Company, basis and currency filter Coverage and Groups on the server; an age bucket filters Groups only (Coverage has no bucket field).</p>
       </fieldset>
       <div className="payables-ageing-filter-actions">
         <button type="submit" className="btn primary sm">Apply filters</button>
@@ -352,12 +446,15 @@ function Page({ view, routeTab = null, onRouteState }) {
   const [filters, setFilters] = useState(() => sanitizeAgeingFilters(EMPTY_FILTERS));
   const [draft, setDraft] = useState(() => sanitizeAgeingFilters(EMPTY_FILTERS));
   const [search, setSearch] = useState('');
+  const [chartGroups, setChartGroups] = useState(null);
   const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const lastTabRef = useRef(routeTabOf(routeTab));
   const [pinned, togglePinned] = usePinned('payables-ageing');
   const accessibleTotal = useAccessibleTotal(view.companies);
   const controllerRef = useRef(null);
+  const versionRef = useRef(null);
+  const scopeRef = useRef(view.companies);
   const filterKey = JSON.stringify(filters);
 
   useEffect(() => {
@@ -374,13 +471,25 @@ function Page({ view, routeTab = null, onRouteState }) {
   useEffect(() => {
     const controller = new AbortController();
     controllerRef.current = controller;
+    if (scopeRef.current !== view.companies) {
+      scopeRef.current = view.companies;
+      versionRef.current = null;
+      setChartGroups(null);
+    }
     setData(null);
     setError(null);
     setLoading(null);
-    readSnapshot(view.companies, controller.signal, filters).then((result) => {
-      if (!controller.signal.aborted) setData(result);
+    readSnapshot(view.companies, controller.signal, filters, versionRef.current).then((result) => {
+      if (!controller.signal.aborted) {
+        versionRef.current = result.version;
+        if (filters.bucket === undefined) setChartGroups(result.groups);
+        else setChartGroups((current) => current ?? result.groups);
+        setData(result);
+      }
     }).catch((failure) => {
       if (!controller.signal.aborted) {
+        if (isVersionConflict(failure)) versionRef.current = null;
+        setChartGroups(null);
         setError(failure);
         if (isVersionConflict(failure)) setData(null);
       }
@@ -401,7 +510,9 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   function handleFailure(failure) {
     setError(failure);
+    setChartGroups(null);
     if (isVersionConflict(failure)) {
+      versionRef.current = null;
       controllerRef.current?.abort();
       setData(null);
     }
@@ -445,11 +556,12 @@ function Page({ view, routeTab = null, onRouteState }) {
     setSearch('');
   }
 
-  function applyBucket(bucket) {
-    const next = { ...filters };
-    if (next.bucket === bucket) delete next.bucket;
-    else next.bucket = bucket;
-    applyFilters(next, { toRows: true });
+  function applyBarSlice(slice) {
+    const clean = sanitizeAgeingFilters(slice);
+    if (clean.company_code === undefined || clean.basis === undefined
+      || clean.currency === undefined || clean.bucket === undefined) return;
+    setChartGroups((current) => current ?? data?.groups ?? null);
+    applyFilters(clean, { toRows: true });
   }
 
   function clearAll() {
@@ -458,6 +570,7 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   const versionChanged = isVersionConflict(error);
   const companies = companyScopeText(view.companies);
+  const sliceDescription = describeSlice(filters);
   const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
   const status = error?.code === 'SourceNotPublished' || error?.status === 424
     ? <UnpublishedStatus />
@@ -507,16 +620,24 @@ function Page({ view, routeTab = null, onRouteState }) {
     : 'Not returned';
 
   const options = {
+    companies: data ? [...new Set([...data.coverage, ...data.groups]
+      .map((row) => row.company_code).filter(Boolean))].sort() : [],
     currencies: data ? [...new Set([...data.coverage, ...data.groups]
       .map((row) => row.currency).filter(Boolean))].sort() : [],
     buckets: data ? [...new Set(data.groups.map((row) => row.bucket).filter(Boolean))].sort() : [],
   };
+  for (const [key, optionKey] of [['company_code', 'companies'], ['currency', 'currencies'], ['bucket', 'buckets']]) {
+    const value = filters[key];
+    if (typeof value === 'string' && !options[optionKey].includes(value)) options[optionKey].push(value);
+  }
+  for (const optionKey of ['companies', 'currencies', 'buckets']) options[optionKey].sort();
   const appliedChips = Object.entries(filters).map(([key, value]) => ({
     key,
-    text: `${FILTER_LABELS[key]}: ${key === 'basis' ? basisLabel(value) : value}`,
+    text: `${FILTER_LABELS[key]}: ${displayFilterValue(key, value)}`,
     onClear: () => applyFilters({ ...filters, [key]: undefined }),
     clearLabel: `Remove ${FILTER_LABELS[key]} filter`,
   }));
+  const hasFilters = Object.keys(filters).length > 0;
   const filterBar = (
     <AgeingFilters
       draft={draft}
@@ -537,10 +658,12 @@ function Page({ view, routeTab = null, onRouteState }) {
           {data.version !== null && <button type="button" className="payables-ageing-more" onClick={() => loadMore('Coverage')}
             disabled={!data.coverageMore || !!loading}>{loading === 'Coverage' ? 'Loading coverage…' : 'More coverage'}</button>}
         </div>
-        <p className="payables-ageing-table-hint">Age basis and as-of date are shown exactly as each published row returned them. When no age basis is published the row shows Finance basis decision pending; no age basis is assumed or filled in.</p>
+        <p className="payables-ageing-table-hint">Age basis and as-of date are shown exactly as each published row returned them. When no age basis is published the row shows Finance basis decision pending; no age basis is assumed or filled in. Coverage is published by company, basis and currency; {hasFilters ? coverageSliceSentence(filters) : 'age buckets are only in Groups.'}</p>
         <CoverageTable rows={shownCoverage} emptyMessage={data.coverage.length > 0 && searchNeedle
           ? 'No loaded coverage rows match this loaded-row search.'
-          : undefined} />
+          : hasFilters
+            ? 'No coverage rows were returned for the applied slice. Empty rows do not establish a zero open position or a published age basis.'
+            : undefined} />
         {loading && <p role="status" className="payables-ageing-status">Loading more {loading.toLowerCase()} rows…</p>}
       </section>}
     </>
@@ -558,7 +681,9 @@ function Page({ view, routeTab = null, onRouteState }) {
         <p className="payables-ageing-table-hint">Groups by company, basis, currency and bucket. Exact published total_text and line_count are shown as returned; rows are not summed, netted, converted or combined across currencies or buckets. Age basis and as-of date appear verbatim as published.</p>
         <GroupsTable rows={shownGroups} emptyMessage={data.groups.length > 0 && searchNeedle
           ? 'No loaded age-bucket groups match this loaded-row search.'
-          : undefined} />
+          : hasFilters
+            ? 'No age-bucket groups were returned for the applied slice. Empty rows do not establish a zero open amount or line count.'
+            : undefined} />
         {loading && <p role="status" className="payables-ageing-status">Loading more {loading.toLowerCase()} rows…</p>}
       </section>}
     </>
@@ -569,24 +694,45 @@ function Page({ view, routeTab = null, onRouteState }) {
       <section className="payables-ageing-section" aria-label="Exports">
         <h2>Exports</h2>
         <p role="status" className="payables-ageing-status">Exports are not available for Payables Ageing. The PayablesAgeingService declares no export functions, so no CSV or Excel file can be produced from this screen.</p>
+        <p className="payables-ageing-table-hint">Applied export scope: company scope {companies}; report filters: {sliceDescription}. No export function exists, so no file is produced and no unfiltered or wider extract is offered.</p>
       </section>
     </>
   );
 
-  const coverageItems = data ? data.coverage.map((row, index) => ({
-    code: row.company_code,
-    state: row.age_basis ? 'ready' : 'partial',
-    stateLabel: row.age_basis ? 'Published' : 'Age basis pending',
-    detail: `${basisLabel(row.basis)} · ${row.currency} · age basis ${ageBasisText(row.age_basis)} · as of ${asOfText(row.as_of)} · ${valueText(row.open_rows)} open rows · row ${index + 1}`,
-  })) : [];
+  const targetCompanies = filters.company_code
+    ? [filters.company_code]
+    : view.companies === 'all' ? null : String(view.companies ?? '').split(',').filter(Boolean);
+  const coverageItems = [];
+  if (data && data.version !== null) {
+    data.coverage.forEach((row, index) => {
+      coverageItems.push({
+        code: row.company_code,
+        state: row.age_basis ? 'ready' : 'partial',
+        stateLabel: row.age_basis ? 'Published' : 'Age basis pending',
+        detail: `${basisLabel(row.basis)} · ${row.currency} · age basis ${ageBasisText(row.age_basis)} · as of ${asOfText(row.as_of)} · ${valueText(row.open_rows)} open rows · row ${index + 1}`,
+      });
+    });
+    if (targetCompanies && !data.coverageMore) {
+      const seen = new Set(data.coverage.map((row) => row.company_code).filter(Boolean));
+      for (const code of targetCompanies) {
+        if (seen.has(code)) continue;
+        coverageItems.push({
+          code,
+          state: 'missing',
+          stateLabel: 'No coverage row returned',
+          detail: `No coverage row was returned for this company in the applied slice${filters.bucket ? ' (Coverage has no age-bucket field)' : ''}; absence does not establish zero or a published age basis.`,
+        });
+      }
+    }
+  }
   const coverageReporting = data && data.version !== null
     ? new Set(data.coverage.map((row) => row.company_code).filter(Boolean)).size
     : undefined;
-  const totalCompanies = view.companies === 'all' ? accessibleTotal : String(view.companies ?? '').split(',').filter(Boolean).length;
+  const totalCompanies = targetCompanies ? targetCompanies.length : accessibleTotal;
   const coverage = data ? (data.version !== null ? {
     reporting: coverageReporting,
     total: totalCompanies || undefined,
-    note: 'Published aggregate coverage by company, basis, currency and age bucket; age basis and as-of date are shown verbatim.',
+    note: `Published aggregate coverage by company, basis and currency with age basis, as-of date and row counts. Age basis and as-of date are shown verbatim as published. ${coverageSliceSentence(filters)}`,
     items: coverageItems,
   } : {
     note: 'No row version was returned for this empty company scope; publication state and age basis are unknown.',
@@ -610,8 +756,11 @@ function Page({ view, routeTab = null, onRouteState }) {
     </div>
   ) : null;
 
+  const coverageBucketNote = filters.bucket
+    ? ' (Coverage has no age-bucket field; bucket applies to Groups only)'
+    : '';
   const resultCount = data ? [
-    `Loaded: ${shownCoverage.length}${searchNeedle ? ` of ${data.coverage.length}` : ''} coverage rows${data.coverageMore ? ' (more available)' : ''}`,
+    `Loaded: ${shownCoverage.length}${searchNeedle ? ` of ${data.coverage.length}` : ''} coverage rows${coverageBucketNote}${data.coverageMore ? ' (more available)' : ''}`,
     `${shownGroups.length}${searchNeedle ? ` of ${data.groups.length}` : ''} age-bucket groups${data.groupsMore ? ' (more available)' : ''}`,
   ].join(' · ') : null;
 
@@ -648,7 +797,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       onTabChange={changeTab}
       chips={appliedChips}
       filterBar={filterBar}
-      onClearFilters={(appliedChips.length || search || draft.basis || draft.currency || draft.bucket) ? clearAll : undefined}
+      onClearFilters={(appliedChips.length || search || draft.company_code || draft.basis || draft.currency || draft.bucket) ? clearAll : undefined}
       search={{
         label: 'Search loaded rows',
         value: search,
@@ -656,7 +805,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         placeholder: 'Search loaded coverage and group rows',
         hint: 'Searches only the rows already loaded on this page; the service has no free-text search contract.',
       }}
-      chart={data ? <AgeingChart groups={data.groups} activeBucket={filters.bucket ?? null} onBucket={applyBucket} /> : undefined}
+      chart={(chartGroups ?? data?.groups) ? <AgeingChart groups={chartGroups ?? data.groups} filters={filters} onSlice={applyBarSlice} /> : undefined}
       figure={figure}
       resultCount={resultCount}
       exportAction={<span className="tag">On-screen only</span>}

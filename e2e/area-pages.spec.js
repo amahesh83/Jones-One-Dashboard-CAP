@@ -244,7 +244,7 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
   await expect(pin).toHaveAttribute('aria-pressed', 'false');
   await pin.click();
   await expect(reports.getByRole('button', { name: 'Unpin Committed' })).toHaveAttribute('aria-pressed', 'true');
-  expect(await page.evaluate(() => globalThis.localStorage.getItem('jod-favourite-reports'))).toContain('committed');
+  expect(await page.evaluate(() => globalThis.localStorage.getItem('jod-pinned-reports'))).toContain('committed');
   await reports.getByRole('button', { name: 'Open Committed report' }).click();
   await expect(page).toHaveURL(/#\/report\/committed/);
 

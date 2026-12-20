@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 import { pageReadiness, partitionReports, readinessStatus } from '../app/dashboard/registry.js';
+import { switchTheme } from './theme-readiness.js';
 
 // UI-6: the Business areas page is retired and this spec now covers the Reports
 // library (`#/reports`) that replaced it and the old flat Reports page. The
@@ -191,6 +192,8 @@ test('registered report actions work by keyboard and the library fits small scre
     }
   }
 
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  // Issue #346: axe must run after the theme swap and its CSS transitions
+  // settle, not mid-transition where blended colors fail color-contrast.
+  await switchTheme(page, 'dark');
   expect(await libraryViolations()).toEqual([]);
 });

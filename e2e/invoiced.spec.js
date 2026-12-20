@@ -76,9 +76,13 @@ test('card, explanation, rows and export', async ({ page }) => {
   // Exports live only on the Exports tab, not on Overview.
   await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Exports' }).click();
-  const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  const download = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   expect((await download).suggestedFilename()).toBe('jod_invoiced_v1.csv');
+  await expect(exportDialog).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 

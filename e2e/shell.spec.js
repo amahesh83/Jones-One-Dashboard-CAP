@@ -141,11 +141,15 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(rows.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(rows.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Exports' }).click();
-  let download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  let download = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   let csv = await readFile(await (await download).path(), 'utf8');
   expect(csv).toContain('S002');
   expect(csv).not.toContain('S001');
+  await expect(exportDialog).toHaveCount(0);
 
   // Reapplying the same scope also starts a fresh report request.
   await page.getByRole('button', { name: 'S002' }).first().click();
@@ -164,11 +168,14 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(rows.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(rows.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Exports' }).click();
-  download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(exportDialog).toBeVisible();
+  download = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   csv = await readFile(await (await download).path(), 'utf8');
   expect(csv).toContain('S002');
   expect(csv).not.toContain('S001');
+  await expect(exportDialog).toHaveCount(0);
 
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'Search pages and actions' });
@@ -248,11 +255,15 @@ test('downloads modal opens from the toolbar and profile, returns focus on Escap
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Exports' }).click();
-  const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  const downloadPromise = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   const download = await downloadPromise;
   const filename = download.suggestedFilename();
   expect(filename).toMatch(/^jod_invoiced_v\d+\.csv$/);
+  await expect(exportDialog).toHaveCount(0);
 
   // Toolbar path: the modal lists the requested filename and Escape returns focus to its trigger.
   const downloadsButton = page.getByRole('button', { name: 'Downloads', exact: true });

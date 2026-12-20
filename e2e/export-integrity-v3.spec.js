@@ -49,10 +49,14 @@ test('downloads are real files, history is session-only and stores no business v
     local: { ...globalThis.localStorage }, session: { ...globalThis.sessionStorage },
   }));
 
-  const csvEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  const csvEvent = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   const csvDownload = await csvEvent;
   expect(csvDownload.suggestedFilename()).toBe('jod_invoiced_v1.csv');
+  await expect(exportDialog).toHaveCount(0);
   const csvBytes = await readFile(await csvDownload.path());
   expect([...csvBytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
   const csv = csvBytes.toString('utf8');
@@ -66,10 +70,13 @@ test('downloads are real files, history is session-only and stores no business v
   expect(csv).not.toContain('S003,');
   expect(csv.split('\r\n').filter((line) => /^(S001|S002),/.test(line))).toHaveLength(5);
 
-  const xlsxEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export Excel' }).click();
+  await expect(exportDialog).toBeVisible();
+  const xlsxEvent = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download Excel' }).click();
   const xlsxDownload = await xlsxEvent;
   expect(xlsxDownload.suggestedFilename()).toBe('jod_invoiced_v1.xlsx');
+  await expect(exportDialog).toHaveCount(0);
   const xlsxBytes = await readFile(await xlsxDownload.path());
   expect(xlsxBytes.readUInt32LE(0)).toBe(0x04034b50);
   const xlsx = unzip(xlsxBytes);

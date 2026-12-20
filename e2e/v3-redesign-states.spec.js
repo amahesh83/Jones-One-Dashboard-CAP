@@ -3,7 +3,9 @@
 // Acceptance.csv ids proven here: Availability, Race, Exports, Downloads.
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { installAcceptanceRoutes, chooseScope, openScopePicker, readXlsxWorkbook } from './v3-fixtures.js';
+import {
+  ACCEPTANCE_COMPANIES, installAcceptanceRoutes, chooseScope, openScopePicker, readXlsxWorkbook,
+} from './v3-fixtures.js';
 
 async function mainText(page) {
   return (await page.locator('#main-content').innerText()).replace(/\u00a0/g, ' ');
@@ -330,9 +332,17 @@ test('Downloads: session history lists requests, clears on reload, re-authorises
   expect(text).toMatch(/Invoiced/i);
   expect(text).toMatch(/jod_invoiced_v5\.csv|Invoiced.*v5|100|2 rows|rows/i);
 
-  // Reload clears the session list; no financial rows or object URLs persisted in browser storage.
+  // Reload clears the session list; the validated scope and route survive, and
+  // no financial rows or object URLs are persisted in browser storage.
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Downloads', exact: true, level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => globalThis.location.hash)).toBe('#/downloads');
+  await expect(page.locator('[data-session-expired="true"]')).toHaveCount(0);
+  await expect(page.locator('[data-scope-restore-error="true"]')).toHaveCount(0);
+  expect(await page.evaluate(() => {
+    const raw = globalThis.sessionStorage.getItem('jod-scope-v1');
+    return raw ? JSON.parse(raw) : null;
+  })).toEqual({ companies: 'IE01', from: '', to: '', currency: 'company' });
   text = await mainText(page);
   expect(text).not.toContain('DD-IE01-2026-0001');
   const storage = await page.evaluate(() => ({
@@ -342,8 +352,8 @@ test('Downloads: session history lists requests, clears on reload, re-authorises
   const serialized = JSON.stringify(storage);
   expect(serialized).not.toMatch(/DD-IE01-2026|100\.000000|jod_invoiced|blob:/i);
 
-  // The session history cleared with the reload, and scope is shell state, so
-  // returning to Invoiced requires choosing the scope again before exporting.
+  // The session history cleared with the reload, while the validated scope
+  // stays available for the next report.
   await page.getByRole('button', { name: 'Downloads', exact: true }).click();
   const clearedDownloads = page.getByRole('dialog', { name: 'Downloads' });
   await expect(clearedDownloads).toBeVisible();
@@ -352,10 +362,13 @@ test('Downloads: session history lists requests, clears on reload, re-authorises
   await page.keyboard.press('Escape');
   await expect(clearedDownloads).toHaveCount(0);
 
-  // Retry after permission change is re-authorised by the service and shows denial.
+  // Returning to Invoiced uses the restored IE01 scope without choosing it again.
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
-  await chooseScope(page, { companies: ['IE01'] });
+  await expect(page.getByRole('region', { name: 'Report filters' }).locator('.filter-segment-value').first())
+    .toContainText('IE01');
+  await expect(page.getByText('Choose a scope to continue')).toHaveCount(0);
+  await expect.poll(async () => /100(?:\.00)?/.test(await mainText(page))).toBe(true);
   await page.getByRole('tab', { name: 'Exports' }).click();
   allowExport = false;
   const retry = page.getByRole('button', { name: /Download again|Retry/i }).first();
@@ -368,4 +381,85 @@ test('Downloads: session history lists requests, clears on reload, re-authorises
     await dialog.getByRole('button', { name: /Export CSV|Download CSV|Download/i }).last().click();
     await expect(page.getByText(/not permitted|denied|forbidden/i).first()).toBeVisible();
   }
+});
+
+test('Scope restore: validated scope survives reload with route/tab/slice; revoked or invalid saved scope is cleared and never becomes All', async ({ page }) => {
+  const state = await installAcceptanceRoutes(page);
+  await page.goto('/#/report/invoiced/rows?slice=month%3D2026-01');
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
+  let dialog = await openScopePicker(page);
+  await dialog.getByRole('checkbox', { name: /IE01/ }).first().check();
+  await dialog.getByRole('button', { name: /^(Apply|Show)/i }).last().click();
+  await expect.poll(() => page.evaluate(() => globalThis.sessionStorage.getItem('jod-scope-v1')))
+    .toContain('"companies":"IE01"');
+  await expect.poll(async () => /100(?:\.00)?/.test(await mainText(page))).toBe(true);
+  const expectedHash = await page.evaluate(() => globalThis.location.hash);
+  expect(expectedHash).toBe('#/report/invoiced/rows?slice=month%3D2026-01');
+
+  // Reload validates and restores the saved scope, route hash, tab and slice.
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => globalThis.location.hash)).toBe(expectedHash);
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('region', { name: 'Report filters' }).locator('.filter-segment-value').first())
+    .toContainText('IE01');
+  await expect(page.getByText('Choose a scope to continue')).toHaveCount(0);
+  await expect(page.locator('[data-session-expired="true"]')).toHaveCount(0);
+  await expect(page.locator('[data-scope-restore-error="true"]')).toHaveCount(0);
+  await expect.poll(async () => /100(?:\.00)?/.test(await mainText(page))).toBe(true);
+  expect(await page.evaluate(() => {
+    const raw = globalThis.sessionStorage.getItem('jod-scope-v1');
+    return raw ? JSON.parse(raw) : null;
+  })).toEqual({ companies: 'IE01', from: '', to: '', currency: 'company' });
+
+  // Revoked company: restore withholds the scope, clears storage, never asks for All and offers recovery.
+  state.companies = state.companies.filter((company) => company.code !== 'IE01');
+  const requestsBeforeRevokeReload = state.requests.length;
+  await page.reload();
+  const notice = page.locator('[data-scope-restore-error="true"]');
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('no longer have access');
+  expect(await page.evaluate(() => globalThis.sessionStorage.getItem('jod-scope-v1'))).toBeNull();
+  await expect(page.getByText('Choose a scope to continue', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Report filters' }).locator('.filter-segment-value').first())
+    .toContainText('Not selected');
+  await expect(page.locator('#main-content')).not.toContainText('All companies I can access');
+  const afterRevoked = state.requests.slice(requestsBeforeRevokeReload).map((entry) => decodeURIComponent(entry.url ?? entry));
+  expect(afterRevoked.filter((url) => /companies=all\b/.test(url))).toEqual([]);
+  expect(afterRevoked.filter((url) => /companies='IE01'|[?&]companies=IE01\b/.test(url))).toEqual([]);
+  expect(await page.evaluate(() => globalThis.location.hash)).toBe(expectedHash);
+
+  // Corrupt or incomplete saved scope is also cleared and withheld with a recovery notice.
+  state.companies = ACCEPTANCE_COMPANIES;
+  for (const raw of [
+    '{broken',
+    JSON.stringify({ companies: 'AE01', from: '2026-03-01', to: '', currency: 'company' }),
+  ]) {
+    await page.evaluate((value) => globalThis.sessionStorage.setItem('jod-scope-v1', value), raw);
+    const before = state.requests.length;
+    await page.reload();
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText('no longer valid');
+    await expect(notice.getByRole('button', { name: 'Change scope' })).toBeVisible();
+    expect(await page.evaluate(() => globalThis.sessionStorage.getItem('jod-scope-v1'))).toBeNull();
+    await expect(page.getByRole('region', { name: 'Report filters' }).locator('.filter-segment-value').first())
+      .toContainText('Not selected');
+    const requests = state.requests.slice(before).map((entry) => decodeURIComponent(entry.url ?? entry));
+    expect(requests.filter((url) => /companies=all\b/.test(url))).toEqual([]);
+  }
+
+  // Change scope recovery applies a fresh authorised selection on the same route.
+  await notice.getByRole('button', { name: 'Change scope' }).click();
+  dialog = await openScopePicker(page);
+  await dialog.getByRole('checkbox', { name: /AE01/ }).first().check();
+  await dialog.getByRole('button', { name: /^(Apply|Show)/i }).last().click();
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => {
+    const raw = globalThis.sessionStorage.getItem('jod-scope-v1');
+    return raw ? JSON.parse(raw) : null;
+  })).toEqual({ companies: 'AE01', from: '', to: '', currency: 'company' });
+  await expect(page.getByRole('region', { name: 'Report filters' }).locator('.filter-segment-value').first())
+    .toContainText('AE01');
+  await expect.poll(async () => /200(?:\.00)?/.test(await mainText(page))).toBe(true);
+  expect(await page.evaluate(() => globalThis.location.hash)).toBe(expectedHash);
 });

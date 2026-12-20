@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 import { installFetchGuard, subscribeAuthRequired } from './request-guard.js';
 import {
-  clearStoredScope, readStoredScope, validateStoredScope, writeStoredScope,
+  clearStoredScope, inspectStoredScope, validateStoredScope, writeStoredScope,
 } from './scope-storage.js';
 import { AREAS, areaById, REPORT_QUESTIONS as AREA_REPORT_QUESTIONS } from './areas.js';
 import * as LibraryModule from './library.jsx';
@@ -619,11 +619,20 @@ function App({ pages }) {
   // rewritten to All companies.
   const restoreSavedScope = useCallback((rows, accessOutcome) => {
     if (restoreCheckedRef.current || scopeTouchedRef.current) return;
-    const stored = readStoredScope(browserSessionStorage());
-    if (!stored) {
+    const storedState = inspectStoredScope(browserSessionStorage());
+    if (!storedState.present) {
       restoreCheckedRef.current = true;
       return;
     }
+    if (!storedState.view) {
+      clearStoredScope(browserSessionStorage());
+      restoreCheckedRef.current = true;
+      setView(null);
+      setScopeDraft(scopeDraftFromView(null));
+      setScopeRestoreNotice('Your saved scope is no longer valid. Choose a scope to continue.');
+      return;
+    }
+    const stored = storedState.view;
     if (!accessOutcome || !accessOutcome.ok) {
       const failure = accessOutcome?.failure;
       if (failure?.requiresSignIn || failure?.status === 401) {

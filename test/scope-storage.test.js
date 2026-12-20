@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   SCOPE_STORAGE_KEY,
   clearStoredScope,
+  inspectStoredScope,
   normalizeScopeView,
   readStoredScope,
   validateStoredScope,
@@ -93,6 +94,30 @@ test('reads approve only valid stored JSON and ignore extra fields', () => {
   }
   assert.equal(readStoredScope(null), null);
   assert.equal(readStoredScope({ getItem() { throw new Error('blocked'); } }), null);
+});
+
+test('inspection distinguishes no saved scope from a corrupt saved value', () => {
+  assert.deepEqual(inspectStoredScope(memoryStorage()), { present: false, view: null });
+  assert.deepEqual(inspectStoredScope(null), { present: false, view: null });
+  for (const raw of [
+    '',
+    '{broken',
+    'null',
+    '[]',
+    JSON.stringify({ companies: 'S001', from: '2025-01-01', to: '' }),
+  ]) {
+    assert.deepEqual(inspectStoredScope(memoryStorage({ 'jod-scope-v1': raw })), {
+      present: true, view: null,
+    }, raw);
+  }
+  assert.deepEqual(inspectStoredScope({
+    getItem() { throw new Error('blocked'); },
+  }), { present: false, view: null });
+  assert.deepEqual(inspectStoredScope(memoryStorage({
+    'jod-scope-v1': JSON.stringify({ companies: 'S001', from: '', to: '', currency: 'company' }),
+  })), {
+    present: true, view: { companies: 'S001', from: '', to: '', currency: 'company' },
+  });
 });
 
 test('clearing removes the stored scope and tolerates blocked storage', () => {

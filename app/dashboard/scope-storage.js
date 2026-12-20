@@ -45,23 +45,41 @@ export function normalizeScopeView(view) {
   return { companies, from, to, currency };
 }
 
-export function readStoredScope(storage) {
+// Distinguish "nothing saved" from "a saved value exists but is invalid".
+// The shell uses this to clear malformed stored state and show its recovery
+// notice instead of silently ignoring a corrupt entry.
+export function inspectStoredScope(storage) {
+  let raw;
   try {
-    if (!storage || typeof storage.getItem !== 'function') return null;
-    const raw = storage.getItem(SCOPE_STORAGE_KEY);
-    if (typeof raw !== 'string' || raw.trim() === '') return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    // Read only the approved keys; any extra stored fields are ignored.
-    return normalizeScopeView({
-      companies: parsed.companies,
-      from: parsed.from,
-      to: parsed.to,
-      currency: parsed.currency,
-    });
+    if (!storage || typeof storage.getItem !== 'function') return { present: false, view: null };
+    raw = storage.getItem(SCOPE_STORAGE_KEY);
   } catch {
-    return null;
+    return { present: false, view: null };
   }
+  if (raw === null || raw === undefined) return { present: false, view: null };
+  if (typeof raw !== 'string' || raw.trim() === '') return { present: true, view: null };
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { present: true, view: null };
+    }
+    // Read only the approved keys; any extra stored fields are ignored.
+    return {
+      present: true,
+      view: normalizeScopeView({
+        companies: parsed.companies,
+        from: parsed.from,
+        to: parsed.to,
+        currency: parsed.currency,
+      }),
+    };
+  } catch {
+    return { present: true, view: null };
+  }
+}
+
+export function readStoredScope(storage) {
+  return inspectStoredScope(storage).view;
 }
 
 export function writeStoredScope(storage, view) {

@@ -26,7 +26,7 @@ function companySelectionText(companies, view) {
 }
 
 function OrderVolumeSection({
-  companies, poState, singleCompany, onOpen, onOpenScope,
+  companies, poState, singleCompany, onOpen, onOpenScope, onRefresh,
 }) {
   const [metric, setMetric] = useState('po');
   const model = orderVolumeModel({ companies, poState });
@@ -60,7 +60,7 @@ function OrderVolumeSection({
             <CompanyIdentity company={companies[0]} />
             <span className="jo-tag">Scoped company</span>
           </div>
-          <PanelState label="PO counts" state={poState} onRefresh={() => onOpen?.('home')} />
+          <PanelState label="PO counts" state={poState} onRefresh={onRefresh} />
           {model.status === 'ready' && (() => {
             const row = model.rows[0];
             return (
@@ -84,21 +84,13 @@ function OrderVolumeSection({
               </>
             );
           })()}
-          {model.status !== 'ready' && model.status !== 'loading' && (
-            <p role="status" className="jo-state">{model.reason ?? 'PO counts are not available for this selection.'}</p>
-          )}
-          {model.status === 'loading' && <p role="status" className="jo-state">Loading PO counts…</p>}
           <div className="jo-panel-foot">
             <button type="button" className="jo-btn primary" onClick={onOpenScope}>Add companies</button>
           </div>
         </>
       ) : (
         <>
-          <PanelState label="PO counts" state={poState} onRefresh={() => onOpen?.('home')} />
-          {model.status === 'unpublished' && <p role="status" className="jo-state">{model.reason}</p>}
-          {model.status === 'stale' && <p role="alert" className="jo-state jo-error">{model.reason}</p>}
-          {model.status === 'error' && <p role="alert" className="jo-state jo-error">{model.reason}</p>}
-          {model.status === 'loading' && <p role="status" className="jo-state">Loading PO counts…</p>}
+          <PanelState label="PO counts" state={poState} onRefresh={onRefresh} />
           {model.status === 'ready' && ranked && (
             <>
               {ranked.unavailable ? (
@@ -166,11 +158,18 @@ function OrderVolumeSection({
 }
 
 export default function CompareCompaniesPage({
-  view, onNavigate, filterBar, onOpenScope, onSelectCompany, areas,
+  view, onNavigate, filterBar, onOpenScope, onSelectCompany, onBack,
+  amountMode, onAmountModeChange,
 }) {
   const data = useOverviewData(view);
   const [currency, setCurrency] = useState('');
-  const [exact, setExact] = useState(false);
+  const [localExact, setLocalExact] = useState(false);
+  const exact = amountMode === 'exact' || amountMode === 'compact' ? amountMode === 'exact' : localExact;
+  const setExact = (next) => {
+    const value = Boolean(next);
+    if (typeof onAmountModeChange === 'function') onAmountModeChange(value ? 'exact' : 'compact');
+    else setLocalExact(value);
+  };
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
   const [currencyHelpOpen, setCurrencyHelpOpen] = useState(false);
   const [coverageFocus, setCoverageFocus] = useState(undefined);
@@ -221,6 +220,11 @@ export default function CompareCompaniesPage({
               <h1>Compare companies</h1>
               <p className="jo-muted">Compare operational rates, volumes or company amounts.</p>
             </div>
+            {typeof onBack === 'function' && (
+              <div className="jo-actions">
+                <button type="button" className="jo-textbtn" onClick={onBack}>Back to Overview</button>
+              </div>
+            )}
           </header>
           {filterBar}
           <section className="jo-panel" aria-label="Choose a scope">
@@ -248,6 +252,9 @@ export default function CompareCompaniesPage({
             </p>
           </div>
           <div className="jo-actions">
+            {typeof onBack === 'function' && (
+              <button type="button" className="jo-textbtn" onClick={onBack}>Back to Overview</button>
+            )}
             <button type="button" className="jo-btn" onClick={openScope}>
               <Icon name="bank" /> {companySelectionText(companies, view)} <Icon name="down" />
             </button>
@@ -264,24 +271,18 @@ export default function CompareCompaniesPage({
         />
         <div className="jo-stack">
           {singleCompany ? (
-            <section className="jo-panel" aria-label="Performance" data-panel="performance">
-              <div className="jo-panel-head">
-                <h2>Performance</h2>
-                <p className="jo-muted">
-                  Rate columns require published overdue and project data, which the current services do not publish.
-                  One company is selected, so no ranking is shown; add companies to compare.
-                </p>
-              </div>
-              <SingleCompanyDetail
-                company={companies[0]}
-                states={states}
-                poState={data.poCompanies}
-                onOpen={onOpen}
-                onOpenScope={openScope}
-                onOpenCompany={setDrawerCompany}
-                onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
-              />
-            </section>
+            <SingleCompanyDetail
+              company={companies[0]}
+              states={states}
+              poState={data.poCompanies}
+              exact={exact}
+              sectionLabel="Performance"
+              panelId="performance"
+              onOpen={onOpen}
+              onOpenScope={openScope}
+              onOpenCompany={setDrawerCompany}
+              onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
+            />
           ) : (
             <PerformancePanel
               rows={performance.rows}
@@ -302,10 +303,12 @@ export default function CompareCompaniesPage({
             singleCompany={singleCompany}
             onOpen={onOpen}
             onOpenScope={openScope}
+            onRefresh={data.refresh}
           />
           <FinancialsPanel
             companies={companies}
             groups={groups}
+            heading="Financials"
             currency={selectedCurrency}
             onCurrencyChange={setCurrency}
             states={states}

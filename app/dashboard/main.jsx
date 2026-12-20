@@ -3,7 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 import { AREAS, areaById } from './areas.js';
-import { ReportsLibrary } from './library.jsx';
+import * as LibraryModule from './library.jsx';
+import { CompareCompaniesPage } from './compare-companies.jsx';
+import { applyPreferencesToDocument, preferenceFromStorageEvent, readPreferences, writePreference } from './preferences.js';
+import { loadPinnedIds, savePinnedIds, togglePinnedId } from './favourites.js';
 import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
@@ -16,6 +19,22 @@ import AdminHub, { adminPageAllowed } from './admin.jsx';
 import {
   BrandMark, BridgeArtwork, Icon, Modal, NavPair, areaIcon, areaLabel,
 } from './ui.jsx';
+
+const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
+// FavouritesPage lands with the reports library workstream (PR #333); this
+// namespace seam picks it up as soon as that export is present without
+// duplicating the component or breaking this build.
+const favouritesExportName = 'FavouritesPage';
+const FavouritesPage = typeof LibraryModule[favouritesExportName] === 'function'
+  ? LibraryModule[favouritesExportName] : null;
+
+function browserStorage() {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
 
 // Snapshot reports with as-of semantics show their returned as-of date beside
 // the title. The shell does not fetch report data itself, so it reads the
@@ -76,16 +95,13 @@ function useReportAsOf(pageId, resetKey) {
   return [ref, asOf];
 }
 
-// Jones One workspace navigation. Destinations with no registered route yet
-// render as clearly unavailable entries rather than pretending to work.
+// Jones One workspace navigation. Every destination is wired to a route.
 const WORKSPACE_NAV = [
   { id: 'home', label: 'Overview', icon: 'home' },
-  { id: 'compare', label: 'Compare companies', icon: 'chart', unavailable: true },
+  { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
-  { id: 'favourites', label: 'My favourites', icon: 'star', unavailable: true },
+  { id: 'favourites', label: 'My favourites', icon: 'star' },
 ];
-
-const UNAVAILABLE_NAV_NOTE = 'unavailable-nav-note';
 
 // The signed-in name may be supplied by an access/profile payload in future;
 // initials fall back to the workspace mark when no name is available.
@@ -107,8 +123,11 @@ function userInitials(name) {
 // Destinations reachable from the palette and breadcrumb fallback.
 const NAV = [
   { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
+  { id: 'favourites', label: 'My favourites', icon: 'star' },
   { id: 'reports', label: 'All reports', icon: 'folder' },
+  { id: 'downloads', label: 'Downloads', icon: 'export' },
   { id: 'information', label: 'Information', icon: 'info' },
   { id: 'settings', label: 'Preferences', icon: 'tune' },
 ];
@@ -229,6 +248,50 @@ function loadRecentIds() {
   }
 }
 
+function DownloadsContent({ downloads, onClear, treePages, onOpenReport }) {
+  const exportPages = treePages.filter((page) => (entryFor(page.id)?.exportFormats?.length ?? 0) > 0);
+  const screenOnlyPages = treePages.filter((page) => !(entryFor(page.id)?.exportFormats?.length));
+  return (
+    <>
+      <p className="muted">Session-only history. File contents are never stored here; a request is not proof that your browser saved the file.</p>
+      <h3 className="modal-section-title">This session</h3>
+      {downloads.length === 0 ? <p className="muted" role="status">No downloads requested in this session.</p> : (
+        <>
+          <ul className="downloads-list">
+            {downloads.map((entry, index) => (
+              <li key={`${entry.name}-${entry.at}-${index}`} className="between field">
+                <span className="download-name">{entry.name}</span>
+                <span className="tag">Requested {new Date(entry.at).toLocaleTimeString('en-GB')}</span>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="text" onClick={onClear}>Clear session history</button>
+        </>
+      )}
+      <h3 className="modal-section-title">Reports with exports</h3>
+      <div className="download-shortcuts">
+        {exportPages.map((page) => (
+          <button key={page.id} type="button" className="item download-shortcut" onClick={() => onOpenReport(page.id)}>
+            <Icon name={areaIcon(areaById.get(page.area))} />
+            <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · {(entryFor(page.id)?.exportFormats ?? []).map((format) => format.toUpperCase()).join(' / ')}</small></span>
+            <Icon name="right" />
+          </button>
+        ))}
+      </div>
+      <h3 className="modal-section-title">On-screen reports</h3>
+      <div className="download-shortcuts">
+        {screenOnlyPages.map((page) => (
+          <button key={page.id} type="button" className="item download-shortcut" onClick={() => onOpenReport(page.id)}>
+            <Icon name={areaIcon(areaById.get(page.area))} />
+            <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · on screen only</small></span>
+            <Icon name="right" />
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
 function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
@@ -250,9 +313,13 @@ function App({ pages }) {
   const [scopeRun, setScopeRun] = useState(0);
   const [needsYou, setNeedsYou] = useState(null);
   const needsYouCacheRef = useRef(new Map());
-  const [theme, setTheme] = useState(() => localStorage.getItem('jod-theme') || 'light');
-  const [menuPosition, setMenuPosition] = useState(() => localStorage.getItem('jod-menu') || 'left');
-  const [compactHeader, setCompactHeader] = useState(() => localStorage.getItem('jod-header') === 'compact');
+  const [initialPreferences] = useState(() => readPreferences(browserStorage()));
+  const [theme, setTheme] = useState(initialPreferences.theme);
+  const [menuPosition, setMenuPosition] = useState(initialPreferences.menu);
+  const [compactHeader, setCompactHeader] = useState(initialPreferences.header === 'compact');
+  const [amountMode, setAmountMode] = useState(initialPreferences.amountMode);
+  const [chartMode, setChartMode] = useState(initialPreferences.chartMode);
+  const [density, setDensity] = useState(initialPreferences.density);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -260,6 +327,11 @@ function App({ pages }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [downloads, setDownloads] = useState([]);
+  const reportIds = useMemo(
+    () => pages.filter((page) => page.kind === 'report').map((page) => page.id),
+    [pages],
+  );
+  const [pinnedIds, setPinnedIds] = useState(() => loadPinnedIds(browserStorage(), reportIds));
   const [expandedAreas, setExpandedAreas] = useState(loadExpandedAreas);
   const [recentIds, setRecentIds] = useState(() => {
     const reportIds = new Set(pages.filter((page) => page.kind === 'report').map((page) => page.id));
@@ -329,11 +401,13 @@ function App({ pages }) {
   // either: the hub and the page's own heading are the only headings there.
   // The Reports library is company-independent too (UI-6), so its route is
   // likewise scope-free; suppressing the panel does not suppress the library.
-  const showScope = !isNotFound && route.name !== 'reports' && route.name !== 'admin' && !selectedPage?.scopeFree && !selectedUpcoming;
-  const inlineFilterRoutes = ['home', 'report', 'area', 'needs'];
+  const showScope = !isNotFound
+    && !['reports', 'admin', 'downloads', 'favourites'].includes(route.name)
+    && !selectedPage?.scopeFree && !selectedUpcoming;
+  const inlineFilterRoutes = ['home', 'compare', 'report', 'area', 'needs'];
   const showInlineFilter = showScope && inlineFilterRoutes.includes(route.name);
   const reportEntry = selectedPage?.kind === 'report' ? entryFor(selectedPage.id) : null;
-  const filterMeta = route.name === 'home'
+  const filterMeta = route.name === 'home' || route.name === 'compare'
     ? {
       context: 'home',
       dateSemantics: 'home',
@@ -458,12 +532,30 @@ function App({ pages }) {
   }, [loadAccess]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('jod-theme', theme);
-  }, [theme]);
-
-  useEffect(() => { localStorage.setItem('jod-menu', menuPosition); }, [menuPosition]);
-  useEffect(() => { localStorage.setItem('jod-header', compactHeader ? 'compact' : 'regular'); }, [compactHeader]);
+    applyPreferencesToDocument(document, { theme, amountMode, chartMode, density });
+  }, [theme, amountMode, chartMode, density]);
+  useEffect(() => { writePreference(browserStorage(), 'theme', theme); }, [theme]);
+  useEffect(() => { writePreference(browserStorage(), 'menu', menuPosition); }, [menuPosition]);
+  useEffect(() => {
+    writePreference(browserStorage(), 'header', compactHeader ? 'compact' : 'regular');
+  }, [compactHeader]);
+  useEffect(() => { writePreference(browserStorage(), 'amountMode', amountMode); }, [amountMode]);
+  useEffect(() => { writePreference(browserStorage(), 'chartMode', chartMode); }, [chartMode]);
+  useEffect(() => { writePreference(browserStorage(), 'density', density); }, [density]);
+  useEffect(() => {
+    const onStorage = (event) => {
+      const next = preferenceFromStorageEvent(event.key, event.newValue);
+      if (!next) return;
+      if (next.name === 'theme') setTheme(next.value);
+      else if (next.name === 'menu') setMenuPosition(next.value);
+      else if (next.name === 'header') setCompactHeader(next.value === 'compact');
+      else if (next.name === 'amountMode') setAmountMode(next.value);
+      else if (next.name === 'chartMode') setChartMode(next.value);
+      else if (next.name === 'density') setDensity(next.value);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -478,10 +570,21 @@ function App({ pages }) {
       setSearch('');
       setMenuOpen(false);
       setScopeOpen(false);
+      // Report pages that still own their star control write the same storage
+      // key; reload the shared favourites on every route change so the rail,
+      // area pages and My favourites agree immediately.
+      setPinnedIds(loadPinnedIds(browserStorage(), reportIds));
+      // When the hash change unmounts the focused control (browser Back or a
+      // direct hash link), keep keyboard users on the page content instead of
+      // dropping focus onto the document body.
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (!active || active === document.body) mainContentRef.current?.focus();
+      });
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+  }, [reportIds]);
 
   // A direct visit to a legacy admin hash (for example #/admin/settings-admin)
   // resolves through the router and rewrites the address to the canonical route.
@@ -705,7 +808,7 @@ function App({ pages }) {
       const currentId = route.name === 'report' ? route.id
         : route.name === 'information' ? 'information'
           : route.name === 'admin' ? selectedPage?.id : route.name;
-      setUpcomingBack(['reports', 'settings', 'home'].includes(currentId) ? currentId
+      setUpcomingBack(['reports', 'settings', 'home', 'compare', 'favourites', 'downloads'].includes(currentId) ? currentId
         : currentId === destination.parent && destination.admin ? currentId : parent);
       navigateTo({ name: 'upcoming', id }, true);
       return;
@@ -724,7 +827,8 @@ function App({ pages }) {
       navigateTo(page.kind === 'admin' ? { name: 'admin', id } : { name: 'report', id }, focusReportHeading ? false : moveFocus);
       return;
     }
-    if (id === 'home' || id === 'needs' || id === 'reports' || id === 'settings') {
+    if (id === 'home' || id === 'compare' || id === 'needs' || id === 'favourites'
+      || id === 'reports' || id === 'downloads' || id === 'settings') {
       navigateTo({ name: id }, moveFocus);
       return;
     }
@@ -740,6 +844,7 @@ function App({ pages }) {
   // into the popover. Applying or Esc closes it and returns focus to the
   // scope button.
   const openScopePopover = () => setScopeOpen(true);
+  const openFilterDialog = () => setFilterOpenSignal((value) => value + 1);
   const closeScopePopover = (returnFocus = false) => {
     setScopeOpen(false);
     if (returnFocus) requestAnimationFrame(() => scopeButtonRef.current?.focus());
@@ -759,7 +864,7 @@ function App({ pages }) {
     // Home, area and Needs you render the scoped view themselves, so
     // applying a scope there stays on the route instead of jumping to the
     // first report.
-    if (!selectedPage && reportPages[0] && route.name !== 'home' && route.name !== 'area' && route.name !== 'needs') navigateById(reportPages[0].id);
+    if (!selectedPage && reportPages[0] && !['home', 'compare', 'area', 'needs', 'reports', 'settings', 'downloads', 'favourites'].includes(route.name)) navigateById(reportPages[0].id);
     // Only the top-bar popover returns focus to the scope button; the modal
     // filter dialog returns focus to its own opener in FilterBar.
     if (fromPopover) requestAnimationFrame(() => scopeButtonRef.current?.focus());
@@ -774,6 +879,18 @@ function App({ pages }) {
       return;
     }
     navigateById(target);
+  };
+
+  const togglePinned = (id) => {
+    setPinnedIds((previous) => {
+      const next = togglePinnedId(previous, id);
+      savePinnedIds(browserStorage(), next);
+      return next;
+    });
+  };
+  const openSearchPalette = () => {
+    paletteOpenerRef.current = searchButtonRef.current;
+    setPaletteOpen(true);
   };
 
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
@@ -805,26 +922,12 @@ function App({ pages }) {
         </div>
         <nav className="primary-nav rail-nav" id="primary-nav" aria-label="Primary">
           <div className="navhead">Workspace</div>
-          <p id={UNAVAILABLE_NAV_NOTE} className="visually-hidden">
-            Compare companies and My favourites are not yet available and will be added in a later update.
-          </p>
           {WORKSPACE_NAV.map((item) => {
             const active = route.name === item.id;
             const badgeCount = item.id === 'needs' && needsYouPublished?.count > 0 ? needsYouPublished.count : 0;
             const accessible = badgeCount
               ? `${item.label}, ${badgeCount} incomplete-origin group${badgeCount === 1 ? '' : 's'}`
               : item.label;
-            if (item.unavailable) {
-              return (
-                <button key={item.id} className="navitem nav-link nav-unavailable" type="button" disabled
-                  aria-disabled="true" aria-describedby={UNAVAILABLE_NAV_NOTE}
-                  title={`${item.label} — available in a later update`}>
-                  <Icon name={item.icon} />
-                  <span className="nav-label">{item.label}</span>
-                  <span className="visually-hidden"> — not yet available</span>
-                </button>
-              );
-            }
             return (
               <button key={item.id} className={`navitem nav-link${active ? ' on active' : ''}`} type="button"
                 onClick={() => navigateById(item.id)} aria-current={active ? 'page' : undefined}>
@@ -943,7 +1046,7 @@ function App({ pages }) {
           </div>
           <div className="topbar-actions actions end">
             {showScope && <div className="scope-control" ref={scopeControlRef}>
-              {route.name !== 'home' && (
+              {route.name !== 'home' && route.name !== 'compare' && (
                 <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
                   aria-controls="scope-popover" onClick={() => setScopeOpen(!scopeOpen)}>
                   <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
@@ -996,20 +1099,58 @@ function App({ pages }) {
 
           {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}
             filterBar={filterBar}
+            onOpenScope={openFilterDialog}
             areas={orderedAreas.map((area) => ({ id: area.id, name: area.name, blurb: area.blurb }))}
-            needsYouCount={needsYouCount} />}
+            needsYouCount={needsYouCount}
+            amountMode={amountMode}
+            onAmountModeChange={setAmountMode}
+            chartMode={chartMode}
+            onChartModeChange={setChartMode} />}
 
-          {route.name === 'reports' && <ReportsLibrary pages={registered} areas={AREAS} upcoming={upcoming} onNavigate={navigateById} />}
+          {route.name === 'compare' && <CompareCompaniesPage view={view}
+            onNavigate={navigateFromHome}
+            filterBar={filterBar}
+            onOpenScope={openFilterDialog}
+            onBack={() => navigateTo({ name: 'home' }, true)}
+            amountMode={amountMode}
+            onAmountModeChange={setAmountMode} />}
 
-          {route.name === 'needs' && <>{filterBar}<NeedsYouPage view={view} onNavigate={navigateById} /></>}
+          {route.name === 'favourites' && (FavouritesPage
+            ? <FavouritesPage pages={registered} onNavigate={navigateById}
+              pinnedIds={pinnedIds} onTogglePin={togglePinned}
+              onFindReports={() => navigateById('reports')} />
+            : <section className="page-panel panel favourites" aria-label="My favourites">
+              <p className="eyebrow">Workspace</p>
+              <h1>My favourites</h1>
+              <p className="muted">Pinned and recently viewed reports connect with the reports library. Browse all
+                reports to choose what to keep here.</p>
+              <button type="button" className="button button-primary" onClick={() => navigateById('reports')}>All reports</button>
+            </section>)}
+
+          {route.name === 'downloads' && <section className="page-panel panel downloads-page" aria-label="Downloads">
+            <p className="eyebrow">Workspace</p>
+            <h1>Downloads</h1>
+            <DownloadsContent downloads={downloads} onClear={() => setDownloads([])} treePages={treePages}
+              onOpenReport={(pageId) => navigateById(pageId)} />
+          </section>}
+
+          {route.name === 'reports' && <ReportsLibrary pages={registered} areas={AREAS} upcoming={upcoming}
+            onNavigate={navigateById} onSearch={openSearchPalette}
+            pinnedIds={pinnedIds} onTogglePin={togglePinned} />}
+
+          {route.name === 'needs' && <>{filterBar}<NeedsYouPage view={view} onNavigate={navigateById} roles={roles} /></>}
 
           {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
+            favouriteIds={pinnedIds} onToggleFavourite={togglePinned}
             needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage section={route.section} theme={theme}
             menuPosition={menuPosition} compactHeader={compactHeader} onTheme={setTheme}
             onMenuPosition={setMenuPosition} onCompactHeader={setCompactHeader}
+            amountMode={amountMode} onAmountMode={setAmountMode}
+            chartMode={chartMode} onChartMode={setChartMode}
+            density={density} onDensity={setDensity}
             onOpenScope={() => setScopeOpen(true)}
             accessRoles={roles} accessLoading={gateLoading}
             accessError={access.error ? access.error.message : null}
@@ -1074,7 +1215,7 @@ function App({ pages }) {
             ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
             { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
             ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => {
-              if (route.name === 'home') setFilterOpenSignal((value) => value + 1);
+              if (route.name === 'home' || route.name === 'compare') setFilterOpenSignal((value) => value + 1);
               else openScopePopover();
               setPaletteOpen(false);
             } }] : []),
@@ -1119,47 +1260,8 @@ function App({ pages }) {
 
       {downloadsOpen && (
         <Modal title="Downloads" onClose={() => setDownloadsOpen(false)} returnFocusRef={downloadsOpenerRef}>
-          <p className="muted">Session-only history. File contents are never stored here; a request is not proof that your browser saved the file.</p>
-          <h3 className="modal-section-title">This session</h3>
-          {downloads.length === 0 ? <p className="muted" role="status">No downloads requested in this session.</p> : (
-            <>
-              <ul className="downloads-list">
-                {downloads.map((entry, index) => (
-                  <li key={`${entry.name}-${entry.at}-${index}`} className="between field">
-                    <span className="download-name">{entry.name}</span>
-                    <span className="tag">Requested {new Date(entry.at).toLocaleTimeString('en-GB')}</span>
-                  </li>
-                ))}
-              </ul>
-              <button type="button" className="text" onClick={() => setDownloads([])}>Clear session history</button>
-            </>
-          )}
-          <h3 className="modal-section-title">Reports with exports</h3>
-          <div className="download-shortcuts">
-            {treePages.filter((page) => (entryFor(page.id)?.exportFormats?.length ?? 0) > 0).map((page) => (
-              <button key={page.id} type="button" className="item download-shortcut" onClick={() => {
-                setDownloadsOpen(false);
-                navigateById(page.id);
-              }}>
-                <Icon name={areaIcon(areaById.get(page.area))} />
-                <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · {(entryFor(page.id)?.exportFormats ?? []).map((format) => format.toUpperCase()).join(' / ')}</small></span>
-                <Icon name="right" />
-              </button>
-            ))}
-          </div>
-          <h3 className="modal-section-title">On-screen reports</h3>
-          <div className="download-shortcuts">
-            {treePages.filter((page) => !(entryFor(page.id)?.exportFormats?.length)).map((page) => (
-              <button key={page.id} type="button" className="item download-shortcut" onClick={() => {
-                setDownloadsOpen(false);
-                navigateById(page.id);
-              }}>
-                <Icon name={areaIcon(areaById.get(page.area))} />
-                <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · on screen only</small></span>
-                <Icon name="right" />
-              </button>
-            ))}
-          </div>
+          <DownloadsContent downloads={downloads} onClear={() => setDownloads([])} treePages={treePages}
+            onOpenReport={(pageId) => { setDownloadsOpen(false); navigateById(pageId); }} />
         </Modal>
       )}
     </div>

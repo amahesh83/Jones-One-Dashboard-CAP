@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 import { decodeGroupKey, encodeGroupKey } from '../app/dashboard/po-ageing-key.js';
+import { switchTheme } from './theme-readiness.js';
 
 const counts = [
   { version: 7, company_code: 'S001', date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 2, po_lines: 5, company_name: 'Hidden synthetic company' },
@@ -205,11 +206,7 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   const violations = async () => panel.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') {
-      await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-      await page.waitForFunction(() => {
-        const tab = globalThis.document.querySelector('.report-frame .tab.active');
-        return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
-      });
+      await switchTheme(page, 'dark');
     }
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });

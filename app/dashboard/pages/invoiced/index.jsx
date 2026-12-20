@@ -25,6 +25,10 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { dated, json, save, text } from '../../api.js';
 import { clearSliceKey, parseSlice, serializeSlice, sliceMonthRange } from '../../report-slice.js';
+import SupplierSpendWindowControls from '../../supplier-spend-window.jsx';
+import {
+  classifySupplierSpendError, normalizeDate, supplierSpendUrl, supplierWindow, supplierWindowError,
+} from '../../supplier-spend-window.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
@@ -317,27 +321,95 @@ function SupplierClassGroup({ group, onSlice }) {
   );
 }
 
-function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice }) {
+function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, localRange, onLocalRangeChange }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [formOpen, setFormOpen] = useState(false);
+  const [draftFrom, setDraftFrom] = useState(() => normalizeDate(view?.from));
+  const [draftTo, setDraftTo] = useState(() => normalizeDate(view?.to));
+  const [formError, setFormError] = useState('');
+  const scopeKey = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
+  const activeLocal = localRange?.scope === scopeKey ? localRange : null;
+  const windowRange = supplierWindow(view, activeLocal);
+  const scopeRef = useRef(scopeKey);
+  const requestSeq = useRef(0);
+
+  // A changed dashboard scope/date range drops any panel-only narrowing at
+  // once (activeLocal is also keyed to scopeKey), so it can never leak into
+  // the new scope, Rows or Exports.
+  useEffect(() => {
+    if (scopeRef.current === scopeKey) return;
+    scopeRef.current = scopeKey;
+    setFormOpen(false);
+    setDraftFrom(normalizeDate(view?.from));
+    setDraftTo(normalizeDate(view?.to));
+    setFormError('');
+  }, [scopeKey, view?.from, view?.to]);
 
   useEffect(() => {
+    if (!windowRange.valid) return undefined;
+    const seq = requestSeq.current + 1;
+    requestSeq.current = seq;
+    const controller = new globalThis.AbortController();
     let active = true;
-    const load = async () => {
-      setResult(null);
-      setError(null);
-      try {
-        const data = await json(`${SERVICE}supplierSpend(companies=${text(view.companies)}${dated(view)},expected_version=${version})`);
-        if (active) setResult(data);
-      } catch (failure) {
-        if (active) setError(failure);
-      }
-    };
-    load();
-    return () => { active = false; };
-  }, [view, version]);
+    setResult(null);
+    setError(null);
+    setLoading(true);
+    json(supplierSpendUrl(view.companies, windowRange, version), { signal: controller.signal })
+      .then((data) => {
+        if (!active || controller.signal.aborted || seq !== requestSeq.current) return;
+        if (data && data.version !== undefined && String(data.version) !== String(version)) {
+          setResult(null);
+          setError(Object.assign(new Error('The Invoiced and supplier-class versions differ.'), { code: 'VersionChanged' }));
+        } else {
+          setResult(data);
+          setError(null);
+        }
+        setLoading(false);
+      })
+      .catch((failure) => {
+        if (!active || controller.signal.aborted || seq !== requestSeq.current) return;
+        setResult(null);
+        setError(failure);
+        setLoading(false);
+      });
+    return () => { active = false; controller.abort(); };
+  }, [view.companies, windowRange.from, windowRange.to, version]);
 
-  const groups = (result?.groups ?? []).filter((group) => !basisFilter || group.basis === basisFilter);
+  const allGroups = Array.isArray(result?.groups) ? result.groups : [];
+  const groups = allGroups.filter((group) => !basisFilter || group.basis === basisFilter);
+  const errorInfo = error ? classifySupplierSpendError(error) : null;
+  const tooManyRows = errorInfo?.kind === 'too-many-rows';
+
+  function openForm() {
+    setDraftFrom(windowRange.from || '');
+    setDraftTo(windowRange.to || '');
+    setFormError('');
+    setFormOpen(true);
+  }
+
+  function applyDates() {
+    const candidate = supplierWindow(view, { from: draftFrom, to: draftTo });
+    if (!candidate.valid) {
+      setFormError(supplierWindowError(candidate.error, view));
+      return;
+    }
+    onLocalRangeChange({ from: candidate.from, to: candidate.to, scope: scopeKey });
+    setFormOpen(false);
+    setFormError('');
+  }
+
+  function cancelForm() {
+    setFormOpen(false);
+    setFormError('');
+  }
+
+  function restoreFullRange() {
+    onLocalRangeChange(null);
+    setFormOpen(false);
+    setFormError('');
+  }
 
   return (
     <section className="supplier-class-panel" aria-label="Supplier classes">
@@ -348,14 +420,41 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice }) {
       <p className="supplier-class-note" role="note">
         Supplier-key mapping is not certified or reconciled to SAP. Amounts stay separate by company, basis and currency.
       </p>
-      {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="supplier-class-error">
-        {error.code === 'VersionChanged' ? 'The data version changed before this breakdown loaded. ' : `Supplier classes could not be loaded: ${error.message}. `}
-        {error.code === 'VersionChanged' ? <><button type="button" onClick={onRefresh}>Refresh report</button></>
-          : 'Change the scope and choose Show again, or refresh the page.'}
-      </p>}
-      {!result && !error && <p role="status" className="supplier-class-status">Loading supplier classes…</p>}
-      {result && groups.length === 0 && <p role="status" className="supplier-class-status">
-        {result.groups.length > 0 ? 'No supplier class amounts in this basis.' : 'No supplier class amounts in this scope.'}
+      <SupplierSpendWindowControls
+        view={view}
+        localRange={activeLocal}
+        windowRange={windowRange}
+        formOpen={formOpen}
+        draftFrom={draftFrom}
+        draftTo={draftTo}
+        formError={formError}
+        onOpen={openForm}
+        onChangeFrom={setDraftFrom}
+        onChangeTo={setDraftTo}
+        onApply={applyDates}
+        onCancel={cancelForm}
+        onRestore={restoreFullRange}
+        idPrefix="invoiced-supplier"
+        unchangedText="Invoiced totals, rows, exports and the dashboard scope still cover the full selected range."
+      />
+      {errorInfo?.kind === 'unpublished' ? <UnpublishedStatus /> : errorInfo?.kind === 'version-changed' ? (
+        <p role="alert" className="supplier-class-error">
+          The data version changed before this breakdown loaded.{' '}
+          <button type="button" onClick={onRefresh}>Refresh report</button>
+        </p>
+      ) : tooManyRows ? (
+        <p role="alert" className="supplier-class-error">
+          The supplier-class breakdown exceeds the server&apos;s 100,000-row limit for these dates. Invoiced totals and rows are unchanged.{' '}
+          {activeLocal ? 'Narrow the supplier-class dates further to load this breakdown.' : 'Narrow the supplier-class dates to load this breakdown.'}
+        </p>
+      ) : errorInfo ? (
+        <p role="alert" className="supplier-class-error">
+          Supplier classes could not be loaded: {errorInfo.message}. Change the scope and choose Show again, or refresh the page.
+        </p>
+      ) : null}
+      {loading && !result && !error && <p role="status" className="supplier-class-status">Loading supplier classes…</p>}
+      {!loading && result && groups.length === 0 && <p role="status" className="supplier-class-status">
+        {allGroups.length > 0 ? 'No supplier class amounts in this basis.' : 'No supplier class amounts in this scope.'}
       </p>}
       {groups.map((group) => (
         <SupplierClassGroup key={`${group.company_code}|${group.basis}|${group.currency}`} group={group} onSlice={onSlice} />
@@ -706,7 +805,15 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [run, setRun] = useState(0);
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [slice, setSlice] = useState(() => sliceFromRoute(routeSlice));
+  const [supplierRange, setSupplierRange] = useState(null);
   const [selectedRow, setSelectedRow] = useState(null);
+  const scopeKey = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
+  const supplierScopeRef = useRef(scopeKey);
+  useEffect(() => {
+    if (supplierScopeRef.current === scopeKey) return;
+    supplierScopeRef.current = scopeKey;
+    setSupplierRange(null);
+  }, [scopeKey]);
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, LINES_SORT));
   const [pinned, togglePinned] = usePinned('invoiced');
   const accessibleTotal = useAccessibleTotal(view.companies);
@@ -1067,7 +1174,17 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       {card && <Readiness card={card} view={view} />}
       {totalsShown && renderRows(false)}
       {card && !totalsShown && outsideMessage && <p role="status">{outsideMessage}</p>}
-      {card && <SupplierClasses view={view} version={card.version} basisFilter={activeBasis} onRefresh={load} onSlice={applySlice} />}
+      {card && (
+        <SupplierClasses
+          view={view}
+          version={card.version}
+          basisFilter={activeBasis}
+          onRefresh={load}
+          onSlice={applySlice}
+          localRange={supplierRange}
+          onLocalRangeChange={setSupplierRange}
+        />
+      )}
     </>
   );
   const rowsPanel = (

@@ -26,6 +26,18 @@ button.invoiced-bar:hover { text-decoration: underline; }
 .invoiced-month-chip { display: inline-flex; align-items: center; gap: 8px; }
 .invoiced-month-chip button { color: var(--accent2); }
 .report-frame-period { white-space: normal; }
+.supplier-spend-window { margin: 0 0 12px; }
+.supplier-spend-window p { margin: 0 0 6px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
+.supplier-spend-window-narrowed { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); border-radius: 9px; background: var(--accent-soft); }
+.supplier-spend-window-narrowed p { color: var(--text); }
+.supplier-spend-window-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.supplier-spend-window .linkish { min-height: 30px; font-size: 10px; cursor: pointer; }
+.supplier-spend-window-form { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+.supplier-spend-window-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0 8px; }
+.supplier-spend-window-fields label { color: var(--text); font-size: 10px; font-weight: 700; }
+.supplier-spend-window-fields input { min-height: 30px; padding: 3px 7px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; font-size: 10px; }
+.supplier-spend-window-fields input[aria-invalid='true'] { border-color: var(--error-text); }
+.supplier-spend-window .supplier-spend-window-error { color: var(--error-text); font-size: 10px; line-height: 1.5; }
 .report-frame .report-frame-chart-pair > * { min-width: 0; }
 .report-frame .report-chart-bars { min-width: 0; }
 .report-frame .report-chart-bar { min-width: 0; }

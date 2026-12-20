@@ -486,15 +486,20 @@ function Readiness({ card, view }) {
   );
 }
 
-function AppliedScope({ view, card }) {
+function AppliedScope({ view, card, activeBasis }) {
   const companies = companyScopeText(view.companies);
   const dates = view.from && view.to ? `${view.from} to ${view.to} (inclusive)` : 'All posting dates';
+  const currencyBasis = activeBasis === 'DOCUMENT'
+    ? 'Document currency only — local amounts are hidden in totals, chart, supplier classes and row columns. The summary and export services return both bases and do not accept a basis filter.'
+    : activeBasis === 'LOCAL'
+      ? 'Local (company) currency only — document amounts are hidden in totals, chart, supplier classes and row columns. The summary and export services return both bases and do not accept a basis filter.'
+      : 'Document and local, shown separately per currency.';
   return (
     <section className="invoiced-applied-scope scopeband panel" aria-label="Applied scope">
       <p><strong>Applied company scope:</strong> {companies}</p>
       <p><strong>Applied invoice posting-date range:</strong> {dates}</p>
       <p className="invoiced-scope-basis">The date range applies to invoice posting date.</p>
-      <p><strong>Currency basis:</strong> Document and local, shown separately per currency.</p>
+      <p><strong>Currency basis:</strong> {currencyBasis}</p>
       <p><strong>Data version:</strong> {card ? card.version : '—'}</p>
       <p><strong>Data covers:</strong> {card ? `${card.covered_from} to ${card.covered_to}` : '—'}</p>
       <p className="invoiced-scope-group">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
@@ -513,13 +518,28 @@ const LINES_COLUMNS = [
   { key: 'currency_local', label: 'Local' },
 ];
 
+// A Document or Local currency view shows only that basis's amount and
+// currency columns; with no basis selected both bases stay separate columns.
+function linesColumnsForBasis(basis) {
+  if (basis === 'DOCUMENT') {
+    return LINES_COLUMNS.filter(({ key }) => key !== 'net_local' && key !== 'currency_local');
+  }
+  if (basis === 'LOCAL') {
+    return LINES_COLUMNS.filter(({ key }) => key !== 'net_document' && key !== 'currency_document');
+  }
+  return LINES_COLUMNS;
+}
+
 // Server-side sort allow-list: only Lines fields, with the stable key as tie-break.
-const LINES_SORT = {
-  allowed: LINES_COLUMNS.map(({ key }) => key),
-  tieBreakers: ['company_code', 'posting_date', 'document_key', 'line_key'],
-  defaultField: 'company_code',
-  labels: Object.fromEntries(LINES_COLUMNS.map(({ key, label }) => [key, label])),
-};
+function linesSortFor(columns) {
+  return {
+    allowed: columns.map(({ key }) => key),
+    tieBreakers: ['company_code', 'posting_date', 'document_key', 'line_key'],
+    defaultField: 'company_code',
+    labels: Object.fromEntries(columns.map(({ key, label }) => [key, label])),
+  };
+}
+const LINES_SORT = linesSortFor(LINES_COLUMNS);
 
 const LINES_FILTER_HINT = 'Basis chooses which currency column the Currency filter matches: '
   + 'Document basis matches currency_document, Local basis matches currency_local. '
@@ -527,7 +547,7 @@ const LINES_FILTER_HINT = 'Basis chooses which currency column the Currency filt
 
 // Quick chip options are built from values in the applied scope and the summary
 // response (plus any applied slice value), so every filter value is allow-listed.
-function linesFilterFields(view, card, slice) {
+function linesFilterFields(view, card, slice, activeBasis = null) {
   const companies = new Set();
   if (view.companies !== 'all') {
     String(view.companies).split(',').filter(Boolean).forEach((code) => companies.add(code));
@@ -535,7 +555,9 @@ function linesFilterFields(view, card, slice) {
   for (const total of card?.totals ?? []) if (total.company_code) companies.add(total.company_code);
   if (slice?.company_code) companies.add(slice.company_code);
   const currencies = new Set();
-  for (const total of card?.totals ?? []) if (total.currency) currencies.add(total.currency);
+  for (const total of card?.totals ?? []) {
+    if (!activeBasis || total.basis === activeBasis) if (total.currency) currencies.add(total.currency);
+  }
   if (slice?.currency) currencies.add(slice.currency);
   return [
     {
@@ -568,8 +590,16 @@ function linesFilterFields(view, card, slice) {
   ];
 }
 
-function RowDrawer({ row, onClose }) {
+function RowDrawer({ row, onClose, basis = null }) {
   const amount = (value, currency) => (value === undefined || value === null || !currency ? '—' : `${value} ${currency}`);
+  const amountFacts = basis === 'DOCUMENT'
+    ? [['Net document', amount(row.net_document, row.currency_document)]]
+    : basis === 'LOCAL'
+      ? [['Net local', amount(row.net_local, row.currency_local)]]
+      : [
+        ['Net document', amount(row.net_document, row.currency_document)],
+        ['Net local', amount(row.net_local, row.currency_local)],
+      ];
   const facts = [
     ['Company', row.company_code ?? '—'],
     ['Posting date', row.posting_date ?? '—'],
@@ -577,8 +607,7 @@ function RowDrawer({ row, onClose }) {
     ['Line', row.line_key ?? '—'],
     ['Source', row.origin ? originLabel(row.origin) : '—'],
     ['Event kind', row.event_kind ?? '—'],
-    ['Net document', amount(row.net_document, row.currency_document)],
-    ['Net local', amount(row.net_local, row.currency_local)],
+    ...amountFacts,
     ['Reversal', row.reversal_document ? `${row.reversal_document}/${row.reversal_line}` : '—'],
   ];
   return (
@@ -597,13 +626,16 @@ function RowDrawer({ row, onClose }) {
             <div key={label}><span>{label}</span><b>{value}</b></div>
           ))}
         </div>
-        <p className="invoiced-drawer-note">Values are shown exactly as returned for this line. Amounts stay in their own currency; nothing is converted or totalled here.</p>
+        <p className="invoiced-drawer-note">
+          Values are shown exactly as returned for this line.{basis ? ` Only the ${basisLabel(basis)} currency view is shown.` : ''}
+          {' '}Amounts stay in their own currency; nothing is converted or totalled here.
+        </p>
       </div>
     </>
   );
 }
 
-function Export({ view, version, onError }) {
+function Export({ view, version, onError, activeBasis = null }) {
   const controllers = useRef(new Set());
 
   useEffect(() => () => {
@@ -639,7 +671,11 @@ function Export({ view, version, onError }) {
   return (
     <section aria-label="Exports">
       <h2>Exports</h2>
-      <p className="invoiced-exports-note">Exports cover the company scope and posting dates in the scope bar above. A Rows slice does not change the export.</p>
+      <p className="invoiced-exports-note">
+        Exports cover the company scope and posting dates in the scope bar above. A Rows slice does not change the export.
+        {' '}The server exports each line with both document and local currency columns and does not accept a currency
+        basis filter{activeBasis === 'DOCUMENT' ? ', so the Document currency view does not narrow the exported columns' : activeBasis === 'LOCAL' ? ', so the Local currency view does not narrow the exported columns' : ''}.
+      </p>
       <p>
         <button type="button" onClick={() => download('csv')}>Export CSV</button>{' '}
         <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
@@ -660,7 +696,13 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const accessibleTotal = useAccessibleTotal(view.companies);
   const [linesCount, setLinesCount] = useInvoicedLineCount();
   const summaryRequest = useRef(null);
-  const filterFields = linesFilterFields(view, card, slice);
+  // Document currency selected in the shell filters is applied as the Document
+  // basis; a slice basis chosen on the report takes precedence. With Company
+  // currency (the default view) both returned bases stay separate, as before.
+  const activeBasis = slice?.basis ?? (view.currency === 'document' ? 'DOCUMENT' : null);
+  const activeColumns = linesColumnsForBasis(activeBasis);
+  const activeSortSpec = linesSortFor(activeColumns);
+  const filterFields = linesFilterFields(view, card, slice, activeBasis);
   // The route values last applied locally or received from the shell; this
   // lets optimistic user changes update without being reverted when the hash
   // catches up, while Back/Forward and direct links still sync local state.
@@ -777,9 +819,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     updateRoute(tab, slice?.month ? { month: slice.month } : null);
   }
 
-  const activeBasis = slice?.basis ?? null;
-  const basisValue = slice?.basis === 'DOCUMENT' ? 'document'
-    : slice?.basis === 'LOCAL' ? 'company'
+  const basisValue = activeBasis === 'DOCUMENT' ? 'document'
+    : activeBasis === 'LOCAL' ? 'company'
       : (view.currency === 'document' ? 'document' : 'company');
   const visibleTotals = card ? (activeBasis ? card.totals.filter((item) => item.basis === activeBasis) : card.totals) : [];
   const changed = error?.code === 'VersionChanged';
@@ -815,7 +856,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   }
   const appliedFilters = {
     company_code: slice?.company_code ?? '',
-    basis: slice?.basis ?? '',
+    basis: activeBasis ?? '',
     currency: slice?.currency ?? '',
     origin: slice?.origin ?? '',
   };
@@ -865,7 +906,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       heading="Rows"
       tableLabel="Invoiced rows table"
       tableClassName="plain-table invoiced-rows-table"
-      columns={LINES_COLUMNS}
+      columns={activeColumns}
       rowKey={(row) => `${row.company_code} ${row.document_key} ${row.line_key}`}
       service={SERVICE}
       entity="Lines"
@@ -877,7 +918,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       onClearFilters={clearRowFilters}
       filterHint={LINES_FILTER_HINT}
       showFilters
-      sortSpec={LINES_SORT}
+      sortSpec={activeSortSpec}
       sort={rowsSort}
       onSortChange={setRowsSort}
       paged={paged}
@@ -999,7 +1040,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     <>
       {status}
       {totalsShown ? (
-        <Export view={view} version={card.version} onError={setError} />
+        <Export view={view} version={card.version} onError={setError} activeBasis={activeBasis} />
       ) : card ? (
         <p role="status">Exports are available when invoiced totals are shown for this scope. Change the scope and choose Show again.</p>
       ) : null}
@@ -1048,9 +1089,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         onBasisChange={changeBasis}
         currencyModes={['DOCUMENT', 'LOCAL']}
         question="Which invoices came through without a PO?"
-        explanation="Includes PO, non-PO and unresolved origins; PO and No PO stay separate. Document and local currencies are kept separate and never converted or combined."
+        explanation="Includes PO, non-PO and unresolved origins; PO and No PO stay separate. Document and local currencies are kept separate and never converted or combined. Choosing Document currency in filters limits totals, chart, supplier classes and row columns to the Document basis; exports still contain both bases."
         coverage={coverage}
-        scopeBar={<AppliedScope view={view} card={card} />}
+        scopeBar={<AppliedScope view={view} card={card} activeBasis={activeBasis} />}
         tab={tab}
         onTabChange={changeTab}
         slice={frameSlice}
@@ -1067,7 +1108,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}
-        drawer={selectedRow ? <RowDrawer row={selectedRow} onClose={() => setSelectedRow(null)} /> : null}
+        drawer={selectedRow ? <RowDrawer row={selectedRow} onClose={() => setSelectedRow(null)} basis={activeBasis} /> : null}
         onCloseDrawer={() => setSelectedRow(null)}
         drawerLabel="Invoice line details"
         footNote={card

@@ -265,14 +265,16 @@ export function summaryReadinessText(data) {
 }
 
 // Invoice posting-line counts by company from the Invoiced summary. One basis
-// is used at a time (DOCUMENT when published, else LOCAL) so the same rows are
-// never counted twice across bases. The counts are posting lines, not distinct
-// invoice documents; labels say so.
+// is used at a time so the same rows are never counted twice across bases.
+// The Home dashboard is a company-currency view, so LOCAL (the company's own
+// currency) is preferred and DOCUMENT is only the fallback when no LOCAL row
+// was returned; callers name the basis shown. The counts are posting lines,
+// not distinct invoice documents; labels say so.
 export function invoiceCounts(invoicedData) {
   const totals = Array.isArray(invoicedData?.totals) ? invoicedData.totals : [];
   if (totals.length === 0) return { basis: null, byCompany: new Map(), invalid: false, hasRows: false };
-  const basis = totals.some((row) => row?.basis === 'DOCUMENT') ? 'DOCUMENT'
-    : totals.some((row) => row?.basis === 'LOCAL') ? 'LOCAL' : null;
+  const basis = totals.some((row) => row?.basis === 'LOCAL') ? 'LOCAL'
+    : totals.some((row) => row?.basis === 'DOCUMENT') ? 'DOCUMENT' : null;
   if (!basis) return { basis: null, byCompany: new Map(), invalid: true, hasRows: false };
   const byCompany = new Map();
   let invalid = false;

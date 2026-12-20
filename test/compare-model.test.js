@@ -97,19 +97,24 @@ test('currency groups count companies and keep a stable default without changing
   assert.equal(initialCurrency([{ code: 'AE01', currency: 'AED' }], mixedGroups), 'AED');
 });
 
-test('invoiceCounts counts one basis only and noPoIndicator reports a count ratio context', () => {
+test('invoiceCounts counts one basis only, prefers LOCAL for the company-currency dashboard, and falls back to DOCUMENT', () => {
   const data = summary({
     totals: [
-      { company_code: 'IE01', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '100.00', lines: 1 },
+      { company_code: 'IE01', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '100.00', lines: 4 },
       { company_code: 'IE01', basis: 'DOCUMENT', currency: 'EUR', origin: 'NON_PO', total: '60.00', lines: 1 },
       { company_code: 'IE01', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '100.00', lines: 1 },
       { company_code: 'IE01', basis: 'LOCAL', currency: 'EUR', origin: 'NON_PO', total: '60.00', lines: 1 },
     ],
   });
   const counts = invoiceCounts(data);
-  assert.equal(counts.basis, 'DOCUMENT');
+  assert.equal(counts.basis, 'LOCAL');
   assert.equal(counts.byCompany.get('IE01').total, 2n);
   assert.equal(counts.byCompany.get('IE01').nonPo, 1n);
+  const fallback = invoiceCounts(summary({
+    totals: [{ company_code: 'IE01', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.00', lines: 4 }],
+  }));
+  assert.equal(fallback.basis, 'DOCUMENT');
+  assert.equal(fallback.byCompany.get('IE01').total, 4n);
   const indicator = noPoIndicator({ loading: false, data, error: null }, null);
   assert.equal(indicator.state, 'ready');
   assert.equal(indicator.numerator, '1');

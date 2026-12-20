@@ -12,6 +12,7 @@ import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
 import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
 import { CompanyPicker, FilterBar, scopeDraftFromView } from './scope.jsx';
+import { canonicalCompanyCodes } from './contracts.js';
 import { entryFor, pageReadiness, readinessStatus } from './registry.js';
 import { SettingsPage } from './settings.jsx';
 import { upcoming, UpcomingPage } from './upcoming.jsx';
@@ -870,6 +871,23 @@ function App({ pages }) {
     if (fromPopover) requestAnimationFrame(() => scopeButtonRef.current?.focus());
   };
 
+  // Selecting "View only S002" in a company drawer narrows the applied scope to
+  // that one authorised code while keeping the applied period and currency
+  // basis. The filter bar, scope band and panels update from the same view
+  // state; focus moves to the main region because the drawer opener may be
+  // replaced when the scope narrows.
+  const selectCompanyScope = (code) => {
+    const codes = canonicalCompanyCodes([code]);
+    if (codes.length === 0) return;
+    applyScope({
+      companies: codes.join(','),
+      from: view?.from ?? '',
+      to: view?.to ?? '',
+      currency: view?.currency === 'document' ? 'document' : 'company',
+    });
+    requestAnimationFrame(() => mainContentRef.current?.focus());
+  };
+
   // Home uses one target convention: a page id, 'needs', or 'area:<id>'.
   // Page and NAV ids go through navigateById; an area target hashes straight
   // to the area route (navigateById takes bare area ids, not 'area:<id>').
@@ -1100,6 +1118,7 @@ function App({ pages }) {
           {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}
             filterBar={filterBar}
             onOpenScope={openFilterDialog}
+            onSelectCompany={selectCompanyScope}
             areas={orderedAreas.map((area) => ({ id: area.id, name: area.name, blurb: area.blurb }))}
             needsYouCount={needsYouCount}
             amountMode={amountMode}
@@ -1111,6 +1130,7 @@ function App({ pages }) {
             onNavigate={navigateFromHome}
             filterBar={filterBar}
             onOpenScope={openFilterDialog}
+            onSelectCompany={selectCompanyScope}
             onBack={() => navigateTo({ name: 'home' }, true)}
             amountMode={amountMode}
             onAmountModeChange={setAmountMode} />}

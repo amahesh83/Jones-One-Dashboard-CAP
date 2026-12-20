@@ -2,10 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   SLICE_KEYS,
+  SLICE_LABELS,
+  captureDetailReturn,
+  carrySlice,
   clearSliceKey,
+  describeSlice,
+  isValidDetailKey,
+  mergeSlice,
   parseSlice,
+  planDetailRestore,
   serializeSlice,
+  sliceMonthLabel,
   sliceMonthRange,
+  sliceSummary,
+  sliceValueLabel,
 } from '../app/dashboard/report-slice.js';
 
 test('SLICE_KEYS is the fixed allow-list in order', () => {
@@ -275,4 +285,99 @@ test('sliceMonthRange rejects invalid months', () => {
   for (const input of ['2025-13', '2025-00', '2025-1', 'abc', null, undefined, '', '2025-01-01', 202501]) {
     assert.equal(sliceMonthRange(input), null);
   }
+});
+
+test('slice chips describe the applied slice in fixed key order', () => {
+  assert.equal(sliceMonthLabel('2025-02'), 'February 2025');
+  assert.equal(sliceMonthLabel('2025-13'), '');
+  assert.equal(sliceValueLabel('basis', 'LOCAL'), 'Local');
+  assert.equal(sliceValueLabel('origin', 'NON_PO'), 'No PO');
+  assert.equal(sliceValueLabel('company', 'S001'), 'S001');
+  assert.equal(SLICE_LABELS.month, 'Month');
+
+  const chips = describeSlice({
+    bucket: 'AGED', month: '2025-02', company: '1000', basis: 'LOCAL', currency: 'USD', origin: 'NON_PO',
+  });
+  assert.deepEqual(chips.map((chip) => chip.key), [
+    'month', 'company', 'basis', 'currency', 'origin', 'bucket',
+  ]);
+  assert.deepEqual(chips.map((chip) => chip.text), [
+    'Month: February 2025',
+    'Company: 1000',
+    'Basis: Local',
+    'Currency: USD',
+    'Origin: No PO',
+    'Category: AGED',
+  ]);
+  assert.equal(
+    sliceSummary({ month: '2025-02', company: '1000', basis: 'LOCAL' }),
+    'Month: February 2025 · Company: 1000 · Basis: Local',
+  );
+  assert.deepEqual(describeSlice({ month: '2025-13', company: 'bad', extra: 'x' }), []);
+  assert.deepEqual(describeSlice(null), []);
+  assert.equal(sliceSummary(null), '');
+});
+
+test('mergeSlice validates values and patch wins in key order', () => {
+  assert.deepEqual(
+    mergeSlice({ month: '2025-02', company: '1000', currency: 'USD' }, { currency: 'EUR', company: 'bad', origin: 'PO' }),
+    { month: '2025-02', company: '1000', currency: 'EUR', origin: 'PO' },
+  );
+  assert.deepEqual(mergeSlice(null, { month: '2025-02' }), { month: '2025-02' });
+  assert.deepEqual(mergeSlice({ month: '2025-02' }, null), { month: '2025-02' });
+  assert.deepEqual(mergeSlice({ month: '2025-13' }, { origin: 'bad' }), {});
+  assert.deepEqual(Object.keys(mergeSlice({ bucket: 'A', company: '1000' }, {})), ['company', 'bucket']);
+});
+
+test('carrySlice discloses which dimensions a related report cannot take', () => {
+  const source = { month: '2025-02', company: '1000', basis: 'LOCAL', currency: 'USD', origin: 'PO', bucket: 'AGED' };
+  const carried = carrySlice(source, ['company', 'basis', 'currency']);
+  assert.deepEqual(carried.slice, { company: '1000', basis: 'LOCAL', currency: 'USD' });
+  assert.deepEqual(carried.dropped, ['month', 'origin', 'bucket']);
+  assert.deepEqual(carrySlice(source, []).slice, {});
+  assert.deepEqual(carrySlice(source, []).dropped, ['month', 'company', 'basis', 'currency', 'origin', 'bucket']);
+  assert.deepEqual(carrySlice({ month: 'bad', company: '1000' }, ['month']), { slice: {}, dropped: ['company'] });
+  assert.deepEqual(carrySlice(null, ['company']), { slice: {}, dropped: [] });
+  assert.deepEqual(carrySlice({ month: '2025-02' }, ['not-a-key']), { slice: {}, dropped: ['month'] });
+});
+
+test('isValidDetailKey accepts only an opaque URL-safe identity', () => {
+  for (const value of ['abc', 'eyJtZWFzdXJlIjoieCJ9', '4500000001-00010', 'A_b-9', 'A'.repeat(512)]) {
+    assert.equal(isValidDetailKey(value), true, value);
+  }
+  for (const value of ['', 'a b', 'a/b', 'a?b', 'a=b', 'a;b', 'a.b', 'a:b', 'a%3Db', 'A'.repeat(513), null, undefined, 42, {}]) {
+    assert.equal(isValidDetailKey(value), false, JSON.stringify(value));
+  }
+});
+
+test('full-page detail return state remembers the trigger and scroll offset', () => {
+  const focused = () => {};
+  const rowTrigger = { isConnected: true, focus: focused };
+  const other = { isConnected: true, focus: focused };
+  const removed = { isConnected: false, focus: focused };
+
+  const snapshot = captureDetailReturn({ trigger: rowTrigger, active: other, scrollY: 640 });
+  assert.equal(snapshot.focus, rowTrigger, 'prefers the remembered trigger');
+  assert.equal(snapshot.scrollY, 640);
+
+  // A detached trigger falls back to the currently focused control.
+  const fallback = captureDetailReturn({ trigger: removed, active: other, scrollY: '120' });
+  assert.equal(fallback.focus, other);
+  assert.equal(fallback.scrollY, 120);
+
+  // Nothing focusable is stored as null rather than a stale node.
+  assert.deepEqual(captureDetailReturn({ trigger: removed, active: null, scrollY: -5 }), { focus: null, scrollY: 0 });
+  assert.deepEqual(captureDetailReturn({ trigger: {}, active: null, scrollY: NaN }), { focus: null, scrollY: 0 });
+  assert.deepEqual(captureDetailReturn(), { focus: null, scrollY: 0 });
+  assert.deepEqual(captureDetailReturn(null), { focus: null, scrollY: 0 });
+
+  // Restore plan returns connected focusable node and safe scroll; removed
+  // nodes become null focus so Back never throws after a re-render.
+  const restore = planDetailRestore(snapshot);
+  assert.equal(restore.focus, rowTrigger);
+  assert.equal(restore.scrollY, 640);
+  assert.deepEqual(planDetailRestore({ focus: removed, scrollY: '90' }), { focus: null, scrollY: 90 });
+  assert.deepEqual(planDetailRestore({ focus: {}, scrollY: -1 }), { focus: null, scrollY: 0 });
+  assert.equal(planDetailRestore(null), null);
+  assert.equal(planDetailRestore('bad'), null);
 });

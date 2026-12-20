@@ -1,0 +1,945 @@
+// Pure display and comparison helpers for the Jones One Overview and Compare
+// companies screens.
+//
+// No React, DOM or browser globals, so Node unit tests can import this file.
+// Money is an exact decimal string returned by the service: it is never parsed
+// through Number, never added or converted here. Compact labels use BigInt only
+// and keep the exact string for exact mode, titles and tables. Counts come from
+// server-returned integer fields; percentages are BigInt ratios over the same
+// published population and are never averages of other percentages.
+import { parseDecimal } from './home-chart.js';
+import {
+  fiscalPeriodMonth,
+  monthLabel,
+  monthWithinRange,
+} from './home-drill.js';
+import { parseSlice, serializeSlice, sliceMonthRange } from './report-slice.js';
+
+export const THRESHOLDS = Object.freeze({
+  overduePct: 8,
+  directPct: 14,
+  marginPp: 2,
+  note: 'Illustration defaults only: 8% overdue orders, 14% direct invoices and a decline of at least 2 percentage points in project margin. They are not approved policy or evidence of financial risk. Direct invoices may be legitimate.',
+});
+
+const ISO_CURRENCY = /^[A-Z]{3}$/;
+const COMPANY_CODE = /^[A-Z0-9]{1,4}$/;
+
+export function validCurrency(value) {
+  return typeof value === 'string' && ISO_CURRENCY.test(value.trim().toUpperCase())
+    ? value.trim().toUpperCase() : null;
+}
+
+export function canonicalCodes(value) {
+  const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  const set = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const code = item.trim().toUpperCase();
+    if (code && code !== 'ALL' && COMPANY_CODE.test(code)) set.add(code);
+  }
+  return [...set].sort();
+}
+
+export function explicitCodes(view) {
+  if (!view || !view.companies || view.companies === 'all') return null;
+  return String(view.companies).split(',').map((code) => code.trim().toUpperCase())
+    .filter((code) => COMPANY_CODE.test(code));
+}
+
+// --- exact decimal display -------------------------------------------------
+
+const EXACT = /^(-?)(\d+)(?:\.(\d+))?$/;
+
+export function parseExact(value) {
+  if (typeof value !== 'string') return null;
+  const match = EXACT.exec(value);
+  if (!match) return null;
+  const fraction = match[3] ?? '';
+  const magnitude = BigInt(`${match[2]}${fraction}`);
+  return { negative: match[1] === '-' && magnitude !== 0n, magnitude, scale: fraction.length };
+}
+
+// Same display-only rule as the shared contracts: half-up to two decimals at
+// k/m scale, but a non-zero value that would round to 0.00 keeps its exact
+// string so a small signed amount never looks like zero.
+export function formatCompactMoney(value) {
+  const parsed = parseExact(value);
+  if (!parsed) return null;
+  if (parsed.magnitude === 0n) return '0.00';
+  const baseScale = 10n ** BigInt(parsed.scale);
+  const roundHundredths = (divisor) => {
+    const numerator = parsed.magnitude * 100n;
+    const denominator = baseScale * divisor;
+    const quotient = numerator / denominator;
+    return (numerator % denominator) * 2n >= denominator ? quotient + 1n : quotient;
+  };
+  let suffix = '';
+  let divisor = 1n;
+  if (parsed.magnitude >= 1000000n * baseScale) {
+    suffix = 'm';
+    divisor = 1000000n;
+  } else if (parsed.magnitude >= 1000n * baseScale) {
+    suffix = 'k';
+    divisor = 1000n;
+  }
+  let rounded = roundHundredths(divisor);
+  while (rounded >= 100000n && suffix !== 'm') {
+    suffix = suffix === '' ? 'k' : 'm';
+    divisor *= 1000n;
+    rounded = roundHundredths(divisor);
+  }
+  if (rounded === 0n) return value;
+  const sign = parsed.negative ? '-' : '';
+  return `${sign}${rounded / 100n}.${String(rounded % 100n).padStart(2, '0')}${suffix}`;
+}
+
+export function formatMoney(value, exact = false) {
+  if (typeof value !== 'string') return null;
+  if (exact) return value;
+  return formatCompactMoney(value) ?? value;
+}
+
+export function basisLabel(basis) {
+  if (basis === 'LOCAL') return 'Local';
+  if (basis === 'DOCUMENT') return 'Document';
+  return basis ? String(basis) : '—';
+}
+
+export function originLabel(origin) {
+  if (origin === 'NON_PO') return 'No PO';
+  if (origin === 'PO') return 'PO';
+  return origin ? String(origin) : '';
+}
+
+export function countOf(value) {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : null;
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  return null;
+}
+
+export function countText(value) {
+  const count = countOf(value);
+  return count === null ? '—' : count.toString();
+}
+
+// One-decimal percentage text from two counts over the same population.
+// Returns null when there is no denominator; never invents 0%.
+export function ratioPercent(numerator, denominator) {
+  const top = typeof numerator === 'bigint' ? numerator : countOf(numerator);
+  const bottom = typeof denominator === 'bigint' ? denominator : countOf(denominator);
+  if (top === null || bottom === null || bottom === 0n) return null;
+  const tenths = (top * 1000n + bottom / 2n) / bottom;
+  return `${tenths / 10n}.${tenths % 10n}`;
+}
+
+// Sort a list by an exact numeric value descending with a stable text tie-break
+// when both values are equal or missing.
+export function compareDescThenCode(leftValue, rightValue, leftCode, rightCode) {
+  const a = leftValue === null || leftValue === undefined ? null : leftValue;
+  const b = rightValue === null || rightValue === undefined ? null : rightValue;
+  if (a !== null && b !== null) {
+    if (typeof a === 'bigint' && typeof b === 'bigint' && a !== b) return a > b ? -1 : 1;
+    if (typeof a === 'string' && typeof b === 'string' && a !== b && /^-?\d/.test(a) && /^-?\d/.test(b)) {
+      const ma = parseDecimal(a);
+      const mb = parseDecimal(b);
+      if (ma && mb) {
+        const scale = Math.max(ma.scale, mb.scale);
+        const na = ma.magnitude * 10n ** BigInt(scale - ma.scale) * (ma.negative ? -1n : 1n);
+        const nb = mb.magnitude * 10n ** BigInt(scale - mb.scale) * (mb.negative ? -1n : 1n);
+        if (na !== nb) return na > nb ? -1 : 1;
+      }
+    }
+  }
+  if (a !== null && b === null) return -1;
+  if (a === null && b !== null) return 1;
+  return String(leftCode ?? '').localeCompare(String(rightCode ?? ''));
+}
+
+// --- company identity and currency groups ----------------------------------
+
+function inferLocalCurrency(code, summaries, fiscalRows) {
+  for (const summary of Array.isArray(summaries) ? summaries : []) {
+    const totals = Array.isArray(summary?.totals) ? summary.totals : [];
+    const row = totals.find((item) => item?.company_code === code && item?.basis === 'LOCAL' && validCurrency(item.currency));
+    if (row) return validCurrency(row.currency);
+  }
+  for (const row of Array.isArray(fiscalRows) ? fiscalRows : []) {
+    if (row?.company_code === code && row?.basis === 'LOCAL' && validCurrency(row.currency)) {
+      return validCurrency(row.currency);
+    }
+  }
+  return null;
+}
+
+// Resolve the selected companies with role-safe names and ISO currency.
+// `rows` is the server's companies/myCompanies() list; an explicit company scope
+// never expands to All, and 'all' uses only the authorised rows returned.
+export function buildCompanies({ rows = [], view = null, summaries = [], fiscalRows = [] } = {}) {
+  if (view && !view.companies) return [];
+  const known = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || typeof row.code !== 'string' || !COMPANY_CODE.test(row.code.trim().toUpperCase())) continue;
+    const code = row.code.trim().toUpperCase();
+    known.set(code, {
+      code,
+      name: typeof row.name === 'string' && row.name.trim() ? row.name : null,
+      currency: validCurrency(row.currency) ?? validCurrency(row.local_currency) ?? null,
+    });
+  }
+  const explicit = explicitCodes(view);
+  let codes;
+  if (explicit) {
+    codes = explicit;
+  } else if (known.size > 0) {
+    codes = [...known.keys()];
+  } else {
+    const found = new Set();
+    for (const summary of Array.isArray(summaries) ? summaries : []) {
+      for (const row of Array.isArray(summary?.totals) ? summary.totals : []) {
+        if (typeof row?.company_code === 'string' && COMPANY_CODE.test(row.company_code)) found.add(row.company_code);
+      }
+      for (const code of canonicalCodes(summary?.not_published)) found.add(code);
+    }
+    for (const row of Array.isArray(fiscalRows) ? fiscalRows : []) {
+      if (typeof row?.company_code === 'string' && COMPANY_CODE.test(row.company_code)) found.add(row.company_code);
+    }
+    codes = [...found];
+  }
+  return codes.map((code) => {
+    const entry = known.get(code) ?? { code, name: null, currency: null };
+    return {
+      code,
+      name: entry.name,
+      currency: entry.currency ?? inferLocalCurrency(code, summaries, fiscalRows),
+      nameWithheld: entry.name === null,
+    };
+  });
+}
+
+export function currencyGroups(companies) {
+  const map = new Map();
+  for (const company of Array.isArray(companies) ? companies : []) {
+    const key = company.currency || 'UNSPECIFIED';
+    const group = map.get(key) ?? { currency: key, code: key, count: 0, codes: [], companies: [] };
+    group.count += 1;
+    group.codes.push(company.code);
+    group.companies.push(company);
+    map.set(key, group);
+  }
+  return [...map.values()].sort((left, right) => {
+    if (left.currency === 'UNSPECIFIED') return right.currency === 'UNSPECIFIED' ? 0 : 1;
+    if (right.currency === 'UNSPECIFIED') return -1;
+    if (left.count !== right.count) return right.count - left.count;
+    return left.currency.localeCompare(right.currency);
+  });
+}
+
+// Default currency: the first selected company's own ISO currency when known,
+// otherwise the first group. The choice never changes the company selection.
+export function initialCurrency(companies, groups) {
+  for (const company of Array.isArray(companies) ? companies : []) {
+    if (company.currency && groups.some((group) => group.currency === company.currency)) return company.currency;
+  }
+  return groups[0]?.currency ?? '';
+}
+
+// --- summary helpers -------------------------------------------------------
+
+export function isUnpublishedError(error) {
+  return error?.code === 'SourceNotPublished' || error?.status === 424;
+}
+
+export function isVersionError(error) {
+  return error?.code === 'VersionChanged' || error?.status === 409;
+}
+
+export function summaryReadinessText(data) {
+  if (!data) return '';
+  if (data.readiness === 'partial') return 'Partial coverage';
+  if (data.readiness === 'wrong-period') return 'No data for the selected dates';
+  if (data.readiness === 'no-data') return 'No activity in published data';
+  return '';
+}
+
+// Invoice posting-line counts by company from the Invoiced summary. One basis
+// is used at a time (DOCUMENT when published, else LOCAL) so the same rows are
+// never counted twice across bases. The counts are posting lines, not distinct
+// invoice documents; labels say so.
+export function invoiceCounts(invoicedData) {
+  const totals = Array.isArray(invoicedData?.totals) ? invoicedData.totals : [];
+  if (totals.length === 0) return { basis: null, byCompany: new Map(), invalid: false, hasRows: false };
+  const basis = totals.some((row) => row?.basis === 'DOCUMENT') ? 'DOCUMENT'
+    : totals.some((row) => row?.basis === 'LOCAL') ? 'LOCAL' : null;
+  if (!basis) return { basis: null, byCompany: new Map(), invalid: true, hasRows: false };
+  const byCompany = new Map();
+  let invalid = false;
+  for (const row of totals) {
+    if (row?.basis !== basis) continue;
+    const code = typeof row.company_code === 'string' ? row.company_code : '';
+    if (!code) continue;
+    const entry = byCompany.get(code) ?? { code, total: 0n, po: 0n, nonPo: 0n, other: 0n };
+    const lines = countOf(row.lines);
+    if (lines === null) {
+      invalid = true;
+    } else {
+      entry.total += lines;
+      if (row.origin === 'PO') entry.po += lines;
+      else if (row.origin === 'NON_PO') entry.nonPo += lines;
+      else entry.other += lines;
+    }
+    byCompany.set(code, entry);
+  }
+  return { basis, byCompany, invalid, hasRows: true };
+}
+
+// "Invoices without PO" indicator from the Invoiced summary totals: no-PO
+// posting lines divided by all posting lines on one basis, over the selected
+// scope. Never labels a legitimate direct invoice as an error.
+export function noPoIndicator(invoicedState, selectedCodesList) {
+  if (!invoicedState || invoicedState.loading) {
+    return { state: 'loading', reason: 'Loading Invoiced summary…' };
+  }
+  if (invoicedState.error) {
+    if (isUnpublishedError(invoicedState.error)) {
+      return { state: 'unavailable', reason: 'Invoiced summary not published for this selection.' };
+    }
+    if (isVersionError(invoicedState.error)) {
+      return { state: 'stale', reason: 'Invoiced data version changed; refresh to continue.' };
+    }
+    return { state: 'unavailable', reason: 'Invoiced summary could not be loaded.' };
+  }
+  const data = invoicedState.data;
+  if (!data) return { state: 'unavailable', reason: 'Invoiced summary not available.' };
+  if (data.readiness === 'wrong-period') {
+    return { state: 'unavailable', reason: 'No Invoiced data for the selected dates.' };
+  }
+  const counts = invoiceCounts(data);
+  if (!counts.basis || counts.byCompany.size === 0) {
+    return { state: 'no-activity', reason: 'No invoice posting lines in the published selection.' };
+  }
+  const wanted = selectedCodesList && selectedCodesList.length
+    ? (() => {
+      const allowed = new Set(selectedCodesList);
+      return [...counts.byCompany.values()].filter((entry) => allowed.has(entry.code));
+    })()
+    : [...counts.byCompany.values()];
+  let total = 0n;
+  let nonPo = 0n;
+  for (const entry of wanted) { total += entry.total; nonPo += entry.nonPo; }
+  const rate = ratioPercent(nonPo, total);
+  const notPublished = canonicalCodes(data.not_published);
+  return {
+    state: 'ready',
+    numerator: nonPo.toString(),
+    denominator: total.toString(),
+    rate,
+    basis: counts.basis,
+    text: `${nonPo.toString()} of ${total.toString()} invoice lines`,
+    partial: notPublished.length > 0 || data.readiness === 'partial',
+    notPublished,
+    invalid: counts.invalid,
+  };
+}
+
+// Per-company rows for one measure on the preferred basis and currency. LOCAL
+// is preferred (the company's own currency); DOCUMENT is used only when no
+// LOCAL row was returned, and the basis is named in the UI.
+export function rowsForCompany(summaryData, code, currency = null, preferredBasis = null) {
+  const totals = Array.isArray(summaryData?.totals) ? summaryData.totals : [];
+  const bases = preferredBasis ? [preferredBasis] : ['LOCAL', 'DOCUMENT'];
+  for (const basis of bases) {
+    const rows = totals.filter((row) => row?.company_code === code
+      && row?.basis === basis
+      && (!currency || row?.currency === currency));
+    if (rows.length > 0) return { basis, rows };
+  }
+  return { basis: null, rows: [] };
+}
+
+export function figureOfRows(rows, exact = false) {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const origins = new Set(rows.map((row) => row.origin).filter(Boolean));
+  return rows.map((row) => {
+    const amount = formatMoney(row.total, exact);
+    const origin = origins.size > 1 && row.origin ? ` (${originLabel(row.origin)})` : '';
+    return {
+      key: `${row.company_code}|${row.basis}|${row.currency}|${row.origin ?? ''}`,
+      currency: row.currency,
+      exactAmount: typeof row.total === 'string' ? row.total : null,
+      amount,
+      text: amount ? `${row.currency} ${amount}${origin}` : '—',
+      lines: row.lines ?? null,
+      origin: row.origin ?? null,
+    };
+  });
+}
+
+// Coverage for one measure over a group of companies (usually one currency).
+// `not_published` from the service is the only source of missing companies; a
+// published company with no rows is no activity, not missing.
+export function measureCoverage(state, groupCodes) {
+  const codes = Array.isArray(groupCodes) ? groupCodes : [];
+  const total = codes.length;
+  if (!total) return { status: 'none', total: 0, reported: 0, missing: [], partial: false, label: 'No companies selected' };
+  if (!state || state.loading) {
+    return { status: 'loading', total, reported: null, missing: [], partial: false, label: 'Checking publication…' };
+  }
+  if (state.error) {
+    if (isUnpublishedError(state.error)) {
+      return {
+        status: 'unpublished', total, reported: 0, missing: [...codes], partial: true,
+        label: `0 of ${total} reporting · Not published`,
+      };
+    }
+    if (isVersionError(state.error)) {
+      return {
+        status: 'stale', total, reported: null, missing: [], partial: false,
+        label: 'Version changed · refresh required',
+      };
+    }
+    return { status: 'error', total, reported: null, missing: [], partial: false, label: 'Could not be loaded' };
+  }
+  const data = state.data;
+  if (!data) {
+    return { status: 'unknown', total, reported: null, missing: [], partial: false, label: 'Status unavailable' };
+  }
+  if (data.readiness === 'wrong-period') {
+    return {
+      status: 'outside', total, reported: 0, missing: [], partial: false,
+      label: `Outside published period · 0 of ${total} reporting`,
+      version: data.version ?? null,
+      coveredFrom: data.covered_from ?? null, coveredTo: data.covered_to ?? null,
+    };
+  }
+  const notPublished = canonicalCodes(data.not_published);
+  const missing = codes.filter((code) => notPublished.includes(code)).sort();
+  const reported = total - missing.length;
+  const noActivity = data.readiness === 'no-data' || !(Array.isArray(data.totals) && data.totals.length > 0);
+  const partial = missing.length > 0 || data.readiness === 'partial';
+  return {
+    status: reported === 0 ? 'unpublished' : 'ready',
+    total,
+    reported,
+    missing,
+    partial,
+    noActivity,
+    readiness: data.readiness ?? null,
+    version: data.version ?? null,
+    coveredFrom: data.covered_from ?? null,
+    coveredTo: data.covered_to ?? null,
+    label: `${reported} of ${total} reporting${partial ? ' · Partial coverage' : ''}`,
+  };
+}
+
+// --- company performance and indicators ------------------------------------
+
+export function publicationGaps({ invoiced, paid, committed, open }) {
+  const missing = new Set();
+  const sources = [];
+  for (const [key, state] of Object.entries({ invoiced, paid, committed, open })) {
+    if (!state) continue;
+    if (state.error && isUnpublishedError(state.error)) {
+      sources.push(key);
+      continue;
+    }
+    if (state.data && Array.isArray(state.data.not_published)) {
+      for (const code of canonicalCodes(state.data.not_published)) missing.add(code);
+    }
+    if (state.data && state.data.readiness === 'partial') sources.push(key);
+  }
+  return { companies: [...missing].sort(), count: missing.size, partialSources: [...new Set(sources)] };
+}
+
+// Top supplier by PO count from po-counts/Vendors, role-safe: the service
+// withholds vendor_name for roles that may not see names. A single returned
+// vendor/company/currency row is shown, never joined across companies.
+export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }) {
+  if (!vendorState || vendorState.loading || !poCompaniesState || poCompaniesState.loading) {
+    return { state: 'loading', reason: 'Loading supplier PO counts…' };
+  }
+  if (vendorState.error) {
+    if (isUnpublishedError(vendorState.error)) {
+      return { state: 'unavailable', reason: 'Supplier PO counts not published for this selection.' };
+    }
+    return { state: 'unavailable', reason: 'Supplier PO counts could not be loaded.' };
+  }
+  const vendors = Array.isArray(vendorState.data?.rows) ? vendorState.data.rows : [];
+  if (vendors.length === 0) return { state: 'no-activity', reason: 'No supplier PO counts in the published selection.' };
+  const wanted = selectedCodesList && selectedCodesList.length ? new Set(selectedCodesList) : null;
+  const candidates = vendors
+    .filter((row) => row && typeof row.company_code === 'string'
+      && (!wanted || wanted.has(row.company_code))
+      && countOf(row.po_count) !== null && countOf(row.po_count) > 0n)
+    .sort((left, right) => {
+      const a = countOf(left.po_count);
+      const b = countOf(right.po_count);
+      if (a !== b) return a > b ? -1 : 1;
+      return `${left.company_code}|${left.vendor_code}|${left.currency}`
+        .localeCompare(`${right.company_code}|${right.vendor_code}|${right.currency}`);
+    });
+  if (candidates.length === 0) return { state: 'no-activity', reason: 'No supplier PO counts in the published selection.' };
+  const top = candidates[0];
+  const poCount = countOf(top.po_count);
+  const companies = Array.isArray(poCompaniesState.data?.rows) ? poCompaniesState.data.rows : [];
+  const companyRow = companies.find((row) => row?.company_code === top.company_code);
+  const headers = companyRow ? countOf(companyRow.po_headers) : null;
+  const rate = headers && headers > 0n ? ratioPercent(poCount, headers) : null;
+  const named = typeof top.vendor_name === 'string' && top.vendor_name.trim() ? top.vendor_name : null;
+  return {
+    state: 'ready',
+    vendorName: named,
+    roleSafeLabel: named ?? 'Supplier name withheld for your role',
+    vendorCode: top.vendor_code ?? null,
+    companyCode: top.company_code,
+    currency: top.currency ?? null,
+    poCount: poCount.toString(),
+    companyHeaders: headers === null ? null : headers.toString(),
+    rate,
+    text: headers && headers > 0n
+      ? `${poCount.toString()} of ${headers.toString()} POs for ${top.company_code}`
+      : `${poCount.toString()} POs · company PO total unavailable`,
+    partial: vendors.length >= 200,
+    coverage: companyRow ? { from: companyRow.date_from ?? null, to: companyRow.date_to ?? null } : null,
+  };
+}
+
+export function performanceRows({ companies, invoicedState, poCompaniesState }) {
+  const list = Array.isArray(companies) ? companies : [];
+  const invoicedData = invoicedState?.data ?? null;
+  const counts = invoicedData ? invoiceCounts(invoicedData) : { basis: null, byCompany: new Map(), hasRows: false };
+  const invoiceMissing = new Set(canonicalCodes(invoicedData?.not_published));
+  const invoiceUnavailable = Boolean(invoicedState?.error)
+    && !isUnpublishedError(invoicedState.error);
+  const invoiceNotPublished = Boolean(invoicedState?.error && isUnpublishedError(invoicedState.error));
+  const poRows = Array.isArray(poCompaniesState?.data?.rows) ? poCompaniesState.data.rows : [];
+  const poByCode = new Map(poRows.filter((row) => row?.company_code).map((row) => [row.company_code, row]));
+  const poError = Boolean(poCompaniesState?.error);
+  const poLoading = Boolean(poCompaniesState?.loading);
+  const invoiceLoading = Boolean(invoicedState?.loading);
+
+  const rows = list.map((company) => {
+    const code = company.code;
+    const invoiceRow = counts.byCompany.get(code);
+    const totalLines = invoiceRow?.total ?? null;
+    const nonPoLines = invoiceRow?.nonPo ?? null;
+    const rate = totalLines !== null && nonPoLines !== null ? ratioPercent(nonPoLines, totalLines) : null;
+    const poRow = poByCode.get(code);
+    const poCount = poRow ? countOf(poRow.po_headers) : null;
+    const poLines = poRow ? countOf(poRow.po_lines) : null;
+    const invoicesMissing = invoiceNotPublished || invoiceMissing.has(code)
+      || (Boolean(invoicedData) && invoicedData.readiness === 'wrong-period');
+    let status = 'Complete';
+    let statusDetail = 'PO counts and Invoiced summary are published for this company.';
+    if (invoiceLoading || poLoading) {
+      status = 'Checking';
+      statusDetail = 'Checking the published PO counts and Invoiced summary.';
+    } else if (poError && invoiceUnavailable) {
+      status = 'Missing';
+      statusDetail = 'Neither PO counts nor Invoiced summary could be read for this company.';
+    } else if (poError || !poRow) {
+      status = invoicesMissing ? 'Missing' : 'Partial';
+      statusDetail = invoicesMissing ? 'No PO counts or Invoiced summary for this company.'
+        : 'PO counts are not published for this company; the Invoiced summary is available.';
+    } else if (invoicesMissing) {
+      status = 'Partial';
+      statusDetail = 'Invoices are not published for this company; PO counts are available.';
+    } else if (poCount === 0n && totalLines !== null && totalLines === 0n) {
+      status = 'Published zero';
+      statusDetail = 'Both sources are published and report zero activity for this company.';
+    } else if (!invoicedData) {
+      status = 'Partial';
+      statusDetail = 'Invoiced summary is unavailable; PO counts are available.';
+    }
+    return {
+      code,
+      name: company.name,
+      nameWithheld: company.nameWithheld,
+      currency: company.currency,
+      overdue: null,
+      overdueReason: 'Overdue order status is not published by the current services.',
+      nonPoLines: nonPoLines === null ? null : nonPoLines.toString(),
+      totalLines: totalLines === null ? null : totalLines.toString(),
+      invoiceRate: rate,
+      marginPp: null,
+      marginReason: 'Project forecast data is not published or certified.',
+      poCount: poCount === null ? null : poCount.toString(),
+      poLines: poLines === null ? null : poLines.toString(),
+      status,
+      statusDetail,
+      invoiceMissing: invoicesMissing,
+      poMissing: !poRow || poError,
+    };
+  });
+  rows.sort((left, right) => compareDescThenCode(left.overdue, right.overdue, left.code, right.code));
+  return { rows, basis: counts.basis, invoicePartial: invoiceMissing.size > 0 };
+}
+
+// --- order volume ----------------------------------------------------------
+
+export const ORDER_VOLUME_METRICS = Object.freeze([
+  { key: 'po', label: 'PO count' },
+  { key: 'lines', label: 'PO lines' },
+  { key: 'overdue', label: 'Overdue', unavailable: true },
+  { key: 'rate', label: 'Overdue %', unavailable: true },
+]);
+
+export function orderVolumeModel({ companies, poState }) {
+  const list = Array.isArray(companies) ? companies : [];
+  if (!poState || poState.loading) return { status: 'loading', rows: [] };
+  if (poState.error) {
+    if (isUnpublishedError(poState.error)) return { status: 'unpublished', rows: [], reason: 'PO counts are not published for this selection.' };
+    if (isVersionError(poState.error)) return { status: 'stale', rows: [], reason: 'PO counts version changed; refresh to continue.' };
+    return { status: 'error', rows: [], reason: 'PO counts could not be loaded.' };
+  }
+  const poRows = Array.isArray(poState.data?.rows) ? poState.data.rows : [];
+  const byCode = new Map(poRows.filter((row) => row?.company_code).map((row) => [row.company_code, row]));
+  const ranges = new Set();
+  const rows = list.map((company) => {
+    const row = byCode.get(company.code);
+    if (row?.date_from && row?.date_to) ranges.add(`${row.date_from} to ${row.date_to}`);
+    return {
+      code: company.code,
+      name: company.name,
+      nameWithheld: company.nameWithheld,
+      currency: company.currency,
+      poCount: row ? countOf(row.po_headers) : null,
+      poLines: row ? countOf(row.po_lines) : null,
+      dateFrom: row?.date_from ?? null,
+      dateTo: row?.date_to ?? null,
+      published: Boolean(row),
+      overdue: null,
+      overdueRate: null,
+    };
+  });
+  return {
+    status: 'ready',
+    rows,
+    version: poState.data?.version ?? null,
+    coverageText: ranges.size ? [...ranges].sort().join(' · ') : null,
+  };
+}
+
+export function rankedOrderVolume(rows, metricKey) {
+  const field = metricKey === 'po' ? 'poCount' : metricKey === 'lines' ? 'poLines' : null;
+  if (!field) {
+    return {
+      unavailable: true,
+      reason: metricKey === 'rate'
+        ? 'An overdue percentage needs published overdue orders and PO counts; overdue orders are not published by the current services.'
+        : 'Overdue order status is not published by the current services; no overdue ranking is shown.',
+      ranked: [],
+      excluded: [],
+    };
+  }
+  const present = [];
+  const excluded = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const value = row[field];
+    if (!row.published || value === null) excluded.push(row);
+    else present.push({ ...row, value });
+  }
+  present.sort((left, right) => compareDescThenCode(left.value, right.value, left.code, right.code));
+  let max = 0n;
+  for (const row of present) if (row.value > max) max = row.value;
+  const ranked = present.map((row) => {
+    let width = '0.00';
+    if (max > 0n && row.value > 0n) {
+      const hundredths = (row.value * 10000n + max / 2n) / max;
+      width = `${hundredths / 100n}.${String(hundredths % 100n).padStart(2, '0')}`;
+    }
+    return {
+      ...row,
+      countText: row.value.toString(),
+      width,
+    };
+  });
+  return { unavailable: false, ranked, excluded, max: max.toString() };
+}
+
+// --- business activity counts by month -------------------------------------
+
+function monthSequence(first, last) {
+  const [firstYear, firstMonth] = first.split('-').map(Number);
+  const [lastYear, lastMonth] = last.split('-').map(Number);
+  const result = [];
+  let year = firstYear;
+  let month = firstMonth;
+  for (let guard = 0; guard < 1200; guard += 1) {
+    result.push(`${year}-${String(month).padStart(2, '0')}`);
+    if (year === lastYear && month === lastMonth) break;
+    month += 1;
+    if (month > 12) { month = 1; year += 1; }
+  }
+  return result;
+}
+
+// Business activity: monthly invoice posting-line counts from the published
+// fiscal periods. Only count fields are summed (never money). Months with no
+// returned period stay gaps; special periods 13-16 have no calendar month and
+// are counted separately, never invented as a month. Monthly placed-order and
+// overdue counts are not published by the current services and are reported as
+// unavailable rather than derived from annual PO counts.
+export function activityModel({
+  fiscalState,
+  view = null,
+  selectedCodesList = null,
+  selectedCurrency = null,
+  mode = 'volume',
+  originChoice = 'all',
+}) {
+  const ordersUnavailable = mode === 'volume'
+    ? 'Monthly placed-order counts are not published by the current services; PO counts are date-free, so no month is invented from them.'
+    : 'Overdue order status is not published by the current services.';
+  if (!fiscalState || fiscalState.loading) {
+    return { status: 'loading', rows: [], ordersUnavailable, overdueUnavailable: mode === 'exceptions' };
+  }
+  if (fiscalState.error) {
+    if (isUnpublishedError(fiscalState.error)) {
+      return { status: 'unpublished', rows: [], reason: 'Fiscal periods are not published for this selection.', ordersUnavailable };
+    }
+    if (isVersionError(fiscalState.error)) {
+      return { status: 'stale', rows: [], reason: 'Fiscal periods version changed; refresh to continue.', ordersUnavailable };
+    }
+    return { status: 'error', rows: [], reason: 'Fiscal periods could not be loaded.', ordersUnavailable };
+  }
+  const allRows = Array.isArray(fiscalState.data?.rows) ? fiscalState.data.rows : [];
+  if (allRows.length === 0) {
+    return { status: 'empty', rows: [], reason: 'No fiscal-period rows were returned for this scope. Counts are unknown, not zero.', ordersUnavailable };
+  }
+  const wanted = selectedCodesList && selectedCodesList.length ? new Set(selectedCodesList) : null;
+  const inScope = allRows.filter((row) => row && (!wanted || wanted.has(row.company_code))
+    && (!selectedCurrency || selectedCurrency === 'UNSPECIFIED' || row.currency === selectedCurrency));
+  if (inScope.length === 0) {
+    return {
+      status: 'empty', rows: [],
+      reason: selectedCurrency
+        ? `No fiscal-period rows were returned for ${selectedCurrency} in this selection.`
+        : 'No fiscal-period rows were returned for this selection.',
+      ordersUnavailable,
+    };
+  }
+  const wantedOrigin = mode === 'exceptions' ? 'NON_PO' : (originChoice === 'PO' ? 'PO' : null);
+  const matchesOrigin = (row) => !wantedOrigin || row.origin === wantedOrigin;
+  const localRows = inScope.filter((row) => row.basis === 'LOCAL' && matchesOrigin(row));
+  const documentRows = inScope.filter((row) => row.basis === 'DOCUMENT' && matchesOrigin(row));
+  const basis = localRows.length > 0 ? 'LOCAL' : 'DOCUMENT';
+  const originRows = basis === 'LOCAL' ? localRows : documentRows;
+  const basisRows = inScope.filter((row) => row.basis === basis);
+  const specialExcluded = originRows.filter((row) => fiscalPeriodMonth(row.fiscal_year, row.fiscal_period) === null).length;
+  const from = typeof view?.from === 'string' ? view.from : '';
+  const to = typeof view?.to === 'string' ? view.to : '';
+  const inRange = (row) => {
+    const month = fiscalPeriodMonth(row.fiscal_year, row.fiscal_period);
+    if (!month) return false;
+    return !from && !to ? true : monthWithinRange(month, from, to);
+  };
+  const dated = originRows.filter(inRange);
+  if (dated.length === 0) {
+    return {
+      status: 'empty', rows: [], basis, currency: selectedCurrency, specialExcluded,
+      reason: 'No published fiscal periods fall in the selected date range.',
+      ordersUnavailable,
+    };
+  }
+  const buckets = new Map();
+  let invalidLines = false;
+  for (const row of dated) {
+    const month = fiscalPeriodMonth(row.fiscal_year, row.fiscal_period);
+    const lines = countOf(row.lines);
+    const entry = buckets.get(month) ?? { month, total: 0n, periods: new Set(), companies: new Set(), hasValue: false };
+    if (lines === null) invalidLines = true;
+    else { entry.total += lines; entry.hasValue = true; }
+    entry.periods.add(String(row.fiscal_period));
+    if (typeof row.company_code === 'string') entry.companies.add(row.company_code);
+    buckets.set(month, entry);
+  }
+  const months = [...buckets.keys()].sort();
+  if (months.length === 0) {
+    return { status: 'empty', rows: [], basis, currency: selectedCurrency, specialExcluded, reason: 'No calendar-month periods returned.', ordersUnavailable };
+  }
+  // Align the bucket span to the published basis rows in the selected range,
+  // so switching Volume/Exceptions keeps the same month slots and missing
+  // origin months stay visible gaps instead of shrinking the axis.
+  const spanMonths = [...new Set(basisRows.filter(inRange)
+    .map((row) => fiscalPeriodMonth(row.fiscal_year, row.fiscal_period))
+    .filter(Boolean))].sort();
+  const span = spanMonths.length > 0 ? spanMonths : months;
+  const labels = monthLabelsInRange(span[0], span[span.length - 1]);
+  const rows = labels.map((month) => {
+    const bucket = buckets.get(month);
+    if (!bucket || !bucket.hasValue) {
+      return { key: month, month, label: monthLabel(month), value: null, gap: true, companies: [] };
+    }
+    return {
+      key: month,
+      month,
+      label: monthLabel(month),
+      value: bucket.total.toString(),
+      gap: false,
+      companies: [...bucket.companies].sort(),
+      periods: [...bucket.periods].sort(),
+      hasRangeGap: !bucket.hasValue,
+    };
+  });
+  const seriesLabel = mode === 'exceptions'
+    ? 'Invoice lines without PO'
+    : originChoice === 'PO' ? 'PO-only invoice lines' : 'Invoice lines';
+  return {
+    status: 'ready',
+    rows,
+    basis,
+    currency: selectedCurrency,
+    origin: wantedOrigin,
+    mode,
+    seriesLabel,
+    specialExcluded,
+    invalidLines,
+    version: fiscalState.data?.version ?? null,
+    ordersUnavailable,
+    overdueUnavailable: mode === 'exceptions',
+    more: Boolean(fiscalState.data?.more),
+  };
+}
+
+function monthLabelsInRange(first, last) {
+  // sequence of months between the first and last returned bucket, including
+  // internal gaps, capped to the returned span only.
+  return monthSequence(first, last);
+}
+
+// Drill from one activity month into Invoiced Rows. Carries the exact month
+// slice and, for a single company view, the company; basis and currency travel
+// only when valid and when the chart is one scale. Nothing is invented for a
+// missing month or an out-of-range month.
+export function buildActivityDrill({
+  month, company = null, basis = null, currency = null, origin = null, view = null, reasonContext = '',
+} = {}) {
+  if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    return { ok: false, reason: 'This month is not a valid calendar month.' };
+  }
+  const from = typeof view?.from === 'string' ? view.from : '';
+  const to = typeof view?.to === 'string' ? view.to : '';
+  if ((from || to) && !monthWithinRange(month, from, to)) {
+    const range = from && to ? `${from} to ${to}` : from ? `from ${from}` : `to ${to}`;
+    return { ok: false, reason: `${monthLabel(month)} is outside the applied posting-date range ${range}, so Invoiced rows are not opened.` };
+  }
+  const slice = {};
+  slice.month = month;
+  if (typeof company === 'string' && COMPANY_CODE.test(company)) slice.company = company;
+  if (basis === 'DOCUMENT' || basis === 'LOCAL') slice.basis = basis;
+  if (validCurrency(currency)) slice.currency = validCurrency(currency);
+  if (origin === 'PO' || origin === 'NON_PO') slice.origin = origin;
+  const serialized = serializeSlice(slice);
+  const parsed = parseSlice(serialized);
+  if (parsed.month !== month) return { ok: false, reason: 'The month slice could not be validated.' };
+  return {
+    ok: true,
+    month,
+    slice: parsed,
+    serialized,
+    hash: `#/report/invoiced/rows?slice=${encodeURIComponent(serialized)}`,
+    note: reasonContext,
+  };
+}
+
+export function sliceHashForInvoiced(slice) {
+  const serialized = serializeSlice(slice);
+  return serialized ? `#/report/invoiced/rows?slice=${encodeURIComponent(serialized)}` : '#/report/invoiced';
+}
+
+// --- company table amounts ------------------------------------------------
+
+export function companyTableRow({ company, currency, states, poState, exact = false }) {
+  const invoicedData = states?.invoiced?.data ?? null;
+  const { basis: invoicedBasis, rows: invoiceRows } = rowsForCompany(invoicedData, company.code, currency);
+  const invoicePo = invoiceRows.filter((row) => row.origin === 'PO');
+  const invoiceNonPo = invoiceRows.filter((row) => row.origin === 'NON_PO');
+  const committed = rowsForCompany(states?.committed?.data, company.code, currency);
+  const open = rowsForCompany(states?.open?.data, company.code, currency);
+  const poRows = Array.isArray(poState?.data?.rows) ? poState.data.rows : [];
+  const poRow = poRows.find((row) => row?.company_code === company.code);
+  const counts = invoicedData ? invoiceCounts(invoicedData) : { byCompany: new Map() };
+  const countEntry = counts.byCompany.get(company.code) ?? null;
+  const nonPo = countEntry ? countEntry.nonPo : null;
+  const totalLines = countEntry ? countEntry.total : null;
+  return {
+    code: company.code,
+    name: company.name,
+    nameWithheld: company.nameWithheld,
+    currency: company.currency,
+    invoicedBasis,
+    invoicedPo: figureOfRows(invoicePo, exact),
+    invoicedNonPo: figureOfRows(invoiceNonPo, exact),
+    invoicedPoValue: invoicePo[0]?.total ?? null,
+    invoicedNonPoValue: invoiceNonPo[0]?.total ?? null,
+    committed: figureOfRows(committed.rows, exact),
+    committedValue: committed.rows[0]?.total ?? null,
+    open: figureOfRows(open.rows, exact),
+    openValue: open.rows[0]?.total ?? null,
+    poCount: poRow ? countOf(poRow.po_headers) : null,
+    poLines: poRow ? countOf(poRow.po_lines) : null,
+    nonPoRate: nonPo !== null && totalLines !== null ? ratioPercent(nonPo, totalLines) : null,
+    nonPoLines: nonPo === null ? null : nonPo.toString(),
+    totalLines: totalLines === null ? null : totalLines.toString(),
+  };
+}
+
+export function companyTableRows({ companies, currency, states, poState, exact = false }) {
+  const group = (Array.isArray(companies) ? companies : []).filter((company) => company.currency === currency);
+  return group.map((company) => companyTableRow({ company, currency, states, poState, exact }));
+}
+
+// Presentation-only bar width for one exact decimal amount against the largest
+// magnitude in the same currency group. Uses exact decimal magnitudes; never
+// changes or adds a displayed amount.
+export function exactBarWidth(value, maxValue) {
+  const parsed = parseDecimal(typeof value === 'string' ? value : null);
+  const maxParsed = parseDecimal(typeof maxValue === 'string' ? maxValue : null);
+  if (!parsed || !maxParsed || maxParsed.magnitude === 0n) return '0.00';
+  const scale = Math.max(parsed.scale, maxParsed.scale);
+  const magnitude = parsed.magnitude * 10n ** BigInt(scale - parsed.scale);
+  const max = maxParsed.magnitude * 10n ** BigInt(scale - maxParsed.scale);
+  if (max === 0n || magnitude === 0n) return '0.00';
+  const hundredths = (magnitude * 10000n + max / 2n) / max;
+  return `${hundredths / 100n}.${String(hundredths % 100n).padStart(2, '0')}`;
+}
+
+// One-click supported narrowing for the supplier-class breakdown when the
+// service reports TooManyRows, using the latest returned calendar-month fiscal
+// period that overlaps the applied posting-date range. No month is offered
+// unless a returned trend row carries it.
+export function supplierNarrowSuggestion(fiscalRows, view) {
+  const rows = Array.isArray(fiscalRows) ? fiscalRows : [];
+  const from = typeof view?.from === 'string' ? view.from : '';
+  const to = typeof view?.to === 'string' ? view.to : '';
+  let latest = null;
+  for (const row of rows) {
+    const month = fiscalPeriodMonth(row?.fiscal_year, row?.fiscal_period);
+    if (!month) continue;
+    const range = sliceMonthRange(month);
+    if (!range) continue;
+    const start = from && from > range.from ? from : range.from;
+    const end = to && to < range.to ? to : range.to;
+    if (start > end) continue;
+    if (from && to && start === from && end === to) continue;
+    if (!latest || month > latest.month) latest = { month, from: start, to: end };
+  }
+  if (!latest) return null;
+  return { month: latest.month, label: monthLabel(latest.month), from: latest.from, to: latest.to };
+}
+
+export function maxExactMagnitude(values) {
+  let max = null;
+  for (const value of Array.isArray(values) ? values : []) {
+    const parsed = parseDecimal(typeof value === 'string' ? value : null);
+    if (!parsed) continue;
+    if (!max || parsed.magnitude > max.magnitude) max = parsed;
+  }
+  if (!max) return null;
+  return max.scale > 0
+    ? `${max.magnitude.toString().padStart(max.scale + 1, '0').slice(0, -max.scale)}.${max.magnitude.toString().padStart(max.scale, '0').slice(-max.scale)}`
+    : max.magnitude.toString();
+}

@@ -58,4 +58,31 @@ export default `
   .commitment-ageing-exports { gap: 12px; }
 }
 @media (max-width: 1100px) { .commitment-ageing-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
+/* Jones One report target additions */
+.commitment-ageing-intro { display: grid; gap: 4px; max-width: none; margin: 0 0 14px; padding: 11px 14px; border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line)); border-radius: 14px; background: var(--surface-tint); }
+.commitment-ageing-intro p:not(.eyebrow) { margin: 0; }
+.commitment-ageing-intro .commitment-ageing-version { margin: 0; }
+.report-frame-chart-pair > .commitment-ageing-chart { margin: 0; border-radius: 17px; background: var(--panel-solid); }
+.commitment-ageing-header-basis { display: inline-flex; align-items: center; min-width: 0; }
+.commitment-ageing-basis-segmented { flex-wrap: wrap; }
+.commitment-ageing-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.commitment-ageing-filter { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted-strong); font-size: 11px; font-weight: 600; }
+.commitment-ageing-filter select { min-height: 34px; max-width: 100%; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.commitment-ageing-filter select:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+.commitment-ageing-filter select:disabled { opacity: .6; cursor: not-allowed; }
+.commitment-ageing-figure { display: grid; gap: 8px; margin: 0; min-width: 0; color: var(--text); font-size: 12px; line-height: 1.5; }
+.commitment-ageing-figure > p { margin: 0; color: var(--text-muted-strong); }
+.commitment-ageing-figure .commitment-ageing-figure-value { color: var(--text); font-size: 28px; font-weight: 700; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.commitment-ageing-figure-facts { display: grid; gap: 6px; margin: 4px 0 0; }
+.commitment-ageing-figure-facts > div { display: flex; justify-content: space-between; gap: 10px; padding-top: 6px; border-top: 1px solid var(--line); }
+.commitment-ageing-figure-facts dt { color: var(--text-muted-strong); }
+.commitment-ageing-figure-facts dd { margin: 0; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+.commitment-ageing-export-menu { position: relative; }
+.commitment-ageing-export-menu > summary { list-style: none; cursor: pointer; }
+.commitment-ageing-export-menu > summary::-webkit-details-marker { display: none; }
+.commitment-ageing-export-menu > summary::after { content: ' ▾'; font-size: 11px; }
+.commitment-ageing-export-menu[open] > summary::after { content: ' ▴'; }
+.commitment-ageing-export-menu-body { position: absolute; right: 0; z-index: 6; display: grid; gap: 8px; width: min(420px, 86vw); max-height: min(420px, 70vh); overflow: auto; margin-top: 6px; padding: 12px; text-align: left; }
+.report-frame-results-head .report-frame-result-count { min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.report-frame-controls .report-frame-period { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 `;

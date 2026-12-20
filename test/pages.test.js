@@ -74,8 +74,8 @@ const EXPECTED_PAGES = {
 test('the area registry is exactly the five areas, in order, with the lookup', () => {
   assert.deepEqual(AREAS.map(({ id, name, order }) => ({ id, name, order })), [
     { id: 'procurement', name: 'Procurement', order: 1 },
-    { id: 'payables', name: 'Payables', order: 2 },
-    { id: 'projects', name: 'Projects & subcontracts', order: 3 },
+    { id: 'payables', name: 'Finance & Payables', order: 2 },
+    { id: 'projects', name: 'Projects & Margins', order: 3 },
     { id: 'suppliers', name: 'Suppliers', order: 4 },
     { id: 'group-finance', name: 'Group finance', order: 5 },
   ]);
@@ -86,6 +86,7 @@ test('the area registry is exactly the five areas, in order, with the lookup', (
     assert.ok(!/\d/.test(area.blurb), `${area.id}: blurb holds no data values`);
     assert.deepEqual(areaById.get(area.id), area);
     assert.equal(areaName(area.id), area.name);
+    assert.equal(area.title, area.name, `${area.id}: display title matches name`);
   }
   assert.equal(areaName(null), null);
   assert.equal(areaName('no-such-area'), null);

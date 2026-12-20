@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { switchTheme } from './theme-readiness.js';
 
 async function violations(panel) {
   return panel.evaluate(async (element) => {
@@ -166,11 +167,7 @@ test('PO counts keep headers, lines, vendor currencies and service coverage dist
 
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-  await page.waitForFunction(() => {
-    const tab = globalThis.document.querySelector('.report-frame .tab.active');
-    return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
-  });
+  await switchTheme(page, 'dark');
   expect(await violations(panel)).toEqual([]);
 
   await page.getByRole('tab', { name: 'Exports' }).click();

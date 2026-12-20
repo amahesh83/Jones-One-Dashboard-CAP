@@ -423,6 +423,12 @@ function figureText(figures) {
   return figures.map((figure) => figure.text).join(' · ');
 }
 
+function figureTitle(figures) {
+  if (!Array.isArray(figures) || figures.length === 0) return undefined;
+  const parts = figures.map((figure) => `${figure.exactAmount ?? figure.text} ${figure.currency}`);
+  return `Exact amount${figures.length === 1 ? '' : 's'} as returned: ${parts.join(' · ')}`;
+}
+
 export function CompanyAmountsTable({
   rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency',
 }) {
@@ -478,10 +484,10 @@ export function CompanyAmountsTable({
                     label={`Open company details for ${row.code}`} />
                 </th>
                 <td className="jo-right">{row.poCount === null ? '—' : row.poCount.toString()}</td>
-                <td className="jo-right">{figureText(row.invoicedPo)}</td>
-                <td className="jo-right">{figureText(row.invoicedNonPo)}</td>
-                <td className="jo-right">{figureText(row.committed)}</td>
-                <td className="jo-right">{figureText(row.open)}</td>
+                <td className="jo-right" title={figureTitle(row.invoicedPo)}>{figureText(row.invoicedPo)}</td>
+                <td className="jo-right" title={figureTitle(row.invoicedNonPo)}>{figureText(row.invoicedNonPo)}</td>
+                <td className="jo-right" title={figureTitle(row.committed)}>{figureText(row.committed)}</td>
+                <td className="jo-right" title={figureTitle(row.open)}>{figureText(row.open)}</td>
                 <td>
                   <button type="button" className={`jo-tag ${row.status === 'Complete' || row.status === 'Published zero' ? 'good' : row.status === 'Checking' ? '' : 'warn'}`}
                     title={row.statusDetail}
@@ -748,7 +754,7 @@ export function FinancialsPanel({
   companies, groups, currency, onCurrencyChange, states, poState,
   exact, onExactChange, onOpen, onOpenCompany, onOpenScope, onOpenCoverage,
   onOpenCurrencyHelp, onRefresh, invoicedState, narrow, narrowSuggestion,
-  onNarrow, onClearNarrow, variant = 'home', singleCompany = false,
+  onNarrow, onClearNarrow, variant = 'home', singleCompany = false, heading: headingProp = null,
 }) {
   const [selectedMetric, setSelectedMetric] = useState('invoiced');
   const group = groups.find((item) => item.currency === currency) ?? groups[0] ?? { currency: '', codes: [], companies: [] };
@@ -867,9 +873,9 @@ export function FinancialsPanel({
   }
   const maxBar = maxExactMagnitude(barItems.map((item) => item.value));
 
-  const heading = group.currency !== '' && groups.length === 1 && !singleCompany
+  const heading = headingProp ?? (group.currency !== '' && groups.length === 1 && !singleCompany
     ? 'Financials'
-    : 'Financials by currency';
+    : 'Financials by currency');
   const subtitle = singleCompany && groupCompanies.length === 1
     ? `${groupCompanies[0].name || groupCompanies[0].code} · ${groupCompanies[0].code} · ${group.currency || 'ISO unavailable'} — Invoiced across all origins`
     : groups.length === 1 && group.currency !== 'UNSPECIFIED'
@@ -1141,7 +1147,8 @@ export function PerformancePanel({
 }
 
 export function SingleCompanyDetail({
-  company, states, poState, onOpen, onOpenScope, onOpenCompany, onOpenCoverage,
+  company, states, poState, exact = true, onOpen, onOpenScope, onOpenCompany, onOpenCoverage,
+  sectionLabel = 'Company detail', panelId = 'company-detail',
 }) {
   if (!company) return null;
   const poRow = (poState?.data?.rows ?? []).find((row) => row?.company_code === company.code);
@@ -1151,10 +1158,10 @@ export function SingleCompanyDetail({
   const rate = countEntry ? ratioPercent(countEntry.nonPo, countEntry.total) : null;
   const rowsFor = (state) => rowsForCompany(state?.data, company.code, company.currency);
   return (
-    <section className="jo-panel" aria-label="Company detail" data-panel="company-detail">
+    <section className="jo-panel" aria-label={sectionLabel} data-panel={panelId}>
       <div className="jo-between jo-panel-head">
         <div>
-          <h2>Company detail</h2>
+          <h2>{sectionLabel}</h2>
           <p className="jo-muted">One company selected. Add companies to compare; no ranking is shown.</p>
         </div>
         <div className="jo-actions">
@@ -1180,7 +1187,7 @@ export function SingleCompanyDetail({
       </div>
       {[['Invoiced', states.invoiced, false], ['Paid', states.paid, false], ['Committed', states.committed, false], ['Open balance', states.open, true]].map(([label, state, noDates]) => {
         const rows = rowsFor(state);
-        const figures = figureOfRows(rows.rows, true);
+        const figures = figureOfRows(rows.rows, exact);
         const coverage = measureCoverage(state, [company.code]);
         return (
           <div className="jo-field" key={label}>
@@ -1193,7 +1200,7 @@ export function SingleCompanyDetail({
               </span>
             </div>
             {figures && figures.length > 0 ? (
-              <p className="jo-figure-line">{figures.map((figure) => figure.text).join(' · ')}</p>
+              <p className="jo-figure-line" title={figureTitle(figures)}>{figures.map((figure) => figure.text).join(' · ')}</p>
             ) : (
               <p className="jo-muted">
                 {state?.loading ? 'Loading…'

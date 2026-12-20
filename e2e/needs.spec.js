@@ -60,10 +60,21 @@ async function mockIncompleteOrigin(page, options = {}) {
 
 async function openScope(page) {
   const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  if (await scopeButton.count()) {
+    const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+    await scopeButton.click();
+    await expect(scopePopover).toBeVisible();
+    await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+    return;
+  }
+  // Home now uses the compact Report filters bar and its Dashboard filters dialog
+  // instead of the top-bar scope popover; both paths set the same shell scope.
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.filter-dialog-form')).toHaveCount(1);
 }
 
 async function openNeeds(page, { scope = true } = {}) {
@@ -73,7 +84,13 @@ async function openNeeds(page, { scope = true } = {}) {
     await openScope(page);
     await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
     await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
-    await page.getByRole('button', { name: 'Show' }).click();
+    const show = page.getByRole('button', { name: 'Show' });
+    if (await show.count()) {
+      await show.click();
+    } else {
+      await page.getByRole('button', { name: 'Apply filters' }).click();
+      await expect(page.getByRole('dialog', { name: 'Dashboard filters' })).toHaveCount(0);
+    }
   }
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^Needs you\b/ }).click();
   const panel = page.getByRole('region', { name: 'Needs you' });

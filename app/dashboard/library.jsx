@@ -1,46 +1,32 @@
-// Reports library (`#/reports`, revamp plan 4.6; replaces the old flat Reports page and the
-// retired Business areas page). Navigation only: this screen calls no service, summarises no
-// figure and carries no company scope of its own — each report button hands the page id to the
-// shell's onNavigate, and the reports themselves load under the chosen scope as before.
+// Reports library (`#/reports`, the Jones One "All reports" screen) and My favourites
+// (`#/favourites`, entry component supplied to the shell integration owner).
 //
-// Props: pages (the shell's registered page list), areas (AREAS from areas.js), upcoming (the
-// upcoming.jsx entries) and onNavigate(pageId, options). Report buttons pass
-// { focusReportHeading: true } so the shell moves keyboard focus to the opened
-// report's heading; coming-later entries call it with the page id only.
+// The library is navigation only: this screen calls no service, summarises no figure and
+// carries no company scope of its own — each report button hands the page id to the shell's
+// onNavigate, and the reports themselves load under the chosen scope as before.
+//
+// Props for ReportsLibrary: pages (the shell's registered page list), areas (AREAS from
+// areas.js), upcoming (the upcoming.jsx entries), onNavigate(pageId, options) and optional
+// onSearch() / pinnedIds / onTogglePin overrides. Report buttons pass
+// { focusReportHeading: true } so the shell moves keyboard focus to the opened report's
+// heading; coming-later entries call it with the page id only.
 //
 // Honest status grouping: registered pages of kind 'report' are split by the readiness of
 // their registry entry. Only readiness 'ready' entries appear as available reports; 'held'
 // and 'upcoming' entries are listed in their own labelled groups with the registry reason,
 // never under Report available. A working screen is "Report available", not live data:
-// data availability depends on the chosen scope and is shown by the report itself, so this
-// static list never invents a data state. Counts are computed from the rendered available
-// list, never hard-coded, and a page id already rendered under an earlier area is not
-// rendered again, so no report is listed twice on this screen.
+// data availability depends on the chosen scope and is shown by the report itself.
 //
-// Coming later: each area carries a collapsed list built from the upcoming entries whose
-// parent group maps to it (procurement, payables, suppliers and projects keep their names;
-// the finance group maps to the group-finance area). The operations and reports groups, plus
-// any other non-admin parent with no area of its own, collect in the final collapsed "More
-// coming later" section instead of vanishing. Admin entries (admin: true) are excluded here
-// always: they belong to the Admin section, never to the library.
+// The target order below is the approved seven/four/two/two/two order, independent of the
+// generic registry `order` values (which predate the redesign). Every report appears once,
+// under its own area, with its question, area line icon and star. Each area also keeps its
+// collapsed coming-later list; operations and reporting-tool entries collect in the final
+// collapsed Additional views panel. Admin entries (admin: true) are never part of the
+// library.
+import { useEffect, useMemo, useState } from 'react';
 import { entryFor, partitionReports } from './registry.js';
 import { UpcomingLinks } from './upcoming.jsx';
 import styles from './library-styles.js';
-
-// Styles for the separate status groups, appended to the shared library styles so the
-// area-grid and card rules stay in library-styles.js.
-const STATUS_STYLES = `
-.library-status-heading { margin: 0 0 var(--s2); color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
-.library-area-card > .library-status-heading:first-of-type { margin-top: var(--s3); }
-.library-area-card > .library-status-heading:first-of-type + .library-reports { margin-top: 0; }
-.library-status-group { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
-.library-status-list { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
-.library-status-report { width: 100%; }
-.library-status-copy { display: grid; min-width: 0; gap: 5px; }
-.library-status-copy small { overflow-wrap: anywhere; }
-.library-status-tag { display: inline-block; justify-self: start; padding: 2px 7px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-soft); color: var(--text-muted-strong); font-size: 10px; font-weight: 700; }
-.library-status-tag-held { border-color: color-mix(in srgb, var(--held) 32%, transparent); background: var(--held-bg); color: var(--held); }
-`;
 
 // One-line definitions keyed by report page id, paraphrased from the Definition/Tooltip text
 // in docs/measures/*.md (and, for composite or renamed reports, the measure sheets behind
@@ -68,6 +54,38 @@ export const REPORT_DEFINITIONS = {
   'invoiced-by-company': 'Invoiced totals for each company from the invoiced summary, one bar set per currency with PO and No PO origins kept separate.',
 };
 
+// The decision question shown beside each report in All reports and My favourites. Wording
+// is the approved report question from docs/screens/v3 target (section 7 of the brief).
+export const REPORT_QUESTIONS = {
+  'po-overview': 'Where are orders getting stuck?',
+  'po-counts': 'How many orders and lines were placed?',
+  committed: 'What did we commit to buying?',
+  'open-commitment': 'What value is still outstanding?',
+  'commitment-ageing': 'Which commitments have been open the longest?',
+  received: 'What was received and when?',
+  people: 'Who is creating the orders?',
+  invoiced: 'Which invoices came through without a PO?',
+  'payables-ageing': 'How long have unpaid invoices been open?',
+  'invoice-timing': 'Where are invoices taking longer to process?',
+  paid: 'Which payments were released?',
+  'down-payment-summary': 'How much certified work is still unpaid?',
+  'dpc-chain-list': 'Which contracts explain the balance?',
+  'supplier-classes': 'Which supplier groups account for spend?',
+  'supplier-po-counts': 'Which suppliers receive the most orders?',
+  'invoiced-by-company': 'How much was invoiced in each company?',
+  'fiscal-trend': 'How did spend change through the year?',
+};
+
+// Approved order inside each area (brief section 7). Unknown ids sort after known ones by
+// their registry `order`, so additions are never dropped.
+export const REPORT_ORDER = {
+  procurement: ['po-overview', 'po-counts', 'committed', 'open-commitment', 'commitment-ageing', 'received', 'people'],
+  payables: ['invoiced', 'payables-ageing', 'invoice-timing', 'paid'],
+  projects: ['down-payment-summary', 'dpc-chain-list'],
+  suppliers: ['supplier-classes', 'supplier-po-counts'],
+  'group-finance': ['invoiced-by-company', 'fiscal-trend'],
+};
+
 // Upcoming parent group -> library area id. Groups absent from this map (operations and
 // reports, and any future non-admin group) fall into "More coming later" below.
 const AREA_FOR_PARENT = {
@@ -78,7 +96,235 @@ const AREA_FOR_PARENT = {
   finance: 'group-finance',
 };
 
+const AREA_ICON = {
+  procurement: 'orders',
+  payables: 'invoice',
+  projects: 'layers',
+  suppliers: 'bank',
+  'group-finance': 'chart',
+};
+
+// Line icons (stroke 1.75, rounded caps) from the Jones One target reference.
+const ICON_PATHS = {
+  orders: 'M5 3h14v19l-4-2-3 2-3-2-4 2zM9 8h6M9 12h6M9 16h3',
+  invoice: 'M4 2h11l5 5v15H4zM14 2v6h6M8 12h8M8 16h6',
+  chart: 'M4 20V9h3v11zM11 20V3h3v17zM18 20V12h3v8z',
+  alert: 'M12 3 2 20h20L12 3zM12 9v4M12 16v.5',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2',
+  info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5',
+  layers: 'm3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
+  folder: 'M3 5h7l3 3h8v12H3zM3 11h18',
+  bank: 'M3 21h18M5 21V4h9v17m0-13h5v13M8 8h2M8 12h2M8 16h2',
+  star: 'm12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',
+  right: 'm9 6 6 6-6 6',
+};
+
+function LineIcon({ name, className = 'library-ico' }) {
+  return <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+    <path d={ICON_PATHS[name] ?? ICON_PATHS.folder} />
+  </svg>;
+}
+
+// ---------------------------------------------------------------------------
+// Favourites storage. The existing recent-list key (`jod-recent-reports`, written by the shell
+// since UI-3) is read here without changing its shape or four-entry cap. Pinned report ids use
+// `jod-pinned-reports`; older favourite keys (including the preview's index list in
+// `jo.business.v3`) are read once as a fallback so earlier stars survive the upgrade. Only
+// report ids are stored — never rows, amounts, names, tokens or other data.
+// ---------------------------------------------------------------------------
+export const PINNED_REPORTS_KEY = 'jod-pinned-reports';
+export const RECENT_REPORTS_KEY = 'jod-recent-reports';
+export const PINNED_LIMIT = 20;
+export const RECENT_LIMIT = 4;
+const LEGACY_FAVOURITE_KEYS = ['jod-favourites', 'jod-favourite-reports'];
+const PREVIEW_STATE_KEY = 'jo.business.v3';
+// Preview catalogue order, used only when translating the preview's numeric pin indexes.
+const PREVIEW_CATALOG_IDS = [
+  'invoiced', 'paid', 'invoice-timing', 'payables-ageing', 'committed', 'commitment-ageing',
+  'open-commitment', 'received', 'po-counts', 'po-overview', 'people', 'down-payment-summary',
+  'dpc-chain-list', 'supplier-classes', 'supplier-po-counts', 'fiscal-trend', 'invoiced-by-company',
+];
+
+function browserStorage() {
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function readJson(storage, key) {
+  if (!storage || typeof storage.getItem !== 'function') return undefined;
+  try {
+    const raw = storage.getItem(key);
+    if (typeof raw !== 'string') return undefined;
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+function arrayFrom(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object') {
+    if (Array.isArray(value.ids)) return value.ids;
+    if (Array.isArray(value.pins)) return value.pins;
+  }
+  return null;
+}
+
+// Dedupe, keep known report ids and cap. Returns a fresh array.
+export function normalizeReportIds(raw, validIds, limit = PINNED_LIMIT) {
+  if (!Array.isArray(raw)) return [];
+  const valid = validIds instanceof Set ? validIds : new Set(Array.isArray(validIds) ? validIds : []);
+  if (valid.size === 0 && !Array.isArray(validIds) && !(validIds instanceof Set)) return [];
+  const seen = new Set();
+  const ids = [];
+  for (const value of raw) {
+    if (typeof value !== 'string' || seen.has(value) || !valid.has(value)) continue;
+    seen.add(value);
+    ids.push(value);
+    if (Number.isInteger(limit) && limit > 0 && ids.length >= limit) break;
+  }
+  return ids;
+}
+
+export function loadPinnedIds(storage, validIds, limit = PINNED_LIMIT) {
+  if (!storage) return [];
+  const primary = readJson(storage, PINNED_REPORTS_KEY);
+  const primaryList = arrayFrom(primary);
+  if (primaryList) {
+    const normalized = normalizeReportIds(primaryList, validIds, limit);
+    if (normalized.length || primaryList.length === 0) return normalized;
+  }
+  for (const key of LEGACY_FAVOURITE_KEYS) {
+    const list = arrayFrom(readJson(storage, key));
+    if (list) return normalizeReportIds(list, validIds, limit);
+  }
+  const preview = readJson(storage, PREVIEW_STATE_KEY);
+  const previewPins = preview && typeof preview === 'object' && Array.isArray(preview.pins) ? preview.pins : null;
+  if (previewPins) {
+    const ids = previewPins.map((value) => (Number.isInteger(value) ? PREVIEW_CATALOG_IDS[value] : value));
+    return normalizeReportIds(ids, validIds, limit);
+  }
+  return [];
+}
+
+export function savePinnedIds(storage, ids) {
+  if (!storage || typeof storage.setItem !== 'function') return false;
+  try {
+    const clean = [];
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (typeof id === 'string' && !clean.includes(id)) clean.push(id);
+      if (clean.length >= PINNED_LIMIT) break;
+    }
+    storage.setItem(PINNED_REPORTS_KEY, JSON.stringify(clean));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function togglePinnedId(ids, id, limit = PINNED_LIMIT) {
+  if (typeof id !== 'string' || id === '') return Array.isArray(ids) ? [...ids] : [];
+  const current = Array.isArray(ids) ? ids.filter((value) => typeof value === 'string') : [];
+  if (current.includes(id)) return current.filter((value) => value !== id);
+  const next = [...current, id];
+  return limit > 0 && next.length > limit ? next.slice(next.length - limit) : next;
+}
+
+export function loadRecentIds(storage, validIds, limit = RECENT_LIMIT) {
+  if (!storage) return [];
+  const list = arrayFrom(readJson(storage, RECENT_REPORTS_KEY));
+  if (list) return normalizeReportIds(list, validIds, limit);
+  const preview = readJson(storage, PREVIEW_STATE_KEY);
+  const previewRecent = preview && typeof preview === 'object' && Array.isArray(preview.recent) ? preview.recent : null;
+  if (previewRecent) {
+    const ids = previewRecent.map((value) => (Number.isInteger(value) ? PREVIEW_CATALOG_IDS[value] : value));
+    return normalizeReportIds(ids, validIds, limit);
+  }
+  return [];
+}
+
+function pageIdsOf(pages) {
+  return (Array.isArray(pages) ? pages : [])
+    .filter((page) => page && page.kind === 'report')
+    .map((page) => page.id);
+}
+
+// Shared state for a screen showing the star beside reports. Props can override storage for
+// the shell integration owner; otherwise the public helpers above are used.
+function usePinnedReports(pages, pinnedIdsProp, onTogglePinProp) {
+  const validIds = useMemo(() => pageIdsOf(pages), [pages]);
+  const key = validIds.join('|');
+  const [storedPinned, setStoredPinned] = useState(() => loadPinnedIds(browserStorage(), validIds));
+  useEffect(() => {
+    setStoredPinned((previous) => normalizeReportIds(previous, validIds, PINNED_LIMIT));
+    // eslint-disable-next-line no-undef -- key captures validIds
+  }, [key]);
+  const controlled = Array.isArray(pinnedIdsProp);
+  const pinnedIds = controlled
+    ? normalizeReportIds(pinnedIdsProp, validIds, PINNED_LIMIT)
+    : storedPinned;
+  const togglePin = (id) => {
+    if (typeof onTogglePinProp === 'function') {
+      onTogglePinProp(id);
+      if (!controlled) {
+        setStoredPinned((previous) => {
+          const next = togglePinnedId(normalizeReportIds(previous, validIds, PINNED_LIMIT), id);
+          savePinnedIds(browserStorage(), next);
+          return next;
+        });
+      }
+      return;
+    }
+    setStoredPinned((previous) => {
+      const next = togglePinnedId(normalizeReportIds(previous, validIds, PINNED_LIMIT), id);
+      savePinnedIds(browserStorage(), next);
+      return next;
+    });
+  };
+  return { pinnedIds, togglePin };
+}
+
+function useRecentReports(pages) {
+  const validIds = useMemo(() => pageIdsOf(pages), [pages]);
+  const key = validIds.join('|');
+  const [recentIds, setRecentIds] = useState(() => loadRecentIds(browserStorage(), validIds));
+  useEffect(() => {
+    setRecentIds(loadRecentIds(browserStorage(), validIds));
+    // eslint-disable-next-line no-undef -- key captures validIds
+  }, [key]);
+  return recentIds;
+}
+
+function PinButton({ id, title, pinned, onTogglePin, describedBy }) {
+  // The accessible name stays "Pin report"/"Unpin report" with the report title as its
+  // description so a report name lookup never matches a star button by substring.
+  return <button type="button" className={`library-star${pinned ? ' starred' : ''}`}
+    aria-pressed={pinned}
+    aria-label={pinned ? 'Unpin report' : 'Pin report'}
+    aria-describedby={describedBy}
+    title={`${pinned ? 'Unpin' : 'Pin'} ${title}`}
+    onClick={(event) => { event.stopPropagation(); onTogglePin?.(id); }}>
+    <LineIcon name="star" />
+  </button>;
+}
+
+// ---------------------------------------------------------------------------
+// Library pieces
+// ---------------------------------------------------------------------------
 const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
+
+function compareForArea(areaId, a, b) {
+  const order = REPORT_ORDER[areaId];
+  const aIndex = order ? order.indexOf(a.id) : -1;
+  const bIndex = order ? order.indexOf(b.id) : -1;
+  const aRank = aIndex === -1 ? 1000 + (a.order ?? 0) : aIndex;
+  const bRank = bIndex === -1 ? 1000 + (b.order ?? 0) : bIndex;
+  return aRank - bRank || String(a.title ?? '').localeCompare(String(b.title ?? ''));
+}
 
 function ComingLaterList({ entries, onNavigate }) {
   if (!entries.length) return null;
@@ -90,7 +336,7 @@ function ComingLaterList({ entries, onNavigate }) {
   );
 }
 
-function StatusReportList({ id, heading, statusKey, pages, onNavigate }) {
+function StatusReportList({ id, heading, statusKey, pages, onNavigate, pinnedIds, onTogglePin }) {
   if (!pages.length) return null;
   return (
     <section className="library-status-group" aria-labelledby={id}>
@@ -99,19 +345,26 @@ function StatusReportList({ id, heading, statusKey, pages, onNavigate }) {
         {pages.map((page) => {
           const entry = entryFor(page.id);
           const definition = REPORT_DEFINITIONS[page.id];
+          const question = REPORT_QUESTIONS[page.id];
           const tag = statusKey === 'held' ? 'Held' : 'Upcoming';
+          const titleId = `library-status-title-${statusKey}-${page.id}`;
           return (
-            <li key={page.id}>
-              <button type="button" className={`report-card library-status-report library-status-report-${statusKey}`}
+            <li key={page.id} className="library-status-row">
+              <button type="button" className={`library-status-report library-status-report-${statusKey}`}
                 onClick={() => onNavigate?.(page.id, { focusReportHeading: true })}>
+                <span className="library-glyph" aria-hidden="true"><LineIcon name={AREA_ICON[page.area] ?? 'folder'} /></span>
                 <span className="library-status-copy">
-                  <strong>{page.title}</strong>
+                  <strong id={titleId}>{page.title}</strong>
+                  {question && <small className="library-report-question">{question}</small>}
                   <span className={`library-status-tag${statusKey === 'held' ? ' library-status-tag-held' : ''}`}>{tag}</span>
-                  {definition && <small>{definition}</small>}
-                  {entry?.reason && <small>{entry.reason}</small>}
+                  {definition && <small className="library-report-definition">{definition}</small>}
+                  {entry?.reason && <small className="library-report-definition">{entry.reason}</small>}
                 </span>
-                <span aria-hidden="true">→</span>
               </button>
+              {typeof onTogglePin === 'function' && (
+                <PinButton id={page.id} title={page.title} pinned={pinnedIds.includes(page.id)}
+                  onTogglePin={onTogglePin} describedBy={titleId} />
+              )}
             </li>
           );
         })}
@@ -120,41 +373,84 @@ function StatusReportList({ id, heading, statusKey, pages, onNavigate }) {
   );
 }
 
-export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNavigate }) {
+function openSearch(handler) {
+  if (typeof handler === 'function') { handler(); return; }
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  } catch {
+    // KeyboardEvent unavailable: the shell's Search button remains the fallback.
+  }
+}
+
+export function ReportsLibrary({
+  pages = [], areas = [], upcoming = [], onNavigate, onSearch, pinnedIds: pinnedProp, onTogglePin,
+}) {
   const orderedAreas = [...areas].sort(byOrder);
   const reportPages = (Array.isArray(pages) ? pages : []).filter((page) => page?.kind === 'report');
   const { available, held, upcoming: upcomingRegistered } = partitionReports(reportPages);
   const publicUpcoming = (Array.isArray(upcoming) ? upcoming : []).filter((entry) => entry && !entry.admin);
   const moreComingLater = publicUpcoming.filter((entry) => !AREA_FOR_PARENT[entry.parent]);
+  const { pinnedIds, togglePin } = usePinnedReports(pages, pinnedProp, onTogglePin);
 
   // Rendered report ids, shared across areas and status groups: a page registered under two
-  // areas (or listed twice) still appears exactly once, under the first area in registry order.
+  // areas (or listed twice) still appears exactly once, under the first area in area order.
   const rendered = new Set();
   const takeForArea = (list, areaId) => list
     .filter((page) => page.area === areaId && !rendered.has(page.id))
-    .sort(byOrder)
+    .sort((a, b) => compareForArea(areaId, a, b))
     .map((page) => {
       rendered.add(page.id);
       return page;
     });
 
+  const areaReportCount = (areaId) => new Set(
+    reportPages.filter((page) => page.area === areaId).map((page) => page.id),
+  ).size;
+
   return (
     <section className="page-panel panel library" aria-label="Reports library">
-      <style>{`${styles}${STATUS_STYLES}`}</style>
-      <p className="eyebrow">Report library</p>
-      <h1>Reports</h1>
-      <p className="muted library-intro">Reports available in each area. Whether data is available for your selection is shown in the report. Held and upcoming routes are listed separately and are never counted as available.</p>
+      <style>{styles}</style>
+      <div className="library-head">
+        <div>
+          <p className="eyebrow">Report library</p>
+          <h1>Reports</h1>
+          <p className="muted library-intro">Reports available in each area. Whether data is available for your selection is shown in the report. Held and upcoming routes are listed separately and are never counted as available.</p>
+        </div>
+        <button type="button" className="library-find" onClick={() => openSearch(onSearch)}>
+          <LineIcon name="search" />
+          <span>Find a report</span>
+        </button>
+      </div>
+
+      <div className="library-tiles" role="group" aria-label="Business areas">
+        {orderedAreas.map((area) => {
+          const count = areaReportCount(area.id);
+          return (
+            <button type="button" key={area.id}
+              className={`panel library-tile library-tile-${area.id}`}
+              onClick={() => onNavigate?.(area.id)}>
+              <span className="library-tile-icon" aria-hidden="true"><LineIcon name={AREA_ICON[area.id] ?? 'folder'} /></span>
+              <strong>{area.name}</strong>
+              <small>{area.blurb}</small>
+              <span className="library-tile-count">{count} report{count === 1 ? '' : 's'} <LineIcon name="right" className="library-ico library-ico-small" /></span>
+            </button>
+          );
+        })}
+      </div>
+
       <div className="library-areas">
         {orderedAreas.map((area) => {
           const reports = takeForArea(available, area.id);
           const heldReports = takeForArea(held, area.id);
           const upcomingReports = takeForArea(upcomingRegistered, area.id);
           const comingLater = publicUpcoming.filter((entry) => AREA_FOR_PARENT[entry.parent] === area.id);
+          const iconName = AREA_ICON[area.id] ?? 'folder';
           return (
             <article className="panel library-area-card" key={area.id} aria-labelledby={`library-area-${area.id}`}>
               <header className="library-area-heading">
-                <span className="library-area-icon" aria-hidden="true">{area.icon ?? '▤'}</span>
-                <div>
+                <span className="library-area-icon" aria-hidden="true"><LineIcon name={iconName} /></span>
+                <div className="library-area-title">
                   <h2 id={`library-area-${area.id}`}>{area.name}</h2>
                   <p className="muted library-area-blurb">{area.blurb}</p>
                 </div>
@@ -162,20 +458,27 @@ export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNaviga
               </header>
               <h3 className="library-status-heading" id={`library-available-${area.id}`}>Report available</h3>
               {reports.length ? (
-                <ul className="library-reports" aria-labelledby={`library-available-${area.id}`}>
+                <ul className="library-report-list" aria-labelledby={`library-available-${area.id}`}>
                   {reports.map((page) => {
                     const definition = REPORT_DEFINITIONS[page.id];
+                    const question = REPORT_QUESTIONS[page.id];
+                    const titleId = `library-title-${area.id}-${page.id}`;
                     return (
-                      <li key={page.id}>
-                        {/* No aria-label: the accessible name is the visible title + definition, as axe label-content-name-mismatch requires (UI-20D fix). */}
-                        <button type="button" className="report-card library-report"
-                          onClick={() => onNavigate?.(page.id, { focusReportHeading: true })}>
-                          <span className="library-report-copy">
-                            <strong>{page.title}</strong>
-                            {definition && <small>{definition}</small>}
-                          </span>
-                          <span aria-hidden="true">→</span>
-                        </button>
+                      <li key={page.id} className="library-report-row">
+                        {/* No aria-label: the accessible name is the visible title + question/definition, as axe label-content-name-mismatch requires (UI-20D fix). */}
+                        <div className="library-reports">
+                          <button type="button" className="library-report"
+                            onClick={() => onNavigate?.(page.id, { focusReportHeading: true })}>
+                            <span className="library-glyph" aria-hidden="true"><LineIcon name={iconName} /></span>
+                            <span className="library-report-copy">
+                              <strong id={titleId}>{page.title}</strong>
+                              {question && <small className="library-report-question">{question}</small>}
+                              {definition && <small className="library-report-definition">{definition}</small>}
+                            </span>
+                          </button>
+                        </div>
+                        <PinButton id={page.id} title={page.title} pinned={pinnedIds.includes(page.id)}
+                          onTogglePin={togglePin} describedBy={titleId} />
                       </li>
                     );
                   })}
@@ -184,22 +487,132 @@ export function ReportsLibrary({ pages = [], areas = [], upcoming = [], onNaviga
                 <p className="muted library-empty">No reports available in this area yet.</p>
               )}
               <StatusReportList id={`library-held-${area.id}`} heading="Held" statusKey="held"
-                pages={heldReports} onNavigate={onNavigate} />
+                pages={heldReports} onNavigate={onNavigate} pinnedIds={pinnedIds} onTogglePin={togglePin} />
               <StatusReportList id={`library-upcoming-${area.id}`} heading="Upcoming" statusKey="upcoming"
-                pages={upcomingReports} onNavigate={onNavigate} />
+                pages={upcomingReports} onNavigate={onNavigate} pinnedIds={pinnedIds} onTogglePin={togglePin} />
               <ComingLaterList entries={comingLater} onNavigate={onNavigate} />
             </article>
           );
         })}
       </div>
+
       {moreComingLater.length > 0 && (
-        <section className="library-more" aria-label="More coming later">
+        <section className="panel library-more" aria-label="Additional views">
+          <div className="library-more-head">
+            <h2>Additional views</h2>
+            <p className="muted">Operations and reporting tools that are listed here until their data and views are published.</p>
+          </div>
           <details className="library-coming-later">
             <summary>More coming later</summary>
-            <UpcomingLinks entries={moreComingLater} onNavigate={onNavigate} />
+            <div className="library-more-groups">
+              {['operations', 'reports'].map((parent) => {
+                const entries = moreComingLater.filter((entry) => entry.parent === parent);
+                if (!entries.length) return null;
+                return (
+                  <div className="library-more-group" key={parent}>
+                    <p className="library-more-group-title">{parent === 'operations' ? 'Operations' : 'Reporting tools'}</p>
+                    <UpcomingLinks entries={entries} onNavigate={onNavigate} />
+                  </div>
+                );
+              })}
+              {moreComingLater.some((entry) => !['operations', 'reports'].includes(entry.parent)) && (
+                <div className="library-more-group">
+                  <p className="library-more-group-title">Other</p>
+                  <UpcomingLinks
+                    entries={moreComingLater.filter((entry) => !['operations', 'reports'].includes(entry.parent))}
+                    onNavigate={onNavigate} />
+                </div>
+              )}
+            </div>
           </details>
         </section>
       )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// My favourites (`#/favourites`, entry component for the shell integration owner)
+// ---------------------------------------------------------------------------
+function QuickReportRow({ page, pinned, onTogglePin, onOpen, idPrefix }) {
+  const question = REPORT_QUESTIONS[page.id];
+  const iconName = AREA_ICON[page.area] ?? 'folder';
+  const titleId = `${idPrefix}-title-${page.id}`;
+  return (
+    <div className="library-quick-row">
+      <button type="button" className="library-quick" onClick={() => onOpen(page.id)}>
+        <span className="library-glyph" aria-hidden="true"><LineIcon name={iconName} /></span>
+        <span className="library-quick-copy">
+          <strong id={titleId}>{page.title}</strong>
+          {question && <small>{question}</small>}
+        </span>
+      </button>
+      <PinButton id={page.id} title={page.title} pinned={pinned} onTogglePin={onTogglePin}
+        describedBy={titleId} />
+    </div>
+  );
+}
+
+export function FavouritesPage({
+  pages = [], onNavigate, onFindReports, pinnedIds: pinnedProp, onTogglePin,
+}) {
+  const reportPages = (Array.isArray(pages) ? pages : []).filter((page) => page?.kind === 'report');
+  const pagesById = new Map(reportPages.map((page) => [page.id, page]));
+  const { pinnedIds, togglePin } = usePinnedReports(pages, pinnedProp, onTogglePin);
+  const recentIds = useRecentReports(pages);
+  const pinnedPages = pinnedIds.map((id) => pagesById.get(id)).filter(Boolean);
+  const recentPages = recentIds.map((id) => pagesById.get(id)).filter(Boolean);
+
+  const findReports = () => {
+    if (typeof onFindReports === 'function') { onFindReports(); return; }
+    if (typeof onNavigate === 'function') { onNavigate('reports'); return; }
+    if (typeof window !== 'undefined') window.location.hash = '#/reports';
+  };
+  const openReport = (id) => {
+    if (typeof onNavigate === 'function') { onNavigate(id, { focusReportHeading: true }); return; }
+    if (typeof window !== 'undefined') window.location.hash = `#/report/${encodeURIComponent(id)}`;
+  };
+
+  return (
+    <section className="page-panel panel library favourites" aria-label="My favourites">
+      <style>{styles}</style>
+      <div className="favourites-head">
+        <div>
+          <p className="eyebrow">Workspace</p>
+          <h1>My favourites</h1>
+          <p className="muted">Pin the reports you use most, then pick them up with your recently viewed reports.</p>
+        </div>
+        <button type="button" className="library-find favourites-find" onClick={findReports}>
+          <LineIcon name="search" />
+          <span>Find reports</span>
+        </button>
+      </div>
+
+      <div className="favourites-grid">
+        <section className="panel favourites-panel" aria-labelledby="favourites-pinned-heading">
+          <h2 id="favourites-pinned-heading">Pinned reports</h2>
+          <p className="muted favourites-sub">Use the star on any report to add it here.</p>
+          {pinnedPages.length ? pinnedPages.map((page) => (
+            <QuickReportRow key={page.id} page={page} pinned onTogglePin={togglePin} onOpen={openReport}
+              idPrefix="favourites-pinned" />
+          )) : (
+            <button type="button" className="library-empty-link" onClick={findReports}>
+              <span className="library-glyph" aria-hidden="true"><LineIcon name="star" /></span>
+              <span><strong>Browse all reports</strong><small>Choose from five business areas</small></span>
+            </button>
+          )}
+        </section>
+
+        <section className="panel favourites-panel" aria-labelledby="favourites-recent-heading">
+          <h2 id="favourites-recent-heading">Recently viewed</h2>
+          {recentPages.length ? recentPages.map((page) => (
+            <QuickReportRow key={page.id} page={page} pinned={pinnedIds.includes(page.id)}
+              onTogglePin={togglePin} onOpen={openReport} idPrefix="favourites-recent" />
+          )) : (
+            <p className="muted favourites-empty">Reports appear here after you open them.</p>
+          )}
+        </section>
+      </div>
     </section>
   );
 }

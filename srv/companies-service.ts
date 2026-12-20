@@ -1,6 +1,6 @@
 import cds from '@sap/cds';
 import { ROLES, accessMode, roleOf, rolesFor } from './access.ts';
-import { chosenCompanies, companyNames } from './scope.ts';
+import { chosenCompanies, companyCurrencies, companyNames } from './scope.ts';
 
 // The four dashboard role names in hierarchy order, as rolesFor orders them.
 const DASH_ROLES = ROLES.map((role) => `DASH_${role[0].toUpperCase()}${role.slice(1)}`);
@@ -15,11 +15,17 @@ export default class CompaniesService extends (cds as any).ApplicationService {
       // live version that changed last, of whichever measure. T001 is the same company list for every measure.
       const [live] = await db.run(SELECT.from('jod.mart.Active').orderBy('changed_at desc').limit(1));
       let names = new Map<string, string>();
+      let currencies = new Map<string, string>();
       if (live) {
         const [batch] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: live.measure, version: live.version }));
         names = await companyNames(db, req.user, batch.load_id);
+        currencies = await companyCurrencies(db, batch.load_id);
       }
-      return codes.map((code) => ({ code, name: names.get(code) ?? null }));
+      return codes.map((code) => ({
+        code,
+        name: names.get(code) ?? null,
+        currency: currencies.get(code) ?? null,
+      }));
     });
     // The caller's own roles, resolved the way the rest of the app resolves them. In table mode the
     // sign-in's claimed roles count for nothing: the role is read from the access table and mapped

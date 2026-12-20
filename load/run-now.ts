@@ -21,6 +21,7 @@ import { buildOpenCommitmentFromLoad } from '../srv/core-open-commitment.ts';
 import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitment-publish.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
+import { fiControlGaps } from '../srv/measures/downPaymentChains.ts';
 import { buildReceived } from '../srv/core-received.ts';
 import { publishReceived, recordReceivedExceptions, stageReceived } from '../srv/received-publish.ts';
 import { buildCommitted } from '../srv/core-committed.ts';
@@ -218,9 +219,18 @@ export const JOBS: Job[] = [
       if (uncovered.length) throw new Error(`No FI totals for company: ${uncovered.join(', ')}`);
       const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls });
       // A real load whose chain amounts differ from the FI totals does not go live. A synthetic load only shows the difference.
+      // A real load also refuses a group with no control for K or J (not a verified zero) and FI money outside every group,
+      // before staging, so no version is staged and the active one cannot move.
       const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));
       const differing = calculated.groups.filter((g) => g.reconciliation.verdict === 'mismatch').map((g) => `${g.company}/${g.currency}`);
-      if (load?.source !== 'synthetic' && differing.length) throw new Error(`DPC FI totals differ for: ${differing.join(', ')}`);
+      const gaps = fiControlGaps(calculated.groups, fi_controls);
+      if (load?.source !== 'synthetic') {
+        const problems: string[] = [];
+        if (differing.length) problems.push(`DPC FI totals differ for: ${differing.join(', ')}`);
+        if (gaps.missing.length) problems.push(`No FI control for down-payment chains: ${gaps.missing.join(', ')}`);
+        if (gaps.unmatched.length) problems.push(`FI control has money with no down-payment group: ${gaps.unmatched.join(', ')}`);
+        if (problems.length) throw new Error(problems.join('; '));
+      }
       return stageDpc(db, load_id, { ...calculated, windows, source_counts }, { run_id: c.run_id });
     },
   },

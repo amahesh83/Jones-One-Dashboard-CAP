@@ -500,6 +500,7 @@ function Page({ view }) {
         ariaLabel="Purchase order counts"
         eyebrow="Procurement / report"
         definition={PO_COUNTS_NOTES.definition}
+        question="How many orders and lines were placed?"
         calculation={calculationLines(PO_COUNTS_NOTES)}
         scopeBar={<AppliedScope view={view} data={data} />}
         headline={<Headline data={data} error={error} slice={slice} />}

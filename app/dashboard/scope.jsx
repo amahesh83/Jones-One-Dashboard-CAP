@@ -7,11 +7,42 @@
 // currency; Group EUR is unavailable until an approved server-side
 // conversion contract exists; Document currency is only offered inside
 // individual reports; nothing is converted or summed here.
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import {
+  GROUP_EUR,
+  companyMatches,
+  countByCurrency,
+  validIsoDate,
+} from './contracts.js';
 
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const FY2025_FROM = '2025-01-01';
 const FY2025_TO = '2025-12-31';
+
+function currencyCountText(companies, chosen, all) {
+  if (!Array.isArray(companies) || !companies.some((company) => company.currency)) return '';
+  const list = all ? companies : companies.filter((company) => chosen.includes(company.code));
+  const counts = countByCurrency(list);
+  if (counts.length === 0) return 'Selected by ISO currency: none selected';
+  return `Selected by ISO currency: ${counts.map(({ currency, count }) => `${currency} ${count}`).join(' · ')}`;
+}
+
+function CompanyOption({ company, checked, disabled, onChange, describedBy }) {
+  return (
+    <>
+      <label className="scope-option">
+        <input type="checkbox" checked={checked} disabled={disabled} onChange={onChange}
+          aria-describedby={describedBy} />
+        <span>
+          {company.code}{company.name ? ` · ${company.name}` : ''}
+          {company.currency && <> <span className="company-iso" aria-hidden="true">· {company.currency}</span></>}
+        </span>
+      </label>
+      {company.currency && (
+        <span id={describedBy} className="visually-hidden">Local currency {company.currency}</span>
+      )}
+    </>
+  );
+}
 
 function periodPresetOf(from, to) {
   if (!from && !to) return 'All dates';
@@ -37,17 +68,6 @@ export function scopeDraftFromView(view) {
   };
 }
 
-function validIsoDate(value) {
-  const match = ISO_DATE.exec(value);
-  if (!match) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}
-
 export function dateRangeError(from, to) {
   if (!from && !to) return '';
   if (!from || !to) return 'Enter both From and To dates, or leave both empty.';
@@ -63,7 +83,7 @@ export function currencySummary(view, meta) {
   const mode = view?.currency === 'document' ? 'document' : 'company';
   const context = meta?.context ?? 'general';
   const modes = meta?.currencyModes ?? ['DOCUMENT', 'LOCAL'];
-  const groupReason = 'Group EUR unavailable: no approved server-side conversion contract is available; amounts are never converted or combined in the browser.';
+  const groupReason = GROUP_EUR.reason;
   if (context === 'report') {
     if (modes.length === 0) {
       return { value: 'Not applied — this report has no currency amounts', note: groupReason };
@@ -170,6 +190,7 @@ export function CompanyPicker({
   const [formError, setFormError] = useState('');
   const errorId = useId();
   const groupReasonId = useId();
+  const describedPrefix = useId();
   const draft = draftProp ?? internal;
   const context = meta?.context ?? 'general';
   const allowDocument = context === 'report' && (meta?.currencyModes ?? []).includes('DOCUMENT');
@@ -179,11 +200,8 @@ export function CompanyPicker({
   const to = draft.to ?? '';
   const dateError = formError || dateRangeError(from, to);
   const currency = draft.currency === 'document' && allowDocument ? 'document' : 'company';
-  const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? companies.filter((company) =>
-      company.code.toLowerCase().includes(needle) || (company.name ?? '').toLowerCase().includes(needle))
-    : companies;
+  const visible = companies.filter((company) => companyMatches(company, query));
+  const currencyText = currencyCountText(companies, chosen, all);
 
   function update(patch) {
     const next = { ...draft, ...patch };
@@ -229,14 +247,19 @@ export function CompanyPicker({
         {visible.length ? (
         <div className="company-list">
           {visible.map((company) => (
-            <label className="scope-option" key={company.code}>
-              <input type="checkbox" disabled={all} checked={all || chosen.includes(company.code)}
-                onChange={() => toggle(company.code)} />
-              <span>{company.code}{company.name ? ` · ${company.name}` : ''}</span>
-            </label>
+            <Fragment key={company.code}>
+              <CompanyOption
+                company={company}
+                disabled={all}
+                checked={all || chosen.includes(company.code)}
+                onChange={() => toggle(company.code)}
+                describedBy={company.currency ? `${describedPrefix}-${company.code}` : undefined}
+              />
+            </Fragment>
           ))}
         </div>
         ) : <p className="company-search-empty">No matching companies</p>}
+        {currencyText && <p className="filter-hint" role="status">{currencyText}</p>}
       </fieldset>
       <fieldset className="date-options">
         <legend>Period</legend>
@@ -308,6 +331,7 @@ function FilterDialog({
   const titleId = useId();
   const errorId = useId();
   const groupReasonId = useId();
+  const describedPrefix = useId();
   const context = meta?.context ?? 'general';
   const allowDocument = context === 'report' && (meta?.currencyModes ?? []).includes('DOCUMENT');
   const chosen = draft.chosen ?? [];
@@ -320,12 +344,9 @@ function FilterDialog({
   const currency = draft.currency === 'document' && allowDocument ? 'document' : 'company';
   const dateError = period === 'Custom' ? dateRangeError(from, to) : '';
   const shownError = dateError || formError;
-  const needle = query.trim().toLowerCase();
   const list = Array.isArray(companies) ? companies : [];
-  const visible = needle
-    ? list.filter((company) =>
-      company.code.toLowerCase().includes(needle) || (company.name ?? '').toLowerCase().includes(needle))
-    : list;
+  const visible = list.filter((company) => companyMatches(company, query));
+  const currencyText = currencyCountText(list, chosen, all);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -408,20 +429,33 @@ function FilterDialog({
               ? <p role="status" className="muted">Loading company codes…</p>
               : (
                 <>
+                  <div className="filter-dialog-modes">
+                    <span className="muted" role="status">
+                      {all ? `All ${list.length} accessible companies selected` : `${chosen.length} of ${list.length} selected`}
+                    </span>
+                    {!all && chosen.length > 0 && (
+                      <button type="button" className="btn ghost sm" onClick={() => update({ chosen: [] })}>Clear</button>
+                    )}
+                  </div>
                   <label className="filter-dialog-search">
                     <span className="visually-hidden">Search companies</span>
                     <input ref={searchRef} aria-label="Search companies" type="search"
-                      placeholder="Search company code or name" value={query}
+                      placeholder="Search company code, name or ISO currency" value={query}
                       onChange={(event) => setQuery(event.target.value)} />
                   </label>
+                  {currencyText && <p className="filter-hint" role="status">{currencyText}</p>}
                   {visible.length ? (
                     <div className="company-list filter-company-list" role="group" aria-label="Companies">
                       {visible.map((company) => (
-                        <label className="scope-option" key={company.code}>
-                          <input type="checkbox" disabled={all} checked={all || chosen.includes(company.code)}
-                            onChange={() => toggle(company.code)} />
-                          <span>{company.code}{company.name ? ` · ${company.name}` : ''}</span>
-                        </label>
+                        <Fragment key={company.code}>
+                          <CompanyOption
+                            company={company}
+                            disabled={all}
+                            checked={all || chosen.includes(company.code)}
+                            onChange={() => toggle(company.code)}
+                            describedBy={company.currency ? `${describedPrefix}-${company.code}` : undefined}
+                          />
+                        </Fragment>
                       ))}
                     </div>
                   ) : <p className="company-search-empty">No matching companies</p>}

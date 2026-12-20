@@ -115,3 +115,117 @@ export function sliceMonthRange(month) {
     to: `${month}-${String(lastDay).padStart(2, '0')}`,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Shared report drill/slice helpers (Jones One target, section 7).
+// Pure functions only: no imports, React or browser globals.
+// ---------------------------------------------------------------------------
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/** Human label for a YYYY-MM month slice; invalid input returns ''. */
+export function sliceMonthLabel(month) {
+  if (typeof month !== 'string' || !MONTH_PATTERN.test(month)) return '';
+  const [year, monthText] = month.split('-');
+  return `${MONTH_NAMES[Number(monthText) - 1]} ${year}`;
+}
+
+export const SLICE_LABELS = Object.freeze({
+  month: 'Month',
+  company: 'Company',
+  basis: 'Basis',
+  currency: 'Currency',
+  origin: 'Origin',
+  bucket: 'Category',
+  ageGroup: 'Age group',
+});
+
+const SLICE_VALUE_LABELS = Object.freeze({
+  basis: { DOCUMENT: 'Document', LOCAL: 'Local' },
+  origin: { PO: 'PO', NON_PO: 'No PO' },
+});
+
+/** Display text for one valid slice value. */
+export function sliceValueLabel(key, value) {
+  if (key === 'month') {
+    const label = sliceMonthLabel(value);
+    return label || value;
+  }
+  return SLICE_VALUE_LABELS[key]?.[value] ?? value;
+}
+
+/**
+ * Removable chip descriptors for the valid slice dimensions present, in
+ * SLICE_KEYS order: [{ key, label, value, display, text }]. Invalid or unknown
+ * keys are left out, matching parseSlice/serializeSlice.
+ */
+export function describeSlice(value) {
+  if (!value || typeof value !== 'object') return [];
+  const chips = [];
+  for (const key of SLICE_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    const item = value[key];
+    if (!validators.get(key)(item)) continue;
+    const label = SLICE_LABELS[key] ?? key;
+    const display = sliceValueLabel(key, item);
+    chips.push({ key, label, value: item, display, text: `${label}: ${display}` });
+  }
+  return chips;
+}
+
+/** One-line summary of the applied slice, e.g. "Company: S001 · Currency: EUR". */
+export function sliceSummary(value) {
+  return describeSlice(value).map((chip) => chip.text).join(' · ');
+}
+
+/**
+ * Combine two slices: patch values win, invalid values are dropped and valid
+ * base values are kept, in SLICE_KEYS order. Used when a chart click narrows
+ * an existing slice.
+ */
+export function mergeSlice(base, patch) {
+  const left = base && typeof base === 'object' ? base : {};
+  const right = patch && typeof patch === 'object' ? patch : {};
+  const internal = Object.create(null);
+  for (const key of SLICE_KEYS) {
+    const hasPatch = Object.prototype.hasOwnProperty.call(right, key) && validators.get(key)(right[key]);
+    const value = hasPatch
+      ? right[key]
+      : (Object.prototype.hasOwnProperty.call(left, key) && validators.get(key)(left[key]) ? left[key] : undefined);
+    if (value !== undefined) internal[key] = value;
+  }
+  return toPlainObject(internal);
+}
+
+/**
+ * Carry a source slice into a related report that supports only some keys.
+ * Returns { slice, dropped } where dropped lists the valid keys that were not
+ * compatible, so the UI can disclose the scope difference instead of silently
+ * discarding it.
+ */
+export function carrySlice(source, supportedKeys) {
+  const keep = new Set((Array.isArray(supportedKeys) ? supportedKeys : []).filter((key) => SLICE_KEYS.includes(key)));
+  const internal = Object.create(null);
+  const dropped = [];
+  if (source && typeof source === 'object') {
+    for (const key of SLICE_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
+      if (!validators.get(key)(source[key])) continue;
+      if (keep.has(key)) internal[key] = source[key];
+      else dropped.push(key);
+    }
+  }
+  return { slice: toPlainObject(internal), dropped };
+}
+
+// Opaque server-validated identity for a supported full-page detail target.
+// Same URL-safe alphabet as ageGroup: 1 to 512 characters, never a free-text
+// query fragment or an internal identifier invented in the browser.
+export const DETAIL_KEY_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
+
+export function isValidDetailKey(value) {
+  return typeof value === 'string' && DETAIL_KEY_PATTERN.test(value);
+}

@@ -135,7 +135,13 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
   await page.waitForFunction(() => {
     const tab = globalThis.document.querySelector('.report-frame .tab.active');
-    return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
+    if (!tab || globalThis.document.documentElement.dataset.theme !== 'dark') return false;
+    const probe = globalThis.document.createElement('span');
+    probe.style.color = 'var(--text)';
+    globalThis.document.body.appendChild(probe);
+    const expected = globalThis.getComputedStyle(probe).color;
+    probe.remove();
+    return globalThis.getComputedStyle(tab).color === expected;
   });
   expect(await violations(panel)).toEqual([]);
 });

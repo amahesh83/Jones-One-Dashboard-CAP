@@ -123,6 +123,9 @@ const adminStyles = `
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+/* Admin tables are read-only: keep row text on the theme colour at once
+   instead of the shared clickable-row colour transition. */
+.admin-hub .data-table tbody tr { transition: none; }
 .admin-hub .btn {
   display: inline-flex;
   align-items: center;
@@ -210,7 +213,7 @@ const adminStyles = `
   font-weight: 600;
 }
 .admin-hub-band small { color: var(--ad-sub); font-size: .8rem; font-weight: 400; }
-.admin-hub-nav { display: grid; gap: 12px; min-width: 0; }
+.admin-hub-nav { display: grid; gap: 12px; min-width: 0; padding: 0; }
 .admin-hub-tabs {
   display: flex;
   align-items: center;
@@ -260,6 +263,7 @@ const adminStyles = `
 .admin-hub-list button {
   display: inline-flex;
   align-items: center;
+  width: auto;
   min-height: 36px;
   padding: 6px 12px;
   border: 1px solid var(--ad-line);
@@ -274,6 +278,7 @@ const adminStyles = `
   transition: none;
 }
 .admin-hub-list button:hover { background: var(--ad-mist); color: var(--ad-blue); }
+.admin-hub .admin-hub-list button:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .admin-hub-content { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 0; }
 .admin-hub .admin-hub-content { padding: 0; }
 .admin-hub-content > p { margin-bottom: 0; }

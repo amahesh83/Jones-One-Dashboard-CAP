@@ -30,16 +30,32 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
 
-  // Unavailable workspace destinations expose their reason beyond the title,
-  // and the avatar falls back to the workspace initials when no name is returned.
+  // Enabled workspace destinations navigate to their routes and show the
+  // current-page state; the avatar falls back to workspace initials when no
+  // name is returned.
   const primaryNav = page.getByRole('navigation', { name: 'Primary' });
-  for (const label of ['Compare companies', 'My favourites']) {
-    const unavailable = primaryNav.getByRole('button', { name: new RegExp(label) });
-    await expect(unavailable).toBeDisabled();
-    await expect(unavailable).toHaveAttribute('aria-describedby', 'unavailable-nav-note');
+  const compareNav = primaryNav.getByRole('button', { name: 'Compare companies', exact: true });
+  const favouritesNav = primaryNav.getByRole('button', { name: 'My favourites', exact: true });
+  const overviewNav = primaryNav.getByRole('button', { name: 'Overview', exact: true });
+  for (const destination of [compareNav, favouritesNav]) {
+    await expect(destination).toBeEnabled();
+    await expect(destination).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(destination).not.toHaveAttribute('aria-describedby');
   }
-  await expect(page.locator('#unavailable-nav-note')).toContainText('later update');
+  await expect(page.locator('#unavailable-nav-note')).toHaveCount(0);
   await expect(page.locator('.avatar > span:first-child')).toHaveText('JO');
+  await compareNav.click();
+  await expect(page).toHaveURL(/#\/compare$/);
+  await expect(compareNav).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();
+  await favouritesNav.click();
+  await expect(page).toHaveURL(/#\/favourites$/);
+  await expect(favouritesNav).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'My favourites', exact: true, level: 1 })).toBeVisible();
+  await overviewNav.click();
+  await expect(page).toHaveURL(/#\/home$/);
+  await expect(overviewNav).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
 
   // Home has one filter entry: the compact filter bar, not a top-bar trigger.
   const filterBar = page.getByRole('region', { name: 'Report filters' });
@@ -720,6 +736,8 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await expect(primaryNav.getByRole('button', { name: 'Overview', exact: true })).toBeFocused();
   await expect(reportsNav).toBeVisible();
   await primaryNav.getByRole('button', { name: /^Action centre/ }).focus();
+  await page.keyboard.press('Tab');
+  await expect(primaryNav.getByRole('button', { name: 'My favourites', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(reportsNav.getByRole('button', { name: 'Procurement', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');

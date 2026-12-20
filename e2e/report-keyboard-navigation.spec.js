@@ -28,17 +28,23 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   await menuButton.press('Enter');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
 
-  // Opening the menu focuses the first workspace control, Overview. Disabled
-  // unavailable destinations are skipped by Tab; the report tree starts
+  // Opening the menu focuses the first workspace control, Overview. All four
+  // workspace destinations are enabled Tab stops; the report tree starts
   // collapsed, so each area offers its label then its Expand toggle.
   const overview = primary.getByRole('button', { name: 'Overview', exact: true });
+  const compareNav = primary.getByRole('button', { name: 'Compare companies', exact: true });
   const actionCentre = primary.getByRole('button', { name: /^Action centre/ });
+  const favouritesNav = primary.getByRole('button', { name: 'My favourites', exact: true });
   const procurement = reports.getByRole('button', { name: 'Procurement', exact: true });
   const procurementToggle = reports.getByRole('button', { name: /^(?:Expand|Collapse) Procurement reports$/ });
   const poOverview = reports.getByRole('button', { name: 'PO Overview', exact: true });
   await expect(overview).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(compareNav).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(actionCentre).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(favouritesNav).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(procurement).toBeFocused();
   await page.keyboard.press('Tab');
@@ -81,7 +87,11 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   await menuButton.press('Enter');
   await expect(overview).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(compareNav).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(actionCentre).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(favouritesNav).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(procurement).toBeFocused();
   await page.keyboard.press('Tab');

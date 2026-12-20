@@ -589,6 +589,39 @@ test('1440x900 fits four indicator cards and 1024/390 stack cleanly without page
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 });
 
+test('Compare all expands the full inline comparison and Back restores the five-company view', async ({ page }) => {
+  const manyCompanies = [
+    { code: 'S001', name: 'Synthetic Company 01', currency: 'JPY' },
+    { code: 'S002', name: 'Synthetic Company 02', currency: 'BHD' },
+    { code: 'S003', name: 'Synthetic Company 03', currency: 'JPY' },
+    { code: 'S004', name: 'Synthetic Company 04', currency: 'BHD' },
+    { code: 'S005', name: 'Synthetic Company 05', currency: 'JPY' },
+    { code: 'S006', name: 'Synthetic Company 06', currency: 'BHD' },
+    { code: 'S007', name: 'Synthetic Company 07', currency: 'JPY' },
+  ];
+  await routes(page, { companyRows: manyCompanies });
+  await openHome(page, { all: true });
+  const performance = page.getByRole('region', { name: 'Company performance' });
+  await expect(performance).toBeVisible();
+  await expect(performance.locator('tbody tr')).toHaveCount(5);
+  await performance.getByRole('button', { name: 'Compare all' }).click();
+  // The comparison opens inline inside Home; it never dead-ends at not-found.
+  const comparison = page.getByRole('region', { name: 'Compare companies' });
+  await expect(comparison).toBeVisible();
+  await expect(comparison.locator('tbody tr')).toHaveCount(7);
+  await expect(comparison).toContainText('Comparison of all 7 selected companies');
+  await expect(comparison).toContainText('Comparison view');
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toHaveCount(0);
+  expect(await page.evaluate(() => globalThis.location.hash)).not.toContain('compare');
+  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  const back = comparison.getByRole('button', { name: 'Back to five companies' });
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(page.getByRole('region', { name: 'Company performance' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Company performance' }).locator('tbody tr')).toHaveCount(5);
+  await expect(page.getByRole('region', { name: 'Compare companies' })).toHaveCount(0);
+});
+
 test('Fixed destinations and area links preserve working navigation', async ({ page }) => {
   await routes(page);
   await openHome(page);

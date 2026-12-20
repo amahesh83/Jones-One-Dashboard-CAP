@@ -79,6 +79,7 @@ export function HomePage({
   const [displaySettingsOpen, setDisplaySettingsOpen] = useState(false);
   const [coverageFocus, setCoverageFocus] = useState(undefined);
   const [drawerCompany, setDrawerCompany] = useState(null);
+  const [compareExpanded, setCompareExpanded] = useState(false);
   const customizeTrigger = useRef(null);
   const pendingMoveFocus = useRef(null);
   const statusRef = useRef(null);
@@ -120,6 +121,9 @@ export function HomePage({
     [data.fiscal.data, view],
   );
   const selectedCodes = explicitCodes(view);
+  useEffect(() => {
+    setCompareExpanded(false);
+  }, [view?.companies, view?.from, view?.to]);
   const onOpen = (target) => { if (typeof onNavigate === 'function') onNavigate(target); };
   const openScope = () => openScopeDialog(onOpenScope);
   const handleSelectCompany = (code) => {
@@ -256,9 +260,11 @@ export function HomePage({
           ) : (
             <PerformancePanel
               rows={performance.rows}
-              limit={5}
-              heading="Company performance"
+              limit={compareExpanded ? 0 : 5}
+              heading={compareExpanded ? 'Compare companies' : 'Company performance'}
               showCompareAll
+              compareAllExpanded={compareExpanded}
+              onCompareAllToggle={() => setCompareExpanded((value) => !value)}
               onOpen={onOpen}
               onOpenCompany={setDrawerCompany}
               onOpenCoverage={(code) => setCoverageFocus(code ?? null)}

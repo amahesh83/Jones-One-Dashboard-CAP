@@ -1023,24 +1023,34 @@ export function FinancialsPanel({
 // --- Company performance ---------------------------------------------------
 export function PerformancePanel({
   rows, limit = 5, heading = 'Company performance', subtitle,
-  showCompareAll = false, onOpen, onOpenCompany, onOpenCoverage, onOpenThresholds,
+  showCompareAll = false, compareAllExpanded = false, onCompareAllToggle,
+  onOpen, onOpenCompany, onOpenCoverage, onOpenThresholds,
   singleCompany = false, examineAll = false,
 }) {
   if (singleCompany) return null;
   const shown = limit ? rows.slice(0, limit) : rows;
+  const defaultSubtitle = compareAllExpanded
+    ? `Comparison of all ${rows.length} selected companies · rates, denominators and coverage · project forecast as of date not published`
+    : 'Compare rates across currencies · Project forecast as of date not published';
   return (
-    <section className="jo-panel jo-tablebox" role="region" aria-label={heading} data-panel="performance">
+    <section
+      className="jo-panel jo-tablebox"
+      role="region"
+      aria-label={heading}
+      data-panel="performance"
+      data-compare-view={compareAllExpanded ? 'all' : 'top-five'}
+    >
       <div className="jo-between jo-pad">
         <div>
           <h2>{heading}</h2>
-          <p className="jo-muted">
-            {subtitle ?? 'Compare rates across currencies · Project forecast as of date not published'}
-          </p>
+          <p className="jo-muted">{subtitle ?? defaultSubtitle}</p>
         </div>
         <div className="jo-actions">
-          {showCompareAll && (
-            <button type="button" className="jo-textbtn" onClick={() => onOpen?.('compare')}>
-              Compare all <Icon name="right" />
+          {showCompareAll && onCompareAllToggle && (
+            <button type="button" className={compareAllExpanded ? 'jo-btn' : 'jo-textbtn'}
+              onClick={onCompareAllToggle}>
+              {compareAllExpanded ? 'Back to five companies' : 'Compare all'}
+              {!compareAllExpanded && <Icon name="right" />}
             </button>
           )}
           <ThresholdsButton onClick={() => onOpenThresholds?.(true)} />
@@ -1118,8 +1128,9 @@ export function PerformancePanel({
       </div>
       <div className="jo-between jo-subbar">
         <small>
+          {compareAllExpanded ? 'Comparison view · ' : ''}
           Ordered by overdue count (not published; stable company code order) · showing {shown.length} of {rows.length} companies
-          {examineAll ? ' · Rates use each company’s own denominator; no percentage is averaged.' : ''}
+          {examineAll || compareAllExpanded ? ' · Rates use each company’s own denominator; no percentage is averaged.' : ''}
         </small>
         <span className="jo-meta">
           Illustration thresholds: {THRESHOLDS.overduePct}% overdue · {THRESHOLDS.directPct}% direct invoices · {THRESHOLDS.marginPp} pp margin decline — not policy.

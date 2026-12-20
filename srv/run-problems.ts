@@ -164,6 +164,12 @@ export const PROBLEM_CATALOGUE: Record<string, ProblemDef> = {
     fix: 'Configuration: remove the duplicate TCURF rate so exactly one rate is valid on that date, then build again.',
     owner: 'Configuration',
   },
+  zero_value_split: {
+    code: 'zero_value_split',
+    plain: 'A deleted purchase order line has one explicit zero account share beside positive shares, and its complete history proves there is no value to allocate.',
+    fix: 'No value is moved; the line stays visible as a data-quality exception. Check the account assignment in SAP (ME23N) if the split needs correcting.',
+    owner: 'SAP data',
+  },
   unclassified_fallback: {
     code: 'unclassified_fallback',
     plain: 'The build stopped with a problem that has no catalogue code yet.',

@@ -387,8 +387,12 @@ test('a deleted line with one explicit zero share and proven zero raw history bu
   assert.deepEqual(ledgerNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
     [['S001', 'zero_value_split', 1]]);
   const dataNotes = await db.run(cds.ql.SELECT.from('jod.core.DataNotes')
-    .where({ load_id, measure: 'allocation', outcome: 'LIST', reason: 'unclassified_fallback' }));
-  assert.deepEqual(dataNotes.map((n) => [n.company_code, Number(n.items)]), [['S001', 1]]);
+    .where({ load_id, measure: 'allocation', outcome: 'LIST', reason: 'zero_value_split' }));
+  assert.deepEqual(dataNotes.map((n) => [n.company_code, n.table_name, n.field_name, n.reason, Number(n.items)]),
+    [['S001', 'EKKN', 'MENGE', 'zero_value_split', 1]]);
+  const fallbackNotes = await db.run(cds.ql.SELECT.from('jod.core.DataNotes')
+    .where({ load_id, measure: 'allocation', reason: 'unclassified_fallback' }));
+  assert.deepEqual(fallbackNotes, [], 'the exception has its own code, not unclassified_fallback');
   for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
 });
 

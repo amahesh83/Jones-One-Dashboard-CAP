@@ -285,7 +285,7 @@ test('Paid is built, checked by class as well as by month, and published; a miss
 
   const without = await runNow(db, 'admin1', config(configuredControls({ paid })));
   assert.deepEqual([without.status, without.measures[0].status], ['failed', 'build-failed']);
-  assert.match(without.measures[0].problem, /Paid class count or signed amount controls differ/);
+  assert.match(without.measures[0].problem, /No Paid class controls from the source/);
   assert.equal(await activeVersion(db, 'paid'), null);
 
   const result = await runNow(db, 'admin1', config(withClasses));

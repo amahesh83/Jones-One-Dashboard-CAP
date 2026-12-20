@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { switchTheme } from './theme-readiness.js';
 
 const VERSION = 12;
 const LONG_AMOUNT = '12345678901234567890.123456';
@@ -175,11 +176,7 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   await page.screenshot({ path: 'test-results/commitment-ageing-desktop.png' });
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') {
-      await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-      await page.waitForFunction(() => {
-        const tab = globalThis.document.querySelector('.report-frame .tab.active');
-        return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
-      });
+      await switchTheme(page, 'dark');
     }
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 }); expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -464,4 +461,105 @@ test('Coverage and Groups sort on the server with allow-listed tie-breaks, aria-
   await groups.getByRole('button', { name: 'Open commitment' }).click();
   await descending;
   await expect(groups.getByRole('columnheader', { name: 'Open commitment' })).toHaveAttribute('aria-sort', 'descending');
+});
+
+test('Commitment Ageing report shell: back link, star, definition, question, coverage, basis and filters, figure, export and Continue exploring', async ({ page }) => {
+  const mock = await mockAgeing(page);
+  await openAgeing(page);
+  const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+
+  await expect(panel.getByRole('link', { name: /Back to Procurement/ })).toHaveAttribute('href', '#/area/procurement');
+  await expect(panel.getByRole('button', { name: 'Pin Commitment Ageing' })).toHaveAttribute('aria-pressed', 'false');
+  await panel.getByRole('button', { name: 'Pin Commitment Ageing' }).click();
+  await expect(panel.getByRole('button', { name: 'Unpin Commitment Ageing' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => JSON.parse(globalThis.localStorage.getItem('jod-pinned-reports')))).toContain('commitment-ageing');
+  await panel.getByRole('button', { name: 'Unpin Commitment Ageing' }).click();
+
+  await expect(panel.getByText(/As-of snapshot · 2026-12-10/)).toBeVisible();
+  await expect(panel.getByText(/Published data · version 12/)).toBeVisible();
+  await expect(panel.getByRole('heading', { level: 2, name: 'Which commitments have been open the longest?' })).toBeVisible();
+  await expect(panel.getByText(/a chart bar or filter re-queries Groups on the server/)).toBeVisible();
+  await expect(panel.getByText('As-of snapshot · dashboard dates not applied')).toBeVisible();
+  await expect(panel.getByText('Group EUR is unavailable', { exact: false })).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Definition' }).click();
+  const definition = page.getByRole('dialog', { name: 'Commitment Ageing' });
+  await expect(definition).toBeVisible();
+  await expect(definition.getByText('company code, basis, currency, category, bucket')).toBeVisible();
+  await expect(definition.getByText(/As-of snapshot · 2026-12-10/)).toBeVisible();
+  await expect(definition.getByText(/no approved server-side conversion contract exists/)).toBeVisible();
+  await definition.getByRole('button', { name: 'Close definition' }).click();
+  await expect(definition).toHaveCount(0);
+
+  await panel.getByRole('button', { name: '2 / 2 reporting' }).click();
+  const coverage = page.getByRole('dialog', { name: 'Report coverage' });
+  await expect(coverage).toBeVisible();
+  for (const code of ['S001', 'S002']) {
+    const item = coverage.getByRole('listitem').filter({ hasText: code });
+    await expect(item).toContainText('Published snapshot');
+    await expect(item).toContainText('As of 2026-12-10');
+  }
+  await expect(coverage.getByText(/never replaced by the host clock/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(coverage).toHaveCount(0);
+
+  await panel.getByRole('button', { name: 'S001, S002', exact: true }).click();
+  const scopeDialog = page.getByRole('dialog', { name: 'Report scope' });
+  await expect(scopeDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(scopeDialog).toHaveCount(0);
+
+  await expect(panel.getByRole('region', { name: 'Age bucket chart preview' })).toBeVisible();
+  const figure = panel.getByRole('figure', { name: 'Commitment Ageing figure' });
+  await expect(figure).toContainText('4 group rows loaded');
+  await expect(figure).toContainText('Snapshot version');
+  await expect(figure).toContainText('2026-12-10');
+  expect(await panel.locator('.report-frame-chart-pair > *').count()).toBe(2);
+  const resultCount = panel.locator('.report-frame-result-count');
+  await expect(resultCount).toContainText('Snapshot loaded rows: 4 age-bucket groups · 2 coverage rows');
+
+  const basis = panel.getByRole('group', { name: 'Currency basis' });
+  await expect(basis.getByRole('button', { name: 'All bases' })).toHaveAttribute('aria-pressed', 'true');
+  const documentFilter = page.waitForResponse((response) => response.url().includes('/odata/v4/commitment-ageing/Groups?')
+    && new URL(response.url()).searchParams.get('$filter')?.includes("basis eq 'DOCUMENT'"));
+  await basis.getByRole('button', { name: 'Document' }).click();
+  await documentFilter;
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.locator('.report-frame-slice-chip')).toContainText('DOCUMENT');
+  await expect(panel.getByRole('row', { name: `S001 DOCUMENT EUR PO 0-30 ${LONG_AMOUNT} 2` })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 LOCAL GBP NB 61-90/ })).toHaveCount(0);
+
+  const filters = panel.getByRole('group', { name: 'Commitment Ageing filters' });
+  const combinedFilter = page.waitForResponse((response) => {
+    if (!response.url().includes('/odata/v4/commitment-ageing/Groups?')) return false;
+    const filter = new URL(response.url()).searchParams.get('$filter') ?? '';
+    return filter.includes("basis eq 'DOCUMENT'") && filter.includes("currency eq 'EUR'");
+  });
+  await filters.getByLabel('Currency', { exact: true }).selectOption('EUR');
+  await combinedFilter;
+  await expect(panel.locator('.report-frame-slice-chip')).toContainText('DOCUMENT · EUR');
+  const filteredRead = mock.requests.filter(({ path, query }) => path.endsWith('/Groups') && query.get('$filter')?.includes("currency eq 'EUR'")).at(-1);
+  expect(filteredRead.query.get('expected_version')).toBe('12');
+  await expect(panel.getByRole('row', { name: `S001 DOCUMENT EUR PO 0-30 ${LONG_AMOUNT} 2` })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 DOCUMENT EUR PO 31-60 -12[.]340000 1/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 DOCUMENT EUR NB 0-30/ })).toHaveCount(0);
+
+  await panel.getByRole('button', { name: 'Clear slice filter' }).click();
+  await expect(panel.locator('.report-frame-slice-chip')).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: 'S001 LOCAL GBP NB 61-90 0.000000 1' })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  const exportMenu = panel.locator('details.commitment-ageing-export-menu');
+  await expect(exportMenu.locator('summary')).toHaveText(/Export/);
+  await exportMenu.locator('summary').click();
+  const exportCoverage = panel.getByRole('group', { name: 'Export Commitment Ageing coverage' });
+  await expect(exportCoverage.getByRole('button', { name: 'CSV' })).toBeVisible();
+  await expect(exportCoverage.getByRole('button', { name: 'Excel' })).toBeVisible();
+  await exportMenu.locator('summary').click();
+
+  const explore = panel.getByRole('region', { name: 'Continue exploring' });
+  const exploreLinks = explore.getByRole('link');
+  await expect(exploreLinks).toHaveCount(2);
+  await expect(exploreLinks.nth(0)).toHaveAttribute('href', '#/report/open-commitment');
+  await expect(exploreLinks.nth(1)).toHaveAttribute('href', '#/report/po-overview');
 });

@@ -24,6 +24,15 @@ function serviceError(error) {
   return error.message || 'The service request failed.';
 }
 
+// An action refusal comes from the service rule that stopped the change (for
+// example a self change, a non-named admin, or a company outside the admin's
+// own grants). Keep that reason instead of replacing it with a page-level
+// access message.
+function actionError(error) {
+  if (error.status === 401) return 'Your sign-in may have expired. Sign in again, then retry. No change was made.';
+  return error.message || 'The service refused the change. No change was made.';
+}
+
 async function read(url, signal) {
   const response = await fetch(url, { signal });
   let body;
@@ -164,7 +173,7 @@ function UserCard({ user, assigned, codes, companiesComplete, companiesRefreshin
     const report = (message) => { if (mounted.current) setNotice(message); };
     setBusy(operation); setError(null); setNotice(null);
     try { await action(report); }
-    catch (failure) { if (mounted.current) setError(`Could not save ${label} for ${user.user_id}: ${serviceError(failure)}`); }
+    catch (failure) { if (mounted.current) setError(`Could not save ${label} for ${user.user_id}: ${actionError(failure)}`); }
     finally { if (mounted.current) setBusy(null); }
   };
   const saveUser = () => run('user', 'role and sign-in status', (report) => onSaveUser(user, {
@@ -256,7 +265,7 @@ function AddUserForm({ users, complete, refreshStamp, onAdd }) {
     try {
       await onAdd({ user_id: userId, role, enabled }, report);
       if (mounted.current) setUserId('');
-    } catch (failure) { if (mounted.current) setError(`Could not add dashboard access: ${serviceError(failure)}`); }
+    } catch (failure) { if (mounted.current) setError(`Could not add dashboard access: ${actionError(failure)}`); }
     finally { if (mounted.current) setBusy(false); }
   };
   return <form className="card users-access-add" onSubmit={submit} aria-label="Add existing sign-in access">
@@ -329,7 +338,9 @@ function Page() {
       <p>Role and company changes are saved separately. The service validates every change and returns any refusal here.</p>
     </section>
     <div className="panel users-access-toolbar">
-      <div><h2>Users</h2><p>{directory.users.length} user rows loaded; this is not a directory total.</p></div>
+      <div><h2>Users</h2><p>{directory.loading
+        ? directory.users.length ? `Refreshing ${directory.users.length} loaded user rows…` : 'Loading user rows…'
+        : `${directory.users.length} user rows loaded; this is not a directory total.`}</p></div>
       <button type="button" className="btn" disabled={directory.loading || refreshBusy} onClick={refreshDirectory}>
         {refreshBusy ? 'Refreshing…' : 'Refresh users and access'}
       </button>

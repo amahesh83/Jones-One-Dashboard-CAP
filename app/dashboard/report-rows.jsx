@@ -6,11 +6,13 @@
 // The table never filters or sorts rows in the browser. Each query is its own
 // request; a changed scope, filter, sort or page aborts the old request and a
 // late response is ignored, so stale rows can never show against new state.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   DEFAULT_PAGE_SIZE,
   PAGE_SIZES,
   buildRowsQuery,
+  drillName,
+  filterLoadedRows,
   filterSummary,
   isAllowedField,
   normalizePage,
@@ -40,15 +42,31 @@ const ROWS_STYLES = `
 .report-rows-page-size { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .report-rows-page-size select { font: inherit; }
 .report-rows-error { color: var(--bad, var(--text)); }
+.report-rows-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.report-rows-search label { font-size: 11px; font-weight: 700; color: var(--muted); }
+.report-rows-search input { flex: 1 1 180px; min-width: 140px; max-width: 340px; }
+.report-rows-search-hint { font-size: 10px; color: var(--muted); }
+.report-rows-drill-cell { text-align: right; white-space: nowrap; }
+.report-rows-drill { white-space: nowrap; }
+.report-rows tbody tr[data-drillable="true"] { cursor: pointer; }
 /* The page owns the vertical scroll; horizontal scrolling is enabled only when
    the table genuinely overflows its region (or at phone widths). The column
-   headers stick to the top of the table region while the page scrolls. */
+   headers stick to the top of the table region while the page scrolls, and
+   the first column stays pinned while the table scrolls sideways. */
 .report-rows .report-rows-table-wrap { overflow-x: visible; overflow-y: visible; }
 .report-rows .report-rows-table-wrap.report-rows-scroll-x { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
 .report-rows .report-rows-table-wrap:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .report-rows .report-rows-table-wrap thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); box-shadow: inset 0 -1px 0 var(--border); }
+/* A horizontal scroll container computes overflow-y: visible to auto, so its
+   sticky header would offset from the wrapper instead of the viewport and
+   cover the first row. Keep horizontal pinning but drop the vertical offset
+   whenever the wrapper scrolls sideways. */
+.report-rows .report-rows-table-wrap.report-rows-scroll-x thead th { top: auto; }
+.report-rows .report-rows-table-wrap thead th:first-child { left: 0; z-index: 3; }
+.report-rows .report-rows-table-wrap tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid); }
 @media (max-width: 680px) {
   .report-rows .report-rows-table-wrap { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
+  .report-rows .report-rows-table-wrap thead th { top: auto; }
 }
 `;
 
@@ -105,7 +123,13 @@ export function ReportRows({
   onShowAllRows,
   pageSizes = PAGE_SIZES,
   defaultPageSize = DEFAULT_PAGE_SIZE,
+  loadedSearch = false,
+  searchPlaceholder = 'Search loaded rows',
+  drillLabel,
+  drillAriaLabel,
+  drillIdentifier,
 }) {
+  const searchId = `rows-search-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const controlledFilters = filters !== undefined;
   const [localFilters, setLocalFilters] = useState(() => sanitizeFilters(filters ?? {}, filterFields));
   const cleanFilters = sanitizeFilters(controlledFilters ? filters : localFilters, filterFields);
@@ -141,6 +165,10 @@ export function ReportRows({
   });
   const pageSize = normalizePageSize(pageState.size, pageSizes);
   const currentPage = paged && pageState.key === criteriaKey ? pageState.page : 0;
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    setSearch('');
+  }, [criteriaKey]);
 
   const blockedKey = blocked ? `blocked:${blockedMessage ?? ''}` : null;
   const url = blocked ? null : buildRowsQuery({
@@ -280,6 +308,16 @@ export function ReportRows({
     ? 'The data has changed since this view was loaded. Refresh to load the latest version.'
     : `${errorMessage}${active.error?.message ? `: ${active.error.message}` : ''}.`;
 
+  // Loaded-rows search is presentation only: it narrows the rows already on the
+  // current page and never queries the service or claims a complete search.
+  const searchActive = loadedSearch && search.trim() !== '';
+  const matchedRows = searchActive ? filterLoadedRows(active.rows, search, { columns }) : null;
+  const matchedSet = matchedRows ? new Set(matchedRows) : null;
+  const indexedRows = active.rows
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => !matchedSet || matchedSet.has(row));
+  const showDrill = Boolean(drillLabel && onOpenRow);
+
   return (
     <section className="report-rows" aria-label={ariaLabel}>
       <style>{ROWS_STYLES}</style>
@@ -324,10 +362,30 @@ export function ReportRows({
           </div>
         </form>
       )}
-      <p className="report-rows-note">
-        No free-text search: the service has no text-search contract for these rows. Filters and sorting
-        are sent to the server; rows are never filtered or sorted in the browser.
-      </p>
+      {loadedSearch ? (
+        <>
+          <div className="report-rows-search">
+            <label htmlFor={searchId}>Search loaded rows</label>
+            <input
+              id={searchId}
+              type="search"
+              value={search}
+              placeholder={searchPlaceholder}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            <span className="report-rows-search-hint">Searches only the rows loaded on this page; the service has no free-text search contract.</span>
+          </div>
+          <p className="report-rows-note">
+            Search loaded rows only: the service has no text-search contract for these rows. Filters and
+            sorting are sent to the server; searching narrows only the rows already loaded on the current page.
+          </p>
+        </>
+      ) : (
+        <p className="report-rows-note">
+          No free-text search: the service has no text-search contract for these rows. Filters and sorting
+          are sent to the server; rows are never filtered or sorted in the browser.
+        </p>
+      )}
       {blocked && <p role="status">{blockedMessage}</p>}
       {!blocked && (
         <div
@@ -361,19 +419,35 @@ export function ReportRows({
                     </th>
                   );
                 })}
+                {showDrill && <th scope="col">{drillLabel}</th>}
               </tr>
             </thead>
             <tbody>
-              {active.rows.map((row, index) => (
+              {indexedRows.map(({ row, index }) => (
                 <tr
                   key={rowKey ? rowKey(row, index) : index}
                   onClick={onOpenRow ? () => onOpenRow(row) : undefined}
+                  data-drillable={onOpenRow ? 'true' : undefined}
                 >
                   {columns.map((column) => (
                     <td key={column.key} className={column.amount ? 'amount' : undefined}>
                       {column.render ? column.render(row) : row[column.key]}
                     </td>
                   ))}
+                  {showDrill && (
+                    <td className="report-rows-drill-cell">
+                      <button
+                        type="button"
+                        className="linkish report-rows-drill"
+                        aria-label={typeof drillAriaLabel === 'function'
+                          ? drillAriaLabel(row)
+                          : drillName(drillLabel, row, drillIdentifier)}
+                        onClick={(event) => { event.stopPropagation(); onOpenRow(row); }}
+                      >
+                        View <span aria-hidden="true">›</span>
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -390,10 +464,18 @@ export function ReportRows({
         </p>
       )}
       {!blocked && active.status === 'ready' && (
-        <p className="report-rows-count" role="status">{countTextFor(info, paged)}</p>
+        <p className="report-rows-count" role="status">
+          {searchActive
+            ? `${indexedRows.length} of ${active.rows.length} loaded rows on page ${info.page + 1} match "${search.trim()}" — search loaded rows only${info.totalKnown ? `; selection total ${info.total} rows` : ''}`
+            : countTextFor(info, paged)}
+        </p>
       )}
-      {!blocked && active.status === 'ready' && active.rows.length === 0 && (
-        <p role="status">{emptyMessage}</p>
+      {!blocked && active.status === 'ready' && indexedRows.length === 0 && (
+        <p role="status">
+          {searchActive
+            ? 'No loaded rows match this search. Search loaded rows only.'
+            : emptyMessage}
+        </p>
       )}
       {!blocked && paged && active.status === 'ready' && (
         <div className="report-rows-pager">

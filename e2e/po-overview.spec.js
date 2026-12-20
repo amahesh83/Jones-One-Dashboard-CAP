@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 import { decodeGroupKey, encodeGroupKey } from '../app/dashboard/po-ageing-key.js';
+import { switchTheme } from './theme-readiness.js';
 
 const counts = [
   { version: 7, company_code: 'S001', date_from: '2026-01-01', date_to: '2026-03-31', po_headers: 2, po_lines: 5, company_name: 'Hidden synthetic company' },
@@ -205,11 +206,7 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   const violations = async () => panel.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') {
-      await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-      await page.waitForFunction(() => {
-        const tab = globalThis.document.querySelector('.report-frame .tab.active');
-        return tab && globalThis.getComputedStyle(tab).color === 'rgb(232, 240, 251)';
-      });
+      await switchTheme(page, 'dark');
     }
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
@@ -237,7 +234,7 @@ test('PO Counts chart keeps zero distinct from a small positive value and matche
   await mockServices(page, { data });
   await openOverview(page, { companies: ['S001', 'S002'], dates: false }); await openDetails(page);
   const card = page.getByRole('region', { name: 'PO count coverage' });
-  const chart = card.getByRole('figure', { name: /PO Counts company comparison/ });
+  const chart = page.getByRole('figure', { name: /PO Counts company comparison/ });
   const documents = chart.getByRole('region', { name: 'Distinct eligible PO documents chart' });
   const lines = chart.getByRole('region', { name: 'Eligible PO lines chart' });
   await expect(documents.getByText('1 document', { exact: true })).toBeVisible();
@@ -509,7 +506,7 @@ test('tabs keep exports separate and a company slice filters every service on th
       return new URL(response.url()).searchParams.get('$filter')?.includes("company_code eq 'S001'");
     } catch { return false; }
   });
-  await panel.getByRole('region', { name: 'PO count coverage' })
+  await panel
     .getByRole('button', { name: /S001 2 documents, Distinct eligible PO documents/ }).click();
   expect(new URL((await slicedResponse).url()).searchParams.get('$filter')).toContain("company_code eq 'S001'");
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
@@ -615,7 +612,7 @@ test('ageing group journey: View those POs opens the detail route and Back resto
   await openOverview(page);
   const panel = page.getByRole('region', { name: 'PO Overview' });
   // Put a company filter on the list through the existing chart slice.
-  await panel.getByRole('region', { name: 'PO count coverage' })
+  await panel
     .getByRole('button', { name: /S001 2 documents, Distinct eligible PO documents/ }).click();
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
@@ -713,7 +710,7 @@ test('browser Back from ageing detail restores filters, expanded group, sort, pa
   });
   await openOverview(page);
   const panel = page.getByRole('region', { name: 'PO Overview' });
-  await panel.getByRole('region', { name: 'PO count coverage' })
+  await panel
     .getByRole('button', { name: /S001 2 documents, Distinct eligible PO documents/ }).click();
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
@@ -874,4 +871,86 @@ test('a 409 on ageing detail keeps the last-good lines and shows the refresh mes
   await expect(lines.getByRole('cell', { name: '-12.340000', exact: true })).toBeVisible();
   await expect(detail.getByRole('heading', { name: /Ageing lines for S001 · DOCUMENT · EUR · PO · 31-60/ })).toBeVisible();
   expect(detailCalls).toBe(2);
+});
+
+test('PO Overview report shell: back link, star, definition, question, coverage, filters, chart figure, export and Continue exploring', async ({ page }) => {
+  const mock = await mockServices(page);
+  await openOverview(page);
+  const panel = page.getByRole('region', { name: 'PO Overview' });
+
+  await expect(panel.getByRole('link', { name: /Back to Procurement/ })).toHaveAttribute('href', '#/area/procurement');
+  await expect(panel.getByRole('button', { name: 'Pin PO Overview' })).toHaveAttribute('aria-pressed', 'false');
+  await panel.getByRole('button', { name: 'Pin PO Overview' }).click();
+  await expect(panel.getByRole('button', { name: 'Unpin PO Overview' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => JSON.parse(globalThis.localStorage.getItem('jod-pinned-reports')))).toContain('po-overview');
+  await panel.getByRole('button', { name: 'Unpin PO Overview' }).click();
+
+  await expect(panel.getByText(/No dashboard date filter/)).toBeVisible();
+  await expect(panel.getByText(/Four independent services; each card below shows its own version and state/)).toBeVisible();
+  await expect(panel.getByRole('heading', { level: 2, name: 'Where are orders getting stuck?' })).toBeVisible();
+  await expect(panel.getByText(/no figure is summed across services, currencies or bases/)).toBeVisible();
+  await expect(panel.getByText('All dates · not applied')).toBeVisible();
+  await expect(panel.getByText('Document & company currency separate')).toBeVisible();
+  await expect(panel.getByText(/Group EUR is unavailable/)).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Definition' }).click();
+  const definition = page.getByRole('dialog', { name: 'PO Overview' });
+  await expect(definition).toBeVisible();
+  await expect(definition.getByText('company code')).toBeVisible();
+  await expect(definition.getByText(/Group EUR is unavailable/)).toBeVisible();
+  await expect(definition.getByText(/PO counts, Open Commitment, Commitment Ageing and Lifecycle/)).toBeVisible();
+  await definition.getByRole('button', { name: 'Close definition' }).click();
+  await expect(definition).toHaveCount(0);
+
+  await panel.getByRole('button', { name: '4 / 4 reporting' }).click();
+  const coverage = page.getByRole('dialog', { name: 'Report coverage' });
+  await expect(coverage).toBeVisible();
+  for (const [service, version] of [['PO counts', 7], ['Open Commitment', 11], ['Commitment Ageing', 12], ['Lifecycle statuses', 17]]) {
+    const item = coverage.getByRole('listitem').filter({ hasText: service });
+    await expect(item).toContainText(`Published · version ${version}`);
+  }
+  await expect(coverage.getByText(/reporting counts cards with a returned service version, not companies/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(coverage).toHaveCount(0);
+
+  await panel.getByRole('button', { name: 'S001', exact: true }).click();
+  const scopeDialog = page.getByRole('dialog', { name: 'Report scope' });
+  await expect(scopeDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(scopeDialog).toHaveCount(0);
+
+  const chart = panel.getByRole('figure', { name: /PO Counts company comparison/ });
+  const figure = panel.getByRole('figure', { name: 'PO Overview figure' });
+  await expect(chart).toBeVisible();
+  await expect(figure).toContainText('4 / 4');
+  await expect(figure).toContainText('Version 7');
+  await expect(figure).toContainText('Version 17');
+  expect(await panel.locator('.report-frame-chart-pair > *').count()).toBe(2);
+
+  const resultsHead = panel.locator('.report-frame-results-head');
+  await expect(resultsHead.locator('.report-frame-result-count')).toContainText('Loaded rows by service');
+  await expect(resultsHead.locator('.report-frame-result-count')).toContainText('PO counts: 1 row');
+  const exportMenu = panel.locator('details.po-overview-export-menu');
+  await expect(exportMenu.locator('summary')).toHaveText(/Export/);
+  await exportMenu.locator('summary').click();
+  await expect(panel.getByRole('button', { name: 'Export PO count coverage CSV', exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Export Commitment Ageing Groups Excel', exact: true })).toBeVisible();
+  await exportMenu.locator('summary').click();
+
+  const explore = panel.getByRole('region', { name: 'Continue exploring' });
+  const exploreLinks = explore.getByRole('link');
+  await expect(exploreLinks).toHaveCount(3);
+  await expect(exploreLinks.nth(0)).toHaveAttribute('href', '#/report/commitment-ageing');
+  await expect(exploreLinks.nth(1)).toHaveAttribute('href', '#/report/received');
+  await expect(exploreLinks.nth(2)).toHaveAttribute('href', '#/report/po-counts');
+
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  const countsTable = panel.getByRole('region', { name: 'Company count rows' });
+  await expect(countsTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  const sorted = page.waitForResponse((response) => response.url().includes('/odata/v4/po-counts/Companies?')
+    && new URL(response.url()).searchParams.get('$orderby')?.startsWith('company_code desc'));
+  await countsTable.getByRole('button', { name: 'Company' }).click();
+  await sorted;
+  await expect(countsTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'descending');
+  expect(mock.reads.some((read) => read.key === 'counts' && read.query.get('$orderby')?.startsWith('company_code desc'))).toBe(true);
 });

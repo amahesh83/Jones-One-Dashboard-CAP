@@ -344,6 +344,13 @@ test('the 409 keeps its wording', async () => {
   await assert.rejects(run(viewer, 'TestService.Rows', { expected_version: 2 }), /refresh and export again/);
 });
 
+test('expected_version must be a positive integer before any live version comparison', async () => {
+  for (const expected_version of [-1, 0, 1.5, '1', null, undefined]) {
+    await assert.rejects(run(viewer, 'TestService.Rows', { expected_version }),
+      (error) => error.status === 400, `expected_version ${String(expected_version)}`);
+  }
+});
+
 test('a table that holds several measures exports only the measure asked for', async () => {
   // Another measure with the same company and the same version number, its rows different and never published.
   const other = { company_code: 'S001', period: '2026-01', basis: 'DOCUMENT', currency: 'BHD', lines: 7, total: '999.000' };

@@ -22,7 +22,7 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // companies or currencies: values are shown exactly as returned, event by
 // event.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { request, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/received/';
@@ -252,14 +252,23 @@ function RowDrawer({ row, onClose, onSlice }) {
   );
 }
 
-function Exports({ view, version, onError }) {
+function Exports({ view, version, generationRef, onError }) {
   async function download(format) {
     const dates = view.from && view.to ? `,date_from=${view.from},date_to=${view.to}` : '';
+    const startedGeneration = generationRef.current;
     try {
       const response = await request(`${SERVICE}exportEvents(companies=${text(view.companies)}${dates},format='${format}',expected_version=${version})`);
-      await save(response, `jod_received_v${version}.${format}`);
+      if (generationRef.current !== startedGeneration) return;
+      const blob = await response.blob();
+      if (generationRef.current !== startedGeneration) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `jod_received_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
     } catch (failure) {
-      onError(failure);
+      if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return (
@@ -311,8 +320,10 @@ function Page({ view }) {
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, EVENTS_SORT));
   const [rowsConflict, setRowsConflict] = useState(false);
   const probeRequest = useRef(null);
+  const generationRef = useRef(0);
 
   useEffect(() => {
+    generationRef.current += 1;
     const controller = new AbortController();
     probeRequest.current = controller;
     setProbe({ status: 'loading', version: null, error: null });
@@ -328,6 +339,7 @@ function Page({ view }) {
       if (probeRequest.current === controller) probeRequest.current = null;
     };
   }, [view, reload]);
+  useEffect(() => () => { generationRef.current += 1; }, []);
 
   const observeRow = useCallback((row) => {
     if (!row) return;
@@ -345,6 +357,7 @@ function Page({ view }) {
   }, []);
 
   function refresh() {
+    generationRef.current += 1;
     setActionError(null);
     setRowsConflict(false);
     setSelectedRow(null);
@@ -355,9 +368,13 @@ function Page({ view }) {
 
   const noteRowsConflict = useCallback(() => { setRowsConflict(true); }, []);
 
-  function handleError(failure) {
+  function handleError(failure, startedGeneration = generationRef.current) {
+    if (startedGeneration !== generationRef.current) return;
+    if (failure?.status === 409 || failure?.code === 'VersionChanged') {
+      generationRef.current += 1;
+      setSelectedRow(null);
+    }
     setActionError(failure);
-    if (failure?.code === 'VersionChanged') setSelectedRow(null);
   }
 
   function applySlice(next) {
@@ -423,7 +440,7 @@ function Page({ view }) {
         tableLabel="Received events table"
         tableClassName="received-table"
         columns={eventsColumns(setSelectedRow, applySlice, observeRow)}
-        rowKey={(row) => `${row.company_code}|${row.document_key}|${row.line_key}|${row.year_key}|${row.receipt_key}|${row.receipt_line}|${row.account_assignment}`}
+        rowKey={(row) => `${row.company_code}|${row.posting_date}|${row.document_key}|${row.line_key}|${row.year_key}|${row.receipt_key}|${row.receipt_line}|${row.account_assignment}`}
         service={SERVICE}
         entity="Events"
         params={[
@@ -441,6 +458,8 @@ function Page({ view }) {
         sort={rowsSort}
         onSortChange={setRowsSort}
         paged={paged}
+        blocked={probe.version === null}
+        blockedMessage={EMPTY_MESSAGE}
         emptyMessage={EMPTY_MESSAGE}
         loadingMessage="Loading received events…"
         errorMessage="Received events could not be loaded"
@@ -478,8 +497,8 @@ function Page({ view }) {
       {dataReady && !rowsConflict && probe.version !== null ? (
         <section aria-label="Exports">
           <h2>Exports</h2>
-          <p className="received-exports-note">Exports cover the company scope and posting dates in the scope bar above. A Rows slice does not change the export.</p>
-          <Exports view={view} version={probe.version} onError={handleError} />
+          <p className="received-exports-note">Exports cover the company scope and posting dates in the scope bar above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+          <Exports view={view} version={probe.version} generationRef={generationRef} onError={handleError} />
         </section>
       ) : dataReady && !rowsConflict ? (
         <p role="status">Exports are available when a versioned event list is shown for this scope. Change the scope and choose Show again.</p>
@@ -507,6 +526,7 @@ function Page({ view }) {
         ariaLabel="Received report"
         eyebrow="Procurement / report"
         definition={RECEIVED_NOTES.definition}
+        question="What was received and when?"
         calculation={calculationLines(RECEIVED_NOTES)}
         scopeBar={<AppliedScope view={view} version={dataReady ? probe.version : null} />}
         headline={<Headline ready={dataReady} error={error} />}

@@ -1,9 +1,12 @@
-// Settings: personal workspace sections (revamp plan 3.6).
+// Settings / Preferences: personal workspace sections (revamp plan 3.6 and the Jones One
+// Preferences target).
 //
-// Wiring contract (main.jsx owns it):
+// Wiring contract (main.jsx owns the shared shell props; the integration workstream wires
+// the optional display preferences globally):
 //   <SettingsPage section theme menuPosition compactHeader
 //     onTheme onMenuPosition onCompactHeader onOpenScope
-//     accessRoles accessLoading accessError onRetryAccess />
+//     accessRoles accessLoading accessError onRetryAccess
+//     amountMode chartMode density onAmountMode onChartMode onDensity />
 //   - section: the router-validated settings section ('appearance', 'access',
 //     'companies' or 'notifications') or null for bare #/settings. Null
 //     renders Appearance and replaces the hash with #/settings/appearance
@@ -14,7 +17,33 @@
 //   - theme / menuPosition / compactHeader: the shell appearance state, kept
 //     in main.jsx with its localStorage persistence (jod-theme, jod-menu,
 //     jod-header). onTheme(value), onMenuPosition(value) and
-//     onCompactHeader(boolean) update it through the shell setters.
+//     onCompactHeader(boolean) update it through the shell setters. The menu
+//     option labels are the target Side/Top wording; the stored values stay
+//     left/top so existing stored preferences keep working. This shell wiring
+//     already applies immediately and persists across reloads.
+//   - amountMode ('compact' | 'exact'), chartMode ('line' | 'bars') and density
+//     ('relaxed' | 'compact'): optional controlled props with optional
+//     callbacks. When not supplied the section reads and writes the device
+//     keys jod-amount-mode, jod-chart-mode and jod-density and mirrors
+//     data-amount-mode, data-chart-mode and data-dense on <html>.
+//     Implemented inside this slice: Spacing (jod-density) visibly compacts
+//     Preferences, All reports/My favourites and the Action centre as soon as
+//     it is chosen and after reload (library.jsx/needs.jsx read the same key).
+//     Shared integration still required for the rest:
+//       * Amounts: shell passes amountMode/onAmountMode (or reads
+//         jod-amount-mode) and report/chart components format figures compact
+//         vs exact from exact decimal strings (never JS Number; exact tooltip
+//         and table alternative). Until then this page states it is saved but
+//         not yet applied to report figures.
+//       * Charts: shell passes chartMode/onChartMode (or reads jod-chart-mode
+//         / data-chart-mode) and chart components choose line/bars where both
+//         are supported. Until then this page states it is saved but not yet
+//         applied to charts.
+//       * Spacing (other screens): shell passes density/onDensity (or toggles
+//         data-dense on <html> from jod-density at startup) so shared shell
+//         panels and report screens use the same compact spacing.
+//     Restore display defaults resets theme, amounts, charts, spacing, header
+//     and menu to light/compact/line/relaxed/comfortable/Side.
 //   - onOpenScope(companyCode?): opens the shell scope UI. main.jsx passes
 //     () => setScopeOpen(true), which opens the shell scope popover (UI-4);
 //     this page consumes that settled prop. Choosing a company here never
@@ -34,6 +63,12 @@
 // panel heading is an h2, so Settings is the only h1 page-wide.
 import { useEffect, useState } from 'react';
 import { json } from './api.js';
+import { entries, entryFor } from './registry.js';
+import { DEFAULT_ORDER, clearOrder, loadOrder, moveSection, saveOrder } from './home-layout.js';
+import {
+  PINNED_REPORTS_KEY, REPORT_QUESTIONS, loadPinnedIds, notifyPinnedReportsChanged,
+  savePinnedIds, subscribePinnedReports, togglePinnedId,
+} from './library.jsx';
 import styles from './settings-styles.js';
 
 const SECTIONS = [
@@ -42,6 +77,68 @@ const SECTIONS = [
   { id: 'companies', label: 'Company codes' },
   { id: 'notifications', label: 'Notifications' },
 ];
+
+export const PREFERENCE_KEYS = Object.freeze({
+  theme: 'jod-theme',
+  menu: 'jod-menu',
+  header: 'jod-header',
+  amountMode: 'jod-amount-mode',
+  chartMode: 'jod-chart-mode',
+  density: 'jod-density',
+});
+
+const HOME_SECTION_LABELS = {
+  figures: 'Key figures',
+  insights: 'Trends and breakdowns',
+  attention: 'Needs You',
+  areas: 'Business areas',
+};
+
+const REPORT_PAGE_IDS = entries.filter((entry) => entry.kind === 'report').map((entry) => entry.id);
+
+function browserStorage() {
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function homeOrderStorageKey() {
+  try {
+    const host = window.location?.hostname;
+    return `jones-one:v3:home-order:${typeof host === 'string' && host ? host : 'local'}`;
+  } catch {
+    return 'jones-one:v3:home-order:local';
+  }
+}
+
+function readChoice(storage, key, allowed, fallback) {
+  if (!storage || typeof storage.getItem !== 'function') return fallback;
+  try {
+    const stored = storage.getItem(key);
+    return allowed.includes(stored) ? stored : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function usePreference(controlledValue, onControlledChange, key, allowed, fallback) {
+  const [localValue, setLocalValue] = useState(() => readChoice(browserStorage(), key, allowed, fallback));
+  const value = allowed.includes(controlledValue) ? controlledValue : localValue;
+  const choose = (next) => {
+    if (!allowed.includes(next)) return;
+    setLocalValue(next);
+    if (typeof onControlledChange === 'function') onControlledChange(next);
+    try {
+      const storage = browserStorage();
+      if (storage) storage.setItem(key, next);
+    } catch {
+      // Display preferences are a convenience only; storage may be unavailable.
+    }
+  };
+  return [value, choose];
+}
 
 function companiesFrom(result) {
   if (!result || !Array.isArray(result.value)) {
@@ -87,26 +184,150 @@ function LoadError({ label, error, onRetry }) {
   </div>;
 }
 
-function AppearanceSection({ theme, menuPosition, compactHeader, onTheme, onMenuPosition, onCompactHeader }) {
+function SegmentedControl({ label, value, options, onChange }) {
+  return <div className="settings-seg" role="group" aria-label={label}>
+    {options.map((option) => {
+      const active = value === option.value;
+      return <button type="button" key={option.value}
+        className={`settings-seg-button${active ? ' active' : ''}`}
+        aria-pressed={active}
+        onClick={() => onChange(option.value)}>{option.label}</button>;
+    })}
+  </div>;
+}
+
+function AppearanceSection({
+  theme, menuPosition, compactHeader, onTheme, onMenuPosition, onCompactHeader,
+  amountMode, chartMode, density, onAmountMode, onChartMode, onDensity,
+  amountModeWired, chartModeWired, onRestoreDefaults, restoreStatus,
+}) {
   const choose = (setter, value) => { if (typeof setter === 'function') setter(value); };
   return <section className="card settings-card" aria-labelledby="settings-appearance-heading">
     <h2 id="settings-appearance-heading">Appearance</h2>
     <p className="settings-note">These choices apply to this workspace on this device.</p>
     <div className="settings-options">
-      <label><span><strong>Theme</strong><small>Choose a light or dark appearance.</small></span>
+      <label><span><strong>Theme</strong><small>Choose a light or dark appearance. Applies immediately and is remembered on this device.</small></span>
         <select aria-label="Theme" value={theme} onChange={(event) => choose(onTheme, event.target.value)}>
           <option value="light">Light</option><option value="dark">Dark</option>
         </select></label>
-      <label><span><strong>Menu position</strong><small>Place navigation beside the page or above it.</small></span>
-        <select aria-label="Menu position" value={menuPosition} onChange={(event) => choose(onMenuPosition, event.target.value)}>
-          <option value="left">Left</option><option value="top">Top</option>
-        </select></label>
+      <div className="settings-option-row">
+        <span><strong>Amounts</strong><small>Show compact figures or exact returned amounts.{amountModeWired
+          ? ' Reports apply this choice.'
+          : ' Saved on this device; report figures apply it once the shared shell connects this preference.'}</small></span>
+        <SegmentedControl label="Amounts" value={amountMode} onChange={onAmountMode}
+          options={[{ value: 'compact', label: 'Compact' }, { value: 'exact', label: 'Exact' }]} />
+      </div>
+      <div className="settings-option-row">
+        <span><strong>Charts</strong><small>Choose lines or bars where a report offers both.{chartModeWired
+          ? ' Charts apply this choice.'
+          : ' Saved on this device; charts apply it once the shared shell connects this preference.'}</small></span>
+        <SegmentedControl label="Charts" value={chartMode} onChange={onChartMode}
+          options={[{ value: 'line', label: 'Line' }, { value: 'bars', label: 'Bars' }]} />
+      </div>
+      <div className="settings-option-row">
+        <span><strong>Spacing</strong><small>Choose relaxed or compact spacing. Applies immediately in Preferences, All reports, My favourites and the Action centre.</small></span>
+        <SegmentedControl label="Spacing" value={density} onChange={onDensity}
+          options={[{ value: 'relaxed', label: 'Relaxed' }, { value: 'compact', label: 'Compact' }]} />
+      </div>
       <label><span><strong>Header size</strong><small>Choose a comfortable or compact workspace header.</small></span>
         <select aria-label="Header size" value={compactHeader ? 'compact' : 'regular'}
           onChange={(event) => choose(onCompactHeader, event.target.value === 'compact')}>
           <option value="regular">Comfortable</option><option value="compact">Compact</option>
         </select></label>
+      <label><span><strong>Menu position</strong><small>Place navigation beside the page or above it. The Top menu keeps every report reachable through All reports.</small></span>
+        <select aria-label="Menu position" value={menuPosition} onChange={(event) => choose(onMenuPosition, event.target.value)}>
+          <option value="left">Side</option><option value="top">Top</option>
+        </select></label>
+      <div className="settings-option-row settings-info-row">
+        <span><strong>Company code currency</strong><small>Group EUR is unavailable. Document currency is available inside supported reports.</small></span>
+      </div>
     </div>
+    <div className="settings-appearance-foot">
+      <button type="button" className="settings-order-restore" onClick={onRestoreDefaults}>Restore display defaults</button>
+      <p role="status" className="settings-status settings-restore-status">{restoreStatus}</p>
+    </div>
+  </section>;
+}
+
+function HomeLayoutCard() {
+  const storageKey = homeOrderStorageKey();
+  const [order, setOrder] = useState(() => loadOrder(browserStorage(), storageKey).order);
+  const [status, setStatus] = useState('');
+
+  const move = (id, direction) => {
+    const next = moveSection(order, id, direction);
+    if (next.every((value, index) => value === order[index])) return;
+    setOrder(next);
+    const storage = browserStorage();
+    if (next.every((value, index) => value === DEFAULT_ORDER[index])) clearOrder(storage, storageKey);
+    else saveOrder(storage, storageKey, next);
+    setStatus(`Moved ${HOME_SECTION_LABELS[id]} ${direction < 0 ? 'up' : 'down'} in the Home layout.`);
+  };
+
+  const restore = () => {
+    clearOrder(browserStorage(), storageKey);
+    setOrder([...DEFAULT_ORDER]);
+    setStatus('Default Home order restored.');
+  };
+
+  return <section className="card settings-card" aria-labelledby="settings-home-layout-heading">
+    <h2 id="settings-home-layout-heading">Home layout</h2>
+    <p className="settings-note">Move your most useful information to the top. The saved order applies to Home on this device.</p>
+    <ol className="settings-order-list">
+      {order.map((id, index) => (
+        <li key={id} className="settings-order-item">
+          <span className="settings-order-name">{HOME_SECTION_LABELS[id] ?? id}</span>
+          <span className="settings-order-actions">
+            <button type="button" className="settings-order-button"
+              aria-label={`Move ${HOME_SECTION_LABELS[id] ?? id} up`}
+              disabled={index === 0} onClick={() => move(id, -1)}>
+              <span aria-hidden="true">↑</span>
+            </button>
+            <button type="button" className="settings-order-button"
+              aria-label={`Move ${HOME_SECTION_LABELS[id] ?? id} down`}
+              disabled={index === order.length - 1} onClick={() => move(id, 1)}>
+              <span aria-hidden="true">↓</span>
+            </button>
+          </span>
+        </li>
+      ))}
+    </ol>
+    <div className="settings-order-foot">
+      <button type="button" className="settings-order-restore" onClick={restore}>Restore defaults</button>
+      <p role="status" className="settings-status settings-order-status">{status}</p>
+    </div>
+  </section>;
+}
+
+function PinnedReportsCard({ pinnedIds, onUnpin }) {
+  const items = pinnedIds.map((id) => entryFor(id)).filter((entry) => entry && entry.kind === 'report');
+  return <section className="card settings-card" aria-labelledby="settings-pinned-heading">
+    <h2 id="settings-pinned-heading">Pinned reports</h2>
+    <p className="settings-note">Star any report in All reports or My favourites to keep it here.</p>
+    {items.length ? (
+      <ul className="settings-pinned-list">
+        {items.map((entry) => {
+          const label = entry.label ?? entry.id;
+          const question = REPORT_QUESTIONS[entry.id];
+          const titleId = `settings-pinned-title-${entry.id}`;
+          return <li key={entry.id} className="settings-pinned-item">
+            <a className="settings-pinned-link" href={entry.path}>
+              <strong id={titleId}>{label}</strong>
+              {question && <small>{question}</small>}
+            </a>
+            <button type="button" className="settings-pin-button"
+              aria-label="Unpin report" aria-describedby={titleId} title={`Unpin ${label}`}
+              onClick={() => onUnpin(entry.id)}>
+              <svg className="settings-ico" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z" />
+              </svg>
+            </button>
+          </li>;
+        })}
+      </ul>
+    ) : (
+      <p className="settings-status"><a className="settings-link" href="#/reports">Choose favourites</a> — use the star beside a report in All reports.</p>
+    )}
   </section>;
 }
 
@@ -202,8 +423,63 @@ export function SettingsPage({
   accessLoading = true,
   accessError = null,
   onRetryAccess,
+  amountMode: amountModeProp,
+  onAmountMode,
+  chartMode: chartModeProp,
+  onChartMode,
+  density: densityProp,
+  onDensity,
 }) {
   const active = SECTIONS.some((item) => item.id === section) ? section : 'appearance';
+  const [amountMode, setAmountMode] = usePreference(
+    amountModeProp, onAmountMode, PREFERENCE_KEYS.amountMode, ['compact', 'exact'], 'compact',
+  );
+  const [chartMode, setChartMode] = usePreference(
+    chartModeProp, onChartMode, PREFERENCE_KEYS.chartMode, ['line', 'bars'], 'line',
+  );
+  const [density, setDensity] = usePreference(
+    densityProp, onDensity, PREFERENCE_KEYS.density, ['relaxed', 'compact'], 'relaxed',
+  );
+  const [restoreStatus, setRestoreStatus] = useState('');
+  const [pinnedIds, setPinnedIds] = useState(() => loadPinnedIds(browserStorage(), REPORT_PAGE_IDS));
+  useEffect(() => {
+    const sync = () => setPinnedIds(loadPinnedIds(browserStorage(), REPORT_PAGE_IDS));
+    const unsubscribe = subscribePinnedReports(sync);
+    const onStorage = (event) => {
+      if (event.key === null || event.key === PINNED_REPORTS_KEY) sync();
+    };
+    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+    return () => {
+      unsubscribe();
+      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+  const unpin = (id) => {
+    const next = togglePinnedId(pinnedIds, id);
+    setPinnedIds(next);
+    savePinnedIds(browserStorage(), next);
+    notifyPinnedReportsChanged();
+  };
+  const amountModeWired = amountModeProp !== undefined || typeof onAmountMode === 'function';
+  const chartModeWired = chartModeProp !== undefined || typeof onChartMode === 'function';
+  const restoreDefaults = () => {
+    if (typeof onTheme === 'function') onTheme('light');
+    if (typeof onMenuPosition === 'function') onMenuPosition('left');
+    if (typeof onCompactHeader === 'function') onCompactHeader(false);
+    setAmountMode('compact');
+    setChartMode('line');
+    setDensity('relaxed');
+    setRestoreStatus('Display preferences restored to defaults.');
+  };
+
+  // Persist the presentation choices as harmless document attributes so the shell and charts
+  // can pick them up before their own wiring props are passed.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.toggleAttribute('data-dense', density === 'compact');
+    document.documentElement.setAttribute('data-amount-mode', amountMode);
+    document.documentElement.setAttribute('data-chart-mode', chartMode);
+  }, [amountMode, chartMode, density]);
 
   // Bare #/settings defaults to Appearance: name that section in the URL by
   // replacing the current history entry, so Back does not return to the bare
@@ -217,10 +493,11 @@ export function SettingsPage({
 
   return <>
     <style>{styles}</style>
-    <section className="settings-page" aria-label="Settings">
+    <section className={`settings-page${density === 'compact' ? ' settings-dense' : ''}`}
+      aria-label="Settings" data-density={density}>
       <header className="page-head">
         <div>
-          <p className="eyebrow">Your workspace</p>
+          <p className="eyebrow">Preferences</p>
           <h1>Settings</h1>
           <p>Appearance, your access and your company codes for this workspace.</p>
         </div>
@@ -237,9 +514,17 @@ export function SettingsPage({
           </ul>
         </nav>
         <div className="settings-main">
-          {active === 'appearance' && <AppearanceSection theme={theme} menuPosition={menuPosition}
-            compactHeader={compactHeader} onTheme={onTheme} onMenuPosition={onMenuPosition}
-            onCompactHeader={onCompactHeader} />}
+          {active === 'appearance' && <div className="settings-stack">
+            <AppearanceSection theme={theme} menuPosition={menuPosition}
+              compactHeader={compactHeader} onTheme={onTheme} onMenuPosition={onMenuPosition}
+              onCompactHeader={onCompactHeader}
+              amountMode={amountMode} chartMode={chartMode} density={density}
+              onAmountMode={setAmountMode} onChartMode={setChartMode} onDensity={setDensity}
+              amountModeWired={amountModeWired} chartModeWired={chartModeWired}
+              onRestoreDefaults={restoreDefaults} restoreStatus={restoreStatus} />
+            <HomeLayoutCard />
+            <PinnedReportsCard pinnedIds={pinnedIds} onUnpin={unpin} />
+          </div>}
           {active === 'access' && <AccessSection accessRoles={accessRoles} accessLoading={accessLoading}
             accessError={accessError} onRetryAccess={onRetryAccess} />}
           {active === 'companies' && <CompaniesSection onOpenScope={onOpenScope} />}

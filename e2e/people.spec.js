@@ -76,7 +76,7 @@ async function openPeople(page, { all = false } = {}) {
   }
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
   await page.evaluate(() => { globalThis.location.hash = '#/report/people'; });
   await expect(page.getByRole('region', { name: 'People report' })).toBeVisible();
 }

@@ -121,7 +121,7 @@ function CoverageRows({
 }) {
   const { status, rows, total, more, error } = state;
   const info = pageInfo({ page, pageSize, rowCount: rows.length, total, more });
-  const showTable = !(status === 'ready' && rows.length === 0);
+  const showTable = status === 'ready' && rows.length > 0;
   const versionChanged = error?.code === 'VersionChanged';
   const errorText = versionChanged
     ? 'The data has changed since this view was loaded. Refresh to load the latest version.'
@@ -496,6 +496,7 @@ function Page({ view }) {
         ariaLabel="People report"
         eyebrow="Procurement / report"
         definition={PEOPLE_NOTES.definition}
+        question="Who is creating the orders?"
         calculation={calculationLines(PEOPLE_NOTES)}
         scopeBar={<AppliedScope view={view} version={version} loaded={loaded} />}
         headline={(

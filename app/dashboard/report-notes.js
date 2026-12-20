@@ -263,3 +263,295 @@ export function calculationLines(idOrNotes) {
     text: notes.calculation[key],
   }));
 }
+
+// ---------------------------------------------------------------------------
+// Shared report shell metadata (Jones One target, section 7).
+// Pure labels and rules used by report-frame.jsx and report-status.jsx so the
+// header, status and coverage wording stay in one place and can be unit tested.
+// Nothing here invents a figure, converts a currency or claims Group EUR.
+// ---------------------------------------------------------------------------
+
+// The dateSemantics values recorded in app/dashboard/registry.js. A report
+// with no declared basis is never shown as if a dashboard date applied.
+export const DATE_SEMANTICS_LABELS = Object.freeze({
+  'posting-date': 'Posting date',
+  'po-document-date': 'PO document date',
+  'event-month': 'Event month',
+  'as-of': 'As-of snapshot',
+  none: 'No dashboard date filter',
+});
+
+const DATE_RULES = Object.freeze({
+  'posting-date': 'The selected dates apply to the posting date; both bounds are inclusive.',
+  'po-document-date': 'The selected dates apply to the PO document date; both bounds are inclusive.',
+  'event-month': 'The selected dates map to event months (YYYY-MM); both month bounds are inclusive.',
+  'as-of': 'The report uses its own as-of snapshot; dashboard dates are not applied.',
+  none: 'No dashboard date range applies to this report.',
+});
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isIsoDate(value) {
+  const match = ISO_DATE.exec(String(value ?? ''));
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function cleanText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * Real date semantics for the report header and definition dialog.
+ * Returns { id, label, applied, text, note }. Dates are only reported as
+ * applied when both valid inclusive bounds are present. As-of and date-free
+ * reports say the dashboard dates are not applied.
+ */
+export function dateSemanticsFor(semantics, options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const from = cleanText(opts.from);
+  const to = cleanText(opts.to);
+  const asOf = cleanText(opts.asOf);
+  const rawFiscalYear = opts.fiscalYear;
+  const fiscalYear = typeof rawFiscalYear === 'number' && Number.isFinite(rawFiscalYear)
+    ? String(rawFiscalYear)
+    : cleanText(rawFiscalYear);
+  const id = typeof semantics === 'string' && Object.hasOwn(DATE_SEMANTICS_LABELS, semantics) ? semantics : null;
+  if (!id) {
+    return {
+      id: null,
+      label: 'Date basis not declared',
+      applied: false,
+      text: 'No date basis is declared for this report.',
+      note: '',
+    };
+  }
+  const label = cleanText(opts.label) || DATE_SEMANTICS_LABELS[id];
+  if (id === 'as-of') {
+    const snapshot = asOf || 'published snapshot';
+    const note = from && to
+      ? `Dashboard dates ${from} to ${to} are not applied; this report uses its own as-of snapshot.`
+      : 'Dashboard dates are not applied; this report uses its own as-of snapshot.';
+    return { id, label, applied: false, text: `${label} · ${snapshot}`, note };
+  }
+  if (id === 'none') {
+    const text = fiscalYear ? `${label} · fiscal year ${fiscalYear}` : label;
+    const note = from || to
+      ? 'Dashboard dates are not applied to this report.'
+      : 'No dashboard date range applies to this report.';
+    return { id, label, applied: false, text, note };
+  }
+  if (!from && !to) {
+    return {
+      id,
+      label,
+      applied: false,
+      text: `${label} · All dates`,
+      note: 'No date range is selected; no date filter is sent.',
+    };
+  }
+  if (!from || !to) {
+    return {
+      id,
+      label,
+      applied: false,
+      text: `${label} · Not applied (enter both From and To dates)`,
+      note: 'An incomplete date range cannot be applied.',
+    };
+  }
+  if (!isIsoDate(from) || !isIsoDate(to) || from > to) {
+    return {
+      id,
+      label,
+      applied: false,
+      text: `${label} · Not applied (invalid date range)`,
+      note: 'An invalid date range cannot be applied.',
+    };
+  }
+  return {
+    id,
+    label,
+    applied: true,
+    text: `${label} · ${from} to ${to} inclusive`,
+    note: DATE_RULES[id],
+  };
+}
+
+// Company code currency versus document currency. Group EUR is never an option:
+// there is no approved server-side conversion contract (README rule 7).
+export const GROUP_EUR_NOTE = 'Company code currency only. Group EUR is unavailable: no approved server conversion contract exists, and amounts are never converted or combined in the browser.';
+
+export const CURRENCY_BASIS_OPTIONS = Object.freeze([
+  { value: 'company', label: 'Company' },
+  { value: 'document', label: 'Document' },
+]);
+
+/**
+ * Which currency basis control a report supports, from its declared
+ * currencyModes (DOCUMENT / LOCAL). Returns one of:
+ *   { kind: 'segmented', value, options, ... }  both bases published
+ *   { kind: 'tag', value, label, ... }          only one basis published
+ *   { kind: 'none', value: null, label, ... }   no monetary amounts
+ */
+export function basisControl({ currencyModes, value } = {}) {
+  const modes = (Array.isArray(currencyModes) ? currencyModes : [])
+    .filter((mode) => mode === 'DOCUMENT' || mode === 'LOCAL');
+  const selected = value === 'document' || value === 'DOCUMENT' ? 'document' : 'company';
+  if (modes.length === 0) {
+    return {
+      kind: 'none',
+      value: null,
+      label: 'Currency does not apply to this report',
+      options: [],
+      note: GROUP_EUR_NOTE,
+    };
+  }
+  if (modes.includes('DOCUMENT') && modes.includes('LOCAL')) {
+    return {
+      kind: 'segmented',
+      value: selected,
+      label: 'Currency basis',
+      options: CURRENCY_BASIS_OPTIONS.map((option) => ({ ...option })),
+      note: GROUP_EUR_NOTE,
+    };
+  }
+  if (modes.includes('DOCUMENT')) {
+    return { kind: 'tag', value: 'document', label: 'Document currency', options: [], note: GROUP_EUR_NOTE };
+  }
+  return { kind: 'tag', value: 'company', label: 'Company currency', options: [], note: GROUP_EUR_NOTE };
+}
+
+// Service and publication states. Each state is worded distinctly: a valid
+// published zero is never shown as missing data and missing data is never shown
+// as zero (README rule 6).
+export const SERVICE_STATE_INFO = Object.freeze({
+  loading: { label: 'Loading', role: 'status', tone: 'info', retryable: false },
+  ready: { label: 'Published', role: 'status', tone: 'good', retryable: false },
+  zero: { label: 'Published zero', role: 'status', tone: 'neutral', retryable: false },
+  'no-activity': { label: 'No activity', role: 'status', tone: 'neutral', retryable: false },
+  'no-match': { label: 'No match', role: 'status', tone: 'neutral', retryable: false },
+  partial: { label: 'Partial coverage', role: 'status', tone: 'warn', retryable: false },
+  'missing-currency': { label: 'Currency not available', role: 'status', tone: 'warn', retryable: false },
+  unpublished: { label: 'Not published', role: 'status', tone: 'warn', retryable: false },
+  held: { label: 'Latest refresh held', role: 'status', tone: 'warn', retryable: false },
+  stale: { label: 'Stale data', role: 'status', tone: 'warn', retryable: false },
+  'outside-period': { label: 'Outside published period', role: 'status', tone: 'warn', retryable: false },
+  'access-denied': { label: 'Access denied', role: 'alert', tone: 'error', retryable: false },
+  'version-changed': { label: 'Version changed', role: 'alert', tone: 'error', retryable: true },
+  error: { label: 'Error', role: 'alert', tone: 'error', retryable: true },
+});
+
+const SERVICE_STATE_ALIASES = Object.freeze({
+  'valid-zero': 'zero',
+  'published-zero': 'zero',
+  'not-published': 'unpublished',
+  incomplete: 'partial',
+  'incomplete-coverage': 'partial',
+  denied: 'access-denied',
+  accessDenied: 'access-denied',
+  versionChanged: 'version-changed',
+});
+
+function versionText(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return cleanText(value);
+}
+
+/**
+ * Wording for one service/publication state. Returns
+ * { id, label, text, role, tone, retryable }; an unrecognised state is reported
+ * as status unknown rather than guessed as ready or zero.
+ */
+export function serviceStateFor(state, meta = {}) {
+  const info = meta && typeof meta === 'object' ? meta : {};
+  const raw = typeof state === 'string' ? state : '';
+  const id = Object.hasOwn(SERVICE_STATE_INFO, raw)
+    ? raw
+    : (Object.hasOwn(SERVICE_STATE_ALIASES, raw) ? SERVICE_STATE_ALIASES[raw] : null);
+  const version = versionText(info.version ?? info.dataVersion);
+  const lastGoodVersion = versionText(info.lastGoodVersion ?? info.lastGoodVersionText ?? info.version);
+  const lastGoodAt = cleanText(info.lastGoodAt ?? info.lastGoodAtText);
+  const reporting = info.reporting ?? info.reportingCount;
+  const total = info.total ?? info.totalCount;
+  const hasCounts = Number.isFinite(Number(reporting)) && Number.isFinite(Number(total));
+  let computed;
+  if (id === 'loading') computed = 'Loading…';
+  else if (id === 'ready') computed = version ? `Published data · version ${version}.` : 'Published data.';
+  else if (id === 'zero') computed = 'Published zero: this selection is covered and the published result is zero.';
+  else if (id === 'no-activity') computed = 'No activity is recorded in this selection.';
+  else if (id === 'no-match') computed = 'No rows match the current filters. This does not change the published scope.';
+  else if (id === 'partial') computed = hasCounts ? `Incomplete coverage: reporting ${Number(reporting)} of ${Number(total)}.` : 'Incomplete coverage: not every authorised company or date is published.';
+  else if (id === 'missing-currency') computed = 'Currency is not published or does not apply for this selection.';
+  else if (id === 'unpublished') computed = 'Not loaded yet. No published data is available for this selection.';
+  else if (id === 'held') {
+    computed = lastGoodVersion
+      ? `Latest refresh held — showing version ${lastGoodVersion}${lastGoodAt ? ` (${lastGoodAt})` : ''}.`
+      : `Latest refresh held — showing the last good version${lastGoodAt ? ` (${lastGoodAt})` : ''}.`;
+  } else if (id === 'stale') computed = `Showing a previous version${version ? ` (version ${version})` : ''}; refresh to load the latest published version.`;
+  else if (id === 'outside-period') computed = 'Outside the published period; no data is shown for the selected dates.';
+  else if (id === 'access-denied') computed = 'Access denied for this selection.';
+  else if (id === 'version-changed') computed = 'The data has changed since this view was loaded. Refresh to load the latest version.';
+  else if (id === 'error') computed = 'The report could not be loaded from the service.';
+  else {
+    return {
+      id: 'unknown',
+      label: 'Status unknown',
+      text: 'No published status is reported for this selection.',
+      role: 'status',
+      tone: 'neutral',
+      retryable: false,
+    };
+  }
+  const custom = cleanText(info.message);
+  const text = custom || computed;
+  const entry = SERVICE_STATE_INFO[id];
+  return {
+    id,
+    label: entry.label,
+    text,
+    role: info.role === 'alert' || entry.role === 'alert' ? (info.role ?? entry.role) : entry.role,
+    tone: entry.tone,
+    retryable: entry.retryable,
+  };
+}
+
+const COVERAGE_STATE_LABELS = Object.freeze({
+  ready: 'Published',
+  published: 'Published',
+  zero: 'Published zero',
+  'no-data': 'No activity',
+  partial: 'Partial coverage',
+  'wrong-period': 'Outside selected period',
+  unpublished: 'Unpublished',
+  missing: 'Missing from publication',
+  'missing-currency': 'Currency not available',
+  denied: 'Access denied',
+  error: 'Unavailable',
+});
+
+/** Plain label for one per-company coverage state; unknown states stay unknown. */
+export function coverageStateLabel(state) {
+  return typeof state === 'string' && Object.hasOwn(COVERAGE_STATE_LABELS, state)
+    ? COVERAGE_STATE_LABELS[state]
+    : 'Unknown status';
+}
+
+// Geometry helpers for shared report charts. They only size a bar or segment;
+// every displayed number comes from the caller as an exact string.
+export function barWidthPercent(value, max) {
+  const number = Number(value);
+  const largest = Number(max);
+  if (!Number.isFinite(number) || !Number.isFinite(largest) || number <= 0 || largest <= 0) return 0;
+  return Math.min(100, Math.round((number / largest) * 10000) / 100);
+}
+
+export function shareWidthPercent(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 0;
+  return Math.min(100, Math.round(number * 10000) / 100);
+}

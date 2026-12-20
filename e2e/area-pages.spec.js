@@ -339,6 +339,10 @@ test('Finance & Payables dashboard: origin panel, payment controls, PO trend, ag
   for (const title of ['Invoiced', 'Payables Ageing', 'Invoice Timing', 'Paid']) {
     await expect(reports.getByRole('button', { name: `Open ${title} report` })).toBeVisible();
   }
+  const needsYou = page.getByRole('region', { name: 'Needs you' });
+  await expect(needsYou).toContainText('1');
+  await expect(needsYou).toContainText('items need attention across all companies in scope');
+  await expect(needsYou.getByRole('button', { name: /Action centre/ })).toBeVisible();
   await reports.getByRole('button', { name: 'Open Paid report' }).click();
   await expect(page).toHaveURL(/#\/report\/paid/);
 
@@ -826,6 +830,22 @@ test('Group finance shows a missing fiscal period as a gap and special periods s
   await expect(fiscal.getByRole('button', { name: /2026 \/ 02/ })).toHaveCount(0);
   await expect(fiscal.getByText(/2026 \/ 13 \(special period\)/)).toBeVisible();
   await expect(fiscal.getByText(/Special periods 13–16 have no calendar dates/)).toBeVisible();
+});
+
+test('entity footnotes qualify mixed row coverage instead of treating the first row as the whole dataset', async ({ page }) => {
+  await routes(page, {
+    poCompanies: {
+      value: [
+        { version: 3, company_code: 'S001', currency: 'BHD', po_headers: 7, po_lines: 21, date_from: '2026-03-01', date_to: '2026-03-31', loaded_at: '2026-04-01' },
+        { version: 3, company_code: 'S002', currency: 'AED', po_headers: 2, po_lines: 4, date_from: '2026-04-01', date_to: '2026-04-30', loaded_at: '2026-05-01' },
+      ],
+    },
+  });
+  await openArea(page, 'procurement');
+  const chart = page.getByRole('region', { name: 'PO headers by company' });
+  await expect(chart.getByText(/Coverage dates vary by returned row; first returned row covers 2026-03-01 to 2026-03-31 only, not the whole selection/)).toBeVisible();
+  await expect(chart.getByText(/Loaded dates vary by returned row; first returned row loaded 2026-04-01 only/)).toBeVisible();
+  await expect(chart.getByText(/Coverage 2026-03-01 to 2026-03-31/)).toHaveCount(0);
 });
 
 test('all five area dashboards fit 1440/390/320 without overflow and pass axe', async ({ page }) => {

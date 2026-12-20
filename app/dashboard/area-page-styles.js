@@ -276,6 +276,8 @@ a.area-bar-row { text-decoration: none; }
 .area-unavailable-item p { margin: 6px 0 0; font-size: .78rem; line-height: 1.5; color: var(--ap-sub); overflow-wrap: anywhere; }
 .area-unavailable-item p strong { color: var(--ap-ink); }
 .area-scope-notice { padding: 18px 20px; border: 1px solid var(--ap-line); border-radius: 17px; background: var(--ap-paper); font-size: .85rem; line-height: 1.5; }
+.area-needs-line { margin: 0; font-size: .84rem; line-height: 1.55; color: var(--ap-sub); }
+.area-needs-count { display: inline-block; font-size: 1.3rem; font-weight: 700; color: var(--ap-ink); font-variant-numeric: tabular-nums; }
 .area-drawer.area-drawer {
   margin: 0 0 0 auto; padding: 0; width: min(620px, 98vw); max-width: min(620px, 98vw);
   height: 100dvh; max-height: 100dvh; border: 0; border-radius: 20px 0 0 20px;

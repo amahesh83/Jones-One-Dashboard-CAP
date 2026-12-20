@@ -93,17 +93,44 @@ function summaryPayload(data, note) {
   };
 }
 
+// The field value only when every returned row agrees on it; a mixed set keeps the value
+// null so a single row's date is never presented as the whole dataset's coverage.
+function uniformField(rows, field) {
+  const values = rows
+    .map((row) => row?.[field])
+    .filter((value) => value !== null && value !== undefined && value !== '');
+  if (!values.length) return { value: null, mixed: false };
+  const first = values[0];
+  return {
+    value: values.every((value) => String(value) === String(first)) ? first : null,
+    mixed: values.some((value) => String(value) !== String(first)),
+  };
+}
+
 function entityPayload({ rows, version }, note) {
+  const from = uniformField(rows, 'date_from');
+  const to = uniformField(rows, 'date_to');
+  const loaded = uniformField(rows, 'loaded_at');
+  const first = rows[0] ?? null;
+  const fieldText = (field) => (first?.[field] === null || first?.[field] === undefined || first?.[field] === ''
+    ? '—' : first[field]);
+  const notes = [note];
+  if ((from.mixed || to.mixed) && first) {
+    notes.push(`Coverage dates vary by returned row; first returned row covers ${fieldText('date_from')} to ${fieldText('date_to')} only, not the whole selection`);
+  }
+  if (loaded.mixed && first) {
+    notes.push(`Loaded dates vary by returned row; first returned row loaded ${fieldText('loaded_at')} only`);
+  }
   return {
     rows,
     meta: {
       version,
-      coveredFrom: rows[0]?.date_from ?? null,
-      coveredTo: rows[0]?.date_to ?? null,
-      asOf: rows[0]?.loaded_at ?? null,
+      coveredFrom: from.value,
+      coveredTo: to.value,
+      asOf: loaded.value,
       notPublished: [],
       readiness: null,
-      note: note ?? null,
+      note: notes.filter(Boolean).join(' · ') || null,
     },
   };
 }
@@ -164,17 +191,30 @@ const FETCHERS = {
       throw Object.assign(new Error('Down-payment-chain coverage and groups did not come from the same publication version.'), { code: 'VersionChanged' });
     }
     const firstCoverage = coverage.rows[0] ?? null;
+    const firstGroup = groups.rows[0] ?? null;
+    const covFrom = uniformField(coverage.rows, 'period_from');
+    const covTo = uniformField(coverage.rows, 'period_through');
+    const grpFrom = uniformField(groups.rows, 'date_from');
+    const grpTo = uniformField(groups.rows, 'date_to');
+    const loaded = uniformField(groups.rows, 'loaded_at');
+    const notes = ['Certified running total is separate from period measures', 'Paid is posted money, kept separate from requests', 'no FI totals', 'first 200 returned rows only'];
+    if ((covFrom.mixed || covTo.mixed) && firstCoverage) {
+      notes.push(`Coverage windows vary by returned company row; first returned row covers ${firstCoverage.period_from ?? '—'} to ${firstCoverage.period_through ?? '—'} only, not the whole selection (see the coverage table)`);
+    }
+    if (loaded.mixed && firstGroup) {
+      notes.push(`Loaded dates vary by returned row; first returned row loaded ${firstGroup.loaded_at ?? '—'} only`);
+    }
     return {
       rows: groups.rows,
       coverageRows: coverage.rows,
       meta: {
         version: coverage.version ?? groups.version,
-        coveredFrom: firstCoverage?.period_from ?? groups.rows[0]?.date_from ?? null,
-        coveredTo: firstCoverage?.period_through ?? groups.rows[0]?.date_to ?? null,
-        asOf: groups.rows[0]?.loaded_at ?? null,
+        coveredFrom: covFrom.value ?? grpFrom.value,
+        coveredTo: covTo.value ?? grpTo.value,
+        asOf: loaded.value,
         notPublished: [],
         readiness: null,
-        note: 'Certified running total is separate from period measures · Paid is posted money, kept separate from requests · no FI totals · first 200 returned rows only',
+        note: notes.join(' · '),
       },
     };
   },
@@ -224,6 +264,11 @@ const FETCHERS = {
       throw Object.assign(new Error('Commitment Ageing coverage and groups did not come from the same publication version.'), { code: 'VersionChanged' });
     }
     const firstCoverage = coverage.rows[0] ?? null;
+    const businessDate = uniformField(coverage.rows, 'business_date');
+    const notes = ['Business-date snapshot from PO document date (not a delivery date)', 'published buckets 0-30, 31-60, 61-90, 91+', 'first 200 returned rows only'];
+    if (businessDate.mixed && firstCoverage) {
+      notes.push(`Business dates vary by returned coverage row; first returned row business date ${firstCoverage.business_date ?? '—'} only, not the whole selection`);
+    }
     return {
       rows: groups.rows,
       coverageRows: coverage.rows,
@@ -231,10 +276,10 @@ const FETCHERS = {
         version: coverage.version ?? groups.version,
         coveredFrom: null,
         coveredTo: null,
-        asOf: firstCoverage?.business_date ?? null,
+        asOf: businessDate.value,
         notPublished: [],
         readiness: null,
-        note: 'Business-date snapshot from PO document date (not a delivery date) · published buckets 0-30, 31-60, 61-90, 91+ · first 200 returned rows only',
+        note: notes.join(' · '),
       },
     };
   },
@@ -1995,12 +2040,40 @@ function ScopeBand({ area, view, hasScope }) {
   );
 }
 
+function NeedsYouPanel({ needsYou, onNavigate }) {
+  if (needsYou === undefined || needsYou === null) return null;
+  const count = typeof needsYou.count === 'number' ? needsYou.count : null;
+  return (
+    <section className="area-panel area-needs" aria-label="Needs you">
+      <div className="area-panel-head">
+        <div>
+          <h2>Needs you</h2>
+          <p className="area-panel-sub">Across all companies in scope — the whole-scope published check, not a per-area count.</p>
+        </div>
+        <button type="button" className="area-text-link" onClick={() => onNavigate('needs')}>
+          Action centre <AreaIcon name="right" />
+        </button>
+      </div>
+      {count > 0 ? (
+        <p className="area-needs-line">
+          <span className="area-needs-count">{count}</span>
+          {' '}{needsYou.label ?? 'items need attention across all companies in scope'}
+        </p>
+      ) : count === 0 ? (
+        <p className="area-needs-line">No items need you across all companies in scope.</p>
+      ) : (
+        <p className="area-needs-line">{needsYou.label ?? 'Needs attention across all companies in scope'}</p>
+      )}
+    </section>
+  );
+}
+
 function ignoresDashboardDates(area) {
   return (area.reads ?? []).some((read) => DATE_IGNORING_CALLS.has(read.call));
 }
 
 export function AreaPage({
-  areaId, view, reports = [], comingLater = [], onNavigate,
+  areaId, view, reports = [], comingLater = [], onNavigate, needsYou,
   favouriteIds, onToggleFavourite,
 }) {
   const area = areaById.get(areaId);
@@ -2075,6 +2148,7 @@ export function AreaPage({
         <p className="area-page-note">Dashboard dates are not applied to some panels on this page; those panels show the service coverage or publication dates returned.</p>
       )}
       {hasScope && dashboard}
+      <NeedsYouPanel needsYou={needsYou} onNavigate={go} />
       <ReportsPanel area={area} title={title} reports={reports} comingLater={comingLater} onNavigate={go}
         favouriteIds={favouriteIds} onToggleFavourite={onToggleFavourite} />
       <CoveragePanel area={area} title={title} results={results} hasScope={hasScope} />

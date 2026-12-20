@@ -1,8 +1,9 @@
 // The business areas that group the dashboard's reports. Pure data (no React) so Node tests can
 // import it.
 //
-// Each area carries the approved Jones One display title (the registered id and legacy `name`
-// stay unchanged so routes and registry lookups keep working), its short decision question,
+// Each area carries the approved Jones One display title (the registered id stays the route key;
+// `name` and `title` carry the same display label so rail, breadcrumb, library, picker and
+// dashboard never show different names for the same area), its short decision question,
 // the real date basis of the sources on its dashboard, the authorised report order, the
 // service reads the dedicated area dashboard makes, and the contract-level unavailable notes.
 //
@@ -76,7 +77,7 @@ export const AREAS = [
   },
   {
     id: 'payables',
-    name: 'Payables',
+    name: 'Finance & Payables',
     title: 'Finance & Payables',
     icon: '▥',
     svgIcon: 'invoice',
@@ -102,7 +103,7 @@ export const AREAS = [
   },
   {
     id: 'projects',
-    name: 'Projects & subcontracts',
+    name: 'Projects & Margins',
     title: 'Projects & Margins',
     icon: '▦',
     svgIcon: 'layers',

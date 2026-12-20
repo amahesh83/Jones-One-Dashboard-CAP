@@ -4,12 +4,13 @@ import { ReportRows } from '../../report-rows.jsx';
 import { odataLiteral } from '../../report-rows.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { text } from '../../api.js';
+import { json, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/fiscal-periods/';
 const FISCAL_TREND_NOTES = notesFor('fiscal-trend');
 const PAGE_SIZE = 200;
+const PINS_KEY = 'jod-pinned-reports';
 const COLUMNS = [
   'version', 'company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin', 'total', 'lines',
 ];
@@ -46,6 +47,72 @@ const PERIODS_FILTER_FIELDS = [
     predicate: (value) => `basis eq ${odataLiteral(value)}`,
   },
 ];
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function readPinned(id) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+    return Array.isArray(raw) && raw.includes(id);
+  } catch {
+    return false;
+  }
+}
+
+function usePinned(id) {
+  const [pinned, setPinned] = useState(() => readPinned(id));
+  function toggle() {
+    setPinned((current) => {
+      const next = !current;
+      try {
+        const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+        const list = Array.isArray(raw) ? raw.filter((item) => typeof item === 'string') : [];
+        const updated = next ? [...new Set([id, ...list])] : list.filter((item) => item !== id);
+        localStorage.setItem(PINS_KEY, JSON.stringify(updated));
+      } catch {
+        // Pinning is a harmless display preference only.
+      }
+      return next;
+    });
+  }
+  return [pinned, toggle];
+}
+
+function openScopePicker() {
+  if (typeof document === 'undefined') return;
+  document.querySelector('.topbar .scope-summary')?.click();
+}
+
+function companyScopeText(companies) {
+  if (companies === 'all') return 'All companies I can access';
+  if (!companies) return 'No company selected';
+  return String(companies).split(',').filter(Boolean).join(', ');
+}
+
+function useAccessibleTotal(companies) {
+  const [total, setTotal] = useState(() => {
+    if (!companies) return null;
+    if (companies !== 'all') return new Set(String(companies).split(',').filter(Boolean)).size;
+    return null;
+  });
+  useEffect(() => {
+    if (!companies) { setTotal(null); return undefined; }
+    if (companies !== 'all') {
+      setTotal(new Set(String(companies).split(',').filter(Boolean)).size);
+      return undefined;
+    }
+    let alive = true;
+    json('odata/v4/companies/myCompanies()').then((result) => {
+      if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
+    }).catch(() => { if (alive) setTotal(null); });
+    return () => { alive = false; };
+  }, [companies]);
+  return total;
+}
+
+const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
 
 function appliedPeriodFilters(filters) {
   const applied = {};
@@ -83,11 +150,23 @@ async function readPage(companies, filters, skip, version, signal) {
 function amountMagnitude(amount, scale) {
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(amount));
   if (!match) return 0n;
-  return BigInt(`${match[2]}${(match[3] ?? '').padEnd(scale, '0')}`);
+  const magnitude = BigInt(`${match[2]}${(match[3] ?? '').padEnd(scale, '0')}`);
+  return match[1] === '-' ? -magnitude : magnitude;
 }
 
 function periodLabel(row) {
   return `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`;
+}
+
+function isSpecialPeriod(period) {
+  return Number(period.fiscal_period) >= 13;
+}
+
+function periodTitle(row) {
+  const number = Number(row.fiscal_period);
+  if (number >= 13) return `${periodLabel(row)} · special period ${number} (no calendar date)`;
+  if (number >= 1 && number <= 12) return `${periodLabel(row)} · ${MONTH_NAMES[number - 1]} (K4 mapping)`;
+  return `${periodLabel(row)} · period ${number}`;
 }
 
 function periodsWithBoundedGaps(periods) {
@@ -126,10 +205,14 @@ function seriesFor(rows) {
     const scales = group.rows.map(({ total }) => String(total).split('.')[1]?.length ?? 0);
     const scale = Math.max(0, ...scales);
     const magnitudes = group.rows.map(({ total }) => amountMagnitude(total, scale));
-    group.maxMagnitude = magnitudes.reduce((largest, value) => value > largest ? value : largest, 0n);
+    group.maxMagnitude = magnitudes.reduce((largest, value) => {
+      const absolute = value < 0n ? -value : value;
+      return absolute > largest ? absolute : largest;
+    }, 0n);
     group.widths = new Map(group.rows.map((row, index) => {
       const magnitude = magnitudes[index];
-      const width = group.maxMagnitude > 0n ? Number(magnitude * 5000n / group.maxMagnitude) / 100 : 0;
+      const absolute = magnitude < 0n ? -magnitude : magnitude;
+      const width = group.maxMagnitude > 0n ? Number((absolute * 10000n) / group.maxMagnitude) / 100 : 0;
       return [`${row.fiscal_year}|${row.fiscal_period}`, width];
     }));
     group.byPeriod = new Map(group.rows.map((row) => [`${row.fiscal_year}|${row.fiscal_period}`, row]));
@@ -140,31 +223,57 @@ function seriesFor(rows) {
 function SeriesChart({ group }) {
   const basis = group.basis === 'LOCAL' ? 'Local' : 'Document';
   const origin = group.origin === 'NON_PO' ? 'No PO' : group.origin;
+  const monthly = group.periods.filter((period) => !isSpecialPeriod(period));
+  const special = group.periods.filter((period) => isSpecialPeriod(period));
+  function periodColumn(period) {
+    const key = `${period.fiscal_year}|${period.fiscal_period}`;
+    const row = group.byPeriod.get(key);
+    if (!row || period.unknown) {
+      return (
+        <div className="fiscal-trend-column fiscal-trend-gap" key={key} role="img"
+          aria-label={`${periodTitle(period)}: No row returned, unknown, not zero`}>
+          <span className="fiscal-trend-column-plot" aria-hidden="true">
+            <span className="fiscal-trend-gap-mark">gap</span>
+          </span>
+          <span className="fiscal-trend-column-period">{periodLabel(period)}</span>
+          <span className="fiscal-trend-gap-label">No row returned · unknown</span>
+        </div>
+      );
+    }
+    const negative = String(row.total).startsWith('-') && row.total !== '0';
+    const width = group.widths.get(key) ?? 0;
+    const height = width === 0 ? 0 : Math.max(2, width);
+    return (
+      <div className="fiscal-trend-column" key={key} role="img"
+        aria-label={`${periodTitle(row)}: ${row.total} ${row.currency}${negative ? ', negative' : ''}; ${row.lines} lines`}
+        title={`${periodLabel(row)}: ${row.total} ${row.currency}`}>
+        <span className="fiscal-trend-column-plot" aria-hidden="true">
+          <span className={`fiscal-trend-column-fill${negative ? ' negative' : ''}`}
+            style={{ height: `${height}%` }} />
+        </span>
+        <span className="fiscal-trend-column-period">{periodLabel(row)}</span>
+      </div>
+    );
+  }
   return (
     <article className="fiscal-trend-series">
       <h3>{group.company_code} <span aria-hidden="true">·</span> {basis} · {group.currency} · {origin}</h3>
-      <div className="fiscal-trend-bars" role="group"
+      <div className="fiscal-trend-period-block" role="group"
         aria-label={`Returned fiscal period amounts for ${group.company_code}, ${basis} basis, ${group.currency}, ${origin}`}>
-        {group.periods.map((period) => {
-          const key = `${period.fiscal_year}|${period.fiscal_period}`;
-          const row = group.byPeriod.get(key);
-          if (!row || period.unknown) {
-            return <div className="fiscal-trend-bar-row fiscal-trend-gap" key={key}>
-              <span>{periodLabel(period)}</span><span className="fiscal-trend-gap-label">No row returned · unknown</span>
-            </div>;
-          }
-          const negative = String(row.total).startsWith('-') && row.total !== '0';
-          return (
-            <div className="fiscal-trend-bar-row" key={key}>
-              <span>{periodLabel(row)}</span>
-              <span className="fiscal-trend-track" aria-hidden="true">
-                <span className={`fiscal-trend-fill${negative ? ' negative' : ''}`}
-                  style={{ width: `${group.widths.get(key)}%` }} />
-              </span>
-              <span className="fiscal-trend-amount">{row.total} {row.currency}</span>
+        <p className="fiscal-trend-block-label">Fiscal periods 1–12 (monthly, K4)</p>
+        {monthly.length > 0 ? (
+          <div className="fiscal-trend-columns">{monthly.map((period) => periodColumn(period))}</div>
+        ) : (
+          <p className="fiscal-trend-empty muted">No numbered monthly period returned.</p>
+        )}
+        {special.length > 0 && (
+          <>
+            <p className="fiscal-trend-block-label">Special periods 13–16 (no calendar date)</p>
+            <div className="fiscal-trend-columns fiscal-trend-special-columns">
+              {special.map((period) => periodColumn(period))}
             </div>
-          );
-        })}
+          </>
+        )}
       </div>
     </article>
   );
@@ -173,12 +282,13 @@ function SeriesChart({ group }) {
 function AppliedScope({ view, data }) {
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   return (
-    <section className="fiscal-trend-scope panel" aria-label="Applied scope">
+    <section className="fiscal-trend-scope scopeband panel" aria-label="Applied scope">
       <p><strong>Company scope:</strong> {companies}</p>
       <p><strong>Posting dates:</strong> Not applied — fiscal period totals are not filtered by posting date.</p>
       {data?.version !== null && data?.version !== undefined && (
         <span className="fiscal-trend-version">Fiscal periods version {data.version}</span>
       )}
+      <p className="fiscal-trend-group-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
     </section>
   );
 }
@@ -230,16 +340,29 @@ function Export({ view, version, onError }) {
   );
 }
 
-function Page({ view }) {
+function Page({ view, routeTab = null, onRouteState }) {
   const [yearDraft, setYearDraft] = useState('');
   const [basisDraft, setBasisDraft] = useState('ALL');
   const [filters, setFilters] = useState({ year: '', basis: 'ALL' });
   const [dataState, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
+  const [pinned, togglePinned] = usePinned('fiscal-trend');
+  const accessibleTotal = useAccessibleTotal(view.companies);
   const controllerRef = useRef(null);
   const criteriaKey = JSON.stringify([view.companies, filters.year, filters.basis, reload]);
+
+  useEffect(() => {
+    const next = routeTabOf(routeTab);
+    setTab(next ?? 'overview');
+  }, [routeTab]);
+
+  function changeTab(next) {
+    const normalized = routeTabOf(next);
+    setTab(normalized ?? 'overview');
+    onRouteState?.({ tab: normalized, slice: null });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -275,6 +398,16 @@ function Page({ view }) {
     setBasisDraft('ALL');
     setError(null);
     setFilters({ year: '', basis: 'ALL' });
+  }
+
+  function removeFilter(key) {
+    if (key === 'year') {
+      setYearDraft('');
+      setFilters((current) => ({ ...current, year: '' }));
+    } else if (key === 'basis') {
+      setBasisDraft('ALL');
+      setFilters((current) => ({ ...current, basis: 'ALL' }));
+    }
   }
 
   function handleExportError(failure) {
@@ -317,11 +450,13 @@ function Page({ view }) {
       filterFields={PERIODS_FILTER_FIELDS}
       sortSpec={PERIODS_SORT}
       paged={paged}
+      loadedSearch
+      searchPlaceholder="Search loaded fiscal period rows"
       emptyMessage="No fiscal period rows were returned for this selection. Amounts are unknown, not zero."
       loadingMessage="Loading fiscal period rows…"
       errorMessage="Fiscal period rows could not be loaded"
       onRefresh={() => setReload((value) => value + 1)}
-      onShowAllRows={paged ? undefined : () => setTab('rows')}
+      onShowAllRows={paged ? undefined : () => changeTab('rows')}
     />
   );
 
@@ -337,25 +472,28 @@ function Page({ view }) {
     </form>
   );
 
+  const chips = [
+    filters.year && {
+      key: 'fiscal_year', text: `Fiscal year: ${filters.year}`,
+      onClear: () => removeFilter('year'), clearLabel: 'Remove Fiscal year filter',
+    },
+    filters.basis !== 'ALL' && {
+      key: 'basis', text: `Basis: ${filters.basis === 'DOCUMENT' ? 'Document' : 'Local'}`,
+      onClear: () => removeFilter('basis'), clearLabel: 'Remove Basis filter',
+    },
+  ].filter(Boolean);
+
   const overview = (
     <>
+      {status}
+      {loadingOrEmpty}
       <p className="fiscal-trend-note" role="note">
         Synthetic fiscal-period totals, not certified or reconciled to SAP. The selected dashboard posting-date range does not apply.
         Periods without a returned row are unknown, never zero. Fiscal and Invoiced publications have independent versions.
         Fiscal period mapping K4: periods 1–12 map to calendar months January–December; special periods 13–16 have no dates.
       </p>
-      {status}
-      {loadingOrEmpty}
-      {data && data.rows.length > 0 && (
-        <>
-          {rowNote}
-          <h2>Fiscal period series</h2>
-          <div className="fiscal-trend-series-list">{series.map((group) => (
-            <SeriesChart key={`${group.company_code}|${group.basis}|${group.currency}|${group.origin}`} group={group} />
-          ))}</div>
-          {rowsTable(false)}
-        </>
-      )}
+      {rowNote}
+      {data && data.rows.length > 0 && rowsTable(false)}
     </>
   );
 
@@ -385,6 +523,49 @@ function Page({ view }) {
     </>
   );
 
+  let serviceState;
+  if (error?.code === 'SourceNotPublished' || error?.status === 424) serviceState = 'unpublished';
+  else if (error?.code === 'VersionChanged' || error?.status === 409) serviceState = 'version-changed';
+  else if (error) serviceState = 'error';
+  else if (!data) serviceState = 'loading';
+  else if (data.rows.length === 0) serviceState = filters.year || filters.basis !== 'ALL' ? 'no-match' : 'no-activity';
+  else serviceState = 'ready';
+
+  const selectedCodes = view.companies === 'all' ? null : String(view.companies).split(',').filter(Boolean);
+  const totalCompanies = view.companies === 'all' ? accessibleTotal : (selectedCodes?.length ?? null);
+  const returnedCompanies = data ? [...new Set(data.rows.map((row) => row.company_code).filter(Boolean))] : [];
+  const coverageInfo = data ? {
+    reporting: returnedCompanies.length,
+    total: totalCompanies ?? undefined,
+    note: 'Fiscal periods are filtered by company, fiscal year and amount basis; the dashboard date range is not applied.',
+    items: returnedCompanies.map((code) => {
+      const companyRows = data.rows.filter((row) => row.company_code === code);
+      const years = [...new Set(companyRows.map((row) => row.fiscal_year))].sort();
+      const periods = companyRows.map((row) => Number(row.fiscal_period)).filter(Number.isFinite);
+      return {
+        code,
+        state: 'ready',
+        stateLabel: 'Published',
+        detail: `Fiscal year${years.length === 1 ? '' : 's'} ${years.join(', ') || '—'}${periods.length ? ` · periods ${Math.min(...periods)}–${Math.max(...periods)}` : ''}`,
+      };
+    }),
+  } : undefined;
+
+  const figure = data ? (
+    <div className="fiscal-trend-figure">
+      <p className="eyebrow">Fiscal periods</p>
+      <p className="fiscal-trend-figure-big">{data.rows.length}</p>
+      <p className="muted">returned fiscal-period row{data.rows.length === 1 ? '' : 's'} at version {data.version === null || data.version === undefined ? 'unknown' : data.version}</p>
+      <p className="muted">One series per company, basis, currency and origin. Numbered periods 1–12 follow the K4 calendar mapping; special periods 13–16 are shown separately without dates. Missing periods stay gaps, not zero. No combined total is calculated.</p>
+    </div>
+  ) : null;
+
+  const resultCount = data ? `${data.rows.length} returned fiscal-period row${data.rows.length === 1 ? '' : 's'} loaded` : null;
+  const exportAction = data && data.version !== null && data.version !== undefined
+    ? <button type="button" className="btn primary sm" onClick={() => changeTab('exports')}>Export</button>
+    : data ? <span className="tag">Export unavailable</span> : null;
+  const periodLabel = filters.year ? `Fiscal year ${filters.year}` : 'All fiscal years';
+
   const calculation = [
     ...calculationLines(FISCAL_TREND_NOTES),
     ...(data && data.version !== null && data.version !== undefined
@@ -397,20 +578,51 @@ function Page({ view }) {
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Fiscal period trend"
+        reportTitle="Fiscal Trend"
+        pinned={pinned}
+        onTogglePin={togglePinned}
+        backLabel="Group finance"
+        backHref="#/area/group-finance"
         eyebrow="Group finance / report"
         definition={FISCAL_TREND_NOTES.definition}
         calculation={calculation}
+        definitionDetails={[
+          { label: 'Fiscal calendar', text: 'K4 mapping: fiscal periods 1–12 map to calendar months January–December; special periods 13–16 have no dates and are displayed separately.' },
+          { label: 'Gaps', text: 'A numbered period with no returned row is shown as a gap; it is unknown, not zero.' },
+          { label: 'Currency basis', text: 'Document and Local bases stay separate and are chosen with the amount basis filter; Group EUR unavailable.' },
+          { label: 'Synthetic status', text: 'Synthetic fiscal-period totals, not certified or reconciled to SAP.' },
+        ]}
+        availableFilters={['company_code', 'fiscal_year', 'basis']}
+        dateSemantics="none"
+        fiscalYear={filters.year || undefined}
+        serviceState={serviceState === 'unpublished' ? undefined : serviceState}
+        dataVersion={data && data.version !== null ? data.version : undefined}
+        companyLabel={companyScopeText(view.companies)}
+        onOpenCompanyPicker={openScopePicker}
+        periodLabel={periodLabel}
+        question="How did spend change through the year?"
+        explanation="Monthly columns per company, basis, currency and origin from the published fiscal-period rows. Numbered periods follow the K4 calendar mapping, special periods 13–16 are kept separate without dates, and missing periods remain gaps. No combined total is calculated."
+        coverage={coverageInfo}
         scopeBar={<AppliedScope view={view} data={data} />}
-        headline={(
-          <span className="txt">
-            <span className="cap">Fiscal Trend</span>
-            <span className="big">—</span>
-            <span className="cap">Exact fiscal-period totals stay separate by company, basis, currency and origin; no combined total is calculated here.</span>
-          </span>
-        )}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={changeTab}
+        chips={chips}
         filterBar={filterBar}
+        onClearFilters={filters.year || filters.basis !== 'ALL' ? clearFilters : undefined}
+        chart={data && data.rows.length > 0 ? (
+          <section className="fiscal-trend-chart panel" aria-label="Fiscal period series">
+            <div className="fiscal-trend-series-list">{series.map((group) => (
+              <SeriesChart key={`${group.company_code}|${group.basis}|${group.currency}|${group.origin}`} group={group} />
+            ))}</div>
+          </section>
+        ) : undefined}
+        figure={figure}
+        resultCount={resultCount}
+        exportAction={exportAction}
+        explore={[
+          { key: 'invoiced-by-company', label: 'Invoiced by company', href: '#/report/invoiced-by-company' },
+          { key: 'invoiced', label: 'Invoiced', href: '#/report/invoiced' },
+        ]}
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}

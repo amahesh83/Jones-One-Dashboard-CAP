@@ -62,10 +62,25 @@ function periodText(view) {
 
 export function HomePage({
   view, onNavigate, areas, needsYouCount, filterBar, onOpenScope, onSelectCompany, pinnedReports,
+  amountMode, onAmountModeChange, chartMode: chartModeProp, onChartModeChange,
 }) {
   const data = useOverviewData(view);
-  const [exact, setExact] = useState(false);
-  const [chartMode, setChartMode] = useState('line');
+  const [localExact, setLocalExact] = useState(false);
+  const [localChartMode, setLocalChartMode] = useState('line');
+  // The shell owns the shared display preferences when supplied; standalone
+  // callers keep the local fallback and the same compact/line defaults.
+  const exact = amountMode === 'exact' || amountMode === 'compact' ? amountMode === 'exact' : localExact;
+  const setExact = (next) => {
+    const value = Boolean(next);
+    if (typeof onAmountModeChange === 'function') onAmountModeChange(value ? 'exact' : 'compact');
+    else setLocalExact(value);
+  };
+  const chartMode = chartModeProp === 'bars' || chartModeProp === 'line' ? chartModeProp : localChartMode;
+  const setChartMode = (next) => {
+    const value = next === 'bars' ? 'bars' : 'line';
+    if (typeof onChartModeChange === 'function') onChartModeChange(value);
+    else setLocalChartMode(value);
+  };
   const [currency, setCurrency] = useState('');
   const storageKey = useMemo(() => overviewStorageKey(), []);
   const initialLayout = useMemo(() => loadOverviewOrder(browserStorage(), storageKey), [storageKey]);
@@ -252,6 +267,7 @@ export function HomePage({
               company={companies[0]}
               states={states}
               poState={data.poCompanies}
+              exact={exact}
               onOpen={onOpen}
               onOpenScope={openScope}
               onOpenCompany={setDrawerCompany}

@@ -217,6 +217,7 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
   await expect(poBar).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/#\/report\/po-counts/);
+  await expect(page.getByRole('heading', { level: 1, name: 'PO counts' })).toBeFocused();
   await page.goBack();
   await expect(page.getByRole('heading', { level: 1, name: 'Procurement' })).toBeVisible();
 
@@ -243,7 +244,7 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
   await expect(pin).toHaveAttribute('aria-pressed', 'false');
   await pin.click();
   await expect(reports.getByRole('button', { name: 'Unpin Committed' })).toHaveAttribute('aria-pressed', 'true');
-  expect(await page.evaluate(() => globalThis.localStorage.getItem('jod-favourite-reports'))).toContain('committed');
+  expect(await page.evaluate(() => globalThis.localStorage.getItem('jod-pinned-reports'))).toContain('committed');
   await reports.getByRole('button', { name: 'Open Committed report' }).click();
   await expect(page).toHaveURL(/#\/report\/committed/);
 
@@ -310,6 +311,7 @@ test('Finance & Payables dashboard: origin panel, payment controls, PO trend, ag
   await expect(trend.getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
   await expect(trend.getByRole('button', { name: '2026 / 02: 200.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
   await expect(trend.getByRole('button', { name: /View invoice rows/ })).toBeVisible();
+  await expect(trend.getByText(/View invoice rows opens the Invoiced report under the dashboard posting-date range 2026-01-01 to 2026-03-31/)).toBeVisible();
   await trend.getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' }).click();
   await expect(page).toHaveURL(/#\/report\/fiscal-trend/);
   await page.goBack();
@@ -848,6 +850,180 @@ test('entity footnotes qualify mixed row coverage instead of treating the first 
   await expect(chart.getByText(/Coverage 2026-03-01 to 2026-03-31/)).toHaveCount(0);
 });
 
+test('Commitment ageing drawer keeps page labels on the loaded page and recovers from a version change through group refresh', async ({ page }) => {
+  const firstPageRows = Array.from({ length: 50 }, (_, index) => ({
+    document_key: String(4500000100 + index), line_key: String(10 + index), document_date: '2026-06-01',
+    age_days: 192, open_document: '1.00', currency_document: 'BHD', open_local: '1.00', currency_local: 'BHD',
+  }));
+  const lastRow = {
+    document_key: '4500000150', line_key: '70', document_date: '2026-12-01',
+    age_days: 9, open_document: '35.00', currency_document: 'BHD', open_local: '35.00', currency_local: 'BHD',
+  };
+  let version = 61;
+  let conflict = false;
+  const detailUrls = [];
+  const groupUrls = [];
+  await routes(page, {
+    ageingCoverage: (route) => route.fulfill({
+      json: { value: [{ ...commitmentAgeingCoverage.value[0], version }] },
+    }),
+    ageingGroups: (route) => {
+      groupUrls.push(route.request().url());
+      return route.fulfill({ json: { value: commitmentAgeingGroups.value.map((row) => ({ ...row, version })) } });
+    },
+    poAgeingDetail: async (route) => {
+      const url = route.request().url();
+      detailUrls.push(url);
+      if (conflict) {
+        conflict = false;
+        version = 62;
+        return route.fulfill({
+          status: 409, contentType: 'application/json',
+          body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published snapshot changed' } }),
+        });
+      }
+      if (url.includes('skip=0')) {
+        return route.fulfill({ json: { ...poAgeingDetail, version, total_lines: 51, rows: firstPageRows } });
+      }
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 300));
+      return route.fulfill({ json: { ...poAgeingDetail, version, total_lines: 51, rows: [lastRow] } });
+    },
+  });
+  await openArea(page, 'procurement');
+  const ageing = page.getByRole('region', { name: 'Open commitments by age' });
+  await ageing.getByRole('button', { name: 'View lines for S001 DOCUMENT BHD PO 91+' }).click();
+  const drawer = page.locator('dialog.area-drawer');
+  await expect(drawer.getByText(/Page 1 of 2 · lines 1–50 of 51/)).toBeVisible();
+  await drawer.getByRole('button', { name: 'Next page' }).click();
+  await expect(drawer.getByText(/Loading ageing lines/)).toBeVisible();
+  await expect(drawer.getByText(/Page 1 of 2 · lines 1–50 of 51/)).toBeVisible();
+  await expect(drawer.getByText('4500000100')).toBeVisible();
+  await expect(drawer.getByText('4500000150')).toHaveCount(0);
+  await expect(drawer.getByText(/Page 2 of 2 · lines 51–51 of 51/)).toBeVisible();
+  await expect(drawer.getByText('4500000150')).toBeVisible();
+  await drawer.getByRole('button', { name: 'Back to commitments' }).click();
+  await expect(drawer).toHaveCount(0);
+
+  conflict = true;
+  await ageing.getByRole('button', { name: 'View lines for S001 DOCUMENT BHD PO 91+' }).click();
+  await expect(drawer.getByRole('alert')).toContainText('A newer snapshot is available');
+  await expect(drawer.getByRole('button', { name: 'Retry lines' })).toHaveCount(0);
+  await drawer.getByRole('button', { name: 'Refresh groups' }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect.poll(() => groupUrls.some((url) => url.includes('expected_version=62'))).toBe(true);
+  await ageing.getByRole('button', { name: 'View lines for S001 DOCUMENT BHD PO 91+' }).click();
+  await expect(drawer.getByText('4500000100')).toBeVisible();
+  expect(detailUrls.at(-1)).toContain('expected_version=62');
+  expect(detailUrls.at(-1)).toContain('skip=0');
+});
+
+test('unresolved origin remains available when the Invoiced summary is not published', async ({ page }) => {
+  await routes(page, {
+    invoiced: null,
+    incompleteGroups: {
+      value: [{
+        version: 51, company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', metric_revision: 'incomplete-origin-v1',
+        expected_origins: 'PO,NON_PO', po_total: null, non_po_total: null, total_text: null, missing_origins: 'NON_PO',
+      }],
+    },
+  });
+  await openArea(page, 'payables');
+  const origin = page.getByRole('region', { name: 'Invoice origin' });
+  await expect(origin.getByText('— Not published yet.').first()).toBeVisible();
+  await expect(origin.getByText('Origin unresolved')).toBeVisible();
+  await expect(origin.getByText(/missing required origin: No PO/)).toBeVisible();
+  await expect(origin.getByRole('button', { name: /Review unresolved origins in Action centre/ })).toBeVisible();
+  await expect(origin.getByText('1200.00')).toHaveCount(0);
+});
+
+test('coverage badges reflect wrong-period and no-data readiness instead of Ready', async ({ page }) => {
+  await routes(page, {
+    invoiced: { readiness: 'wrong-period', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [], totals: [] },
+  });
+  await openArea(page, 'payables');
+  let row = page.getByRole('region', { name: 'Finance & Payables coverage' })
+    .locator('.area-coverage-row').filter({ hasText: 'Invoiced summary' });
+  await expect(row.locator('.area-badge')).toHaveText('Outside coverage');
+  await expect(row).toContainText('Coverage 2026-03-01 to 2026-03-31');
+  await expect(row.locator('.area-badge')).not.toHaveText('Ready');
+
+  await page.unroute('**/odata/v4/invoiced/summary**');
+  await page.route('**/odata/v4/invoiced/summary**', async (route) => route.fulfill({
+    json: { readiness: 'no-data', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [], totals: [] },
+  }));
+  await page.reload();
+  await chooseScope(page);
+  row = page.getByRole('region', { name: 'Finance & Payables coverage' })
+    .locator('.area-coverage-row').filter({ hasText: 'Invoiced summary' });
+  await expect(row.locator('.area-badge')).toHaveText('No data');
+  await expect(row.locator('.area-badge')).not.toHaveText('Ready');
+});
+
+test('negative fiscal-period totals stay signed and marked in the PO trend and Fiscal Trend', async ({ page }) => {
+  await routes(page, {
+    fiscalPeriods: {
+      value: [
+        { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 1, basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '1000.00', lines: 2 },
+        { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 2, basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '-200.00', lines: 1 },
+      ],
+    },
+  });
+  await openArea(page, 'payables');
+  const trend = page.getByRole('region', { name: 'PO invoice trend' });
+  await expect(trend.getByRole('button', { name: '2026 / 02: -200.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(trend.locator('svg rect.negative')).toHaveCount(1);
+  await expect(trend.locator('svg rect.negative')).toHaveAttribute('data-period', '02');
+  await expect(trend.getByText(/Negative period totals are drawn in amber below the zero line/)).toBeVisible();
+  await trend.getByRole('button', { name: 'Line' }).click();
+  await expect(trend.locator('svg circle.negative')).toHaveCount(1);
+
+  await page.evaluate(() => { globalThis.location.hash = '#/area/group-finance'; });
+  await expect(page.getByRole('heading', { level: 1, name: 'Group finance' })).toBeVisible();
+  const fiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
+  await expect(fiscal.getByRole('button', { name: '2026 / 02: -200.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(fiscal.locator('.area-column.negative')).toHaveCount(1);
+  await expect(fiscal.locator('.area-column.negative')).toContainText('-200.00 BHD');
+  await expect(fiscal.getByText(/Negative period totals are marked amber with their signed exact value/)).toBeVisible();
+});
+
+test('multi-company and all-company scopes keep company rows separate with no combined total', async ({ page }) => {
+  await routes(page, {
+    invoiced: {
+      readiness: 'ready', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [],
+      totals: [
+        { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '1200.00', lines: 2 },
+        { company_code: 'S002', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '300.00', lines: 1 },
+      ],
+    },
+  });
+  await page.goto('/#/area/group-finance');
+  await openScope(page);
+  const dialog = page.getByRole('dialog', { name: 'Report scope' });
+  await dialog.getByRole('checkbox', { name: 'S001' }).check();
+  await dialog.getByRole('checkbox', { name: 'S002' }).check();
+  await dialog.getByLabel('Posted from').fill('2026-01-01');
+  await dialog.getByLabel('Posted to').fill('2026-03-31');
+  await dialog.getByRole('button', { name: 'Show' }).click();
+  await expect(page.locator('.scope-summary')).toContainText('S001');
+  const currency = page.getByRole('region', { name: 'Invoiced by currency' });
+  await expect(currency).toContainText('1200.00 BHD');
+  await expect(currency).toContainText('300.00 BHD');
+  await expect(currency.getByText('1500.00')).toHaveCount(0);
+  const docChart = page.getByRole('region', { name: 'Invoiced by company · Document', exact: true });
+  await expect(docChart.getByRole('button', { name: /S001 · PO: 1200\.00 BHD/ })).toBeVisible();
+  await expect(docChart.getByRole('button', { name: /S002 · PO: 300\.00 BHD/ })).toBeVisible();
+  await expect(docChart.getByText('1500.00')).toHaveCount(0);
+
+  await openScope(page);
+  const allDialog = page.getByRole('dialog', { name: 'Report scope' });
+  await allDialog.getByRole('checkbox', { name: 'All companies I can access' }).check();
+  await allDialog.getByRole('button', { name: 'Show' }).click();
+  await expect(page.locator('.area-scope-band')).toContainText('All accessible companies');
+  await expect(docChart.getByRole('button', { name: /S001 · PO: 1200\.00 BHD/ })).toBeVisible();
+  await expect(docChart.getByRole('button', { name: /S002 · PO: 300\.00 BHD/ })).toBeVisible();
+  await expect(docChart.getByText('1500.00')).toHaveCount(0);
+});
+
 test('all five area dashboards fit 1440/390/320 without overflow and pass axe', async ({ page }) => {
   await routes(page);
   await page.goto('/#/area/payables');
@@ -885,5 +1061,20 @@ test('all five area dashboards fit 1440/390/320 without overflow and pass axe', 
       }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
+  }
+
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  for (const [id, title] of areas) {
+    await page.evaluate((areaId) => { globalThis.location.hash = `#/area/${areaId}`; }, id);
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+    await expect(page.locator('.area-page')).toBeVisible();
+    await page.addScriptTag({ content: axe.source });
+    const violations = await page.locator('.area-page').evaluate(async (el) => {
+      const axeLocal = globalThis.axe;
+      return (await axeLocal.run(el)).violations.flatMap((violation) => violation.nodes
+        .map((node) => `${violation.id}: ${node.target.join(' ')} — ${node.failureSummary}`));
+    });
+    expect(violations, `${id} axe dark at 1440px`).toEqual([]);
   }
 });

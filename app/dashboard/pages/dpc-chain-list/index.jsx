@@ -5,13 +5,14 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { json, request, save, text } from '../../api.js';
 import { IDENTITY, identityProblems } from './identity.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DPC_CHAIN_LIST_NOTES = notesFor('dpc-chain-list');
 const PAGE_SIZE = 200;
+const PINS_KEY = 'jod-pinned-reports';
 const FIELDS = ['version', 'company_code', 'currency', 'chain_id', 'purchase_order', 'purchase_order_item',
   'vendor_code', 'flags', 'certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable',
   'retention_held', 'paid', 'still_to_pay', 'contributing_row_keys'];
@@ -26,6 +27,68 @@ const MEASURES = [
   ['paid', 'Paid'],
   ['still_to_pay', 'Still to pay'],
 ];
+
+function readPinned(id) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+    return Array.isArray(raw) && raw.includes(id);
+  } catch {
+    return false;
+  }
+}
+
+function usePinned(id) {
+  const [pinned, setPinned] = useState(() => readPinned(id));
+  function toggle() {
+    setPinned((current) => {
+      const next = !current;
+      try {
+        const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+        const list = Array.isArray(raw) ? raw.filter((item) => typeof item === 'string') : [];
+        const updated = next ? [...new Set([id, ...list])] : list.filter((item) => item !== id);
+        localStorage.setItem(PINS_KEY, JSON.stringify(updated));
+      } catch {
+        // Pinning is a harmless display preference only.
+      }
+      return next;
+    });
+  }
+  return [pinned, toggle];
+}
+
+function openScopePicker() {
+  if (typeof document === 'undefined') return;
+  document.querySelector('.topbar .scope-summary')?.click();
+}
+
+function companyScopeText(companies) {
+  if (companies === 'all') return 'All companies I can access';
+  if (!companies) return 'No company selected';
+  return String(companies).split(',').filter(Boolean).join(', ');
+}
+
+function useAccessibleTotal(companies) {
+  const [total, setTotal] = useState(() => {
+    if (!companies) return null;
+    if (companies !== 'all') return new Set(String(companies).split(',').filter(Boolean)).size;
+    return null;
+  });
+  useEffect(() => {
+    if (!companies) { setTotal(null); return undefined; }
+    if (companies !== 'all') {
+      setTotal(new Set(String(companies).split(',').filter(Boolean)).size);
+      return undefined;
+    }
+    let alive = true;
+    json('odata/v4/companies/myCompanies()').then((result) => {
+      if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
+    }).catch(() => { if (alive) setTotal(null); });
+    return () => { alive = false; };
+  }, [companies]);
+  return total;
+}
+
+const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
 
 function chainUrl(companies, skip, version, slice) {
   const expected = version === null ? '' : `&expected_version=${version}`;
@@ -77,6 +140,15 @@ function scrollTableWithKeyboard(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
+function rowMatchesSearch(row, needle) {
+  if (!needle) return true;
+  return [
+    ...IDENTITY.map((field) => row[field]),
+    row.purchase_order, row.purchase_order_item, row.vendor_code, row.flags,
+    ...MEASURES.map(([key]) => row[key]), row.contributing_row_keys,
+  ].some((value) => String(value ?? '').toLowerCase().includes(needle));
+}
+
 function ChainTable({ rows }) {
   if (!rows.length) {
     return <p role="status" className="dpcl-status">No chain rows were returned for this company scope. Absence does not establish zero
@@ -123,34 +195,6 @@ function hasSliceIdentity(row) {
   return !blank(row.company_code) && !blank(row.currency);
 }
 
-function Headline({ data, failure }) {
-  if (!data) {
-    return (
-      <span className="txt">
-        <span className="cap">Chains loaded</span>
-        <span className="big">—</span>
-        <span className="cap">{failure ? 'No chains until the list loads.' : 'Loading chain rows…'}</span>
-      </span>
-    );
-  }
-  if (!data.rows.length) {
-    return (
-      <span className="txt">
-        <span className="cap">Chains loaded</span>
-        <span className="big">—</span>
-        <span className="cap">No chain rows were returned for this company scope. Absence does not establish zero and does not show that nothing awaits release.</span>
-      </span>
-    );
-  }
-  return (
-    <span className="txt">
-      <span className="cap">Chains loaded</span>
-      <span className="big">{data.rows.length}</span>
-      <span className="cap">Chains loaded in this version; not a total. Certified figures stay with each chain row.</span>
-    </span>
-  );
-}
-
 function CertifiedChart({ rows, slice, onSlice }) {
   const scale = Math.max(0, ...rows.map((row) => String(row.certified_period ?? '').split('.')[1]?.length ?? 0));
   const magnitudes = rows.map((row) => exactMagnitude(row.certified_period, scale));
@@ -165,10 +209,10 @@ function CertifiedChart({ rows, slice, onSlice }) {
     return Number((magnitude * 5000n) / max) / 100;
   };
   return (
-    <section className="dpcl-chart" aria-label="Certified this period by chain">
+    <section className="dpcl-chart panel" aria-label="Certified this period by chain">
       <h2>Certified this period by chain</h2>
       <p className="dpcl-hint">Each bar is one returned chain figure, labelled with its exact value. Activate a bar to filter the rows to that company and currency on the server.</p>
-      <div role="group" aria-label="Certified this period bars by chain">
+      <div className="dpcl-chart-bars" role="group" aria-label="Certified this period bars by chain">
         {rows.map((row, index) => {
           const canSlice = hasSliceIdentity(row);
           // Accessible name starts with the exact visible bar label and value
@@ -216,16 +260,30 @@ function Exports({ companies, version, generation, onError, onStart }) {
   </div>;
 }
 
-function Page({ view }) {
+function Page({ view, routeTab = null, onRouteState }) {
   const [data, setData] = useState(null);
   const [failure, setFailure] = useState(null);
   const [identity, setIdentity] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [slice, setSlice] = useState(null);
+  const [search, setSearch] = useState('');
+  const [pinned, togglePinned] = usePinned('dpc-chain-list');
+  const accessibleTotal = useAccessibleTotal(view.companies);
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
+
+  useEffect(() => {
+    const next = routeTabOf(routeTab);
+    setTab(next ?? 'overview');
+  }, [routeTab]);
+
+  function changeTab(next) {
+    const normalized = routeTabOf(next);
+    setTab(normalized ?? 'overview');
+    onRouteState?.({ tab: normalized, slice: null });
+  }
 
   useEffect(() => {
     generationRef.current += 1;
@@ -299,6 +357,9 @@ function Page({ view }) {
     The rows are shown as returned; the list may be incomplete or mixed.
   </p> : null;
   const tableHint = <p className="dpcl-table-hint">On narrow screens, focus the table and use the arrow keys to reach every column.</p>;
+  const needle = search.trim().toLowerCase();
+  const shownRows = data ? data.rows.filter((row) => rowMatchesSearch(row, needle)) : [];
+  const searchActive = needle !== '';
   // One status block, rendered at the top of the active panel only (as in
   // Invoiced), so its worded state — loading, not loaded yet, version changed,
   // page or export error — stays distinct and each carries a way to recover.
@@ -325,10 +386,11 @@ function Page({ view }) {
         {versionLine}
         {countLine}
         {identityLine}
-        {!!data.rows.length && <CertifiedChart rows={data.rows.slice(0, PAGE_SIZE)} slice={slice} onSlice={(next) => { setSlice(next); setTab('rows'); }} />}
         {tableHint}
-        <ChainTable rows={data.rows.slice(0, PAGE_SIZE)} />
-        {!!data.rows.length && <button className="dpcl-more" type="button" onClick={() => setTab('rows')}>View full rows table</button>}
+        <ChainTable rows={shownRows.slice(0, PAGE_SIZE)} />
+        {searchActive && shownRows.length === 0 && data.rows.length > 0 && (
+          <p role="status" className="dpcl-status">No loaded rows match this loaded-row search.</p>
+        )}
       </>}
     </>
   );
@@ -340,7 +402,7 @@ function Page({ view }) {
         {countLine}
         {identityLine}
         {tableHint}
-        <ChainTable rows={data.rows} />
+        <ChainTable rows={shownRows} />
         {data.version !== null && data.more && <button className="dpcl-more" type="button" onClick={loadMore} disabled={loadingMore}>
           {loadingMore ? 'Loading chains…' : 'More chains'}</button>}
         {loadingMore && <p role="status" className="dpcl-status">Loading more chain rows…</p>}
@@ -359,6 +421,52 @@ function Page({ view }) {
     </>
   );
 
+  let serviceState;
+  if (unpublished) serviceState = 'unpublished';
+  else if (versionChanged) serviceState = 'version-changed';
+  else if (failure) serviceState = 'error';
+  else if (!data) serviceState = 'loading';
+  else if (data.version === null) serviceState = 'unknown';
+  else serviceState = 'ready';
+
+  const selectedCodes = view.companies === 'all' ? null : String(view.companies).split(',').filter(Boolean);
+  const totalCompanies = view.companies === 'all' ? accessibleTotal : (selectedCodes?.length ?? null);
+  const returnedCompanies = data ? [...new Set(data.rows.map((row) => row.company_code).filter((code) => code !== null && code !== undefined && String(code).trim() !== ''))] : [];
+  const coverageInfo = data && data.rows.length > 0 ? {
+    reporting: returnedCompanies.length,
+    total: totalCompanies ?? undefined,
+    note: 'Chains are shown for the applied company scope at one publication version; no date field is carried on chain rows.',
+    items: returnedCompanies.map((code) => {
+      const companyRows = data.rows.filter((row) => row.company_code === code);
+      return {
+        code,
+        state: 'ready',
+        stateLabel: 'Published',
+        detail: `${companyRows.length} chain${companyRows.length === 1 ? '' : 's'} loaded`,
+      };
+    }),
+  } : undefined;
+
+  const figure = data ? (
+    <div className="dpcl-figure">
+      <p className="eyebrow">Chains loaded</p>
+      <p className="dpcl-figure-big">{shownRows.length}</p>
+      <p className="muted">
+        {searchActive ? `of ${data.rows.length} loaded chain rows matching the search` : 'published chain rows loaded in this version; not a total'}
+      </p>
+      <p className="muted">Certified figures stay with each chain row. Certified this period and Certified running total are separate; Group EUR unavailable.</p>
+    </div>
+  ) : null;
+
+  const resultCount = data ? (
+    searchActive
+      ? `${shownRows.length} of ${data.rows.length} loaded chain row${data.rows.length === 1 ? '' : 's'} match the loaded-row search`
+      : `${data.rows.length} chain row${data.rows.length === 1 ? '' : 's'} loaded from version ${data.version ?? 'unknown'}${data.more ? ' (more available)' : ''}`
+  ) : null;
+  const exportAction = data && data.version !== null && data.rows.length > 0
+    ? <button type="button" className="btn primary sm" onClick={() => changeTab('exports')}>Export</button>
+    : data ? <span className="tag">Export unavailable</span> : null;
+
   const calculation = [
     ...calculationLines(DPC_CHAIN_LIST_NOTES),
     ...(data && data.version !== null && data.version !== undefined
@@ -371,24 +479,64 @@ function Page({ view }) {
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Down Payment Chain List"
+        reportTitle="Down Payment Chain List"
+        pinned={pinned}
+        onTogglePin={togglePinned}
+        backLabel="Projects & Margins"
+        backHref="#/area/projects"
         eyebrow="Projects & subcontracts / report"
         definition={DPC_CHAIN_LIST_NOTES.definition}
         calculation={calculation}
+        definitionDetails={[
+          { label: 'Chain identity', text: 'Rows are keyed by company_code, currency and chain_id; missing or non-unique identities are flagged and still shown.' },
+          { label: 'Dates and currency', text: 'No date applies to the dashboard range. Document currency only, separate per company and currency; no Group EUR.' },
+          { label: 'Synthetic status', text: 'Synthetic list · source mapping unverified · not reconciled or certified to SAP' },
+        ]}
+        availableFilters={['company_code', 'currency']}
+        dateSemantics="none"
+        serviceState={serviceState === 'unpublished' ? undefined : serviceState}
+        dataVersion={data && data.version !== null ? data.version : undefined}
+        companyLabel={companyScopeText(view.companies)}
+        onOpenCompanyPicker={openScopePicker}
+        periodLabel="Dates not applied"
+        currencyModes={['DOCUMENT']}
+        question="Which contracts explain the balance?"
+        explanation="One row per published down payment chain with its seven period measures, separate Certified running total, flags and contributing keys. Rows are keyed by full chain identity; missing fields stay marked rather than inferred."
+        coverage={coverageInfo}
         scopeBar={(
-          <div className="dpcl-intro">
+          <section className="dpcl-intro scopeband panel" aria-label="Applied scope">
             <p className="dpcl-synthetic">Synthetic list · source mapping unverified · not reconciled or certified to SAP</p>
             <p>Dashboard dates ({dates}) are not applied. Each row is one published chain of the live version, with its own
               period measures; the Certified running total is shown separately and is not added to them.</p>
             <p>Vendor codes are shown. Vendor and company names follow the role rule and are not requested by this list.</p>
             <p>Applied company scope: <strong>{companies}</strong></p>
-          </div>
+            <p className="dpcl-group-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+          </section>
         )}
-        headline={<Headline data={data} failure={failure} />}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={changeTab}
         slice={slice}
-        onSliceChange={setSlice}
+        onSliceChange={(next) => setSlice(next)}
         sliceLabel={slice?.label}
+        search={{
+          label: 'Search loaded rows',
+          value: search,
+          onChange: setSearch,
+          placeholder: 'Search loaded chains',
+          hint: 'Searches only the chain rows already loaded on this page; the service has no free-text search contract.',
+        }}
+        onClearFilters={(searchActive || slice) ? () => { setSearch(''); setSlice(null); } : undefined}
+        chart={data && shownRows.length > 0
+          ? <CertifiedChart rows={shownRows.slice(0, PAGE_SIZE)} slice={slice}
+            onSlice={(next) => { setSlice(next); changeTab('rows'); }} />
+          : undefined}
+        figure={figure}
+        resultCount={resultCount}
+        exportAction={exportAction}
+        explore={[
+          { key: 'down-payment-summary', label: 'Down Payment Chains', href: '#/report/down-payment-summary' },
+          { key: 'committed', label: 'Committed', href: '#/report/committed' },
+        ]}
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}

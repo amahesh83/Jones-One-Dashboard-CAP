@@ -1083,3 +1083,73 @@ dialog.modal .df { flex: none; padding: 19px 22px; border-top: 1px solid var(--l
 @media (max-width: 1100px) {
   .po-counts-table-wrap, .received-table-wrap, .open-commitment-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
 }
+
+/* ==========================================================================
+   Shared display preferences. The shell mirrors approved values on <html>:
+   data-amount-mode (compact/exact), data-chart-mode (line/bars) and the
+   boolean data-dense for compact spacing. Amount and chart choices are
+   rendered by the screens from exact returned strings; these rules cover
+   spacing, chart contrast and the shared chrome.
+   ========================================================================== */
+:root[data-dense] .jo-stack,
+:root[data-dense] .jo-stack-tight { gap: 11px; }
+:root[data-dense] .jo-panel:not(.jo-tablebox),
+:root[data-dense] .page-panel,
+:root[data-dense] .library-area-card,
+:root[data-dense] .library-tile,
+:root[data-dense] .needs-panel,
+:root[data-dense] .area-panel,
+:root[data-dense] .settings-card,
+:root[data-dense] .card { padding: 14px 15px; }
+:root[data-dense] .jo-panel .jo-pad { padding: 14px 15px 10px; }
+:root[data-dense] .jo-field,
+:root[data-dense] .jo-item { padding-top: 8px; padding-bottom: 8px; }
+:root[data-dense] .jo-card { padding: 13px; gap: 6px; }
+:root[data-dense] .jo-cards { gap: 10px; }
+:root[data-dense] .jo-moneycard { padding: 11px 12px; gap: 5px; }
+:root[data-dense] .jo-table th,
+:root[data-dense] .jo-table td,
+:root[data-dense] .app-shell td,
+:root[data-dense] .app-shell th { padding-top: 8px; padding-bottom: 8px; }
+:root[data-dense] .jo-table thead th { padding-top: 7px; padding-bottom: 7px; }
+:root[data-dense] .jo-table tbody td,
+:root[data-dense] .jo-table tbody th { line-height: 1.3; }
+:root[data-dense] .settings-options label,
+:root[data-dense] .settings-option-row { min-height: 52px; }
+:root[data-dense] .needs-task-detail summary { padding-top: 4px; padding-bottom: 4px; }
+:root[data-dense] .btn,
+:root[data-dense] .button,
+:root[data-dense] .jo-btn,
+:root[data-dense] .jo-seg button,
+:root[data-dense] .settings-seg-button,
+:root[data-dense] .filter-dialog-foot .btn {
+  min-height: 34px; height: 34px; padding-top: 0; padding-bottom: 0;
+}
+:root[data-dense] .jo-seg button,
+:root[data-dense] .settings-seg-button { height: auto; min-height: 28px; }
+:root[data-dense] .icon-button,
+:root[data-dense] .icbtn,
+:root[data-dense] .jo-icbtn {
+  width: 34px; height: 34px; min-height: 34px; padding: 0;
+}
+@media (min-width: 826px) {
+  :root[data-dense] .sidebar { padding-top: 16px; padding-bottom: 12px; }
+  :root[data-dense] .navhead { padding-top: 14px; padding-bottom: 5px; }
+  :root[data-dense] .navitem,
+  :root[data-dense] .navpair > button { min-height: 34px; padding-top: 6px; padding-bottom: 6px; }
+  :root[data-dense] .subnav button,
+  :root[data-dense] .report-link { min-height: 30px; padding-top: 5px; padding-bottom: 5px; }
+  :root[data-dense] .app-shell.menu-top .rail-nav .navitem,
+  :root[data-dense] .app-shell.menu-top .navpair > button:first-child { min-height: 32px; padding: 7px 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-dense] * { transition: none !important; }
+}
+/* Chart strokes follow the readable dark palette; dashes, baselines and
+   zero-based scales are unchanged. */
+:root[data-theme='dark'] .jo-line,
+:root[data-theme='dark'] .jo-dotpoint { stroke: var(--chart-1); }
+:root[data-theme='dark'] .jo-bar { fill: var(--chart-1); }
+:root[data-theme='dark'] .jo-badge { background: color-mix(in srgb, var(--chart-1) 14%, var(--paper)); color: var(--ink); }
+:root[data-theme='dark'] .home-chart-line { stroke: var(--chart-1); }
+:root[data-theme='dark'] .home-chart-bar { fill: var(--chart-1); }

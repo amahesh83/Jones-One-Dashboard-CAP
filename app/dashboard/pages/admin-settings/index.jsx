@@ -166,6 +166,16 @@ function settingState(isDefault) {
   return 'Not available';
 }
 
+// The latest actor and time the service recorded for a changed setting. A
+// setting still using its default has no stored row, so neither is available.
+function lastChange(setting) {
+  if (setting.is_default === true) return 'Not available';
+  const parts = [setting.changed_by, setting.changed_at]
+    .filter((value) => value !== null && value !== undefined && value !== '')
+    .map(String);
+  return parts.length ? parts.join(' · ') : 'Not available';
+}
+
 function groupHeadingId(group) {
   return `admin-settings-group-${Array.from(group, (character) => character.codePointAt(0).toString(16)).join('-') || 'unknown'}`;
 }
@@ -252,7 +262,7 @@ function SettingCard({ setting, onSet, onReset }) {
       <dl className="admin-setting-values">
         <div><dt>Current value</dt><dd><code>{display(setting.value)}</code></dd></div>
         <div><dt>Default value</dt><dd><code>{display(setting.default_value)}</code></dd></div>
-        <div><dt>Changed at</dt><dd>{display(setting.changed_at)}</dd></div>
+        <div><dt>Last change</dt><dd>{lastChange(setting)}</dd></div>
       </dl>
       <div className="admin-setting-editor">
         {editor.kind === 'number' && (
@@ -400,7 +410,7 @@ function Page() {
         </header>
         <section className="panel admin-settings-intro" aria-label="Admin settings notes">
           <p>This catalogue is global. Dashboard company and posting-date selections do not filter these settings.</p>
-          <p>Current and default values are shown exactly as returned by the service. “Using default” and “Changed” reflect the service’s default flag. Changes and resets are validated and recorded by the service.</p>
+          <p>Current and default values are shown exactly as returned by the service. “Using default” and “Changed” reflect the service’s default flag. The latest change shows the actor and time returned by the service when available. Changes and resets are validated and recorded by the service.</p>
         </section>
 
         <div className="admin-settings-toolbar">

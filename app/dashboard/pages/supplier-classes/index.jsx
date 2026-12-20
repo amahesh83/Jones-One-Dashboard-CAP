@@ -12,8 +12,12 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // returned, separate by company, basis and currency, with no browser totals or
 // shares. Bar lengths are relative within one group only. The basis control
 // selects the first returned group for that basis; it never filters amounts.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { dated, json, text } from '../../api.js';
+import SupplierSpendWindowControls from '../../supplier-spend-window.jsx';
+import {
+  classifySupplierSpendError, normalizeDate, supplierSpendUrl, supplierWindow, supplierWindowError,
+} from '../../supplier-spend-window.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
@@ -284,6 +288,25 @@ function Page({ view, routeTab = null, onRouteState }) {
   const [reload, setReload] = useState(0);
   const [pinned, togglePinned] = usePinned('supplier-classes');
   const accessibleTotal = useAccessibleTotal(view.companies);
+  const [localRange, setLocalRange] = useState(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [draftFrom, setDraftFrom] = useState(() => normalizeDate(view?.from));
+  const [draftTo, setDraftTo] = useState(() => normalizeDate(view?.to));
+  const [formError, setFormError] = useState('');
+  const scopeKey = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
+  const activeLocal = localRange?.scope === scopeKey ? localRange : null;
+  const windowRange = supplierWindow(view, activeLocal);
+  const scopeRef = useRef(scopeKey);
+
+  useEffect(() => {
+    if (scopeRef.current === scopeKey) return;
+    scopeRef.current = scopeKey;
+    setLocalRange(null);
+    setFormOpen(false);
+    setDraftFrom(normalizeDate(view?.from));
+    setDraftTo(normalizeDate(view?.to));
+    setFormError('');
+  }, [scopeKey, view?.from, view?.to]);
 
   useEffect(() => {
     const next = routeTabOf(routeTab);
@@ -296,7 +319,44 @@ function Page({ view, routeTab = null, onRouteState }) {
     onRouteState?.({ tab: normalized, slice: null });
   }
 
+  function openForm() {
+    setDraftFrom(windowRange.from || '');
+    setDraftTo(windowRange.to || '');
+    setFormError('');
+    setFormOpen(true);
+  }
+
+  function applyDates() {
+    const candidate = supplierWindow(view, { from: draftFrom, to: draftTo });
+    if (!candidate.valid) {
+      setFormError(supplierWindowError(candidate.error, view));
+      return;
+    }
+    setLocalRange({ from: candidate.from, to: candidate.to, scope: scopeKey });
+    setFormOpen(false);
+    setFormError('');
+  }
+
+  function cancelForm() {
+    setFormOpen(false);
+    setFormError('');
+  }
+
+  function restoreFullRange() {
+    setLocalRange(null);
+    setFormOpen(false);
+    setFormError('');
+  }
+
   useEffect(() => {
+    if (!windowRange.valid) {
+      setState({
+        ...EMPTY_STATE,
+        loading: false,
+        error: new Error(supplierWindowError(windowRange.error, view)),
+      });
+      return undefined;
+    }
     const controller = new AbortController();
     let active = true;
     setState({ ...EMPTY_STATE, loading: true });
@@ -311,7 +371,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       if (!active || controller.signal.aborted) return;
       try {
         const spend = await read(
-          `${SERVICE}supplierSpend(companies=${text(view.companies)}${dated(view)},expected_version=${summary.version})`,
+          supplierSpendUrl(view.companies, windowRange, summary.version),
           controller.signal,
         );
         if (spend.version !== summary.version) {
@@ -322,7 +382,8 @@ function Page({ view, routeTab = null, onRouteState }) {
         }
       } catch (failure) {
         if (!active || controller.signal.aborted) return;
-        if (isVersionChanged(failure)) {
+        const failureInfo = classifySupplierSpendError(failure);
+        if (failureInfo.kind === 'version-changed') {
           setState({ ...EMPTY_STATE, loading: false, error: failure });
         } else {
           setState({ summary, spend: null, spendError: failure, error: null, loading: false });
@@ -331,7 +392,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     };
     load();
     return () => { active = false; controller.abort(); };
-  }, [view, reload]);
+  }, [view, reload, windowRange.from, windowRange.to]);
 
   const refresh = () => setReload((value) => value + 1);
   const { summary, spend, spendError, error, loading } = state;
@@ -339,7 +400,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   const needle = search.trim().toLowerCase();
   const visibleGroups = groups.filter((group) => groupMatchesSearch(group, needle));
   const selectedGroup = visibleGroups.find((group) => groupKey(group) === selected) ?? visibleGroups[0] ?? null;
-  const tooManyRows = spendError?.code === 'TooManyRows' || spendError?.status === 422;
+  const spendErrorInfo = spendError ? classifySupplierSpendError(spendError) : null;
+  const tooManyRows = spendErrorInfo?.kind === 'too-many-rows';
   const coverage = summary?.covered_from && summary?.covered_to
     ? `${summary.covered_from} to ${summary.covered_to}` : 'unavailable';
   const rowCount = visibleGroups.reduce((count, group) => count + (group.buckets?.length ?? 0), 0);
@@ -393,14 +455,15 @@ function Page({ view, routeTab = null, onRouteState }) {
           )}
 
           {tooManyRows && (
-            <p role="note" className="supplier-classes-hint">
-              The supplier-class request exceeds the service row limit. Narrow the supported posting-date range and retry.
+            <p role="alert" className="supplier-classes-error">
+              The supplier-class request exceeds the service row limit (100,000 Invoiced rows). Invoiced summary totals are unchanged.
+              Narrow the supported posting-date range and retry with the supplier-class dates controls; the dashboard scope is not changed.
             </p>
           )}
-          {!tooManyRows && spendError && isUnpublished(spendError) && <UnpublishedStatus />}
-          {!tooManyRows && spendError && !isUnpublished(spendError) && (
+          {!tooManyRows && spendError && spendErrorInfo?.kind === 'unpublished' && <UnpublishedStatus />}
+          {!tooManyRows && spendError && spendErrorInfo?.kind !== 'unpublished' && (
             <p role="alert" className="supplier-classes-error">
-              Supplier-class breakdown could not be loaded: {spendError.message}. The scope and version above are from the Invoiced summary.{' '}
+              Supplier-class breakdown could not be loaded: {spendErrorInfo?.message ?? spendError.message}. The scope and version above are from the Invoiced summary.{' '}
               <button className="btn sm" type="button" onClick={refresh}>Refresh report</button>
             </p>
           )}
@@ -613,7 +676,28 @@ function Page({ view, routeTab = null, onRouteState }) {
         question="Which supplier groups account for spend?"
         explanation="Invoiced spend split into six exclusive supplier classes by company, basis and currency. Credits and reversals stay signed and unknown suppliers remain unclassified. Supplier-key mapping is not certified to SAP; amounts are never converted or combined across currencies."
         coverage={coverageInfo}
-        scopeBar={<AppliedScope view={view} summary={summary} coverage={coverage} />}
+        scopeBar={(
+          <>
+            <AppliedScope view={view} summary={summary} coverage={coverage} />
+            <SupplierSpendWindowControls
+              view={view}
+              localRange={activeLocal}
+              windowRange={windowRange}
+              formOpen={formOpen}
+              draftFrom={draftFrom}
+              draftTo={draftTo}
+              formError={formError}
+              onOpen={openForm}
+              onChangeFrom={setDraftFrom}
+              onChangeTo={setDraftTo}
+              onApply={applyDates}
+              onCancel={cancelForm}
+              onRestore={restoreFullRange}
+              idPrefix="supplier-classes"
+              unchangedText="The dashboard scope and Invoiced summary still cover the full selection."
+            />
+          </>
+        )}
         tab={tab}
         onTabChange={changeTab}
         filterBar={filterBar}

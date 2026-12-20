@@ -16,6 +16,18 @@ export default `
 .supplier-classes-status { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .supplier-classes-error { color: var(--error-text); font-size: 11px; line-height: 1.5; }
 .supplier-classes-error .btn { margin-left: 6px; }
+.supplier-spend-window { margin: 0 0 12px; }
+.supplier-spend-window p { margin: 0 0 6px; color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
+.supplier-spend-window-narrowed { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); border-radius: 9px; background: var(--accent-soft); }
+.supplier-spend-window-narrowed p { color: var(--text); }
+.supplier-spend-window-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.supplier-spend-window .linkish { min-height: 30px; font-size: 11px; cursor: pointer; }
+.supplier-spend-window-form { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+.supplier-spend-window-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0 8px; }
+.supplier-spend-window-fields label { color: var(--text); font-size: 11px; font-weight: 700; }
+.supplier-spend-window-fields input { min-height: 30px; padding: 3px 7px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; }
+.supplier-spend-window-fields input[aria-invalid='true'] { border-color: var(--error-text); }
+.supplier-spend-window .supplier-spend-window-error { color: var(--error-text); font-size: 11px; line-height: 1.5; }
 .supplier-classes-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--s4); }
 .supplier-classes .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 .supplier-classes-chart-card { min-width: 0; margin: 0 0 16px; padding: 15px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }

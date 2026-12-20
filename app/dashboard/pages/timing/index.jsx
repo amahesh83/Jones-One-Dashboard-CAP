@@ -2,7 +2,7 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 // The Invoice Timing page inside ReportFrame: the applied scope, the coverage
-// headline figures, the coverage/results tables and the exports on their own tab.
+// chart, the coverage/results tables and the exports on their own tab.
 //
 // Slice drill-down: clicking a company sets a slice of that company. Company
 // is a field on both Coverage and Groups, so both entities re-query the server
@@ -12,17 +12,79 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // dimension is offered as a slice; rows are never filtered in the browser and
 // counts are never summed here. Exports always cover the full company scope.
 import { useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { json, request, save, text } from '../../api.js';
+import { parseSlice, serializeSlice } from '../../report-slice.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoice-timing/';
 const TIMING_NOTES = notesFor('invoice-timing');
 const PAGE_SIZE = 200;
+const PINS_KEY = 'jod-pinned-reports';
 const COLUMNS = {
   Coverage: ['version', 'company_code', 'loaded_at', 'source_invoice_count', 'pair_rows', 'ambiguous_invoices'],
   Groups: ['version', 'company_code', 'metric_revision', 'definition', 'status', 'measured', 'unknown',
     'ambiguous_invoices', 'median_days', 'exception_count', 'earliest_exception_days', 'latest_exception_days'],
 };
+
+function readPinned(id) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+    return Array.isArray(raw) && raw.includes(id);
+  } catch {
+    return false;
+  }
+}
+
+function usePinned(id) {
+  const [pinned, setPinned] = useState(() => readPinned(id));
+  function toggle() {
+    setPinned((current) => {
+      const next = !current;
+      try {
+        const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+        const list = Array.isArray(raw) ? raw.filter((item) => typeof item === 'string') : [];
+        const updated = next ? [...new Set([id, ...list])] : list.filter((item) => item !== id);
+        localStorage.setItem(PINS_KEY, JSON.stringify(updated));
+      } catch {
+        // Pinning is a harmless display preference only.
+      }
+      return next;
+    });
+  }
+  return [pinned, toggle];
+}
+
+function openScopePicker() {
+  if (typeof document === 'undefined') return;
+  document.querySelector('.topbar .scope-summary')?.click();
+}
+
+function companyScopeText(companies) {
+  if (companies === 'all') return 'All companies I can access';
+  if (!companies) return 'No company selected';
+  return String(companies).split(',').filter(Boolean).join(', ');
+}
+
+function useAccessibleTotal(companies) {
+  const [total, setTotal] = useState(() => {
+    if (!companies) return null;
+    if (companies !== 'all') return new Set(String(companies).split(',').filter(Boolean)).size;
+    return null;
+  });
+  useEffect(() => {
+    if (!companies) { setTotal(null); return undefined; }
+    if (companies !== 'all') {
+      setTotal(new Set(String(companies).split(',').filter(Boolean)).size);
+      return undefined;
+    }
+    let alive = true;
+    json('odata/v4/companies/myCompanies()').then((result) => {
+      if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
+    }).catch(() => { if (alive) setTotal(null); });
+    return () => { alive = false; };
+  }, [companies]);
+  return total;
+}
 
 // With no company the URL is unchanged; a slice adds one company predicate.
 function listUrl(entity, companies, skip, version, company) {
@@ -85,8 +147,8 @@ function scrollTableWithKeyboard(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function CoverageTable({ rows, onOpenRow }) {
-  if (!rows.length) return <p role="status" className="invoice-timing-status">No coverage rows were returned for this company scope; coverage is unknown, not zero.</p>;
+function CoverageTable({ rows, onOpenRow, emptyMessage }) {
+  if (!rows.length) return <p role="status" className="invoice-timing-status">{emptyMessage ?? 'No coverage rows were returned for this company scope; coverage is unknown, not zero.'}</p>;
   return <>
     <p className="invoice-timing-hint">The source count is shown separately from paired rows and unscored ambiguous invoices.</p>
     <div className="invoice-timing-table-wrap" role="region" aria-label="Invoice Timing coverage table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
@@ -113,8 +175,8 @@ function CoverageTable({ rows, onOpenRow }) {
   </>;
 }
 
-function GroupsTable({ rows, onOpenRow }) {
-  if (!rows.length) return <p role="status" className="invoice-timing-status">No timing results were returned for this company scope; empty results do not establish a zero lag or count.</p>;
+function GroupsTable({ rows, onOpenRow, emptyMessage }) {
+  if (!rows.length) return <p role="status" className="invoice-timing-status">{emptyMessage ?? 'No timing results were returned for this company scope; empty results do not establish a zero lag or count.'}</p>;
   return <>
     <p className="invoice-timing-hint">Ambiguous multi-receipt invoices are counted separately and never scored. Negative exceptions and both signed extremes are shown as returned.</p>
     <div className="invoice-timing-table-wrap" role="region" aria-label="Invoice Timing results table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
@@ -188,87 +250,60 @@ function RowDrawer({ selected, onClose }) {
   );
 }
 
-// Slice choices are the companies the service returned coverage for.
-// Activating one sets the slice; Coverage and results then come from the
-// server $filter query, never from filtering the loaded rows.
-function SliceOptions({ rows, slice, onSlice }) {
-  if (!rows.length) return null;
+function coverageChart(rows, slice, onSlice) {
+  if (!rows.length) {
+    return (
+      <section className="report-chart panel" aria-label="Invoice Timing by company chart">
+        <div className="report-chart-head"><div><h2>Source invoices by company</h2>
+          <p className="muted">Counts only; no amounts or currency basis.</p></div></div>
+        <p className="report-chart-empty muted" role="status">No coverage rows were returned for this company scope; coverage is unknown, not zero.</p>
+      </section>
+    );
+  }
+  const counts = rows.map((row) => Math.max(0, Number(row.source_invoice_count) || 0));
+  const max = Math.max(1, ...counts);
   return (
-    <section aria-label="Filter Invoice Timing by company">
-      <h2>Filter by company</h2>
-      <p className="invoice-timing-slice-note">Choose a company. Coverage and results are re-queried on the server with a $filter; they are never filtered in the browser.</p>
-      <div className="invoice-timing-slice-options">
-        {rows.map((row) => {
-          const ariaLabel = `${row.company_code} — Filter rows: company ${row.company_code}, source invoices ${valueText(row.source_invoice_count)}, date-pair rows ${valueText(row.pair_rows)}, ambiguous multi-receipt invoices ${valueText(row.ambiguous_invoices)}`;
+    <section className="report-chart panel" aria-label="Invoice Timing by company chart">
+      <div className="report-chart-head"><div><h2>Source invoices by company</h2>
+        <p className="muted">Counts only; no amounts or currency basis. Select a company to re-query Coverage and results on the server.</p></div></div>
+      <div className="report-chart-bars" role="group" aria-label="Source invoices by company bars">
+        {rows.map((row, index) => {
           const active = Boolean(slice) && slice.company_code === row.company_code;
+          const ariaLabel = `${row.company_code} — Filter rows: company ${row.company_code}, source invoices ${valueText(row.source_invoice_count)}, date-pair rows ${valueText(row.pair_rows)}, ambiguous multi-receipt invoices ${valueText(row.ambiguous_invoices)}`;
+          const width = Math.min(100, Math.round((counts[index] / max) * 10000) / 100);
           return (
             <button
               type="button"
               key={row.company_code}
-              className={`invoice-timing-slice-button${active ? ' active' : ''}`}
-              aria-label={ariaLabel}
+              className={`rank insightBar report-chart-bar${active ? ' active' : ''}`}
               aria-pressed={active}
               title={ariaLabel}
-              onClick={() => onSlice({
-                company_code: row.company_code,
-                label: row.company_code,
-              })}
+              onClick={() => onSlice({ company_code: row.company_code, label: row.company_code })}
             >
-              {row.company_code}
+              <span>{row.company_code}</span>
+              <span className="report-chart-bar-track" aria-hidden="true">
+                <i style={{ width: `${width}%` }} />
+              </span>
+              <b>{valueText(row.source_invoice_count)} source invoices</b>
+              <span className="visually-hidden"> — Filter rows: company {row.company_code}, source invoices {valueText(row.source_invoice_count)}, date-pair rows {valueText(row.pair_rows)}, ambiguous multi-receipt invoices {valueText(row.ambiguous_invoices)}</span>
             </button>
           );
         })}
       </div>
+      <p className="report-chart-note muted">Selecting a company applies a $filter on the server to both Coverage and results; counts and days are never totalled across companies.</p>
     </section>
   );
 }
 
-function Headline({ data, slice, error }) {
-  if (!data) {
-    return (
-      <span className="txt">
-        <span className="cap">Invoice Timing coverage</span>
-        <span className="big">—</span>
-        <span className="cap">{error ? 'No coverage figures until the report loads.' : 'Loading coverage figures…'}</span>
-      </span>
-    );
-  }
-  if (!data.coverage.length) {
-    return (
-      <span className="txt">
-        <span className="cap">Invoice Timing coverage</span>
-        <span className="big">—</span>
-        <span className="cap">No coverage figures in this scope; coverage is unknown, not zero.</span>
-      </span>
-    );
-  }
-  return (
-    <>
-      <span className="txt">
-        <span className="cap">Invoice Timing coverage</span>
-        <span className="invoice-timing-headline-note">Exact figures as returned, separately by company. Companies are not totalled.</span>
-      </span>
-      {data.coverage.map((row) => (
-        <span
-          className={`txt invoice-timing-headline-figure${slice?.company_code === row.company_code ? ' active' : ''}`}
-          key={row.company_code}
-        >
-          <span className="big">{valueText(row.source_invoice_count)}</span>
-          <span className="cap">{row.company_code} · source invoices · {valueText(row.pair_rows)} date-pair rows · {valueText(row.ambiguous_invoices)} ambiguous invoices</span>
-        </span>
-      ))}
-    </>
-  );
-}
-
 function AppliedScope({ view, data }) {
-  const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
+  const companies = companyScopeText(view.companies);
   const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'no dashboard dates selected';
   return (
-    <section className="invoice-timing-applied-scope panel" aria-label="Applied scope">
+    <section className="invoice-timing-applied-scope scopeband panel" aria-label="Applied scope">
       <p><strong>Applied company scope:</strong> {companies}</p>
       <p>The dashboard date range ({dates}) is not applied to this report. The data load timestamp appears in Coverage.</p>
       <p className="invoice-timing-scope-basis">Currency basis: none; this report counts invoices and days, separately by company.</p>
+      <p className="invoice-timing-scope-group">Group EUR unavailable: this is a count-only report; no amounts or currency apply.</p>
       <p>{data
         ? (data.version === null
           ? 'No row version was returned for this company scope; publication status and versioned exports are unknown.'
@@ -299,16 +334,38 @@ function Exports({ companies, version, generation, onError }) {
   </div>;
 }
 
-function Page({ view }) {
+const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
+
+function sliceFromRoute(routeSlice) {
+  const parsed = parseSlice(routeSlice ?? '');
+  return parsed.company ? { company_code: parsed.company, label: parsed.company } : null;
+}
+
+function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(null);
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
-  const [slice, setSlice] = useState(null);
+  const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
+  const [slice, setSlice] = useState(() => sliceFromRoute(routeSlice));
   const [selectedRow, setSelectedRow] = useState(null);
+  const [search, setSearch] = useState('');
+  const [pinned, togglePinned] = usePinned('invoice-timing');
+  const accessibleTotal = useAccessibleTotal(view.companies);
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
+  const lastRouteRef = useRef({ tab: routeTabOf(routeTab), slice: routeSlice ?? null });
+
+  useEffect(() => {
+    const nextTab = routeTabOf(routeTab);
+    const nextSlice = routeSlice ?? null;
+    const previous = lastRouteRef.current;
+    if (previous.tab === nextTab && previous.slice === nextSlice) return;
+    lastRouteRef.current = { tab: nextTab, slice: nextSlice };
+    setTab(nextTab ?? 'overview');
+    setSlice(sliceFromRoute(nextSlice));
+    setSelectedRow(null);
+  }, [routeTab, routeSlice]);
 
   useEffect(() => {
     generationRef.current += 1;
@@ -327,7 +384,7 @@ function Page({ view }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view, reload, slice]);
+  }, [view, reload, slice?.company_code]);
 
   function handleError(failure, generation = generationRef.current) {
     if (generation !== generationRef.current) return;
@@ -366,15 +423,32 @@ function Page({ view }) {
     setReload((value) => value + 1);
   }
 
+  function updateRoute(nextTab, nextSlice) {
+    const normalizedTab = routeTabOf(nextTab);
+    const normalizedSlice = nextSlice?.company_code
+      ? { company_code: String(nextSlice.company_code), label: String(nextSlice.company_code) }
+      : null;
+    const serialized = normalizedSlice ? (serializeSlice({ company: normalizedSlice.company_code }) || null) : null;
+    const previous = lastRouteRef.current;
+    if (previous.tab === normalizedTab && previous.slice === serialized) return;
+    lastRouteRef.current = { tab: normalizedTab, slice: serialized };
+    setTab(normalizedTab ?? 'overview');
+    setSlice(normalizedSlice);
+    onRouteState?.({ tab: normalizedTab, slice: serialized });
+  }
+
   function applySlice(next) {
-    setSlice(next);
+    updateRoute('rows', next);
     setSelectedRow(null);
-    setTab('rows');
   }
 
   function onSliceChange(next) {
-    setSlice(next);
-    if (!next) setSelectedRow(null);
+    setSelectedRow(null);
+    updateRoute(tab, next);
+  }
+
+  function changeTab(next) {
+    updateRoute(next, slice);
   }
 
   const versionChanged = isVersionConflict(error);
@@ -397,13 +471,23 @@ function Page({ view }) {
     <p role="status" className="invoice-timing-status">Loading Invoice Timing publication… If this does not finish, change the scope and choose Show again.</p>
   ) : null;
 
+  const needle = search.trim().toLowerCase();
+  const matches = (row) => !needle || [
+    row.company_code, row.loaded_at, row.metric_revision, row.definition, row.status,
+    row.source_invoice_count, row.pair_rows, row.unknown, row.measured, row.ambiguous_invoices,
+    row.median_days, row.exception_count, row.earliest_exception_days, row.latest_exception_days,
+  ].some((value) => String(value ?? '').toLowerCase().includes(needle));
+  const shownCoverage = data ? data.coverage.filter(matches) : [];
+  const shownGroups = data ? data.groups.filter(matches) : [];
+
   const coverageSection = (showMore) => (
     <section className="invoice-timing-section" aria-labelledby="invoice-timing-coverage-heading">
       <div className="invoice-timing-heading"><h2 id="invoice-timing-coverage-heading">Coverage</h2>
         {showMore && data.version !== null && data.coverageMore && <button className="invoice-timing-more" type="button"
           onClick={() => loadMore('Coverage')} disabled={!!loading}>{loading === 'Coverage' ? 'Loading coverage…' : 'More coverage'}</button>}
       </div>
-      <CoverageTable rows={data.coverage} onOpenRow={setSelectedRow} />
+      <CoverageTable rows={shownCoverage} onOpenRow={setSelectedRow}
+        emptyMessage={data.coverage.length > 0 && needle ? 'No loaded coverage rows match this loaded-row search.' : undefined} />
     </section>
   );
   const groupsSection = (showMore) => (
@@ -412,7 +496,8 @@ function Page({ view }) {
         {showMore && data.version !== null && data.groupsMore && <button className="invoice-timing-more" type="button"
           onClick={() => loadMore('Groups')} disabled={!!loading}>{loading === 'Groups' ? 'Loading results…' : 'More results'}</button>}
       </div>
-      <GroupsTable rows={data.groups} onOpenRow={setSelectedRow} />
+      <GroupsTable rows={shownGroups} onOpenRow={setSelectedRow}
+        emptyMessage={data.groups.length > 0 && needle ? 'No loaded result rows match this loaded-row search.' : undefined} />
     </section>
   );
 
@@ -422,11 +507,10 @@ function Page({ view }) {
       <div className="invoice-timing-intro">
         <p className="invoice-timing-synthetic">Synthetic publication · not reconciled or certified to SAP</p>
       </div>
-      {data && <SliceOptions rows={data.coverage} slice={slice} onSlice={applySlice} />}
       {data && coverageSection(false)}
       {data && groupsSection(false)}
       {data && (data.coverageMore || data.groupsMore) && (
-        <button type="button" className="invoice-timing-more" onClick={() => setTab('rows')}>View full rows tables</button>
+        <button type="button" className="invoice-timing-more" onClick={() => changeTab('rows')}>View full rows tables</button>
       )}
       {loading && <p role="status" className="invoice-timing-status">Loading more {loading.toLowerCase()} rows…</p>}
     </>
@@ -464,23 +548,133 @@ function Page({ view }) {
     { label: 'Data version', text: `Data version ${data.version}${loadedAt ? `; coverage: ${loadedAt}` : ''}.` },
   ] : undefined;
 
+  const loadedAtValues = data ? [...new Set(data.coverage
+    .map((row) => row.loaded_at).filter((value) => value !== null && value !== undefined && value !== ''))] : [];
+  const asOfDescription = loadedAtValues.length === 1
+    ? loadedAtValues[0]
+    : 'loaded_at per company (Coverage)';
+  const metricRevisions = data ? [...new Set(data.groups.map((row) => row.metric_revision).filter(Boolean))] : [];
+  const definitions = data ? [...new Set(data.groups.map((row) => row.definition).filter(Boolean))] : [];
+  const selectedCoverage = data && slice
+    ? data.coverage.find((row) => row.company_code === slice.company_code) ?? null
+    : null;
+  const figure = data ? (
+    <div className="invoice-timing-figure">
+      <p className="eyebrow">{selectedCoverage ? `${selectedCoverage.company_code} coverage` : 'Invoice Timing coverage'}</p>
+      {selectedCoverage ? (
+        <>
+          <p className="invoice-timing-figure-big">{valueText(selectedCoverage.source_invoice_count)} <span>source invoices</span></p>
+          <p className="muted">{valueText(selectedCoverage.pair_rows)} date-pair rows · {valueText(selectedCoverage.ambiguous_invoices)} ambiguous multi-receipt invoices</p>
+        </>
+      ) : (
+        <>
+          <p className="invoice-timing-figure-big">{data.coverage.length} <span>coverage rows loaded</span></p>
+          <p className="muted">Loaded at: {loadedAtValues.length ? loadedAtValues.join(', ') : 'Not returned'}{data.coverageMore ? ' · more coverage rows are available' : ''}</p>
+        </>
+      )}
+      <p className="muted">As-of snapshot · loaded_at per company in Coverage. Counts and days only; no amounts or currency basis.</p>
+    </div>
+  ) : null;
+
+  const resultCount = data ? [
+    `Loaded: ${shownCoverage.length}${needle ? ` of ${data.coverage.length}` : ''} coverage rows${data.coverageMore ? ' (more available)' : ''}`,
+    `${shownGroups.length}${needle ? ` of ${data.groups.length}` : ''} result rows${data.groupsMore ? ' (more available)' : ''}`,
+  ].join(' · ') : null;
+  const exportAction = data ? (
+    data.version !== null
+      ? <button type="button" className="btn primary sm" onClick={() => changeTab('exports')}>Export</button>
+      : <span className="tag">Export unavailable</span>
+  ) : null;
+
+  const coverageItems = data ? data.coverage.map((row, index) => ({
+    key: `${row.company_code}|${index}`,
+    code: row.company_code,
+    state: row.loaded_at ? (Number(row.source_invoice_count) === 0 ? 'zero' : 'ready') : 'unpublished',
+    stateLabel: row.loaded_at
+      ? (Number(row.source_invoice_count) === 0 ? 'Published zero' : 'Published')
+      : 'Loaded at not returned',
+    detail: `loaded at ${valueText(row.loaded_at)} · ${valueText(row.source_invoice_count)} source invoices · ${valueText(row.pair_rows)} date-pair rows · ${valueText(row.ambiguous_invoices)} ambiguous`,
+  })) : [];
+  const coverageReporting = data ? new Set(data.coverage.map((row) => row.company_code).filter(Boolean)).size : undefined;
+  const totalCompanies = view.companies === 'all' ? accessibleTotal : String(view.companies ?? '').split(',').filter(Boolean).length;
+  const coverage = data ? (data.version !== null ? {
+    reporting: coverageReporting,
+    total: totalCompanies || undefined,
+    note: 'As-of snapshot loaded_at per company in Coverage; counts and days only, no currency basis.',
+    items: coverageItems,
+  } : {
+    note: 'No row version was returned for this company scope; coverage is unknown, not zero.',
+    items: [],
+  }) : undefined;
+
+  let serviceState;
+  if (error?.code === 'SourceNotPublished' || error?.status === 424) serviceState = 'unpublished';
+  else if (error?.code === 'VersionChanged' || error?.status === 409) serviceState = 'version-changed';
+  else if (error) serviceState = 'error';
+  else if (!data) serviceState = 'loading';
+  else if (data.version === null) serviceState = 'unknown';
+  else serviceState = 'ready';
+
+  const sliceChips = slice ? [{
+    key: 'company',
+    text: `Company: ${slice.company_code}`,
+    onRemove: () => onSliceChange(null),
+    removeLabel: 'Clear slice filter',
+  }] : undefined;
+
   return <>
     <style>{styles}</style>
     <ReportFrame
       ariaLabel="Invoice Timing report"
+      reportTitle="Invoice Timing"
+      pinned={pinned}
+      onTogglePin={togglePinned}
+      backLabel="Finance & Payables"
+      backHref="#/area/payables"
       eyebrow="Payables / report"
       definition={TIMING_NOTES.definition}
       calculation={calculation}
+      definitionDetails={[
+        { label: 'Metric revision', text: metricRevisions.length === 1 ? metricRevisions[0] : (metricRevisions.length > 1 ? 'Per row as published' : 'Not returned') },
+        { label: 'Measure definition', text: definitions.length === 1 ? definitions[0] : (definitions.length > 1 ? 'Per row as published' : 'Not returned') },
+      ]}
+      availableFilters={['company_code']}
+      dateSemantics="as-of"
+      asOf={asOfDescription}
+      serviceState={serviceState === 'unpublished' ? undefined : serviceState}
+      dataVersion={data?.version ?? undefined}
+      companyLabel={companyScopeText(view.companies)}
+      onOpenCompanyPicker={openScopePicker}
+      currencyModes={[]}
+      question="Where are invoices taking longer to process?"
+      explanation="Days of lag between an unambiguous goods receipt posting date and the invoice posting date. Ambiguous multi-receipt invoices are unscored and counted separately; counts and days are shown per company, never totalled or given a currency basis."
+      coverage={coverage}
       scopeBar={<AppliedScope view={view} data={data} />}
-      headline={<Headline data={data} slice={slice} error={error} />}
       tab={tab}
-      onTabChange={setTab}
+      onTabChange={changeTab}
       slice={slice}
       onSliceChange={onSliceChange}
+      sliceChips={sliceChips}
       sliceLabel={slice?.label}
+      onClearFilters={slice ? () => onSliceChange(null) : undefined}
+      search={{
+        label: 'Search loaded rows',
+        value: search,
+        onChange: setSearch,
+        placeholder: 'Search loaded coverage and result rows',
+        hint: 'Searches only the rows already loaded on this page; the service has no free-text search contract.',
+      }}
       filterBar={slice ? (
         <span className="invoice-timing-slice-note">Rows were re-queried on the server with a company filter for coverage and results. Clear the slice to restore the full scope.</span>
       ) : null}
+      chart={data ? coverageChart(data.coverage, slice, applySlice) : undefined}
+      figure={figure}
+      resultCount={resultCount}
+      exportAction={exportAction}
+      explore={[
+        { key: 'payables-ageing', label: 'Payables Ageing', href: '#/report/payables-ageing' },
+        { key: 'invoiced', label: 'Invoiced', href: '#/report/invoiced' },
+      ]}
       overview={overview}
       rows={rowsPanel}
       exports={exportsPanel}

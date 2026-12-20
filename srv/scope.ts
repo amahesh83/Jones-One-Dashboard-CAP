@@ -32,6 +32,18 @@ export async function companyNames(db: any, user: any, load_id: string): Promise
   return new Map(rows.map((r: { BUKRS: string; BUTXT: string }) => [r.BUKRS, r.BUTXT]));
 }
 
+// Company local (ISO) currency from the same published load and SAP client as the names.
+// Currency metadata is not restricted like names; only the caller's own companies are listed.
+export async function companyCurrencies(db: any, load_id: string): Promise<Map<string, string>> {
+  const { SELECT } = (cds as any).ql;
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  if (!load) return new Map();
+  const rows = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
+  return new Map(rows
+    .filter((r: { BUKRS?: string; WAERS?: string }) => r.BUKRS && r.WAERS)
+    .map((r: { BUKRS: string; WAERS: string }) => [r.BUKRS, r.WAERS]));
+}
+
 // Adds a filter to the innermost SELECT, which is the one that reads the table.
 // The caller's own filter stays in brackets, so an `or` in it cannot widen the result.
 export function limit(query: any, column: string, values: Array<string | number>): void {

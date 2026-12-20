@@ -229,3 +229,47 @@ export const DETAIL_KEY_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
 export function isValidDetailKey(value) {
   return typeof value === 'string' && DETAIL_KEY_PATTERN.test(value);
 }
+
+// ---------------------------------------------------------------------------
+// Full-page detail return state (J-06). Kept pure so the restoration rules
+// are unit tested without a browser: the report frame stays mounted (hidden)
+// while a supported full-page detail is shown, remembers the trigger control
+// and scroll offset, and on Back restores both only if the trigger is still
+// connected and focusable.
+// ---------------------------------------------------------------------------
+
+function safeScroll(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+function focusableNode(node) {
+  if (!node || node.isConnected === false) return null;
+  return typeof node.focus === 'function' ? node : null;
+}
+
+/**
+ * Snapshot taken when a full-page detail opens. Prefer the last interaction
+ * trigger (still connected); otherwise use the currently focused element.
+ * Returns { focus, scrollY } where focus may be null and scrollY is >= 0.
+ */
+export function captureDetailReturn(options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  return {
+    focus: focusableNode(opts.trigger ?? null) ?? focusableNode(opts.active ?? null),
+    scrollY: safeScroll(opts.scrollY),
+  };
+}
+
+/**
+ * Plan for returning from a full-page detail. Returns null for a missing or
+ * malformed snapshot; otherwise { focus, scrollY } with a null focus when the
+ * saved node was removed so work can continue safely after a re-render.
+ */
+export function planDetailRestore(saved) {
+  if (!saved || typeof saved !== 'object') return null;
+  return {
+    focus: focusableNode(saved.focus),
+    scrollY: safeScroll(saved.scrollY),
+  };
+}

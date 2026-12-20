@@ -60,6 +60,7 @@ import {
   shareWidthPercent,
 } from './report-notes.js';
 import { CoverageList } from './report-status.jsx';
+import { captureDetailReturn, planDetailRestore } from './report-slice.js';
 
 export const REPORT_TABS = [
   ['overview', 'Overview'],
@@ -601,17 +602,19 @@ export function ReportFrame({
   useEffect(() => {
     if (detailOpen && !detailWasOpen.current) {
       const remembered = lastTriggerRef.current;
-      detailReturn.current = {
-        focus: remembered && document.contains(remembered) ? remembered : document.activeElement,
+      detailReturn.current = captureDetailReturn({
+        trigger: remembered && document.contains(remembered) ? remembered : null,
+        active: document.activeElement,
         scrollY: lastScrollRef.current,
-      };
+      });
       detailRef.current?.focus?.();
     } else if (!detailOpen && detailWasOpen.current) {
       const saved = detailReturn.current;
       detailReturn.current = null;
-      if (saved) {
-        if (typeof window !== 'undefined') window.scrollTo(0, saved.scrollY);
-        if (!saved.focus || saved.focus.isConnected !== false) saved.focus?.focus?.();
+      const restore = planDetailRestore(saved);
+      if (restore) {
+        if (typeof window !== 'undefined') window.scrollTo(0, restore.scrollY);
+        restore.focus?.focus?.();
       }
     }
     detailWasOpen.current = detailOpen;
@@ -718,7 +721,9 @@ export function ReportFrame({
   );
   const back = backLabel ? (
     backHref ? (
-      <a className="btn ghost sm report-frame-back" href={backHref} onClick={onBack}>
+      // A hash link performs the navigation itself; onBack is only for the
+      // button path so a link never fires the callback as well.
+      <a className="btn ghost sm report-frame-back" href={backHref}>
         <span aria-hidden="true">‹</span> {backLabel}
       </a>
     ) : (
@@ -764,7 +769,7 @@ export function ReportFrame({
 
   const detail = detailOpen ? fullPageDetail : null;
   const detailBackControl = detail ? (detail.backHref ? (
-    <a className="btn ghost sm report-frame-back" href={detail.backHref} onClick={detail.onBack}>
+    <a className="btn ghost sm report-frame-back" href={detail.backHref}>
       <span aria-hidden="true">‹</span> {detail.backLabel ?? 'Back'}
     </a>
   ) : (

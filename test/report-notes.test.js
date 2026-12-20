@@ -299,6 +299,21 @@ test('the shared report shell exports its published interface', () => {
   assert.match(frame, /onSliceChange\(null\)/);
   assert.match(frame, /How is this calculated\?/);
 
+  // Back links navigate by href only; onBack is for the button path, so a
+  // link never fires the callback as well as navigating.
+  assert.match(frame, /<a className="btn ghost sm report-frame-back" href=\{backHref\}>/);
+  assert.ok(!/href=\{backHref\}[^>]*onClick/.test(frame), 'header back link does not call onBack');
+  assert.match(frame, /<a className="btn ghost sm report-frame-back" href=\{detail\.backHref\}>/);
+  assert.ok(!/href=\{detail\.backHref\}[^>]*onClick/.test(frame), 'detail back link does not call onBack');
+
+  // Full-page detail keeps the report mounted (hidden) and restores the
+  // remembered trigger and scroll position through the shared helpers.
+  assert.match(frame, /hidden=\{detailOpen \|\| undefined\}/);
+  assert.match(frame, /captureDetailReturn\(/);
+  assert.match(frame, /planDetailRestore\(/);
+  assert.match(frame, /window\.scrollTo\(0, restore\.scrollY\)/);
+  assert.match(frame, /restore\.focus\?\.focus\?\.\(\)/);
+
   const status = readFileSync(new URL('../app/dashboard/report-status.jsx', import.meta.url), 'utf8');
   assert.match(status, /export function UnpublishedStatus\(/);
   assert.match(status, /export function ReportState\(/);

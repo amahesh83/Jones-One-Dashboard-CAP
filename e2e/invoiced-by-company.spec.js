@@ -107,7 +107,7 @@ for (const theme of ['light', 'dark']) {
       await expect(chip).toBeVisible();
       await expect(chip).toHaveAttribute('aria-pressed', index === 0 ? 'true' : 'false');
     }
-    await expect(panel.locator('.headline-band'))
+    await expect(panel.locator('.invoiced-by-company-figure'))
       .toContainText(`${basisLabel(combos[0].basis)} · ${combos[0].currency}`);
 
     const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
@@ -177,7 +177,7 @@ test('currency chips isolate each basis and currency, with no combined total', a
   for (const [index, name] of chipNames.entries()) {
     await expect(chips.getByRole('button').nth(index)).toHaveAccessibleName(name);
   }
-  await expect(panel.locator('.headline-band')).toContainText('Document · BHD');
+  await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Document · BHD');
   await expect(bars.getByRole('button')).toHaveCount(3);
   await expect(table.getByRole('row')).toHaveCount(4);
   await expect(table.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' })).toBeVisible();
@@ -211,7 +211,7 @@ test('currency chips isolate each basis and currency, with no combined total', a
   await expect(detail).toContainText('1 lines');
 
   await chips.getByRole('button', { name: chipLabel('DOCUMENT', 'JPY') }).click();
-  await expect(panel.locator('.headline-band')).toContainText('Document · JPY');
+  await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Document · JPY');
   await expect(bars.getByRole('button')).toHaveCount(1);
   await expect(detail).toHaveCount(0);
   await expect(table.getByRole('row', { name: 'S001 Document JPY No PO 100 1' })).toBeVisible();
@@ -432,4 +432,69 @@ test('Exports tab states the summary has no export and points to the Invoiced Li
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute('href', '#/report/invoiced');
   await expect(panel.getByRole('button', { name: /Export CSV|Export Excel/ })).toHaveCount(0);
+});
+
+test('Invoiced by company target report shell: back link, question, date semantics, coverage, basis control, loaded search, Invoiced drill link and Continue exploring', async ({ page }) => {
+  const totals = [
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '1200.000000', lines: 2 },
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', origin: 'NON_PO', total: '50.000000', lines: 1 },
+    { company_code: 'S001', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '300.000000', lines: 1 },
+  ];
+  await mockSummary(page, {
+    readiness: 'ready', version: 31, covered_from: '2026-01-01', covered_to: '2026-01-31', not_published: [], totals,
+  });
+  const panel = await openReport(page);
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByLabel('Posted from').fill('2026-01-01');
+  await page.getByLabel('Posted to').fill('2026-01-31');
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  await expect(panel.getByRole('link', { name: /Group finance/ })).toHaveAttribute('href', '#/area/group-finance');
+  const pin = panel.getByRole('button', { name: 'Pin Invoiced by company' });
+  await pin.click();
+  await expect(panel.getByRole('button', { name: 'Unpin Invoiced by company' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'Unpin Invoiced by company' }).click();
+  await panel.getByRole('button', { name: /Definition/ }).click();
+  await expect(page.getByRole('dialog').getByText(/Invoiced by company/).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Close definition' }).click();
+
+  await expect(panel.getByRole('heading', { name: 'How much was invoiced in each company?' })).toBeVisible();
+  await expect(panel.getByText(/Posting date · 2026-01-01 to 2026-01-31 inclusive/)).toBeVisible();
+  await expect(panel.getByText(/Published data · version 31/)).toBeVisible();
+  await expect(panel.getByText('On-screen only')).toBeVisible();
+
+  await panel.getByRole('button', { name: '1 / 1 reporting' }).click();
+  const coverageDialog = page.getByRole('dialog');
+  await expect(coverageDialog.getByText('Report coverage')).toBeVisible();
+  await expect(coverageDialog.getByText('S001')).toBeVisible();
+  await page.getByRole('button', { name: 'Close report coverage' }).click();
+
+  const basis = panel.getByRole('group', { name: 'Currency basis' });
+  await expect(basis.getByRole('button', { name: 'Document' })).toHaveAttribute('aria-pressed', 'true');
+  await basis.getByRole('button', { name: 'Company' }).click();
+  await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Local · EUR');
+  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Local EUR PO 300.000000 1' })).toBeVisible();
+  await basis.getByRole('button', { name: 'Document' }).click();
+  await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Document · BHD');
+
+  const search = panel.getByLabel('Search loaded rows');
+  await search.fill('Local');
+  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Local EUR PO 300.000000 1' })).toBeVisible();
+  await expect(panel.getByRole('table').getByRole('row', { name: /Document/ })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document BHD PO 1200.000000 2' })).toBeVisible();
+
+  const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
+  await bars.getByRole('button').first().click();
+  const detail = panel.locator('.invoiced-by-company-detail');
+  await expect(detail).toContainText('1200.000000 BHD');
+  const slice = 'company=S001;basis=DOCUMENT;currency=BHD;origin=PO';
+  await expect(detail.getByRole('link', { name: /Open these company, source and currency lines in Invoiced/ }))
+    .toHaveAttribute('href', `#/report/invoiced/rows?slice=${encodeURIComponent(slice)}`);
+
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Fiscal Trend' })).toHaveAttribute('href', '#/report/fiscal-trend');
+  await expect(panel.getByRole('link', { name: 'Invoiced', exact: true })).toHaveAttribute('href', '#/report/invoiced');
 });

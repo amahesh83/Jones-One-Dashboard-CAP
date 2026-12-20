@@ -2,13 +2,39 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { json, request, save, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
 const PAGE_SIZE = 200;
 const CHART_SIZE = 8;
+const VISIBLE_ROWS = 20;
+const PINS_KEY = 'jod-pinned-reports';
+
+// Presentation window over rows already loaded from the service; it never
+// drops records and never triggers a read.
+function visibleWindow(rows, requestedPage, size = VISIBLE_ROWS) {
+  const list = Array.isArray(rows) ? rows : [];
+  const total = list.length;
+  const pages = total === 0 ? 0 : Math.ceil(total / size);
+  let page = Number.isInteger(requestedPage) && requestedPage >= 0 ? requestedPage : 0;
+  if (pages > 0 && page >= pages) page = pages - 1;
+  if (pages === 0) page = 0;
+  const start = page * size;
+  const end = Math.min(total, start + size);
+  return {
+    rows: list.slice(start, end),
+    page,
+    pageSize: size,
+    total,
+    pages,
+    rangeStart: total ? start + 1 : 0,
+    rangeEnd: total ? end : 0,
+    hasPrev: page > 0,
+    hasNext: page + 1 < pages,
+  };
+}
 
 async function read(url, signal) {
   const response = await fetch(url, { signal });
@@ -28,6 +54,68 @@ function isUnpublished(error) {
 function isVersionChanged(error) {
   return error?.code === 'VersionChanged' || error?.status === 409;
 }
+
+function readPinned(id) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+    return Array.isArray(raw) && raw.includes(id);
+  } catch {
+    return false;
+  }
+}
+
+function usePinned(id) {
+  const [pinned, setPinned] = useState(() => readPinned(id));
+  function toggle() {
+    setPinned((current) => {
+      const next = !current;
+      try {
+        const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+        const list = Array.isArray(raw) ? raw.filter((item) => typeof item === 'string') : [];
+        const updated = next ? [...new Set([id, ...list])] : list.filter((item) => item !== id);
+        localStorage.setItem(PINS_KEY, JSON.stringify(updated));
+      } catch {
+        // Pinning is a harmless display preference only.
+      }
+      return next;
+    });
+  }
+  return [pinned, toggle];
+}
+
+function openScopePicker() {
+  if (typeof document === 'undefined') return;
+  document.querySelector('.topbar .scope-summary')?.click();
+}
+
+function companyScopeText(companies) {
+  if (companies === 'all') return 'All companies I can access';
+  if (!companies) return 'No company selected';
+  return String(companies).split(',').filter(Boolean).join(', ');
+}
+
+function useAccessibleTotal(companies) {
+  const [total, setTotal] = useState(() => {
+    if (!companies) return null;
+    if (companies !== 'all') return new Set(String(companies).split(',').filter(Boolean)).size;
+    return null;
+  });
+  useEffect(() => {
+    if (!companies) { setTotal(null); return undefined; }
+    if (companies !== 'all') {
+      setTotal(new Set(String(companies).split(',').filter(Boolean)).size);
+      return undefined;
+    }
+    let alive = true;
+    json('odata/v4/companies/myCompanies()').then((result) => {
+      if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
+    }).catch(() => { if (alive) setTotal(null); });
+    return () => { alive = false; };
+  }, [companies]);
+  return total;
+}
+
+const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
 
 // First-read version capture, mirroring the PO counts page: the first page pins
 // the version and every later page is read with expected_version.
@@ -71,6 +159,14 @@ function scrollTable(event) {
   event.currentTarget.scrollLeft += event.key === 'ArrowRight' ? step : -step;
 }
 
+function rowMatchesSearch(row, needle) {
+  if (!needle) return true;
+  return [
+    row.company_code, row.vendor_code, row.vendor_name, row.currency,
+    row.date_from, row.date_to, row.po_count,
+  ].some((value) => String(value ?? '').toLowerCase().includes(needle));
+}
+
 function CountChart({ rows, currency }) {
   if (!rows.length) return null;
   const chartRows = rows.slice(0, CHART_SIZE);
@@ -80,7 +176,7 @@ function CountChart({ rows, currency }) {
     if (count !== null && (max === null || count > max)) max = count;
   }
   return (
-    <section className="supplier-po-chart-card" aria-labelledby="supplier-po-chart-heading">
+    <section className="supplier-po-chart-card report-chart panel" aria-labelledby="supplier-po-chart-heading">
       <h2 id="supplier-po-chart-heading">Distinct ORDERED POs by supplier</h2>
       <p className="supplier-po-hint">
         First {chartRows.length} returned groups for {currency} in service order (not ranked); the exact table lists
@@ -146,6 +242,21 @@ function CountsTable({ rows, showVendorName }) {
   );
 }
 
+function Pager({ windowInfo, onPage }) {
+  if (windowInfo.total === 0) return null;
+  return (
+    <div className="supplier-po-pager" role="group" aria-label="Vendor count pages">
+      <button type="button" className="btn ghost sm" disabled={!windowInfo.hasPrev}
+        onClick={() => onPage(windowInfo.page - 1)}>Previous page</button>
+      <span className="supplier-po-pager-text">
+        Page {windowInfo.page + 1} of {Math.max(1, windowInfo.pages)} · rows {windowInfo.rangeStart}–{windowInfo.rangeEnd} of {windowInfo.total}
+      </span>
+      <button type="button" className="btn ghost sm" disabled={!windowInfo.hasNext}
+        onClick={() => onPage(windowInfo.page + 1)}>Next page</button>
+    </div>
+  );
+}
+
 function Exports({ companies, version, onError }) {
   async function download(format) {
     try {
@@ -175,7 +286,7 @@ function Exports({ companies, version, onError }) {
 function AppliedScope({ view, data }) {
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   return (
-    <section className="supplier-po-scope panel" aria-label="Applied scope">
+    <section className="supplier-po-scope scopeband panel" aria-label="Applied scope">
       <p className="supplier-po-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
       <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
       <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
@@ -186,6 +297,7 @@ function AppliedScope({ view, data }) {
             : `Data version ${data.version}`}
         </p>
       )}
+      <p className="supplier-po-group-note">Currency does not apply to these counts. Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
     </section>
   );
 }
@@ -193,7 +305,7 @@ function AppliedScope({ view, data }) {
 function Headline({ data, selectedCurrency, filteredRows }) {
   if (!data || filteredRows.length === 0) {
     return (
-      <div className="supplier-po-headline">
+      <div className="supplier-po-headline supplier-po-figure">
         <div className="txt">
           <span className="big">—</span>
           <span className="cap">
@@ -206,25 +318,41 @@ function Headline({ data, selectedCurrency, filteredRows }) {
     );
   }
   return (
-    <div className="supplier-po-headline">
+    <div className="supplier-po-headline supplier-po-figure">
+      <p className="eyebrow">Supplier PO counts</p>
       <div className="txt">
         <span className="big">{selectedCurrency}</span>
         <span className="cap">
           Distinct ORDERED PO counts by supplier in this currency · {filteredRows.length} returned groups currently loaded — not a total of purchase orders
         </span>
       </div>
-      <span className="spacer" />
       <span className="badge eur">{selectedCurrency}</span>
+      <p className="muted">Counts are never summed or ranked into spend. Each row carries its own service publication coverage.</p>
     </div>
   );
 }
 
-function Page({ view }) {
+function Page({ view, routeTab = null, onRouteState }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(null);
+  const [search, setSearch] = useState('');
+  const [windowState, setWindowState] = useState({ key: null, page: 0 });
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
+  const [pinned, togglePinned] = usePinned('supplier-po-counts');
+  const accessibleTotal = useAccessibleTotal(view.companies);
+
+  useEffect(() => {
+    const next = routeTabOf(routeTab);
+    setTab(next ?? 'overview');
+  }, [routeTab]);
+
+  function changeTab(next) {
+    const normalized = routeTabOf(next);
+    setTab(normalized ?? 'overview');
+    onRouteState?.({ tab: normalized, slice: null });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -249,8 +377,16 @@ function Page({ view }) {
   const rows = data?.rows ?? [];
   const currencies = [...new Set(rows.map((row) => row.currency ?? '—'))];
   const selectedCurrency = currencies.includes(selected) ? selected : currencies[0] ?? null;
-  const filteredRows = selectedCurrency === null ? [] : rows.filter((row) => (row.currency ?? '—') === selectedCurrency);
+  const needle = search.trim().toLowerCase();
+  const searchedRows = needle ? rows.filter((row) => rowMatchesSearch(row, needle)) : rows;
+  const filteredRows = selectedCurrency === null ? [] : searchedRows.filter((row) => (row.currency ?? '—') === selectedCurrency);
   const showVendorName = rows.some((row) => row.vendor_name !== null && row.vendor_name !== undefined && row.vendor_name !== '');
+  const windowKey = `${selectedCurrency ?? ''}|${needle}`;
+  const windowPage = windowState.key === windowKey ? windowState.page : 0;
+  const windowInfo = visibleWindow(filteredRows, windowPage, VISIBLE_ROWS);
+  function goToPage(next) {
+    setWindowState({ key: windowKey, page: next });
+  }
 
   // One status block, rendered in the active tab panel, so each worded state
   // (loading, not published, version changed, error) stays distinct and offers
@@ -277,10 +413,16 @@ function Page({ view }) {
   ) : null;
 
   const rowCount = data && rows.length > 0 ? (
-    <p className="supplier-po-row-count">
-      Showing {filteredRows.length} of {rows.length} returned vendor count group{rows.length === 1 ? '' : 's'} for {selectedCurrency}.
-      All service pages are loaded; counts stay separate by company, vendor and currency.
-    </p>
+    <div className="supplier-po-row-count-block">
+      <p className="supplier-po-row-count">
+        Showing {filteredRows.length} of {rows.length} returned vendor count group{rows.length === 1 ? '' : 's'} for {selectedCurrency}.
+        All service pages are loaded; counts stay separate by company, vendor and currency.
+      </p>
+      <p className="supplier-po-order-note">
+        The Vendors service returns rows in one fixed order (company, vendor code, currency) and declares no sort
+        parameter, so sorting is not offered here.
+      </p>
+    </div>
   ) : null;
 
   const filterBar = data && rows.length > 0 ? (
@@ -294,15 +436,21 @@ function Page({ view }) {
     </div>
   ) : null;
 
+  const pager = data && rows.length > 0 ? (
+    <Pager windowInfo={windowInfo} onPage={goToPage} />
+  ) : null;
+
   const overview = (
     <>
       {status}
       {emptyStatus}
       {data && rows.length > 0 && (
         <>
-          {rowCount}
-          <CountChart rows={filteredRows} currency={selectedCurrency} />
-          <CountsTable rows={filteredRows} showVendorName={showVendorName} />
+          {needle && filteredRows.length === 0 && (
+            <p role="status" className="supplier-po-status">No loaded rows match this loaded-row search for {selectedCurrency}.</p>
+          )}
+          <CountsTable rows={windowInfo.rows} showVendorName={showVendorName} />
+          {pager}
         </>
       )}
     </>
@@ -316,7 +464,8 @@ function Page({ view }) {
       {data && rows.length > 0 && (
         <>
           {rowCount}
-          <CountsTable rows={filteredRows} showVendorName={showVendorName} />
+          <CountsTable rows={windowInfo.rows} showVendorName={showVendorName} />
+          {pager}
         </>
       )}
     </section>
@@ -331,7 +480,7 @@ function Page({ view }) {
           <p className="supplier-po-export-note">
             Exports cover the applied company scope ({appliedCompanies}) at data version {data.version}. The selected
             dashboard date range is not applied, and each exported row carries its service publication coverage. The
-            currency chip does not change the export.
+            currency chip and loaded-row search do not change the export.
           </p>
           <Exports companies={view.companies} version={data.version} onError={handleError} />
         </section>
@@ -350,19 +499,96 @@ function Page({ view }) {
       : []),
   ];
 
+  let serviceState;
+  if (error && isUnpublished(error)) serviceState = 'unpublished';
+  else if (error && isVersionChanged(error)) serviceState = 'version-changed';
+  else if (error) serviceState = 'error';
+  else if (!data) serviceState = 'loading';
+  else if (rows.length === 0) serviceState = 'unknown';
+  else serviceState = 'ready';
+
+  const returnedCompanies = [...new Set(rows.map((row) => row.company_code).filter((code) => code !== null && code !== undefined && String(code).trim() !== ''))];
+  const selectedCodes = view.companies === 'all' ? null : String(view.companies).split(',').filter(Boolean);
+  const totalCompanies = view.companies === 'all' ? accessibleTotal : (selectedCodes?.length ?? null);
+  const coverageInfo = data && rows.length > 0 ? {
+    reporting: returnedCompanies.length,
+    total: totalCompanies ?? undefined,
+    note: 'Service publication coverage date_from to date_to is shown per row. Currency does not apply to vendor PO counts.',
+    items: returnedCompanies.map((code) => {
+      const companyRows = rows.filter((row) => row.company_code === code);
+      const pairs = [...new Set(companyRows.map((row) => `${row.date_from} to ${row.date_to}`))];
+      return {
+        code,
+        state: 'ready',
+        stateLabel: 'Published',
+        detail: pairs.length === 1 ? `Service coverage ${pairs[0]}` : `Per-row service coverage across ${companyRows.length} groups`,
+      };
+    }),
+  } : undefined;
+
+  const resultCount = data && rows.length > 0
+    ? `${filteredRows.length}${needle ? ` of ${rows.length}` : ''} returned vendor count group${filteredRows.length === 1 ? '' : 's'} for ${selectedCurrency}`
+    : null;
+  const exportAction = data && data.version !== null
+    ? <button type="button" className="btn primary sm" onClick={() => changeTab('exports')}>Export</button>
+    : data ? <span className="tag">Export unavailable</span> : null;
+
+  const periodLabel = 'Dates not applied';
+
   return (
     <div className="supplier-po-counts">
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Suppliers by PO count"
+        reportTitle="Suppliers by PO count"
+        pinned={pinned}
+        onTogglePin={togglePinned}
+        backLabel="Suppliers"
+        backHref="#/area/suppliers"
         eyebrow="Suppliers / report"
         definition={SUPPLIER_PO_COUNTS_NOTES.definition}
         calculation={calculation}
+        definitionDetails={[
+          { label: 'Service coverage', text: 'date_from to date_to per returned vendor row; the dashboard date range is not applied.' },
+          { label: 'Currency', text: 'Counts only. Currency does not apply and no amount is calculated; Group EUR unavailable.' },
+          { label: 'Vendor names', text: 'Supplier names are shown only where the service returns them for the role.' },
+          { label: 'Synthetic status', text: 'Synthetic calculation · not certified or reconciled to SAP' },
+        ]}
+        availableFilters={['company_code']}
+        dateSemantics="none"
+        serviceState={serviceState === 'unpublished' ? undefined : serviceState}
+        dataVersion={data && data.version !== null ? data.version : undefined}
+        companyLabel={companyScopeText(view.companies)}
+        onOpenCompanyPicker={openScopePicker}
+        periodLabel={periodLabel}
+        currencyModes={[]}
+        question="Which suppliers receive the most orders?"
+        explanation="Distinct ORDERED purchase orders counted separately for each company, supplier and currency, with service publication coverage shown per row. Counts are not spend and are never added into a total; supplier names are shown only where the service returns them."
+        coverage={coverageInfo}
         scopeBar={<AppliedScope view={view} data={data} />}
-        headline={<Headline data={data} selectedCurrency={selectedCurrency} filteredRows={filteredRows} />}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={changeTab}
         filterBar={filterBar}
+        search={{
+          label: 'Search loaded rows',
+          value: search,
+          onChange: setSearch,
+          placeholder: 'Search loaded suppliers',
+          hint: 'Searches only the vendor rows already loaded from the service; there is no free-text search contract.',
+        }}
+        onClearFilters={(search || (selected && selected !== currencies[0]))
+          ? () => { setSearch(''); setSelected(null); }
+          : undefined}
+        chart={data && rows.length > 0
+          ? <CountChart rows={filteredRows} currency={selectedCurrency} />
+          : undefined}
+        figure={data ? <Headline data={data} selectedCurrency={selectedCurrency} filteredRows={filteredRows} /> : undefined}
+        resultCount={resultCount}
+        exportAction={exportAction}
+        explore={[
+          { key: 'supplier-classes', label: 'Spend by supplier class', href: '#/report/supplier-classes' },
+          { key: 'po-counts', label: 'PO counts', href: '#/report/po-counts' },
+        ]}
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}

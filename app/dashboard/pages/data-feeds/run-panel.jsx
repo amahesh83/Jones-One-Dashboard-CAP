@@ -304,6 +304,8 @@ function Running({ run, now }) {
       )}
       <dl className="run-facts">
         <dt>Running for</dt><dd>{duration(elapsed)}</dd>
+        <dt>Requested by</dt><dd>{run.requested_by}</dd>
+        <dt>Year</dt><dd>{run.year}</dd>
         {p?.phase === 'loading' && !stale && <><dt>Time left</dt><dd>{p.eta_seconds === null ? 'shown after the first few pieces are done' : `about ${duration(p.eta_seconds)}`}</dd></>}
         {p?.phase === 'loading' && <><dt>Tables finished</dt><dd>{p.tables_done} of {p.tables_total}</dd></>}
         {p?.phase === 'loading' && <><dt>Rows loaded</dt><dd>{count(p.rows_loaded)}</dd></>}
@@ -360,12 +362,20 @@ export default function RunPanel({ feeds = null }) {
   const [confirmingRebuild, setConfirmingRebuild] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState(null); // { action: 'start' | 'rebuild', message }
+  const startTrigger = useRef(null);
   const rebuildTrigger = useRef(null);
+  const refocusStart = useRef(false);
   const refocusRebuild = useRef(false);
   const signature = useRef(null); // what the last answer said about the run in progress: a change resets the polling pace
   const failed = useRef(false);
 
-  // After Cancel closes the rebuild confirm, put focus back on the button that opened it.
+  // After Cancel closes a confirmation, put focus back on the button that opened it.
+  useEffect(() => {
+    if (!confirming && refocusStart.current) {
+      refocusStart.current = false;
+      startTrigger.current?.focus();
+    }
+  }, [confirming]);
   useEffect(() => {
     if (!confirmingRebuild && refocusRebuild.current) {
       refocusRebuild.current = false;
@@ -432,6 +442,8 @@ export default function RunPanel({ feeds = null }) {
         message: failure.code === 'RunInProgress' || failure.status === 409
           ? 'A run is already going. Wait for it to finish.' : failure.message,
       });
+      if (action === 'rebuild') refocusRebuild.current = true;
+      else refocusStart.current = true;
       setConfirming(false); setConfirmingRebuild(false);
       await load();
     } finally {
@@ -441,9 +453,18 @@ export default function RunPanel({ feeds = null }) {
   const start = () => submitRun('start', {});
   const rebuild = () => submitRun('rebuild', { rebuild: true });
 
-  if (hidden) return null;
+  if (hidden) {
+    return (
+      <>
+        <style>{styles}</style>
+        <section className="run-panel" aria-label="Run and publish unavailable">
+          <p>Run &amp; publish, run history and progress are available to dashboard admins only. Your role can still use the data catalogue and any diagnostics the service allows.</p>
+        </section>
+      </>
+    );
+  }
   const latest = runs?.[0];
-  const older = (runs ?? []).slice(1, 6);
+  const older = (runs ?? []).slice(1);
   return (
     <>
       <style>{styles}</style>
@@ -456,7 +477,7 @@ export default function RunPanel({ feeds = null }) {
         </div>
         <RunOutcome runs={runs} feeds={feeds} />
         <div className="run-panel-actions">
-          {!confirming && !confirmingRebuild && <button type="button" className="run-primary" disabled={running || starting || !runs} onClick={() => setConfirming(true)}>Start run now</button>}
+          {!confirming && !confirmingRebuild && <button ref={startTrigger} type="button" className="run-primary" disabled={running || starting || !runs} onClick={() => setConfirming(true)}>Start run now</button>}
           {!confirming && !confirmingRebuild && (
             <button ref={rebuildTrigger} type="button" disabled={running || starting || !runs}
               onClick={() => setConfirmingRebuild(true)}>Rebuild &amp; republish</button>
@@ -464,14 +485,16 @@ export default function RunPanel({ feeds = null }) {
           <button type="button" onClick={() => load()}>Refresh</button>
         </div>
         {confirming && (
-          <div className="run-confirm" role="group" aria-label="Confirm starting a run">
+          <div className="run-confirm" role="group" aria-label="Confirm starting a run"
+            onKeyDown={(event) => { if (event.key === 'Escape' && !starting) { refocusStart.current = true; setConfirming(false); } }}>
             <p>This loads the whole year from SAP QAS, rebuilds every measure and publishes the ones whose totals match. It takes about 40 minutes and only one run can go at a time.</p>
-            <button type="button" className="run-primary" disabled={starting} onClick={start}>{starting ? 'Starting…' : 'Yes, start the run'}</button>
-            <button type="button" disabled={starting} onClick={() => setConfirming(false)}>Cancel</button>
+            <button type="button" className="run-primary" autoFocus disabled={starting} onClick={start}>{starting ? 'Starting…' : 'Yes, start the run'}</button>
+            <button type="button" disabled={starting} onClick={() => { refocusStart.current = true; setConfirming(false); }}>Cancel</button>
           </div>
         )}
         {confirmingRebuild && (
-          <div className="run-confirm" role="group" aria-label="Confirm rebuilding and republishing">
+          <div className="run-confirm" role="group" aria-label="Confirm rebuilding and republishing"
+            onKeyDown={(event) => { if (event.key === 'Escape' && !starting) { refocusRebuild.current = true; setConfirmingRebuild(false); } }}>
             <p>This rebuilds the measures that need it from the load already kept in the dashboard, without reading SAP again. Measures whose totals match are republished; the others keep their last good version. It takes a while, and only one run can go at a time.</p>
             <button type="button" className="run-primary" autoFocus disabled={starting} onClick={rebuild}>{starting ? 'Starting…' : 'Yes, rebuild and republish'}</button>
             <button type="button" disabled={starting} onClick={() => { refocusRebuild.current = true; setConfirmingRebuild(false); }}>Cancel</button>

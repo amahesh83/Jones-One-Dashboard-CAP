@@ -483,6 +483,11 @@ function barsForChart(descriptor, payload) {
 
 // Bar/segment widths only: exact decimal magnitudes as BigInt, scaled against the largest bar
 // (or the sum for a proportional origin band). Displayed values stay the returned strings.
+const AMOUNT_PATTERN = /^-?\d+(?:\.\d+)?$/;
+const isExactAmount = (value) => AMOUNT_PATTERN.test(String(value));
+const isNegativeAmount = (value) => isExactAmount(value) && String(value).startsWith('-') && /[1-9]/.test(String(value));
+const isZeroAmount = (value) => isExactAmount(value) && !/[1-9]/.test(String(value));
+
 function exactMagnitude(amount, scale) {
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(amount));
   if (!match) return 0n;
@@ -493,10 +498,11 @@ function exactMagnitude(amount, scale) {
 function barWidths(bars) {
   let scale = 0;
   for (const bar of bars) {
+    if (!isExactAmount(bar.value)) continue;
     const fraction = String(bar.value).split('.')[1]?.length ?? 0;
     if (fraction > scale) scale = fraction;
   }
-  const magnitudes = bars.map((bar) => exactMagnitude(bar.value, scale));
+  const magnitudes = bars.map((bar) => (isExactAmount(bar.value) ? exactMagnitude(bar.value, scale) : 0n));
   let largest = 0n;
   for (const value of magnitudes) {
     const magnitude = value < 0n ? -value : value;
@@ -666,7 +672,7 @@ function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onR
               aria-label={`${bar.label}: ${bar.value}${bar.currency ? ` ${bar.currency}` : ''}. Open the ${reportTitle} report.`}>
               <span className="area-bar-label">{bar.label}</span>
               <span className="area-bar-track" aria-hidden="true">
-                <span className={`area-bar-fill${String(bar.value).startsWith('-') && bar.value !== '0' ? ' negative' : ''}`}
+                <span className={`area-bar-fill${isNegativeAmount(bar.value) ? ' negative' : ''}`}
                   style={{ width: `${widths[index]}%` }} />
               </span>
               <span className="area-bar-value">{' '}{bar.value}{bar.currency ? ` ${bar.currency}` : ''}</span>
@@ -965,9 +971,24 @@ function coverageRow(read, result, hasScope) {
     return { status: 'Error', detail: result.error?.message ?? 'Unknown error.', tone: 'warn' };
   }
   const meta = result.payload?.meta ?? {};
+  const detail = footnoteText(meta, read.asOfLabel ?? 'Loaded', null);
+  if (meta.readiness === 'wrong-period') {
+    return {
+      status: 'Outside coverage',
+      detail: detail || 'The selected dates are outside the published coverage window.',
+      tone: 'warn',
+    };
+  }
+  if (meta.readiness === 'no-data') {
+    return {
+      status: 'No data',
+      detail: detail || 'The service published no rows for this selection.',
+      tone: 'warn',
+    };
+  }
   return {
     status: meta.readiness === 'partial' ? 'Partial' : 'Ready',
-    detail: footnoteText(meta, read.asOfLabel ?? 'Loaded', null) || 'No coverage metadata returned.',
+    detail: detail || 'No coverage metadata returned.',
     tone: meta.readiness === 'partial' ? 'warn' : 'good',
   };
 }
@@ -1167,18 +1188,18 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
       </section>
 
       {selectedGroup && (
-        <AgedLinesDrawer group={selectedGroup} companies={view.companies} onClose={closeLines} />
+        <AgedLinesDrawer group={selectedGroup} companies={view.companies} onClose={closeLines} onRetry={onRetry} />
       )}
     </>
   );
 }
 
-function AgedLinesDrawer({ group, companies, onClose }) {
+function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
   const dialogRef = useRef(null);
   const headingRef = useRef(null);
   const [page, setPage] = useState(0);
   const [reload, setReload] = useState(0);
-  const [state, setState] = useState({ loading: true, data: null, error: null });
+  const [state, setState] = useState({ loading: true, data: null, error: null, loadedPage: null });
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -1197,11 +1218,15 @@ function AgedLinesDrawer({ group, companies, onClose }) {
   useEffect(() => {
     const decoded = group.key ? decodeGroupKey(group.key) : null;
     if (!decoded) {
-      setState({ loading: false, data: null, error: { message: 'This ageing group is not available for the selected company scope.' } });
+      setState({ loading: false, data: null, error: Object.assign(
+        new Error('This ageing group is not available for the selected company scope.'), { status: 404 },
+      ), loadedPage: null });
       return undefined;
     }
     const controller = new AbortController();
-    setState((previous) => ({ loading: true, data: previous.data, error: null }));
+    // Keep the previous loaded page on screen while the next page is read, so
+    // the page label and row range never describe rows that have not arrived.
+    setState((previous) => ({ loading: true, data: previous.data, error: null, loadedPage: previous.loadedPage }));
     const skip = page * AGE_LINE_PAGE;
     const url = `odata/v4/po-ageing/detail(companies=${text(companies)},group=${text(group.key)},expected_version=${decoded.version},skip=${skip},top=${AGE_LINE_PAGE})`;
     fetch(url, { signal: controller.signal }).then(async (response) => {
@@ -1211,10 +1236,10 @@ function AgedLinesDrawer({ group, companies, onClose }) {
           status: response.status, code: body.error?.code,
         });
       }
-      if (!controller.signal.aborted) setState({ loading: false, data: body, error: null });
+      if (!controller.signal.aborted) setState({ loading: false, data: body, error: null, loadedPage: page });
     }).catch((error) => {
       if (controller.signal.aborted || error?.name === 'AbortError') return;
-      setState({ loading: false, data: null, error });
+      setState({ loading: false, data: null, error, loadedPage: null });
     });
     return () => controller.abort();
   }, [group.key, companies, group.version, page, reload]);
@@ -1224,7 +1249,7 @@ function AgedLinesDrawer({ group, companies, onClose }) {
   const errorKind = state.error ? classifyError(state.error) : null;
   const total = Number.isFinite(data?.total_lines) ? data.total_lines : (data?.rows?.length ?? 0);
   const pageCount = Math.max(1, Math.ceil(total / AGE_LINE_PAGE));
-  const currentPage = Math.min(Math.max(0, page), pageCount - 1);
+  const currentPage = Math.min(Math.max(0, state.loadedPage ?? page), pageCount - 1);
   const start = total === 0 ? 0 : currentPage * AGE_LINE_PAGE + 1;
   const end = Math.min(total, (currentPage + 1) * AGE_LINE_PAGE);
 
@@ -1251,15 +1276,20 @@ function AgedLinesDrawer({ group, companies, onClose }) {
         </dl>
         <p className="area-ageing-note">Shows the published commitment-ageing line list for this group only. PO item text, supplier, status, quantities, ordered value and invoice/receipt history are not published in this data; nothing is inferred. Supplier and 91–180 / 181+ filters are therefore not offered here.</p>
         {state.error && (
-          <p role={errorKind === 'missing' ? 'status' : 'alert'} className="area-state area-state-error">
+          <p role={errorKind === 'version-changed' || errorKind === 'error' ? 'alert' : 'status'} className="area-state area-state-error">
             {errorKind === 'version-changed'
-              ? 'A newer snapshot is available, so the previous lines are withheld.'
+              ? 'A newer snapshot is available, so the previous lines are withheld. Refresh the groups to load the current version.'
               : errorKind === 'not-published'
                 ? '— Not published yet. No published line list is available for this group.'
                 : errorKind === 'unavailable' || state.error?.status === 404
                   ? 'This ageing group is not available for the selected company scope.'
                   : `Ageing lines could not be loaded: ${state.error.message}.`}
-            {errorKind !== 'not-published' && errorKind !== 'unavailable' && state.error?.status !== 404 && (
+            {errorKind === 'version-changed' && (
+              <button type="button" className="area-mini-btn"
+                onClick={() => { onRetry?.(); onClose(); }}>Refresh groups</button>
+            )}
+            {errorKind !== 'version-changed' && errorKind !== 'not-published'
+              && errorKind !== 'unavailable' && state.error?.status !== 404 && (
               <button type="button" className="area-mini-btn" onClick={() => setReload((value) => value + 1)}>Retry lines</button>
             )}
           </p>
@@ -1381,8 +1411,7 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
           </div>
           <div className="area-origin-list">
             {originState === 'ready' ? (
-              <>
-                {groups.map((group) => {
+              groups.map((group) => {
                   const widths = shareWidths(group.rows.map((row) => row.total));
                   return (
                     <div className="area-origin-group" key={`${group.company_code}|${group.basis}|${group.currency}`}>
@@ -1419,9 +1448,12 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
                       </div>
                     </div>
                   );
-                })}
-                <div className="area-origin-group">
-                  <p className="area-origin-group-title">Origin unresolved</p>
+                })
+            ) : (
+              <StatePanel state={originState} label="Invoice origin" error={invoiced?.error} meta={invoiced?.payload?.meta} onRetry={onRetry} />
+            )}
+            <div className="area-origin-group">
+              <p className="area-origin-group-title">Origin unresolved</p>
                   {unresolvedState === 'ready' ? (
                     unresolvedMissing.length > 0 ? (
                       <>
@@ -1442,11 +1474,7 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
                     <StatePanel state={unresolvedState} label="Origin unresolved" error={unresolved?.error} meta={unresolved?.payload?.meta} onRetry={onRetry} />
                   )}
                   <p className="area-ageing-note">Unresolved origins come from published incomplete-origin groups where a required origin is absent; no amount is shown as zero and no percentage is derived in the browser. No separate unresolved-origin report route is published; review these groups in the Action centre.</p>
-                </div>
-              </>
-            ) : (
-              <StatePanel state={originState} label="Invoice origin" error={invoiced?.error} meta={invoiced?.payload?.meta} onRetry={onRetry} />
-            )}
+            </div>
           </div>
           {originState === 'ready' && <p className="area-footnote">{panelFootnote(invoicedDescriptor, invoiced.payload)}</p>}
           {originState === 'ready' && <HowCalculated descriptor={invoicedDescriptor} />}
@@ -1534,22 +1562,59 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
     slots.push({ period, row: byPeriod.get(period) ?? null });
   }
   const state = panelState({ hasScope, result, count: rows.length });
-  const widths = barWidths(slots.map((slot) => ({ value: slot.row ? valueText(slot.row.total) : '0' })));
   const headingId = 'area-po-trend-title';
   const labelOf = (row) => `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`;
+  const rawAmounts = slots.map((slot) => (slot.row && isExactAmount(slot.row.total) ? String(slot.row.total) : null));
+  let amountScale = 0;
+  for (const value of rawAmounts) {
+    if (value === null) continue;
+    const fraction = value.split('.')[1]?.length ?? 0;
+    if (fraction > amountScale) amountScale = fraction;
+  }
+  const exactAmounts = rawAmounts.map((value) => (value === null ? null : exactMagnitude(value, amountScale)));
+  let maxPositive = 0n;
+  let maxNegative = 0n;
+  for (const amount of exactAmounts) {
+    if (amount === null) continue;
+    if (amount > maxPositive) maxPositive = amount;
+    if (amount < 0n && -amount > maxNegative) maxNegative = -amount;
+  }
+  const span = maxPositive + maxNegative;
+  const baselineY = span > 0n ? (Number((maxPositive * 10000n) / span) / 100) * 1.8 : 180;
+  const signedPercents = exactAmounts.map((amount) => {
+    if (amount === null) return null;
+    if (span === 0n) return 0;
+    const magnitude = amount < 0n ? -amount : amount;
+    const percent = Number((magnitude * 10000n) / span) / 100;
+    return amount < 0n ? -percent : percent;
+  });
+  const hasNegative = signedPercents.some((percent) => percent !== null && percent < 0);
+  const hasUnavailable = slots.some((slot) => slot.row && !isExactAmount(slot.row.total));
   const points = slots.map((slot, index) => {
-    if (!slot.row) return null;
+    const percent = signedPercents[index];
+    if (!slot.row || percent === null) return null;
     const x = ((index + 0.5) * 660) / Math.max(1, slots.length);
-    const y = 180 - (Math.max(0, widths[index]) / 100) * 180;
-    return { x, y, row: slot.row };
+    const y = baselineY - (percent / 100) * 180;
+    return { x, y, row: slot.row, negative: percent < 0 };
   });
   const lineRuns = [];
   let currentRun = [];
+  let currentNegative = null;
   for (const point of points) {
-    if (point) currentRun.push(point);
-    else if (currentRun.length) { lineRuns.push(currentRun); currentRun = []; }
+    if (!point) {
+      if (currentRun.length) lineRuns.push({ negative: currentNegative, points: currentRun });
+      currentRun = [];
+      currentNegative = null;
+      continue;
+    }
+    if (currentRun.length && point.negative !== currentNegative) {
+      lineRuns.push({ negative: currentNegative, points: currentRun });
+      currentRun = [];
+    }
+    if (!currentRun.length) currentNegative = point.negative;
+    currentRun.push(point);
   }
-  if (currentRun.length) lineRuns.push(currentRun);
+  if (currentRun.length) lineRuns.push({ negative: currentNegative, points: currentRun });
 
   return (
     <section className="area-panel area-trend" aria-labelledby={headingId}>
@@ -1585,21 +1650,30 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
                 <span className="area-trend-tick" style={{ top: 0 }}>Exact values below</span>
                 <svg className="area-trend-svg" viewBox="0 0 660 180" preserveAspectRatio="none" aria-hidden="true">
                   {[0, 45, 90, 135, 180].map((y) => <line key={y} x1="0" x2="660" y1={y} y2={y} stroke="var(--ap-line)" strokeDasharray="4 4" />)}
+                  <line x1="0" x2="660" y1={baselineY} y2={baselineY} stroke="var(--ap-line)" strokeWidth="1.5" />
                   {mode === 'bars' ? slots.map((slot, index) => {
-                    if (!slot.row) return null;
+                    const percent = signedPercents[index];
+                    if (!slot.row || percent === null || percent === 0) return null;
                     const width = Math.min(46, 660 / Math.max(1, slots.length) * 0.55);
                     const x = ((index + 0.5) * 660) / Math.max(1, slots.length) - width / 2;
-                    const height = Math.max(2, (Math.max(0, widths[index]) / 100) * 180);
-                    return <rect key={slot.period} x={x} y={180 - height} width={width} height={height} rx="4" fill="var(--ap-c1)" />;
+                    const height = Math.min(180, Math.max(2, (Math.abs(percent) / 100) * 180));
+                    const y = percent < 0 ? Math.min(180 - height, baselineY) : Math.max(0, baselineY - height);
+                    return <rect key={slot.period} className={percent < 0 ? 'negative' : undefined}
+                      data-period={String(slot.period).padStart(2, '0')}
+                      x={x} y={y} width={width} height={height} rx="4" fill="var(--ap-c1)" />;
                   }) : lineRuns.map((run, runIndex) => (
                     <g key={runIndex}>
-                      {run.length > 1 && <polyline fill="none" stroke="var(--ap-c1)" strokeWidth="3" points={run.map((point) => `${point.x},${point.y}`).join(' ')} />}
-                      {run.map((point) => <circle key={point.row.fiscal_period} cx={point.x} cy={point.y} r="4.4" fill="var(--ap-c1)" stroke="var(--ap-paper)" strokeWidth="2" />)}
+                      {run.points.length > 1 && <polyline className={run.negative ? 'negative' : undefined} fill="none"
+                        stroke="var(--ap-c1)" strokeWidth="3" points={run.points.map((point) => `${point.x},${point.y}`).join(' ')} />}
+                      {run.points.map((point) => <circle key={point.row.fiscal_period} className={point.negative ? 'negative' : undefined}
+                        cx={point.x} cy={point.y} r="4.4" fill="var(--ap-c1)" stroke="var(--ap-paper)" strokeWidth="2" />)}
                     </g>
                   ))}
                 </svg>
               </div>
             )}
+            {hasNegative && <p className="area-chart-note">Negative period totals are drawn in amber below the zero line; exact signed values stay in the labels and table.</p>}
+            {hasUnavailable && <p className="area-chart-note">Periods with an unavailable total are not drawn as bars or points and are never shown as zero.</p>}
             <div className="area-trend-labels" role="group" aria-label="PO invoice trend periods">
               {slots.map((slot) => {
                 if (!slot.row) {
@@ -1636,6 +1710,9 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
             </div>
             {specialRows.length > 0 && <p className="area-chart-note">Special periods 13–16 have no calendar dates and are listed separately, never drawn as calendar months.</p>}
             {companyRows.some((row) => !sameGroup(row)) && <p className="area-chart-note">Only the first returned basis, currency and fiscal-year group for {chosenCompany} is charted; the other groups are in the Fiscal Trend report.</p>}
+            {view.from && view.to && (
+              <p className="area-chart-note">View invoice rows opens the Invoiced report under the dashboard posting-date range {view.from} to {view.to}; the fiscal-period totals above ignore the dashboard date range.</p>
+            )}
             <div className="area-panel-head">
               <button type="button" className="area-primary-btn"
                 onClick={() => onOpenRows('invoiced', { company: chosenCompany, basis: first.basis, currency: first.currency, origin: 'PO' }, 'invoiced')}>
@@ -1793,11 +1870,13 @@ function FiscalColumns({ slots, widths, onNavigate, reportTitle }) {
         slot.gap ? (
           <span className="area-column-gap" key={slot.key}>{slot.gap}</span>
         ) : (
-          <button type="button" className="area-column" key={slot.key}
+          <button type="button"
+            className={`area-column${slot.negative ? ' negative' : ''}${slot.unknown ? ' area-column-unknown' : ''}`}
+            key={slot.key}
             onClick={() => onNavigate('fiscal-trend')}
             aria-label={`${slot.label}: ${slot.value} ${slot.currency}. Open the ${reportTitle} report.`}>
             <span className="area-column-plot" aria-hidden="true">
-              <i style={{ height: `${Math.max(2, widths[index])}%` }} />
+              {!slot.unknown && !slot.zero && <i style={{ height: `${Math.max(2, widths[index])}%` }} />}
             </span>
             <span className="area-column-label">{slot.label}</span>{' '}
             <span className="area-column-value">{slot.value} {slot.currency}</span>
@@ -1854,13 +1933,17 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
         label: `${row.fiscal_year} / ${String(period).padStart(2, '0')}`,
         value: valueText(row.total),
         currency: row.currency ?? '',
+        negative: isNegativeAmount(row.total),
+        zero: isZeroAmount(row.total),
+        unknown: !isExactAmount(row.total),
       } : {
         key: `gap-${period}`,
         gap: `Period ${String(period).padStart(2, '0')}: no published period (gap, not zero).`,
       });
     }
   }
-  const fiscalWidths = barWidths(fiscalSlots.map((slot) => ({ value: slot.gap ? '0' : slot.value })));
+  const fiscalWidths = barWidths(fiscalSlots.map((slot) => ({ value: slot.gap || slot.unknown ? '0' : slot.value })));
+  const fiscalHasNegative = fiscalSlots.some((slot) => slot.negative);
   const fiscalCurrencies = [...new Set(fiscalRows.map((row) => row.currency).filter(Boolean))];
 
   const groupEur = area.unavailable?.find((item) => item.id === 'consolidated-group-eur');
@@ -1948,6 +2031,7 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
                 ) : (
                   <p className="area-state">No regular fiscal-period columns were returned for this group; special periods are listed below.</p>
                 )}
+                {fiscalHasNegative && <p className="area-chart-note">Negative period totals are marked amber with their signed exact value; column height is the amount magnitude and exact signed values are also in the table below.</p>}
                 {fiscalSpecial.length > 0 && (
                   <div className="area-stat-group">
                     <p className="area-stat-group-title">Special periods (no calendar dates)</p>
@@ -2082,7 +2166,9 @@ export function AreaPage({
   const hasScope = Boolean(view?.companies);
   const scopeKey = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
   const retry = () => setReload((value) => value + 1);
-  const go = (id) => { if (id && onNavigate) onNavigate(id); };
+  // Area drill-downs open reports through the shell's page-id route so report
+  // headings receive keyboard focus like report links in the library.
+  const go = (id) => { if (id && onNavigate) onNavigate(id, { focusReportHeading: true }); };
 
   useEffect(() => {
     if (!area || !view?.companies) { setResults({}); return undefined; }

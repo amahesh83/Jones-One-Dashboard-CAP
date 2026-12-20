@@ -1,6 +1,9 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { UnpublishedState } from '../../report-unpublished.jsx';
+import {
+  classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
+} from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json } from '../../api.js';
 import styles from './styles.js';
@@ -161,7 +164,7 @@ async function readSnapshot(companies, signal, filters = EMPTY_FILTERS, pinnedVe
 }
 
 function isVersionConflict(failure) {
-  return failure?.status === 409 || failure?.code === 'VersionChanged';
+  return isVersionChangedFailure(failure);
 }
 
 function scrollTableWithKeyboard(event) {
@@ -569,15 +572,27 @@ function Page({ view, routeTab = null, onRouteState }) {
   }
 
   const versionChanged = isVersionConflict(error);
+  const failureKind = error ? classifyServiceFailure(error) : null;
   const companies = companyScopeText(view.companies);
   const sliceDescription = describeSlice(filters);
   const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
-  const status = error?.code === 'SourceNotPublished' || error?.status === 424
-    ? <UnpublishedStatus />
+  const status = isUnpublishedFailure(error)
+    ? (
+      <UnpublishedState
+        service="Payables Ageing"
+        companies={companies}
+        error={error}
+        detail="Payables Ageing has no active publication for this company scope. Missing publication is not an empty result and does not mean zero."
+      />
+    )
     : error && <p role="alert" className="payables-ageing-error">
       {versionChanged ? 'The publication version changed while this report was loading or paging. Previous values are withheld. '
-        : `Payables Ageing could not be loaded: ${error.message}. `}
-      {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
+        : `${failureMessageFor(error, 'Payables Ageing')} `}
+      {versionChanged
+        ? <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>
+        : (failureKind !== 'access-denied' && failureKind !== 'sign-in'
+          ? <button type="button" onClick={() => setReload((value) => value + 1)}>Retry report</button>
+          : null)}
     </p>;
   const scopeBar = (
     <section className="payables-ageing-intro scopeband panel" aria-label="Applied scope">
@@ -740,8 +755,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   }) : undefined;
 
   let serviceState;
-  if (error?.code === 'SourceNotPublished' || error?.status === 424) serviceState = 'unpublished';
-  else if (error?.code === 'VersionChanged' || error?.status === 409) serviceState = 'version-changed';
+  if (isUnpublishedFailure(error)) serviceState = 'unpublished';
+  else if (isVersionConflict(error)) serviceState = 'version-changed';
   else if (error) serviceState = 'error';
   else if (!data) serviceState = 'loading';
   else if (data.version === null) serviceState = 'unknown';

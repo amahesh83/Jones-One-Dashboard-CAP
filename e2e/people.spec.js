@@ -81,11 +81,15 @@ async function openPeople(page, { all = false } = {}) {
   await expect(page.getByRole('region', { name: 'People report' })).toBeVisible();
 }
 
-test('an unpublished People service says Not loaded yet and offers no rows', async ({ page }) => {
+test('an unpublished People service says Not published for this selection and offers no rows', async ({ page }) => {
   const mock = await mockPeople(page, { unpublished: true });
   await openPeople(page);
   const panel = page.getByRole('region', { name: 'People report' });
-  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
+  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
+  await expect(panel).not.toContainText('Not loaded yet');
+  await expect(panel).not.toContainText('No published data is available');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
@@ -105,6 +109,7 @@ test('an empty 200 response leaves publication state unknown rather than zero', 
   await expect(panel.getByRole('table')).toHaveCount(0);
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByText('No group rows were returned for this company scope. Empty rows do not establish a zero amount or zero document count.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
   await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toHaveCount(0);
   await expect(panel.locator('table tbody tr')).toHaveCount(0);
 });

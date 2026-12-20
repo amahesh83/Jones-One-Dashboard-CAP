@@ -1,6 +1,10 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { UnpublishedState } from '../../report-unpublished.jsx';
+import {
+  classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
+  safeServiceMessage,
+} from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
 import styles from './styles.js';
@@ -128,7 +132,7 @@ async function readSnapshot(companies, signal, slice) {
 }
 
 function isVersionConflict(failure) {
-  return failure?.status === 409 || failure?.code === 'VersionChanged';
+  return isVersionChangedFailure(failure);
 }
 
 function valueText(value) {
@@ -295,6 +299,7 @@ function rowMatchesSearch(row, needle) {
 function Page({ view, routeTab = null, onRouteState }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [errorScope, setErrorScope] = useState('load');
   const [loading, setLoading] = useState(null);
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
@@ -320,13 +325,13 @@ function Page({ view, routeTab = null, onRouteState }) {
     generationRef.current += 1;
     const controller = new AbortController();
     controllerRef.current = controller;
-    setData(null); setError(null); setLoading(null);
+    setData(null); setError(null); setErrorScope('load'); setLoading(null);
     readSnapshot(view.companies, controller.signal, slice).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) {
-        if (isVersionConflict(failure)) generationRef.current += 1;
-        setError(failure); setData(null);
+        if (isVersionConflict(failure) || isUnpublishedFailure(failure)) generationRef.current += 1;
+        setError(failure); setErrorScope('load'); setData(null);
       }
     });
     return () => {
@@ -335,13 +340,15 @@ function Page({ view, routeTab = null, onRouteState }) {
     };
   }, [view, reload, slice]);
 
-  function handleError(failure, generation = generationRef.current) {
+  function handleError(failure, generation = generationRef.current, scope = 'export') {
     if (generation !== generationRef.current) return;
-    if (isVersionConflict(failure)) generationRef.current += 1;
-    setError(failure);
-    if (isVersionConflict(failure)) {
-      controllerRef.current?.abort(); setData(null);
+    if (isVersionConflict(failure) || isUnpublishedFailure(failure)) {
+      generationRef.current += 1;
+      controllerRef.current?.abort();
+      setData(null);
     }
+    setError(failure);
+    setErrorScope(scope);
   }
 
   async function loadMore(entity) {
@@ -359,14 +366,21 @@ function Page({ view, routeTab = null, onRouteState }) {
           : { ...current, groups: [...current.groups, ...next.rows], groupsMore: next.more };
       });
     } catch (failure) {
-      if (!controller.signal.aborted) handleError(failure);
+      if (!controller.signal.aborted) handleError(failure, generationRef.current, 'page');
     } finally {
       if (!controller.signal.aborted) setLoading(null);
     }
   }
 
-  function refresh() { generationRef.current += 1; setReload((value) => value + 1); }
+  function refresh() {
+    generationRef.current += 1;
+    setError(null);
+    setErrorScope('load');
+    setReload((value) => value + 1);
+  }
   const versionChanged = isVersionConflict(error);
+  const unpublished = isUnpublishedFailure(error);
+  const failureKind = error ? classifyServiceFailure(error) : null;
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
   const versionLine = data ? <p className="dpc-version">{data.version === null
@@ -379,13 +393,26 @@ function Page({ view, routeTab = null, onRouteState }) {
   const searchActive = needle !== '';
 
   // One status block, rendered at the top of the active panel only (as in
-  // Invoiced), so its worded state — loading, not published, version changed,
-  // error — stays distinct and each carries a way to recover.
-  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error ? <p role="alert" className="dpc-error">
+  // Invoiced), so its worded state — checking, not published, version changed,
+  // failed/export error — stays distinct and each carries a way to recover.
+  const status = unpublished ? (
+    <UnpublishedState
+      service="Down Payment Chains"
+      companies={companies}
+      error={error}
+      detail="Down Payment Chains has no active publication for this company scope. This publication status is shared with the Down Payment Chain List. Missing publication (including a held or failed build) is not an empty result and does not mean zero."
+    >
+      {errorScope !== 'load' && <button type="button" onClick={refresh}>Refresh summary</button>}
+    </UnpublishedState>
+  ) : error ? <p role="alert" className="dpc-error">
     {versionChanged ? 'The publication version changed while this summary was loading, paging, or exporting. Previous values and export actions are withheld. '
-      : `Down Payment Chains summary could not be loaded or exported: ${error.message}. `}
-    <button type="button" onClick={refresh}>{versionChanged ? 'Refresh summary' : 'Retry summary'}</button>
-  </p> : !data ? <p role="status" className="dpc-status">Loading Down Payment Chains summary…</p> : null;
+      : errorScope === 'export'
+        ? `Down Payment Chains summary export failed: ${safeServiceMessage(error, 'the export failed')}. Current values remain displayed. `
+        : `${failureMessageFor(error, 'Down Payment Chains summary')} `}
+    {failureKind !== 'access-denied' && failureKind !== 'sign-in' && (
+      <button type="button" onClick={refresh}>{versionChanged ? 'Refresh summary' : 'Retry summary'}</button>
+    )}
+  </p> : !data ? <p role="status" className="dpc-status">Checking Down Payment Chains summary…</p> : null;
 
   const overview = (
     <>
@@ -445,7 +472,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   );
 
   let serviceState;
-  if (error?.code === 'SourceNotPublished' || error?.status === 424) serviceState = 'unpublished';
+  if (unpublished) serviceState = 'unpublished';
   else if (isVersionConflict(error)) serviceState = 'version-changed';
   else if (error) serviceState = 'error';
   else if (!data) serviceState = 'loading';

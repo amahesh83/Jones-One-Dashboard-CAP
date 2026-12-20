@@ -210,11 +210,15 @@ test('A failed next page keeps the loaded rows and offers a retry', async ({ pag
   await expect(panel.getByRole('button', { name: 'Retry list' })).toBeVisible();
 });
 
-test('An unpublished source says Not loaded yet and offers no rows or exports', async ({ page }) => {
+test('An unpublished source says Not published for this selection and offers no rows or exports', async ({ page }) => {
   await mockChains(page, { unpublished: true });
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
-  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
+  await expect(panel.getByText(/shared with the Down Payment Chains summary/)).toBeVisible();
+  await expect(panel).not.toContainText('Not loaded yet');
+  await expect(panel).not.toContainText('No published data is available');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('group', { name: 'Export Down Payment Chain List' })).toHaveCount(0);
   await expect(panel.getByRole('alert')).toHaveCount(0);
@@ -242,7 +246,8 @@ test('An unpublished export withdraws the rows rather than showing a stale list'
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: 'CSV' }).click();
-  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection', { exact: true }).last()).toBeVisible();
+  await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Refresh list' })).toBeVisible();
 });

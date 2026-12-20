@@ -3,7 +3,11 @@
 // first page returned, so a publication mid-read withholds the rows instead of mixing two versions.
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { UnpublishedState } from '../../report-unpublished.jsx';
+import {
+  classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
+  safeServiceMessage,
+} from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
 import { IDENTITY, identityProblems } from './identity.js';
@@ -125,7 +129,7 @@ async function readPage(companies, skip, version, signal, slice) {
 }
 
 function isVersionConflict(failure) {
-  return failure?.status === 409 || failure?.code === 'VersionChanged';
+  return isVersionChangedFailure(failure);
 }
 
 function valueText(value) {
@@ -310,7 +314,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   // the rows that were loaded from this version, so a failed download cannot hide a valid list.
   function handleError(error, kind, generation = generationRef.current) {
     if (generation !== generationRef.current) return;
-    if (isVersionConflict(error) || error?.code === 'SourceNotPublished') {
+    if (isVersionConflict(error) || isUnpublishedFailure(error)) {
       generationRef.current += 1;
       controllerRef.current?.abort();
       setData(null);
@@ -339,8 +343,9 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   function refresh() { generationRef.current += 1; setReload((value) => value + 1); }
 
-  const unpublished = failure?.error?.code === 'SourceNotPublished';
+  const unpublished = isUnpublishedFailure(failure?.error);
   const versionChanged = isVersionConflict(failure?.error);
+  const failureKind = failure ? classifyServiceFailure(failure.error) : null;
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
   const versionLine = data ? <p className="dpcl-version">{data.version === null
@@ -361,23 +366,29 @@ function Page({ view, routeTab = null, onRouteState }) {
   const shownRows = data ? data.rows.filter((row) => rowMatchesSearch(row, needle)) : [];
   const searchActive = needle !== '';
   // One status block, rendered at the top of the active panel only (as in
-  // Invoiced), so its worded state — loading, not loaded yet, version changed,
-  // page or export error — stays distinct and each carries a way to recover.
+  // Invoiced), so its worded state — checking, not published, version changed,
+  // page or export failure — stays distinct and each carries a way to recover.
   const status = unpublished ? <div className="dpcl-unpublished">
-    <UnpublishedStatus />
+    <UnpublishedState
+      service="Down Payment Chain List"
+      companies={companies}
+      error={failure.error}
+      detail="Down Payment Chain List has no active publication for this company scope. This publication status is shared with the Down Payment Chains summary. Missing publication (including a held or failed build) is not an empty result and does not mean zero."
+    />
     {failure.kind !== 'load' && <button type="button" onClick={refresh}>Refresh list</button>}
   </div> : failure ? <p role="alert" className="dpcl-error">
     {versionChanged
       ? 'The publication version changed while this chain list was loading, paging, or exporting. Previous rows and export actions are withheld. '
       : failure.kind === 'export'
-        ? `The export failed: ${failure.error.message}. The rows loaded from this version remain displayed. `
+        ? `The export failed: ${safeServiceMessage(failure.error, 'the export failed')}. The rows loaded from this version remain displayed. `
         : failure.kind === 'page'
-          ? `The next page of chains could not be loaded: ${failure.error.message}. The rows already loaded remain displayed. `
-          : `The chain list could not be loaded: ${failure.error.message}. `}
-    {versionChanged ? <button type="button" onClick={refresh}>Refresh list</button>
-      : failure.kind === 'export' ? <button type="button" onClick={() => setFailure(null)}>Dismiss</button>
-        : <button type="button" onClick={refresh}>Retry list</button>}
-  </p> : !data ? <p role="status" className="dpcl-status">Loading Down Payment Chain List…</p> : null;
+          ? `The next page of chains could not be loaded: ${safeServiceMessage(failure.error, 'the next page could not be loaded')}. The rows already loaded remain displayed. `
+          : `${failureMessageFor(failure.error, 'The chain list')} `}
+    {failureKind === 'access-denied' || failureKind === 'sign-in' ? null
+      : versionChanged ? <button type="button" onClick={refresh}>Refresh list</button>
+        : failure.kind === 'export' ? <button type="button" onClick={() => setFailure(null)}>Dismiss</button>
+          : <button type="button" onClick={refresh}>Retry list</button>}
+  </p> : !data ? <p role="status" className="dpcl-status">Checking Down Payment Chain List…</p> : null;
 
   const overview = (
     <>

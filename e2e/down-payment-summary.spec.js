@@ -93,7 +93,7 @@ const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocume
 test('Coverage and Groups preserve exact windows, measures, diagnostics and version-pinned exports', async ({ page }) => {
   const mock = await mockDpc(page, { holdCoverage: true }); await openDpc(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
-  await mock.loadingCoverage.started; await expect(panel.getByRole('status')).toContainText('Loading Down Payment Chains summary'); mock.loadingCoverage.release();
+  await mock.loadingCoverage.started; await expect(panel.getByRole('status')).toContainText('Checking Down Payment Chains summary'); mock.loadingCoverage.release();
   await expect(panel.getByText('Synthetic summary · source mapping unverified · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/Dashboard dates \(2026-01-01 to 2026-03-31\) are not applied/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();

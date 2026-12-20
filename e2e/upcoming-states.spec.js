@@ -98,14 +98,16 @@ test('coming later lives in the library collapsed lists and the palette, never t
   await expect(library.getByRole('button', { name: /Process health.*Upcoming/ })).toBeVisible();
   await expect(library.getByRole('button', { name: /Alerts and runbook/ })).toHaveCount(0);
 });
-test('PO Overview shows unpublished count coverage as not loaded', async ({ page }) => {
+test('PO Overview shows unpublished count coverage as Not published for this selection', async ({ page }) => {
   await page.route(/\/odata\/v4\/po-counts\/Companies/, (route) => route.fulfill({
     status: 424, contentType: 'application/json',
     body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }),
   }));
   await openReport(page, 'PO Overview');
   const card = page.getByRole('region', { name: 'PO count coverage' });
-  await expect(card.getByRole('status')).toHaveText('Not loaded yet. No published data is available for this selection.');
+  await expect(card.getByRole('status')).toContainText('Not published for this selection');
+  await expect(card.getByRole('status')).toContainText('SourceNotPublished');
+  await expect(card).not.toContainText('Not loaded yet');
   await expect(card.getByRole('alert')).toHaveCount(0);
 });
 test('PO Overview withdraws unavailable exports and offers refresh', async ({ page }) => {

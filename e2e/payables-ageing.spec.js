@@ -225,11 +225,15 @@ test('partial publication shows a missing age basis as pending and does not inve
   await expect(panel.getByText(/Empty rows do not establish a zero/i)).toHaveCount(0);
 });
 
-test('unpublished selection shows the 424 not-loaded state and no rows', async ({ page }) => {
+test('unpublished selection shows the 424 not-published state and no rows', async ({ page }) => {
   const mock = await mockPayablesAgeing(page, { unpublished: true });
   await openPayablesAgeing(page);
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
-  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
+  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
+  await expect(panel).not.toContainText('Not loaded yet');
+  await expect(panel).not.toContainText('No published data is available');
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('alert')).toHaveCount(0);

@@ -173,11 +173,25 @@ function UserCard({ user, assigned, codes, companiesComplete, companiesRefreshin
   const saveCompanies = () => run('companies', 'company assignments', (report) =>
     onSaveCompanies(user, [...selected].sort(), report));
 
+  const grantSummary = assigned.length === 1 ? '1 visible company grant' : `${assigned.length} visible company grants`;
+  const effectiveAccess = !user.enabled
+    ? `${user.role} role · sign-in disabled · no dashboard access until enabled · ${grantSummary}`
+    : assigned.length === 0
+      ? `${user.role} role · sign-in enabled · ${grantSummary}; no visible company access`
+      : `${user.role} role · sign-in enabled · ${grantSummary}`;
+
   return <article className="card users-access-card" aria-label={`Access settings for ${user.user_id}`}>
     <header className="users-access-card-heading">
       <div><h3>{user.user_id}</h3><p>{user.enabled ? 'Sign-in enabled' : 'Sign-in disabled'}</p></div>
       <span className={`users-access-state ${user.enabled ? 'is-enabled' : 'is-disabled'}`}><span className={`dot ${user.enabled ? 'good' : 'warn'}`} aria-hidden="true" />{user.enabled ? 'Enabled' : 'Disabled'}</span>
     </header>
+    <section className="users-access-summary" aria-label={`Effective access summary for ${user.user_id}`}>
+      <h4>Effective access</h4>
+      <p>{effectiveAccess}</p>
+      {(roleChanged || companiesChanged) && (
+        <p className="users-access-summary-pending">Unsaved edits: saved access is shown here until you save.</p>
+      )}
+    </section>
     <section className="users-access-editor" aria-label={`Role and sign-in status for ${user.user_id}`}>
       <label htmlFor={`role-${user.user_id}`}>Dashboard role</label>
       <select id={`role-${user.user_id}`} aria-label={`Role for ${user.user_id}`} value={role}
@@ -303,18 +317,18 @@ function Page() {
   const addUser = (payload, report) => save('setUser', payload, `Dashboard access for ${payload.user_id}`, report);
 
   return <><style>{styles}</style><section className="users-access-page" aria-label="Users & Access admin page">
-    <header className="page-head">
+    <header className="page-head users-access-head">
       <div>
         <p className="eyebrow">Admin</p>
         <h1>Users &amp; Access</h1>
         <p>Manage dashboard access for existing sign-in IDs.</p>
       </div>
     </header>
-    <div className="users-access-intro">
+    <section className="panel users-access-intro" aria-label="Users and access notes">
       <p>Sign-in accounts and passwords remain in Entra. This page changes only dashboard roles, sign-in availability, and company access. Company choices come from your own company access; the service keeps other memberships private.</p>
       <p>Role and company changes are saved separately. The service validates every change and returns any refusal here.</p>
-    </div>
-    <div className="users-access-toolbar">
+    </section>
+    <div className="panel users-access-toolbar">
       <div><h2>Users</h2><p>{directory.users.length} user rows loaded; this is not a directory total.</p></div>
       <button type="button" className="btn" disabled={directory.loading || refreshBusy} onClick={refreshDirectory}>
         {refreshBusy ? 'Refreshing…' : 'Refresh users and access'}

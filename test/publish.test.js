@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
+import { JOBS } from '../load/run-now.ts';
 import { clearUnpublished } from '../load/rebuild.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildCommitted } from '../srv/core-committed.ts';
@@ -35,6 +36,21 @@ async function invoicedLoad(db) {
 async function stage(db, expected = controls) {
   const load_id = await invoicedLoad(db);
   return stageInvoiced(db, load_id, expected);
+}
+
+const invoicedJob = JOBS.find((job) => job.measure === 'invoiced');
+const runCtx = (db, load_id) => ({ db, load_id, year: '2026', client: '300' });
+const noControls = { read: async () => [] };
+
+// Every invoice row is listed for its blank document currency, with an unknown month so
+// each contribution is UNVALUED (a count-only marker): zero invoice lines are counted.
+async function allListedInvoiced(db) {
+  const load_id = await loadSynthetic(db, 'invoiced');
+  await db.run(cds.ql.UPDATE('jod.raw.EKBE').set({ WAERS: '', HSWAE: '', BUDAT: '' }).where({ load_id, MANDT: '300', VGABE: '2' }));
+  await db.run(cds.ql.UPDATE('jod.raw.BSIK').set({ WAERS: '' }).where({ load_id, MANDT: '300' }));
+  await db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ WAERS: '' }).where({ load_id, MANDT: '300' }));
+  await db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '' }).where({ load_id, MANDT: '300' }));
+  return load_id;
 }
 
 const count = async (db, entity, where = {}) => (await db.run(SELECT.from(`jod.mart.${entity}`).where(where))).length;
@@ -84,6 +100,38 @@ test('a failed load cannot be restaged with replacement controls', async () => {
   await assert.rejects(publishInvoiced(db, first.version), /Only a checked version/);
   assert.equal(await count(db, 'Versions'), 1);
   assert.equal(await activeVersion(db), null);
+});
+
+test('an all-listed Invoiced load with no source control totals cannot certify an empty population', async () => {
+  const probe = await database();
+  const probeLoad = await allListedInvoiced(probe);
+  const { exceptions } = await buildInvoiced(probe, probeLoad);
+  assert.equal(exceptions.length > 0, true, 'the rows are listed');
+  assert.equal(exceptions.every((exception) => exception.contributions.length > 0
+    && exception.contributions.every((item) => item.basis === 'UNVALUED')), true, 'every contribution is a count-only marker');
+  const lines = await probe.run(SELECT.from('jod.core.InvoiceLines').where({ load_id: probeLoad }));
+  assert.equal(lines.length, 0, 'no listed row is counted');
+
+  const db = await database();
+  const load_id = await allListedInvoiced(db);
+  await assert.rejects(invoicedJob.run(db, load_id, noControls, runCtx(db, load_id)),
+    /No Invoiced control totals from the source: the listed rows cannot certify an empty population/);
+  const [listed] = await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, measure: 'invoiced', reason: 'blank_document_currency' }));
+  assert.equal(Boolean(listed), true, 'the listed rows stay visible');
+  assert.equal(await activeVersion(db), null);
+  assert.equal(await count(db, 'Versions'), 0);
+});
+
+test('an established Invoiced version survives an all-listed refusal', async () => {
+  const db = await database();
+  const good = await stage(db);
+  assert.equal(good.status, 'checked');
+  await publishInvoiced(db, good.version);
+  assert.equal(await activeVersion(db), 1);
+  const load_id = await allListedInvoiced(db);
+  await assert.rejects(invoicedJob.run(db, load_id, noControls, runCtx(db, load_id)),
+    /No Invoiced control totals from the source: the listed rows cannot certify an empty population/);
+  assert.equal(await activeVersion(db), 1, 'the last good version stays live');
 });
 
 test('a listed blank local currency is reconciled against the source and published', async () => {

@@ -526,6 +526,7 @@ function Page({ view }) {
         ariaLabel="Received report"
         eyebrow="Procurement / report"
         definition={RECEIVED_NOTES.definition}
+        question="What was received and when?"
         calculation={calculationLines(RECEIVED_NOTES)}
         scopeBar={<AppliedScope view={view} version={dataReady ? probe.version : null} />}
         headline={<Headline ready={dataReady} error={error} />}

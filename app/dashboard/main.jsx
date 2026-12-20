@@ -2,6 +2,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
+import { installFetchGuard, subscribeAuthRequired } from './request-guard.js';
+import {
+  clearStoredScope, readStoredScope, validateStoredScope, writeStoredScope,
+} from './scope-storage.js';
 import { AREAS, areaById, REPORT_QUESTIONS as AREA_REPORT_QUESTIONS } from './areas.js';
 import * as LibraryModule from './library.jsx';
 import { CompareCompaniesPage } from './compare-companies.jsx';
@@ -32,6 +36,14 @@ const FavouritesPage = typeof LibraryModule[favouritesExportName] === 'function'
 function browserStorage() {
   try {
     return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function browserSessionStorage() {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage : null;
   } catch {
     return null;
   }
@@ -236,6 +248,18 @@ const REPORT_STATUS_STYLES = `
 .availability-legend-note { flex-basis: 100%; }
 `;
 
+// Shell-level notices: expired session (confirmed auth failures only) and a
+// saved scope that could not be restored. Both are inline so the shared
+// stylesheet stays untouched.
+const REQUEST_NOTICE_STYLES = `
+.session-expired-banner, .scope-restore-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line, var(--border)); border-radius: 8px; background: var(--panel2, var(--panel)); color: var(--text, inherit); font-size: 12px; line-height: 1.5; }
+.session-expired-banner { border-color: color-mix(in srgb, var(--bad, #b42318) 45%, var(--line, var(--border))); }
+.session-expired-banner p { margin: 0; display: flex; flex-direction: column; flex: 1 1 220px; }
+.session-expired-banner p span { color: var(--muted, inherit); }
+.scope-restore-notice { border-color: color-mix(in srgb, var(--warning, #b35210) 45%, var(--line, var(--border))); }
+.scope-restore-notice span { flex: 1 1 220px; }
+`;
+
 function ReportStatusDot({ page }) {
   const readiness = pageReadiness(page);
   const status = readinessStatus(readiness);
@@ -383,6 +407,10 @@ function App({ pages }) {
   });
   const [upcomingBack, setUpcomingBack] = useState('reports');
   const [scopeRun, setScopeRun] = useState(0);
+  const [sessionExpired, setSessionExpired] = useState(null);
+  const [scopeRestoreNotice, setScopeRestoreNotice] = useState(null);
+  const scopeTouchedRef = useRef(false);
+  const restoreCheckedRef = useRef(false);
   const [needsYou, setNeedsYou] = useState(null);
   const needsYouCacheRef = useRef(new Map());
   const [initialPreferences] = useState(() => readPreferences(browserStorage()));
@@ -554,13 +582,20 @@ function App({ pages }) {
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Administration'
     : selectedPage?.kind === 'report' ? areaLabel(areaById.get(selectedPage.area)) || 'REPORT' : 'REFERENCE';
 
+  // Only confirmed authentication failures (401 or an HTML login redirect
+  // page) prompt sign-in. Non-auth errors stay with their panel retry.
+  useEffect(() => subscribeAuthRequired((event) => {
+    setSessionExpired((previous) => previous ?? event);
+  }), []);
+
   // The one myAccess() fetch, owned by the shell. Stable across renders so
   // it can be the companies effect's dependency and Settings' retry callback
   // (onRetryAccess) without refetching on ordinary re-renders. A retry first
   // returns the gate to its checking state (roles null, no error), then
   // settles exactly as the first fetch does: 401/403 settle denied with no
   // error, any other failure (including a malformed roles payload) keeps
-  // roles [] with the error object the Admin hub displays.
+  // roles [] with the error object the Admin hub displays. It returns the
+  // settled outcome so scope restoration validates against real access.
   const loadAccess = useCallback(async () => {
     setAccess({ roles: null, name: null, error: null });
     try {
@@ -568,12 +603,77 @@ function App({ pages }) {
       // No trailing period: the hub alert adds its own sentence break.
       if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
       setAccess({ roles: mine.roles, name: accessName(mine), error: null });
+      return { ok: true, roles: mine.roles };
     } catch (failure) {
-      setAccess(failure.status === 401 || failure.status === 403
+      const denied = failure.status === 401 || failure.status === 403 || failure.requiresSignIn === true;
+      setAccess(denied
         ? { roles: [], name: null, error: null }
         : { roles: [], name: null, error: failure });
+      return { ok: false, denied, failure };
     }
   }, []);
+
+  // Apply a session-scoped saved scope only after myCompanies() and myAccess()
+  // have both settled. Auth expiry keeps the saved selection for reload and
+  // sign-in; an invalid or revoked selection is cleared and withheld, never
+  // rewritten to All companies.
+  const restoreSavedScope = useCallback((rows, accessOutcome) => {
+    if (restoreCheckedRef.current || scopeTouchedRef.current) return;
+    const stored = readStoredScope(browserSessionStorage());
+    if (!stored) {
+      restoreCheckedRef.current = true;
+      return;
+    }
+    if (!accessOutcome || !accessOutcome.ok) {
+      const failure = accessOutcome?.failure;
+      if (failure?.requiresSignIn || failure?.status === 401) {
+        // Keep the saved selection so reload + sign-in can restore it.
+        restoreCheckedRef.current = true;
+        return;
+      }
+      clearStoredScope(browserSessionStorage());
+      restoreCheckedRef.current = true;
+      setScopeRestoreNotice('Your saved scope could not be checked. Choose a scope to continue.');
+      return;
+    }
+    const authorizedCodes = Array.isArray(rows)
+      ? rows.map((row) => row?.code).filter((code) => typeof code === 'string')
+      : [];
+    const result = validateStoredScope(stored, { authorizedCodes, roles: accessOutcome.roles });
+    restoreCheckedRef.current = true;
+    if (result.ok) {
+      setView(result.view);
+      setScopeDraft(scopeDraftFromView(result.view));
+      setScopeRestoreNotice(null);
+      return;
+    }
+    clearStoredScope(browserSessionStorage());
+    setView(null);
+    setScopeDraft(scopeDraftFromView(null));
+    setScopeRestoreNotice(result.reason === 'revoked'
+      ? 'Your saved scope includes a company you no longer have access to. Choose a scope to continue.'
+      : result.reason === 'access'
+        ? 'Your access could not be confirmed for the saved scope. Choose a scope to continue.'
+        : 'Your saved scope is no longer valid. Choose a scope to continue.');
+  }, []);
+
+  const loadCompanies = useCallback(async () => {
+    setError(null);
+    try {
+      const result = await json('odata/v4/companies/myCompanies()');
+      setCompanies(result.value);
+      // The admin gate, once, after the companies fetch has succeeded.
+      const outcome = await loadAccess();
+      restoreSavedScope(result.value, outcome);
+    } catch (failure) {
+      // A companies failure never reaches myAccess(), so settle the gate
+      // denied (no Admin entry; admin routes resolve to not-found) instead
+      // of leaving it in the perpetual checking state. The companies error
+      // itself stays visible in the scope panel as before.
+      setError(failure);
+      setAccess({ roles: [], error: null });
+    }
+  }, [loadAccess, restoreSavedScope]);
 
   // One published-check read per company selection, shared by the nav badge,
   // Home and the area panels. Cached by companies (the check ignores dates),
@@ -604,19 +704,8 @@ function App({ pages }) {
   }, [view]);
 
   useEffect(() => {
-    json('odata/v4/companies/myCompanies()').then(async (result) => {
-      setCompanies(result.value);
-      // The admin gate, once, after the companies fetch has succeeded.
-      await loadAccess();
-    }, (failure) => {
-      // A companies failure never reaches myAccess(), so settle the gate
-      // denied (no Admin entry; admin routes resolve to not-found) instead
-      // of leaving it in the perpetual checking state. The companies error
-      // itself stays visible in the scope panel as before.
-      setError(failure);
-      setAccess({ roles: [], error: null });
-    });
-  }, [loadAccess]);
+    loadCompanies();
+  }, [loadCompanies]);
 
   useEffect(() => {
     applyPreferencesToDocument(document, { theme, amountMode, chartMode, density });
@@ -969,8 +1058,15 @@ function App({ pages }) {
       to: next.to ?? '',
       currency: next.currency === 'document' && filterMeta.context === 'report' ? 'document' : 'company',
     };
+    scopeTouchedRef.current = true;
+    setScopeRestoreNotice(null);
     setView(normalized);
     setScopeDraft(scopeDraftFromView(normalized));
+    // Replace any earlier saved scope so a change never leaves incompatible
+    // stored state behind.
+    if (!writeStoredScope(browserSessionStorage(), normalized)) {
+      clearStoredScope(browserSessionStorage());
+    }
     setScopeRun((run) => run + 1);
     setScopeOpen(false);
     // Home, area and Needs you render the scoped view themselves, so
@@ -1149,6 +1245,7 @@ function App({ pages }) {
       draft={scopeDraft}
       onDraftChange={setScopeDraft}
       onApply={applyScope}
+      onRetry={error && !error.requiresSignIn ? loadCompanies : undefined}
       meta={filterMeta}
       openSignal={filterOpenSignal}
     />
@@ -1156,7 +1253,7 @@ function App({ pages }) {
 
   return (
     <div className={`app-shell menu-${menuPosition}${compactHeader ? ' compact-header' : ''}`}>
-      <style>{REPORT_STATUS_STYLES}</style>
+      <style>{REPORT_STATUS_STYLES}{REQUEST_NOTICE_STYLES}</style>
       <a ref={skipLinkRef} className="skip-link" href="#main-content" onClick={(event) => {
         event.preventDefault();
         mainContentRef.current?.focus();
@@ -1302,7 +1399,8 @@ function App({ pages }) {
                 <div className="scope-popover-head"><div><p className="eyebrow">REPORT CONTROLS</p><h2>Choose your scope</h2>
                   <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
                   <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => closeScopePopover(true)}>×</button></div>
-                {error && <p role="alert" className="inline-error">{error.message}</p>}
+                {error && <p role="alert" className="inline-error">{error.message}
+                  {!error.requiresSignIn && <> <button type="button" className="text" onClick={loadCompanies}>Retry</button></>}</p>}
                 {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope}
                   draft={scopeDraft} onDraftChange={setScopeDraft} meta={filterMeta} />
                   : !error && <p role="status" className="muted">Loading company codes…</p>}
@@ -1336,6 +1434,29 @@ function App({ pages }) {
         </header>
 
         <main ref={mainContentRef} id="main-content" className="content" tabIndex={-1}>
+          {sessionExpired && (
+            <div className="session-expired-banner" role="alert" data-session-expired="true"
+              data-status={sessionExpired.status ?? undefined}
+              data-correlation-id={sessionExpired.correlationId ?? undefined}>
+              <span className="banner-icon" aria-hidden="true">!</span>
+              <p>
+                <strong>Session expired</strong>
+                <span>Your session has expired. Sign in again to reload this data.</span>
+              </p>
+              <button type="button" className="button button-primary" onClick={() => window.location.reload()}>
+                Reload and sign in
+              </button>
+            </div>
+          )}
+          {scopeRestoreNotice && (
+            <div className="scope-restore-notice" role="alert" data-scope-restore-error="true">
+              <span>{scopeRestoreNotice}</span>
+              <button type="button" className="button" onClick={() => {
+                if (route.name === 'home' || route.name === 'compare') setFilterOpenSignal((value) => value + 1);
+                else openScopePopover();
+              }}>Change scope</button>
+            </div>
+          )}
           <div className="status-banner" role="note">
             <span className="banner-icon" aria-hidden="true">i</span>
             <p><strong>Unaudited management information</strong><span>Figures are for review until reconciled with SAP.</span></p>
@@ -1499,5 +1620,8 @@ function App({ pages }) {
 }
 
 export function start(pages) {
+  // Install the same-origin OData guard before the first render so direct
+  // fetch() callers on pages are covered too.
+  installFetchGuard(window);
   createRoot(document.getElementById('app')).render(<App pages={pages} />);
 }

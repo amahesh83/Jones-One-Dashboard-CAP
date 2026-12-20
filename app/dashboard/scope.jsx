@@ -338,7 +338,7 @@ function companySummary(view) {
 // Apply hands the normalized values to the shell, while Cancel, Close and
 // Escape discard the draft (FilterBar resets it from the applied view).
 function FilterDialog({
-  id, companies, error, draft, onDraftChange, onApply, meta, onClose, initialFocus,
+  id, companies, error, draft, onDraftChange, onApply, onRetry, meta, onClose, initialFocus,
 }) {
   const dialogRef = useRef(null);
   const searchRef = useRef(null);
@@ -424,7 +424,8 @@ function FilterDialog({
           </div>
           <button type="button" className="filter-dialog-close" onClick={() => onClose?.()}>Close</button>
         </div>
-        {error && <p role="alert" className="inline-error filter-dialog-error">{error.message}</p>}
+        {error && <p role="alert" className="inline-error filter-dialog-error">{error.message}
+          {typeof onRetry === 'function' && <> <button type="button" className="linkish" onClick={onRetry}>Retry</button></>}</p>}
         <div className="filter-dialog-grid">
           <fieldset className="filter-dialog-fieldset filter-dialog-company">
             <legend>Company</legend>
@@ -557,7 +558,7 @@ function FilterDialog({
 // dialog; the editable draft lives in the shell until Apply updates the
 // applied scope and data together, and Cancel / Close / Escape discard it.
 export function FilterBar({
-  companies, error, view, draft, onDraftChange, onApply, meta, openSignal = 0,
+  companies, error, view, draft, onDraftChange, onApply, onRetry, meta, openSignal = 0,
 }) {
   const currency = currencySummary(view, meta);
   const period = periodSummary(view, meta);
@@ -642,6 +643,7 @@ export function FilterBar({
           draft={draft}
           onDraftChange={onDraftChange}
           onApply={handleApply}
+          onRetry={onRetry}
           meta={meta}
           onClose={closeDialog}
           initialFocus={dialogFocus}

@@ -178,6 +178,7 @@ a.area-bar-row { text-decoration: none; }
 .area-column-plot { order: 1; display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 138px; }
 .area-column-plot i { display: block; width: min(44px, 72%); min-height: 2px; border-radius: 5px 5px 0 0;
   background: linear-gradient(#4380fa, #3165df); }
+.area-column.negative .area-column-plot i { background: var(--ap-amber); }
 .area-column-value { order: 2; font-size: .76rem; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .area-column-label { order: 3; font-size: .74rem; color: var(--ap-sub); white-space: nowrap; }
 .area-column-gap { flex: 1 1 0; min-width: 68px; display: flex; align-items: center; justify-content: center;
@@ -239,6 +240,8 @@ a.area-bar-row { text-decoration: none; }
 .area-trend-axis { position: absolute; inset: 0; pointer-events: none; }
 .area-trend-tick { position: absolute; right: calc(100% + 8px); transform: translateY(-50%); font-size: .7rem; color: var(--ap-sub); white-space: nowrap; }
 .area-trend-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.area-trend-svg rect.negative, .area-trend-svg circle.negative { fill: var(--ap-amber); }
+.area-trend-svg polyline.negative { stroke: var(--ap-amber); }
 .area-trend-labels { display: grid; gap: 4px; margin-top: 4px; }
 .area-trend-label { display: flex; justify-content: space-between; gap: 10px; padding: 6px 8px; border-radius: 8px; font-size: .76rem; color: var(--ap-ink); width: 100%; text-align: left; }
 .area-trend-label:hover { background: var(--ap-mist); }

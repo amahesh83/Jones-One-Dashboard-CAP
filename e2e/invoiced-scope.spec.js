@@ -65,7 +65,7 @@ test('selected posting dates stay aligned across summary, rows, supplier classes
   await expect(scope).toContainText('Applied company scope: S001');
   await expect(scope).toContainText('Applied invoice posting-date range: 2026-02-01 to 2026-02-28 (inclusive)');
   await expect(scope).toContainText('The date range applies to invoice posting date.');
-  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'DATE-ROW' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'DATE-ROW', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Supplier classes' }).getByRole('heading', { name: /S001.*Document.*BHD/ })).toBeVisible();
 
   await expect.poll(() => [requests.summary.length, requests.rows.length, requests.supplier.length]).toEqual([1, 1, 1]);
@@ -209,7 +209,7 @@ test('a held summary for the old company is aborted and cannot replace the newly
   await expect(page.locator('.scope-popover')).toHaveCount(0);
   const panel = page.getByRole('region', { name: 'Invoiced', exact: true });
   await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S002/ })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'NEW-ROW', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Supplier classes' }).getByRole('heading', { name: /S002/ })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('S002');
   await expect.poll(() => oldRequestFailed).toBe(true);
@@ -282,7 +282,7 @@ test('an export from the old date scope is aborted and cannot download after the
   const scope = page.getByRole('region', { name: 'Applied scope' });
   await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
   await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S001/ })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'CURRENT-ROW' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'CURRENT-ROW', exact: true })).toBeVisible();
   await expect.poll(() => summaryUrls.length).toBe(2);
   expect(summaryUrls[1]).toContain('date_from=2026-02-01');
   expect(summaryUrls[1]).toContain('date_to=2026-02-28');

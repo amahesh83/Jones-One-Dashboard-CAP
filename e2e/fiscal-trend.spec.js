@@ -295,3 +295,67 @@ test('Rows tab keeps the table and Exports requests exportPeriods at the display
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible();
 });
+
+test('Fiscal Trend target report shell: back link, question, K4 special periods, coverage, filter chips, loaded search and Continue exploring', async ({ page }) => {
+  const requests = await mockPeriods(page);
+  await setScope(page);
+  const panel = page.getByRole('region', { name: 'Fiscal period trend' });
+
+  await expect(panel.getByRole('link', { name: /Group finance/ })).toHaveAttribute('href', '#/area/group-finance');
+  const pin = panel.getByRole('button', { name: 'Pin Fiscal Trend' });
+  await pin.click();
+  await expect(panel.getByRole('button', { name: 'Unpin Fiscal Trend' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'Unpin Fiscal Trend' }).click();
+  await panel.getByRole('button', { name: /Definition/ }).click();
+  const definition = page.getByRole('dialog');
+  await expect(definition.getByText(/K4 mapping/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close definition' }).click();
+
+  await expect(panel.getByRole('heading', { name: 'How did spend change through the year?' })).toBeVisible();
+  await expect(panel.getByText(/No dashboard date filter · Published data · version 7\./)).toBeVisible();
+  await expect(panel.getByText('Fiscal periods 1–12 (monthly, K4)').first()).toBeVisible();
+  await expect(panel.getByText('Special periods 13–16 (no calendar date)').first()).toBeVisible();
+  await expect(panel.getByText('5 returned fiscal-period rows loaded')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+
+  await panel.getByRole('button', { name: '1 / 1 reporting' }).click();
+  const coverageDialog = page.getByRole('dialog');
+  await expect(coverageDialog.getByText('Report coverage')).toBeVisible();
+  await expect(coverageDialog.getByText('S001')).toBeVisible();
+  await page.getByRole('button', { name: 'Close report coverage' }).click();
+
+  await panel.getByLabel('Fiscal year').fill('2026');
+  await panel.getByLabel('Amount basis').selectOption('DOCUMENT');
+  const applied = page.waitForResponse((item) => {
+    if (!item.url().includes('/odata/v4/fiscal-periods/Periods?')) return false;
+    const url = new URL(item.url());
+    return url.searchParams.get('$count') === 'true'
+      && (url.searchParams.get('$filter') ?? '').includes("fiscal_year eq '2026'");
+  });
+  await panel.getByRole('button', { name: 'Apply filters' }).click();
+  await applied;
+  await expect(panel.locator('.report-frame-filter-chip').filter({ hasText: 'Fiscal year: 2026' })).toBeVisible();
+  await expect(panel.locator('.report-frame-filter-chip').filter({ hasText: 'Basis: Document' })).toBeVisible();
+  const removed = page.waitForResponse((item) => {
+    if (!item.url().includes('/odata/v4/fiscal-periods/Periods?')) return false;
+    const url = new URL(item.url());
+    const filter = url.searchParams.get('$filter') ?? '';
+    return url.searchParams.get('$count') === 'true' && filter.includes("fiscal_year eq '2026'") && !filter.includes('basis eq');
+  });
+  await panel.getByRole('button', { name: 'Remove Basis filter' }).click();
+  await removed;
+  await expect(panel.getByLabel('Amount basis')).toHaveValue('ALL');
+  await expect(panel.getByRole('row', { name: 'S001 2026 1 LOCAL JPY PO 300.000 2' })).toBeVisible();
+
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const rows = panel.getByRole('region', { name: 'Rows' });
+  await rows.getByLabel('Search loaded rows').fill('LOCAL');
+  await expect(rows.getByRole('row', { name: 'S001 2026 1 LOCAL JPY PO 300.000 2' })).toBeVisible();
+  await expect(rows.getByRole('row', { name: /DOCUMENT/ })).toHaveCount(0);
+
+  await panel.getByRole('tab', { name: 'Overview' }).click();
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Invoiced by company' })).toHaveAttribute('href', '#/report/invoiced-by-company');
+  await expect(panel.getByRole('link', { name: 'Invoiced', exact: true })).toHaveAttribute('href', '#/report/invoiced');
+  expect(requests.length).toBeGreaterThan(0);
+});

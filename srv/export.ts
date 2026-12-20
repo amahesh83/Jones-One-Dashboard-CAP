@@ -144,6 +144,16 @@ function checkPeriods(period_from?: unknown, period_to?: unknown): void {
   }
 }
 
+// Exported rows are sensitive: a browser or proxy must never keep a copy. CAP exposes the HTTP
+// response through cds.context during a request; direct service calls without one are a no-op.
+export function noStore(): void {
+  const res = (cds as any).context?.http?.res;
+  if (!res || res.headersSent || typeof res.setHeader !== 'function') return;
+  res.setHeader('Cache-Control', 'no-store, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+}
+
 export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string }) {
   // The rows are read straight from the table, so the only role check is the calling service's own: it may
   // export its own entities and no other's.
@@ -159,7 +169,9 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   const { companies: choice, date_from, date_to, format, expected_version } = data;
   const companies = await chosenCompanies(db, user.id, choice);
   if (format !== 'csv' && format !== 'xlsx') refuse(400, 'format must be csv or xlsx');
-  if (!expected_version) refuse(400, 'expected_version is required: the version shown on screen');
+  if (!Number.isInteger(expected_version) || Number(expected_version) < 1) {
+    refuse(400, 'expected_version is required: the version shown on screen');
+  }
   if (date_from && !setting('date') && !setting('period')) refuse(400, 'This view has no date to filter on');
   if (setting('period')) checkPeriods(date_from, date_to);
   else checkDates(date_from, date_to);
@@ -243,6 +255,7 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   await recordExport(db, user.id, entityName,
     { companies: live.published.join(','), date_from: date_from ?? '', date_to: date_to ?? '', format },
     found.length, live.version);
+  noStore();
   return {
     value: Readable.from([file]),
     $mediaContentType: TYPES[format as keyof typeof TYPES],

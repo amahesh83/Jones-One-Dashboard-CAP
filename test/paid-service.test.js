@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { clearUnpublished } from '../load/rebuild.ts';
+import { JOBS } from '../load/run-now.ts';
 import { buildPaid } from '../srv/core-paid.ts';
 import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
 import { activeVersion } from '../srv/publish.ts';
@@ -113,11 +115,16 @@ test('Paid staging refusal reports missing class controls and differing groups a
   t.after(app.stop);
   const load_id = await loadSynthetic(app.db, 'paid');
   await buildPaid(app.db, load_id);
-  // No paid_classes reference configured: the refusal must say so by counts, never as a bare yes/no.
-  await assert.rejects(stagePaid(app.db, load_id, controls, []), (error) => {
-    assert.match(error.message, /^Paid class count or signed amount controls differ \(sourceClassControls=0; /);
-    assert.match(error.message, /ALL groups=14 onlySource=0 onlyApp=14 countMismatch=0 amountMismatch=0 sourceLines=0 appLines=14/);
-    assert.match(error.message, /NON_CASH_21\/DOCUMENT groups=1 /);
+  // No paid_classes reference configured: the stage refuses for missing independent class controls.
+  await assert.rejects(stagePaid(app.db, load_id, controls, []), /No Paid class controls from the source/);
+  // A non-empty class reference missing one group still reports the counts-only diagnostic, never a bare
+  // yes/no and never a business value.
+  const missingClass = classControls.filter((row) => !(row.company_code === 'S001' && row.period === '2026-01'
+    && row.basis === 'DOCUMENT' && row.currency === 'BHD' && row.entry_class === 'NON_CASH_21'));
+  await assert.rejects(stagePaid(app.db, load_id, controls, missingClass), (error) => {
+    assert.match(error.message, /^Paid class count or signed amount controls differ \(sourceClassControls=13; /);
+    assert.match(error.message, /ALL groups=14 onlySource=0 onlyApp=1 countMismatch=0 amountMismatch=0 sourceLines=13 appLines=14/);
+    assert.match(error.message, /NON_CASH_21\/DOCUMENT groups=1 onlySource=0 onlyApp=1 countMismatch=0 amountMismatch=0 sourceLines=0 appLines=1/);
     assert.doesNotMatch(error.message, /S001|S002|BHD|JPY|2026-0|15000000/);
     return true;
   });
@@ -160,6 +167,79 @@ test('Paid staging refusal reports missing class controls and differing groups a
     assert.doesNotMatch(error.message, /S001|BHD/);
     return true;
   });
+});
+
+test('the Paid job refuses empty independent source controls and keeps a good version live', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const db = app.db;
+  const paidJob = JOBS.find((job) => job.measure === 'paid');
+  assert.ok(paidJob, 'the paid job is wired in run-now');
+  const source = (totals, classes) => ({
+    read: async (name) => (name === 'paid' ? totals : name === 'paid_classes' ? classes : []),
+  });
+  const ctx = (load_id) => ({ db, load_id, year: '2026', client: '300', run_id: randomUUID() });
+
+  // (a) All-undated fixture: no document posting date and no clearing date is present, so the build lists
+  // the undated events and counts no PaidLines. Empty control sets must refuse rather than let the
+  // count-only markers make both sides look present and publish.
+  const allUndated = await loadSynthetic(db, 'paid');
+  await db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000000' }).where({ load_id: allUndated }));
+  await db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ AUGDT: '00000000' }).where({ load_id: allUndated }));
+  const { exceptions } = await buildPaid(db, allUndated);
+  assert.ok(exceptions.length > 0, 'the build lists the undated events');
+  assert.equal(exceptions.every((exception) => exception.code === 'blank_mandatory_date'), true);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.PaidLines').where({ load_id: allUndated }))).length, 0,
+    'the build counts zero Paid lines');
+  const before = await paidJob.run(db, allUndated, source([], []), ctx(allUndated))
+    .then((staged) => ({ staged }), (error) => ({ error }));
+  assert.equal(before.staged, undefined,
+    `the job must refuse instead of staging (got status ${before.staged?.status})`);
+  assert.match(before.error.message, /No Paid control totals from the source/);
+  assert.equal(await activeVersion(db, 'paid'), null, 'nothing was published');
+
+  // (b) Each required set absent separately is refused with its own message.
+  const noTotals = await loadSynthetic(db, 'paid');
+  await assert.rejects(paidJob.run(db, noTotals, source([], classControls), ctx(noTotals)),
+    /No Paid control totals from the source/);
+  const noClasses = await loadSynthetic(db, 'paid');
+  await assert.rejects(paidJob.run(db, noClasses, source(controls, []), ctx(noClasses)),
+    /No Paid class controls from the source/);
+
+  // (c) An established good version stays live through a refused run in the same database.
+  const good = await loadSynthetic(db, 'paid');
+  const published = await paidJob.run(db, good, source(controls, classControls), ctx(good));
+  assert.equal(published.status, 'checked');
+  await paidJob.publish(db, published.version);
+  assert.equal(await activeVersion(db, 'paid'), published.version);
+  const refused = await loadSynthetic(db, 'paid');
+  await db.run(cds.ql.UPDATE('jod.raw.BKPF').set({ BUDAT: '00000000' }).where({ load_id: refused }));
+  await db.run(cds.ql.UPDATE('jod.raw.BSAK').set({ AUGDT: '00000000' }).where({ load_id: refused }));
+  await assert.rejects(paidJob.run(db, refused, source([], []), ctx(refused)),
+    /No Paid control totals from the source/);
+  assert.equal(await activeVersion(db, 'paid'), published.version, 'the live version is untouched');
+
+  // (d) A positive case through the job with matching controls still stages checked and publishes.
+  const next = await loadSynthetic(db, 'paid');
+  const staged = await paidJob.run(db, next, source(controls, classControls), ctx(next));
+  assert.equal(staged.status, 'checked');
+  await paidJob.publish(db, staged.version);
+  assert.equal(await activeVersion(db, 'paid'), staged.version);
+
+  // (e) A count or signed-money mismatch through the job still never stages checked.
+  const wrongCount = await loadSynthetic(db, 'paid');
+  const countClasses = classControls.map((row) => row.company_code === 'S001' && row.period === '2026-01'
+    && row.basis === 'DOCUMENT' && row.currency === 'BHD' && row.entry_class === 'VENDOR_PAYMENT'
+    ? { ...row, lines: row.lines + 1 } : row);
+  await assert.rejects(paidJob.run(db, wrongCount, source(controls, countClasses), ctx(wrongCount)),
+    /Paid class count or signed amount controls differ/);
+  const wrongMoney = await loadSynthetic(db, 'paid');
+  const moneyTotals = controls.map((row) => row.company_code === 'S001' && row.period === '2026-01'
+    && row.basis === 'DOCUMENT' && row.currency === 'BHD' ? { ...row, total: '111.000' } : row);
+  const mismatch = await paidJob.run(db, wrongMoney, source(moneyTotals, classControls), ctx(wrongMoney));
+  assert.notEqual(mismatch.status, 'checked');
+  assert.equal(mismatch.status, 'failed');
+  assert.equal(await activeVersion(db, 'paid'), staged.version, 'a mismatch does not change the live version');
 });
 
 test('Paid refuses a reversal reference outside its load', async (t) => {

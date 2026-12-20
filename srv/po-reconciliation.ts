@@ -128,7 +128,8 @@ export const ledgerProblemCode = (reason: string): string => LEDGER_CODE[reason]
  */
 export function ledgerRecords(exclusions: LedgerExclusion[], orphanRecords: ProblemRecord[] = []): Array<ProblemRecord & { code: string }> {
   const listed = exclusions.map((row) => {
-    const [table_name, field_name] = LEDGER_TABLE[row.reason] ?? ['EKKO', ''];
+    const [table_name, catalogue_field] = LEDGER_TABLE[row.reason] ?? ['EKKO', ''];
+    const field_name = row.account_field ?? catalogue_field;
     const amount = row.document ?? row.local;
     return {
       code: ledgerProblemCode(row.reason),

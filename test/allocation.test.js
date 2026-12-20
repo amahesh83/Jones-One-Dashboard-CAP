@@ -396,6 +396,94 @@ test('a deleted line with one explicit zero share and proven zero raw history bu
   for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
 });
 
+test('a proven zero value line with two zero shares beside a positive share still refuses', async (t) => {
+  const { db, load_id } = await zeroShareDeletedLoad(t, async (db, load_id) => {
+    await zeroNetHistory(db, load_id);
+    await db.run(cds.ql.UPDATE('jod.raw.EKKN').set({ MENGE: '0.000' })
+      .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010', ZEKKN: '02' }));
+    await db.run(cds.ql.INSERT.into('jod.raw.EKKN').entries([zeroShareEkkn(load_id, '03', '10.000', 'CC300')]));
+  });
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+  assert.equal(error.message, 'Allocation: 1 PO line(s) in company S001 has an account line with no positive quantity share (QUANTITY split; rows positive 1 / zero 2 / negative 0 / blank 0; total weight positive; line conservation true)');
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id, document_key: '4500000002' })), []);
+});
+
+test('an invoice pair whose document legs offset but local legs do not still refuses', async (t) => {
+  const { db, load_id } = await zeroShareDeletedLoad(t, async (db, load_id) => {
+    await db.run(cds.ql.INSERT.into('jod.raw.EKBE').entries([
+      zeroShareEkbe(load_id, { VGABE: '1', BELNR: '5000000941', SHKZG: 'H', BPMNG: '20.000', MENGE: '20.000' }),
+      zeroShareEkbe(load_id, { VGABE: '2', BELNR: '5100000941', SHKZG: 'H', WRBTR: '200.00', DMBTR: '1.00', BPMNG: '20.000', MENGE: '20.000' }),
+    ]));
+  });
+  const { ledgerLines } = await openLedgerInput(db, load_id, '2026');
+  const deleted = ledgerLines.find((line) => line.document_key === '4500000002' && line.line_key === '00010');
+  assert.deepEqual([deleted.history_settled, deleted.received_document, deleted.received_local,
+    deleted.invoiced_document, deleted.invoiced_local], ['N', '0.000', '0', '0.000', '100']);
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+  assert.equal(error.message, zeroShareMessage);
+});
+
+test('the zero_value_split record carries the chosen split field for PERCENT and VALUE', async (t) => {
+  for (const [label, mutate, expectedField, rowCount] of [
+    ['PERCENT', async (db, load_id) => {
+      await db.run(cds.ql.UPDATE('jod.raw.EKKN').set({ VPROZ: '60.0' })
+        .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010', ZEKKN: '02' }));
+      await db.run(cds.ql.INSERT.into('jod.raw.EKKN').entries([
+        { ...zeroShareEkkn(load_id, '03', '0.000', 'CC300'), VPROZ: '40.0' },
+      ]));
+    }, 'VPROZ', 6],
+    ['VALUE', async (db, load_id) => {
+      await db.run(cds.ql.UPDATE('jod.raw.EKKN').set({ MENGE: '0.000' })
+        .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010' }));
+      await db.run(cds.ql.UPDATE('jod.raw.EKKN').set({ NETWR: '10.00' })
+        .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010', ZEKKN: '02' }));
+    }, 'NETWR', 4],
+  ]) {
+    const { db, load_id } = await zeroShareDeletedLoad(t, async (db, load_id) => {
+      await zeroNetHistory(db, load_id);
+      await mutate(db, load_id);
+    });
+    const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+    const run_id = `00000000-0000-4000-8000-00000000000${label === 'PERCENT' ? '1' : '2'}`;
+    const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts, run_id);
+    const rows = built.lines.filter((r) => r.document_key === '4500000002' && r.line_key === '00010');
+    assert.equal(rows.length, rowCount, label);
+    assert.ok(rows.every((r) => r.amount === '0.000' || r.amount === '0'), label);
+    const dataNotes = await db.run(cds.ql.SELECT.from('jod.core.DataNotes')
+      .where({ load_id, measure: 'allocation', outcome: 'LIST', reason: 'zero_value_split' }));
+    assert.deepEqual(dataNotes.map((n) => [n.table_name, n.field_name, Number(n.items)]),
+      [['EKKN', expectedField, 1]], label);
+    const problems = await db.run(cds.ql.SELECT.from('jod.load.RunProblems')
+      .where({ run_id, measure: 'allocation', code: 'zero_value_split' }));
+    assert.deepEqual(problems.map((p) => [p.table_name, p.field_name, p.outcome]),
+      [['EKKN', expectedField, 'LIST']], label);
+  }
+});
+
+test('a history with only one leg (receipts or invoices) gives N and refuses', async (t) => {
+  for (const [label, mutate] of [
+    ['receipts only', async (db, load_id) => {
+      await db.run(cds.ql.DELETE.from('jod.raw.EKBE').where({ load_id, EBELN: '4500000002', VGABE: '2' }));
+      await db.run(cds.ql.INSERT.into('jod.raw.EKBE').entries([
+        zeroShareEkbe(load_id, { VGABE: '1', BELNR: '5000000951', SHKZG: 'H', BPMNG: '20.000', MENGE: '20.000' }),
+      ]));
+    }],
+    ['invoices only', async (db, load_id) => {
+      await db.run(cds.ql.DELETE.from('jod.raw.EKBE').where({ load_id, EBELN: '4500000002', VGABE: '1' }));
+      await db.run(cds.ql.INSERT.into('jod.raw.EKBE').entries([
+        zeroShareEkbe(load_id, { VGABE: '2', BELNR: '5100000951', SHKZG: 'H', WRBTR: '200.00', DMBTR: '2.00', BPMNG: '20.000', MENGE: '20.000' }),
+      ]));
+    }],
+  ]) {
+    const { db, load_id } = await zeroShareDeletedLoad(t, mutate);
+    const { ledgerLines } = await openLedgerInput(db, load_id, '2026');
+    const deleted = ledgerLines.find((line) => line.document_key === '4500000002' && line.line_key === '00010');
+    assert.deepEqual([deleted.history_settled, deleted.consumed_document, deleted.consumed_local], ['N', '0.000', '0'], label);
+    const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+    assert.equal(error.message, zeroShareMessage, label);
+  }
+});
+
 test('a negative raw history leg that only floors to zero still refuses', async (t) => {
   const { db, load_id } = await zeroShareDeletedLoad(t, async (db, load_id) => {
     await db.run(cds.ql.DELETE.from('jod.raw.EKBE').where({ load_id, EBELN: '4500000002' }));

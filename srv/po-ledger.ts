@@ -74,9 +74,10 @@ export interface LedgerLine {
   delivery_completed: 'Y' | 'N'; final_invoice: 'Y' | 'N'; invoice_expected: 'Y' | 'N';
   received_document: string; received_local: string; invoiced_document: string; invoiced_local: string;
   /**
-   * 'Y' only for a DELETED line whose fully valued history has at least one event and whose RAW receipt
-   * and invoice legs (document and local) all sum to exactly zero. 'N' when history exists but any raw
-   * leg is nonzero (even if it displays as zero) or the history was listed. Blank otherwise.
+   * 'Y' only for a DELETED line whose fully valued history has at least one receipt and at least one
+   * invoice event and whose RAW receipt and invoice legs (document and local) all sum to exactly zero.
+   * 'N' when history exists but any raw leg is nonzero (even if it displays as zero), a leg is missing
+   * or the history was listed. Blank otherwise.
    */
   history_settled: 'Y' | 'N' | '';
 }
@@ -102,6 +103,8 @@ export interface LedgerExclusion {
   category?: string;
   state?: string;
   return_item?: 'Y' | 'N';
+  /** For zero_value_split: the EKKN field that held the chosen split weight (MENGE, VPROZ or NETWR). */
+  account_field?: string;
   /** What the line would add to the DOCUMENT/LOCAL controls, when that can be worked out exactly. */
   document?: LedgerExclusionAmount;
   local?: LedgerExclusionAmount;
@@ -415,7 +418,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     }
 
     let receivedDocument = ZERO; let receivedLocal = ZERO; let invoicedDocument = ZERO; let invoicedLocal = ZERO;
-    let historyEvents = 0;
+    let historyEvents = 0; let receiptEvents = 0; let invoiceEvents = 0;
     let rawReceivedDocument = fraction(0n); let rawReceivedLocal = fraction(0n);
     let rawInvoicedDocument = fraction(0n); let rawInvoicedLocal = fraction(0n);
     if (!reason) {
@@ -429,6 +432,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
         if (event.HSWAE !== local || (event.VGABE === '2' && event.WAERS !== order.WAERS)) { reason = 'history currency'; break; }
         historyEvents += 1;
         if (event.VGABE === '1') {
+          receiptEvents += 1;
           const valued = value(String(event.BPMNG), toFixedDecimal(price, Math.max(price.scale, documentPlaces)), String(item.PEINH), event.SHKZG);
           receivedDocument = addDecimal(receivedDocument, parseDecimal(valued.amount_document));
           receivedLocal = addDecimal(receivedLocal, parseDecimal(valued.amount_local));
@@ -453,6 +457,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
             rawReceivedLocal = fractionAdd(rawReceivedLocal, fractionMultiply(signedRawDocument, conversion));
           }
         } else {
+          invoiceEvents += 1;
           const document = external(event.WRBTR, event.WAERS, { company_code: String(order.BUKRS), table_name: 'EKBE',
             field_name: 'WRBTR', document: String(item.EBELN), item: String(item.EBELP), ...currencyCtx(event.WAERS) });
           const localAmount = external(event.DMBTR, event.HSWAE, { company_code: String(order.BUKRS), table_name: 'EKBE',
@@ -486,7 +491,8 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     const rawZero = rawReceivedDocument.numerator === 0n && rawReceivedLocal.numerator === 0n
       && rawInvoicedDocument.numerator === 0n && rawInvoicedLocal.numerator === 0n;
     const historySettled: LedgerLine['history_settled'] = historyEvents === 0 ? ''
-      : !rawZero ? 'N' : state === 'DELETED' ? 'Y' : '';
+      : !rawZero || receiptEvents === 0 || invoiceEvents === 0 ? 'N'
+      : state === 'DELETED' ? 'Y' : '';
     lines.push({
       ...identity, document_date: poDate, document_category: category, item_state: state, return_item: returned ? 'Y' : 'N',
       vendor: sapBlank(order.LIFNR) ? NO_SUPPLIER : String(order.LIFNR), loekz: deletion,

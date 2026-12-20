@@ -351,6 +351,7 @@ export async function buildAllocationFromLoad(
             company_code: ledgerLine.company_code, document_key, line_key, reason: 'zero_value_split',
             ...(ledgerLine.document_date ? { period: ledgerLine.document_date.slice(0, 7) } : {}),
             category: ledgerLine.document_category, state: ledgerLine.item_state, return_item: ledgerLine.return_item,
+            account_field: chosen,
           });
         } else {
           const company_code = companyOf.get(key)!;

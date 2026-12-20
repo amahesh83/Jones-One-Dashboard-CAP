@@ -324,7 +324,7 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
     .getByRole('button', { name: 'Invoiced', exact: true })).toBeVisible();
 
   await page.getByRole('link', { name: 'Finance & Payables' }).click();
-  await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Finance & Payables', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/area\/payables$/);
   // The area overview fetches scoped data, so the scope controls are present
   // on the area route; the popover starts closed, so open it to reach the form.
@@ -336,7 +336,7 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   await page.goForward();
-  await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Finance & Payables', exact: true })).toBeVisible();
 
   // The rail's explicit All reports link opens the grouped Reports library.
   await expect(page.getByRole('link', { name: 'All reports' })).toHaveAttribute('href', '#/reports');
@@ -360,7 +360,7 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   // Library buttons have no aria-label (UI-20D axe fix): the accessible name
   // is the visible title + definition, so anchor on the title. The lookahead
   // keeps "Invoiced" distinct from "Invoiced by company" in the count below.
-  await expect(library.getByRole('article', { name: 'Payables', exact: true })
+  await expect(library.getByRole('article', { name: 'Finance & Payables', exact: true })
     .getByRole('button', { name: /^Invoiced(?=$|\s)/ })).toBeVisible();
   await expect(library.getByRole('button', { name: /^Invoiced(?!\sby company\s|$)(?=$|\s)/ })).toHaveCount(1);
   await expect(library.getByRole('button', { name: 'Fiscal Trend' })).toBeVisible();

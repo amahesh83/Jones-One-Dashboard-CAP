@@ -1,20 +1,24 @@
 import { expect, test } from '@playwright/test';
 
-async function openScope(page) {
-  const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+async function openHomeWithScope(page) {
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Business overview', exact: true })).toBeVisible();
+  const filterBar = page.getByRole('region', { name: 'Report filters' });
+  const editFilters = filterBar.getByRole('button', { name: 'Edit filters' });
+  await editFilters.click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('checkbox', { name: 'S001' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(editFilters).toBeFocused();
+  await expect(filterBar).toContainText('S001');
 }
 
 test('mobile report rail and palette keep keyboard focus on close and navigation', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
-  await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await openScope(page);
-  await page.getByRole('checkbox', { name: 'S001' }).check();
-  await page.getByRole('button', { name: 'Show' }).click();
+  await openHomeWithScope(page);
 
   const menuButton = page.locator('.mobile-menu-button');
   const reports = page.getByRole('navigation', { name: 'Registered reports' });
@@ -24,87 +28,100 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   await menuButton.press('Enter');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
 
-  // Opening the menu focuses the first visible tree control: the first
-  // area toggle. Expand Procurement first (Show stays on Home, which is
-  // neither a report nor an area route, so no area auto-expands, Procurement
-  // starts collapsed and renders no report buttons); only then does Tab
-  // reach PO Overview after the area name.
-  const firstTreeControl = page.getByRole('button', { name: /Procurement reports/ });
-  await expect(firstTreeControl).toBeFocused();
-  await expect(firstTreeControl).toHaveAccessibleName('Expand Procurement reports');
+  // Opening the menu focuses the first workspace control, Overview. Disabled
+  // unavailable destinations are skipped by Tab; the report tree starts
+  // collapsed, so each area offers its label then its Expand toggle.
+  const overview = primary.getByRole('button', { name: 'Overview', exact: true });
+  const actionCentre = primary.getByRole('button', { name: /^Action centre/ });
+  const procurement = reports.getByRole('button', { name: 'Procurement', exact: true });
+  const procurementToggle = reports.getByRole('button', { name: /^(?:Expand|Collapse) Procurement reports$/ });
+  const poOverview = reports.getByRole('button', { name: 'PO Overview', exact: true });
+  await expect(overview).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(actionCentre).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(procurement).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(procurementToggle).toBeFocused();
+  await expect(procurementToggle).toHaveAccessibleName('Expand Procurement reports');
+
+  // Expanding keeps focus on the toggle and exposes the area's report buttons
+  // immediately after it in the Tab order.
   await page.keyboard.press('Enter');
-  await expect(firstTreeControl).toHaveAccessibleName('Collapse Procurement reports');
-  await expect(firstTreeControl).toHaveAttribute('aria-expanded', 'true');
-  await expect(firstTreeControl).toBeFocused();
+  await expect(procurementToggle).toHaveAccessibleName('Collapse Procurement reports');
+  await expect(procurementToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(procurementToggle).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(reports.getByRole('button', { name: 'Procurement', exact: true })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(reports.getByRole('button', { name: 'PO Overview', exact: true })).toBeFocused();
+  await expect(poOverview).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(reports.getByRole('button', { name: 'Procurement', exact: true })).toBeFocused();
+  await expect(procurementToggle).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(firstTreeControl).toBeFocused();
+  await expect(procurement).toBeFocused();
 
   // Tabbing forward from the last visible sidebar control closes the menu
   // and returns focus to the menu button.
-  await reports.getByRole('button', { name: 'Group finance', exact: true }).focus();
+  const allReports = page.getByRole('link', { name: 'All reports', exact: true });
+  await allReports.focus();
   await page.keyboard.press('Tab');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
   await expect(menuButton).toBeFocused();
 
-  // Shift+Tab walks back through the named primary controls; leaving the
-  // first one backwards closes the menu and focuses the skip link.
+  // Shift+Tab from the first sidebar control closes the menu and focuses the
+  // skip link instead of moving focus outside the page's first landmark.
   await menuButton.press('Enter');
-  await expect(firstTreeControl).toBeFocused();
-  for (const label of ['Settings', 'Information', 'Reports', 'Needs you', 'Home']) {
-    await page.keyboard.press('Shift+Tab');
-    await expect(primary.getByRole('button', { name: label })).toBeFocused();
-  }
+  await expect(overview).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
 
   // Enter on a named report closes the menu and focuses the main content.
-  // Procurement is still expanded from above, so Tab reaches PO Overview.
+  // Procurement is still expanded, so Tab reaches PO Overview after the
+  // workspace controls, the area label and its Collapse toggle.
   await menuButton.focus();
   await menuButton.press('Enter');
-  await expect(firstTreeControl).toBeFocused();
+  await expect(overview).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(reports.getByRole('button', { name: 'Procurement', exact: true })).toBeFocused();
+  await expect(actionCentre).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(reports.getByRole('button', { name: 'PO Overview', exact: true })).toBeFocused();
+  await expect(procurement).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(reports.getByRole('button', { name: 'Collapse Procurement reports' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(poOverview).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.locator('.report-page-heading h1', { hasText: 'PO Overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'PO Overview', exact: true })).toBeVisible();
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#main-content')).toBeFocused();
 
   // Escape closes the menu and returns focus to its opener.
   await menuButton.focus();
   await menuButton.press('Enter');
+  await expect(overview).toBeFocused();
   await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
-  await expect(firstTreeControl).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
   await expect(menuButton).toBeFocused();
 
-  // At the wider width there is no menu button to return to, so Escape
-  // focuses the main content instead.
+  // At a wider width there is no menu button to return to, so Escape focuses
+  // the main content instead. 825px is the approved mobile drawer boundary.
   await menuButton.press('Enter');
-  await expect(firstTreeControl).toBeFocused();
-  await page.setViewportSize({ width: 800, height: 844 });
+  await expect(overview).toBeFocused();
+  await page.setViewportSize({ width: 900, height: 844 });
+  await expect(menuButton).toBeHidden();
   await page.keyboard.press('Escape');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#main-content')).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(menuButton).toBeVisible();
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
 
   // Palette accessible names are "<title> <area>", so anchor each locator to
   // the full name: searching "Invoiced" also lists "Invoiced by company".
   for (const [query, paletteName] of [
-    ['Invoiced', /^Invoiced Payables/],
-    ['Paid', /^Paid Payables/],
-    ['Invoice Timing', /^Invoice Timing Payables/],
-    ['Down Payment Chains', /^Down Payment Chains/],
+    ['Invoiced', /^Invoiced Finance & Payables/],
+    ['Paid', /^Paid Finance & Payables/],
+    ['Invoice Timing', /^Invoice Timing Finance & Payables/],
+    ['Down Payment Chains', /^Down Payment Chains Projects & Margins/],
   ]) {
     await page.keyboard.press('Control+k');
     const palette = page.getByRole('dialog', { name: 'Search pages and actions' });
@@ -118,14 +135,15 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
     await expect(page.locator('#main-content')).toBeFocused();
   }
 
-  await page.getByRole('button', { name: /Search/ }).click();
+  const searchButton = page.getByRole('button', { name: /Search/ });
+  await searchButton.click();
   const palette = page.getByRole('dialog', { name: 'Search pages and actions' });
   await palette.getByLabel('Search pages and actions').press('Escape');
-  await expect(page.getByRole('button', { name: /Search/ })).toBeFocused();
+  await expect(searchButton).toBeFocused();
 
-  // Exactly 680px is still the mobile width: the menu button shows, Escape
+  // Exactly 825px is still the mobile width: the menu button shows, Escape
   // closes the opened menu and returns focus to it.
-  await page.setViewportSize({ width: 680, height: 844 });
+  await page.setViewportSize({ width: 825, height: 844 });
   const boundaryMenuButton = page.locator('.mobile-menu-button');
   await expect(boundaryMenuButton).toBeVisible();
   await boundaryMenuButton.focus();

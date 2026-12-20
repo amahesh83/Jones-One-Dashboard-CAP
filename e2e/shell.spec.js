@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import axe from 'axe-core';
+import { switchTheme } from './theme-readiness.js';
 
 async function violations(panel) {
   return panel.evaluate(async (element) => {
@@ -27,7 +28,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   });
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
 
   // Unavailable workspace destinations expose their reason beyond the title,
   // and the avatar falls back to the workspace initials when no name is returned.
@@ -275,7 +276,7 @@ test('downloads modal opens from the toolbar and profile, returns focus on Escap
 test('hash routes support Back, the area toggle, recent reports and not-found', async ({ page }) => {
   await mockMyAccess(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
   expect(page.url()).not.toContain('#/');
 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
@@ -348,7 +349,7 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
   await page.locator('.not-found-panel').getByRole('button', { name: 'Overview' }).click();
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
   await expect(page).toHaveURL(/#\/home$/);
 
   // The Reports route is the grouped library (UI-6): one heading, the five
@@ -608,18 +609,11 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
   expect(await violations(upcoming)).toEqual([]);
 
   // Dark theme: shell chrome, upcoming page and open palette all pass axe.
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-  // Theme colours animate for 150ms (.nav-link/.button transitions in
-  // styles.css); audit only once the dark values have settled, or axe
-  // reports the mid-transition blend as a contrast failure.
-  await page.waitForFunction(() => {
-    const label = globalThis.document.querySelector('.rail-nav .nav-link .nav-label');
-    const search = globalThis.document.querySelector('.search-button');
-    return globalThis.document.documentElement.dataset.theme === 'dark'
-      && label !== null && search !== null
-      && globalThis.getComputedStyle(label).color === 'rgb(214, 226, 246)'
-      && globalThis.getComputedStyle(search).backgroundColor === 'rgb(27, 43, 70)';
-  });
+  // Issue #346: wait for the theme swap's CSS transitions to settle first, or
+  // axe samples the mid-transition blend as a contrast failure.
+  await switchTheme(page, 'dark');
+  await expect(page.locator('.rail-nav .nav-link .nav-label').first()).toHaveCSS('color', 'rgb(214, 226, 246)');
+  await expect(page.locator('.search-button')).toHaveCSS('background-color', 'rgb(27, 43, 70)');
   expect(await violations(shell)).toEqual([]);
   expect(await violations(upcoming)).toEqual([]);
   await searchButton.click();
@@ -844,13 +838,10 @@ test('scope picker and company list add no nested scroll and keep opaque surface
   expect(await violations(scopePopover)).toEqual([]);
 
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await switchTheme(page, 'dark');
   await scopeButton.click();
   await expect(scopePopover).toBeVisible();
-  await page.waitForFunction(() => {
-    const popover = globalThis.document.querySelector('.scope-popover');
-    return popover && globalThis.getComputedStyle(popover).backgroundColor === 'rgb(18, 31, 53)';
-  });
+  await expect(scopePopover).toHaveCSS('background-color', 'rgb(18, 31, 53)');
   expect(await violations(scopePopover)).toEqual([]);
   await page.keyboard.press('Escape');
 });

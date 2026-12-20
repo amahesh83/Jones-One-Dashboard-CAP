@@ -151,6 +151,17 @@ FROM (SELECT BUKRS, SUBSTRING(AUGDT,1,4) AS AY, AUGBL
 -- section B (clearing events, CTEs clr_*). No GJAHR filter anywhere: period is the event month only.
 -- GROUP BY emits only groups with events -- a class the reference cannot compute is omitted, never
 -- zero-filled (see header). LINES = events of the class; SIGNED_AMOUNT = signed sum of the class.
+--
+-- Reference-population guard (issue #58, comment 7877672947; full-kept-load proof 20 Dec 2026):
+-- clr_ev omits an original item ONLY when cash_ev already emits a valid event for the SAME original
+-- identity -- BUKRS, GJAHR, BELNR, BUZEI -- with a dated EVT_DATE (8 chars, not '00000000') and a
+-- nonblank WAERS, mirroring the file's existing date-validity test and the nonblank-currency test
+-- (EXP_RECEIVED_EV_PRE.sql:200). It matches identity only, NEVER the output event month, KIND or
+-- class, and emits the line once from cash_ev instead of again from clr_ev (the old behaviour
+-- double-counted those original items: 167 count and signed-money mismatches, +780 reference lines).
+-- Every clearing predicate, sign, class rule, reversal event, clearing-only item and distinct
+-- original key is unchanged. The guard sits before the aggregation, and section C derives CTL_PAID
+-- from CTL_PAID_CLASSES, so both views inherit the correction.
 CREATE OR REPLACE VIEW <REF>.CTL_PAID_CLASSES AS (
 WITH
 cash_hp AS (SELECT MANDT, BUKRS, GJAHR, BELNR, BUDAT, STBLG FROM <SRC>.BKPF WHERE MANDT = '<CLIENT>' AND BLART IN ('ZP','KZ')),
@@ -248,7 +259,12 @@ clr_ev AS (
     AND NOT (COALESCE(g.BLART,'') IN ('ZP','KZ')                                         -- a payment clearing keeps only key 21 in
              AND EXISTS (SELECT 1 FROM clr_own o WHERE o.BUKRS = g.BUKRS AND o.GJAHR = g.AY AND o.BELNR = g.AUGBL)   -- the currency of its own
              AND (c.BSCHL <> '21'                                                         -- cash line (when it has one)
-                  OR NOT EXISTS (SELECT 1 FROM clr_own o WHERE o.BUKRS = g.BUKRS AND o.GJAHR = g.AY AND o.BELNR = g.AUGBL AND o.WAERS = c.WAERS)))),
+                  OR NOT EXISTS (SELECT 1 FROM clr_own o WHERE o.BUKRS = g.BUKRS AND o.GJAHR = g.AY AND o.BELNR = g.AUGBL AND o.WAERS = c.WAERS)))
+    AND NOT EXISTS (SELECT 1 FROM cash_ev k                                         -- cash_ev already emits a valid event
+                    WHERE k.BUKRS = c.BUKRS AND k.GJAHR = c.GJAHR                -- for the same original identity
+                      AND k.BELNR = c.BELNR AND k.BUZEI = c.BUZEI                -- (BUKRS, GJAHR, BELNR, BUZEI) --
+                      AND LENGTH(TRIM(k.EVT_DATE)) = 8 AND k.EVT_DATE <> '00000000'   -- dated event; not month/class
+                      AND k.WAERS IS NOT NULL AND TRIM(k.WAERS) <> '')),          -- nonblank currency
 clr_evt AS (
 SELECT e.BUKRS, e.GJAHR, e.BELNR, e.BUZEI, e.CLS, e.KIND, e.EVT_DATE,
        e.WAERS AS CUR_DOC, e.SGN * e.WRBTR * COALESCE(f1.FACT, 1) AS AMT_DOC,
@@ -271,7 +287,9 @@ FROM all_evt GROUP BY BUKRS, SUBSTRING(EVT_DATE,1,6), CUR_LOC, CLS);
 -- Derived from section B so the two sets hold exactly the same groups by construction: LINES = every
 -- classified event of all four classes, SIGNED_AMOUNT = VENDOR_PAYMENT only (0 for a group with no
 -- vendor-payment event -- an observed zero for a real group, see header). This is the plain-set half
--- of 66-paid-clearing.sql:101-111, aggregated from CTL_PAID_CLASSES instead of re-scanning events.
+-- of 66-paid-clearing.sql:101-111, aggregated from CTL_PAID_CLASSES instead of re-scanning events,
+-- so the section B cash_ev identity guard (clr_ev omits items cash_ev already emits) applies to
+-- CTL_PAID as well by construction.
 CREATE OR REPLACE VIEW <REF>.CTL_PAID AS (
 SELECT COMPANY_CODE, PERIOD, BASIS, CURRENCY, SUM(LINES) AS LINES,
        SUM(CASE WHEN ENTRY_CLASS = 'VENDOR_PAYMENT' THEN SIGNED_AMOUNT ELSE 0 END) AS SIGNED_AMOUNT

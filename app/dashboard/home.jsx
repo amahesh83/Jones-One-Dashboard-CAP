@@ -22,6 +22,7 @@ import { useOverviewData } from './compare-data.js';
 import {
   BusinessActivityPanel, FinancialsPanel, IndicatorCards, NeedsAttentionPanel,
   PerformancePanel, PinnedReportsPanel, PublicationCoveragePanel, SingleCompanyDetail,
+  TopBusinessExceptions,
 } from './compare-panels.jsx';
 import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, DisplaySettingsDialog, ThresholdsDialog,
@@ -274,18 +275,28 @@ export function HomePage({
               onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
             />
           ) : (
-            <PerformancePanel
-              rows={performance.rows}
-              limit={compareExpanded ? 0 : 5}
-              heading={compareExpanded ? 'Compare companies' : 'Company performance'}
-              showCompareAll
-              compareAllExpanded={compareExpanded}
-              onCompareAllToggle={() => setCompareExpanded((value) => !value)}
-              onOpen={onOpen}
-              onOpenCompany={setDrawerCompany}
-              onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
-              onOpenThresholds={setThresholdsOpen}
-            />
+            <>
+              <TopBusinessExceptions
+                companies={groups.length > 1
+                  ? companies.filter((company) => company.currency === selectedCurrency)
+                  : companies}
+                states={states}
+                gaps={gaps}
+                onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
+              />
+              <PerformancePanel
+                rows={performance.rows}
+                limit={compareExpanded ? 0 : 5}
+                heading={compareExpanded ? 'Compare companies' : 'Company performance'}
+                showCompareAll
+                compareAllExpanded={compareExpanded}
+                onCompareAllToggle={() => setCompareExpanded((value) => !value)}
+                onOpen={onOpen}
+                onOpenCompany={setDrawerCompany}
+                onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
+                onOpenThresholds={setThresholdsOpen}
+              />
+            </>
           )}
         </div>
       );

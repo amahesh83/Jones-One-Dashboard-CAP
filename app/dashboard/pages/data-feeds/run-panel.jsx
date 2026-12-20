@@ -233,13 +233,21 @@ function RunOutcome({ runs, feeds }) {
     );
   }
   const measures = Array.isArray(latest.measures) ? latest.measures : [];
-  const affected = measures.filter((measure) => measure.status !== 'published');
+  const affected = measures.filter((measure) => ['build-failed', 'not-published', 'publish-refused'].includes(measure.status));
+  const noAffectedMessage = measures.length === 0
+    ? 'No measure results have been reported yet.'
+    : measures.some((measure) => measure.status === 'running' || measure.status === 'queued')
+      ? 'No measure has failed or been refused yet; results are still in progress.'
+      : measures.every((measure) => measure.status === 'published')
+        ? 'Every reported measure is published.'
+        : 'No measure has failed or been refused.';
   const failure = latest.problem
     ? 'Failure reported — see the run details below.'
     : latest.status === 'failed' ? 'Failed; no detail was reported.' : 'None reported';
   const lastGood = publishedRun
     ? `Run ${publishedRun.run_id} · finished ${when(publishedRun.finished_at)}`
     : checkedLoadAt ? `Checked load at ${checkedLoadAt}` : 'No published run or checked load is on record.';
+  const lastGoodLabel = publishedRun ? 'Published run' : checkedLoadAt ? 'Checked load' : 'Last good';
   return (
     <div className="run-summary" role="region" aria-label="Latest run outcome">
       <div className="run-summary-outcome">
@@ -258,7 +266,7 @@ function RunOutcome({ runs, feeds }) {
         <div className="run-summary-block">
           <h3>Last good version</h3>
           <dl className="run-summary-facts">
-            <dt>Published</dt><dd>{lastGood}</dd>
+            <dt>{lastGoodLabel}</dt><dd>{lastGood}</dd>
           </dl>
         </div>
         <div className="run-summary-block">
@@ -270,7 +278,7 @@ function RunOutcome({ runs, feeds }) {
               ))}
             </ul>
           ) : (
-            <p>{measures.length > 0 ? 'Every reported measure is published.' : 'No measure results have been reported yet.'}</p>
+            <p>{noAffectedMessage}</p>
           )}
         </div>
       </div>

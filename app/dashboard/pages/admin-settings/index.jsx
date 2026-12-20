@@ -10,6 +10,7 @@ const SETTINGS_SERVICE_URL = 'odata/v4/settings/';
 // settings service; an unknown future setting falls back to a JSON text editor.
 // Numeric ranges are read from the runtime help text when it states them, else
 // from this fallback.
+// The option sets below mirror srv/admin-settings-registry.ts at this revision; the server still validates every value.
 const EDITOR_CONFIG = {
   'timing.overdue_tolerance_days': {
     kind: 'number', min: 0, max: 30,

@@ -67,6 +67,10 @@ function statusTone(status) {
   return '';
 }
 
+function feedDetailId(table) {
+  return `data-feed-detail-${String(table ?? '').replace(/[^A-Za-z0-9_-]/g, '-') || 'unknown'}`;
+}
+
 function scrollTable(event) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   event.preventDefault();
@@ -122,7 +126,7 @@ function SourceHealth({ feeds, error, onShowStatus }) {
   );
 }
 
-function FeedTable({ feeds, onSelect }) {
+function FeedTable({ feeds, selectedTable, onSelect }) {
   if (!feeds.length) {
     return <p className="data-feeds-status" role="status">No feed catalogue entries were returned. Table availability and row counts are unknown.</p>;
   }
@@ -158,6 +162,8 @@ function FeedTable({ feeds, onSelect }) {
               <td>
                 <button type="button" className="data-feeds-detail-button"
                   aria-label={`View details for ${display(feed.table)}`}
+                  aria-expanded={selectedTable === feed.table}
+                  aria-controls={feedDetailId(feed.table)}
                   onClick={() => onSelect(feed)}>Details</button>
               </td>
             </tr>
@@ -170,7 +176,7 @@ function FeedTable({ feeds, onSelect }) {
 
 function FeedDetail({ feed, onClose, onReviewExceptions, canReviewExceptions }) {
   return (
-    <section className="panel data-feeds-detail" aria-label={`Feed details for ${display(feed.table)}`}>
+    <section className="panel data-feeds-detail" id={feedDetailId(feed.table)} aria-label={`Feed details for ${display(feed.table)}`}>
       <div className="data-feeds-detail-head">
         <div>
           <p className="eyebrow">Feed detail</p>
@@ -347,7 +353,7 @@ function Page() {
             {feeds && visibleFeeds.length === 0 && <p className="data-feeds-status" role="status">
               {feeds.length === 0 ? 'No feed catalogue entries were returned. Table availability and row counts are unknown.' : 'No catalogue entries match these filters.'}
             </p>}
-            {feeds && visibleFeeds.length > 0 && <FeedTable feeds={visibleFeeds} onSelect={(feed) => setDetailTable(feed.table)} />}
+            {feeds && visibleFeeds.length > 0 && <FeedTable feeds={visibleFeeds} selectedTable={detailTable} onSelect={(feed) => setDetailTable(feed.table)} />}
             {detailFeed && (
               <FeedDetail
                 feed={detailFeed}

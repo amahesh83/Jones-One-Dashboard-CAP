@@ -388,8 +388,14 @@ test('source health counts real catalogue states, links to the filtered catalogu
   await expect(panel.getByRole('row')).toHaveCount(2);
   await expect(panel.getByRole('row', { name: /SAPPCE_TDPC01/ })).toBeVisible();
 
-  await panel.getByRole('button', { name: 'View details for SAPPCE_TDPC01' }).click();
+  const detailsButton = panel.getByRole('button', { name: 'View details for SAPPCE_TDPC01' });
+  await expect(detailsButton).toHaveAttribute('aria-expanded', 'false');
+  await detailsButton.click();
+  await expect(detailsButton).toHaveAttribute('aria-expanded', 'true');
+  const detailId = await detailsButton.getAttribute('aria-controls');
+  expect(detailId).toBeTruthy();
   const detail = panel.getByRole('region', { name: 'Feed details for SAPPCE_TDPC01' });
+  await expect(detail).toHaveAttribute('id', detailId);
   await expect(detail.getByText('Load count')).toBeVisible();
   await expect(detail.getByText('load-101')).toBeVisible();
   await expect(detail.getByText('2026-12-11T08:00:00Z')).toBeVisible();
@@ -413,6 +419,7 @@ test('run outcome, affected measures and current run identity sit above the butt
     measures: [
       { measure: 'invoiced', status: 'published', version: 5, problem: '' },
       { measure: 'paid', status: 'publish-refused', version: 3, problem: 'Publish step refused it' },
+      { measure: 'committed', status: 'running', version: null, problem: '' },
     ],
   };
   await page.route(/\/odata\/v4\/run\/runs\(\)/, (route) => route.fulfill({
@@ -434,7 +441,10 @@ test('run outcome, affected measures and current run identity sit above the butt
   await expect(summary.getByText('Finished', { exact: true })).toBeVisible();
   await expect(summary.getByText('Failure reported — see the run details below.')).toBeVisible();
   await expect(summary.getByRole('listitem').filter({ hasText: 'paid' })).toContainText('Publish refused');
+  await expect(summary.getByRole('listitem')).toHaveCount(1);
+  await expect(summary.getByText('committed')).toHaveCount(0);
   await expect(summary.getByText(/Run run-good-1/)).toBeVisible();
+  await expect(summary.getByText('Published run', { exact: true })).toBeVisible();
   await expect(summary.getByText('invoiced')).toHaveCount(0);
 
   const summaryBox = await summary.boundingBox();

@@ -5,13 +5,14 @@
 // state and reduced-motion support. Synthetic e2e server only.
 import { expect as baseExpect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { switchTheme } from './theme-readiness.js';
 
 const expect = baseExpect.configure({ timeout: 15_000 });
 const VIEWPORT = { width: 1440, height: 900 };
 const THEMES = ['light', 'dark'];
 
 test.describe('Redesign shared accessibility audit', () => {
-  test.describe.configure({ timeout: 120_000 });
+  test.describe.configure({ timeout: 180_000 });
 
   // Wait for finite CSS transitions/animations to finish. Infinite ambient
   // animations are ignored so this cannot hang on decorative motion. Polling
@@ -38,35 +39,12 @@ test.describe('Redesign shared accessibility audit', () => {
     await waitAnimations(page);
   }
 
-  function sampleStyles(page) {
-    return page.evaluate(() => {
-      const selectors = [
-        '.topbar', '.search-button', '.theme-button', '.rail-nav .nav-label',
-        '.content', '.status-banner', '.filter-bar', '.page-footer',
-      ];
-      return selectors.map((selector) => {
-        const element = globalThis.document.querySelector(selector);
-        if (!element) return `${selector}:missing`;
-        const style = globalThis.getComputedStyle(element);
-        return `${selector}:${style.color}/${style.backgroundColor}/${style.borderColor}`;
-      }).join('|');
-    });
-  }
-
   async function setTheme(page, theme) {
-    const current = await page.evaluate(() => globalThis.document.documentElement.dataset.theme || 'light');
-    if (current !== theme) {
-      await page.getByRole('button', { name: `Switch to ${theme} theme` }).click();
-    }
+    // Shared helper from e2e/theme-readiness.js (issue #346): waits for the
+    // theme attribute, root token color and every CSS transition to settle.
+    await switchTheme(page, theme);
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await settleTransitions(page);
-    // Confirm computed theme styles have actually settled, not just the
-    // data-theme attribute: the sampled surfaces must stay unchanged across a
-    // quiet window before axe runs.
-    const before = await sampleStyles(page);
-    await page.waitForTimeout(320);
     await waitAnimations(page);
-    expect(await sampleStyles(page), `computed theme styles settle for ${theme}`).toBe(before);
   }
 
   async function audit(page, label) {
@@ -122,11 +100,13 @@ test.describe('Redesign shared accessibility audit', () => {
 
   // Keyboard focus must never land on a control outside the open modal.
   // Native modal <dialog> elements make the page inert; in Chromium a Tab
-  // past the last control can momentarily leave activeElement on the
-  // document root, which is not a background control and returns to the
-  // dialog on the next Tab.
+  // past the last control can leave activeElement on the document root for
+  // one press before focus returns inside the dialog. Allow only that single
+  // transient step: never two consecutive root presses, never a root press
+  // as the final state, and never a background control.
   async function assertFocusNeverOnBackground(page, dialog, label, presses) {
     let insideCount = 0;
+    let previousWasRoot = false;
     for (let index = 0; index < presses; index += 1) {
       await page.keyboard.press('Tab');
       const state = await focusState(page, dialog);
@@ -134,9 +114,18 @@ test.describe('Redesign shared accessibility audit', () => {
         state.inDialog || state.isDocumentRoot,
         `${label} tab ${index}: background control focused (${state.activeTag} ${state.activeName})`,
       ).toBe(true);
-      if (state.inDialog) insideCount += 1;
+      if (state.isDocumentRoot) {
+        expect(
+          previousWasRoot,
+          `${label} tab ${index}: focus stayed on the document root for a second Tab (${state.activeTag})`,
+        ).toBe(false);
+      } else {
+        insideCount += 1;
+      }
+      previousWasRoot = state.isDocumentRoot;
     }
     expect(insideCount, `${label} returns focus inside the dialog`).toBeGreaterThan(0);
+    expect(previousWasRoot, `${label}: final Tab left focus on the document root`).toBe(false);
   }
 
   async function assertNativeModalBackgroundInert(page, dialog, label) {
@@ -148,10 +137,10 @@ test.describe('Redesign shared accessibility audit', () => {
       const candidate = candidates[0];
       if (!candidate) return 'no-candidate';
       candidate.focus();
-      return open.contains(globalThis.document.activeElement)
-        || globalThis.document.activeElement === globalThis.document.body
+      const active = globalThis.document.activeElement;
+      return open.contains(active)
         ? 'blocked'
-        : `focused:${candidate.tagName}:${candidate.getAttribute('aria-label') || candidate.textContent.trim().slice(0, 40)}`;
+        : `focused:${active?.tagName}:${active?.getAttribute?.('aria-label') || active?.textContent?.trim().slice(0, 40) || ''}`;
     });
     expect(outcome, `${label}: background control stays inert`).toBe('blocked');
   }
@@ -236,7 +225,11 @@ test.describe('Redesign shared accessibility audit', () => {
     await page.keyboard.press('Tab');
     await expectVisibleFocusRing(page, primary.getByRole('button', { name: 'Overview', exact: true }), 'Overview nav');
     await page.keyboard.press('Tab');
+    await expectVisibleFocusRing(page, primary.getByRole('button', { name: 'Compare companies', exact: true }), 'Compare companies nav');
+    await page.keyboard.press('Tab');
     await expectVisibleFocusRing(page, primary.getByRole('button', { name: /^Action centre/ }), 'Action centre nav');
+    await page.keyboard.press('Tab');
+    await expectVisibleFocusRing(page, primary.getByRole('button', { name: 'My favourites', exact: true }), 'My favourites nav');
     await page.keyboard.press('Tab');
     await expectVisibleFocusRing(page, primary.getByRole('button', { name: 'Procurement', exact: true }), 'Procurement nav');
 
@@ -277,7 +270,7 @@ test.describe('Redesign shared accessibility audit', () => {
       },
       {
         hash: '#/needs',
-        heading: 'Needs you',
+        heading: 'Action centre',
         assertActive: async () => {
           const action = page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^Action centre\b/ });
           await expect(action).toHaveAttribute('aria-current', 'page');

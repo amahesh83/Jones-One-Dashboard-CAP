@@ -190,7 +190,7 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
     if (!ordered.length || ordered.some((share) => !share.account_line || !share.gl_account || !(share.cost_center || share.wbs_element)) ||
       new Set(ordered.map((share) => share.account_line)).size !== ordered.length ||
       new Set(ordered.map((share) => share.distribution)).size !== 1) {
-      throw new Error('Allocation input rejected: invalid account line');
+      throw new Error('Invalid canonical allocation account row');
     }
     return ordered.map((share) => ({
       company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,

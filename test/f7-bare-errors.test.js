@@ -21,6 +21,8 @@ const ALLOWLIST = [
   ['po-ledger.ts', "'Load has no recognised source label'", 'control'],
   ['po-ledger.ts', "'PO ledger block size must be a positive whole number'", 'control'],
   ['po-ledger.ts', "'PO ledger load key is not plain'", 'control'],
+  // Internal rational helper invariant: every divisor is validated nonzero before use.
+  ['po-ledger.ts', "'Fraction needs a nonzero denominator'", 'programmer'],
 
   ['core-received.ts', "'Received categories must be a nonempty subset of F, K and L'", 'control'],
   ['core-received.ts', "'Unknown load'", 'control'],
@@ -77,6 +79,8 @@ const ALLOWLIST = [
   ['core-allocation.ts', '`Allocation: ${unusable} account lines have no G/L account or neither cost centre nor WBS element (other account assignment types are not loaded)`', 'control'],
   ['core-allocation.ts', '`Allocation: no account-row control from the source for ${company_code}`', 'control'],
   ['core-allocation.ts', '`Allocation: lines with account assignment differ from the source for: ${differ.join(\', \')}`', 'control'],
+  // Zero-value split exception guard: the source line amount must be proven zero in both bases.
+  ['core-allocation.ts', "'Allocation zero-value split line amount is not zero'", 'control'],
 
   ['core-timing.ts', '`Timing ${field} must be an ISO date or null`', 'control'],
   ['core-timing.ts', "'Unknown load'", 'control'],

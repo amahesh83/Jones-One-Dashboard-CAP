@@ -6,11 +6,21 @@ import test from 'node:test';
 import { entries } from '../app/dashboard/registry.js';
 import {
   CALCULATION_LABELS,
+  CURRENCY_BASIS_OPTIONS,
+  DATE_SEMANTICS_LABELS,
+  GROUP_EUR_NOTE,
   NOT_AVAILABLE,
   REPORT_NOTES,
+  SERVICE_STATE_INFO,
+  barWidthPercent,
+  basisControl,
   calculationLines,
+  coverageStateLabel,
+  dateSemanticsFor,
   missingNotes,
   notesFor,
+  serviceStateFor,
+  shareWidthPercent,
 } from '../app/dashboard/report-notes.js';
 
 const registryIds = entries.map((entry) => entry.id);
@@ -128,4 +138,170 @@ test('calculationLines returns the four labelled lines in order and [] for unkno
   }
   assert.deepEqual(calculationLines('no-such-report'), []);
   assert.deepEqual(calculationLines(null), []);
+});
+
+test('dateSemanticsFor applies only paired, valid inclusive bounds', () => {
+  assert.equal(DATE_SEMANTICS_LABELS['posting-date'], 'Posting date');
+  assert.equal(DATE_SEMANTICS_LABELS['po-document-date'], 'PO document date');
+  assert.equal(DATE_SEMANTICS_LABELS['event-month'], 'Event month');
+
+  const posting = dateSemanticsFor('posting-date', { from: '2026-01-01', to: '2026-01-31' });
+  assert.equal(posting.id, 'posting-date');
+  assert.equal(posting.applied, true);
+  assert.equal(posting.text, 'Posting date · 2026-01-01 to 2026-01-31 inclusive');
+  assert.match(posting.note, /inclusive/i);
+
+  const poDoc = dateSemanticsFor('po-document-date', { from: '2026-02-01', to: '2026-02-28' });
+  assert.equal(poDoc.applied, true);
+  assert.equal(poDoc.text, 'PO document date · 2026-02-01 to 2026-02-28 inclusive');
+  const eventMonth = dateSemanticsFor('event-month', { from: '2026-01-01', to: '2026-03-31' });
+  assert.equal(eventMonth.applied, true);
+  assert.match(eventMonth.text, /^Event month · 2026-01-01 to 2026-03-31 inclusive$/);
+
+  // Unpaired, reversed and malformed ranges are never applied.
+  for (const options of [
+    { from: '2026-01-01' },
+    { to: '2026-01-31' },
+    { from: '2026-02-01', to: '2026-01-01' },
+    { from: '2026-02-30', to: '2026-03-01' },
+    { from: '2026-1-1', to: '2026-01-31' },
+  ]) {
+    const result = dateSemanticsFor('posting-date', options);
+    assert.equal(result.applied, false, JSON.stringify(options));
+    assert.match(result.text, /Not applied/);
+  }
+
+  // No range selected: "All dates" and no date filter sent.
+  const allDates = dateSemanticsFor('posting-date', {});
+  assert.equal(allDates.applied, false);
+  assert.equal(allDates.text, 'Posting date · All dates');
+
+  // As-of and date-free reports never claim the dashboard dates applied.
+  const asOf = dateSemanticsFor('as-of', { asOf: '2026-03-31', from: '2026-01-01', to: '2026-01-31' });
+  assert.equal(asOf.applied, false);
+  assert.equal(asOf.text, 'As-of snapshot · 2026-03-31');
+  assert.match(asOf.note, /not applied/i);
+  const none = dateSemanticsFor('none', { from: '2026-01-01', to: '2026-01-31' });
+  assert.equal(none.applied, false);
+  assert.equal(none.text, 'No dashboard date filter');
+  assert.match(none.note, /not applied/i);
+  const fiscal = dateSemanticsFor('none', { fiscalYear: '2026' });
+  assert.equal(fiscal.text, 'No dashboard date filter · fiscal year 2026');
+  assert.equal(dateSemanticsFor('none', { fiscalYear: 2026 }).text, 'No dashboard date filter · fiscal year 2026');
+
+  // Unknown basis is reported as undeclared, not guessed.
+  for (const input of [undefined, null, '', 'fiscal-period', 42]) {
+    const unknown = dateSemanticsFor(input, { from: '2026-01-01', to: '2026-01-31' });
+    assert.equal(unknown.id, null);
+    assert.equal(unknown.applied, false);
+    assert.match(unknown.text, /No date basis is declared/);
+  }
+});
+
+test('basisControl offers Company and Document only, never Group EUR', () => {
+  assert.deepEqual(CURRENCY_BASIS_OPTIONS.map((option) => option.value), ['company', 'document']);
+  assert.deepEqual(CURRENCY_BASIS_OPTIONS.map((option) => option.label), ['Company', 'Document']);
+
+  const both = basisControl({ currencyModes: ['DOCUMENT', 'LOCAL'], value: 'document' });
+  assert.equal(both.kind, 'segmented');
+  assert.equal(both.value, 'document');
+  assert.deepEqual(both.options.map((option) => option.label), ['Company', 'Document']);
+  assert.ok(!both.options.some((option) => /eur|group/i.test(`${option.value} ${option.label}`)));
+  assert.match(both.note, /Group EUR is unavailable/);
+  assert.equal(basisControl({ currencyModes: ['DOCUMENT', 'LOCAL'], value: 'DOCUMENT' }).value, 'document');
+  assert.equal(basisControl({ currencyModes: ['DOCUMENT', 'LOCAL'], value: 'LOCAL' }).value, 'company');
+  assert.equal(basisControl({ currencyModes: ['DOCUMENT', 'LOCAL'], value: 'LOCAL' }).options.length, 2);
+  assert.equal(basisControl({ currencyModes: ['DOCUMENT', 'LOCAL'] }).value, 'company');
+
+  const docOnly = basisControl({ currencyModes: ['DOCUMENT'] });
+  assert.equal(docOnly.kind, 'tag');
+  assert.equal(docOnly.label, 'Document currency');
+  const localOnly = basisControl({ currencyModes: ['LOCAL'] });
+  assert.equal(localOnly.kind, 'tag');
+  assert.equal(localOnly.label, 'Company currency');
+  const none = basisControl({ currencyModes: [] });
+  assert.equal(none.kind, 'none');
+  assert.equal(none.value, null);
+  assert.match(none.label, /Currency does not apply/);
+  assert.equal(basisControl({ currencyModes: ['GROUP_EUR'] }).kind, 'none');
+  assert.match(GROUP_EUR_NOTE, /never converted or combined/);
+});
+
+test('serviceStateFor words every state distinctly and never guesses', () => {
+  const states = Object.keys(SERVICE_STATE_INFO);
+  const texts = states.map((state) => serviceStateFor(state).text);
+  assert.equal(new Set(texts).size, states.length, 'every state has distinct wording');
+
+  const zero = serviceStateFor('zero');
+  const unpublished = serviceStateFor('unpublished');
+  const noActivity = serviceStateFor('no-activity');
+  assert.notEqual(zero.text, unpublished.text);
+  assert.notEqual(zero.text, noActivity.text);
+  assert.equal(unpublished.text, 'Not loaded yet. No published data is available for this selection.');
+  assert.equal(serviceStateFor('valid-zero').id, 'zero');
+  assert.equal(serviceStateFor('not-published').id, 'unpublished');
+  assert.equal(serviceStateFor('incomplete').id, 'partial');
+
+  const held = serviceStateFor('held', { lastGoodVersion: 7, lastGoodAt: '2026-12-20T06:00:00Z' });
+  assert.equal(held.text, 'Latest refresh held — showing version 7 (2026-12-20T06:00:00Z).');
+  assert.equal(serviceStateFor('held').text, 'Latest refresh held — showing the last good version.');
+  assert.equal(serviceStateFor('partial', { reporting: 2, total: 3 }).text, 'Incomplete coverage: reporting 2 of 3.');
+  assert.equal(serviceStateFor('ready', { version: 12 }).text, 'Published data · version 12.');
+
+  const changed = serviceStateFor('version-changed');
+  assert.equal(changed.role, 'alert');
+  assert.equal(changed.retryable, true);
+  assert.equal(serviceStateFor('error').retryable, true);
+  assert.equal(serviceStateFor('error', { message: 'Custom wording.' }).text, 'Custom wording.');
+
+  for (const unknown of [undefined, null, '', 'ready-ish', 'something']) {
+    const result = serviceStateFor(unknown);
+    assert.equal(result.id, 'unknown');
+    assert.equal(result.text, 'No published status is reported for this selection.');
+  }
+});
+
+test('coverageStateLabel and chart geometry helpers stay bounded', () => {
+  assert.equal(coverageStateLabel('ready'), 'Published');
+  assert.equal(coverageStateLabel('zero'), 'Published zero');
+  assert.equal(coverageStateLabel('wrong-period'), 'Outside selected period');
+  assert.equal(coverageStateLabel('unpublished'), 'Unpublished');
+  assert.equal(coverageStateLabel('something'), 'Unknown status');
+  assert.equal(coverageStateLabel(null), 'Unknown status');
+
+  assert.equal(barWidthPercent(5, 10), 50);
+  assert.equal(barWidthPercent(20, 10), 100);
+  assert.equal(barWidthPercent(0, 10), 0);
+  assert.equal(barWidthPercent(-3, 10), 0);
+  assert.equal(barWidthPercent(3, 0), 0);
+  assert.equal(barWidthPercent('x', 10), 0);
+  assert.equal(barWidthPercent(NaN, 10), 0);
+  assert.equal(shareWidthPercent(0.25), 25);
+  assert.equal(shareWidthPercent(2), 100);
+  assert.equal(shareWidthPercent(-1), 0);
+  assert.equal(shareWidthPercent('x'), 0);
+});
+
+test('the shared report shell exports its published interface', () => {
+  const frame = readFileSync(new URL('../app/dashboard/report-frame.jsx', import.meta.url), 'utf8');
+  assert.match(frame, /export const REPORT_TABS/);
+  assert.match(frame, /export function ReportFrame\(/);
+  assert.match(frame, /export function ReportSegmented\(/);
+  assert.match(frame, /export function ReportChart\(/);
+  for (const prop of [
+    'backLabel', 'onTogglePin', 'definitionDetails', 'dateSemantics', 'serviceState',
+    'companySelector', 'onBasisChange', 'question', 'explanation', 'coverage',
+    'sliceChips', 'search', 'chart', 'figure', 'resultCount', 'exportAction',
+    'explore', 'onOpenFullPage', 'fullPageDetail',
+  ]) {
+    assert.match(frame, new RegExp(`\\b${prop}\\b`), `ReportFrame accepts ${prop}`);
+  }
+  assert.match(frame, /onSliceChange\(null\)/);
+  assert.match(frame, /How is this calculated\?/);
+
+  const status = readFileSync(new URL('../app/dashboard/report-status.jsx', import.meta.url), 'utf8');
+  assert.match(status, /export function UnpublishedStatus\(/);
+  assert.match(status, /export function ReportState\(/);
+  assert.match(status, /export function CoverageList\(/);
+  assert.match(status, /Not loaded yet\. No published data is available for this selection\./);
 });

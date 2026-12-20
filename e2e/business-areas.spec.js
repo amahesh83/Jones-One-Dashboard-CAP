@@ -60,8 +60,8 @@ test('lists each area with its available reports and collapsed coming-later list
   // sit in the areas their exports name, and Suppliers/Group finance publish.
   const expectedReports = {
     Procurement: ['PO Overview', 'PO counts', 'Committed', 'Open Commitment', 'Received', 'Commitment Ageing', 'People'],
-    Payables: ['Invoiced', 'Paid', 'Invoice Timing', 'Payables Ageing'],
-    'Projects & subcontracts': ['Down Payment Chains', 'Down Payment Chain List'],
+    'Finance & Payables': ['Invoiced', 'Paid', 'Invoice Timing', 'Payables Ageing'],
+    'Projects & Margins': ['Down Payment Chains', 'Down Payment Chain List'],
     Suppliers: ['Spend by supplier class', 'Suppliers by PO count'],
     'Group finance': ['Fiscal Trend', 'Invoiced by company'],
   };
@@ -83,7 +83,7 @@ test('lists each area with its available reports and collapsed coming-later list
   }
 
   // A report entry carries its one-line definition, not just its title.
-  const payables = library.getByRole('article', { name: 'Payables', exact: true });
+  const payables = library.getByRole('article', { name: 'Finance & Payables', exact: true });
   await expect(payables.getByRole('button', { name: reportName('Invoiced', allTitles) }))
     .toContainText('Supplier invoices signed and net of tax');
   await expect(payables.getByRole('button', { name: reportName('Payables Ageing', allTitles) }))
@@ -103,7 +103,7 @@ test('lists each area with its available reports and collapsed coming-later list
   await openComingLater(finance);
   await expect(finance.getByRole('button', { name: /EUR group view.*Upcoming/ })).toBeVisible();
 
-  const projects = library.getByRole('article', { name: 'Projects & subcontracts', exact: true });
+  const projects = library.getByRole('article', { name: 'Projects & Margins', exact: true });
   await openComingLater(projects);
   await expect(projects.getByRole('button', { name: /Project and WBS costs.*Upcoming/ })).toBeVisible();
 
@@ -143,7 +143,7 @@ test('held and upcoming routes are never grouped as available reports', () => {
 
 test('registered report actions work by keyboard and the library fits small screens', async ({ page }) => {
   const library = await openReportsLibrary(page);
-  const invoiced = library.getByRole('article', { name: 'Payables', exact: true })
+  const invoiced = library.getByRole('article', { name: 'Finance & Payables', exact: true })
     .getByRole('button', { name: reportName('Invoiced') });
   await invoiced.focus();
   await expect(invoiced).toBeFocused();

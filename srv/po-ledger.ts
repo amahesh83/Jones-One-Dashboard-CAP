@@ -15,6 +15,29 @@ import { selectQuoted } from '../load/sql.ts';
 const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
 const flag = (value: unknown): 'Y' | 'N' => (value === 'X' ? 'Y' : 'N');
 const ZERO: Decimal = { coefficient: 0n, scale: 0 };
+// Exact rational arithmetic for the raw history sums: they must not floor, round or cap, so the
+// allocation exception can prove that every receipt and invoice leg nets exactly zero.
+type Fraction = { numerator: bigint; denominator: bigint };
+function wholeGcd(a: bigint, b: bigint): bigint {
+  let left = a < 0n ? -a : a;
+  let right = b < 0n ? -b : b;
+  while (right !== 0n) [left, right] = [right, left % right];
+  return left;
+}
+function fraction(numerator: bigint, denominator = 1n): Fraction {
+  if (denominator === 0n) throw new Error('Fraction needs a nonzero denominator');
+  if (numerator === 0n) return { numerator: 0n, denominator: 1n };
+  const sign = denominator < 0n ? -1n : 1n;
+  const divisor = wholeGcd(numerator, denominator);
+  return { numerator: sign * numerator / divisor, denominator: sign * denominator / divisor };
+}
+const fractionOf = (value: Decimal): Fraction => fraction(value.coefficient, 10n ** BigInt(value.scale));
+const fractionAdd = (left: Fraction, right: Fraction): Fraction =>
+  fraction(left.numerator * right.denominator + right.numerator * left.denominator, left.denominator * right.denominator);
+const fractionMultiply = (left: Fraction, right: Fraction): Fraction =>
+  fraction(left.numerator * right.numerator, left.denominator * right.denominator);
+const fractionDivide = (left: Fraction, right: Fraction): Fraction =>
+  fraction(left.numerator * right.denominator, left.denominator * right.numerator);
 /** SAP's blank DATS value, for the cohort test only: a PO with no date is never assigned to a year. */
 const blankDats = (value: unknown): boolean => sapBlank(value) || String(value).trim() === SAP_DATS_BLANK;
 /** PO numbers per block of item and history reads. */
@@ -50,6 +73,13 @@ export interface LedgerLine {
   consumed_document: string; consumed_local: string;
   delivery_completed: 'Y' | 'N'; final_invoice: 'Y' | 'N'; invoice_expected: 'Y' | 'N';
   received_document: string; received_local: string; invoiced_document: string; invoiced_local: string;
+  /**
+   * 'Y' only for a DELETED line whose fully valued history has at least one receipt and at least one
+   * invoice event and whose RAW receipt and invoice legs (document and local) all sum to exactly zero.
+   * 'N' when history exists but any raw leg is nonzero (even if it displays as zero), a leg is missing
+   * or the history was listed. Blank otherwise.
+   */
+  history_settled: 'Y' | 'N' | '';
 }
 /**
  * One side (DOCUMENT or LOCAL) of a listed line's amount, when it is known without guessing.
@@ -73,6 +103,8 @@ export interface LedgerExclusion {
   category?: string;
   state?: string;
   return_item?: 'Y' | 'N';
+  /** For zero_value_split: the EKKN field that held the chosen split weight (MENGE, VPROZ or NETWR). */
+  account_field?: string;
   /** What the line would add to the DOCUMENT/LOCAL controls, when that can be worked out exactly. */
   document?: LedgerExclusionAmount;
   local?: LedgerExclusionAmount;
@@ -386,6 +418,9 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     }
 
     let receivedDocument = ZERO; let receivedLocal = ZERO; let invoicedDocument = ZERO; let invoicedLocal = ZERO;
+    let historyEvents = 0; let receiptEvents = 0; let invoiceEvents = 0;
+    let rawReceivedDocument = fraction(0n); let rawReceivedLocal = fraction(0n);
+    let rawInvoicedDocument = fraction(0n); let rawInvoicedLocal = fraction(0n);
     if (!reason) {
       const price = shiftDecimal(parseRawAmount(item.NETPR, { company_code: String(order.BUKRS), table_name: 'EKPO',
         field_name: 'NETPR', document: String(item.EBELN), item: String(item.EBELP), ...currencyCtx(order.WAERS) }), 2 - documentPlaces);
@@ -395,17 +430,43 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
         const sign = event.SHKZG === 'H' ? -1n : 1n;
         // History in another currency than the line's: the whole line is listed (oracle rule), not partly valued.
         if (event.HSWAE !== local || (event.VGABE === '2' && event.WAERS !== order.WAERS)) { reason = 'history currency'; break; }
+        historyEvents += 1;
         if (event.VGABE === '1') {
+          receiptEvents += 1;
           const valued = value(String(event.BPMNG), toFixedDecimal(price, Math.max(price.scale, documentPlaces)), String(item.PEINH), event.SHKZG);
           receivedDocument = addDecimal(receivedDocument, parseDecimal(valued.amount_document));
           receivedLocal = addDecimal(receivedLocal, parseDecimal(valued.amount_local));
+          // RAW receipt leg: quantity x price / price unit without rounding, signed by SHKZG, plus its
+          // unrounded local conversion with the PO rate and factors.
+          const quantity = parseDecimal(String(event.BPMNG));
+          const priceUnit = parseDecimal(String(item.PEINH));
+          const eventSign = event.SHKZG === 'H' ? -1n : 1n;
+          const rawDocument = fractionDivide(fractionMultiply(fractionOf(quantity), fractionOf(price)), fractionOf(priceUnit));
+          const signedRawDocument = fraction(rawDocument.numerator * eventSign, rawDocument.denominator);
+          rawReceivedDocument = fractionAdd(rawReceivedDocument, signedRawDocument);
+          if (order.WAERS === local) {
+            rawReceivedLocal = fractionAdd(rawReceivedLocal, signedRawDocument);
+          } else {
+            const exchange = parseDecimal(rate!.exchange_rate);
+            const fromFactor = parseDecimal(rate!.from_factor);
+            const toFactor = parseDecimal(rate!.to_factor);
+            const conversion = exchange.coefficient > 0n
+              ? fractionDivide(fractionMultiply(fractionOf(exchange), fractionOf(toFactor)), fractionOf(fromFactor))
+              : fractionDivide(fractionOf(toFactor), fractionMultiply(
+                fractionOf({ coefficient: -exchange.coefficient, scale: exchange.scale }), fractionOf(fromFactor)));
+            rawReceivedLocal = fractionAdd(rawReceivedLocal, fractionMultiply(signedRawDocument, conversion));
+          }
         } else {
+          invoiceEvents += 1;
           const document = external(event.WRBTR, event.WAERS, { company_code: String(order.BUKRS), table_name: 'EKBE',
             field_name: 'WRBTR', document: String(item.EBELN), item: String(item.EBELP), ...currencyCtx(event.WAERS) });
           const localAmount = external(event.DMBTR, event.HSWAE, { company_code: String(order.BUKRS), table_name: 'EKBE',
             field_name: 'DMBTR', document: String(item.EBELN), item: String(item.EBELP), ...currencyCtx(event.HSWAE) });
           invoicedDocument = addDecimal(invoicedDocument, { coefficient: document.coefficient * sign, scale: document.scale });
           invoicedLocal = addDecimal(invoicedLocal, { coefficient: localAmount.coefficient * sign, scale: localAmount.scale });
+          // RAW invoice leg: the stored WRBTR and DMBTR amounts signed by SHKZG, before any floor or cap.
+          rawInvoicedDocument = fractionAdd(rawInvoicedDocument, fractionOf({ coefficient: document.coefficient * sign, scale: document.scale }));
+          rawInvoicedLocal = fractionAdd(rawInvoicedLocal, fractionOf({ coefficient: localAmount.coefficient * sign, scale: localAmount.scale }));
         }
       }
     }
@@ -427,6 +488,11 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     const smaller = (a: Decimal, b: Decimal) => (compareDecimal(a, b) <= 0 ? a : b);
     const consumedDocument = smaller(larger(received, invoiced), netDocument);
     const consumedLocal = smaller(larger(receivedLoc, invoicedLoc), netLocal);
+    const rawZero = rawReceivedDocument.numerator === 0n && rawReceivedLocal.numerator === 0n
+      && rawInvoicedDocument.numerator === 0n && rawInvoicedLocal.numerator === 0n;
+    const historySettled: LedgerLine['history_settled'] = historyEvents === 0 ? ''
+      : !rawZero || receiptEvents === 0 || invoiceEvents === 0 ? 'N'
+      : state === 'DELETED' ? 'Y' : '';
     lines.push({
       ...identity, document_date: poDate, document_category: category, item_state: state, return_item: returned ? 'Y' : 'N',
       vendor: sapBlank(order.LIFNR) ? NO_SUPPLIER : String(order.LIFNR), loekz: deletion,
@@ -435,6 +501,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
       delivery_completed: flag(item.ELIKZ), final_invoice: flag(item.EREKZ), invoice_expected: invoiceExpected,
       received_document: fix(received, documentPlaces), received_local: fix(receivedLoc, localPlaces),
       invoiced_document: fix(invoiced, documentPlaces), invoiced_local: fix(invoicedLoc, localPlaces),
+      history_settled: historySettled,
     });
   }
   }

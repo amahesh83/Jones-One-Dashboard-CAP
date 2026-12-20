@@ -107,6 +107,7 @@ const LEDGER_CODE: Record<string, string> = {
   'history currency': 'history_currency_mismatch',
   'unknown category': 'unknown_category',
   'negative net': 'negative_net',
+  'zero_value_split': 'zero_value_split',
 };
 const LEDGER_TABLE: Record<string, [string, string]> = {
   'blank PO currency': ['EKKO', 'WAERS'],
@@ -115,6 +116,7 @@ const LEDGER_TABLE: Record<string, [string, string]> = {
   'history currency': ['EKBE', 'HSWAE'],
   'unknown category': ['EKKO', 'BSTYP'],
   'negative net': ['EKPO', 'NETWR'],
+  'zero_value_split': ['EKKN', 'MENGE'],
 };
 export const ledgerProblemCode = (reason: string): string => LEDGER_CODE[reason] ?? 'unclassified_fallback';
 
@@ -126,7 +128,8 @@ export const ledgerProblemCode = (reason: string): string => LEDGER_CODE[reason]
  */
 export function ledgerRecords(exclusions: LedgerExclusion[], orphanRecords: ProblemRecord[] = []): Array<ProblemRecord & { code: string }> {
   const listed = exclusions.map((row) => {
-    const [table_name, field_name] = LEDGER_TABLE[row.reason] ?? ['EKKO', ''];
+    const [table_name, catalogue_field] = LEDGER_TABLE[row.reason] ?? ['EKKO', ''];
+    const field_name = row.account_field ?? catalogue_field;
     const amount = row.document ?? row.local;
     return {
       code: ledgerProblemCode(row.reason),

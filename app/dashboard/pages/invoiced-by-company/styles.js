@@ -30,7 +30,17 @@ export default `
 .invoiced-by-company-table th, .invoiced-by-company-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
 .invoiced-by-company-table thead th { color: var(--muted); font-size: 10px; font-weight: 700; }
 .invoiced-by-company-table .amount { text-align: right; font-variant-numeric: tabular-nums; }
+.invoiced-by-company-table thead th:first-child { position: sticky; left: 0; z-index: 3; background: var(--panel-solid, var(--panel)); }
+.invoiced-by-company-table tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid, var(--panel)); }
 .invoiced-by-company-eur-note { margin-top: 12px; }
+.invoiced-by-company-scope-group { color: var(--muted); }
+.invoiced-by-company-chart { min-width: 0; }
+.invoiced-by-company-chart h2 { margin: 0 0 10px; }
+.invoiced-by-company-figure { min-width: 0; }
+.invoiced-by-company-figure .eyebrow { margin: 0 0 8px; }
+.invoiced-by-company-figure-title { margin: 0 0 8px; color: var(--text); font-size: clamp(1.5rem, 2.6vw, 2.05rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.2; overflow-wrap: anywhere; }
+.invoiced-by-company-figure p { margin-bottom: 6px; font-size: 12px; line-height: 1.5; }
+.invoiced-by-company-detail a { color: var(--accent2); font-weight: 600; }
 @media (max-width: 680px) {
   .invoiced-by-company-bar { grid-template-columns: minmax(80px, .8fr) minmax(60px, 1fr) minmax(74px, .8fr); gap: 6px; padding: 7px 6px; font-size: 10px; }
   .invoiced-by-company-table-hint { display: block; }

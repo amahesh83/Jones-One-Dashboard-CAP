@@ -99,10 +99,21 @@ test('Availability: unpublished 424, version conflict 409, failed 503 retry and 
     net_local: '0.000000', currency_local: 'EUR', reversal_document: '', reversal_line: '',
   };
   tab = await newMockedPage(page, { lines: [zeroLine], unpublished: [] });
+  const zeroLoaded = tab.waitForResponse((response) => decodeURIComponent(response.url()).includes('/invoiced/summary(')
+    && decodeURIComponent(response.url()).includes('IE01'));
   await chooseScope(tab, { companies: ['IE01'] });
+  await zeroLoaded;
+  await expect.poll(async () => /\b0\.00\b|\b0\.000000\b/.test(await mainText(tab))).toBe(true);
   text = await mainText(tab);
   expect(text).toMatch(/\b0\.00\b|\b0\.000000\b/);
+  const emptyLoaded = tab.waitForResponse((response) => decodeURIComponent(response.url()).includes('/invoiced/summary(')
+    && decodeURIComponent(response.url()).includes('AE01'));
   await chooseScope(tab, { companies: ['AE01'] });
+  await emptyLoaded;
+  await expect.poll(async () => {
+    const current = await mainText(tab);
+    return /no data|no invoices|empty|no activity/i.test(current) && !/\b0\.00\b|\b0\.000000\b/.test(current);
+  }).toBe(true);
   text = await mainText(tab);
   expect(text).toMatch(/no data|no invoices|empty|no activity/i);
   expect(text).not.toMatch(/AED\s*0\.00\b/);
@@ -160,7 +171,7 @@ test('Exports: export dialog states scope/version/limit, downloads genuine CSV/X
   let failMode = '';
   const exportRequests = [];
   await installAcceptanceRoutes(page, {
-    handle: async (route, state) => {
+    handle: async (route) => {
       const decoded = decodeURIComponent(route.request().url());
       const path = decodeURIComponent(new URL(route.request().url()).pathname);
       if (path.includes('/invoiced/exportLines(')) {
@@ -177,17 +188,9 @@ test('Exports: export dialog states scope/version/limit, downloads genuine CSV/X
           await json(route, { error: { code: 'Forbidden', message: 'You are not permitted to export this scope' } }, 403);
           return true;
         }
-        if (decoded.includes("format='csv'") || decoded.includes('format=csv')) {
-          const body = ['company_code,posting_date,document_key,line_key,origin,event_kind,net_document,currency_document,net_local,currency_local',
-            'IE01,2026-01-15,DD-IE01-2026-0001,001,PO,INVOICE,100.000000,EUR,100.000000,EUR',
-            'IE01,2026-02-10,DD-IE01-2026-0002,001,NON_PO,INVOICE,60.000000,EUR,60.000000,EUR',
-          ].join('\n');
-          await route.fulfill({
-            status: 200, contentType: 'text/csv', body,
-            headers: { 'content-disposition': `attachment; filename="jod_invoiced_v${state.version}.csv"` },
-          });
-          return true;
-        }
+        // Error modes are simulated above; successful requests fall through to
+        // installAcceptanceRoutes, which returns the genuine fixture-built
+        // CSV/XLSX (12 columns, currency-scale amounts, provenance notes).
         return false;
       }
       return false;
@@ -297,14 +300,10 @@ test('Downloads: session history lists requests, clears on reload, re-authorises
       const path = decodeURIComponent(new URL(route.request().url()).pathname);
       if (path.includes('/invoiced/exportLines(')) {
         if (!allowExport) {
-          await json(route, { error: { code: 'Forbidden', message: 'Export permission was removed' } }, 403);
+          await json(route, { error: { code: 'Forbidden', message: 'Export permission was removed; you are not permitted to export this scope' } }, 403);
           return true;
         }
-        await route.fulfill({
-          status: 200, contentType: 'text/csv', body: 'company_code,posting_date\nIE01,2026-01-15\n',
-          headers: { 'content-disposition': 'attachment; filename="jod_invoiced_v5.csv"' },
-        });
-        return true;
+        return false;
       }
       return false;
     },
@@ -343,8 +342,20 @@ test('Downloads: session history lists requests, clears on reload, re-authorises
   const serialized = JSON.stringify(storage);
   expect(serialized).not.toMatch(/DD-IE01-2026|100\.000000|jod_invoiced|blob:/i);
 
+  // The session history cleared with the reload, and scope is shell state, so
+  // returning to Invoiced requires choosing the scope again before exporting.
+  await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+  const clearedDownloads = page.getByRole('dialog', { name: 'Downloads' });
+  await expect(clearedDownloads).toBeVisible();
+  await expect(clearedDownloads.getByRole('status')).toContainText(/No downloads requested in this session/i);
+  await expect(clearedDownloads.locator('.downloads-list')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(clearedDownloads).toHaveCount(0);
+
   // Retry after permission change is re-authorised by the service and shows denial.
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
+  await chooseScope(page, { companies: ['IE01'] });
   await page.getByRole('tab', { name: 'Exports' }).click();
   allowExport = false;
   const retry = page.getByRole('button', { name: /Download again|Retry/i }).first();

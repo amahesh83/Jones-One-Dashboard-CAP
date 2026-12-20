@@ -288,11 +288,14 @@ test('Periods: invalid/reversed dates cannot apply; as-of reports say Not applie
   await dialog.getByLabel(/^Period$|Reporting period/i).first().selectOption({ label: 'Custom' });
   await dialog.getByLabel(/Posted from|^From$/i).first().fill('2026-02-01');
   await dialog.getByLabel(/Posted to|^To$/i).first().fill('2026-01-31');
-  await expect(dialog.getByRole('alert').or(dialog.getByText(/on or before/i))).toBeVisible();
+  const dateAlert = dialog.getByRole('alert');
+  await expect(dateAlert).toBeVisible();
+  await expect(dateAlert).toContainText(/on or before/i);
+  const applyButton = dialog.getByRole('button', { name: /^(Apply|Show)/i }).last();
+  await expect(applyButton).toBeDisabled();
   const requestCount = state.requests.length;
-  await dialog.getByRole('button', { name: /^(Apply|Show)/i }).last().click();
-  await expect(dialog).toBeVisible();
   expect(state.requests.length).toBe(requestCount);
+  await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 

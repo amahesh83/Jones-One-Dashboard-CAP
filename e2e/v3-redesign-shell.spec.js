@@ -210,7 +210,7 @@ test('Search: Ctrl/Cmd+K finds permitted areas, reports, questions, companies an
   await openHome(page);
   const openSearch = async () => {
     await page.keyboard.press('Control+k');
-    const dialog = page.getByRole('dialog').filter({ has: page.getByRole('textbox') }).first();
+    const dialog = page.getByRole('dialog', { name: 'Search pages and actions' });
     await expect(dialog).toBeVisible();
     return dialog;
   };
@@ -226,6 +226,7 @@ test('Search: Ctrl/Cmd+K finds permitted areas, reports, questions, companies an
   const invoicedResult = dialog.getByRole('button', { name: /Invoiced/ }).first();
   await expect(invoicedResult).toBeVisible();
   await invoicedResult.click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
   await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/report/invoiced');
 
@@ -234,7 +235,9 @@ test('Search: Ctrl/Cmd+K finds permitted areas, reports, questions, companies an
   input = dialog.getByRole('textbox').first();
   await input.fill('Group finance');
   await dialog.getByRole('button', { name: /Group finance/ }).first().click();
+  await expect(dialog).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/area/group-finance');
+  await expect(page.getByRole('heading', { name: 'Group finance', exact: true, level: 1 })).toBeVisible();
 
   // Company/code search applies the authorised company and opens its scoped view.
   dialog = await openSearch();
@@ -244,6 +247,14 @@ test('Search: Ctrl/Cmd+K finds permitted areas, reports, questions, companies an
   await expect(companyResult).toBeVisible();
   await companyResult.click();
   await expect(dialog).toHaveCount(0);
+  // Choosing an authorised company opens the scope controls pre-set to it;
+  // applying that draft requests and shows the intended scoped view.
+  const companyScope = page.getByRole('dialog', { name: 'Report scope' });
+  await expect(companyScope).toBeVisible();
+  await expect(companyScope.getByRole('checkbox', { name: /AE01/ })).toBeChecked();
+  await expect(companyScope.getByRole('checkbox', { name: /IE01/ })).not.toBeChecked();
+  await companyScope.getByRole('button', { name: /^(Apply|Show)/i }).last().click();
+  await expect(companyScope).toHaveCount(0);
   await expect.poll(() => state.requests.some((request) => /companies='*AE01'*/.test(decodeURIComponent(request.url)))).toBe(true);
   await expect(page.getByText(/AE01|Synthetic Dirham Company One/).first()).toBeVisible();
 

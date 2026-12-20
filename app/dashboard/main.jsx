@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
-import { AREAS, areaById, areaName } from './areas.js';
+import { AREAS, areaById } from './areas.js';
 import { ReportsLibrary } from './library.jsx';
 import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
@@ -13,6 +13,9 @@ import { entryFor, pageReadiness, readinessStatus } from './registry.js';
 import { SettingsPage } from './settings.jsx';
 import { upcoming, UpcomingPage } from './upcoming.jsx';
 import AdminHub, { adminPageAllowed } from './admin.jsx';
+import {
+  BrandMark, BridgeArtwork, Icon, Modal, NavPair, areaIcon, areaLabel,
+} from './ui.jsx';
 
 // Snapshot reports with as-of semantics show their returned as-of date beside
 // the title. The shell does not fetch report data itself, so it reads the
@@ -73,13 +76,25 @@ function useReportAsOf(pageId, resetKey) {
   return [ref, asOf];
 }
 
-const NAV = [
-  { id: 'home', label: 'Home', icon: '⌂' },
-  { id: 'needs', label: 'Needs you', icon: '◉' },
-  { id: 'reports', label: 'Reports', icon: '▤' },
-  { id: 'information', label: 'Information', icon: 'ⓘ' },
-  { id: 'settings', label: 'Settings', icon: '⚙' },
+// Jones One workspace navigation. Destinations with no registered route yet
+// render as clearly unavailable entries rather than pretending to work.
+const WORKSPACE_NAV = [
+  { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'compare', label: 'Compare companies', icon: 'chart', unavailable: true },
+  { id: 'needs', label: 'Action centre', icon: 'alert' },
+  { id: 'favourites', label: 'My favourites', icon: 'star', unavailable: true },
 ];
+
+// Destinations reachable from the palette and breadcrumb fallback.
+const NAV = [
+  { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'needs', label: 'Action centre', icon: 'alert' },
+  { id: 'reports', label: 'All reports', icon: 'folder' },
+  { id: 'information', label: 'Information', icon: 'info' },
+  { id: 'settings', label: 'Preferences', icon: 'tune' },
+];
+
+const DRAWER_QUERY = '(max-width: 825px)';
 
 const adminUpcoming = upcoming.filter((entry) => entry.admin);
 const orderedAreas = [...AREAS].sort((a, b) => a.order - b.order);
@@ -93,7 +108,6 @@ const upcomingAreaFor = (entry) => {
 };
 const RECENT_KEY = 'jod-recent-reports';
 const TREE_KEY = 'jod-report-tree';
-const PHONE_QUERY = '(max-width: 680px)';
 
 // Rail status dots: distinct shape and colour per readiness, paired with the legend text
 // and each dot's accessible name. A working screen is "Report available" (a filled
@@ -150,16 +164,6 @@ function canonicalAdminHash(route) {
   if (!raw.startsWith('#/admin/')) return null;
   const rawId = raw.slice('#/admin/'.length).split('?')[0];
   return Object.hasOwn(ADMIN_ROUTE_ALIASES, rawId) ? buildHash(route) : null;
-}
-
-function phoneWidth() {
-  try {
-    return typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function'
-      && window.matchMedia(PHONE_QUERY).matches;
-  } catch {
-    return false;
-  }
 }
 
 function loadExpandedAreas() {
@@ -234,7 +238,9 @@ function App({ pages }) {
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [treeOpen, setTreeOpen] = useState(() => !phoneWidth());
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [downloads, setDownloads] = useState([]);
   const [expandedAreas, setExpandedAreas] = useState(loadExpandedAreas);
   const [recentIds, setRecentIds] = useState(() => {
     const reportIds = new Set(pages.filter((page) => page.kind === 'report').map((page) => page.id));
@@ -248,6 +254,9 @@ function App({ pages }) {
   const scopeWasLoadingRef = useRef(false);
   const searchButtonRef = useRef(null);
   const mobileMenuButtonRef = useRef(null);
+  const profileButtonRef = useRef(null);
+  const downloadsButtonRef = useRef(null);
+  const downloadsOpenerRef = useRef(null);
   const mainContentRef = useRef(null);
   const reportHeadingRef = useRef(null);
   const pendingReportHeadingFocusRef = useRef(false);
@@ -263,7 +272,7 @@ function App({ pages }) {
   const permittedAdminPages = registered.filter(
     (page) => page.kind === 'admin' && adminPageAllowed(page.id, roles));
   const showAdminEntry = Boolean(access.error) || permittedAdminPages.length > 0;
-  const navItems = [...NAV, ...(showAdminEntry ? [{ id: 'admin', label: 'Admin', icon: '🛡' }] : [])];
+  const navItems = [...NAV, ...(showAdminEntry ? [{ id: 'admin', label: 'Administration', icon: 'shield' }] : [])];
   const pagesById = new Map(registered.map((page) => [page.id, page]));
   // Bare #/admin opens the first permitted admin page in registered order
   // (Data Feeds, order 90, is first for both Technical and Admin). While the
@@ -347,11 +356,6 @@ function App({ pages }) {
     : [];
   const currentAreaId = route.name === 'area' ? route.id
     : selectedPage?.kind === 'report' ? selectedPage.area : null;
-  const activeTreePage = route.name === 'report' && selectedPage?.kind === 'report' ? selectedPage : null;
-  const activeTreeArea = activeTreePage ? areaById.get(activeTreePage.area) ?? null : routeArea;
-  const activeTreeLabel = activeTreePage
-    ? (activeTreeArea ? `${activeTreeArea.name} / ${activeTreePage.title}` : activeTreePage.title)
-    : activeTreeArea?.name ?? null;
   const pagesByArea = orderedAreas.map((area) => ({
     area,
     entries: treePages.filter((page) => page.area === area.id),
@@ -359,16 +363,16 @@ function App({ pages }) {
   const recentPages = recentIds
     .map((id) => treePages.find((page) => page.id === id))
     .filter(Boolean);
-  const breadcrumbArea = route.name === 'report' && selectedPage?.kind === 'report' && areaName(selectedPage.area)
-    ? { label: areaName(selectedPage.area), href: hashForArea(selectedPage.area) }
+  const breadcrumbArea = route.name === 'report' && selectedPage?.kind === 'report' && areaById.get(selectedPage.area)
+    ? { label: areaLabel(areaById.get(selectedPage.area)), href: hashForArea(selectedPage.area) }
     : route.name === 'admin' && selectedPage && !gateLoading && !access.error
-      ? { label: 'Admin', href: '#/admin' } : null;
+      ? { label: 'Administration', href: '#/admin' } : null;
   const crumbTitle = isNotFound ? 'Page not found'
-    : routeArea?.name || selectedUpcoming?.title
-      || (route.name === 'admin' && (gateLoading || access.error) ? 'Admin' : selectedPage?.title)
-      || navItems.find((item) => item.id === route.name)?.label || 'Home';
-  const pageEyebrow = selectedPage?.kind === 'admin' ? 'Admin'
-    : selectedPage?.kind === 'report' ? areaName(selectedPage.area) ?? 'REPORT' : 'REFERENCE';
+    : routeArea ? areaLabel(routeArea) : selectedUpcoming?.title
+      || (route.name === 'admin' && (gateLoading || access.error) ? 'Administration' : selectedPage?.title)
+      || navItems.find((item) => item.id === route.name)?.label || 'Overview';
+  const pageEyebrow = selectedPage?.kind === 'admin' ? 'Administration'
+    : selectedPage?.kind === 'report' ? areaLabel(areaById.get(selectedPage.area)) || 'REPORT' : 'REFERENCE';
 
   // The one myAccess() fetch, owned by the shell. Stable across renders so
   // it can be the companies effect's dependency and Settings' retry callback
@@ -450,6 +454,8 @@ function App({ pages }) {
       if (canonical) window.history.replaceState(null, '', canonical);
       setRoute(parsed);
       setPaletteOpen(false);
+      setProfileOpen(false);
+      setDownloadsOpen(false);
       setSearch('');
       setMenuOpen(false);
       setScopeOpen(false);
@@ -477,25 +483,6 @@ function App({ pages }) {
       return next;
     });
   }, [route, currentAreaId]);
-
-  // The report tree is one compact disclosure on phone widths; it follows
-  // breakpoint changes (closed on phone, open on wider screens).
-  useEffect(() => {
-    let media = null;
-    try {
-      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-        media = window.matchMedia(PHONE_QUERY);
-      }
-    } catch {
-      media = null;
-    }
-    if (!media) return undefined;
-    const onChange = (event) => {
-      setTreeOpen(!event.matches);
-    };
-    media.addEventListener?.('change', onChange);
-    return () => media.removeEventListener?.('change', onChange);
-  }, []);
 
   useEffect(() => {
     if (route.name !== 'report' || selectedPage?.kind !== 'report') return;
@@ -525,20 +512,33 @@ function App({ pages }) {
       menuFocusDoneRef.current = false;
       return undefined;
     }
-    // The mobile menu opens the compact tree disclosure once; focus moves to
-    // the first tree control once that disclosure's content has rendered.
-    if (phoneWidth() && !treeOpen && !menuFocusDoneRef.current) {
-      setTreeOpen(true);
-      return undefined;
-    }
+    // Opening the drawer focuses its first control (Overview). Closing returns
+    // focus to the menu button or main content (Escape handler below).
     if (menuFocusDoneRef.current) return undefined;
     menuFocusDoneRef.current = true;
     const frame = requestAnimationFrame(() => {
-      const firstTreeControl = sidebarRef.current?.querySelector('.report-nav .area-toggle, .report-nav .area-name');
-      (firstTreeControl || sidebarRef.current?.querySelector('.primary-nav .nav-link'))?.focus();
+      const firstControl = sidebarRef.current?.querySelector('.rail-nav button:not([disabled]), .rail-nav a[href]');
+      (firstControl ?? mainContentRef.current)?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [menuOpen, treeOpen]);
+  }, [menuOpen]);
+
+  // Session-only download history: record anchor downloads requested by any
+  // report (no file bytes, no URLs, nothing persisted). The browser decides
+  // whether the file is saved, so the list says "Requested", never "saved".
+  useEffect(() => {
+    const proto = window.HTMLAnchorElement?.prototype;
+    if (!proto) return undefined;
+    const original = proto.click;
+    proto.click = function recordDownloadClick() {
+      const name = this.getAttribute('download');
+      if (name) {
+        setDownloads((previous) => [{ name, at: Date.now() }, ...previous].slice(0, 8));
+      }
+      return original.apply(this, arguments);
+    };
+    return () => { proto.click = original; };
+  }, []);
 
   // Opening the scope popover (top-bar button, scope prompt, empty-state
   // button or palette action) moves focus to its first control; a pointer
@@ -600,23 +600,9 @@ function App({ pages }) {
           options[next].focus();
         }
       }
-      if (menuOpen && event.key === 'Tab' && window.matchMedia('(max-width: 680px)').matches) {
+      if (menuOpen && event.key === 'Tab' && window.matchMedia(DRAWER_QUERY).matches) {
         const controls = [...(sidebarRef.current?.querySelectorAll('button:not([disabled]), a[href]') || [])]
           .filter((control) => control.getClientRects().length);
-        const firstTreeControl = sidebarRef.current?.querySelector('.report-nav .area-toggle, .report-nav .area-name');
-        // The tree disclosure sits between the primary nav and the tree. The
-        // disclosure is tabbable forward from the primary nav, while Shift+Tab
-        // from the first tree control keeps its existing return to the nav.
-        if (event.shiftKey && document.activeElement === firstTreeControl) {
-          const primaryButtons = [...(sidebarRef.current?.querySelectorAll('.primary-nav button:not([disabled])') || [])]
-            .filter((control) => control.getClientRects().length);
-          const lastPrimary = primaryButtons.at(-1);
-          if (lastPrimary) {
-            event.preventDefault();
-            lastPrimary.focus();
-            return;
-          }
-        }
         const leavingForward = !event.shiftKey && controls.at(-1) === document.activeElement;
         const leavingBackward = event.shiftKey && controls[0] === document.activeElement;
         if (leavingForward || leavingBackward) {
@@ -795,101 +781,101 @@ function App({ pages }) {
       }}>Skip to content</a>
       <aside ref={sidebarRef} className={`sidebar${menuOpen ? ' menu-open' : ''}`} aria-label="Main navigation">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">J</span>
-          <span className="brand-copy"><strong>Jones One</strong><small>DASHBOARD</small></span>
+          <BrandMark />
+          <span>Jones One<small>Finance</small></span>
         </div>
-        <nav className="primary-nav" aria-label="Primary">
-          {navItems.map((item) => {
-            const active = route.name === item.id
-              || (item.id === 'information' && selectedPage?.id === 'information');
+        <nav className="primary-nav rail-nav" id="primary-nav" aria-label="Primary">
+          <div className="navhead">Workspace</div>
+          {WORKSPACE_NAV.map((item) => {
+            const active = route.name === item.id;
             const badgeCount = item.id === 'needs' && needsYouPublished?.count > 0 ? needsYouPublished.count : 0;
+            const accessible = badgeCount
+              ? `${item.label}, ${badgeCount} incomplete-origin group${badgeCount === 1 ? '' : 's'}`
+              : item.label;
+            if (item.unavailable) {
+              return (
+                <button key={item.id} className="navitem nav-link nav-unavailable" type="button" disabled
+                  aria-disabled="true" title={`${item.label} — available in a later update`}>
+                  <Icon name={item.icon} />
+                  <span className="nav-label">{item.label}</span>
+                  <span className="visually-hidden"> — not yet available</span>
+                </button>
+              );
+            }
             return (
-              <button key={item.id} className={`nav-link${active ? ' active' : ''}`}
-                type="button"
-                // The visible label is aria-hidden: it is display:none at narrow
-                // sidebar widths, so it leaves the accessibility tree when
-                // collapsed to icons, and the icon glyph is decorative. A
-                // visually-hidden span carries the stable accessible name
-                // (including the badge phrase), and no aria-label is present
-                // for axe label-content-name-mismatch to compare against the
-                // decorative glyph (UI-20D).
+              <button key={item.id} className={`navitem nav-link${active ? ' on active' : ''}`} type="button"
                 onClick={() => navigateById(item.id)} aria-current={active ? 'page' : undefined}>
-                <span className="nav-icon" aria-hidden="true">{item.icon}</span>{' '}<span className="nav-label" aria-hidden="true">{item.label}</span>{badgeCount > 0 && <>{' '}<span className="badge illus" aria-hidden="true">{badgeCount}</span></>}
-                <span className="visually-hidden">{badgeCount ? `${item.label}, ${badgeCount} incomplete-origin group${badgeCount === 1 ? '' : 's'}` : item.label}</span>
+                <Icon name={item.icon} />
+                <span className="nav-label" aria-hidden="true">{item.label}</span>
+                {badgeCount > 0 && <span className="bubble" aria-hidden="true">{badgeCount}</span>}
+                <span className="visually-hidden">{accessible}</span>
               </button>
             );
           })}
-        </nav>
-        <div className="sidebar-divider" />
-        <div className="area-tree">
-          <button type="button" className="reports-label reports-by-area-label tree-disclosure"
-            aria-expanded={treeOpen}
-            aria-controls={treeOpen ? 'area-tree-list' : undefined}
-            onClick={() => setTreeOpen((open) => !open)}>
-            <span className="tree-caret" aria-hidden="true">{treeOpen ? '▾' : '▸'}</span>
-            <span>REPORTS BY AREA</span><span className="reports-count">{treePages.length}</span>
-          </button>
-          <a className="all-reports-link" href="#/reports" onClick={() => setMenuOpen(false)}>
-            <span>All reports</span><span aria-hidden="true">→</span>
-          </a>
-          <AvailabilityLegend />
-          {!treeOpen && activeTreeLabel && (
-            <p className="tree-active-summary" aria-current="page" title={activeTreeLabel}>
-              <span className="tree-active-dot" aria-hidden="true" />
-              <span className="tree-active-copy">{activeTreeLabel}</span>
-            </p>
-          )}
-          {treeOpen && (
-            <nav className="report-nav" id="area-tree-list" aria-label="Registered reports">
-              {pagesByArea.map(({ area, entries }) => {
-                const expanded = expandedAreas.has(area.id);
-                const areaActive = (route.name === 'area' && route.id === area.id)
-                  || (selectedPage?.kind === 'report' && selectedPage.area === area.id);
-                return (
-                  <div className="report-group" key={area.id}>
-                    <div className="area-row">
-                      <button type="button" className="area-toggle" aria-expanded={expanded}
-                        aria-controls={expanded && entries.length ? `area-reports-${area.id}` : undefined}
-                        aria-label={`${expanded ? 'Collapse' : 'Expand'} ${area.name} reports`}
-                        onClick={() => toggleArea(area.id)}>
-                        <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-                      </button>
-                      <button type="button" className={`area-name${areaActive ? ' active' : ''}`}
-                        aria-current={route.name === 'area' && route.id === area.id ? 'page' : undefined}
-                        title={area.name}
-                        onClick={() => navigateById(area.id)}>
-                        <span>{area.name}</span><span className="area-count" aria-hidden="true">{entries.length}</span>
-                      </button>
+          <div className="navhead">Business areas</div>
+          <nav className="report-nav" id="area-tree-list" aria-label="Registered reports">
+            {pagesByArea.map(({ area, entries }) => {
+              const expanded = expandedAreas.has(area.id);
+              const areaActive = (route.name === 'area' && route.id === area.id)
+                || (selectedPage?.kind === 'report' && selectedPage.area === area.id);
+              const label = areaLabel(area);
+              return (
+                <div className="navset" key={area.id}>
+                  <NavPair
+                    icon={areaIcon(area)}
+                    label={label}
+                    selected={areaActive}
+                    current={route.name === 'area' && route.id === area.id}
+                    expanded={expanded}
+                    subnavId={`area-reports-${area.id}`}
+                    toggleName={`${expanded ? 'Collapse' : 'Expand'} ${label} reports`}
+                    onNavigate={() => navigateById(area.id)}
+                    onToggle={() => toggleArea(area.id)}
+                  />
+                  {expanded && entries.length > 0 && (
+                    <div className="subnav area-reports" id={`area-reports-${area.id}`}>
+                      {entries.map((page) => (
+                        <div className="report-row" key={page.id}>
+                          <button className={`report-link${route.name === 'report' && route.id === page.id ? ' on active' : ''}`} type="button"
+                            onClick={() => navigateById(page.id)}
+                            title={page.title}
+                            aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
+                            <span>{page.title}</span>
+                          </button>
+                          <ReportStatusDot page={page} />
+                        </div>
+                      ))}
                     </div>
-                    {expanded && entries.length > 0 && (
-                      <div className="area-reports" id={`area-reports-${area.id}`}>
-                        {entries.map((page) => (
-                          <div className="report-row" key={page.id}>
-                            <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
-                              onClick={() => navigateById(page.id)}
-                              title={page.title}
-                              aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
-                              <span>{page.title}</span>
-                            </button>
-                            <ReportStatusDot page={page} />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              {registered.length === 0 && <p className="empty-nav">No reports are registered yet.</p>}
-            </nav>
+                  )}
+                </div>
+              );
+            })}
+            {registered.length === 0 && <p className="empty-nav">No reports are registered yet.</p>}
+          </nav>
+          <AvailabilityLegend />
+          <div className="navhead">Tools</div>
+          <a className={`navitem nav-link all-reports-link${route.name === 'reports' ? ' on active' : ''}`} href="#/reports"
+            aria-current={route.name === 'reports' ? 'page' : undefined} onClick={() => setMenuOpen(false)}>
+            <Icon name="folder" />
+            <span className="nav-label" aria-hidden="true">All reports</span>
+            <span className="visually-hidden">All reports</span>
+          </a>
+          {showAdminEntry && (
+            <button className={`navitem nav-link${route.name === 'admin' ? ' on active' : ''}`} type="button"
+              onClick={() => navigateById('admin')} aria-current={route.name === 'admin' ? 'page' : undefined}>
+              <Icon name="shield" />
+              <span className="nav-label" aria-hidden="true">Administration</span>
+              <span className="visually-hidden">Administration</span>
+            </button>
           )}
-        </div>
+        </nav>
         {recentPages.length > 0 && (
           <div className="pinned-recent">
             <div className="reports-label pinned-recent-label">PINNED &amp; RECENT</div>
             <nav className="pinned-nav" aria-label="Pinned and recent reports">
               {recentPages.map((page) => (
                 <div className="report-row" key={page.id}>
-                  <button className={`report-link${route.name === 'report' && route.id === page.id ? ' active' : ''}`} type="button"
+                  <button className={`report-link${route.name === 'report' && route.id === page.id ? ' on active' : ''}`} type="button"
                     onClick={() => navigateById(page.id)}
                     title={page.title}
                     aria-current={route.name === 'report' && route.id === page.id ? 'page' : undefined}>
@@ -901,20 +887,38 @@ function App({ pages }) {
             </nav>
           </div>
         )}
-        <div className="sidebar-foot"><span className="environment-dot" /> Development workspace<br />
-          <small>Scope and data version appear on each report</small></div>
+        <div className="bottom">
+          <BridgeArtwork />
+          <div className="sidebar-foot foot"><span className="environment-dot" /> Development workspace<br />
+            <small>Scope and data version appear on each report</small></div>
+        </div>
       </aside>
+      {menuOpen && <div className="veil" aria-hidden="true" onClick={() => setMenuOpen(false)} />}
 
       <div className="workspace">
         <header className="topbar">
-          <button ref={mobileMenuButtonRef} className="icon-button mobile-menu-button" type="button" aria-label="Open navigation"
-            aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button>
-          <div className="breadcrumbs">
-            <span>Jones One</span>
-            {breadcrumbArea && <><span aria-hidden="true">/</span><a className="breadcrumb-link" href={breadcrumbArea.href}>{breadcrumbArea.label}</a></>}
-            <span aria-hidden="true">/</span><strong>{crumbTitle}</strong>
+          <button ref={mobileMenuButtonRef} className="icbtn mobile mobile-menu-button" type="button" aria-label="Open navigation"
+            aria-expanded={menuOpen} aria-controls="primary-nav" onClick={() => setMenuOpen(!menuOpen)}>
+            <Icon name="menu" />
+          </button>
+          <div className="row crumb">
+            {breadcrumbArea ? (
+              <>
+                <a className="breadcrumb-link" href={breadcrumbArea.href}>{breadcrumbArea.label}</a>
+                <Icon name="right" />
+              </>
+            ) : (
+              <>
+                <a className="crumb-root" href="#/home" onClick={(event) => {
+                  event.preventDefault();
+                  navigateById('home');
+                }}>Workspace</a>
+                <Icon name="right" />
+              </>
+            )}
+            <b>{crumbTitle}</b>
           </div>
-          <div className="topbar-actions">
+          <div className="topbar-actions actions end">
             {showScope && <div className="scope-control" ref={scopeControlRef}>
               {route.name !== 'home' && (
                 <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
@@ -932,12 +936,25 @@ function App({ pages }) {
                   : !error && <p role="status" className="muted">Loading company codes…</p>}
               </div>}
             </div>}
-            <button ref={searchButtonRef} className="button search-button" type="button" onClick={(event) => { paletteOpenerRef.current = event.currentTarget; setPaletteOpen(true); }}>
-              <span aria-hidden="true">⌕</span> Search <kbd>Ctrl K</kbd>
+            <button ref={searchButtonRef} className="btn search search-button" type="button" aria-label="Search Ctrl K" title="Search (Ctrl K)"
+              onClick={(event) => { paletteOpenerRef.current = event.currentTarget; setPaletteOpen(true); }}>
+              <Icon name="search" /><span>Search</span>{' '}<kbd>Ctrl K</kbd>
             </button>
-            <button className="icon-button" type="button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+            <button ref={downloadsButtonRef} className="icbtn downloads-button" type="button" aria-label="Downloads" title="Downloads"
+              onClick={() => { downloadsOpenerRef.current = downloadsButtonRef.current; setDownloadsOpen(true); }}>
+              <Icon name="export" />
+            </button>
+            <button className="icbtn help-button" type="button" aria-label="Help and definitions" title="Help"
+              onClick={() => navigateById('information')}>
+              <Icon name="info" />
+            </button>
+            <button className="icbtn theme-button" type="button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
               aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} title="Change theme">
-              <span aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span>
+              <Icon name={theme === 'light' ? 'moon' : 'sun'} />
+            </button>
+            <button ref={profileButtonRef} className="avatar" type="button" title="Profile and preferences"
+              aria-haspopup="dialog" aria-expanded={profileOpen} onClick={() => setProfileOpen(true)}>
+              <span>JO</span><span className="visually-hidden">Profile and preferences</span>
             </button>
           </div>
         </header>
@@ -1003,8 +1020,8 @@ function App({ pages }) {
 
           {isNotFound && <section className="page-panel panel not-found-panel">
             <p className="eyebrow">WORKSPACE</p><h1>Page not found</h1>
-            <p className="muted">This page is not registered. Use Home to return to the dashboard.</p>
-            <button type="button" className="button button-primary" onClick={() => navigateById('home')}>Home</button>
+            <p className="muted">This page is not registered. Use Overview to return to the dashboard.</p>
+            <button type="button" className="button button-primary" onClick={() => navigateById('home')}>Overview</button>
           </section>}
 
           <footer className="page-footer"><span>Jones One Dashboard</span><span>Read only · subject to reconciliation</span><span>{isNotFound ? 'Unknown page' : selectedPage?.scopeFree ? 'Global reference · no company scope' : selectedUpcoming ? 'Upcoming destination' : view ? `Scope: ${scopeLabel}` : 'No company scope selected'}</span></footer>
@@ -1025,11 +1042,11 @@ function App({ pages }) {
                 : navigateById(item.id)),
             })),
             ...orderedAreas.map((area) => ({
-              label: area.name,
+              label: areaLabel(area),
               detail: 'Area',
               action: () => navigateTo({ name: 'area', id: area.id }, true),
             })),
-            ...treePages.map((page) => ({ label: page.title, detail: areaName(page.area) ?? 'Report', action: () => navigateById(page.id) })),
+            ...treePages.map((page) => ({ label: page.title, detail: areaLabel(areaById.get(page.area)) || 'Report', action: () => navigateById(page.id) })),
             ...registered.filter((page) => page.kind === 'admin' && adminPageAllowed(page.id, roles)).map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
             ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
             { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
@@ -1043,6 +1060,85 @@ function App({ pages }) {
           <div className="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> to navigate <kbd>Esc</kbd> to close</div>
         </section>
       </div>}
+
+      {profileOpen && (
+        <Modal title="My workspace" onClose={() => setProfileOpen(false)} returnFocusRef={profileButtonRef}>
+          <p className="muted">Connected workspace preferences, downloads and help.</p>
+          <div className="profile-menu">
+            <button type="button" className="item profile-item" onClick={() => {
+              setProfileOpen(false);
+              navigateTo({ name: 'settings', section: 'appearance' }, true);
+            }}>
+              <Icon name="tune" />
+              <span>Preferences<small>Display, appearance and home layout</small></span>
+              <Icon name="right" />
+            </button>
+            <button type="button" className="item profile-item" onClick={() => {
+              downloadsOpenerRef.current = profileButtonRef.current;
+              setProfileOpen(false);
+              setDownloadsOpen(true);
+            }}>
+              <Icon name="export" />
+              <span>Downloads<small>Session history and reports with exports</small></span>
+              <Icon name="right" />
+            </button>
+            <button type="button" className="item profile-item" onClick={() => {
+              setProfileOpen(false);
+              navigateById('information');
+            }}>
+              <Icon name="info" />
+              <span>Help<small>Definitions, date rules and examples</small></span>
+              <Icon name="right" />
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {downloadsOpen && (
+        <Modal title="Downloads" onClose={() => setDownloadsOpen(false)} returnFocusRef={downloadsOpenerRef}>
+          <p className="muted">Session-only history. File contents are never stored here; a request is not proof that your browser saved the file.</p>
+          <h3 className="modal-section-title">This session</h3>
+          {downloads.length === 0 ? <p className="muted" role="status">No downloads requested in this session.</p> : (
+            <>
+              <ul className="downloads-list">
+                {downloads.map((entry, index) => (
+                  <li key={`${entry.name}-${entry.at}-${index}`} className="between field">
+                    <span className="download-name">{entry.name}</span>
+                    <span className="tag">Requested {new Date(entry.at).toLocaleTimeString('en-GB')}</span>
+                  </li>
+                ))}
+              </ul>
+              <button type="button" className="text" onClick={() => setDownloads([])}>Clear session history</button>
+            </>
+          )}
+          <h3 className="modal-section-title">Reports with exports</h3>
+          <div className="download-shortcuts">
+            {treePages.filter((page) => (entryFor(page.id)?.exportFormats?.length ?? 0) > 0).map((page) => (
+              <button key={page.id} type="button" className="item download-shortcut" onClick={() => {
+                setDownloadsOpen(false);
+                navigateById(page.id);
+              }}>
+                <Icon name={areaIcon(areaById.get(page.area))} />
+                <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · {(entryFor(page.id)?.exportFormats ?? []).map((format) => format.toUpperCase()).join(' / ')}</small></span>
+                <Icon name="right" />
+              </button>
+            ))}
+          </div>
+          <h3 className="modal-section-title">On-screen reports</h3>
+          <div className="download-shortcuts">
+            {treePages.filter((page) => !(entryFor(page.id)?.exportFormats?.length)).map((page) => (
+              <button key={page.id} type="button" className="item download-shortcut" onClick={() => {
+                setDownloadsOpen(false);
+                navigateById(page.id);
+              }}>
+                <Icon name={areaIcon(areaById.get(page.area))} />
+                <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · on screen only</small></span>
+                <Icon name="right" />
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

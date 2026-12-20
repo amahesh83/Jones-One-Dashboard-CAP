@@ -85,7 +85,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(editFilters).toBeFocused();
   await expect(filterBar).toContainText('S001');
   await expect(filterBar).toContainText('All dates (no date range applied)');
-  await page.getByRole('button', { name: 'Expand Payables reports' }).click();
+  await page.getByRole('button', { name: 'Expand Finance & Payables reports' }).click();
   const scopeButton = page.locator('.scope-summary');
   const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
   await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
@@ -151,7 +151,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Information', exact: true })).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Overview' }).click();
 
   const searchButton = page.getByRole('button', { name: /Search/ });
   await searchButton.click();
@@ -175,7 +175,10 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(filterDialog).toHaveCount(0);
   await expect(editFilters).toBeFocused();
 
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /Profile and preferences/ }).click();
+  const profileDialog = page.getByRole('dialog', { name: 'My workspace' });
+  await expect(profileDialog).toBeVisible();
+  await profileDialog.getByRole('button', { name: /Preferences/ }).click();
   // Bare #/settings defaults to the Appearance section at #/settings/appearance.
   await expect(page).toHaveURL(/#\/settings\/appearance$/);
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
@@ -185,7 +188,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByLabel('Menu position').selectOption('top');
   await expect(page.locator('.app-shell')).toHaveClass(/menu-top/);
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Reports' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'All reports' })).toBeVisible();
   await page.getByLabel('Header size').selectOption('compact');
   await expect(page.locator('.app-shell')).toHaveClass(/compact-header/);
 
@@ -194,7 +197,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Reports' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'All reports' })).toBeVisible();
 });
 
 test('hash routes support Back, the area toggle, recent reports and not-found', async ({ page }) => {
@@ -204,17 +207,9 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   expect(page.url()).not.toContain('#/');
 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
-  for (const area of ['Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance']) {
+  for (const area of ['Procurement', 'Finance & Payables', 'Projects & Margins', 'Suppliers', 'Group finance']) {
     await expect(reportsNav.getByRole('button', { name: area, exact: true })).toBeVisible();
   }
-  // The rail total is the sum of the per-area counts, computed here rather
-  // than hard-coded so adding a report cannot stale this assertion.
-  const perAreaCounts = await reportsNav.locator('.area-count').evaluateAll(
-    (elements) => elements.map((element) => Number(element.textContent.trim())),
-  );
-  const expectedReportCount = perAreaCounts.reduce((total, count) => total + count, 0);
-  expect(expectedReportCount).toBeGreaterThan(0);
-  await expect(page.locator('.reports-count')).toHaveText(String(expectedReportCount));
   await expect(reportsNav.getByRole('button', { name: 'Data Feeds', exact: true })).toHaveCount(0);
   await expect(reportsNav.getByRole('button', { name: 'Snapshots', exact: true })).toHaveCount(0);
 
@@ -230,9 +225,9 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.locator('#area-reports-suppliers')
     .getByRole('button', { name: 'Suppliers by PO count', exact: true })).toBeVisible();
 
-  const payablesToggle = page.getByRole('button', { name: 'Expand Payables reports' });
+  const payablesToggle = page.getByRole('button', { name: 'Expand Finance & Payables reports' });
   await payablesToggle.click();
-  await expect(page.getByRole('button', { name: 'Collapse Payables reports' }))
+  await expect(page.getByRole('button', { name: 'Collapse Finance & Payables reports' }))
     .toHaveAttribute('aria-expanded', 'true');
   await reportsNav.getByRole('button', { name: 'Invoiced', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
@@ -252,11 +247,11 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.locator('.scope-summary')).toBeFocused();
 
   // The breadcrumb names the area and links to its overview.
-  await expect(page.getByRole('link', { name: 'Payables' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Finance & Payables' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Pinned and recent reports' })
     .getByRole('button', { name: 'Invoiced', exact: true })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Payables' }).click();
+  await page.getByRole('link', { name: 'Finance & Payables' }).click();
   await expect(page.getByRole('heading', { name: 'Payables', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/area\/payables$/);
   // The area overview fetches scoped data, so the scope controls are present
@@ -280,7 +275,7 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await page.evaluate(() => { globalThis.location.hash = '#/no-such-page'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
-  await page.locator('.not-found-panel').getByRole('button', { name: 'Home' }).click();
+  await page.locator('.not-found-panel').getByRole('button', { name: 'Overview' }).click();
   await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
   await expect(page).toHaveURL(/#\/home$/);
 
@@ -510,21 +505,21 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
   await expect(searchButton).toBeFocused();
 
   // 680px is the mobile breakpoint and 320px the narrowest supported width:
-  // the shell fits without page-level horizontal scrolling at both.
+  // the shell fits without page-level horizontal scrolling at both, and the
+  // rail opens as a drawer whose navigation keeps its names and passes axe.
   for (const width of [680, 320]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth), `shell at ${width}px`).toBe(true);
-    // Collapsed to icons, the primary nav buttons keep their accessible names
-    // and still pass axe's button-name and label-content-name-mismatch rules.
-    const primaryNav = page.getByRole('navigation', { name: 'Primary' });
-    for (const name of ['Home', 'Needs you', 'Reports', 'Information', 'Settings']) {
-      await expect(primaryNav.getByRole('button', { name, exact: true })).toBeVisible();
-    }
-    expect(await violations(primaryNav), `primary nav at ${width}px`).toEqual([]);
     const menuButton = page.getByRole('button', { name: 'Open navigation' });
     await expect(menuButton).toBeVisible();
     await menuButton.click();
     await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
+    const primaryNav = page.getByRole('navigation', { name: 'Primary' });
+    for (const name of ['Overview', 'Action centre']) {
+      await expect(primaryNav.getByRole('button', { name, exact: true })).toBeVisible();
+    }
+    await expect(primaryNav.getByRole('link', { name: 'All reports' })).toBeVisible();
+    expect(await violations(primaryNav), `primary nav at ${width}px`).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.locator('.sidebar')).not.toHaveClass(/menu-open/);
     await expect(menuButton).toBeFocused();
@@ -546,12 +541,12 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
   // styles.css); audit only once the dark values have settled, or axe
   // reports the mid-transition blend as a contrast failure.
   await page.waitForFunction(() => {
-    const label = globalThis.document.querySelector('.nav-link:nth-child(2) > .nav-label');
+    const label = globalThis.document.querySelector('.rail-nav .nav-link .nav-label');
     const search = globalThis.document.querySelector('.search-button');
     return globalThis.document.documentElement.dataset.theme === 'dark'
       && label !== null && search !== null
-      && globalThis.getComputedStyle(label).color === 'rgb(196, 210, 226)'
-      && globalThis.getComputedStyle(search).backgroundColor === 'rgb(24, 40, 61)';
+      && globalThis.getComputedStyle(label).color === 'rgb(214, 226, 246)'
+      && globalThis.getComputedStyle(search).backgroundColor === 'rgb(27, 43, 70)';
   });
   expect(await violations(shell)).toEqual([]);
   expect(await violations(upcoming)).toEqual([]);
@@ -570,15 +565,14 @@ test('area rail tree persists opened groups, expands the active area and fits sm
 
   const rail = page.locator('.sidebar');
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
-  const disclosure = page.getByRole('button', { name: /REPORTS BY AREA/ });
-  // Five groups in the fixed area order.
-  await expect(reportsNav.locator('.area-name > span:first-child')).toHaveText([
-    'Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance',
+  // Five groups in the fixed area order under the approved area labels.
+  await expect(reportsNav.locator('.navset .navlabel > span')).toHaveText([
+    'Procurement', 'Finance & Payables', 'Projects & Margins', 'Suppliers', 'Group finance',
   ]);
-  // Desktop rail is about 215px and keeps the page within the viewport.
+  // Desktop rail is the approved 248px rail and keeps the page within the viewport.
   const railBox = await rail.boundingBox();
-  expect(railBox.width).toBeGreaterThanOrEqual(205);
-  expect(railBox.width).toBeLessThanOrEqual(225);
+  expect(railBox.width).toBeGreaterThanOrEqual(235);
+  expect(railBox.width).toBeLessThanOrEqual(260);
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 
   // The chevron only toggles; long report names keep their full title.
@@ -599,77 +593,69 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Collapse Suppliers reports' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Expand Suppliers reports' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', { name: 'Collapse Payables reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Collapse Finance & Payables reports' })).toHaveAttribute('aria-expanded', 'true');
   await expect(reportsNav.getByRole('button', { name: 'Invoiced', exact: true })).toHaveAttribute('aria-current', 'page');
 
   // The active group stays open across a reload; the others stay collapsed.
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Expand Suppliers reports' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', { name: 'Collapse Payables reports' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Collapse Finance & Payables reports' })).toHaveAttribute('aria-expanded', 'true');
 
-  // Collapsing the desktop tree still shows the active parent and page.
-  await disclosure.click();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await expect(reportsNav).toHaveCount(0);
-  const activeSummary = page.locator('.tree-active-summary');
-  await expect(activeSummary).toBeVisible();
-  await expect(activeSummary).toHaveAttribute('aria-current', 'page');
-  await expect(activeSummary).toContainText('Payables / Invoiced');
-  await disclosure.click();
-  await expect(reportsNav).toBeVisible();
+  // The rail always shows the active parent and page, with the active area highlighted.
+  await expect(reportsNav.locator('#area-reports-payables')).toBeVisible();
   await expect(reportsNav.getByRole('button', { name: 'Invoiced', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(reportsNav.locator('.navset').filter({ has: page.locator('#area-reports-payables') }).locator('.navpair'))
+    .toHaveClass(/selectedNav/);
 
   // Only one group is open at a time: opening another collapses the rest.
   await page.getByRole('button', { name: 'Expand Procurement reports' }).click();
   await expect(page.getByRole('button', { name: 'Collapse Procurement reports' })).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: 'Expand Payables reports' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Expand Finance & Payables reports' })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#area-reports-payables')).toHaveCount(0);
 
-  // The rail and its tree have no scrollbar of their own: they scroll with
-  // the page, which owns the one vertical scroll.
+  // The approved rail is a fixed navy pane with its own scroll; the report
+  // tree inside it does not add a second nested scrollbar.
   const scrollState = await reportsNav.evaluate((node) => {
     const style = globalThis.getComputedStyle(node);
     const sidebar = node.closest('.sidebar');
+    const sidebarStyle = sidebar ? globalThis.getComputedStyle(sidebar) : null;
     return {
       navOverflowY: style.overflowY,
-      sidebarOverflowY: sidebar ? globalThis.getComputedStyle(sidebar).overflowY : null,
-      sidebarPosition: sidebar ? globalThis.getComputedStyle(sidebar).position : null,
+      sidebarOverflowY: sidebarStyle ? sidebarStyle.overflowY : null,
+      sidebarPosition: sidebarStyle ? sidebarStyle.position : null,
     };
   });
   expect(['auto', 'scroll']).not.toContain(scrollState.navOverflowY);
-  expect(['auto', 'scroll']).not.toContain(scrollState.sidebarOverflowY);
-  expect(scrollState.sidebarPosition).not.toBe('fixed');
+  expect(scrollState.sidebarPosition).toBe('fixed');
+  expect(scrollState.sidebarOverflowY).toBe('auto');
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 
   // Corrupt storage falls back safely instead of breaking the rail.
   await page.evaluate(() => globalThis.localStorage.setItem('jod-report-tree', '{not-json'));
   await page.reload();
-  await expect(page.getByRole('navigation', { name: 'Registered reports' }).locator('.area-name')).toHaveCount(5);
+  await expect(page.getByRole('navigation', { name: 'Registered reports' }).locator('.navset')).toHaveCount(5);
 
-  // Collapsed icon rail at 800px hides the tree and its disclosure.
+  // Below the drawer breakpoint at 800px the hidden rail keeps the page within the viewport.
   await page.setViewportSize({ width: 800, height: 844 });
-  await expect(disclosure).toBeHidden();
   await expect(reportsNav).toBeHidden();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 
-  // Phone width: the closed menu hides the disclosure; opened, it is one
-  // compact disclosure reachable by keyboard, with no page-wide overflow.
+  // Phone width: the closed drawer hides the rail; opened, it focuses the
+  // first workspace control and the area tree stays reachable by keyboard,
+  // with no page-wide overflow.
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(disclosure).toBeHidden();
+  await expect(reportsNav).toBeHidden();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await expect(page.getByRole('button', { name: /Procurement reports/ })).toBeFocused();
-  await expect(disclosure).toBeVisible();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Settings' }).focus();
+  const primaryNav = page.getByRole('navigation', { name: 'Primary' });
+  await expect(primaryNav.getByRole('button', { name: 'Overview', exact: true })).toBeFocused();
+  await expect(reportsNav).toBeVisible();
+  await primaryNav.getByRole('button', { name: /^Action centre/ }).focus();
   await page.keyboard.press('Tab');
-  await expect(disclosure).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('navigation', { name: 'Registered reports' })).toHaveCount(0);
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('navigation', { name: 'Registered reports' })).toBeVisible();
+  await expect(reportsNav.getByRole('button', { name: 'Procurement', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Expand Procurement reports' })).toBeFocused();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 });
 
@@ -707,7 +693,7 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   expect(byKey.upcoming.borderStyle).toBe('dashed');
 
   // Each report dot has an accessible name; the report button keeps its exact title name.
-  await page.getByRole('button', { name: 'Expand Payables reports' }).click();
+  await page.getByRole('button', { name: 'Expand Finance & Payables reports' }).click();
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
   const invoiced = reportsNav.getByRole('button', { name: 'Invoiced', exact: true });
   await expect(invoiced).toBeVisible();
@@ -733,9 +719,10 @@ test('scope picker and company list add no nested scroll and keep opaque surface
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.addScriptTag({ content: axe.source });
 
-  // The desktop rail sits in the page flow, not as a fixed nested scroller.
+  // The approved desktop rail is the fixed navy pane; its report tree does
+  // not add a second nested scrollbar of its own.
   const rail = page.locator('.sidebar');
-  expect(await rail.evaluate((node) => globalThis.getComputedStyle(node).position)).not.toBe('fixed');
+  expect(await rail.evaluate((node) => globalThis.getComputedStyle(node).position)).toBe('fixed');
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
   expect(['auto', 'scroll']).not.toContain(
     await reportsNav.evaluate((node) => globalThis.getComputedStyle(node).overflowY),
@@ -788,7 +775,7 @@ test('scope picker and company list add no nested scroll and keep opaque surface
   await expect(scopePopover).toBeVisible();
   await page.waitForFunction(() => {
     const popover = globalThis.document.querySelector('.scope-popover');
-    return popover && globalThis.getComputedStyle(popover).backgroundColor === 'rgb(24, 40, 61)';
+    return popover && globalThis.getComputedStyle(popover).backgroundColor === 'rgb(18, 31, 53)';
   });
   expect(await violations(scopePopover)).toEqual([]);
   await page.keyboard.press('Escape');

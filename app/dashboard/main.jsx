@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
-import { AREAS, areaById } from './areas.js';
+import { AREAS, areaById, REPORT_QUESTIONS as AREA_REPORT_QUESTIONS } from './areas.js';
 import * as LibraryModule from './library.jsx';
 import { CompareCompaniesPage } from './compare-companies.jsx';
 import { applyPreferencesToDocument, preferenceFromStorageEvent, readPreferences, writePreference } from './preferences.js';
@@ -147,6 +147,77 @@ const upcomingAreaFor = (entry) => {
 };
 const RECENT_KEY = 'jod-recent-reports';
 const TREE_KEY = 'jod-report-tree';
+
+// Search uses the library's visible wording first so the palette and the
+// Reports library describe each report with the same title, question and
+// definition. The areas.js questions are only a fallback.
+const SEARCH_QUESTIONS = LibraryModule.REPORT_QUESTIONS ?? AREA_REPORT_QUESTIONS;
+const SEARCH_DEFINITIONS = LibraryModule.REPORT_DEFINITIONS ?? {};
+
+// Safe navigation synonyms only (no data): lets page ids and everyday names
+// find the existing destinations.
+const NAV_KEYWORDS = {
+  home: ['home', 'overview', 'dashboard'],
+  compare: ['companies', 'compare'],
+  needs: ['needs', 'needs you', 'attention', 'action centre'],
+  favourites: ['favourites', 'pinned', 'recent'],
+  reports: ['reports', 'library', 'report library'],
+  downloads: ['downloads', 'export', 'exports'],
+  information: ['information', 'help', 'definitions', 'measures'],
+  settings: ['settings', 'preferences', 'appearance'],
+  admin: ['administration', 'admin'],
+};
+
+function normalizeSearchText(value) {
+  return String(value ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function paletteEntry(key, label, detail, keywords, action) {
+  const fields = [label, detail, ...(Array.isArray(keywords) ? keywords : [])]
+    .map(normalizeSearchText)
+    .filter(Boolean);
+  return { key, label, detail, action, fields, searchText: fields.join(' ') };
+}
+
+// Exact and prefix matches rank above substring matches, with shorter fields
+// first for the same match kind; canonical order breaks every tie.
+function paletteMatchScore(item, query) {
+  if (!query) return 0;
+  let best = Number.POSITIVE_INFINITY;
+  for (const field of item.fields) {
+    if (field === query) return 0;
+    if (field.startsWith(query)) best = Math.min(best, 1 + field.length / 100000);
+    else {
+      const at = field.indexOf(query);
+      if (at >= 0) best = Math.min(best, 2 + at / 100000 + field.length / 1000000);
+    }
+  }
+  return best;
+}
+
+// Approved rail/library order comes from each area's reportIds. Unknown ids
+// sort after known ones by their registry order so new pages are never lost.
+function compareAreaReports(area, a, b) {
+  const order = Array.isArray(area?.reportIds) ? area.reportIds : [];
+  const aIndex = order.indexOf(a.id);
+  const bIndex = order.indexOf(b.id);
+  const aRank = aIndex === -1 ? 1000 + (a.order ?? 0) : aIndex;
+  const bRank = bIndex === -1 ? 1000 + (b.order ?? 0) : bIndex;
+  return aRank - bRank
+    || String(a.title ?? '').localeCompare(String(b.title ?? ''))
+    || String(a.id ?? '').localeCompare(String(b.id ?? ''));
+}
+
+// Only registered, ready report pages the signed-in roles may open are
+// searchable. Held/upcoming routes, admin entries and unknown ids never are.
+function reportAllowedForRoles(page, roles) {
+  if (!page || page.kind !== 'report') return false;
+  const entry = entryFor(page.id);
+  if (!entry || entry.kind !== 'report' || pageReadiness(page) !== 'ready') return false;
+  if (!Array.isArray(roles)) return false;
+  if (!Array.isArray(entry.roles) || entry.roles.length === 0) return true;
+  return entry.roles.some((role) => roles.includes(role));
+}
 
 // Rail status dots: distinct shape and colour per readiness, paired with the legend text
 // and each dot's accessible name. A working screen is "Report available" (a filled
@@ -352,13 +423,21 @@ function App({ pages }) {
   const mainContentRef = useRef(null);
   const reportHeadingRef = useRef(null);
   const pendingReportHeadingFocusRef = useRef(false);
+  const pendingCompanyScopeRef = useRef(null);
   const sidebarRef = useRef(null);
   const skipLinkRef = useRef(null);
   const menuFocusDoneRef = useRef(false);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const reportPages = registered.filter((page) => !page.scopeFree);
-  const treePages = registered.filter((page) => page.kind === 'report');
+  const treePages = (() => {
+    const seen = new Set();
+    return registered.filter((page) => {
+      if (page.kind !== 'report' || seen.has(page.id)) return false;
+      seen.add(page.id);
+      return true;
+    });
+  })();
   const roles = access.roles;
   const gateLoading = roles === null && !access.error;
   const permittedAdminPages = registered.filter(
@@ -442,7 +521,9 @@ function App({ pages }) {
   const needsYouPublished = needsYou?.state === 'published' ? needsYou : null;
   const needsYouCount = needsYouPublished?.count;
   const areaReports = routeArea
-    ? treePages.filter((page) => page.area === routeArea.id).map((page) => ({ id: page.id, title: page.title }))
+    ? treePages.filter((page) => page.area === routeArea.id)
+      .sort((a, b) => compareAreaReports(routeArea, a, b))
+      .map((page) => ({ id: page.id, title: page.title }))
     : [];
   const areaComingLater = routeArea
     ? upcoming.filter((entry) => !entry.admin && upcomingAreaFor(entry) === routeArea.id)
@@ -452,8 +533,13 @@ function App({ pages }) {
     : selectedPage?.kind === 'report' ? selectedPage.area : null;
   const pagesByArea = orderedAreas.map((area) => ({
     area,
-    entries: treePages.filter((page) => page.area === area.id),
+    entries: treePages.filter((page) => page.area === area.id)
+      .sort((a, b) => compareAreaReports(area, a, b)),
   }));
+  const orderedTreePages = [
+    ...pagesByArea.flatMap(({ entries }) => entries),
+    ...treePages.filter((page) => !areaById.has(page.area)),
+  ];
   const recentPages = recentIds
     .map((id) => treePages.find((page) => page.id === id))
     .filter(Boolean);
@@ -567,7 +653,9 @@ function App({ pages }) {
       setRoute(parsed);
       setPaletteOpen(false);
       setProfileOpen(false);
-      setDownloadsOpen(false);
+      // The toolbar Downloads button both opens the session dialog and routes
+      // to the Downloads page, so a hash change to that page keeps it open.
+      if (parsed.name !== 'downloads') setDownloadsOpen(false);
       setSearch('');
       setMenuOpen(false);
       setScopeOpen(false);
@@ -593,6 +681,16 @@ function App({ pages }) {
     const canonical = canonicalAdminHash(route);
     if (canonical) window.history.replaceState(null, '', canonical);
   }, [route]);
+
+  // Choosing a company from the palette on a scope-free route first moves to
+  // Overview; once that route renders with scope controls, open the popover
+  // with the authorised code already chosen. The hashchange closes the
+  // popover, so this opens it after the route has settled.
+  useEffect(() => {
+    if (!pendingCompanyScopeRef.current || !showScope) return;
+    pendingCompanyScopeRef.current = null;
+    setScopeOpen(true);
+  }, [route, showScope]);
 
   // Only the active area group stays open: navigation to an area or report
   // expands that group and collapses every other one, so the rail never turns
@@ -845,6 +943,19 @@ function App({ pages }) {
   // into the popover. Applying or Esc closes it and returns focus to the
   // scope button.
   const openScopePopover = () => setScopeOpen(true);
+  const openCompanyInScope = (code) => {
+    const companyCode = String(code ?? '').trim();
+    if (!companyCode) return;
+    setPaletteOpen(false);
+    setSearch('');
+    setScopeDraft((previous) => ({ ...previous, all: false, chosen: [companyCode] }));
+    if (showScope) {
+      setScopeOpen(true);
+      return;
+    }
+    pendingCompanyScopeRef.current = companyCode;
+    navigateTo({ name: 'home' });
+  };
   const openFilterDialog = () => setFilterOpenSignal((value) => value + 1);
   const closeScopePopover = (returnFocus = false) => {
     setScopeOpen(false);
@@ -910,6 +1021,123 @@ function App({ pages }) {
     paletteOpenerRef.current = searchButtonRef.current;
     setPaletteOpen(true);
   };
+
+  // Permitted palette index: navigation destinations and areas, ready
+  // registered reports with their decision questions and library definitions,
+  // permitted admin pages, static coming-later entries, the caller's own
+  // company codes/names from myCompanies(), and the existing appearance/scope
+  // actions. Every target has one stable key, so duplicate results never
+  // appear; matching uses metadata text only and never financial data.
+  const paletteEntries = [];
+  const paletteKeys = new Set();
+  const addPaletteEntry = (entry) => {
+    if (!entry || paletteKeys.has(entry.key)) return;
+    paletteKeys.add(entry.key);
+    paletteEntries.push(entry);
+  };
+  for (const item of navItems) {
+    addPaletteEntry(paletteEntry(
+      `nav:${item.id}`,
+      item.label,
+      'Page',
+      [item.id, ...(NAV_KEYWORDS[item.id] ?? [])],
+      () => (item.id === 'settings'
+        ? navigateTo({ name: 'settings', section: 'appearance' }, true)
+        : navigateById(item.id)),
+    ));
+  }
+  for (const area of orderedAreas) {
+    addPaletteEntry(paletteEntry(
+      `area:${area.id}`,
+      areaLabel(area),
+      'Area',
+      [area.id, area.name, area.title, area.question, area.blurb],
+      () => navigateTo({ name: 'area', id: area.id }, true),
+    ));
+  }
+  for (const page of orderedTreePages) {
+    if (!reportAllowedForRoles(page, roles)) continue;
+    const area = areaById.get(page.area);
+    const entry = entryFor(page.id);
+    addPaletteEntry(paletteEntry(
+      `report:${page.id}`,
+      page.title,
+      areaLabel(area) || 'Report',
+      [
+        page.id,
+        entry?.label,
+        entry?.path,
+        area?.id,
+        areaLabel(area),
+        SEARCH_QUESTIONS[page.id],
+        SEARCH_DEFINITIONS[page.id],
+      ],
+      () => navigateById(page.id),
+    ));
+  }
+  for (const page of registered) {
+    if (page.kind !== 'admin' || !adminPageAllowed(page.id, roles)) continue;
+    addPaletteEntry(paletteEntry(
+      `admin:${page.id}`,
+      page.title,
+      'Admin',
+      [page.id, entryFor(page.id)?.label],
+      () => navigateById(page.id),
+    ));
+  }
+  for (const entry of publicUpcoming) {
+    addPaletteEntry(paletteEntry(
+      `upcoming:${entry.id}`,
+      entry.title,
+      'Upcoming',
+      [entry.id, entry.title, entry.description],
+      () => navigateById(entry.id),
+    ));
+  }
+  const authorisedCompanies = Array.isArray(companies)
+    ? [...(new Map(companies
+      .filter((company) => company && typeof company.code === 'string' && company.code.trim() !== '')
+      .map((company) => {
+        const code = company.code.trim();
+        const name = typeof company.name === 'string' ? company.name.trim() : '';
+        return [code.toUpperCase(), { code, name }];
+      })).values())].sort((a, b) => a.code.localeCompare(b.code))
+    : [];
+  for (const company of authorisedCompanies) {
+    addPaletteEntry(paletteEntry(
+      `company:${company.code}`,
+      company.name ? `${company.code} · ${company.name}` : company.code,
+      'Company',
+      [company.code, company.name],
+      () => openCompanyInScope(company.code),
+    ));
+  }
+  addPaletteEntry(paletteEntry(
+    'action:theme',
+    theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme',
+    'Appearance',
+    ['theme', 'appearance', 'dark', 'light'],
+    () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); },
+  ));
+  if (showScope) {
+    addPaletteEntry(paletteEntry(
+      'action:scope',
+      'Choose report scope',
+      'Company and dates',
+      ['scope', 'company', 'companies', 'dates', 'filter'],
+      () => {
+        if (route.name === 'home' || route.name === 'compare') setFilterOpenSignal((value) => value + 1);
+        else openScopePopover();
+        setPaletteOpen(false);
+      },
+    ));
+  }
+  const paletteQuery = normalizeSearchText(search);
+  const paletteResults = paletteEntries
+    .filter((item) => !paletteQuery || item.searchText.includes(paletteQuery))
+    .map((item, index) => ({ item, index, score: paletteMatchScore(item, paletteQuery) }))
+    .sort((a, b) => a.score - b.score || a.index - b.index)
+    .map(({ item }) => item);
 
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
@@ -1085,7 +1313,11 @@ function App({ pages }) {
               <Icon name="search" /><span>Search</span>{' '}<kbd>Ctrl K</kbd>
             </button>
             <button ref={downloadsButtonRef} className="icbtn downloads-button" type="button" aria-label="Downloads" title="Downloads"
-              onClick={() => { downloadsOpenerRef.current = downloadsButtonRef.current; setDownloadsOpen(true); }}>
+              onClick={() => {
+                downloadsOpenerRef.current = downloadsButtonRef.current;
+                navigateTo({ name: 'downloads' });
+                setDownloadsOpen(true);
+              }}>
               <Icon name="export" />
             </button>
             <button className="icbtn help-button" type="button" aria-label="Help and definitions" title="Help"
@@ -1217,29 +1449,7 @@ function App({ pages }) {
           <h2 id="palette-title" className="visually-hidden">Search pages and actions</h2>
           <div className="palette-input"><span aria-hidden="true">⌕</span><input autoFocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search pages and actions…" aria-label="Search pages and actions" />
             <button className="icon-button" type="button" onClick={() => { setPaletteOpen(false); requestAnimationFrame(() => paletteOpenerRef.current?.focus()); }} aria-label="Close search">×</button></div>
-          <div className="palette-results">{[
-            ...navItems.map((item) => ({
-              label: item.label,
-              detail: 'Page',
-              action: () => (item.id === 'settings'
-                ? navigateTo({ name: 'settings', section: 'appearance' }, true)
-                : navigateById(item.id)),
-            })),
-            ...orderedAreas.map((area) => ({
-              label: areaLabel(area),
-              detail: 'Area',
-              action: () => navigateTo({ name: 'area', id: area.id }, true),
-            })),
-            ...treePages.map((page) => ({ label: page.title, detail: areaLabel(areaById.get(page.area)) || 'Report', action: () => navigateById(page.id) })),
-            ...registered.filter((page) => page.kind === 'admin' && adminPageAllowed(page.id, roles)).map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
-            ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
-            { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
-            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => {
-              if (route.name === 'home' || route.name === 'compare') setFilterOpenSignal((value) => value + 1);
-              else openScopePopover();
-              setPaletteOpen(false);
-            } }] : []),
-          ].filter((item) => item.label.toLowerCase().includes(search.toLowerCase())).map((item) => <button key={`${item.detail}-${item.label}`} type="button" onClick={item.action}>
+          <div className="palette-results">{paletteResults.map((item) => <button key={item.key} type="button" onClick={item.action}>
             <span>{item.label}</span><small>{item.detail}</small><span aria-hidden="true">↵</span></button>)}</div>
           <div className="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> to navigate <kbd>Esc</kbd> to close</div>
         </section>

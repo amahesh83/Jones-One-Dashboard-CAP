@@ -264,14 +264,16 @@ test('validation stays inside the dialog and Custom shows paired dates', async (
   const bar = await openHome(page);
   const dialog = await openFilterDialog(page, bar);
 
-  // Apply with no company shows the error line inside the dialog.
+  // Apply is blocked with no company; the dialog keeps the selection empty.
   await dialog.getByRole('radio', { name: 'Selected companies' }).check();
-  await dialog.getByRole('button', { name: 'Apply filters' }).click();
-  await expect(dialog.getByRole('alert')).toContainText('Choose at least one company');
+  const apply = dialog.getByRole('button', { name: 'Apply filters' });
+  await expect(apply).toBeDisabled();
+  await expect(apply).toHaveAttribute('aria-disabled', 'true');
   await expect(bar.locator(':scope > [role="alert"]')).toHaveCount(0);
 
   await dialog.getByLabel('Search companies').fill('IE01');
   await dialog.getByRole('checkbox', { name: /IE01/ }).check();
+  await expect(apply).toBeEnabled();
   await expect(dialog.getByRole('alert')).toHaveCount(0);
 
   // Custom reveals From/To and validates the paired range in the dialog.

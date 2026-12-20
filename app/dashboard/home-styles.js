@@ -89,6 +89,9 @@ export default `
 .jo-state { margin: 8px 0; font-size: .82rem; line-height: 1.5; color: var(--jo-sub); }
 .jo-state.jo-error { color: var(--jo-amber); }
 .jo-state.jo-empty { padding: 16px 4px; }
+.jo-error-notices { display: grid; gap: 8px; margin: 10px 0; }
+.jo-source-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--jo-amber) 35%, var(--jo-line)); border-radius: 10px; background: color-mix(in srgb, var(--jo-amber) 7%, var(--jo-paper)); color: var(--jo-ink); font-size: .82rem; line-height: 1.5; }
+.jo-source-error .jo-btn { min-height: 34px; height: 34px; padding: 0 11px; font-size: .82rem; }
 
 /* Scope band */
 .jo-scopeband { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-radius: 10px; padding: 9px 13px; background: var(--jo-shade); color: var(--jo-blue); margin: 10px 0 0; }

@@ -82,10 +82,15 @@ test('selected posting dates stay aligned across summary, rows, supplier classes
 
   await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Exports' }).click();
-  for (const [name, button] of [['csv', 'Export CSV'], ['xlsx', 'Export Excel']]) {
-    const download = page.waitForEvent('download');
+  for (const [name, button, downloadLabel] of [['csv', 'Export CSV', 'Download CSV'], ['xlsx', 'Export Excel', 'Download Excel']]) {
     await page.getByRole('button', { name: button }).click();
+    const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+    await expect(exportDialog).toBeVisible();
+    await expect(exportDialog.getByRole('radio', { name: name === 'xlsx' ? 'Excel' : 'CSV' })).toBeChecked();
+    const download = page.waitForEvent('download');
+    await exportDialog.getByRole('button', { name: downloadLabel }).click();
     expect((await download).suggestedFilename()).toBe(`jod_invoiced_v41.${name}`);
+    await expect(exportDialog).toHaveCount(0);
   }
   expect(requests.exports).toHaveLength(2);
   for (const url of requests.exports) {
@@ -150,10 +155,14 @@ test('without dates Invoiced explicitly covers all posting dates and sends no da
   expect(requests.supplier[0]).not.toContain('date_from=');
   expect(requests.supplier[0]).not.toContain('date_to=');
 
-  const download = page.waitForEvent('download');
   await page.getByRole('tab', { name: 'Exports' }).click();
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  const download = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   expect((await download).suggestedFilename()).toBe('jod_invoiced_v42.csv');
+  await expect(exportDialog).toHaveCount(0);
   expect(requests.exports).toHaveLength(1);
   expect(requests.exports[0]).toContain("companies='S002'");
   expect(requests.exports[0]).toContain('expected_version=42');
@@ -265,9 +274,17 @@ test('an export from the old date scope is aborted and cannot download after the
   await openInvoiced(page, 'S001', { from: '2026-01-01', to: '2026-01-31' });
   await page.getByRole('tab', { name: 'Exports' }).click();
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   await oldStarted;
   expect(oldExportUrl).toContain('expected_version=43');
   expect(oldExportUrl).toContain('date_to=2026-01-31');
+
+  // Closing the dialog cancels the in-flight export; no stale file may arrive.
+  await page.keyboard.press('Escape');
+  await expect(exportDialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeFocused();
 
   await page.locator('.scope-summary').click();
   await expect(page.getByRole('dialog', { name: 'Report scope' }).locator('.scope-form')).toHaveCount(1);

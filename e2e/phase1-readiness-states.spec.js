@@ -82,8 +82,8 @@ test('Suppliers area shows the approved supplier-class limit state instead of ra
   expect(summaryUrls[0]).toContain('date_from=2025-01-01');
   expect(summaryUrls[0]).toContain('date_to=2025-12-31');
   await expect(headline.getByRole('button', { name: /Open report — the Spend by supplier class report/ })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'PO count by supplier (first returned rows)' })
-    .getByRole('button', { name: 'IE01 · V001: 4 EUR. Open the Suppliers by PO count report.' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'PO count by supplier' })
+    .getByRole('button', { name: 'IE01 · V001: 4 POs. Open the Suppliers by PO count report.' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Suppliers reports' })
     .getByRole('button', { name: 'Open Spend by supplier class report' })).toBeVisible();
 });

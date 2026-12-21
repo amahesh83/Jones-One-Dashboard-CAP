@@ -146,6 +146,97 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
   expect(await violations(panel)).toEqual([]);
 });
 
+test('Spend by supplier class sorts groups and buckets with visible controls on Overview and Rows', async ({ page }) => {
+  await mockInvoiced(page);
+  const panel = await openSupplierClasses(page);
+  const groupSort = panel.getByLabel('Sort groups by');
+  const bucketSort = panel.getByLabel('Sort supplier classes by');
+  await expect(groupSort).toBeVisible();
+  await expect(bucketSort).toBeVisible();
+  await expect(groupSort).toHaveValue('invoiced:desc');
+  await expect(groupSort.locator('option')).toHaveText([
+    'Invoiced total: highest first',
+    'Invoiced total: lowest first',
+    'Company: A–Z',
+    'Basis: A–Z',
+    'Currency: A–Z',
+  ]);
+  await expect(bucketSort).toHaveValue('amount:desc');
+  await expect(bucketSort.locator('option')).toHaveText([
+    'Amount: highest first',
+    'Amount: lowest first',
+    'Supplier class: A–Z',
+  ]);
+
+  // Default: highest invoiced group (Document BHD) and highest bucket amounts first.
+  await expect(panel.getByRole('button', { name: 'S001 · Document · BHD' })).toHaveAttribute('aria-pressed', 'true');
+  const chartBars = panel.locator('.supplier-classes-chart .supplier-classes-bar-row');
+  await expect(chartBars.nth(0)).toHaveAttribute('data-bucket', 'CREDITOR');
+  await expect(chartBars.nth(1)).toHaveAttribute('data-bucket', 'UNCLASSIFIED');
+  const overviewTable = panel.getByRole('region', { name: 'Supplier class amounts table' });
+  await expect(overviewTable.locator('tbody tr').nth(0)).toContainText('Creditor');
+  await expect(overviewTable.locator('tbody tr').nth(1)).toContainText('Unclassified');
+
+  // Lowest invoiced group first; the default selected group follows the sorted first group.
+  await groupSort.selectOption('invoiced:asc');
+  await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('-125.2500 JPY');
+  // Negative JPY amounts compare exactly: highest first puts -24.7500 before -100.5000.
+  await expect(chartBars.nth(0)).toHaveAttribute('data-bucket', 'SUBCONTRACTOR');
+  await expect(chartBars.nth(1)).toHaveAttribute('data-bucket', 'CREDITOR');
+  const jpyTable = panel.getByRole('region', { name: 'Supplier class amounts table' });
+  await expect(jpyTable.locator('tbody tr').nth(0)).toContainText('Subcontractor');
+  await expect(jpyTable.locator('tbody tr').nth(0)).toContainText('-24.7500');
+  await expect(jpyTable.locator('tbody tr').nth(1)).toContainText('Creditor');
+
+  // Lowest amount first ranks -100.5000 before -24.7500; exact values are unchanged.
+  await bucketSort.selectOption('amount:asc');
+  await expect(chartBars.nth(0)).toHaveAttribute('data-bucket', 'CREDITOR');
+  await expect(chartBars.nth(1)).toHaveAttribute('data-bucket', 'SUBCONTRACTOR');
+  await expect(jpyTable.locator('tbody tr').nth(0)).toContainText('Creditor');
+  await expect(jpyTable.locator('tbody tr').nth(0)).toContainText('-100.5000');
+  await expect(jpyTable.locator('tbody tr').nth(1)).toContainText('Subcontractor');
+  await expect(panel.getByRole('list', { name: 'Supplier class legend' }).locator('li').nth(0))
+    .toContainText('Creditor');
+
+  // Supplier class A–Z orders buckets by class name; for JPY that ranks Creditor
+  // before Subcontractor, reversing the highest-first negative ordering.
+  await bucketSort.selectOption('amount:desc');
+  await expect(chartBars.nth(0)).toHaveAttribute('data-bucket', 'SUBCONTRACTOR');
+  await expect(chartBars.nth(1)).toHaveAttribute('data-bucket', 'CREDITOR');
+  await bucketSort.selectOption('bucket:asc');
+  await expect(chartBars.nth(0)).toHaveAttribute('data-bucket', 'CREDITOR');
+  await expect(chartBars.nth(1)).toHaveAttribute('data-bucket', 'SUBCONTRACTOR');
+  await expect(jpyTable.locator('tbody tr').nth(0)).toContainText('Creditor');
+  await expect(jpyTable.locator('tbody tr').nth(1)).toContainText('Subcontractor');
+  await bucketSort.selectOption('amount:desc');
+
+  // An explicitly selected group is preserved when it stays visible under a new sort.
+  await panel.getByRole('button', { name: 'S001 · Local · JPY' }).click();
+  await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveAttribute('aria-pressed', 'true');
+  await groupSort.selectOption('currency:asc');
+  await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.getByRole('button', { name: 'S001 · Document · BHD' })).toHaveAttribute('aria-pressed', 'false');
+  await groupSort.selectOption('invoiced:desc');
+
+  // Rows tab shows the same sorted groups and buckets and keeps the controls visible.
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByLabel('Sort groups by')).toBeVisible();
+  await expect(panel.getByLabel('Sort supplier classes by')).toBeVisible();
+  await expect(panel.getByText(
+    'Showing 4 supplier class rows in 2 groups, ordered by the selected sort. All rows are shown; there is no paging.',
+  )).toBeVisible();
+  const rowGroups = panel.locator('.supplier-classes-row-group');
+  await expect(rowGroups.nth(0)).toContainText('S001 · Document · BHD');
+  await expect(rowGroups.nth(1)).toContainText('S001 · Local · JPY');
+  await panel.getByLabel('Sort groups by').selectOption('invoiced:asc');
+  await expect(rowGroups.nth(0)).toContainText('S001 · Local · JPY');
+  await panel.getByLabel('Sort supplier classes by').selectOption('amount:asc');
+  await expect(rowGroups.nth(0).locator('tbody tr').nth(0)).toContainText('Creditor');
+  await expect(rowGroups.nth(0).locator('tbody tr').nth(0)).toContainText('-100.5000');
+  await expect(rowGroups.nth(0).locator('tbody tr').nth(1)).toContainText('Subcontractor');
+});
+
 test('Spend by supplier class explains narrowing the range when the request exceeds the row limit', async ({ page }) => {
   await mockInvoiced(page, {
     onSupplier: async () => ({ status: 422, json: { error: { code: 'TooManyRows', message: 'Supplier scope exceeds limit' } } }),
@@ -216,7 +307,7 @@ test('Spend by supplier class keeps the exact class rows on Rows and points Expo
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByText('Synthetic calculation · not certified or reconciled to SAP')).toBeVisible();
   await expect(panel.getByText(
-    'Showing 4 supplier class rows in 2 groups, as returned. All rows are shown; there is no paging.',
+    'Showing 4 supplier class rows in 2 groups, ordered by the selected sort. All rows are shown; there is no paging.',
   )).toBeVisible();
   await expect(panel.getByRole('heading', { name: /S001.*Document.*BHD/ })).toBeVisible();
   await expect(panel.getByRole('heading', { name: /S001.*Local.*JPY/ })).toBeVisible();

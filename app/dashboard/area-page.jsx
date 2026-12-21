@@ -17,6 +17,8 @@ import { classifySupplierSpendError } from './supplier-spend-window.js';
 import { REPORT_DEFINITIONS } from './library.jsx';
 import { decodeGroupKey, encodeGroupKey } from './po-ageing-key.js';
 import { serializeSlice } from './report-slice.js';
+import SortByControl from './sort-control.jsx';
+import { sortRecords } from './sort-utils.js';
 import { upcoming } from './upcoming.jsx';
 import styles from './area-page-styles.js';
 
@@ -171,8 +173,8 @@ const FETCHERS = {
     'Service coverage dates shown · first 200 returned rows only',
   ),
   'po-counts-vendors': async (view, signal) => entityPayload(
-    await readRows(`odata/v4/po-counts/Vendors?companies=${encodeURIComponent(view.companies)}&$orderby=company_code,vendor_code,currency&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Vendor names are not shown · not ranked by PO count · first 200 returned rows only',
+    await readRows(`odata/v4/po-counts/Vendors?companies=${encodeURIComponent(view.companies)}&$orderby=${encodeURIComponent('po_count desc,company_code,vendor_code,currency')}&$top=${PAGE_TOP}&$skip=0`, signal),
+    'Vendor names are not shown · top returned supplier groups ranked by PO count descending (service top rows) · first 200 returned rows only',
   ),
   'timing-coverage': async (view, signal) => entityPayload(
     await readRows(`odata/v4/invoice-timing/Coverage?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,loaded_at,source_invoice_count,pair_rows,ambiguous_invoices&$orderby=company_code&$top=${PAGE_TOP}&$skip=0`, signal),
@@ -389,7 +391,7 @@ function itemsForDescriptor(descriptor, payload) {
   return [];
 }
 
-function barsForChart(descriptor, payload) {
+function barsForChart(descriptor, payload, chartOptions = {}) {
   if (!payload) return { bars: [], unit: '', extraNote: '' };
   if (descriptor.kind === 'summaryCurrency') {
     let rows = summaryRowsFor(payload, descriptor);
@@ -414,28 +416,30 @@ function barsForChart(descriptor, payload) {
     };
   }
   if (descriptor.kind === 'entityCurrency') {
-    const rows = Array.isArray(payload.rows) ? payload.rows : [];
-    const currencies = rows.filter((row) => row.currency).map((row) => row.currency);
-    const currency = currencies[0] ?? '';
+    const sourceRows = Array.isArray(payload.rows) ? payload.rows : [];
+    const rows = Array.isArray(chartOptions?.rows) ? chartOptions.rows : sourceRows;
+    const currencies = sourceRows.filter((row) => row.currency).map((row) => row.currency);
+    const currency = chartOptions?.currency ?? currencies[0] ?? '';
     const shown = currency ? rows.filter((row) => row.currency === currency) : rows;
+    const countChart = descriptor.valueKind === 'count';
+    const poCount = descriptor.field === 'po_count';
     const bars = shown.map((row) => ({
-      label: descriptor.field === 'po_count' && row.vendor_code
+      label: poCount && row.vendor_code
         ? joinLabel(row.company_code, row.vendor_code)
         : row.company_code,
       value: valueText(row[descriptor.field]),
-      currency: row.currency ?? '',
+      valueUnit: countChart && poCount ? 'POs' : '',
+      currency: countChart ? '' : (row.currency ?? ''),
     }));
-    const unit = descriptor.valueKind === 'count'
-      ? (descriptor.field === 'po_count'
-        ? (currency ? `PO count · currency ${currency} (not spend)` : 'PO count (not spend)')
-        : (currency ? `Count · ${currency}` : 'Count'))
+    const unit = countChart
+      ? (poCount ? 'PO count (not spend)' : 'Count')
       : `Amount in ${currency}`;
     const notes = [];
     if (currencies.some((value) => value !== currency)) {
       notes.push('Only the first currency is charted here; the other currencies are in the report.');
     }
-    if (descriptor.field === 'po_count' && rows.some((row) => row.vendor_code)) {
-      notes.push('This is a sample, not a ranking. Not ranked by PO count: rows are ordered by company, vendor and currency and capped at the first 200 returned rows. Purchase order counts are not spend.');
+    if (poCount && sourceRows.some((row) => row.vendor_code)) {
+      notes.push('Top returned supplier groups ranked by PO count descending (service top rows), capped at the first 200 returned rows; chart order follows the selected sort. Purchase order counts are not spend; other currencies are in the report if multiple.');
     }
     return { bars, unit, extraNote: notes.join(' ') };
   }
@@ -443,10 +447,18 @@ function barsForChart(descriptor, payload) {
     const groups = Array.isArray(payload.data?.groups) ? payload.data.groups : [];
     const group = groups[0];
     if (!group) return { bars: [], unit: '', extraNote: '' };
-    const bars = SUPPLIER_CLASSES.map(([key, label]) => {
+    const entries = SUPPLIER_CLASSES.map(([key, label]) => {
       const bucket = (group.buckets ?? []).find((entry) => entry.bucket === key);
-      return { label, value: bucket ? valueText(bucket.amount) : '—', currency: group.currency ?? '' };
+      return { bucket: key, label, amount: bucket ? bucket.amount : null };
     });
+    const ordered = chartOptions?.classSort
+      ? sortRecords(entries, chartOptions.classSort, { amount: 'decimal', bucket: 'text' }, ['bucket'])
+      : entries;
+    const bars = ordered.map((entry) => ({
+      label: entry.label,
+      value: entry.amount === null || entry.amount === undefined ? '—' : valueText(entry.amount),
+      currency: group.currency ?? '',
+    }));
     return {
       bars,
       unit: `${group.company_code} · ${basisLabel(group.basis)} · amount in ${group.currency}`,
@@ -661,29 +673,34 @@ function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, 
   );
 }
 
-function ChartPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry, headingLevel }) {
+function ChartPanel({
+  descriptor, result, hasScope, reportTitle, onNavigate, onRetry, headingLevel,
+  controls = null, chartOptions = undefined,
+}) {
   const { bars, unit, extraNote } = result?.status === 'ready'
-    ? barsForChart(descriptor, result.payload)
+    ? barsForChart(descriptor, result.payload, chartOptions)
     : { bars: [], unit: '', extraNote: '' };
   const state = panelState({ hasScope, result, count: bars.length });
   const widths = state === 'ready' ? barWidths(bars) : [];
   const Heading = headingLevel ?? 'h2';
+  const barValue = (bar) => `${bar.value}${bar.valueUnit ? ` ${bar.valueUnit}` : ''}${bar.currency ? ` ${bar.currency}` : ''}`;
   return (
     <section className={`area-panel area-chart${descriptor.featured ? ' area-chart-featured' : ''}`} aria-label={descriptor.title}>
       <Heading>{descriptor.title}</Heading>
+      {state === 'ready' && controls && <div className="area-chart-controls">{controls}</div>}
       {state === 'ready' && unit && <p className="area-chart-unit">{unit}</p>}
       {state === 'ready' ? (
         <div className="area-chart-bars" role="group" aria-label={descriptor.title}>
           {bars.map((bar, index) => (
             <button type="button" className="area-bar-row" key={`${bar.label}|${bar.value}|${index}`}
               onClick={() => onNavigate(descriptor.reportId)}
-              aria-label={`${bar.label}: ${bar.value}${bar.currency ? ` ${bar.currency}` : ''}. Open the ${reportTitle} report.`}>
+              aria-label={`${bar.label}: ${barValue(bar)}. Open the ${reportTitle} report.`}>
               <span className="area-bar-label">{bar.label}</span>
               <span className="area-bar-track" aria-hidden="true">
                 <span className={`area-bar-fill${isNegativeAmount(bar.value) ? ' negative' : ''}`}
                   style={{ width: `${widths[index]}%` }} />
               </span>
-              <span className="area-bar-value">{' '}{bar.value}{bar.currency ? ` ${bar.currency}` : ''}</span>
+              <span className="area-bar-value">{' '}{barValue(bar)}</span>
             </button>
           ))}
         </div>
@@ -1832,7 +1849,25 @@ function ProjectsDashboard({ area, results, reports, hasScope, onNavigate, onRet
 
 // Suppliers ----------------------------------------------------------------------------------
 
+const SUPPLIER_PO_SORT_OPTIONS = [
+  { field: 'po_count', direction: 'desc', label: 'PO count: highest first' },
+  { field: 'vendor_code', direction: 'asc', label: 'Supplier code: A–Z' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+];
+const SUPPLIER_PO_SORT_TYPES = {
+  po_count: 'integer', vendor_code: 'text', company_code: 'text', currency: 'text',
+};
+const SUPPLIER_PO_SORT_TIES = ['company_code', 'vendor_code', 'currency'];
+
+const SUPPLIER_CLASS_SORT_OPTIONS = [
+  { field: 'amount', direction: 'desc', label: 'Amount: highest first' },
+  { field: 'amount', direction: 'asc', label: 'Amount: lowest first' },
+  { field: 'bucket', direction: 'asc', label: 'Supplier class: A–Z' },
+];
+
 function SuppliersDashboard({ area, results, reports, hasScope, onNavigate, onRetry }) {
+  const [poSort, setPoSort] = useState({ field: 'po_count', direction: 'desc' });
+  const [classSort, setClassSort] = useState({ field: 'amount', direction: 'desc' });
   const resultFor = (call) => results[call];
   const titleFor = (id, fallback) => reports.find((report) => report.id === id)?.title ?? fallback;
   const spendResult = resultFor('supplier-spend');
@@ -1841,12 +1876,25 @@ function SuppliersDashboard({ area, results, reports, hasScope, onNavigate, onRe
   const profileReason = area.unavailable?.find((item) => item.title === 'Supplier profile');
   const spendDescriptor = { label: 'Invoiced by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierSpend', definitionId: 'supplier-classes', source: 'Service: invoiced/supplierSpend' };
   const classChart = { title: 'Spend by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierClasses', definitionId: 'supplier-classes' };
-  const poChart = { title: 'PO count by supplier (first returned rows)', reportId: 'supplier-po-counts', reportTitle: 'Suppliers by PO count', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count', definitionId: 'supplier-po-counts' };
+  const poChart = { title: 'PO count by supplier', reportId: 'supplier-po-counts', reportTitle: 'Suppliers by PO count', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count', definitionId: 'supplier-po-counts' };
+  const poPayload = poResult?.status === 'ready' ? poResult.payload : null;
+  const poRows = Array.isArray(poPayload?.rows) ? poPayload.rows : [];
+  const poCurrency = poRows.find((row) => row.currency)?.currency ?? '';
+  const sortedPoRows = sortRecords(poRows, poSort, SUPPLIER_PO_SORT_TYPES, SUPPLIER_PO_SORT_TIES);
+  const poControls = (
+    <SortByControl idPrefix="suppliers-po-chart" options={SUPPLIER_PO_SORT_OPTIONS}
+      value={poSort} onChange={setPoSort} />
+  );
+  const classControls = (
+    <SortByControl idPrefix="suppliers-class-chart" options={SUPPLIER_CLASS_SORT_OPTIONS}
+      value={classSort} onChange={setClassSort} />
+  );
   return (
     <section className="area-suppliers" aria-label="Supplier activity">
       <div className="area-charts">
         <ChartPanel descriptor={poChart} result={poResult} hasScope={hasScope}
-          reportTitle={titleFor('supplier-po-counts', 'Suppliers by PO count')} onNavigate={onNavigate} onRetry={onRetry} />
+          reportTitle={titleFor('supplier-po-counts', 'Suppliers by PO count')} onNavigate={onNavigate} onRetry={onRetry}
+          controls={poControls} chartOptions={{ rows: sortedPoRows, currency: poCurrency }} />
         <section className="area-panel fact" role="group" aria-label="Top three suppliers: Unavailable">
           <div className="area-panel-head">
             <h2>Top three suppliers</h2>
@@ -1862,7 +1910,8 @@ function SuppliersDashboard({ area, results, reports, hasScope, onNavigate, onRe
       </div>
       <div className="area-charts-grid two">
         <ChartPanel descriptor={classChart} result={spendResult} hasScope={hasScope}
-          reportTitle={titleFor('supplier-classes', 'Spend by supplier class')} onNavigate={onNavigate} onRetry={onRetry} />
+          reportTitle={titleFor('supplier-classes', 'Spend by supplier class')} onNavigate={onNavigate} onRetry={onRetry}
+          controls={classControls} chartOptions={{ classSort }} />
         <HeadlinePanel descriptor={spendDescriptor} result={spendResult} hasScope={hasScope}
           reportTitle={titleFor('supplier-classes', 'Spend by supplier class')} onNavigate={onNavigate} onRetry={onRetry} />
       </div>

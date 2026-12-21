@@ -12,6 +12,9 @@ export default `
 .supplier-po-error .btn { margin-left: 6px; }
 .supplier-po-hint { margin: 0 0 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .supplier-po-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.supplier-po-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.supplier-po-filters .sort-control { margin: 0; }
+.supplier-po-filters .supplier-po-chips { margin: 0 0 10px; }
 .supplier-po-headline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s5); width: 100%; }
 .supplier-po-group-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .supplier-po-figure { flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }

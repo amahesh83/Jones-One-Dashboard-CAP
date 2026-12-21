@@ -29,6 +29,9 @@ export default `
 .supplier-spend-window-fields input[aria-invalid='true'] { border-color: var(--error-text); }
 .supplier-spend-window .supplier-spend-window-error { color: var(--error-text); font-size: 11px; line-height: 1.5; }
 .supplier-classes-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--s4); }
+.supplier-classes-filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; min-width: 0; }
+.supplier-classes-filters .sort-control { margin: 0 0 10px; }
+.supplier-classes-filters .supplier-classes-chips { margin: 0 0 var(--s4); }
 .supplier-classes .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 .supplier-classes-chart-card { min-width: 0; margin: 0 0 16px; padding: 15px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .supplier-classes-chart-card h2 { margin: 0 0 5px; font-size: 14px; }

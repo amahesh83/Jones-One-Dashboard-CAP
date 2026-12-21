@@ -108,6 +108,8 @@ export default `
 .area-charts > *, .area-charts-grid > * { min-width: 0; }
 .area-chart-featured { grid-column: 1 / -1; }
 .area-chart-unit { margin: 0 0 10px; font-size: .78rem; color: var(--ap-sub); overflow-wrap: anywhere; }
+.area-chart-controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; min-width: 0; }
+.area-chart-controls .sort-control { margin: 0; }
 .area-chart-bars { display: grid; gap: 5px; }
 .area-bar-row {
   display: grid; grid-template-columns: minmax(110px, 1fr) minmax(70px, 1.6fr) minmax(78px, auto);

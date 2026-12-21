@@ -45,7 +45,7 @@ records that Finance decision 0.9 is still open and that the only supported valu
 | Clearing document | BSIK/BSAK | `AUGBL` | Yes | - |
 | Clearing date | BSIK/BSAK | `AUGDT` | Yes | - |
 | Debit/credit indicator | BSIK/BSAK | `SHKZG` | Yes | - |
-| Special G/L indicator | BSIK/BSAK | `UMSKZ` | Yes | No approved special-G/L policy |
+| Special G/L indicator | BSIK/BSAK | `UMSKZ` | Yes | Owner decision 33: standard SAP special G/L shown separately, not counted in the normal payable |
 | Reversal reference | BKPF | `STBLG` | Yes | Reversal header must be in the load |
 | Document currency | BSIK/BSAK | `WAERS` | Yes | - |
 | Company currency | T001 | `WAERS` | Yes | - |
@@ -66,9 +66,11 @@ records that Finance decision 0.9 is still open and that the only supported valu
 3. **No due date, no payment terms, no payment block.** Overdue, not-yet-due and blocked
    analyses cannot be delivered from the current source without an owner-approved allow-list
    change and payment-term customizing.
-4. **Special G/L** items exist in the data but there is no approved policy for excluding or
-   separating them. Dropping them silently would understate liabilities; they stay in the
-   balance and are counted in the notes until Finance decides.
+4. **Special G/L (owner decision 33, 21 Dec 2026):** normal vendor items form the payable,
+   matching FBL1N. Standard SAP special G/L items (`UMSKZ` nonblank, e.g. `A` down payments, `F`
+   down-payment requests) are shown separately in DataNotes and are not counted in the normal
+   payable ageing. They are never treated as Jones down-payment chains: Jones down payments are
+   the `/SAPPCE` DPC tables and their own measure (`docs/measures/down-payment-chains.md`).
 
 Live check (2026-12-21): the pilot copy `JOD_PILOT.BSIK`/`BSAK` does carry `ZFBDT`, `ZTERM` and
 `ZLSPR`, and QAS `T052` exists with 27 payment-term entries. The fields are therefore real and
@@ -133,7 +135,7 @@ stored or published. The existing PO-count control is the independent check for 
 |---|---|---|
 | 1 | Finance decision 0.9: payment-age basis (posting date is the only implemented one) | Any change from posting age to due-date ageing |
 | 2 | Approve adding `ZFBDT`, `ZTERM`, payment-block fields and `T052` to the source allow-list | Due-date ageing, overdue, blocked amount |
-| 3 | Decide special-G/L policy for AP ageing (include, exclude, or separate) | Final payable balance definition |
+| 3 | Settled by owner decision 33: Payables Ageing matches FBL1N; standard SAP special G/L is shown separately, not in the payable, and never treated as Jones down-payment chains | — |
 | 4 | Decide whether pre-FY2025 open items may be loaded (would change decision 19) | Complete as-of opening balance |
 | 5 | D7 privacy approval for `ERNAM`/`AFNAM` and creator classifications | People creator activity |
 | 6 | Approve adding `EKKO-ERNAM/EKGRP`, `EBAN` and `T024` to the source allow-list (EKKO has no creation date) | People requisitions, creators, purchasing groups |

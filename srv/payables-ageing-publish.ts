@@ -44,8 +44,20 @@ export async function stagePayablesAgeingFromSource(db: any, load_id: string, ex
       db.run(SELECT.from('jod.core.PayablesAgeCoverage').where({ load_id })),
     ]);
     if (!groups.length && !coverage.length) {
-      if (expectedRows.length) throw new Error('Payables Ageing CORE is empty while source control totals are present');
-      return [];
+      if (!expectedRows.length) return [];
+      const allZero = expectedRows.every((row) => {
+        if (typeof row.lines !== 'number' || row.lines !== 0) return false;
+        try {
+          return parseDecimal(String(row.total)).coefficient === 0n;
+        } catch {
+          return false;
+        }
+      });
+      if (!allZero) throw new Error('Payables Ageing CORE is empty while source control totals are present');
+      return expectedRows.map((row) => ({
+        company_code: String(row.company_code), period: 'ALL', basis: row.basis, currency: String(row.currency),
+        lines: 0, total: '0.000000',
+      }));
     }
     const coverageByKey = new Map<string, any>();
     for (const row of coverage) {

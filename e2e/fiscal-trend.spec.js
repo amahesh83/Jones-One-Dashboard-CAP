@@ -127,7 +127,7 @@ test('Fiscal Trend charts exact published rows at separate company, basis, curre
   expect(tableRequest).toBeTruthy();
   expect(tableRequest.searchParams.get('companies')).toBe('S001');
   expect(tableRequest.searchParams.get('expected_version')).toBe('7');
-  expect(tableRequest.searchParams.get('$orderby')).toBe('company_code,fiscal_year,fiscal_period,basis,currency,origin');
+  expect(tableRequest.searchParams.get('$orderby')).toBe('fiscal_year desc,company_code,fiscal_period,basis,currency,origin');
   expect(tableRequest.searchParams.get('$top')).toBe('50');
   expect(tableRequest.searchParams.get('$skip')).toBe('0');
   await expect(panel.getByRole('region', { name: 'Rows' }).getByText(/Showing 1\u20135 of 5 rows/)).toBeVisible();
@@ -208,11 +208,11 @@ test('Rows sorts on the server with aria-sort, stable tie-breaks and a truthful 
   const rows = panel.getByRole('region', { name: 'Rows' });
   await expect(rows.getByText(/Showing 1.5 of 5 rows/)).toBeVisible();
   const first = requests.find((request) => request.searchParams.get('$count') === 'true');
-  expect(first.searchParams.get('$orderby')).toBe('company_code,fiscal_year,fiscal_period,basis,currency,origin');
+  expect(first.searchParams.get('$orderby')).toBe('fiscal_year desc,company_code,fiscal_period,basis,currency,origin');
   expect(first.searchParams.get('expected_version')).toBe('7');
-  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
-  await expect(rows.getByRole('columnheader', { name: 'Fiscal year' })).toHaveAttribute('aria-sort', 'none');
-  await expect(rows.getByText(/Applied filters: none\. Sorted by Company, ascending; ties by Fiscal year, Period, Basis, Currency, Origin\./)).toBeVisible();
+  await expect(rows.getByRole('columnheader', { name: 'Fiscal year' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Applied filters: none\. Sorted by Fiscal year, descending; ties by Company, Period, Basis, Currency, Origin\./)).toBeVisible();
 
   const ascResponse = page.waitForResponse((response) => {
     if (!response.url().includes('/odata/v4/fiscal-periods/Periods?')) return false;

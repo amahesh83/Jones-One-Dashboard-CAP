@@ -278,10 +278,12 @@ test('PO counts shared rows tables sort on the server with stable tie-breaks and
   }
   const companyRead = tableReads.find(({ path }) => path.endsWith('/Companies'));
   const vendorRead = tableReads.find(({ path }) => path.endsWith('/Vendors'));
-  expect(companyRead.search.get('$orderby')).toBe('company_code');
-  expect(vendorRead.search.get('$orderby')).toBe('company_code,vendor_code,currency');
-  await expect(companyTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
-  await expect(vendorTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  expect(companyRead.search.get('$orderby')).toBe('po_headers desc,company_code');
+  expect(vendorRead.search.get('$orderby')).toBe('po_count desc,company_code,vendor_code,currency');
+  await expect(companyTable.getByRole('columnheader', { name: 'PO headers' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(vendorTable.getByRole('columnheader', { name: 'Distinct ORDERED POs' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(companyTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(vendorTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
 
   await companyTable.getByRole('button', { name: 'PO headers' }).click();
   await expect.poll(() => requests.filter(({ path, search }) => path.endsWith('/Companies')
@@ -319,9 +321,11 @@ test('PO counts rows pages on the server with the real @odata.count total', asyn
   const vendorTable = panel.getByRole('region', { name: 'Vendor PO count rows' });
   await expect(vendorTable.getByText('Showing 1–50 of 60 rows')).toBeVisible();
   await expect(vendorTable.getByText('Page 1 of 2')).toBeVisible();
+  await expect(vendorTable.getByRole('row', { name: 'S001 V060 EUR 2025-01-01 – 2025-01-31 60' })).toBeVisible();
   await vendorTable.getByRole('button', { name: 'Next page' }).click();
   await expect(vendorTable.getByText('Showing 51–60 of 60 rows')).toBeVisible();
-  await expect(vendorTable.getByRole('row', { name: 'S001 V060 EUR 2025-01-01 – 2025-01-31 60' })).toBeVisible();
+  await expect(vendorTable.getByRole('row', { name: 'S001 V001 EUR 2025-01-01 – 2025-01-31 1' })).toBeVisible();
+
   expect(requests.some(({ path, search }) => path.endsWith('/Vendors')
     && search.get('$count') === 'true' && search.get('$skip') === '50')).toBe(true);
 });

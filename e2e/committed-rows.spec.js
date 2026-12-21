@@ -326,12 +326,12 @@ test('Rows sorts on the server with aria-sort, pages with a truthful total, and 
   await expect(rowsRegion.getByRole('searchbox')).toHaveCount(0);
   await expect(rowsRegion.getByRole('textbox')).toHaveCount(0);
   const firstRequest = mock.requests.find(({ path, query }) => path.endsWith('/Lines') && query.get('$count') === 'true' && query.get('$top') === '50');
-  expect(firstRequest.query.get('$orderby')).toBe('company_code,document_date,document_key,line_key');
+  expect(firstRequest.query.get('$orderby')).toBe('document_date desc,company_code,document_key,line_key');
   expect(firstRequest.query.get('$skip')).toBe('0');
   expect(firstRequest.query.get('expected_version')).toBe('7');
-  await expect(rowsRegion.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
-  await expect(rowsRegion.getByRole('columnheader', { name: 'PO document date' })).toHaveAttribute('aria-sort', 'none');
-  await expect(rowsRegion.getByText(/Sorted by Company, ascending/)).toBeVisible();
+  await expect(rowsRegion.getByRole('columnheader', { name: 'PO document date' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rowsRegion.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rowsRegion.getByText(/Sorted by PO document date, descending/)).toBeVisible();
 
   const ascRequest = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
     && new URL(response.url()).searchParams.get('$orderby') === 'document_date,company_code,document_key,line_key');
@@ -440,16 +440,18 @@ test('a late old sort response cannot overwrite the new sort', async ({ page }) 
   const oldStarted = new Promise((resolve) => { startOld = resolve; });
   const oldHandlerFinished = new Promise((resolve) => { oldFinished = resolve; });
   const row = (document_key) => ({ ...committedRow(0, { company_code: 'S001', document_date: '2026-01-15', document_key }), version: VERSION });
+  let sawAscending = false;
   await page.route(/\/odata\/v4\/committed\//, async (route) => {
     const url = new URL(route.request().url()); const path = decodeURIComponent(url.pathname); const query = url.searchParams;
     if (path.endsWith('/Lines')) {
       const orderby = query.get('$orderby') ?? '';
       if (query.get('$count') === 'true' && orderby === 'document_date,company_code,document_key,line_key') {
+        sawAscending = true;
         startOld(); await oldGate;
         try { await route.fulfill({ json: { '@odata.count': 1, value: [row('OLD-LATE-ROW')] } }); } catch { /* the obsolete request is expected to be aborted */ }
         oldFinished(); return;
       }
-      const value = orderby === 'document_date desc,company_code,document_key,line_key' ? [row('NEW-ROW')] : [row('BASE-ROW')];
+      const value = sawAscending ? [row('NEW-ROW')] : [row('BASE-ROW')];
       return route.fulfill({ json: { '@odata.count': value.length, value } });
     }
     return route.continue();
@@ -458,6 +460,7 @@ test('a late old sort response cannot overwrite the new sort', async ({ page }) 
   await page.getByRole('tab', { name: 'Rows' }).click();
   const rowsRegion = page.getByRole('region', { name: 'Committed rows', exact: true });
   await expect(rowsRegion.getByRole('cell', { name: 'BASE-ROW' })).toBeVisible();
+  // Default is document date descending; the first click starts the older ascending response.
   await rowsRegion.getByRole('button', { name: 'PO document date' }).click();
   await oldStarted;
   await rowsRegion.getByRole('button', { name: 'PO document date' }).click();

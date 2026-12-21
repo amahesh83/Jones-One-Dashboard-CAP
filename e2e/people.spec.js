@@ -97,7 +97,7 @@ test('an unpublished People service says Not published for this selection and of
   expect(mock.requests[0].path.endsWith('/Coverage')).toBe(true);
   expect(mock.requests[0].query.get('companies')).toBe('S001,S002');
   expect(mock.requests[0].query.get('$select')).not.toMatch(/name|creator/i);
-  expect(mock.requests[0].query.get('$orderby')).toBe('company_code');
+  expect(mock.requests[0].query.get('$orderby')).toBe('documents desc,company_code');
 });
 
 test('an empty 200 response leaves publication state unknown rather than zero', async ({ page }) => {
@@ -173,7 +173,7 @@ test('published coverage and groups keep exact amount text, scope and no combine
   expect(coverageReads[0].query.get('$select')).not.toMatch(/name|creator/i);
   expect(groupReads[0].query.get('companies')).toBe('S001,S002');
   expect(groupReads[0].query.get('expected_version')).toBe('7');
-  expect(groupReads[0].query.get('$orderby')).toBe('company_code,document_kind,currency_code,classification');
+  expect(groupReads[0].query.get('$orderby')).toBe('documents desc,company_code,document_kind,currency_code,classification');
   expect(groupReads[0].query.get('$select')).toContain('amount_text');
   expect(groupReads[0].query.get('$select')).not.toMatch(/name|creator/i);
 
@@ -250,8 +250,11 @@ test('Coverage sorts and pages on the server with pinned later requests and a tr
   expect(initial[0].query.get('$count')).toBe('true');
   expect(initial[0].query.get('$top')).toBe('50');
   expect(initial[0].query.get('$skip')).toBe('0');
-  expect(initial[0].query.get('$orderby')).toBe('company_code');
+  expect(initial[0].query.get('$orderby')).toBe('documents desc,company_code');
   expect(initial[0].query.get('$select')).not.toMatch(/name|creator/i);
+  await expect(coverageTable.getByRole('columnheader', { name: 'Documents', exact: true })).toHaveAttribute('aria-sort', 'descending');
+  const coverageSort = panel.getByRole('region', { name: 'People coverage table' }).locator('..').getByLabel('Sort by');
+  await expect(coverageSort).toHaveValue('documents:desc');
 
   const sorted = page.waitForResponse((response) => response.url().includes('/odata/v4/people/Coverage?')
     && new URL(response.url()).searchParams.get('$orderby') === 'documents,company_code');
@@ -261,6 +264,7 @@ test('Coverage sorts and pages on the server with pinned later requests and a tr
   expect(sortedUrl.searchParams.get('$skip')).toBe('0');
   await expect(coverageTable.getByRole('columnheader', { name: 'Documents', exact: true })).toHaveAttribute('aria-sort', 'ascending');
   await expect(coverageTable.getByRole('columnheader', { name: 'Company', exact: true })).toHaveAttribute('aria-sort', 'none');
+  await expect(coverageSort).toHaveValue('documents:asc');
 
   const second = page.waitForResponse((response) => {
     if (!response.url().includes('/odata/v4/people/Coverage?')) return false;
@@ -299,11 +303,11 @@ test('Groups sorts and pages on the server with aria-sort and a truthful @odata.
   expect(first[0].query.get('$count')).toBe('true');
   expect(first[0].query.get('$top')).toBe('50');
   expect(first[0].query.get('$skip')).toBe('0');
-  expect(first[0].query.get('$orderby')).toBe('company_code,document_kind,currency_code,classification');
+  expect(first[0].query.get('$orderby')).toBe('documents desc,company_code,document_kind,currency_code,classification');
   expect(first[0].query.get('$select')).toContain('amount_text');
   expect(first[0].query.get('$select')).not.toMatch(/name|creator/i);
-  await expect(groupTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
-  await expect(groupTable.getByRole('columnheader', { name: 'Documents' })).toHaveAttribute('aria-sort', 'none');
+  await expect(groupTable.getByRole('columnheader', { name: 'Documents' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(groupTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
 
   const sorted = page.waitForResponse((response) => {
     if (!response.url().includes('/odata/v4/people/Groups?')) return false;

@@ -635,7 +635,15 @@ function linesSortFor(columns) {
   return {
     allowed: columns.map(({ key }) => key),
     tieBreakers: ['company_code', 'posting_date', 'document_key', 'line_key'],
-    defaultField: 'company_code',
+    defaultField: 'posting_date',
+    defaultDirection: 'desc',
+    fieldTypes: {
+      posting_date: 'date',
+      net_document: 'amount',
+      net_local: 'amount',
+      document_key: 'text',
+      line_key: 'text',
+    },
     labels: Object.fromEntries(columns.map(({ key, label }) => [key, label])),
   };
 }

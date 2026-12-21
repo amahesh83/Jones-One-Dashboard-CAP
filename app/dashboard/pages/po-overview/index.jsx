@@ -36,7 +36,7 @@ const PO_OVERVIEW_NOTES = notesFor('po-overview');
 const PO_AGEING_SERVICE = 'odata/v4/po-ageing/';
 const AGE_PAGE_SIZE = 25;
 const DETAIL_PAGE_SIZE = 50;
-const AGE_SORTS = ['service', 'bucket'];
+const AGE_SORTS = ['open_commitment', 'service', 'bucket'];
 const AGE_LIST_STORAGE = 'jod-po-overview-age-list';
 const AGE_COLUMN_COUNT = 9;
 
@@ -83,7 +83,7 @@ function readListState(view) {
       filters,
       tab: saved.tab === 'rows' || saved.tab === 'exports' ? saved.tab : 'overview',
       expandedGroup: typeof saved.expandedGroup === 'string' ? saved.expandedGroup : null,
-      sort: AGE_SORTS.includes(saved.sort) ? saved.sort : 'service',
+      sort: AGE_SORTS.includes(saved.sort) ? saved.sort : 'open_commitment',
       page: Number.isInteger(saved.page) && saved.page >= 0 ? saved.page : 0,
       scroll: typeof saved.scroll === 'number' && Number.isFinite(saved.scroll) && saved.scroll >= 0 ? saved.scroll : 0,
       focusTarget: typeof saved.focusTarget === 'string' ? saved.focusTarget : null,
@@ -393,6 +393,10 @@ const ROW_TABLES = {
     tableLabel: 'PO count coverage by company',
     loadingMessage: 'Loading PO count rows…',
     tieBreakers: ['company_code', 'date_from', 'date_to'],
+    sort: {
+      defaultField: 'po_headers',
+      fieldTypes: { po_headers: 'count', po_lines: 'count' },
+    },
     rowKey: (row) => `${row.company_code}|${row.date_from}|${row.date_to}`,
     columns: [
       textColumn('company_code', 'Company'),
@@ -409,6 +413,10 @@ const ROW_TABLES = {
     tableLabel: 'Open Commitment groups by company and currency',
     loadingMessage: 'Loading open commitment rows…',
     tieBreakers: ['company_code', 'basis', 'currency', 'category'],
+    sort: {
+      defaultField: 'open_commitment',
+      fieldTypes: { open_commitment: 'amount', line_count: 'count' },
+    },
     rowKey: (row) => `${row.company_code}|${row.category}|${row.basis}|${row.currency}`,
     columns: [
       textColumn('company_code', 'Company'),
@@ -426,6 +434,15 @@ const ROW_TABLES = {
     tableLabel: 'Commitment Ageing coverage',
     loadingMessage: 'Loading ageing coverage rows…',
     tieBreakers: ['company_code'],
+    sort: {
+      defaultField: 'business_date',
+      fieldTypes: {
+        business_date: 'date',
+        max_lookback_days: 'count',
+        included_lines: 'count',
+        lines_outside_window: 'count',
+      },
+    },
     rowKey: (row) => row.company_code,
     columns: [
       textColumn('company_code', 'Company'),
@@ -447,6 +464,10 @@ const ROW_TABLES = {
     tableLabel: 'Independent Lifecycle status groups',
     loadingMessage: 'Loading lifecycle status rows…',
     tieBreakers: ['company_code', 'group_kind', 'category', 'dimension', 'status', 'currency'],
+    sort: {
+      defaultField: 'line_count',
+      fieldTypes: { line_count: 'count', document_net: 'amount' },
+    },
     rowKey: (row) => `${row.company_code}|${row.group_kind}|${row.category}|${row.dimension}|${row.status}|${row.currency}`,
     columns: [
       textColumn('company_code', 'Company'),
@@ -471,7 +492,9 @@ const ROW_TABLES = {
 const ROW_SORTS = Object.fromEntries(Object.entries(ROW_TABLES).map(([name, table]) => [name, {
   allowed: table.columns.map(({ key }) => key),
   tieBreakers: table.tieBreakers,
-  defaultField: 'company_code',
+  defaultField: table.sort.defaultField,
+  defaultDirection: 'desc',
+  fieldTypes: table.sort.fieldTypes,
   labels: Object.fromEntries(table.columns.map(({ key, label }) => [key, label])),
 }]));
 
@@ -522,9 +545,35 @@ function textOfKey(value) {
   return value === null || value === undefined ? '' : String(value);
 }
 
+function parseSignedUnits(value) {
+  const match = /^(-?)([0-9]+)(?:[.]([0-9]{1,6}))?$/.exec(String(value));
+  if (!match) return null;
+  const magnitude = BigInt(match[2]) * 1000000n + BigInt((match[3] ?? '').padEnd(6, '0'));
+  return match[1] === '-' ? -magnitude : magnitude;
+}
+
 function sortedAgeGroups(rows, version, sort) {
   const entries = rows.map((row) => ({ row, key: groupKeyFor(row, version) }));
-  if (sort === 'bucket') {
+  if (sort === 'open_commitment') {
+    entries.sort((a, b) => {
+      const left = parseSignedUnits(a.row.open_commitment);
+      const right = parseSignedUnits(b.row.open_commitment);
+      if (left !== null && right !== null && left !== right) return left > right ? -1 : 1;
+      if (left === null || right === null) {
+        const leftText = textOfKey(a.row.open_commitment);
+        const rightText = textOfKey(b.row.open_commitment);
+        if (leftText !== rightText) return leftText > rightText ? -1 : 1;
+      }
+      const fields = ['company_code', 'basis', 'currency', 'category', 'bucket'];
+      for (const field of fields) {
+        const aText = textOfKey(a.row[field]);
+        const bText = textOfKey(b.row[field]);
+        if (aText < bText) return -1;
+        if (aText > bText) return 1;
+      }
+      return 0;
+    });
+  } else if (sort === 'bucket') {
     entries.sort((a, b) => {
       const fields = ['bucket', 'company_code', 'basis', 'currency', 'category'];
       for (const field of fields) {
@@ -550,6 +599,7 @@ function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, on
     <div className="po-overview-age-tools">
       <label className="po-overview-age-sort">Sort age groups{' '}
         <select value={sort} onChange={(event) => onSort(event.target.value)} data-focus-id="po-age-sort">
+          <option value="open_commitment">Open commitment: highest first</option>
           <option value="service">Service order</option>
           <option value="bucket">Age bucket</option>
         </select>
@@ -902,7 +952,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     : null));
   const [ageGroupRaw, setAgeGroupRaw] = useState(() => initialRoute.ageGroup);
   const [expandedGroup, setExpandedGroup] = useState(null);
-  const [ageSort, setAgeSort] = useState('service');
+  const [ageSort, setAgeSort] = useState('open_commitment');
   const [agePage, setAgePage] = useState(0);
   const [detail, setDetail] = useState({ key: null, group: null, page: 0, dataPage: 0, loading: false, data: null, error: null });
   const [detailPage, setDetailPage] = useState(0);

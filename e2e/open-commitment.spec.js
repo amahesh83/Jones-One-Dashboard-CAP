@@ -168,7 +168,8 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   const rowsRegion = panel.getByRole('region', { name: 'Rows' });
   await expect(rowsRegion.getByText('Showing 1–50 of 201 rows')).toBeVisible();
   await expect(rowsRegion.locator('.report-rows-page-number')).toHaveText('Page 1 of 5');
-  await expect(rowsRegion.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rowsRegion.getByRole('columnheader', { name: 'Open commitment' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rowsRegion.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
   await expect(rowsRegion.getByRole('button', { name: 'Next page' })).toBeEnabled();
   await expect(rowsRegion.getByRole('button', { name: 'Previous page' })).toBeDisabled();
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
@@ -366,15 +367,26 @@ test('Rows sorts Groups on the server with aria-sort and a stable tie-break', as
   await page.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
   await expect(rows.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
-  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(rows.getByRole('columnheader', { name: 'Open commitment' })).toHaveAttribute('aria-sort', 'descending');
   await expect(rows.getByRole('columnheader', { name: 'Lines' })).toHaveAttribute('aria-sort', 'none');
-  await expect(rows.getByText(/Sorted by Company, ascending; ties by Basis, Currency, Category\./)).toBeVisible();
+  await expect(rows.getByText(/Sorted by Open commitment, descending; ties by Company, Basis, Currency, Category\./)).toBeVisible();
   const initial = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$top') === '50').at(-1);
-  expect(initial.search.get('$orderby')).toBe('company_code,basis,currency,category');
+  expect(initial.search.get('$orderby')).toBe('open_commitment desc,company_code,basis,currency,category');
   expect(initial.search.get('$top')).toBe('50');
   expect(initial.search.get('$skip')).toBe('0');
   expect(initial.search.get('$count')).toBe('true');
   expect(initial.search.get('$select')).not.toContain('company_name');
+
+  // A new numeric column starts descending (highest count first), then flips.
+  const descending = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/Groups') && url.searchParams.get('$orderby') === 'line_count desc,company_code,basis,currency,category';
+  });
+  await rows.getByRole('button', { name: 'Lines' }).click();
+  await descending;
+  await expect(rows.getByRole('columnheader', { name: 'Lines' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rows.getByRole('columnheader', { name: 'Open commitment' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Lines, descending; ties by Company, Basis, Currency, Category\./)).toBeVisible();
 
   const ascending = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -383,17 +395,7 @@ test('Rows sorts Groups on the server with aria-sort and a stable tie-break', as
   await rows.getByRole('button', { name: 'Lines' }).click();
   await ascending;
   await expect(rows.getByRole('columnheader', { name: 'Lines' })).toHaveAttribute('aria-sort', 'ascending');
-  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
   await expect(rows.getByText(/Sorted by Lines, ascending; ties by Company, Basis, Currency, Category\./)).toBeVisible();
-
-  const descending = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return url.pathname.endsWith('/Groups') && url.searchParams.get('$orderby') === 'line_count desc,company_code,basis,currency,category';
-  });
-  await rows.getByRole('button', { name: 'Lines' }).click();
-  await descending;
-  await expect(rows.getByRole('columnheader', { name: 'Lines' })).toHaveAttribute('aria-sort', 'descending');
-  await expect(rows.getByText(/Sorted by Lines, descending; ties by Company, Basis, Currency, Category\./)).toBeVisible();
 });
 
 test('Rows quick chips filter Groups on the server, apply and clear explicitly, and offer no free-text search', async ({ page }) => {

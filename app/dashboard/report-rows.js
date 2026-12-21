@@ -33,24 +33,97 @@ export function isAllowedField(field, allowed = []) {
   return typeof field === 'string' && Array.isArray(allowed) && allowed.includes(field);
 }
 
+const DESCENDING_FIELD_TYPES = new Set(['date', 'numeric', 'number', 'count', 'amount']);
+
+function fieldTypeFor(field, spec = {}) {
+  if (typeof field !== 'string' || !field) return null;
+  const types = spec?.fieldTypes;
+  if (types && typeof types === 'object' && Object.hasOwn(types, field)) {
+    const value = types[field];
+    if (typeof value === 'string' && value) return value.toLowerCase();
+  }
+  if (Array.isArray(spec?.dateFields) && spec.dateFields.includes(field)) return 'date';
+  if (Array.isArray(spec?.numericFields) && spec.numericFields.includes(field)) return 'numeric';
+  return null;
+}
+
+// Choose the natural first direction for a field: newest/largest first for
+// dates and numbers, A–Z for text. A spec can override it per field.
+export function preferredSortDirection(field, spec = {}) {
+  if (typeof field === 'string' && spec?.fieldDirections && typeof spec.fieldDirections === 'object'
+    && Object.hasOwn(spec.fieldDirections, field)) {
+    const override = spec.fieldDirections[field];
+    if (override === 'asc' || override === 'desc') return override;
+  }
+  return DESCENDING_FIELD_TYPES.has(fieldTypeFor(field, spec)) ? 'desc' : 'asc';
+}
+
+function validDirection(value) {
+  return value === 'asc' || value === 'desc' ? value : null;
+}
+
 // Sort state always resolves to an allow-listed field, in a known direction.
+// An explicit spec.defaultDirection wins for the default sort; otherwise the
+// default follows the field's natural direction.
 export function normalizeSort(sort, spec = {}) {
   const allowed = Array.isArray(spec.allowed) ? spec.allowed : [];
   const fallback = isAllowedField(spec.defaultField, allowed) ? spec.defaultField : (allowed[0] ?? null);
   const valid = isAllowedField(sort?.field, allowed);
   const field = valid ? sort.field : fallback;
-  const direction = valid && sort?.direction === 'desc' ? 'desc' : 'asc';
+  if (!field) return { field: null, direction: 'asc' };
+  const direction = valid
+    ? (validDirection(sort?.direction) ?? preferredSortDirection(field, spec))
+    : (validDirection(spec?.defaultDirection) ?? preferredSortDirection(field, spec));
   return { field, direction };
 }
 
-// Clicking the sorted column flips asc/desc; another allow-listed column starts ascending.
+// Clicking the sorted column flips asc/desc; another allow-listed column starts
+// in its natural direction (newest/largest first for dates and numbers, A–Z for text).
 export function toggleSort(sort, field, spec = {}) {
   const current = normalizeSort(sort, spec);
   if (!isAllowedField(field, spec.allowed)) return current;
   if (current.field === field) {
     return { field, direction: current.direction === 'asc' ? 'desc' : 'asc' };
   }
-  return { field, direction: 'asc' };
+  return { field, direction: preferredSortDirection(field, spec) };
+}
+
+// Accessible option list for a visible "Sort by" select: both directions for
+// every allow-listed, sortable column. The natural direction is listed first.
+export function sortOptionsFor(spec = {}, columns = []) {
+  const list = Array.isArray(columns) ? columns : (Array.isArray(spec?.columns) ? spec.columns : []);
+  const options = [];
+  for (const column of list) {
+    const key = typeof column === 'string' ? column : column?.key;
+    if (typeof key !== 'string' || !isAllowedField(key, spec.allowed)) continue;
+    if (typeof column === 'object' && column !== null && column.sortable === false) continue;
+    const labelValue = (typeof column === 'object' && column !== null ? column.label : null)
+      ?? spec?.labels?.[key]
+      ?? key;
+    const label = String(labelValue);
+    const type = fieldTypeFor(key, spec);
+    let descText;
+    let ascText;
+    if (type === 'date') {
+      descText = 'latest first';
+      ascText = 'earliest first';
+    } else if (type === 'amount' || type === 'count' || type === 'numeric' || type === 'number') {
+      descText = 'highest first';
+      ascText = 'lowest first';
+    } else {
+      descText = 'Z–A';
+      ascText = 'A–Z';
+    }
+    const order = preferredSortDirection(key, spec) === 'desc' ? ['desc', 'asc'] : ['asc', 'desc'];
+    for (const direction of order) {
+      options.push({
+        field: key,
+        direction,
+        label: `${label}: ${direction === 'desc' ? descText : ascText}`,
+      });
+    }
+  }
+  return options;
 }
 
 // Server-side $orderby: primary direction, then every stable tie-break key (ascending, once).

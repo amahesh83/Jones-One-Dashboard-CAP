@@ -620,6 +620,8 @@ test('ageing group journey: View those POs opens the detail route and Back resto
   await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
 
   const ageing = page.getByRole('region', { name: 'Age of open POs' });
+  await expect(ageing.getByLabel('Sort age groups')).toHaveValue('open_commitment');
+  await expect(ageing.getByRole('option', { name: 'Open commitment: highest first' })).toBeAttached();
   await ageing.getByLabel('Sort age groups').selectOption('bucket');
   await ageing.getByRole('group', { name: 'Age group pages' }).getByRole('button', { name: 'Next page' }).click();
   await expect(ageing.getByText('Page 2 of 2')).toBeVisible();
@@ -718,6 +720,8 @@ test('browser Back from ageing detail restores filters, expanded group, sort, pa
   await expect(page.locator('.report-frame-slice-chip')).toContainText('Company S001');
 
   const ageing = page.getByRole('region', { name: 'Age of open POs' });
+  await expect(ageing.getByLabel('Sort age groups')).toHaveValue('open_commitment');
+  await expect(ageing.getByRole('option', { name: 'Open commitment: highest first' })).toBeAttached();
   await ageing.getByLabel('Sort age groups').selectOption('bucket');
   await ageing.getByRole('group', { name: 'Age group pages' }).getByRole('button', { name: 'Next page' }).click();
   await expect(ageing.getByText('Page 2 of 2')).toBeVisible();
@@ -948,6 +952,13 @@ test('PO Overview report shell: back link, star, definition, question, coverage,
 
   await page.getByRole('tab', { name: 'Rows' }).click();
   const countsTable = panel.getByRole('region', { name: 'Company count rows' });
+  await expect(countsTable.getByRole('columnheader', { name: 'Distinct eligible PO documents' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(countsTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  expect(mock.reads.some((read) => read.key === 'counts' && read.query.get('$orderby')?.startsWith('po_headers desc'))).toBe(true);
+  const asc = page.waitForResponse((response) => response.url().includes('/odata/v4/po-counts/Companies?')
+    && new URL(response.url()).searchParams.get('$orderby')?.startsWith('company_code,'));
+  await countsTable.getByRole('button', { name: 'Company' }).click();
+  await asc;
   await expect(countsTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
   const sorted = page.waitForResponse((response) => response.url().includes('/odata/v4/po-counts/Companies?')
     && new URL(response.url()).searchParams.get('$orderby')?.startsWith('company_code desc'));
@@ -955,4 +966,15 @@ test('PO Overview report shell: back link, star, definition, question, coverage,
   await sorted;
   await expect(countsTable.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'descending');
   expect(mock.reads.some((read) => read.key === 'counts' && read.query.get('$orderby')?.startsWith('company_code desc'))).toBe(true);
+
+  // The other Rows datasets also open highest-first for their count/amount/date default.
+  const commitmentTable = panel.getByRole('region', { name: 'Commitment group rows' });
+  await expect(commitmentTable.getByRole('columnheader', { name: 'Exact open commitment' })).toHaveAttribute('aria-sort', 'descending');
+  expect(mock.reads.some((read) => read.key === 'commitment' && read.query.get('$orderby')?.startsWith('open_commitment desc'))).toBe(true);
+  const ageingCoverageTable = panel.getByRole('region', { name: 'Ageing coverage rows' });
+  await expect(ageingCoverageTable.getByRole('columnheader', { name: 'Business date' })).toHaveAttribute('aria-sort', 'descending');
+  expect(mock.reads.some((read) => read.key === 'ageCoverage' && read.query.get('$orderby')?.startsWith('business_date desc'))).toBe(true);
+  const lifecycleTable = panel.getByRole('region', { name: 'Lifecycle status rows' });
+  await expect(lifecycleTable.getByRole('columnheader', { name: 'Count and unit' })).toHaveAttribute('aria-sort', 'descending');
+  expect(mock.reads.some((read) => read.key === 'lifecycle' && read.query.get('$orderby')?.startsWith('line_count desc'))).toBe(true);
 });

@@ -19,7 +19,9 @@ import {
   orderByClause,
   pageInfo,
   parseCount,
+  preferredSortDirection,
   sanitizeFilters,
+  sortOptionsFor,
   toggleSort,
   visibleWindow,
 } from '../app/dashboard/report-rows.js';
@@ -34,6 +36,28 @@ const LINES_SORT = {
     document_key: 'Document',
     line_key: 'Line',
     net_document: 'Amount',
+  },
+};
+
+const TYPED_SORT = {
+  allowed: ['company_code', 'posting_date', 'net_document', 'line_key', 'unit_count', 'label'],
+  tieBreakers: ['company_code', 'posting_date', 'document_key', 'line_key'],
+  defaultField: 'posting_date',
+  defaultDirection: 'desc',
+  fieldTypes: {
+    posting_date: 'date',
+    net_document: 'amount',
+    line_key: 'text',
+    unit_count: 'count',
+    label: 'text',
+  },
+  labels: {
+    company_code: 'Company',
+    posting_date: 'Posted',
+    net_document: 'Amount',
+    line_key: 'Line',
+    unit_count: 'Units',
+    label: 'Label',
   },
 };
 
@@ -118,6 +142,67 @@ test('sort always resolves to an allow-listed field with a tie-break', () => {
   assert.equal(orderByClause(null, { allowed: [] }), '');
 });
 
+test('preferredSortDirection puts dates and numbers descending and text ascending', () => {
+  assert.equal(preferredSortDirection('posting_date', TYPED_SORT), 'desc');
+  assert.equal(preferredSortDirection('net_document', TYPED_SORT), 'desc');
+  assert.equal(preferredSortDirection('unit_count', TYPED_SORT), 'desc');
+  assert.equal(preferredSortDirection('company_code', TYPED_SORT), 'asc');
+  assert.equal(preferredSortDirection('line_key', TYPED_SORT), 'asc');
+  assert.equal(preferredSortDirection('posted', { numericFields: ['posted'] }), 'desc');
+  assert.equal(preferredSortDirection('posted', { dateFields: ['posted'] }), 'desc');
+  assert.equal(preferredSortDirection('posted', { fieldTypes: { posted: 'numeric' } }), 'desc');
+  assert.equal(preferredSortDirection('company_code', { fieldDirections: { company_code: 'desc' } }), 'desc');
+  assert.equal(preferredSortDirection('posting_date', { ...TYPED_SORT, fieldDirections: { posting_date: 'asc' } }), 'asc');
+  assert.equal(preferredSortDirection('posting_date', { fieldDirections: { posting_date: 'sideways' }, fieldTypes: { posting_date: 'date' } }), 'desc');
+  assert.equal(preferredSortDirection('unknown', {}), 'asc');
+});
+
+test('normalizeSort defaults to the configured field and natural direction', () => {
+  assert.deepEqual(normalizeSort(null, TYPED_SORT), { field: 'posting_date', direction: 'desc' });
+  assert.deepEqual(normalizeSort({ field: 'posting_date', direction: 'desc' }, TYPED_SORT),
+    { field: 'posting_date', direction: 'desc' });
+  assert.deepEqual(normalizeSort({ field: 'posting_date' }, TYPED_SORT),
+    { field: 'posting_date', direction: 'desc' });
+  assert.deepEqual(normalizeSort({ field: 'posting_date', direction: 'sideways' }, TYPED_SORT),
+    { field: 'posting_date', direction: 'desc' });
+  assert.deepEqual(normalizeSort({ field: 'net_document' }, TYPED_SORT),
+    { field: 'net_document', direction: 'desc' });
+  assert.deepEqual(normalizeSort({ field: 'net_document', direction: 'asc' }, TYPED_SORT),
+    { field: 'net_document', direction: 'asc' });
+  assert.deepEqual(normalizeSort({ field: 'company_code' }, TYPED_SORT),
+    { field: 'company_code', direction: 'asc' });
+  assert.deepEqual(normalizeSort({ field: 'company_code', direction: 'bogus' }, TYPED_SORT),
+    { field: 'company_code', direction: 'asc' });
+  assert.deepEqual(normalizeSort({ field: 'version;drop', direction: 'desc' }, TYPED_SORT),
+    { field: 'posting_date', direction: 'desc' });
+  assert.deepEqual(normalizeSort({ field: 'not_allowed', direction: 'asc' }, TYPED_SORT),
+    { field: 'posting_date', direction: 'desc' });
+  // An explicit spec default direction wins for the default field.
+  assert.deepEqual(normalizeSort(null, { ...TYPED_SORT, defaultField: 'company_code', defaultDirection: 'desc' }),
+    { field: 'company_code', direction: 'desc' });
+  assert.deepEqual(normalizeSort(null, { ...TYPED_SORT, defaultField: 'company_code', defaultDirection: 'bogus' }),
+    { field: 'company_code', direction: 'asc' });
+  assert.deepEqual(normalizeSort(null, { allowed: [] }), { field: null, direction: 'asc' });
+
+  // document_key is listed as a tie-break but not allow-listed here, so it is dropped.
+  assert.equal(
+    orderByClause(null, TYPED_SORT),
+    'posting_date desc,company_code,line_key',
+  );
+  assert.equal(
+    orderByClause({ field: 'net_document' }, TYPED_SORT),
+    'net_document desc,company_code,posting_date,line_key',
+  );
+  assert.equal(
+    orderByClause({ field: 'company_code' }, TYPED_SORT),
+    'company_code,posting_date,line_key',
+  );
+  assert.equal(
+    orderByClause({ field: 'not_allowed;drop', direction: 'desc' }, TYPED_SORT),
+    'posting_date desc,company_code,line_key',
+  );
+});
+
 test('toggleSort flips the active column and ignores anything off the allow-list', () => {
   assert.deepEqual(toggleSort({ field: 'company_code', direction: 'asc' }, 'company_code', LINES_SORT),
     { field: 'company_code', direction: 'desc' });
@@ -127,6 +212,60 @@ test('toggleSort flips the active column and ignores anything off the allow-list
     { field: 'posting_date', direction: 'asc' });
   assert.deepEqual(toggleSort({ field: 'company_code', direction: 'desc' }, 'delete_all', LINES_SORT),
     { field: 'company_code', direction: 'desc' });
+});
+
+test('toggleSort starts new numeric and date columns descending and text ascending', () => {
+  assert.deepEqual(toggleSort({ field: 'posting_date', direction: 'desc' }, 'posting_date', TYPED_SORT),
+    { field: 'posting_date', direction: 'asc' });
+  assert.deepEqual(toggleSort({ field: 'posting_date', direction: 'asc' }, 'posting_date', TYPED_SORT),
+    { field: 'posting_date', direction: 'desc' });
+  assert.deepEqual(toggleSort({ field: 'posting_date', direction: 'desc' }, 'net_document', TYPED_SORT),
+    { field: 'net_document', direction: 'desc' });
+  assert.deepEqual(toggleSort({ field: 'posting_date', direction: 'desc' }, 'unit_count', TYPED_SORT),
+    { field: 'unit_count', direction: 'desc' });
+  assert.deepEqual(toggleSort({ field: 'posting_date', direction: 'desc' }, 'company_code', TYPED_SORT),
+    { field: 'company_code', direction: 'asc' });
+  assert.deepEqual(toggleSort({ field: 'posting_date', direction: 'desc' }, 'line_key', TYPED_SORT),
+    { field: 'line_key', direction: 'asc' });
+  assert.deepEqual(toggleSort({ field: 'posting_date', direction: 'desc' }, 'delete_all', TYPED_SORT),
+    { field: 'posting_date', direction: 'desc' });
+  // A missing or invalid current sort first normalises to the default order.
+  assert.deepEqual(toggleSort(null, 'net_document', TYPED_SORT),
+    { field: 'net_document', direction: 'desc' });
+});
+
+test('sortOptionsFor lists both directions for allow-listed sortable columns with plain labels', () => {
+  const columns = [
+    { key: 'company_code', label: 'Company' },
+    { key: 'posting_date', label: 'Posted' },
+    { key: 'net_document', label: 'Amount' },
+    { key: 'line_key', label: 'Line' },
+    { key: 'unit_count', label: 'Units' },
+    { key: 'not_allowed', label: 'Hidden' },
+    { key: 'label', label: 'Label', sortable: false },
+  ];
+  assert.deepEqual(sortOptionsFor(TYPED_SORT, columns), [
+    { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+    { field: 'company_code', direction: 'desc', label: 'Company: Z–A' },
+    { field: 'posting_date', direction: 'desc', label: 'Posted: latest first' },
+    { field: 'posting_date', direction: 'asc', label: 'Posted: earliest first' },
+    { field: 'net_document', direction: 'desc', label: 'Amount: highest first' },
+    { field: 'net_document', direction: 'asc', label: 'Amount: lowest first' },
+    { field: 'line_key', direction: 'asc', label: 'Line: A–Z' },
+    { field: 'line_key', direction: 'desc', label: 'Line: Z–A' },
+    { field: 'unit_count', direction: 'desc', label: 'Units: highest first' },
+    { field: 'unit_count', direction: 'asc', label: 'Units: lowest first' },
+  ]);
+  // Labels fall back to spec labels or the field key; columns missing a key are ignored.
+  assert.deepEqual(sortOptionsFor(
+    { ...TYPED_SORT, labels: { company_code: 'Firm' } },
+    [{ key: 'company_code' }, { key: '' }, null],
+  ), [
+    { field: 'company_code', direction: 'asc', label: 'Firm: A–Z' },
+    { field: 'company_code', direction: 'desc', label: 'Firm: Z–A' },
+  ]);
+  assert.deepEqual(sortOptionsFor({ allowed: [] }, columns), []);
+  assert.deepEqual(sortOptionsFor(TYPED_SORT, null), []);
 });
 
 test('filters keep only allow-listed keys and values', () => {

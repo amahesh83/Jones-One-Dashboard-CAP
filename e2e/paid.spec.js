@@ -180,7 +180,7 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   // company_name appears in no request parameter.
   expect(firstPage[0].search.has('$select')).toBe(false);
   expect(decodeURIComponent(firstPage[0].search.toString())).not.toContain('company_name');
-  expect(firstPage[0].search.get('$orderby')).toBe('company_code,month,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
+  expect(firstPage[0].search.get('$orderby')).toBe('month desc,company_code,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
   expect(firstPage[0].search.has('expected_version')).toBe(false);
 
   await page.addScriptTag({ content: axe.source });
@@ -454,14 +454,14 @@ test('Paid Rows sorts on the server with aria-sort and pages with a truthful tot
   await expect(rows.getByRole('button', { name: 'Next page' })).toBeEnabled();
   const initial = requests.filter(({ path }) => path.endsWith('/Lines')).at(-1);
   expect(initial.search.get('companies')).toBe('S001');
-  expect(initial.search.get('$orderby')).toBe('company_code,month,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
+  expect(initial.search.get('$orderby')).toBe('month desc,company_code,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
   expect(initial.search.get('$top')).toBe('50');
   expect(initial.search.get('$skip')).toBe('0');
   expect(initial.search.get('$count')).toBe('true');
   expect(initial.search.get('expected_version')).toBe('9');
-  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
-  await expect(rows.getByRole('columnheader', { name: 'Month' })).toHaveAttribute('aria-sort', 'none');
-  await expect(rows.getByText(/Sorted by Company, ascending/)).toBeVisible();
+  await expect(rows.getByRole('columnheader', { name: 'Month' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Month, descending/)).toBeVisible();
 
   const monthAsc = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
     && new URL(response.url()).searchParams.get('$orderby') === 'month,company_code,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
@@ -586,7 +586,7 @@ test('a late Lines response from the previous sort cannot overwrite the new sort
     globalThis.fetch = (input, options) => {
       if (typeof input === 'string' && input.startsWith('odata/v4/paid/Lines?')) {
         const order = new URL(input, globalThis.location.href).searchParams.get('$orderby');
-        if (order?.startsWith('month desc')) {
+        if (order?.startsWith('month,')) {
           options?.signal?.addEventListener('abort', () => globalThis.paidAbortedOrders.push(order), { once: true });
         }
       }
@@ -605,7 +605,7 @@ test('a late Lines response from the previous sort cannot overwrite the new sort
     const skip = Number(url.searchParams.get('$skip') ?? 0);
     const top = Number(url.searchParams.get('$top') ?? 50);
     const order = url.searchParams.get('$orderby') ?? '';
-    if (order.startsWith('month desc')) {
+    if (order.startsWith('month,')) {
       startHeld();
       await heldGate;
       try {
@@ -624,17 +624,14 @@ test('a late Lines response from the previous sort cannot overwrite the new sort
   const panel = page.getByRole('region', { name: 'Paid report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByRole('columnheader', { name: 'Company' })).toBeVisible();
-  const monthAsc = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
-    && new URL(response.url()).searchParams.get('$orderby')?.startsWith('month,'));
-  await rows.getByRole('button', { name: 'Month' }).click();
-  await monthAsc;
+  await expect(rows.getByRole('columnheader', { name: 'Month' })).toHaveAttribute('aria-sort', 'descending');
+  // Default is month descending; the first click starts the older ascending response.
+  const monthDescAgain = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
+    && new URL(response.url()).searchParams.get('$orderby')?.startsWith('month desc'));
   await rows.getByRole('button', { name: 'Month' }).click();
   await heldStarted;
-  const companySort = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
-    && new URL(response.url()).searchParams.get('$orderby')?.startsWith('company_code,'));
-  await rows.getByRole('button', { name: 'Company' }).click();
-  await companySort;
+  await rows.getByRole('button', { name: 'Month' }).click();
+  await monthDescAgain;
   await expect.poll(() => page.evaluate(() => globalThis.paidAbortedOrders.length)).toBeGreaterThan(0);
   releaseHeld();
   await expect(panel.getByText('9999999999')).toHaveCount(0);

@@ -163,10 +163,12 @@ export async function buildPayablesAgeingFromLoad(
   }
 
   // Reversal pairs: a header with BKPF-STBLG points to the original document. Both directions can
-  // carry the link; when they do, the later document is the reversal. A missing target is recorded,
-  // never guessed.
-  const reversedBy = new Map<string, string>(); // original header key -> reversal posting date
-  const reversalHeaders = new Set<string>(); // headers whose own items are the reversal side
+  // carry the link; when they do, the later document is the reversal. A missing or ambiguous
+  // target is recorded, never guessed: the counterpart is not in the loaded population (the load
+  // is single-year), so netting against an absent document would be a guess; excluding the visible
+  // leg and recording it is conservative, and the required source control still gates publication.
+  const reversedBy = new Map<string, { reversalKey: string; date: string }>(); // original header key -> reversal
+  const reversalHeaders = new Set<string>(); // headers whose own items are not open at the key date
   const missingReversalCounts = new Map<string, number>();
   for (const header of headers) {
     if (sapBlank(header.STBLG)) continue;
@@ -175,12 +177,13 @@ export async function buildPayablesAgeingFromLoad(
     if (!target) {
       const count = itemsByHeader.get(headerKeyOf(header)) ?? 0;
       missingReversalCounts.set(company, (missingReversalCounts.get(company) ?? 0) + (count || 1));
+      reversalHeaders.add(headerKeyOf(header));
       continue;
     }
     if (headerKeyOf(target) === headerKeyOf(header)) throw new Error('Payables ageing reversal references its own document');
     const targetLink = sapBlank(target.STBLG) ? '' : sourceText(target.STBLG);
     if (targetLink && targetLink !== sourceText(header.BELNR)) {
-      throw new Error('Payables ageing reversal references are contradictory');
+      throw new Error('Payables ageing reversal links are chained or conflicting');
     }
     let reversal = header;
     let original = target;
@@ -193,8 +196,14 @@ export async function buildPayablesAgeingFromLoad(
       }
     }
     const reversalDate = requiredHeaderDay(reversal, 'BUDAT');
-    reversedBy.set(headerKeyOf(original), reversalDate);
-    reversalHeaders.add(headerKeyOf(reversal));
+    const originalKey = headerKeyOf(original);
+    const reversalKey = headerKeyOf(reversal);
+    const previous = reversedBy.get(originalKey);
+    if (previous && previous.reversalKey !== reversalKey) {
+      throw new Error('Payables ageing reversal links are chained or conflicting');
+    }
+    reversedBy.set(originalKey, { reversalKey, date: reversalDate });
+    reversalHeaders.add(reversalKey);
   }
 
   const localCurrency: Record<string, string> = Object.fromEntries(companies.map((row: any) => [
@@ -292,7 +301,7 @@ export async function buildPayablesAgeingFromLoad(
     let open = true;
     if (clearingDate !== undefined && clearingDate <= asOf) open = false;
     const reversalDate = reversedBy.get(headerKey);
-    if (reversalDate !== undefined && reversalDate <= asOf) open = false;
+    if (reversalDate !== undefined && reversalDate.date <= asOf) open = false;
     if (reversalHeaders.has(headerKey)) open = false;
     const itemState = open ? 'OPEN' : 'CLEARED';
 

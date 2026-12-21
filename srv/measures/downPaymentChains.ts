@@ -62,9 +62,11 @@ export function postingDay(value: unknown): string | null {
 }
 
 const ZERO = parseDecimal('0');
-const CARD_TEXT = `**Title:** Subcontract certificates
+// This report is FY2025 DPC activity (1 January to 31 December 2025), not a balance at 31 December 2025.
+// A closing balance would need a verified SAP opening balance and is a separate, unproven report.
+const CARD_TEXT = `**Title:** Subcontract certificates — FY2025 activity
 
-**What it shows:** For each subcontract (purchase orders starting with 8): how much work Jones has certified, how much is waiting to be released for payment, how much has been released and paid, and how much security retention Jones is still holding. Amounts exclude VAT and are shown in the document currency, per company.
+**What it shows:** FY2025 activity: 1 January to 31 December 2025. For each subcontract (purchase orders starting with 8): how much work Jones certified during 2025, how much was waiting to be released for payment, how much was released and paid, and how much security retention Jones was still holding. This is activity during 2025, not a balance at 31 December 2025; a balance at 31 December would need a verified opening balance. Amounts exclude VAT and are shown in the document currency, per company.
 
 **The five numbers:**
 - **Certified:** work Jones agreed in the selected period.
@@ -89,7 +91,7 @@ const CARD_TEXT = `**Title:** Subcontract certificates
 - Retention held = \`DPCPT F\` (indicator J) credit − debit.
 - Still to pay = \`DPCPT B\` net − Paid.
 
-Reconciles to vendor line items: open 39 K = Awaiting release; open 39 J = Retention held (a mismatch is reported with the reason "retention released outside the DPC chain", never clamped); FI document type \`YA\`, reference \`AWTYP DIDPC\`.
+Reconciles to vendor line items: FI postings with posting keys 39 and 29, signed (H positive, S negative), kept separate by indicator (K = Awaiting release; J = Retention held) at the same company and currency. Posting key 29 is the other half of the same posting, not a documented reversal; both halves together equal the signed FI total. A mismatch is reported with the reason "retention released outside the DPC chain", never clamped; FI document type \`YA\`, reference \`AWTYP DIDPC\`.
 
 **Status:** UNVERIFIED. Built from SAP data patterns. Business has not yet confirmed the meaning of K ("waiting for release") and J (security retention).`;
 
@@ -356,7 +358,11 @@ export function fiControlGaps(
 function controlTotals(rows: Row[]): Map<string, Decimal> {
   const totals = new Map<string, Decimal>();
   for (const row of rows) {
-    if (row.POSTING_KEY !== '39' || (row.SP_GL_IND !== 'K' && row.SP_GL_IND !== 'J')) continue;
+    // FI activity control: posting keys 39 and 29 are the two halves of the same posting, signed (SHKZG H positive,
+    // S negative), K and J kept separate at company/currency. On SAP QAS in-scope vendor chains (IE01, FY2025
+    // documents), the signed 39+29 totals equal the signed FI totals for 8 of 8 company/currency/K-or-J groups exactly,
+    // while 39 alone leaves differences. 29 is the opposite half of the posting, not a documented reversal.
+    if ((row.POSTING_KEY !== '39' && row.POSTING_KEY !== '29') || (row.SP_GL_IND !== 'K' && row.SP_GL_IND !== 'J')) continue;
     const account = row.SP_GL_IND === 'K' ? 'awaiting_release' : 'retention_held';
     const key = `${required(row, 'BUKRS')}/${required(row, 'CURRENCY')}/${account}`;
     totals.set(key, addDecimal(totals.get(key) ?? ZERO, signed(row)));

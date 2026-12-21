@@ -33,10 +33,10 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
   },
   {
     "sheet": "down-payment-chains",
-    "title": "Down payment chains",
+    "title": "Down payment chains — FY2025 activity",
     "status": "synthetic implementation; source mapping unverified; not reconciled to SAP.",
-    "definition": "Seven DPC measures are derived per subcontract chain, company and document currency: Certified, Awaiting release, Released, Payable, Retention held, Paid and Still to pay. Certified is also reported as a separate running total from the supplied fiscal-window start through the selected period end. The running total is never added to any of the seven measures. A broken Certified = Awaiting release + Released identity carries an `identity_break` flag and is excluded from aggregate measures; per reference serving behavior its chain row has zero measure values and a diagnostic reason.",
-    "tooltip": "The card explanation is the owner-supplied text copied verbatim from `docs/a44-dpc-design.md`, “Card text”. It is exported as `DPC_CARD_TEXT` and parity-tested byte for byte. The two A52 labels are “Certified this period” and “Certified so far”; the latter retains its fiscal-year-awareness caveat until the reference data gap is closed."
+    "definition": "FY2025 DPC activity (1 January to 31 December 2025), not a balance at 31 December 2025 (which would need a verified opening balance): seven DPC measures are derived per subcontract chain, company and document currency: Certified, Awaiting release, Released, Payable, Retention held, Paid and Still to pay. Certified is also reported as a separate running total from the supplied fiscal-window start through the selected period end. The running total is never added to any of the seven measures. A broken Certified = Awaiting release + Released identity carries an `identity_break` flag and is excluded from aggregate measures; per reference serving behavior its chain row has zero measure values and a diagnostic reason.",
+    "tooltip": "The card explanation is exported as `DPC_CARD_TEXT` and parity-tested byte for byte. It states plainly that the report is FY2025 activity (1 January to 31 December 2025), not a balance at 31 December 2025 (which would need a verified opening balance), and that the FI activity control uses posting keys 39 and 29 signed. The two A52 labels are “Certified this period” and “Certified so far”; the latter retains its fiscal-year-awareness caveat until the reference data gap is closed."
   },
   {
     "sheet": "fiscal-periods",

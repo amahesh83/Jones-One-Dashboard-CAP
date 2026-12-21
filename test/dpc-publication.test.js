@@ -6,6 +6,8 @@ import { JOBS } from '../load/run-now.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { activeVersion } from '../srv/publish.ts';
+import { calculateDownPaymentChains, DPC_CARD_TEXT } from '../srv/measures/downPaymentChains.ts';
+import { entryFor } from '../app/dashboard/registry.js';
 
 const model = await cds.load(['db', 'srv']);
 async function database(t) {
@@ -431,4 +433,122 @@ test('real-source DPC controls for one currency cannot satisfy a group in anothe
     (error) => /No FI control for down-payment chains: S003\/EUR\/awaiting_release, S003\/EUR\/retention_held/.test(error.message)
       && /FI control has money with no down-payment group: S003\/USD\/retention_held/.test(error.message));
   assert.equal((await versionsFor(db, load_id)).length, 0);
+});
+
+// --- FY2025 activity meaning and the 39 + 29 FI activity control (owner decision; QAS IE01 FY2025 aggregate evidence) ---
+const activityWindows = {
+  period: { from: '2025-01-01', through: '2025-12-31' },
+  running_total: { from: '2025-01-01', through: '2025-12-31' },
+};
+function activityInputs({ company = 'C1', currency = 'EUR', certified = '105.00', awaiting = '100.00', retention = '5.00' } = {}) {
+  const base = { BUKRS: company, DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001' };
+  return {
+    chains: [{ BUKRS: company, DPCNR: '10', KOART: 'K', DPCTP: 'SUBC', EBELN: '8000000010', EBELP: '00010', LIFNR: '0000000010', WAERS: currency }],
+    documents: [{ ...base, DOC_STAT: '1', PSTNG_DATE: '2025-06-15' }],
+    segments: [
+      { ...base, DPNRS: '0001', DPCPT: '1', SHKZG: 'H', CURRENCY: currency, AMT_DOCCUR_NET: certified },
+      { ...base, DPNRS: '0002', DPCPT: 'G', SHKZG: 'H', SP_GL_IND: 'K', CURRENCY: currency, AMT_DOCCUR_NET: awaiting },
+      { ...base, DPNRS: '0003', DPCPT: 'F', SHKZG: 'H', SP_GL_IND: 'J', CURRENCY: currency, AMT_DOCCUR_NET: retention },
+    ],
+  };
+}
+const fiRow = (company, currency, postingKey, indicator, debitCredit, amount) => ({
+  BUKRS: company, CURRENCY: currency, POSTING_KEY: postingKey, SP_GL_IND: indicator, SHKZG: debitCredit, AMT_DOCCUR_NET: amount,
+});
+const activityGroups = (data, controls) => calculateDownPaymentChains(data.chains, data.documents, data.segments, activityWindows, controls).groups;
+
+test('FY2025 activity FI control reconciles posting keys 39 H and 29 S together', () => {
+  const data = activityInputs();
+  const controls = [
+    fiRow('C1', 'EUR', '39', 'K', 'H', '150.00'),
+    fiRow('C1', 'EUR', '29', 'K', 'S', '50.00'),
+    fiRow('C1', 'EUR', '39', 'J', 'H', '5.00'),
+  ];
+  const [group] = activityGroups(data, controls);
+  assert.deepEqual(group.reconciliation.awaiting_release,
+    { ledger: '100.00', control: '100.00', difference: '0.00', verdict: 'reconciled' });
+  assert.equal(group.reconciliation.verdict, 'reconciled');
+});
+
+test('FY2025 activity FI control with only the 39 half leaves the 29 half unmatched: mismatch', () => {
+  const data = activityInputs();
+  const controls = [
+    fiRow('C1', 'EUR', '39', 'K', 'H', '150.00'),
+    fiRow('C1', 'EUR', '39', 'J', 'H', '5.00'),
+  ];
+  const [group] = activityGroups(data, controls);
+  assert.deepEqual(group.reconciliation.awaiting_release,
+    { ledger: '100.00', control: '150.00', difference: '-50.00', verdict: 'mismatch' });
+  assert.equal(group.reconciliation.verdict, 'mismatch');
+});
+
+test('FY2025 activity FI control with only the 29 half is a signed control and mismatches: no silent absence', () => {
+  const data = activityInputs();
+  const controls = [
+    fiRow('C1', 'EUR', '29', 'K', 'S', '50.00'),
+    fiRow('C1', 'EUR', '39', 'J', 'H', '5.00'),
+  ];
+  const [group] = activityGroups(data, controls);
+  assert.deepEqual(group.reconciliation.awaiting_release,
+    { ledger: '100.00', control: '-50.00', difference: '150.00', verdict: 'mismatch' });
+  assert.equal(group.reconciliation.verdict, 'mismatch');
+});
+
+test('FY2025 activity FI control: an explicit 39/29 zero passes; an absent control stays not_available, never zero', () => {
+  const data = activityInputs({ certified: '5.00', awaiting: '0.00', retention: '5.00' });
+  const explicitZero = [
+    fiRow('C1', 'EUR', '39', 'K', 'H', '25.00'),
+    fiRow('C1', 'EUR', '29', 'K', 'S', '25.00'),
+    fiRow('C1', 'EUR', '39', 'J', 'H', '5.00'),
+  ];
+  const [reconciled] = activityGroups(data, explicitZero);
+  assert.deepEqual(reconciled.reconciliation.awaiting_release,
+    { ledger: '0.00', control: '0.00', difference: '0.00', verdict: 'reconciled' });
+  assert.equal(reconciled.reconciliation.verdict, 'reconciled');
+  const [absent] = activityGroups(data, [fiRow('C1', 'EUR', '39', 'J', 'H', '5.00')]);
+  assert.deepEqual(absent.reconciliation.awaiting_release,
+    { ledger: '0.00', control: null, difference: null, verdict: 'not_available' });
+  assert.equal(absent.reconciliation.verdict, 'not_available');
+});
+
+test('FY2025 activity FI control: one company and currency cannot satisfy another', () => {
+  const c1 = activityInputs({ company: 'C1' });
+  const c2 = activityInputs({ company: 'C2', certified: '55.00', awaiting: '50.00' });
+  const both = {
+    chains: [...c1.chains, ...c2.chains],
+    documents: [...c1.documents, ...c2.documents],
+    segments: [...c1.segments, ...c2.segments],
+  };
+  const controls = [
+    fiRow('C1', 'EUR', '39', 'K', 'H', '150.00'), fiRow('C1', 'EUR', '29', 'K', 'S', '50.00'), fiRow('C1', 'EUR', '39', 'J', 'H', '5.00'),
+    fiRow('C2', 'EUR', '39', 'K', 'H', '80.00'), fiRow('C2', 'EUR', '29', 'K', 'S', '30.00'), fiRow('C2', 'EUR', '39', 'J', 'H', '5.00'),
+  ];
+  const groups = activityGroups(both, controls);
+  assert.deepEqual(groups.map((group) => [group.company, group.awaiting_release, group.reconciliation.awaiting_release.control, group.reconciliation.verdict]), [
+    ['C1', '100.00', '100.00', 'reconciled'],
+    ['C2', '50.00', '50.00', 'reconciled'],
+  ]);
+  // Money posted under another company does not reconcile C1 and is named as unmatched.
+  const controlsForC2Only = [
+    fiRow('C2', 'EUR', '39', 'K', 'H', '150.00'), fiRow('C2', 'EUR', '29', 'K', 'S', '50.00'), fiRow('C2', 'EUR', '39', 'J', 'H', '5.00'),
+  ];
+  const [c1Group] = activityGroups(c1, controlsForC2Only);
+  assert.deepEqual(c1Group.reconciliation.awaiting_release,
+    { ledger: '100.00', control: null, difference: null, verdict: 'not_available' });
+  assert.equal(c1Group.reconciliation.verdict, 'not_available');
+});
+
+test('DPC report contract names FY2025 activity and does not claim a 31 December 2025 balance', () => {
+  const entry = entryFor('down-payment-summary');
+  assert.ok(entry);
+  assert.equal(entry.path, '#/report/down-payment-summary');
+  assert.match(entry.label, /FY2025 activity/i);
+  assert.doesNotMatch(entry.label, /balance/i);
+  assert.match(entry.asOf ?? '', /not a balance at 31 December/i);
+  assert.match(DPC_CARD_TEXT, /FY2025 activity/i);
+  assert.match(DPC_CARD_TEXT, /1 January to 31 December 2025/);
+  assert.match(DPC_CARD_TEXT, /not a balance at 31 December 2025/i);
+  assert.match(DPC_CARD_TEXT, /opening balance/i);
+  assert.match(DPC_CARD_TEXT, /posting keys 39 and 29/);
+  assert.doesNotMatch(DPC_CARD_TEXT, /^\*\*Title:\*\*\s*Balance at/m);
 });

@@ -49,7 +49,9 @@ const EVENTS_COLUMNS = [
 const EVENTS_SORT = {
   allowed: EVENTS_COLUMNS.map(({ key }) => key),
   tieBreakers: ORDER,
-  defaultField: 'company_code',
+  defaultField: 'posting_date',
+  defaultDirection: 'desc',
+  fieldTypes: { posting_date: 'date', amount_document: 'amount', amount_local: 'amount' },
   labels: Object.fromEntries(EVENTS_COLUMNS.map(({ key, label }) => [key, label])),
 };
 const EVENTS_FILTER_HINT = 'Company and document currency are Events fields, so the server filters '

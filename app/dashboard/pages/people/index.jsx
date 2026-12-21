@@ -17,13 +17,14 @@ import {
   orderByClause,
   pageInfo,
   parseCount,
+  sortOptionsFor,
   toggleSort,
 } from '../../report-rows.js';
 import { UnpublishedState } from '../../report-unpublished.jsx';
 import {
   classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
 } from '../../service-state.js';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/people/';
@@ -54,14 +55,18 @@ const GROUP_FIELDS = [
 const COVERAGE_SORT = {
   allowed: COVERAGE_FIELDS.map(({ key }) => key),
   tieBreakers: ['company_code'],
-  defaultField: 'company_code',
+  defaultField: 'documents',
+  defaultDirection: 'desc',
+  fieldTypes: { documents: 'count', unclassified_documents: 'count', date_from: 'date' },
   labels: Object.fromEntries(COVERAGE_FIELDS.map(({ key, label }) => [key, label])),
 };
 
 const GROUP_SORT = {
   allowed: GROUP_FIELDS.map(({ key }) => key),
   tieBreakers: ['company_code', 'document_kind', 'currency_code', 'classification'],
-  defaultField: 'company_code',
+  defaultField: 'documents',
+  defaultDirection: 'desc',
+  fieldTypes: { documents: 'count', amount_text: 'amount' },
   labels: Object.fromEntries(GROUP_FIELDS.map(({ key, label }) => [key, label])),
 };
 
@@ -120,7 +125,7 @@ function coverageCell(row, key) {
 }
 
 function CoverageRows({
-  state, sort, onSortChange, page, pageSize, onPage, onPageSizeChange, onRetry, onRefreshReport,
+  state, sort, onSortChange, onSortOptionChange, page, pageSize, onPage, onPageSizeChange, onRetry, onRefreshReport,
 }) {
   const { status, rows, total, more, error } = state;
   const info = pageInfo({ page, pageSize, rowCount: rows.length, total, more });
@@ -129,9 +134,30 @@ function CoverageRows({
   const errorText = versionChanged
     ? 'The data has changed since this view was loaded. Refresh to load the latest version.'
     : `${failureMessageFor(error, 'Coverage rows', 'Coverage rows could not be loaded')}`;
+  const sortId = `people-sort-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  const sortOptions = sortOptionsFor(COVERAGE_SORT, COVERAGE_FIELDS);
 
   return (
     <>
+      {sortOptions.length > 0 && (
+        <div className="report-rows-sort-control">
+          <label htmlFor={sortId}>Sort by</label>
+          <select
+            id={sortId}
+            value={`${sort.field}:${sort.direction}`}
+            onChange={(event) => {
+              const option = sortOptions.find((item) => `${item.field}:${item.direction}` === event.target.value);
+              if (option) onSortOptionChange?.({ field: option.field, direction: option.direction });
+            }}
+          >
+            {sortOptions.map((option) => (
+              <option key={`${option.field}:${option.direction}`} value={`${option.field}:${option.direction}`}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {showTable && (
         <div
           className="people-table-wrap"
@@ -397,6 +423,12 @@ function Page({ view }) {
     setCoverageSort((current) => toggleSort(current, field, COVERAGE_SORT));
   }
 
+  function changeCoverageSortOption(next) {
+    if (!next || !COVERAGE_SORT.allowed.includes(next.field)) return;
+    setPinCoverage(true);
+    setCoverageSort(normalizeSort(next, COVERAGE_SORT));
+  }
+
   function goToCoveragePage(next) {
     setPinCoverage(true);
     setPageState({ key: criteriaKey, page: normalizePage(next), size: pageSize });
@@ -446,6 +478,7 @@ function Page({ view }) {
             state={activeCoverage}
             sort={coverageSort}
             onSortChange={changeCoverageSort}
+            onSortOptionChange={changeCoverageSortOption}
             page={currentPage}
             pageSize={pageSize}
             onPage={goToCoveragePage}

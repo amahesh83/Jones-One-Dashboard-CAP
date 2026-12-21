@@ -134,7 +134,7 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
   expect(overviewReads[0].search.get('expected_version')).toBe('7');
   expect(overviewReads[0].search.get('$top')).toBe('50');
   expect(overviewReads[0].search.get('$skip')).toBe('0');
-  expect(overviewReads[0].search.get('$orderby')).toBe('company_code,posting_date,document_key,line_key,year_key,receipt_key,receipt_line,account_assignment');
+  expect(overviewReads[0].search.get('$orderby')).toBe('posting_date desc,company_code,document_key,line_key,year_key,receipt_key,receipt_line,account_assignment');
   expect([...overviewReads[0].search.keys()].join('&')).not.toContain('company_name');
 
   await page.getByRole('tab', { name: 'Rows' }).click();
@@ -366,9 +366,9 @@ test('Rows sorts on the server with allow-listed headers and the stable tie-brea
   const panel = page.getByRole('region', { name: 'Received report' });
   await page.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
-  await expect(rows.getByRole('columnheader', { name: 'Posting date' })).toHaveAttribute('aria-sort', 'none');
-  await expect(rows.getByText(/Sorted by Company, ascending; ties by Posting date/)).toBeVisible();
+  await expect(rows.getByRole('columnheader', { name: 'Posting date' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Posting date, descending; ties by Company/)).toBeVisible();
 
   const asc = page.waitForResponse((response) => {
     if (!response.url().includes('/odata/v4/received/Events?')) return false;

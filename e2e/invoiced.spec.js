@@ -412,13 +412,14 @@ test('Rows sorts on the server with aria-sort and pages with a truthful total an
   expect(sticky.top).toBeLessThan(sticky.topbarBottom + 40);
   expect(sticky.backgroundColor).toMatch(/^rgb\(/);
   await page.evaluate(() => globalThis.scrollTo(0, 0));
-  expect(requests[0].searchParams.get('$orderby')).toBe('company_code,posting_date,document_key,line_key');
+  expect(requests[0].searchParams.get('$orderby')).toBe('posting_date desc,company_code,document_key,line_key');
   expect(requests[0].searchParams.get('$top')).toBe('50');
   expect(requests[0].searchParams.get('$skip')).toBe('0');
   expect(requests[0].searchParams.get('$count')).toBe('true');
-  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'ascending');
-  await expect(rows.getByRole('columnheader', { name: 'Posted' })).toHaveAttribute('aria-sort', 'none');
-  await expect(rows.getByText(/Sorted by Company, ascending/)).toBeVisible();
+  await expect(rows.getByRole('columnheader', { name: 'Posted' })).toHaveAttribute('aria-sort', 'descending');
+  await expect(rows.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
+  await expect(rows.getByText(/Sorted by Posted, descending/)).toBeVisible();
+  await expect(rows.getByLabel('Sort by')).toHaveValue('posting_date:desc');
 
   const ascResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/Lines?')
     && new URL(response.url()).searchParams.get('$orderby') === 'posting_date,company_code,document_key,line_key');

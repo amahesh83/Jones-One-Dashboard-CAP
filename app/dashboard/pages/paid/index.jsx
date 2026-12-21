@@ -52,7 +52,9 @@ const LINES_ORDER = [
 const LINES_SORT = {
   allowed: LINES_COLUMNS.map(({ key }) => key),
   tieBreakers: LINES_ORDER,
-  defaultField: 'company_code',
+  defaultField: 'month',
+  defaultDirection: 'desc',
+  fieldTypes: { month: 'date', amount: 'amount' },
   labels: Object.fromEntries(LINES_COLUMNS.map(({ key, label }) => [key, label])),
 };
 

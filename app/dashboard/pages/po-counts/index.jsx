@@ -86,7 +86,9 @@ const COMPANY_COLUMNS = [
 const COMPANY_SORT = {
   allowed: COMPANY_COLUMNS.map(({ key }) => key),
   tieBreakers: ['company_code'],
-  defaultField: 'company_code',
+  defaultField: 'po_headers',
+  defaultDirection: 'desc',
+  fieldTypes: { po_headers: 'count', po_lines: 'count' },
   labels: Object.fromEntries(COMPANY_COLUMNS.map(({ key, label }) => [key, label])),
 };
 
@@ -101,7 +103,9 @@ const VENDOR_COLUMNS = [
 const VENDOR_SORT = {
   allowed: VENDOR_COLUMNS.map(({ key }) => key),
   tieBreakers: ['company_code', 'vendor_code', 'currency'],
-  defaultField: 'company_code',
+  defaultField: 'po_count',
+  defaultDirection: 'desc',
+  fieldTypes: { po_count: 'count' },
   labels: Object.fromEntries(VENDOR_COLUMNS.map(({ key, label }) => [key, label])),
 };
 

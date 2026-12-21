@@ -192,19 +192,23 @@ const GROUP_ROWS_COLUMNS = [
 const COVERAGE_SORT = {
   allowed: COVERAGE_ROWS_COLUMNS.map(({ key }) => key),
   tieBreakers: ['company_code'],
-  defaultField: 'company_code',
+  defaultField: 'business_date',
+  defaultDirection: 'desc',
+  fieldTypes: { business_date: 'date' },
   labels: Object.fromEntries(COVERAGE_ROWS_COLUMNS.map(({ key, label }) => [key, label])),
 };
 
 const GROUP_SORT = {
   allowed: GROUP_ROWS_COLUMNS.map(({ key }) => key),
   tieBreakers: ['company_code', 'basis', 'currency', 'category', 'bucket'],
-  defaultField: 'company_code',
+  defaultField: 'open_commitment',
+  defaultDirection: 'desc',
+  fieldTypes: { open_commitment: 'amount', lines: 'count' },
   labels: Object.fromEntries(GROUP_ROWS_COLUMNS.map(({ key, label }) => [key, label])),
 };
 
-const COVERAGE_DEFAULT_SORT = Object.freeze({ field: 'company_code', direction: 'asc' });
-const GROUP_DEFAULT_SORT = Object.freeze({ field: 'company_code', direction: 'asc' });
+const COVERAGE_DEFAULT_SORT = Object.freeze({ field: 'business_date', direction: 'desc' });
+const GROUP_DEFAULT_SORT = Object.freeze({ field: 'open_commitment', direction: 'desc' });
 
 function rowsParams(companies, version, columns) {
   const params = [['companies', companies]];

@@ -37,7 +37,9 @@ const GROUP_COLUMNS = [
 const GROUPS_SORT = {
   allowed: GROUP_COLUMNS.map(({ key }) => key),
   tieBreakers: ['company_code', 'basis', 'currency', 'category'],
-  defaultField: 'company_code',
+  defaultField: 'open_commitment',
+  defaultDirection: 'desc',
+  fieldTypes: { open_commitment: 'amount', line_count: 'count' },
   labels: Object.fromEntries(GROUP_COLUMNS.map(({ key, label }) => [key, label])),
 };
 

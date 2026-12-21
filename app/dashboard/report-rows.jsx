@@ -22,6 +22,7 @@ import {
   pageInfo,
   parseCount,
   sanitizeFilters,
+  sortOptionsFor,
   toggleSort,
 } from './report-rows.js';
 
@@ -38,6 +39,9 @@ const ROWS_STYLES = `
 .report-rows-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
 .report-rows-sort:hover { color: var(--text); }
 .report-rows-sort-mark { font-size: 9px; }
+.report-rows-sort-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.report-rows-sort-control label { font-size: 11px; font-weight: 700; color: var(--muted); }
+.report-rows-sort-control select { font: inherit; max-width: 100%; }
 .report-rows-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; }
 .report-rows-page-size { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .report-rows-page-size select { font: inherit; }
@@ -130,6 +134,7 @@ export function ReportRows({
   drillIdentifier,
 }) {
   const searchId = `rows-search-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  const sortId = `rows-sort-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const controlledFilters = filters !== undefined;
   const [localFilters, setLocalFilters] = useState(() => sanitizeFilters(filters ?? {}, filterFields));
   const cleanFilters = sanitizeFilters(controlledFilters ? filters : localFilters, filterFields);
@@ -144,8 +149,18 @@ export function ReportRows({
   const [localSort, setLocalSort] = useState(() => normalizeSort(defaultSort ?? sort, sortSpec));
   const activeSort = normalizeSort(controlledSort ? sort : localSort, sortSpec);
 
+  const sortOptions = sortOptionsFor(sortSpec, columns);
+
   function changeSort(field) {
     const next = toggleSort(activeSort, field, sortSpec);
+    if (!controlledSort) setLocalSort(next);
+    onSortChange?.(next);
+  }
+
+  function changeSortOption(value) {
+    const option = sortOptions.find((item) => `${item.field}:${item.direction}` === value);
+    if (!option) return;
+    const next = normalizeSort({ field: option.field, direction: option.direction }, sortSpec);
     if (!controlledSort) setLocalSort(next);
     onSortChange?.(next);
   }
@@ -325,6 +340,22 @@ export function ReportRows({
       <p className="report-rows-summary">
         Applied filters: {appliedText}. {sortText}
       </p>
+      {sortOptions.length > 0 && (
+        <div className="report-rows-sort-control">
+          <label htmlFor={sortId}>Sort by</label>
+          <select
+            id={sortId}
+            value={`${activeSort.field}:${activeSort.direction}`}
+            onChange={(event) => changeSortOption(event.target.value)}
+          >
+            {sortOptions.map((option) => (
+              <option key={`${option.field}:${option.direction}`} value={`${option.field}:${option.direction}`}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {showFilters && (
         <form className="report-rows-filters" onSubmit={(event) => { event.preventDefault(); applyFilters(); }}>
           <fieldset>

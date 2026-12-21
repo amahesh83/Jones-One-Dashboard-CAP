@@ -30,7 +30,14 @@ const PERIOD_COLUMNS = [
 const PERIODS_SORT = {
   allowed: PERIOD_COLUMNS.map(({ key }) => key),
   tieBreakers: ORDER,
-  defaultField: ORDER[0],
+  defaultField: 'fiscal_year',
+  defaultDirection: 'desc',
+  fieldTypes: {
+    fiscal_year: 'date',
+    fiscal_period: 'numeric',
+    total: 'amount',
+    lines: 'count',
+  },
   labels: Object.fromEntries(PERIOD_COLUMNS.map(({ key, label }) => [key, label])),
 };
 const PERIODS_FILTER_FIELDS = [

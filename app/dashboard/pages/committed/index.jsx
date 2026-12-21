@@ -36,7 +36,9 @@ const LINES_COLUMNS = [
 const LINES_SORT = {
   allowed: LINES_COLUMNS.map(({ key }) => key),
   tieBreakers: ORDER,
-  defaultField: 'company_code',
+  defaultField: 'document_date',
+  defaultDirection: 'desc',
+  fieldTypes: { document_date: 'date', amount_document: 'amount', amount_local: 'amount' },
   labels: Object.fromEntries(LINES_COLUMNS.map(({ key, label }) => [key, label])),
 };
 const LINES_FILTER_HINT = 'Company and currency filters match the Lines entity fields '

@@ -23,6 +23,9 @@ export default `
 .people-coverage-rows .report-rows-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
 .people-coverage-rows .report-rows-sort:hover { color: var(--text); }
 .people-coverage-rows .report-rows-sort-mark { font-size: 9px; }
+.people-coverage-rows .report-rows-sort-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
+.people-coverage-rows .report-rows-sort-control label { font-size: 11px; font-weight: 700; color: var(--text-muted-strong); }
+.people-coverage-rows .report-rows-sort-control select { font: inherit; max-width: 100%; }
 .people-coverage-rows .report-rows-count { margin: 6px 0 0; color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
 .people-coverage-rows .report-rows-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; }
 .people-coverage-rows .report-rows-page-size { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted-strong); }

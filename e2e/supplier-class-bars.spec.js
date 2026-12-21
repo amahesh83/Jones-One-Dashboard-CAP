@@ -141,7 +141,7 @@ test('supplier class panel reports an unavailable service response without inven
   await page.getByRole('button', { name: 'Show' }).click();
 
   const panel = page.getByRole('region', { name: 'Supplier classes' });
-  await expect(panel.getByRole('alert')).toContainText('Supplier classes could not be loaded: Service temporarily unavailable.');
+  await expect(panel.getByRole('alert')).toContainText('Supplier classes could not be loaded: The service is temporarily unavailable. Try again.');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByText('No supplier class amounts in this scope.')).toHaveCount(0);
 });

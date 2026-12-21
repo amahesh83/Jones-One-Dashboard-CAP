@@ -3,6 +3,8 @@ import { calculationLines, notesFor } from '../../report-notes.js';
 import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
+import SortByControl from '../../sort-control.jsx';
+import { sortRecords } from '../../sort-utils.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/po-counts/';
@@ -11,6 +13,23 @@ const PAGE_SIZE = 200;
 const CHART_SIZE = 8;
 const VISIBLE_ROWS = 20;
 const PINS_KEY = 'jod-pinned-reports';
+
+const DEFAULT_SORT = { field: 'po_count', direction: 'desc' };
+const PO_SORT_OPTIONS = [
+  { field: 'po_count', direction: 'desc', label: 'PO count: highest first' },
+  { field: 'po_count', direction: 'asc', label: 'PO count: lowest first' },
+  { field: 'vendor_code', direction: 'asc', label: 'Vendor code: A–Z' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+  { field: 'currency', direction: 'asc', label: 'Currency: A–Z' },
+  { field: 'date_from', direction: 'desc', label: 'Coverage start: latest first' },
+  { field: 'date_from', direction: 'asc', label: 'Coverage start: earliest first' },
+];
+const PO_SORT_TYPES = {
+  po_count: 'integer', vendor_code: 'text', company_code: 'text', currency: 'text', date_from: 'date',
+};
+const PO_SORT_TIES = ['company_code', 'vendor_code', 'currency', 'date_from'];
+const CHART_SORT_TYPES = { po_count: 'integer', company_code: 'text', vendor_code: 'text', currency: 'text' };
+const CHART_SORT_TIES = ['company_code', 'vendor_code', 'currency'];
 
 // Presentation window over rows already loaded from the service; it never
 // drops records and never triggers a read.
@@ -126,7 +145,7 @@ async function readVendors(companies, signal) {
   while (true) {
     const expected = version === null ? '' : `&expected_version=${version}`;
     const url = `${SERVICE}Vendors?companies=${encodeURIComponent(companies)}${expected}`
-      + `&$orderby=company_code,vendor_code,currency&$top=${PAGE_SIZE}&$skip=${skip}`;
+      + `&$orderby=${encodeURIComponent('po_count desc,company_code,vendor_code,currency')}&$top=${PAGE_SIZE}&$skip=${skip}`;
     const { value = [] } = await read(url, signal);
     if (value.length && version === null) version = value[0].version ?? null;
     if (value.some((row) => (row.version ?? null) !== version)) {
@@ -169,7 +188,8 @@ function rowMatchesSearch(row, needle) {
 
 function CountChart({ rows, currency }) {
   if (!rows.length) return null;
-  const chartRows = rows.slice(0, CHART_SIZE);
+  const rankedRows = sortRecords(rows, DEFAULT_SORT, CHART_SORT_TYPES, CHART_SORT_TIES);
+  const chartRows = rankedRows.slice(0, CHART_SIZE);
   let max = null;
   for (const row of chartRows) {
     const count = countInteger(row.po_count);
@@ -177,13 +197,15 @@ function CountChart({ rows, currency }) {
   }
   return (
     <section className="supplier-po-chart-card report-chart panel" aria-labelledby="supplier-po-chart-heading">
-      <h2 id="supplier-po-chart-heading">Distinct ORDERED POs by supplier</h2>
+      <h2 id="supplier-po-chart-heading">
+        Top {chartRows.length} supplier groups for {currency} by PO count (highest first)
+      </h2>
       <p className="supplier-po-hint">
-        First {chartRows.length} returned groups for {currency} in service order (not ranked); the exact table lists
-        every returned group for this currency. Counts are not sorted, added or combined here.
+        Top {chartRows.length} supplier groups for {currency} ranked by PO count, highest first. Counts are not
+        spend; the exact table lists every returned group for this currency.
       </p>
       <div className="supplier-po-chart" role="img"
-        aria-label={`Distinct ORDERED PO counts for currency ${currency}, first ${chartRows.length} groups in service order`}>
+        aria-label={`Top ${chartRows.length} supplier groups for ${currency} by PO count, highest first`}>
         {chartRows.map((row, index) => {
           const count = countInteger(row.po_count);
           const width = count !== null && max !== null && max > 0n && count > 0n
@@ -336,6 +358,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(null);
+  const [sort, setSort] = useState(DEFAULT_SORT);
   const [search, setSearch] = useState('');
   const [windowState, setWindowState] = useState({ key: null, page: 0 });
   const [reload, setReload] = useState(0);
@@ -379,9 +402,12 @@ function Page({ view, routeTab = null, onRouteState }) {
   const selectedCurrency = currencies.includes(selected) ? selected : currencies[0] ?? null;
   const needle = search.trim().toLowerCase();
   const searchedRows = needle ? rows.filter((row) => rowMatchesSearch(row, needle)) : rows;
-  const filteredRows = selectedCurrency === null ? [] : searchedRows.filter((row) => (row.currency ?? '—') === selectedCurrency);
+  const currencyRows = selectedCurrency === null
+    ? []
+    : searchedRows.filter((row) => (row.currency ?? '—') === selectedCurrency);
+  const filteredRows = sortRecords(currencyRows, sort, PO_SORT_TYPES, PO_SORT_TIES);
   const showVendorName = rows.some((row) => row.vendor_name !== null && row.vendor_name !== undefined && row.vendor_name !== '');
-  const windowKey = `${selectedCurrency ?? ''}|${needle}`;
+  const windowKey = `${selectedCurrency ?? ''}|${needle}|${sort.field}:${sort.direction}`;
   const windowPage = windowState.key === windowKey ? windowState.page : 0;
   const windowInfo = visibleWindow(filteredRows, windowPage, VISIBLE_ROWS);
   function goToPage(next) {
@@ -419,20 +445,23 @@ function Page({ view, routeTab = null, onRouteState }) {
         All service pages are loaded; counts stay separate by company, vendor and currency.
       </p>
       <p className="supplier-po-order-note">
-        The Vendors service returns rows in one fixed order (company, vendor code, currency) and declares no sort
-        parameter, so sorting is not offered here.
+        Sort changes display order only; all service pages are loaded and purchase order counts are not spend.
+        Currency groups stay separate and counts are never summed.
       </p>
     </div>
   ) : null;
 
   const filterBar = data && rows.length > 0 ? (
-    <div className="supplier-po-chips" role="group" aria-label="Supplier PO count currencies">
-      {currencies.map((currency) => (
-        <button key={currency} type="button" data-currency={currency} aria-pressed={currency === selectedCurrency}
-          className={`chip${currency === selectedCurrency ? ' active' : ''}`} onClick={() => setSelected(currency)}>
-          {currency}
-        </button>
-      ))}
+    <div className="supplier-po-filters">
+      <SortByControl idPrefix="supplier-po-counts-table" options={PO_SORT_OPTIONS} value={sort} onChange={setSort} />
+      <div className="supplier-po-chips" role="group" aria-label="Supplier PO count currencies">
+        {currencies.map((currency) => (
+          <button key={currency} type="button" data-currency={currency} aria-pressed={currency === selectedCurrency}
+            className={`chip${currency === selectedCurrency ? ' active' : ''}`} onClick={() => setSelected(currency)}>
+            {currency}
+          </button>
+        ))}
+      </div>
     </div>
   ) : null;
 

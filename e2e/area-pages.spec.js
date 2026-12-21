@@ -39,7 +39,11 @@ const poCompanies = {
   value: [{ version: 3, company_code: 'S001', currency: 'BHD', po_headers: 7, po_lines: 21, date_from: '2026-03-01', date_to: '2026-03-31', loaded_at: '2026-04-01' }],
 };
 const poVendors = {
-  value: [{ version: 3, company_code: 'S001', vendor_code: 'V001', currency: 'BHD', po_count: 4, date_from: '2026-03-01', date_to: '2026-03-31', loaded_at: '2026-04-01' }],
+  value: [
+    { version: 3, company_code: 'S001', vendor_code: 'V001', currency: 'BHD', po_count: 4, date_from: '2026-03-01', date_to: '2026-03-31', loaded_at: '2026-04-01' },
+    { version: 3, company_code: 'S001', vendor_code: 'V002', currency: 'BHD', po_count: 9, date_from: '2026-03-01', date_to: '2026-03-31', loaded_at: '2026-04-01' },
+    { version: 3, company_code: 'S002', vendor_code: 'V100', currency: 'AED', po_count: 12, date_from: '2026-03-01', date_to: '2026-03-31', loaded_at: '2026-04-01' },
+  ],
 };
 const commitmentAgeingCoverage = {
   value: [{
@@ -210,9 +214,10 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
   await expect(page.getByRole('region', { name: 'Open commitment headline' })).toContainText('Data version 32');
 
   const poChart = page.getByRole('region', { name: 'PO headers by company' });
-  await expect(poChart.getByText('Count · BHD')).toBeVisible();
-  const poBar = poChart.getByRole('button', { name: 'S001: 7 BHD. Open the PO counts report.' });
+  await expect(poChart.getByText('Count', { exact: true })).toBeVisible();
+  const poBar = poChart.getByRole('button', { name: 'S001: 7. Open the PO counts report.' });
   await expect(poBar).toBeVisible();
+  await expect(poBar).not.toContainText('BHD');
   await poBar.focus();
   await expect(poBar).toBeFocused();
   await page.keyboard.press('Enter');
@@ -588,17 +593,30 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
   await expect(page.getByRole('heading', { level: 1, name: 'Suppliers' })).toBeVisible();
   await expect(page.locator('.area-question')).toContainText('Which suppliers receive the most orders');
 
-  const poChart = page.getByRole('region', { name: 'PO count by supplier (first returned rows)' });
-  await expect(poChart.getByText(/PO count · currency BHD \(not spend\)/)).toBeVisible();
-  await expect(poChart.getByRole('button', { name: 'S001 · V001: 4 BHD. Open the Suppliers by PO count report.' })).toBeVisible();
+  const poChart = page.getByRole('region', { name: 'PO count by supplier' });
+  await expect(poChart.getByText('PO count (not spend)')).toBeVisible();
+  const poButtons = poChart.locator('.area-bar-row');
+  await expect(poButtons).toHaveCount(2);
+  await expect(poButtons.nth(0)).toHaveAttribute('aria-label', 'S001 · V002: 9 POs. Open the Suppliers by PO count report.');
+  await expect(poButtons.nth(1)).toHaveAttribute('aria-label', 'S001 · V001: 4 POs. Open the Suppliers by PO count report.');
+  await expect(poButtons.nth(0)).not.toContainText('BHD');
+  await expect(poButtons.nth(1)).not.toContainText('BHD');
   const poNote = poChart.locator('.area-chart-note');
-  await expect(poNote).toContainText('This is a sample, not a ranking');
-  await expect(poNote).toContainText('Not ranked by PO count');
+  await expect(poNote).toContainText('Top returned supplier groups ranked by PO count descending (service top rows)');
   await expect(poNote).toContainText('first 200 returned rows');
   await expect(poNote).toContainText('Purchase order counts are not spend');
+  await expect(poNote).toContainText('other currencies are in the report if multiple');
   await expect(poChart.getByText('How this is calculated')).toBeVisible();
   await expect(poChart.getByText(/Loaded 2026-04-01/)).toBeVisible();
   await expect(poChart.getByText(/As of/)).toHaveCount(0);
+
+  const poSort = poChart.getByLabel('Sort supplier PO chart by');
+  await expect(poSort).toHaveValue('po_count:desc');
+  await expect(poSort.locator('option:checked')).toHaveText('PO count: highest first');
+  await poSort.selectOption('vendor_code:asc');
+  await expect(poButtons.nth(0)).toHaveAttribute('aria-label', 'S001 · V001: 4 POs. Open the Suppliers by PO count report.');
+  await expect(poButtons.nth(1)).toHaveAttribute('aria-label', 'S001 · V002: 9 POs. Open the Suppliers by PO count report.');
+  await poSort.selectOption('po_count:desc');
 
   const top = page.getByRole('group', { name: 'Top three suppliers: Unavailable' });
   await expect(top.getByRole('heading', { name: 'Top three suppliers' })).toBeVisible();
@@ -614,7 +632,19 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
   await expect(spendHow.getByText(/Invoiced spend split into exclusive supplier classes/)).toBeVisible();
 
   const byClass = page.getByRole('region', { name: 'Spend by supplier class' });
+  const classButtons = byClass.locator('.area-bar-row');
+  await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Creditor: 700.00 BHD. Open the Spend by supplier class report.');
   await expect(byClass.getByRole('button', { name: 'Creditor: 700.00 BHD. Open the Spend by supplier class report.' })).toBeVisible();
+  const classSort = byClass.getByLabel('Sort supplier classes by');
+  await expect(classSort).toHaveValue('amount:desc');
+  await expect(page.getByLabel('Sort by', { exact: true })).toHaveCount(0);
+  await classSort.selectOption('amount:asc');
+  await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Provisional other: 0.00 BHD. Open the Spend by supplier class report.');
+  await expect(classButtons.nth(5)).toHaveAttribute('aria-label', 'Creditor: 700.00 BHD. Open the Spend by supplier class report.');
+  await classSort.selectOption('bucket:asc');
+  await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Creditor: 700.00 BHD. Open the Spend by supplier class report.');
+  await expect(classButtons.nth(1)).toHaveAttribute('aria-label', 'Intercompany: 150.00 BHD. Open the Spend by supplier class report.');
+  await classSort.selectOption('amount:desc');
   await expect(byClass.getByText('How this is calculated')).toBeVisible();
   await expect(spend.getByRole('button', { name: /Open report — the Spend by supplier class report/ })).toBeVisible();
 
@@ -629,6 +659,7 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
 
   expect(record.supplierSpendUrl).toContain('expected_version=21');
   expect(record.poVendorsUrl).toContain('top=200');
+  expect(decodeURIComponent(record.poVendorsUrl)).toContain('$orderby=po_count desc,company_code,vendor_code,currency');
 });
 
 test('Suppliers distinguishes no matching rows, a narrow date range and unpublished independently', async ({ page }) => {
@@ -637,8 +668,8 @@ test('Suppliers distinguishes no matching rows, a narrow date range and unpublis
   let spend = page.getByRole('region', { name: 'Invoiced by supplier class headline' });
   await expect(spend.getByText('— No matching rows.')).toBeVisible();
   await expect(spend.getByText(/No rows were returned for this selection/)).toBeVisible();
-  await expect(page.getByRole('region', { name: 'PO count by supplier (first returned rows)' })
-    .getByRole('button', { name: 'S001 · V001: 4 BHD. Open the Suppliers by PO count report.' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'PO count by supplier' })
+    .getByRole('button', { name: 'S001 · V001: 4 POs. Open the Suppliers by PO count report.' })).toBeVisible();
 
   await page.unroute('**/odata/v4/invoiced/summary**');
   await page.route('**/odata/v4/invoiced/summary**', async (route) => route.fulfill({
@@ -660,8 +691,8 @@ test('Suppliers distinguishes no matching rows, a narrow date range and unpublis
   const unpublished = page.getByRole('region', { name: 'Invoiced by supplier class headline' });
   await expect(unpublished.getByText('— Not published yet.')).toBeVisible();
   await expect(unpublished.getByText(/Open the report, or try another scope/)).toBeVisible();
-  await expect(page.getByRole('region', { name: 'PO count by supplier (first returned rows)' })
-    .getByRole('button', { name: 'S001 · V001: 4 BHD. Open the Suppliers by PO count report.' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'PO count by supplier' })
+    .getByRole('button', { name: 'S001 · V001: 4 POs. Open the Suppliers by PO count report.' })).toBeVisible();
 });
 
 test('Group finance shows currency chips, separated basis charts, fiscal trend, Group EUR unavailable and Allocation upcoming', async ({ page }) => {

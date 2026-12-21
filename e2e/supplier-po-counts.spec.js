@@ -106,7 +106,15 @@ test('Suppliers by PO count reads only Vendors, switches isolated currencies and
   await expect(chart.getByText('7', { exact: true })).toBeVisible();
   await expect(chart.getByText('2', { exact: true })).toHaveCount(0);
   const table = panel.getByRole('region', { name: 'Supplier PO counts table' });
-  await expect(table.getByRole('row', { name: 'S001 V100 EUR 2025-01-01 – 2025-01-31 4' })).toBeVisible();
+  const tableRows = table.locator('tbody tr');
+  await expect(tableRows).toHaveCount(2);
+  await expect(tableRows.nth(0)).toContainText('S001');
+  await expect(tableRows.nth(0)).toContainText('V200');
+  await expect(tableRows.nth(0)).toContainText('7');
+  await expect(tableRows.nth(1)).toContainText('V100');
+  await expect(tableRows.nth(1)).toContainText('4');
+  await expect(panel.getByLabel('Sort by')).toHaveValue('po_count:desc');
+  await expect(panel.getByRole('row', { name: 'S001 V100 EUR 2025-01-01 – 2025-01-31 4' })).toBeVisible();
   await expect(table.getByRole('row', { name: 'S001 V200 EUR 2025-01-01 – 2025-01-31 7' })).toBeVisible();
   await expect(table.getByRole('row', { name: /USD/ })).toHaveCount(0);
   await expect(panel.locator('.supplier-po-headline')).toContainText('EUR');
@@ -120,7 +128,7 @@ test('Suppliers by PO count reads only Vendors, switches isolated currencies and
   expect(reads[0].search.get('companies')).toBe('S001');
   expect(reads[0].search.has('date_from')).toBe(false);
   expect(reads[0].search.has('date_to')).toBe(false);
-  expect(reads[0].search.get('$orderby')).toBe('company_code,vendor_code,currency');
+  expect(reads[0].search.get('$orderby')).toBe('po_count desc,company_code,vendor_code,currency');
   expect(requests.filter(({ path }) => path.endsWith('/Companies'))).toHaveLength(0);
 
   await panel.getByRole('button', { name: 'USD', exact: true }).click();
@@ -156,7 +164,10 @@ test('Suppliers by PO count reads only Vendors, switches isolated currencies and
   await expect(panel.getByRole('button', { name: 'Export CSV for vendor counts', exact: true })).toHaveCount(0);
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByLabel('Sort by')).toBeVisible();
   await expect(panel.getByText('Showing 1 of 3 returned vendor count groups for USD.')).toBeVisible();
+  await expect(panel.getByText(/Sort changes display order only; all service pages are loaded and purchase order counts are not spend\./)).toBeVisible();
+  await expect(panel.getByText(/Currency groups stay separate and counts are never summed\./)).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Supplier PO counts table' })
     .getByRole('row', { name: 'S001 V100 USD 2025-01-01 – 2025-01-31 2' })).toBeVisible();
 
@@ -311,9 +322,9 @@ test('Suppliers by PO count shows vendor names only when returned and unknown co
   await expect(panel.getByText('0', { exact: true })).toHaveCount(0);
 });
 
-test('Suppliers by PO count chart shows only the first eight returned groups in service order', async ({ page }) => {
-  // Deliberately unsorted counts: sorting ascending or descending, or
-  // showing every row, would change the expected chart sequence below.
+test('Suppliers by PO count chart ranks the top eight supplier groups by PO count highest first', async ({ page }) => {
+  // Deliberately unsorted counts: the chart must rank the highest eight counts
+  // descending instead of following the returned row order.
   const counts = [50, 10, 90, 20, 70, 30, 100, 40, 60, 80];
   const rows = counts.map((poCount, index) => ({
     version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31',
@@ -323,20 +334,81 @@ test('Suppliers by PO count chart shows only the first eight returned groups in 
   const panel = await openSupplierPoCounts(page, requests);
 
   const chart = panel.locator('.supplier-po-chart-card');
-  await expect(chart.getByText('First 8 returned groups for EUR in service order')).toBeVisible();
+  await expect(chart.getByRole('heading', { name: 'Top 8 supplier groups for EUR by PO count (highest first)' })).toBeVisible();
+  await expect(chart.getByText(/Top 8 supplier groups for EUR ranked by PO count, highest first\. Counts are not spend/)).toBeVisible();
+  await expect(chart.getByRole('img', { name: 'Top 8 supplier groups for EUR by PO count, highest first' })).toBeVisible();
   const barRows = chart.locator('.supplier-po-bar-row');
   await expect(barRows).toHaveCount(8);
-  await expect(barRows.locator('.supplier-po-bar-label')).toHaveText(
-    counts.slice(0, 8).map((_, index) => `S001 V10${index + 1}`),
-  );
-  await expect(barRows.locator('.supplier-po-bar-value')).toHaveText(
-    counts.slice(0, 8).map((poCount) => String(poCount)),
-  );
-  // The ninth and tenth returned groups are absent from the chart but
-  // still listed in the exact table.
+  await expect(barRows.locator('.supplier-po-bar-label')).toHaveText([
+    'S001 V107', 'S001 V103', 'S001 V1010', 'S001 V105',
+    'S001 V109', 'S001 V101', 'S001 V108', 'S001 V106',
+  ]);
+  await expect(barRows.locator('.supplier-po-bar-value')).toHaveText([
+    '100', '90', '80', '70', '60', '50', '40', '30',
+  ]);
+  // The lower-ranked returned groups are absent from the chart but still
+  // listed in the exact table.
   const table = panel.getByRole('region', { name: 'Supplier PO counts table' });
-  await expect(table.getByRole('row', { name: 'S001 V109 EUR 2025-01-01 – 2025-01-31 60' })).toBeVisible();
-  await expect(table.getByRole('row', { name: 'S001 V1010 EUR 2025-01-01 – 2025-01-31 80' })).toBeVisible();
+  await expect(table.getByRole('row', { name: 'S001 V104 EUR 2025-01-01 – 2025-01-31 20' })).toBeVisible();
+  await expect(table.getByRole('row', { name: 'S001 V102 EUR 2025-01-01 – 2025-01-31 10' })).toBeVisible();
+  await expect(table.locator('tbody tr').first()).toContainText('V107');
+  await expect(table.locator('tbody tr').first()).toContainText('100');
+});
+
+test('Suppliers by PO count sort control reorders the table on Overview and Rows and resets paging', async ({ page }) => {
+  const rows = Array.from({ length: 25 }, (_, index) => ({
+    version: 7, company_code: index === 0 ? 'S002' : 'S001',
+    date_from: index === 0 ? '2025-03-01' : '2025-01-01',
+    date_to: index === 0 ? '2025-03-31' : '2025-01-31',
+    vendor_code: `V${String(100 + index)}`, currency: 'EUR', po_count: index + 1,
+  }));
+  const requests = await mockVendors(page, await serveRows(rows));
+  const panel = await openSupplierPoCounts(page, requests);
+  const sort = panel.getByLabel('Sort by');
+  const table = panel.getByRole('region', { name: 'Supplier PO counts table' });
+  const tableRows = table.locator('tbody tr');
+
+  await expect(sort).toBeVisible();
+  await expect(sort.locator('option')).toHaveText([
+    'PO count: highest first',
+    'PO count: lowest first',
+    'Vendor code: A–Z',
+    'Company: A–Z',
+    'Currency: A–Z',
+    'Coverage start: latest first',
+    'Coverage start: earliest first',
+  ]);
+  await expect(sort).toHaveValue('po_count:desc');
+  await expect(tableRows).toHaveCount(20);
+  await expect(tableRows.first()).toContainText('V124');
+  await expect(tableRows.first()).toContainText('25');
+
+  await panel.getByRole('button', { name: 'Next page' }).click();
+  await expect(panel.getByText(/Page 2 of 2/)).toBeVisible();
+  await expect(tableRows.first()).toContainText('V104');
+  await expect(tableRows.first()).toContainText('5');
+
+  await sort.selectOption('po_count:asc');
+  await expect(panel.getByText(/Page 1 of 2/)).toBeVisible();
+  await expect(tableRows.first()).toContainText('V100');
+  await expect(tableRows.first()).toContainText('1');
+
+  await sort.selectOption('vendor_code:asc');
+  await expect(tableRows.first()).toContainText('V100');
+  await sort.selectOption('company_code:asc');
+  await expect(tableRows.first()).toContainText('S001');
+  await expect(tableRows.first()).toContainText('V101');
+  await sort.selectOption('date_from:desc');
+  await expect(tableRows.first()).toContainText('S002');
+  await expect(tableRows.first()).toContainText('2025-03-01 – 2025-03-31');
+  await sort.selectOption('po_count:desc');
+
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByLabel('Sort by')).toBeVisible();
+  await panel.getByLabel('Sort by').selectOption('po_count:asc');
+  await expect(panel.getByText('Showing 25 of 25 returned vendor count groups for EUR.')).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Supplier PO counts table' }).locator('tbody tr').first())
+    .toContainText('V100');
 });
 
 test('Suppliers by PO count target report shell: back link, question, date semantics, coverage, loaded search, paging and Continue exploring', async ({ page }) => {

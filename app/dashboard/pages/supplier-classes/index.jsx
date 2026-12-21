@@ -18,6 +18,8 @@ import SupplierSpendWindowControls from '../../supplier-spend-window.jsx';
 import {
   classifySupplierSpendError, normalizeDate, supplierSpendUrl, supplierWindow, supplierWindowError,
 } from '../../supplier-spend-window.js';
+import SortByControl from '../../sort-control.jsx';
+import { sortRecords } from '../../sort-utils.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
@@ -32,6 +34,28 @@ const SUPPLIER_CLASSES = [
   ['PROVISIONAL_OTHER', 'Provisional other'],
   ['UNCLASSIFIED', 'Unclassified'],
 ];
+
+const DEFAULT_GROUP_SORT = { field: 'invoiced', direction: 'desc' };
+const GROUP_SORT_OPTIONS = [
+  { field: 'invoiced', direction: 'desc', label: 'Invoiced total: highest first' },
+  { field: 'invoiced', direction: 'asc', label: 'Invoiced total: lowest first' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+  { field: 'basis', direction: 'asc', label: 'Basis: A–Z' },
+  { field: 'currency', direction: 'asc', label: 'Currency: A–Z' },
+];
+const GROUP_SORT_TYPES = {
+  invoiced: 'decimal', company_code: 'text', basis: 'text', currency: 'text',
+};
+const GROUP_SORT_TIES = ['company_code', 'basis', 'currency'];
+
+const DEFAULT_BUCKET_SORT = { field: 'amount', direction: 'desc' };
+const BUCKET_SORT_OPTIONS = [
+  { field: 'amount', direction: 'desc', label: 'Amount: highest first' },
+  { field: 'amount', direction: 'asc', label: 'Amount: lowest first' },
+  { field: 'bucket', direction: 'asc', label: 'Supplier class: A–Z' },
+];
+const BUCKET_SORT_TYPES = { amount: 'decimal', bucket: 'text' };
+const sortedBuckets = (group, sort) => sortRecords(group?.buckets ?? [], sort, BUCKET_SORT_TYPES);
 
 async function read(url, signal) {
   const response = await fetch(url, { signal });
@@ -152,8 +176,8 @@ function scrollTable(event) {
   event.currentTarget.scrollLeft += event.key === 'ArrowRight' ? step : -step;
 }
 
-function SupplierClassChart({ group }) {
-  const buckets = group.buckets ?? [];
+function SupplierClassChart({ group, buckets: providedBuckets }) {
+  const buckets = providedBuckets ?? group.buckets ?? [];
   let scale = 0;
   for (const bucket of buckets) {
     const fraction = String(bucket.amount ?? '').split('.')[1]?.length ?? 0;
@@ -173,9 +197,9 @@ function SupplierClassChart({ group }) {
     <section className="supplier-classes-chart-card report-chart panel" aria-labelledby="supplier-classes-chart-heading">
       <h2 id="supplier-classes-chart-heading">Amounts by supplier class</h2>
       <p className="supplier-classes-hint">
-        Bars compare buckets within this one group only. Exact amounts are shown beside each bar,
-        in the legend and in the table below. A supplier class is not a line-level filter on the
-        Invoiced service, so bars do not filter rows.
+        Bars compare buckets within this one group only, ordered by the selected supplier-class sort. Exact
+        amounts are shown beside each bar, in the legend and in the table below. A supplier class is not a
+        line-level filter on the Invoiced service, so bars do not filter rows.
       </p>
       {buckets.length === 0 ? (
         <p role="status" className="supplier-classes-status">No supplier class buckets were returned for this group.</p>
@@ -215,8 +239,8 @@ function SupplierClassChart({ group }) {
   );
 }
 
-function SupplierClassTable({ group, regionLabel = 'Supplier class amounts table', rows }) {
-  const buckets = rows ?? (group.buckets ?? []);
+function SupplierClassTable({ group, regionLabel = 'Supplier class amounts table', rows, buckets: providedBuckets }) {
+  const buckets = providedBuckets ?? rows ?? (group.buckets ?? []);
   if (buckets.length === 0) return null;
   return (
     <>
@@ -283,6 +307,8 @@ const EMPTY_STATE = { summary: null, spend: null, spendError: null, error: null 
 function Page({ view, routeTab = null, onRouteState }) {
   const [state, setState] = useState({ ...EMPTY_STATE, loading: true });
   const [selected, setSelected] = useState(null);
+  const [groupSort, setGroupSort] = useState(DEFAULT_GROUP_SORT);
+  const [bucketSort, setBucketSort] = useState(DEFAULT_BUCKET_SORT);
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [reload, setReload] = useState(0);
@@ -398,8 +424,10 @@ function Page({ view, routeTab = null, onRouteState }) {
   const { summary, spend, spendError, error, loading } = state;
   const groups = spend?.groups ?? [];
   const needle = search.trim().toLowerCase();
-  const visibleGroups = groups.filter((group) => groupMatchesSearch(group, needle));
+  const matchingGroups = groups.filter((group) => groupMatchesSearch(group, needle));
+  const visibleGroups = sortRecords(matchingGroups, groupSort, GROUP_SORT_TYPES, GROUP_SORT_TIES);
   const selectedGroup = visibleGroups.find((group) => groupKey(group) === selected) ?? visibleGroups[0] ?? null;
+  const selectedBuckets = selectedGroup ? sortedBuckets(selectedGroup, bucketSort) : [];
   const spendErrorInfo = spendError ? classifySupplierSpendError(spendError) : null;
   const tooManyRows = spendErrorInfo?.kind === 'too-many-rows';
   const coverage = summary?.covered_from && summary?.covered_to
@@ -410,7 +438,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   const basisValue = selectedGroup?.basis === 'LOCAL' ? 'company' : 'document';
   function changeBasis(next) {
     const targetBasis = next === 'document' ? 'DOCUMENT' : 'LOCAL';
-    const first = groups.find((group) => group.basis === targetBasis);
+    const first = visibleGroups.find((group) => group.basis === targetBasis);
     if (!first) return;
     setSelected(groupKey(first));
   }
@@ -491,7 +519,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         <p role="status" className="supplier-classes-status">No loaded groups match this search. Search loaded rows only.</p>
       )}
       {!loading && !error && summary && !spendError && selectedGroup && (
-        <SupplierClassTable group={selectedGroup} />
+        <SupplierClassTable group={selectedGroup} buckets={selectedBuckets} />
       )}
     </>
   );
@@ -504,21 +532,25 @@ function Page({ view, routeTab = null, onRouteState }) {
         <>
           <p role="status" className="supplier-classes-hint">
             {needle
-              ? `Showing ${rowCount} supplier class row${rowCount === 1 ? '' : 's'} in ${visibleGroups.length} of ${groups.length} groups matching the loaded-row search, as returned.`
-              : `Showing ${rowCount} supplier class row${rowCount === 1 ? '' : 's'} in ${groups.length} group${groups.length === 1 ? '' : 's'}, as returned. All rows are shown; there is no paging.`}
+              ? `Showing ${rowCount} supplier class row${rowCount === 1 ? '' : 's'} in ${visibleGroups.length} of ${groups.length} groups matching the loaded-row search, ordered by the selected sort.`
+              : `Showing ${rowCount} supplier class row${rowCount === 1 ? '' : 's'} in ${groups.length} group${groups.length === 1 ? '' : 's'}, ordered by the selected sort. All rows are shown; there is no paging.`}
           </p>
-          {visibleGroups.map((group) => (
-            <div className="supplier-classes-row-group" key={groupKey(group)}>
-              <h3>{group.company_code} <span aria-hidden="true">·</span> {basisLabel(group.basis)} · {group.currency}</h3>
-              <p className="supplier-classes-hint">
-                Invoiced in this group: <strong>{group.invoiced ?? '—'}</strong> {group.currency}
-              </p>
-              <SupplierClassTable
-                group={group}
-                regionLabel={`Supplier class rows for ${group.company_code}, ${basisLabel(group.basis)} basis, ${group.currency}`}
-              />
-            </div>
-          ))}
+          {visibleGroups.map((group) => {
+            const buckets = sortedBuckets(group, bucketSort);
+            return (
+              <div className="supplier-classes-row-group" key={groupKey(group)}>
+                <h3>{group.company_code} <span aria-hidden="true">·</span> {basisLabel(group.basis)} · {group.currency}</h3>
+                <p className="supplier-classes-hint">
+                  Invoiced in this group: <strong>{group.invoiced ?? '—'}</strong> {group.currency}
+                </p>
+                <SupplierClassTable
+                  group={group}
+                  buckets={buckets}
+                  regionLabel={`Supplier class rows for ${group.company_code}, ${basisLabel(group.basis)} basis, ${group.currency}`}
+                />
+              </div>
+            );
+          })}
         </>
       )}
     </section>
@@ -540,18 +572,24 @@ function Page({ view, routeTab = null, onRouteState }) {
   );
 
   const filterBar = !loading && !error && summary && !spendError && groups.length > 0 ? (
-    <div className="supplier-classes-chips" role="group" aria-label="Supplier class groups by company, basis and currency">
-      {visibleGroups.map((group) => {
-        const key = groupKey(group);
-        const activeGroup = selectedGroup && key === groupKey(selectedGroup);
-        return (
-          <button key={key} type="button" data-company={group.company_code} data-basis={group.basis}
-            data-currency={group.currency} aria-pressed={activeGroup}
-            className={`chip${activeGroup ? ' active' : ''}`} onClick={() => setSelected(key)}>
-            {group.company_code} · {basisLabel(group.basis)} · {group.currency}
-          </button>
-        );
-      })}
+    <div className="supplier-classes-filters">
+      <SortByControl idPrefix="supplier-classes-groups" label="Sort groups by"
+        options={GROUP_SORT_OPTIONS} value={groupSort} onChange={setGroupSort} />
+      <SortByControl idPrefix="supplier-classes-buckets" label="Sort supplier classes by"
+        options={BUCKET_SORT_OPTIONS} value={bucketSort} onChange={setBucketSort} />
+      <div className="supplier-classes-chips" role="group" aria-label="Supplier class groups by company, basis and currency">
+        {visibleGroups.map((group) => {
+          const key = groupKey(group);
+          const activeGroup = selectedGroup && key === groupKey(selectedGroup);
+          return (
+            <button key={key} type="button" data-company={group.company_code} data-basis={group.basis}
+              data-currency={group.currency} aria-pressed={activeGroup}
+              className={`chip${activeGroup ? ' active' : ''}`} onClick={() => setSelected(key)}>
+              {group.company_code} · {basisLabel(group.basis)} · {group.currency}
+            </button>
+          );
+        })}
+      </div>
     </div>
   ) : null;
 
@@ -710,7 +748,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         }}
         onClearFilters={search ? () => setSearch('') : undefined}
         chart={!loading && !error && summary && !spendError && selectedGroup
-          ? <SupplierClassChart group={selectedGroup} />
+          ? <SupplierClassChart group={selectedGroup} buckets={selectedBuckets} />
           : undefined}
         figure={figure}
         resultCount={resultCount}

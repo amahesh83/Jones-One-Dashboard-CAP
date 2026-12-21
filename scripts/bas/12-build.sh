@@ -14,4 +14,5 @@ mbt build
 [ -f "$JOD_MTAR" ] || die "mbt finished but $JOD_MTAR is missing."
 echo "$(head_sha) $(date -u +%Y-%m-%dT%H:%M:%SZ)" > mta_archives/BUILT_FROM.txt
 ls -l --time-style=long-iso "$JOD_MTAR" | awk '{print "Archive:", $5, "bytes"}'
-ok "Built from commit $(head_sha). Next: 13-deploy.sh"
+ok "Built from commit $(head_sha)."
+echo "Next step: Run 13-deploy.sh (after 02-preflight.sh)."

@@ -6,6 +6,8 @@
 # (pipefail / PIPESTATUS) and is the script's exit status. When the `timeout` command is available the
 # deploy is time-boxed (default 900 s, exit 124 from the timeout wrapper); without it there is no timeout.
 # A missing or non-commit BUILT_FROM.txt (including a literal "unknown") fails clearly before deploying.
+# A stale archive (BUILT_FROM.txt differs from HEAD) is a HARD STOP with no yes-prompt; the only override is
+# JOD_ALLOW_STALE_ARCHIVE=yes for deliberately redeploying a known-good older archive.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 require_cf
@@ -19,7 +21,14 @@ if ! [[ "$built" =~ ^[0-9a-f]{7,40}$ ]]; then
   final_summary MISSING-RESULT preflight "BUILT_FROM.txt starts with '$built', which is not a git commit id (a literal 'unknown' or any non-hex token is refused - never guess the version). Nothing was deployed." "unchanged - no deploy attempted" "Run 12-build.sh, then 13-deploy.sh again."
   exit 1
 fi
-[ "$built" = "$(head_sha)" ] || { warn "The archive was built from $built but the code is now $(head_sha)."; confirm_or_stop "Deploy this older archive anyway?" confirmation "you declined to deploy the older archive, so nothing was deployed." "Rebuild with 12-build.sh, or confirm the older archive on the next run."; }
+if [ "$built" != "$(head_sha)" ]; then
+  if [ "${JOD_ALLOW_STALE_ARCHIVE:-}" = "yes" ]; then
+    warn "JOD_ALLOW_STALE_ARCHIVE=yes: the archive was built from $built, the code is now $(head_sha). Deploying this older archive on purpose."
+  else
+    final_summary REFUSED stale-archive "the archive was built from commit $built, but the code is now commit $(head_sha). Run 12-build.sh to rebuild. (Set JOD_ALLOW_STALE_ARCHIVE=yes only to redeploy this known-good older archive on purpose.)" "unchanged - no deploy attempted" "Run 12-build.sh to rebuild, then 13-deploy.sh again."
+    exit 1
+  fi
+fi
 
 step "About to deploy"
 cf target 2>&1 | sed -n '1,5p' || true
@@ -58,8 +67,10 @@ fi
 case "$outcome" in
   SUCCESS)
     final_summary SUCCESS none "cf deploy exited 0." "the new version is deployed, but confirmed serving only after 14-after-deploy.sh passes" "Run 14-after-deploy.sh now."
+    echo "Next step: Run 14-after-deploy.sh"
     ;;
   *)
     final_summary "$outcome" "deploy (cf deploy)" "cf deploy exited 0, but this attempt's log classification is $outcome - see $JOD_ATTEMPT_LOG." "NOT CONFIRMED live - check before trusting either version." "Run 20-status.sh and 23-find-errors.sh on $JOD_ATTEMPT_LOG, then 14-after-deploy.sh."
+    echo "Next step: Run 20-status.sh and 23-find-errors.sh, then 14-after-deploy.sh"
     ;;
 esac

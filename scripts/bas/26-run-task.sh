@@ -70,6 +70,8 @@ fi
 rm -f "$launch_tmp"
 if [ -n "$task_id" ]; then
   final_summary LAUNCHED none "cf run-task exited 0. Task id: $task_id, task name: $task_name." "unchanged until the task runs; this attempt's log holds only the launch output" "Follow ONLY task $task_id (name $task_name): bash scripts/bas/27-task-status.sh $task_id"
+  say "TASK $task_id LAUNCHED - runs in the background; follow it with: bash scripts/bas/33-wait-task.sh $task_id"
 else
   final_summary LAUNCHED none "cf run-task exited 0 but printed no numeric task id. Task name: $task_name." "unchanged until the task runs; this attempt's log holds only the launch output" "Follow ONLY task name $task_name: bash scripts/bas/27-task-status.sh $task_name"
+  say "TASK $task_name LAUNCHED - runs in the background; follow it with: bash scripts/bas/33-wait-task.sh $task_name"
 fi

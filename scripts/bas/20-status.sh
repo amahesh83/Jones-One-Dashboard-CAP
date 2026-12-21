@@ -16,10 +16,15 @@ snapshot() { # label outfile command... : run, save to attempt log, print; recor
 }
 apps_tmp="$(mktemp)"; srv_tmp="$(mktemp)"; db_tmp="$(mktemp)"; svc_tmp="$(mktemp)"
 step "Apps"; snapshot apps "$apps_tmp" cf apps; cat "$apps_tmp"
-step "Current (latest) task on jod-srv"; snapshot "cf tasks jod-srv" "$srv_tmp" cf tasks "$JOD_SRV_APP"
-line="$(latest_task_line "$srv_tmp" || true)"; if [ -n "$line" ]; then echo "Current (latest) jod-srv task: $line"; else echo "Current (latest) jod-srv task: none found (no task has been started, or cf tasks gave no recognisable row)"; fi
-step "Current (latest) database deploy task"; snapshot "cf tasks jod-db-deployer" "$db_tmp" cf tasks "$JOD_DB_DEPLOYER_APP"
-line="$(latest_task_line "$db_tmp" || true)"; if [ -n "$line" ]; then echo "Current (latest) jod-db-deployer task: $line"; else echo "Current (latest) jod-db-deployer task: none found"; fi
+step "Current (latest) task per app"
+snapshot "cf tasks jod-srv" "$srv_tmp" cf tasks "$JOD_SRV_APP"
+snapshot "cf tasks jod-db-deployer" "$db_tmp" cf tasks "$JOD_DB_DEPLOYER_APP"
+line="$(latest_task_line "$srv_tmp" || true)"
+if [ -n "$line" ]; then srv_current="Current (latest) jod-srv task: $line"; else srv_current="Current (latest) jod-srv task: none found (no task has been started, or cf tasks gave no recognisable row)"; fi
+line="$(latest_task_line "$db_tmp" || true)"
+if [ -n "$line" ]; then db_current="Current (latest) jod-db-deployer task: $line"; else db_current="Current (latest) jod-db-deployer task: none found"; fi
+printf '  %-16s %s\n' "$JOD_SRV_APP" "$srv_current"
+printf '  %-16s %s\n' "$JOD_DB_DEPLOYER_APP" "$db_current"
 step "Services"; snapshot services "$svc_tmp" cf services; cat "$svc_tmp"
 step "Deploy operations (last ones, reference only)"
 # Capture to a file first, then head the FILE: piping cf into head under pipefail makes cf exit 141

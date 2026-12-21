@@ -121,6 +121,22 @@ test('every table with a client also holds a row of another client', () => {
   }
 });
 
+test('customer items (BSID/BSAD) carry only the columns SAP has on those tables', async () => {
+  const expected = [
+    'MANDT', 'BUKRS', 'BELNR', 'GJAHR', 'BUZEI',
+    'KUNNR', 'UMSKZ', 'AUGDT', 'AUGBL', 'BSCHL', 'SHKZG', 'WAERS', 'WRBTR', 'DMBTR',
+  ];
+  const model = await cds.load('db');
+  for (const name of ['BSID', 'BSAD']) {
+    const entityColumns = Object.keys(model.definitions[`jod.raw.${name}`].elements)
+      .filter((column) => column !== 'load_id' && column !== 'source');
+    assert.deepEqual(entityColumns.sort(), [...expected].sort(), `jod.raw.${name}`);
+    const fixtureColumns = tables.filter((t) => t.name === name).flatMap((t) => t.columns);
+    for (const column of fixtureColumns) assert.ok(expected.includes(column), `${name}.csv has ${column}`);
+    assert.deepEqual([...new Set(fixtureColumns)].sort(), [...expected].sort(), `${name}.csv columns`);
+  }
+});
+
 test('the refused load stands alone, so each refusal is reached', () => {
   const own = (name) => tables.find((t) => t.folder === 'refused' && t.name === name).rows.filter((r) => r.MANDT === '300');
   for (const line of own('EKPO')) assert.ok(own('EKKO').some((h) => h.EBELN === line.EBELN), 'EKPO line without a header');

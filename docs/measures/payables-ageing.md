@@ -190,9 +190,23 @@ only, display/read only, never PRD, bounded selections.
 `jod.load.controls.payables_ageing` as a `RelationMap`: map the relation (`relation`) and its
 columns to the required logical names `company_code`, `basis`, `currency`, `lines`, `total`.
 `JOD_TESTREF.EXP_PAYABLES_AGEING` has columns `BUKRS`, `BASIS`, `CCY`, `BUCKET`, `KIND`, `ITEMS`,
-`AMOUNT` (`docs/field-evidence.md`), so the control columns are `ITEMS` and `AMOUNT`; the owner
-must define how `BUCKET`/`KIND` rows aggregate to the app's per-company/basis/currency open count
-and signed balance before mapping them. For example:
+`AMOUNT` (`docs/field-evidence.md`), so the control columns are `ITEMS` and `AMOUNT`. Its rows are
+`KIND` = `NORMAL` or `SPECIAL_GL`, `BASIS` = `DOCUMENT` or `LOCAL`, and `BUCKET` = `0-30`,
+`31-60`, `61-90` or `91+`. The control reader adds every row of one company/basis/currency, so
+no manual `BUCKET`/`KIND` grouping is needed: both kinds are added, which matches this build
+(special G/L is inside the balance pending Finance policy). Three cautions before mapping:
+
+- `EXP_PAYABLES_AGEING` is a **materialized table built for one fixed `<AS_OF>`** (`docs/test-evidence/sql/80-allocation-fiscal-payables.sql`).
+  It must be rebuilt for exactly the key date the run uses, or the comparison silently checks a
+  different date.
+- `ITEMS` counts every source row, while the app's `open_rows` also applies the reversal rules:
+  a reversal pair can differ in count while the amounts net to zero. Investigate such a group;
+  do not relax the count check to force it.
+- `AMOUNT` applies the oracle's `TR_CURR` factor, the same normalization the app applies from
+  `TCURX`, so the totals are comparable; still check a non-two-decimal currency (for example JPY)
+  on the first run.
+
+For example:
 
 ```json
 {

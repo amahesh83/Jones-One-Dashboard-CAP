@@ -117,10 +117,12 @@ function valuedControls(groups: GroupRow[], availableCompanies: ReadonlySet<stri
 export interface PeoplePoCount { company_code: string; po_headers: number; po_lines: number }
 
 /**
- * Stage source-based People coverage against the existing per-company PO header control.
+ * Stage source-based People coverage against the existing per-company PO-count control.
  * Today's source has no creator fields, so each company's CORE coverage is `not_available`
- * and its supported count is the distinct PO headers on the document-date basis; the source
- * PO count is the independent control. A mismatch is recorded as `failed`, never checked.
+ * and its supported count is the distinct PO headers on the document-date basis.
+ * The PO-count control counts distinct EBELN over eligible TR_LINE_EXP lines, not distinct
+ * EKKO header rows, so the two populations can differ; a difference is recorded as `failed`,
+ * never checked, and Active is preserved.
  */
 export async function stagePeopleFromSource(
   db: any, load_id: string, expectedPoCounts: PeoplePoCount[],

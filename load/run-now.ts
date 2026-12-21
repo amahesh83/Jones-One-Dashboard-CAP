@@ -253,7 +253,9 @@ export const JOBS: Job[] = [
   },
   {
     // People publishes the supported PO activity from RAW on the document-date basis and marks
-    // creator classification not available; the PO-count source controls are the independent check.
+    // creator classification not available. The existing PO-count control is a cross-check:
+    // its population is eligible TR_LINE_EXP lines, not EKKO header rows, so a difference can
+    // occur and stages as failed safely, preserving Active.
     measure: 'people',
     publish: publishPeople,
     async run(db, load_id, controls, c) {

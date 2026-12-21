@@ -162,10 +162,12 @@ function groupByHeader(items: RawItem[]): Map<string, RawItem[]> {
   return byHeader;
 }
 
-function buildPoCreatorRows(headers: RawHeader[], itemsByHeader: Map<string, RawItem[]>): CreatorRow[] {
+/** PO creator rows from EKKO headers and their EKPO lines. Exported so the dormant path can be tested. */
+export function buildPoCreatorRows(headers: RawHeader[], itemsByHeader: Map<string, RawItem[]>): CreatorRow[] {
   const rows: CreatorRow[] = [];
   for (const header of headers) {
-    const document = String(header.EBELN ?? '');
+    const document = String(header.EBELN ?? '').trim();
+    if (!document) throw new Error('People source PO header has a blank document key');
     const headerCurrency = String(header.WAERS ?? '').trim();
     // PO activity is on EKKO.BEDAT, the document date; EKKO has no creation date.
     const created = sapDate(header.BEDAT);
@@ -173,6 +175,8 @@ function buildPoCreatorRows(headers: RawHeader[], itemsByHeader: Map<string, Raw
     const creator = String(header.ERNAM ?? '').trim();
     const currencyAmounts = new Map<string, string[]>();
     for (const item of itemsByHeader.get(document) ?? []) {
+      // Owner decision A24b excludes deleted PO items from amounts: skip any EKPO line with LOEKZ set.
+      if (String(item.LOEKZ ?? '').trim() !== '') continue;
       const lineCurrency = String(item.WAERS ?? '').trim() || headerCurrency;
       const amounts = currencyAmounts.get(lineCurrency) ?? [];
       amounts.push(String(item.NETWR ?? '0'));
@@ -196,22 +200,35 @@ function buildPoCreatorRows(headers: RawHeader[], itemsByHeader: Map<string, Raw
 }
 
 /** PR rows only exist when a future load carries EBAN with ERDAT and ERNAM (EBAN has ERDAT). */
-function buildPrCreatorRows(requisitions: RawItem[], companies: ReadonlySet<string>, start: string, end: string): CreatorRow[] {
+export function buildPrCreatorRows(requisitions: RawItem[], companies: ReadonlySet<string>, start: string, end: string): CreatorRow[] {
   const documents = new Map<string, { company: string; document: string; created: string; creator: string; currencies: Map<string, string[]> }>();
+  let incomplete = 0;
   for (const row of requisitions) {
     const company = String(row.BUKRS ?? '');
-    const document = String(row.BANFN ?? '').trim();
-    if (!companies.has(company) || !document) continue;
+    if (!companies.has(company)) continue;
     const created = sapDate(row.ERDAT);
+    if (created === null) {
+      incomplete += 1;
+      continue;
+    }
+    if (created < start || created > end) continue;
+    const document = String(row.BANFN ?? '').trim();
     const creator = String(row.ERNAM ?? '').trim();
     const currency = String(row.WAERS ?? '').trim();
-    if (created === null || created < start || created > end || !creator || !currency) continue;
+    if (!document || !creator || !currency) {
+      incomplete += 1;
+      continue;
+    }
     const key = `${company}\u0000${document}`;
     const entry = documents.get(key) ?? { company, document, created, creator, currencies: new Map<string, string[]>() };
     const amounts = entry.currencies.get(currency) ?? [];
     amounts.push(String(row.PREIS ?? '0'));
     entry.currencies.set(currency, amounts);
     documents.set(key, entry);
+  }
+  // Fail closed: never understate requisitions by silently dropping items without creator/currency/date.
+  if (incomplete) {
+    throw new Error(`Requisition items with blank creator, currency or creation date: ${incomplete}`);
   }
   const rows: CreatorRow[] = [];
   for (const entry of documents.values()) {
@@ -269,7 +286,11 @@ export async function buildPeopleFromLoad(
   });
   const documentKeys = new Map<string, Set<string>>();
   for (const company of companies) documentKeys.set(company, new Set());
-  for (const header of headers) documentKeys.get(String(header.BUKRS))?.add(String(header.EBELN ?? ''));
+  for (const header of headers) {
+    const document = String(header.EBELN ?? '').trim();
+    if (!document) throw new Error('People source PO header has a blank document key');
+    documentKeys.get(String(header.BUKRS))?.add(document);
+  }
 
   const available = availablePeopleSourceFields((db as any).model ?? (cds as any).model);
   const creatorFields = ['EKKO-ERNAM', 'EKKO-EKGRP'];

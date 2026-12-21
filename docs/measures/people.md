@@ -81,9 +81,10 @@ The only control today is the existing per-company PO header count from the PO-c
 (`po_headers`). Source-aware People staging builds expected `COVERAGE` markers from those PO counts
 and compares them with CORE `PeopleCoverage.documents` (distinct `EKKO` standard-PO headers on the
 document-date basis). A matching count stages `checked`; a differing count stages `failed` and a
-failed version can never move `jod.mart.Active`. The existing F07 control is itself derived from
-the Committed eligible PO-line ledger rather than an independent `EKKO` extract, so any difference
-is recorded, not hidden. No SAP reconciliation is claimed.
+failed version can never move `jod.mart.Active`. The existing PO-count control (F07 `po_headers`)
+counts distinct `EBELN` over eligible `TR_LINE_EXP` lines (`ACTIVE`/`DELETED`), not distinct `EKKO`
+header rows, so the two populations can differ and the control is a cross-check, not an
+independent `EKKO` extract. No SAP reconciliation is claimed.
 
 There is no independent PR control yet because `EBAN` is not loaded. An independent PR control
 would need `EBAN` loaded (company, `BANFN`/`BNFPO`, an approved creation/posting date basis and

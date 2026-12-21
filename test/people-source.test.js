@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { availablePeopleSourceFields, buildPeopleFromLoad } from '../srv/core-people.ts';
+import {
+  availablePeopleSourceFields, buildPeopleFromLoad, buildPoCreatorRows, buildPrCreatorRows,
+} from '../srv/core-people.ts';
 import { publishPeople, stagePeopleFromSource } from '../srv/people-publish.ts';
 import {
   PEOPLE_REQUIRED_SOURCE_FIELDS, PEOPLE_RULESET, missingSourceFields,
@@ -218,4 +220,58 @@ test('the RAW model exposes none of the creator source contract today; missingSo
   assert.ok(Object.prototype.hasOwnProperty.call(db.model.definitions['jod.raw.EKKO'].elements, 'BEDAT'));
   assert.deepEqual(missingSourceFields(new Set(['EKKO-ERDAT', 'EBAN'])), ['EKKO-ERNAM', 'EKKO-EKGRP', 'T024']);
   assert.deepEqual(missingSourceFields(new Set(['EKKO-ERDAT', 'EKKO-ERNAM', 'EKKO-EKGRP'])), ['EBAN', 'T024']);
+});
+
+test('a PO header with a blank EBELN is refused before CORE counts collapse onto an empty key', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  await header(db, load_id, { EBELN: '' });
+  await assert.rejects(buildPeopleFromLoad(db, load_id, scope(['C1'])), /blank document key/);
+  assert.equal((await db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id }))).length, 0);
+});
+
+test('creator-ready helpers use PO header grain, skip deleted lines, split currencies and refuse incomplete requisitions', () => {
+  const poRows = buildPoCreatorRows([
+    { EBELN: 'PO-1', BUKRS: 'C1', BEDAT: '20250115', WAERS: 'EUR', ERNAM: 'TECH01' },
+    { EBELN: 'PO-2', BUKRS: 'C1', BEDAT: '20250120', WAERS: 'EUR', ERNAM: 'TECH01' },
+  ], new Map([
+    ['PO-1', [
+      { EBELN: 'PO-1', EBELP: '00010', NETWR: '10.00', LOEKZ: '' },
+      { EBELN: 'PO-1', EBELP: '00020', NETWR: '5.50', LOEKZ: '' },
+      { EBELN: 'PO-1', EBELP: '00030', NETWR: '99.00', LOEKZ: 'L' },
+    ]],
+    ['PO-2', [
+      { EBELN: 'PO-2', EBELP: '00010', NETWR: '7.00', LOEKZ: '', WAERS: 'EUR' },
+      { EBELN: 'PO-2', EBELP: '00020', NETWR: '3.00', LOEKZ: '', WAERS: 'USD' },
+      { EBELN: 'PO-2', EBELP: '00030', NETWR: '50.00', LOEKZ: 'X', WAERS: 'EUR' },
+    ]],
+  ]));
+  assert.deepEqual(poRows, [
+    { company_code: 'C1', document_kind: 'PO', document_key: 'PO-1', created_on: '2025-01-15',
+      currency_code: 'EUR', amount: '15.50', creator_id: 'TECH01' },
+    { company_code: 'C1', document_kind: 'PO', document_key: 'PO-2', created_on: '2025-01-20',
+      currency_code: 'EUR', amount: '7.00', creator_id: 'TECH01' },
+    { company_code: 'C1', document_kind: 'PO', document_key: 'PO-2#USD', created_on: '2025-01-20',
+      currency_code: 'USD', amount: '3.00', creator_id: 'TECH01' },
+  ], 'two lines under PO-1 are one header row, deleted lines are excluded, and PO-2 keeps EUR and USD separate');
+
+  const prRows = buildPrCreatorRows([
+    { BUKRS: 'C1', BANFN: 'PR-9', ERDAT: '20250115', ERNAM: 'TECH01', WAERS: 'EUR', PREIS: '4.20' },
+  ], new Set(['C1']), '2025-01-01', '2025-01-31');
+  assert.deepEqual(prRows, [
+    { company_code: 'C1', document_kind: 'PR', document_key: 'PR-9', created_on: '2025-01-15',
+      currency_code: 'EUR', amount: '4.20', creator_id: 'TECH01' },
+  ]);
+
+  assert.throws(() => buildPrCreatorRows([
+    { BUKRS: 'C1', BANFN: 'PR-1', ERDAT: '20250115', ERNAM: '', WAERS: 'EUR', PREIS: '10.00' },
+    { BUKRS: 'C1', BANFN: 'PR-2', ERDAT: '20250116', ERNAM: 'TECH02', WAERS: '', PREIS: '5.00' },
+    { BUKRS: 'C1', BANFN: 'PR-3', ERDAT: '00000000', ERNAM: 'TECH03', WAERS: 'EUR', PREIS: '1.00' },
+  ], new Set(['C1']), '2025-01-01', '2025-01-31'), (error) => {
+    assert.match(error.message, /Requisition items with blank creator, currency or creation date: 3/);
+    for (const token of ['PR-1', 'PR-2', 'PR-3', 'TECH02', 'TECH03']) {
+      assert.equal(error.message.includes(token), false, `error must not echo ${token}`);
+    }
+    return true;
+  });
 });

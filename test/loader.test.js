@@ -202,9 +202,11 @@ test('every table in RAW has a plan, and the windows cover each day of the year 
   const children = await covered[0].split();
   assert.deepEqual(children.map((s) => s.where.slice(-31)), ["'20240101' AND '20240104'", "'20240105' AND '20240107'"].map((t) => `BETWEEN ${t}`.slice(-31)));
   const eban = await PLANS.find((p) => p.table === 'EBAN').slices({ year: '2025', client: '300', windowDays: 7 });
-  assert.equal(eban.length, 2 + 53);
+  assert.equal(eban.length, 53);
   assert.ok(eban.every((s) => s.where.startsWith("MANDT = '300' AND ERDAT ")));
+  assert.ok(eban.every((s) => s.where.includes("ERDAT BETWEEN '20250101' AND '20251231'")));
   assert.ok(eban.find((s) => s.where.includes("ERDAT BETWEEN '20250101' AND '20250107'")));
+  assert.ok(!eban.some((s) => s.label.includes('before') || s.label.includes('after')), 'no empty outside-year slices');
   const t024 = await PLANS.find((p) => p.table === 'T024').slices({ client: '300' });
   assert.deepEqual(t024.map((s) => [s.label, s.where]), [['whole table', "MANDT = '300'"]]);
 });

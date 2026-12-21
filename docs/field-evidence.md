@@ -285,10 +285,10 @@ SAP or HANA.
 
 ### Source relations in the app's HDI container
 
-`SRC_` source relations exist for exactly the load plan's 22 tables: `BKPF`, `BSAD`, `BSAK`,
-`BSEG`, `BSID`, `BSIK`, `EKBE`, `EKET`, `EKKN`, `EKKO`, `EKPO`, `LFA1`, `RBCO`, `RBKP`, `RSEG`,
-`SAPPCE_TDPC01`, `SAPPCE_TDPC20`, `SAPPCE_TDPC21`, `T001`, `TBSL`, `TCURF`, `TCURX`.
-At that check there was **no** `SRC_EBAN`, `SRC_T024`, `SRC_T052` or `SRC_LFC1`.
+The load plan now has 24 tables. At that check `SRC_` source relations existed for 22 of them:
+`BKPF`, `BSAD`, `BSAK`, `BSEG`, `BSID`, `BSIK`, `EKBE`, `EKET`, `EKKN`, `EKKO`, `EKPO`, `LFA1`,
+`RBCO`, `RBKP`, `RSEG`, `SAPPCE_TDPC01`, `SAPPCE_TDPC20`, `SAPPCE_TDPC21`, `T001`, `TBSL`,
+`TCURF`, `TCURX`; there was no `SRC_EBAN`, `SRC_T024`, `SRC_T052` or `SRC_LFC1`.
 The load plan now also includes `EBAN` and `T024`: virtual tables `SRC_EBAN` and `SRC_T024` are added
 and the owner confirmed the SAP-side grant exists for both (fields below).
 

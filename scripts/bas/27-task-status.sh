@@ -39,8 +39,15 @@ elif [ -n "$want_arg" ]; then
   case "$want_arg" in *[!0-9]*) want_name="$want_arg" ;; *) want_id="$want_arg" ;; esac
 fi
 
-step "Current task"
+task_start_hhmm_of_line() {
+  local line="$1" t=""
+  t="$(printf '%s\n' "$line" | grep -Eo '[0-9]{2}:[0-9]{2}:[0-9]{2} (UTC|GMT|[+-][0-9]{4})' | head -n 1 || true)"
+  if [ -n "$t" ]; then printf '%s\n' "${t:0:5}"; return 0; fi
+  t="$(printf '%s\n' "$line" | grep -Eo '[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}' | head -n 1 || true)"
+  if [ -n "$t" ]; then printf '%s\n' "${t:11:5}"; fi
+}
 if [ -z "$current_line" ]; then
+  step "Current task"
   if [ -z "$want_arg" ]; then
     final_summary MISSING-RESULT task-lookup "cf tasks shows no task row for $JOD_SRV_APP, so there is no current task to report. Log lines of earlier tasks were excluded as historical." "not applicable (read-only)" "Start a task with 26-run-task.sh, or check apps with 20-status.sh."
   else
@@ -50,6 +57,15 @@ if [ -z "$current_line" ]; then
 fi
 state="$(task_state_of "$current_line")"
 start_epoch="$(task_start_epoch_of_line "$current_line")"
+case "$state" in
+  RUNNING|PENDING)
+    start_hhmm="$(task_start_hhmm_of_line "$current_line")"
+    if [ -n "$start_hhmm" ]; then say "TASK $want_id ($want_name) $state - started $start_hhmm UTC"
+    else say "TASK $want_id ($want_name) $state"; fi
+    ;;
+  *) say "TASK $want_id ${state:-UNKNOWN}" ;;
+esac
+step "Current task"
 echo "Current task: $want_id (name $want_name)"
 echo "State: ${state:-unknown}"
 echo "$current_line"

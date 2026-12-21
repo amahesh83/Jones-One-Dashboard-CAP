@@ -454,6 +454,62 @@ test('deploy refuses a literal "unknown" (or any non-hex) BUILT_FROM.txt token i
   }
 });
 
+test('deploy hard-stops on a stale archive with no prompt even when "yes" is piped, and only JOD_ALLOW_STALE_ARCHIVE=yes overrides it', opts, () => {
+  const repo = scratchRepo({});
+  const git = (...a) => execFileSync('git', a, { cwd: repo.scratch, encoding: 'utf8' });
+  const oldSha = git('rev-parse', '--short=12', 'HEAD').trim();
+  git('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-q', '-m', 'newer');
+  writeFileSync(join(repo.scratch, 'mta_archives', 'BUILT_FROM.txt'), `${oldSha} 2026-01-01T00:00:00Z\n`);
+  const stub = makeStub();
+  const refused = runStubbed('13-deploy.sh', stub, { input: 'yes\nyes\nyes\n', scriptsDir: repo.scriptsDir });
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.match(refused.stdout, /Result: REFUSED/);
+  assert.match(refused.stdout, new RegExp(`built from commit ${oldSha}, but the code is now commit`));
+  assert.match(refused.stdout, /Run 12-build\.sh to rebuild/);
+  assert.doesNotMatch(refused.stdout, /Type yes to go on/);
+  assert.doesNotMatch(stub.calls(), /\bdeploy\b/);
+  const repo2 = scratchRepo({});
+  const git2 = (...a) => execFileSync('git', a, { cwd: repo2.scratch, encoding: 'utf8' });
+  const oldSha2 = git2('rev-parse', '--short=12', 'HEAD').trim();
+  git2('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-q', '-m', 'newer');
+  writeFileSync(join(repo2.scratch, 'mta_archives', 'BUILT_FROM.txt'), `${oldSha2} 2026-01-01T00:00:00Z\n`);
+  const overrideStub = makeStub();
+  const allowed = runStubbed('13-deploy.sh', overrideStub, { input: 'yes\n', env: { JOD_ALLOW_STALE_ARCHIVE: 'yes' }, scriptsDir: repo2.scriptsDir });
+  assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
+  assert.match(allowed.stdout, /Result: SUCCESS/);
+  assert.match(overrideStub.calls(), /\bdeploy\b/);
+});
+
+test('what-changed compares the archive build commit with HEAD, and stops cleanly when the record is missing or unknown', opts, () => {
+  const repo = scratchRepo({ builtFrom: 'HEAD' });
+  const same = spawnSync('bash', [join(repo.scriptsDir, '34-what-changed.sh')], { encoding: 'utf8' });
+  assert.equal(same.status, 0, same.stdout + same.stderr);
+  assert.match(same.stdout, /archive matches HEAD/);
+  const git = (...a) => execFileSync('git', a, { cwd: repo.scratch, encoding: 'utf8' });
+  const oldSha = git('rev-parse', '--short=12', 'HEAD').trim();
+  writeFileSync(join(repo.scratch, 'README-synthetic.txt'), 'changed later\n');
+  git('add', 'README-synthetic.txt');
+  git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'add synthetic file');
+  writeFileSync(join(repo.scratch, 'mta_archives', 'BUILT_FROM.txt'), `${oldSha} 2026-01-01T00:00:00Z\n`);
+  const changed = spawnSync('bash', [join(repo.scriptsDir, '34-what-changed.sh')], { encoding: 'utf8' });
+  assert.equal(changed.status, 0, changed.stdout + changed.stderr);
+  assert.match(changed.stdout, new RegExp(`archive is from commit ${oldSha}`));
+  assert.match(changed.stdout, /add synthetic file/);
+  assert.match(changed.stdout, /README-synthetic\.txt/);
+  const missing = scratchRepo({});
+  const none = spawnSync('bash', [join(missing.scriptsDir, '34-what-changed.sh')], { encoding: 'utf8' });
+  assert.equal(none.status, 0, none.stdout + none.stderr);
+  assert.match(none.stdout, /BUILT_FROM\.txt is missing/);
+  const unknown = scratchRepo({ builtFrom: 'unknown 2026-01-01T00:00:00Z\n' });
+  const bad = spawnSync('bash', [join(unknown.scriptsDir, '34-what-changed.sh')], { encoding: 'utf8' });
+  assert.equal(bad.status, 0, bad.stdout + bad.stderr);
+  assert.match(bad.stdout, /not a git commit id/);
+  const ghost = scratchRepo({ builtFrom: '0123456789ab 2026-01-01T00:00:00Z\n' });
+  const gone = spawnSync('bash', [join(ghost.scriptsDir, '34-what-changed.sh')], { encoding: 'utf8' });
+  assert.equal(gone.status, 0, gone.stdout + gone.stderr);
+  assert.match(gone.stdout, /git does not know that commit/);
+});
+
 test('deploy preserves the real exit status through tee, reports a timeout honestly, honours log classification on exit 0, and a clean deploy gets a fresh header log', opts, () => {
   const failing = scratchRepo({ builtFrom: 'HEAD' });
   const failStub = makeStub({ deployExit: 7 });

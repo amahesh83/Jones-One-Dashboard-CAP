@@ -24,7 +24,7 @@ if [ -f "$JOD_MTAEXT" ]; then
 fi
 if [ -f "$JOD_MTAR" ] && [ -f mta_archives/BUILT_FROM.txt ]; then
   built="$(awk '{print $1}' mta_archives/BUILT_FROM.txt)"
-  [ "$built" = "$(head_sha)" ] && pass "Archive built from this commit" || warn "Archive built from $built, code is $(head_sha): run 12-build.sh"
+  [ "$built" = "$(head_sha)" ] && pass "Archive built from this commit" || fail "Stale archive: built from $built, code is $(head_sha). Run 12-build.sh to rebuild"
 else warn "No archive built yet"; fi
 [ -f mta_archives/jod_1.0.0.previous.mtar ] && pass "Previous archive kept (for rollback)" || warn "No previous archive kept yet"
 if cf apps >/dev/null 2>&1; then

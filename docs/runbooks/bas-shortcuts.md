@@ -17,7 +17,7 @@ Commands are the ones from `jod-dev-deploy-2026-12-14.md`, `jod-dev-redeploy-pre
 
 | Way | How | Notes |
 |---|---|---|
-| Run Task list | Terminal menu > Run Task, or `Ctrl+Shift+P` > Tasks: Run Task, then type `JOD` | Entries are named `JOD 13 · Deploy: 4. Deploy to jod-dev ...`. Click the terminal to answer a question. Three of them ask for an extra word in a box (log file, `next`/`scheduled`, `canary <code>`) |
+| Run Task list | Terminal menu > Run Task, or `Ctrl+Shift+P` > Tasks: Run Task, then type `JOD` | Entries are named `JOD 13 · Deploy: 4. Deploy to jod-dev ...`. Click the terminal to answer a question. Some ask for an extra word in a box (log file, `next`/`scheduled`, `canary <code>`, task id/name) |
 | Numbered menu | `bash scripts/bas/menu.sh` | Works with no extension. Type the number |
 | Copy or drag | Any line in the tables below | Select the command text and drag it into the terminal, or copy it |
 
@@ -35,7 +35,7 @@ Wait for READY FOR REDEPLOY on issue #58 for the commit you will deploy. Then:
 | 3 | `11-install.sh` | `npm ci` |
 | 4 | `12-build.sh` | `mbt build`; keeps the last archive as `jod_1.0.0.previous.mtar` and notes the commit |
 | 5 | `02-preflight.sh` | Read-only checks (main, clean, Node, mbt, mtaext, archive, space) |
-| 6 | `13-deploy.sh` | `cf deploy mta_archives/jod_1.0.0.mtar -e deploy/test.mtaext --version-rule ALL`; asks for `yes`; refuses another space; fails before deploying if `BUILT_FROM.txt` is absent (the version cannot be proven) |
+| 6 | `13-deploy.sh` | `cf deploy mta_archives/jod_1.0.0.mtar -e deploy/test.mtaext --version-rule ALL`; asks for `yes`; refuses another space; fails before deploying if `BUILT_FROM.txt` is absent (the version cannot be proven); **stops hard on a stale archive** (no `yes` prompt; deploy the current code with `12-build.sh`; only `JOD_ALLOW_STALE_ARCHIVE=yes` deliberately redeploys an older known-good archive) |
 | 7 | `14-after-deploy.sh` | Apps started, latest database task SUCCEEDED, bootstrap line present, `/` and `/index.html` not 5xx; **fails non-zero if any check fails or is missing** |
 | | `16-deploy-everything.sh` | Steps 2, 3, 4, 6, 7 in one go (still asks before the deploy) |
 | | `15-rollback.sh` | Redeploys the previous archive; asks first |
@@ -48,7 +48,9 @@ Wait for READY FOR REDEPLOY on issue #58 for the commit you will deploy. Then:
 | 2 | `22-logs-start.sh` | Saves the app log to `~/jod-logs/` before the run (the recent log keeps only a few lines) |
 | 3 | `28-print-run-snippet.sh canary <code>` or `28-print-run-snippet.sh rebuild [received,paid]` | Prints the console snippet for Run now (a canary, a resume, or a rebuild of every measure / the named measures). Paste it in the signed-in app tab (type `allow pasting` first). Run now needs your browser session, so a terminal cannot start it |
 | 3b | `26-run-task.sh next` | Only if `jod.load.execution` is `task`: starts the load as a 4 GB CF task (`cf run-task ... -m 4G -k 2G`, from `cf-task-run.md`); asks first |
-| 4 | `27-task-status.sh [task-id-or-name]`, `20-status.sh` | Only the **current** task (the numeric id you pass — matched exactly against the `cf tasks` id column — else the latest row): its state, its own name-keyed log lines (`[APP/TASK/<name>/0]`, at/after its start), and its outcome — success, partial (3), crashed/failed (1), still active, or missing result. `20` shows the current task per app only |
+| 3c | `33-wait-task.sh [task-id-or-name]` | Waits for that task (default: latest on `jod-srv`), polling `cf tasks` every 20 s with one short line per poll and a limit of `JOD_WAIT_TIMEOUT_S` (default 5400 s), then runs `27-task-status.sh` with its id and lets that verdict stand. Read-only |
+| 4 | `27-task-status.sh [task-id-or-name]`, `20-status.sh` | Only the **current** task (the numeric id you pass — matched exactly against the `cf tasks` id column — else the latest row): a bold one-line `TASK <id> ...` verdict, its state, its own name-keyed log lines (`[APP/TASK/<name>/0]`, at/after its start), and its outcome — success, partial (3), crashed/failed (1), still active, or missing result. `20` shows the current task per app only |
+| | `34-what-changed.sh` | Compares the archive's `BUILT_FROM.txt` commit with HEAD and prints the commits and `diff --stat` a deploy would bring (read-only) |
 | 5 | `23-find-errors.sh [logfile] [task-id-or-name-or-run-id]` | Problem lines, run steps and highest memory from **one** saved log. Judged whole unless a scope is given (or the header run id also occurs in body lines); a numeric task id resolves via its exact `cf tasks` row to the name-keyed lines. An old error in a different log — or an earlier same-name task — cannot condemn this run, and an attempt log's own body errors are never filtered out by its header |
 | 6 | `32-print-sql.sh` | The Database Explorer queries for load log, run and measures (run them in the browser; the schema name is yours to fill in) |
 | 7 | `29-debug-bundle.sh` | One text file with commit, apps, tasks, problems and settings, to paste into the thread |

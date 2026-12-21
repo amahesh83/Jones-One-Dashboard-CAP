@@ -108,6 +108,7 @@ const LEDGER_CODE: Record<string, string> = {
   'unknown category': 'unknown_category',
   'negative net': 'negative_net',
   'zero_value_split': 'zero_value_split',
+  'zero_share_assignment': 'zero_share_assignment',
 };
 const LEDGER_TABLE: Record<string, [string, string]> = {
   'blank PO currency': ['EKKO', 'WAERS'],
@@ -117,6 +118,7 @@ const LEDGER_TABLE: Record<string, [string, string]> = {
   'unknown category': ['EKKO', 'BSTYP'],
   'negative net': ['EKPO', 'NETWR'],
   'zero_value_split': ['EKKN', 'MENGE'],
+  'zero_share_assignment': ['EKKN', 'MENGE'],
 };
 export const ledgerProblemCode = (reason: string): string => LEDGER_CODE[reason] ?? 'unclassified_fallback';
 

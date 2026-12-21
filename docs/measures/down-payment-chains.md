@@ -45,6 +45,10 @@ The FI activity control is the signed total of posting keys **39 and 29**, at th
 
 `parity/down-payment-chains/input/` contains only made-up chain, document, segment and open FI control values. `expected.json` was derived from the reference rule and reconciliation modules. The expected groups include basis, company, currency, exact decimal amounts, FI ledger/control/difference/verdict fields and contributing segment row keys; chain rows retain flags, including identity breaks. Certified running total is separate from period Certified and all other measures.
 
+## Evidence storage
+
+Contributing segment row keys are stored in full in child tables (`DpcGroupKeys` and `DpcChainKeys` in CORE, published as `DpcGroupKeys` and `DpcChainKeys`), one row per key tied to its load and group or chain, with no 5,000-byte cap. The single `contributing_row_keys` string field is kept for small lists only; when a list is larger it is null rather than truncated, and the complete list is available from the child rows through the service.
+
 ## Reconciliation test
 
 Certified = Awaiting release + Released is checked per chain. A failed identity is flagged and excluded from aggregate measures. Status 3 and 4 reversal postings net on their own dates. Signed posting keys 39 and 29 (K and J separate) are summed per company/currency; 39 H plus 29 S that sums to the ledger total reconciles, 39 only or 29 only mismatches, an explicit zero control passes, and an absent control stays unavailable, never zero. The test covers positive and negative exact differences and preservation of the underlying ledger totals. A group with no selected-period posting is absent, while earlier certifications remain in the running total for groups with selected-period activity. No group can span company or currency.

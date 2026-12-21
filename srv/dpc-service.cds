@@ -7,6 +7,8 @@ service DpcService {
   @readonly entity Coverage as projection on mart.DpcCoverage;
   @readonly entity Groups as projection on mart.DpcGroups;
   @readonly entity Chains as projection on mart.DpcChains;
+  @readonly entity GroupKeys as projection on mart.DpcGroupKeys;
+  @readonly entity ChainKeys as projection on mart.DpcChainKeys;
 
   function exportCoverage(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;

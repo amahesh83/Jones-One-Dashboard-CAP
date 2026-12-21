@@ -573,6 +573,8 @@ test('corrected CTL_DPC_FI contract aligns the FI population to the ledger and m
   assert.match(view, /TRIM\(c\.EBELN\) LIKE '8%'/);
   assert.match(view, /h\.AWTYP = d\.OBJ_TYPE/);
   assert.match(view, /h\.GJAHR = '<YEAR>'/);
+  assert.equal((view.match(/b\.GJAHR = '<YEAR>'/g) ?? []).length, 2,
+    'both BSIK and BSAK reads keep the load-year bound');
   assert.match(view, /JOIN <SRC>\.TDPC01 c/);
   // 39 and 29, K and J only, unsigned per sign, from deduped BSIK + BSAK with trimmed currency.
   assert.equal((view.match(/b\.BSCHL IN \('39', '29'\) AND b\.UMSKZ IN \('K', 'J'\)/g) ?? []).length, 2);

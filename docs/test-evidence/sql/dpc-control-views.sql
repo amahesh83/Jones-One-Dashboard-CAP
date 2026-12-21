@@ -22,7 +22,8 @@
 -- Placeholders: <REF> = control schema to hold the views (the deployed one is JOD_TESTREF),
 -- <SRC> = pilot source schema holding the DPC tables (the deployed one is JOD_PILOT), <CLIENT> = the one client of
 -- the load (300), <YEAR> = load year (four digits, e.g. 2025; the year bound in the owner session; not asserted here).
--- CTL_DPC_FI now has a complete contract body (no <UNVERIFIED_*> tokens); its source mapping is recorded evidence
+-- CTL_DPC_FI now has a complete contract body (no <UNVERIFIED_*> placeholders remain); the 0100 housekeeping
+-- exclusion is nevertheless explicitly UNVERIFIED pending Q1 verification. Its source mapping is recorded evidence
 -- (JOD_PILOT copy, BSIK + BSAK, BKPF link by OBJ_KEY/AWKEY with AWTYP = TDPC20.OBJ_TYPE), not a certified SAP mapping.
 --
 -- Period mapping: neither set maps a `period` column. controlRows (load/controls.ts:76-83) then reads the whole
@@ -112,9 +113,12 @@ CREATE VIEW <REF>.CTL_DPC_COUNTS AS (
 --
 -- Population aligned to the ledger (docs/test-evidence/dpc-fi-recon-analysis.md):
 --   * documents: only DOC_STAT 1, 3, 4 (srv/measures/downPaymentChains.ts:39-43; status 2 is parked, other values
---     carry no counting rule); posted in <YEAR>; OBJ_KEY nonblank and NOT the 0100 housekeeping prefix (the old
---     design says 0100 K pairs are housekeeping and must not be netted against Awaiting release; the measure
---     excludes 0100 from Paid, downPaymentChains.ts:53);
+--     carry no counting rule); posted in <YEAR>; OBJ_KEY nonblank and NOT the 0100 housekeeping prefix.
+--     UNVERIFIED at Q1: the old reference calls the 0100 K-pair housekeeping reading a hypothesis awaiting
+--     metadata verification, and this repo's measure excludes 0100 only for Paid (downPaymentChains.ts:53).
+--     The exclusion here follows the design sentence that housekeeping must not be netted against Awaiting
+--     release; if Q1 finds 0100 documents carry real counted K/J lines, this exclusion understates the control
+--     and must be removed or narrowed before the view is trusted. Do not treat this filter as verified;
 --   * chain scope: the measure's chainInScope (downPaymentChains.ts:32-36): KOART 'K', DPCTP 'SUBC', EBELN trimmed,
 --     no PO when only zeros/spaces remain, else starts with '8'. The deployed view's TRIM(EBELN) = '' missed the
 --     all-zero NUMC no-PO value and its untrimmed LIKE '8%' missed a padded 8-series PO.

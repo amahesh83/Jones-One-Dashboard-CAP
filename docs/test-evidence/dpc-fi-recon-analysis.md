@@ -73,15 +73,19 @@ or data risks that remain visible as mismatches (never clamped).
    linked non-YA document can be matched by neither side consistently. Corrected: join on
    `h.AWTYP = d.OBJ_TYPE` (and no hardcoded `BLART`), carrying `p.OBJ_TYPE` into `DOC`.
 
-4. **Housekeeping `0100` documents are not excluded.** The old design and reference rule record that `K` pairs
-   cleared by documents whose `OBJ_KEY` begins `0100` are housekeeping: never cash, never `Paid`, and **must not
-   be netted against Awaiting release** (reference `backend/dpc_rules.py:41-44,506-521`; design FI reconciliation
-   section); the current measure excludes `0100` only for `Paid` (`downPaymentChains.ts:53`). The view's `DOC`
-   and `BK` include any `0100...` document that otherwise matches, so its 39/29 K/J FI lines would be summed into
-   the control (netting the awaiting/retention control) although the ledger's G/K expectation does not include
-   that clearing (view wider in the K offset, potential one-sided difference). Corrected: exclude
-   `TRIM(p.OBJ_KEY) NOT LIKE '0100%'` from the FI control population. This is a FI-population correction; the
-   ledger rule for G/F is unchanged (the design phrase is about not netting housekeeping against Awaiting).
+4. **Housekeeping `0100` documents are not excluded — UNVERIFIED exclusion.** The old design and reference rule
+   record that `K` pairs cleared by documents whose `OBJ_KEY` begins `0100` are housekeeping: never cash, never
+   `Paid`, and **must not be netted against Awaiting release** (reference `backend/dpc_rules.py:41-44,506-521`;
+   design FI reconciliation section). That `0100` reading is itself called a hypothesis awaiting metadata
+   verification in the old reference, and this repo's measure excludes `0100` only for `Paid`
+   (`downPaymentChains.ts:53`). The deployed view's `DOC` and `BK` include any `0100...` document that otherwise
+   matches, so its 39/29 K/J FI lines would be summed into the control (netting the awaiting/retention control)
+   although the ledger's G/K expectation does not include that clearing. Corrected: exclude
+   `TRIM(p.OBJ_KEY) NOT LIKE '0100%'` from the FI control population, marked **UNVERIFIED at Q1** in the contract
+   SQL. The consequence if Q1 finds `0100` documents carry real counted K/J lines is that the exclusion
+   understates the control and could hide a real mismatch; it must then be removed or narrowed before the view is
+   trusted. The ledger rule for G/F is unchanged (the design phrase is about not netting housekeeping against
+   Awaiting).
 
 5. **The view is document-level, the ledger is segment-level.** `BK` matches a linked `TDPC20` document and the
    view then sums *every* 39/29 K/J line of that BKPF document. A document with no counted G/K or F/J segment

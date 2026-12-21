@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
@@ -551,4 +552,84 @@ test('DPC report contract names FY2025 activity and does not claim a 31 December
   assert.match(DPC_CARD_TEXT, /opening balance/i);
   assert.match(DPC_CARD_TEXT, /posting keys 39 and 29/);
   assert.doesNotMatch(DPC_CARD_TEXT, /^\*\*Title:\*\*\s*Balance at/m);
+});
+
+// --- Corrected CTL_DPC_FI contract (docs/test-evidence/sql/dpc-control-views.sql; analysis
+// docs/test-evidence/dpc-fi-recon-analysis.md). The view is contract SQL, not applied by the app; the
+// text test pins the corrected population and zero spine, and the synthetic tests pin the grains it emits.
+test('corrected CTL_DPC_FI contract aligns the FI population to the ledger and mints explicit K and J zeros', () => {
+  const text = readFileSync(new URL('../docs/test-evidence/sql/dpc-control-views.sql', import.meta.url), 'utf8');
+  const sql = text.replace(/^\s*--.*$/gm, '');
+  const start = sql.indexOf('CREATE VIEW <REF>.CTL_DPC_FI AS (');
+  assert.notEqual(start, -1, 'CTL_DPC_FI contract view is present');
+  const end = sql.indexOf('\n);', start);
+  assert.notEqual(end, -1, 'CTL_DPC_FI contract view closes');
+  const view = sql.slice(start, end + 2);
+  assert.doesNotMatch(view, /<UNVERIFIED_|TODO/);
+  // Population aligned to the ledger: counting statuses, chainInScope, non-housekeeping, OBJ_TYPE link, year bound.
+  assert.match(view, /p\.DOC_STAT IN \('1', '3', '4'\)/);
+  assert.match(view, /TRIM\(p\.OBJ_KEY\) NOT LIKE '0100%'/);
+  assert.match(view, /REPLACE\(REPLACE\(TRIM\(c\.EBELN\), '0', ''\), ' ', ''\) = ''/);
+  assert.match(view, /TRIM\(c\.EBELN\) LIKE '8%'/);
+  assert.match(view, /h\.AWTYP = d\.OBJ_TYPE/);
+  assert.match(view, /h\.GJAHR = '<YEAR>'/);
+  assert.equal((view.match(/b\.GJAHR = '<YEAR>'/g) ?? []).length, 2,
+    'both BSIK and BSAK reads keep the load-year bound');
+  assert.match(view, /JOIN <SRC>\.TDPC01 c/);
+  // 39 and 29, K and J only, unsigned per sign, from deduped BSIK + BSAK with trimmed currency.
+  assert.equal((view.match(/b\.BSCHL IN \('39', '29'\) AND b\.UMSKZ IN \('K', 'J'\)/g) ?? []).length, 2);
+  assert.match(view, /COALESCE\(NULLIF\(TRIM\(b\.WAERS\), ''\), 'XXX'\) AS CURRENCY/);
+  assert.match(view, /SELECT 1 FROM <SRC>\.BSIK k/);
+  assert.match(view, /k\.BUZEI = b\.BUZEI/);
+  // Zero spine: counts-population company/currency plus T001 zero companies, both accounts, one zero row only
+  // where GRP has no grain for that account.
+  assert.match(view, /"POP" AS/);
+  assert.match(view, /JOIN <SRC>\.TDPC21 s/);
+  assert.match(view, /'K' AS SP_GL_IND/);
+  assert.match(view, /'J' AS SP_GL_IND/);
+  assert.match(view, /g\.SP_GL_IND = 'K'/);
+  assert.match(view, /g\.SP_GL_IND = 'J'/);
+  assert.match(view, /NOT EXISTS \(SELECT 1 FROM "POP" p WHERE p\.BUKRS = t\.BUKRS\)/);
+  const open = [...view].filter((ch) => ch === '(').length;
+  const close = [...view].filter((ch) => ch === ')').length;
+  assert.equal(open, close, 'CTL_DPC_FI parentheses are balanced');
+});
+
+test('explicit zero K and J FI rows reconcile a zero-retention group; an absent J row is still refused', async (t) => {
+  const db = await database(t);
+  const zeroRetentionLoad = async () => {
+    const id = await loadSynthetic(db, 'down-payments');
+    // Keep the chain identity (certified 1000 = awaiting 0 + released 1000) with payable 1000 and retention 0.
+    await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '1000.00' })
+      .where({ load_id: id, MANDT: '300', BUKRS: 'S003', DPCPT: 'B', SHKZG: 'H' }));
+    await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '0.00' })
+      .where({ load_id: id, MANDT: '300', BUKRS: 'S003', DPCPT: 'F', SP_GL_IND: 'J', SHKZG: 'H' }));
+    await realSource(db, id);
+    return id;
+  };
+  const zeroK = { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '0.00' };
+  const zeroJ = { ...zeroK, SP_GL_IND: 'J' };
+  const missingLoad = await zeroRetentionLoad();
+  await assert.rejects(dpcJob.run(db, missingLoad, jobControls(source_counts, [zeroK]), jobCtx(db, missingLoad)),
+    /No FI control for down-payment chains: S003\/EUR\/retention_held/);
+  assert.equal((await versionsFor(db, missingLoad)).length, 0);
+  const passLoad = await zeroRetentionLoad();
+  const staged = await dpcJob.run(db, passLoad, jobControls(source_counts, [zeroK, zeroJ]), jobCtx(db, passLoad));
+  assert.deepEqual(staged, { version: 1, status: 'checked', problem: '' });
+  const [group] = await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id: passLoad }));
+  assert.equal(String(group.awaiting_control), '0.000000');
+  assert.equal(String(group.retention_control), '0.000000');
+  assert.equal(group.reconciliation_verdict, 'reconciled');
+});
+
+test('a T001 zero company is accepted with the two explicit zero grains the corrected view mints (K and J)', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  const zeroJ = { ...zeroFiS004, SP_GL_IND: 'J' };
+  const staged = await dpcJob.run(db, load_id,
+    jobControls([...source_counts, zeroCountsS004], [...reconciledFi, zeroFiS004, zeroJ]), jobCtx(db, load_id));
+  assert.equal(staged.status, 'checked');
+  const coverage = await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }));
+  assert.deepEqual(coverage.map((row) => [row.company_code, Number(row.segment_rows)]).sort(),
+    [['S003', 16], ['S004', 0]]);
 });

@@ -10,7 +10,8 @@ export default `
 .invoiced-by-company-exports-note { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .invoiced-by-company-error { color: var(--bad); font-size: 11px; line-height: 1.5; }
 .invoiced-by-company-error button { min-height: 30px; padding: 0 9px; border: 1px solid var(--border2); border-radius: 7px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 10px; font-weight: 600; }
-.invoiced-by-company-chips { margin-bottom: 10px; }
+.invoiced-by-company-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; margin-bottom: 10px; }
+.invoiced-by-company-chips { margin-bottom: 0; }
 .invoiced-by-company-bars { display: grid; gap: 2px; margin-bottom: 12px; }
 .invoiced-by-company-bar { display: grid; grid-template-columns: minmax(120px, .7fr) minmax(140px, 2fr) minmax(110px, .8fr); align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid transparent; border-radius: var(--r-card); background: transparent; color: var(--text); font-size: 11px; text-align: left; }
 .invoiced-by-company-bar:hover { background: var(--panel2); }

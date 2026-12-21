@@ -194,6 +194,79 @@ test('ready publication shows exact coverage and age-bucket rows, verbatim basis
   await expect(panel.getByRole('button', { name: /CSV|Excel|export/i })).toHaveCount(0);
 });
 
+test('visible sort controls default to highest source_rows and exact highest total_text, with allow-listed $orderby on server-backed fields', async ({ page }) => {
+  const mock = await mockPayablesAgeing(page, {
+    coverage: [
+      coverageRow('S001', { basis: 'DOCUMENT', currency: 'EUR', source_rows: 1 }),
+      coverageRow('S001', { basis: 'LOCAL', currency: 'EUR', source_rows: 5 }),
+      coverageRow('S002', { basis: 'DOCUMENT', currency: 'JPY', source_rows: 3 }),
+    ],
+    groups: [
+      groupRow('S001', 'DOCUMENT', 'EUR', 'B0', '9007199254740993.126', 2),
+      groupRow('S001', 'DOCUMENT', 'EUR', 'B1', '100', 10),
+      groupRow('S002', 'DOCUMENT', 'JPY', 'B0', '9.99', 1),
+      groupRow('S002', 'DOCUMENT', 'JPY', 'B1', null, 3),
+    ],
+  });
+  await openPayablesAgeing(page);
+  const panel = page.getByRole('region', { name: 'Payables Ageing report' });
+  const coverageSelect = panel.getByLabel('Sort coverage rows by');
+  await expect(coverageSelect).toHaveValue('source_rows:desc');
+  const coverageTable = panel.getByRole('region', { name: 'Payables Ageing coverage table' });
+  const coverageOrder = () => coverageTable.locator('tbody tr').evaluateAll((rows) => rows.map((row) => `${row.children[0].textContent}|${row.children[1].textContent}|${row.children[2].textContent}`));
+  await expect.poll(coverageOrder).toEqual(['S001|LOCAL|EUR', 'S002|DOCUMENT|JPY', 'S001|DOCUMENT|EUR']);
+  const initialCoverage = mock.requests.find(({ path }) => path.endsWith('/Coverage'));
+  expect(initialCoverage.query.get('$orderby')).toBe('source_rows desc,company_code,basis,currency');
+  const initialGroups = mock.requests.find(({ path }) => path.endsWith('/Groups'));
+  expect(initialGroups.query.get('$orderby')).toBe('company_code,basis,currency,bucket');
+
+  const coverageSort = page.waitForResponse((response) => response.url().includes('/payables-ageing/Coverage?')
+    && new URL(response.url()).searchParams.get('$orderby') === 'company_code,basis,currency');
+  await coverageSelect.selectOption('company_code:asc');
+  await coverageSort;
+  await expect.poll(coverageOrder).toEqual(['S001|DOCUMENT|EUR', 'S001|LOCAL|EUR', 'S002|DOCUMENT|JPY']);
+  const companyCoverage = mock.requests.filter(({ path }) => path.endsWith('/Coverage')).at(-1);
+  expect(companyCoverage.query.get('$skip')).toBe('0');
+  expect(companyCoverage.query.get('expected_version')).toBe('12');
+
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const groupsSelect = panel.getByLabel('Sort age-bucket groups by');
+  await expect(groupsSelect).toHaveValue('total_text:desc');
+  const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
+  const groupOrder = () => groupsTable.locator('tbody tr').evaluateAll((rows) => rows.map((row) => `${row.children[0].textContent}|${row.children[3].textContent}`));
+  await expect.poll(groupOrder).toEqual(['S001|B0', 'S001|B1', 'S002|B0', 'S002|B1']);
+  await groupsSelect.selectOption('total_text:asc');
+  await expect.poll(groupOrder).toEqual(['S002|B0', 'S001|B1', 'S001|B0', 'S002|B1']);
+
+  const lineSort = page.waitForResponse((response) => response.url().includes('/payables-ageing/Groups?')
+    && new URL(response.url()).searchParams.get('$orderby') === 'line_count desc,company_code,basis,currency,bucket');
+  await groupsSelect.selectOption('line_count:desc');
+  await lineSort;
+  await expect.poll(groupOrder).toEqual(['S001|B1', 'S002|B1', 'S001|B0', 'S002|B0']);
+  const lineRead = mock.requests.filter(({ path }) => path.endsWith('/Groups')).at(-1);
+  expect(lineRead.query.get('$skip')).toBe('0');
+  expect(lineRead.query.get('expected_version')).toBe('12');
+
+  const bucketSort = page.waitForResponse((response) => response.url().includes('/payables-ageing/Groups?')
+    && new URL(response.url()).searchParams.get('$orderby') === 'company_code,basis,currency,bucket');
+  await groupsSelect.selectOption('company_code:asc');
+  await bucketSort;
+  await expect.poll(groupOrder).toEqual(['S001|B0', 'S001|B1', 'S002|B0', 'S002|B1']);
+});
+
+test('exact total sorting says it covers loaded rows while more groups remain and clears the note after loading them all', async ({ page }) => {
+  await mockPayablesAgeing(page, { groups: createAgeingGroups(201) });
+  await openPayablesAgeing(page);
+  const panel = page.getByRole('region', { name: 'Payables Ageing report' });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(200);
+  await expect(panel.getByText('Total sorting applies to the 200 loaded group rows; more rows are available with More groups.')).toBeVisible();
+  await panel.getByRole('button', { name: 'More groups' }).click();
+  await expect.poll(() => groupsTable.locator('tbody tr').count()).toBe(201);
+  await expect(panel.getByText(/Total sorting applies to the/)).toHaveCount(0);
+});
+
 test('partial publication shows a missing age basis as pending and does not invent groups for a coverage-only company', async ({ page }) => {
   await mockPayablesAgeing(page, {
     coverage: [

@@ -7,6 +7,8 @@ import {
 } from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
+import SortByControl from '../../custom-sort-control.jsx';
+import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
@@ -19,6 +21,43 @@ const COLUMNS = {
     'retention_held', 'paid', 'still_to_pay', 'reconciliation_verdict', 'awaiting_ledger', 'awaiting_control', 'awaiting_difference',
     'awaiting_verdict', 'retention_ledger', 'retention_control', 'retention_difference', 'retention_verdict', 'contributing_row_keys'],
 };
+const COVERAGE_SORT_OPTIONS = [
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+  { field: 'chain_rows', direction: 'desc', label: 'Chains: highest first' },
+  { field: 'chain_rows', direction: 'asc', label: 'Chains: lowest first' },
+  { field: 'document_rows', direction: 'desc', label: 'Documents: highest first' },
+  { field: 'document_rows', direction: 'asc', label: 'Documents: lowest first' },
+  { field: 'segment_rows', direction: 'desc', label: 'Segments: highest first' },
+  { field: 'segment_rows', direction: 'asc', label: 'Segments: lowest first' },
+];
+const COVERAGE_DEFAULT_SORT = { field: 'company_code', direction: 'asc' };
+const COVERAGE_SORT_FIELDS = ['company_code', 'chain_rows', 'document_rows', 'segment_rows'];
+const COVERAGE_FIELD_TYPES = {
+  company_code: 'text', chain_rows: 'numeric', document_rows: 'numeric', segment_rows: 'numeric',
+  period_from: 'date', period_through: 'date', running_from: 'date', running_through: 'date',
+};
+const COVERAGE_TIE_BREAKERS = [{ field: 'company_code', direction: 'asc' }];
+const GROUP_SORT_OPTIONS = [
+  { field: 'still_to_pay', direction: 'desc', label: 'Still to pay: highest first' },
+  { field: 'still_to_pay', direction: 'asc', label: 'Still to pay: lowest first' },
+  { field: 'certified_period', direction: 'desc', label: 'Certified this period: highest first' },
+  { field: 'certified_period', direction: 'asc', label: 'Certified this period: lowest first' },
+  { field: 'certified_running_total', direction: 'desc', label: 'Certified running total: highest first' },
+  { field: 'certified_running_total', direction: 'asc', label: 'Certified running total: lowest first' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+  { field: 'currency', direction: 'asc', label: 'Currency: A–Z' },
+];
+const GROUP_DEFAULT_SORT = { field: 'still_to_pay', direction: 'desc' };
+const GROUP_SORT_FIELDS = ['still_to_pay', 'certified_period', 'certified_running_total', 'company_code', 'currency'];
+const GROUP_FIELD_TYPES = {
+  still_to_pay: 'amount', certified_period: 'amount', certified_running_total: 'amount',
+  company_code: 'text', currency: 'text',
+};
+const GROUP_TIE_BREAKERS = [
+  { field: 'company_code', direction: 'asc' },
+  { field: 'currency', direction: 'asc' },
+];
+const SORT_FIELDS = { Coverage: COVERAGE_SORT_FIELDS, Groups: GROUP_SORT_FIELDS };
 
 function readPinned(id) {
   try {
@@ -82,22 +121,23 @@ function useAccessibleTotal(companies) {
 
 const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
 
-function listUrl(entity, companies, skip, version, slice) {
+function listUrl(entity, companies, skip, version, slice, sort) {
   const expected = version === null ? '' : `&expected_version=${version}`;
-  const order = entity === 'Coverage' ? 'company_code' : 'company_code,currency';
+  const fallback = entity === 'Coverage' ? 'company_code' : 'company_code,currency';
+  const ties = entity === 'Coverage' ? ['company_code'] : ['company_code', 'currency'];
+  const order = serverOrderBy(sort, SORT_FIELDS[entity], ties) || fallback;
   // A slice is one returned group (company and currency are Groups fields), so
-  // Rows re-queries Groups on the server with a $filter. Without a slice the
-  // URL is exactly as before, and Coverage is never filtered.
+  // Rows re-queries Groups on the server with a $filter. Coverage is never filtered.
   const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
   const filter = slice && entity === 'Groups'
     ? `&$filter=${encodeURIComponent(`company_code eq ${literal(slice.company_code)} and currency eq ${literal(slice.currency)}`)}`
     : '';
   return `${SERVICE}${entity}?companies=${encodeURIComponent(companies)}${expected}`
-    + `&$select=${COLUMNS[entity].join(',')}&$orderby=${order}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
+    + `&$select=${COLUMNS[entity].join(',')}&$orderby=${encodeURIComponent(order)}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
 }
 
-async function readPage(entity, companies, skip, version, signal, slice) {
-  const response = await fetch(listUrl(entity, companies, skip, version, slice), { signal });
+async function readPage(entity, companies, skip, version, signal, slice, sort) {
+  const response = await fetch(listUrl(entity, companies, skip, version, slice, sort), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
@@ -113,16 +153,16 @@ async function readPage(entity, companies, skip, version, signal, slice) {
   return { rows: value, version: rowVersion, more: value.length === PAGE_SIZE };
 }
 
-async function readSnapshot(companies, signal, slice) {
-  let coverage = await readPage('Coverage', companies, 0, null, signal, slice);
+async function readSnapshot(companies, signal, slice, sorts) {
+  let coverage = await readPage('Coverage', companies, 0, null, signal, slice, sorts.Coverage);
   let version = coverage.version;
   let groups;
   if (version !== null) {
-    groups = await readPage('Groups', companies, 0, version, signal, slice);
+    groups = await readPage('Groups', companies, 0, version, signal, slice, sorts.Groups);
   } else {
-    groups = await readPage('Groups', companies, 0, null, signal, slice);
+    groups = await readPage('Groups', companies, 0, null, signal, slice, sorts.Groups);
     version = groups.version;
-    if (version !== null) coverage = await readPage('Coverage', companies, 0, version, signal, slice);
+    if (version !== null) coverage = await readPage('Coverage', companies, 0, version, signal, slice, sorts.Coverage);
   }
   if ((coverage.version !== null && coverage.version !== version)
     || (groups.version !== null && groups.version !== version)) {
@@ -305,10 +345,16 @@ function Page({ view, routeTab = null, onRouteState }) {
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [slice, setSlice] = useState(null);
   const [search, setSearch] = useState('');
+  const [coverageSortChoice, setCoverageSortChoice] = useState(() => sortValue(COVERAGE_DEFAULT_SORT.field, COVERAGE_DEFAULT_SORT.direction));
+  const [groupSortChoice, setGroupSortChoice] = useState(() => sortValue(GROUP_DEFAULT_SORT.field, GROUP_DEFAULT_SORT.direction));
   const [pinned, togglePinned] = usePinned('down-payment-summary');
   const accessibleTotal = useAccessibleTotal(view.companies);
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
+  const coverageSort = parseSortValue(coverageSortChoice, COVERAGE_SORT_OPTIONS, COVERAGE_DEFAULT_SORT);
+  const groupSort = parseSortValue(groupSortChoice, GROUP_SORT_OPTIONS, GROUP_DEFAULT_SORT);
+  const sortKey = `${sortValue(coverageSort.field, coverageSort.direction)}|${sortValue(groupSort.field, groupSort.direction)}`;
+  const sorts = { Coverage: coverageSort, Groups: groupSort };
 
   useEffect(() => {
     const next = routeTabOf(routeTab);
@@ -326,7 +372,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     const controller = new AbortController();
     controllerRef.current = controller;
     setData(null); setError(null); setErrorScope('load'); setLoading(null);
-    readSnapshot(view.companies, controller.signal, slice).then((result) => {
+    readSnapshot(view.companies, controller.signal, slice, sorts).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) {
@@ -338,7 +384,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view, reload, slice]);
+  }, [view, reload, slice, sortKey]);
 
   function handleError(failure, generation = generationRef.current, scope = 'export') {
     if (generation !== generationRef.current) return;
@@ -358,7 +404,8 @@ function Page({ view, routeTab = null, onRouteState }) {
     if (!(coverage ? data.coverageMore : data.groupsMore)) return;
     setLoading(entity); setError(null);
     try {
-      const next = await readPage(entity, view.companies, rows.length, data.version, controller.signal, slice);
+      const next = await readPage(entity, view.companies, rows.length, data.version, controller.signal, slice,
+        coverage ? coverageSort : groupSort);
       if (!controller.signal.aborted) setData((current) => {
         if (!current || current.version !== next.version) return current;
         return coverage
@@ -388,8 +435,12 @@ function Page({ view, routeTab = null, onRouteState }) {
     : `Data version ${data.version}`}</p> : null;
   const tableHint = <p className="dpc-table-hint">On narrow screens, focus each table and use the arrow keys to reach every column.</p>;
   const needle = search.trim().toLowerCase();
-  const shownCoverage = data ? data.coverage.filter((row) => rowMatchesSearch(row, needle)) : [];
-  const shownGroups = data ? data.groups.filter((row) => rowMatchesSearch(row, needle)) : [];
+  const sortedCoverage = data
+    ? sortRows(data.coverage, coverageSort, COVERAGE_FIELD_TYPES, COVERAGE_TIE_BREAKERS) : [];
+  const sortedGroups = data
+    ? sortRows(data.groups, groupSort, GROUP_FIELD_TYPES, GROUP_TIE_BREAKERS) : [];
+  const shownCoverage = sortedCoverage.filter((row) => rowMatchesSearch(row, needle));
+  const shownGroups = sortedGroups.filter((row) => rowMatchesSearch(row, needle));
   const searchActive = needle !== '';
 
   // One status block, rendered at the top of the active panel only (as in
@@ -422,10 +473,24 @@ function Page({ view, routeTab = null, onRouteState }) {
         {tableHint}
         <section className="dpc-section" aria-labelledby="dpc-coverage-heading">
           <div className="dpc-heading"><h2 id="dpc-coverage-heading">Coverage</h2></div>
+          <SortByControl
+            idPrefix="dpc-coverage-sort"
+            label="Sort coverage rows by"
+            value={coverageSortChoice}
+            onChange={setCoverageSortChoice}
+            options={COVERAGE_SORT_OPTIONS}
+          />
           <CoverageTable rows={shownCoverage.slice(0, PAGE_SIZE)} />
         </section>
         <section className="dpc-section" aria-labelledby="dpc-groups-heading">
           <div className="dpc-heading"><h2 id="dpc-groups-heading">Groups by company and currency</h2></div>
+          <SortByControl
+            idPrefix="dpc-groups-sort"
+            label="Sort group rows by"
+            value={groupSortChoice}
+            onChange={setGroupSortChoice}
+            options={GROUP_SORT_OPTIONS}
+          />
           <h3 className="dpc-subheading">Period measures and Certified running total</h3>
           <AmountTable rows={shownGroups.slice(0, PAGE_SIZE)} />
           {shownGroups.length > 0 && <><h3 className="dpc-subheading">Reconciliation diagnostics</h3><p className="dpc-hint">Unavailable controls and differences remain unavailable; they are not zero. Verdicts and contributing source keys are returned diagnostics.</p>
@@ -445,6 +510,13 @@ function Page({ view, routeTab = null, onRouteState }) {
             {data.version !== null && data.coverageMore && <button className="dpc-more" type="button" onClick={() => loadMore('Coverage')} disabled={!!loading}>
               {loading === 'Coverage' ? 'Loading coverage…' : 'More coverage'}</button>}
           </div>
+          <SortByControl
+            idPrefix="dpc-coverage-sort"
+            label="Sort coverage rows by"
+            value={coverageSortChoice}
+            onChange={setCoverageSortChoice}
+            options={COVERAGE_SORT_OPTIONS}
+          />
           <CoverageTable rows={shownCoverage} />
         </section>
         <section className="dpc-section" aria-labelledby="dpc-groups-heading">
@@ -452,6 +524,13 @@ function Page({ view, routeTab = null, onRouteState }) {
             {data.version !== null && data.groupsMore && <button className="dpc-more" type="button" onClick={() => loadMore('Groups')} disabled={!!loading}>
               {loading === 'Groups' ? 'Loading groups…' : 'More groups'}</button>}
           </div>
+          <SortByControl
+            idPrefix="dpc-groups-sort"
+            label="Sort group rows by"
+            value={groupSortChoice}
+            onChange={setGroupSortChoice}
+            options={GROUP_SORT_OPTIONS}
+          />
           <h3 className="dpc-subheading">Period measures and Certified running total</h3>
           <AmountTable rows={shownGroups} />
           {shownGroups.length > 0 && <><h3 className="dpc-subheading">Reconciliation diagnostics</h3><p className="dpc-hint">Unavailable controls and differences remain unavailable; they are not zero. Verdicts and contributing source keys are returned diagnostics.</p>

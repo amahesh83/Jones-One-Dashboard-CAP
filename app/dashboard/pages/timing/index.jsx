@@ -13,6 +13,8 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // counts are never summed here. Exports always cover the full company scope.
 import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
+import SortByControl from '../../custom-sort-control.jsx';
+import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import { parseSlice, serializeSlice } from '../../report-slice.js';
 import styles from './styles.js';
 
@@ -25,6 +27,40 @@ const COLUMNS = {
   Groups: ['version', 'company_code', 'metric_revision', 'definition', 'status', 'measured', 'unknown',
     'ambiguous_invoices', 'median_days', 'exception_count', 'earliest_exception_days', 'latest_exception_days'],
 };
+const COVERAGE_SORT_OPTIONS = [
+  { field: 'source_invoice_count', direction: 'desc', label: 'Source invoices: highest first' },
+  { field: 'source_invoice_count', direction: 'asc', label: 'Source invoices: lowest first' },
+  { field: 'pair_rows', direction: 'desc', label: 'Date-pair rows: highest first' },
+  { field: 'pair_rows', direction: 'asc', label: 'Date-pair rows: lowest first' },
+  { field: 'ambiguous_invoices', direction: 'desc', label: 'Ambiguous invoices: highest first' },
+  { field: 'ambiguous_invoices', direction: 'asc', label: 'Ambiguous invoices: lowest first' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+];
+const COVERAGE_DEFAULT_SORT = { field: 'source_invoice_count', direction: 'desc' };
+const COVERAGE_SORT_FIELDS = ['source_invoice_count', 'pair_rows', 'ambiguous_invoices', 'company_code'];
+const COVERAGE_FIELD_TYPES = {
+  source_invoice_count: 'numeric', pair_rows: 'numeric', ambiguous_invoices: 'numeric', company_code: 'text', loaded_at: 'date',
+};
+const COVERAGE_TIE_BREAKERS = [{ field: 'company_code', direction: 'asc' }];
+const GROUP_SORT_OPTIONS = [
+  { field: 'measured', direction: 'desc', label: 'Measured: highest first' },
+  { field: 'measured', direction: 'asc', label: 'Measured: lowest first' },
+  { field: 'median_days', direction: 'desc', label: 'Median days: highest first' },
+  { field: 'median_days', direction: 'asc', label: 'Median days: lowest first' },
+  { field: 'exception_count', direction: 'desc', label: 'Exceptions: highest first' },
+  { field: 'exception_count', direction: 'asc', label: 'Exceptions: lowest first' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+  { field: 'status', direction: 'asc', label: 'Status: A–Z' },
+];
+const GROUP_DEFAULT_SORT = { field: 'measured', direction: 'desc' };
+const GROUP_SORT_FIELDS = ['measured', 'median_days', 'exception_count', 'company_code', 'status'];
+const GROUP_FIELD_TYPES = {
+  measured: 'numeric', unknown: 'numeric', ambiguous_invoices: 'numeric', median_days: 'amount',
+  exception_count: 'numeric', earliest_exception_days: 'numeric', latest_exception_days: 'numeric',
+  company_code: 'text', status: 'text',
+};
+const GROUP_TIE_BREAKERS = [{ field: 'company_code', direction: 'asc' }];
+const SORT_FIELDS = { Coverage: COVERAGE_SORT_FIELDS, Groups: GROUP_SORT_FIELDS };
 
 function readPinned(id) {
   try {
@@ -87,17 +123,19 @@ function useAccessibleTotal(companies) {
 }
 
 // With no company the URL is unchanged; a slice adds one company predicate.
-function listUrl(entity, companies, skip, version, company) {
+// Sorting is an allow-listed server $orderby with company_code as the stable tie-break.
+function listUrl(entity, companies, skip, version, company, sort) {
   const expected = version === null ? '' : `&expected_version=${version}`;
   const filter = company
     ? `&$filter=${encodeURIComponent(`company_code eq '${String(company).replaceAll("'", "''")}'`)}`
     : '';
+  const order = serverOrderBy(sort, SORT_FIELDS[entity], ['company_code']) || 'company_code';
   return `${SERVICE}${entity}?companies=${encodeURIComponent(companies)}${expected}`
-    + `&$select=${COLUMNS[entity].join(',')}&$orderby=company_code&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
+    + `&$select=${COLUMNS[entity].join(',')}&$orderby=${encodeURIComponent(order)}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
 }
 
-async function readPage(entity, companies, skip, version, signal, company) {
-  const response = await fetch(listUrl(entity, companies, skip, version, company), { signal });
+async function readPage(entity, companies, skip, version, signal, company, sort) {
+  const response = await fetch(listUrl(entity, companies, skip, version, company, sort), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
@@ -113,16 +151,16 @@ async function readPage(entity, companies, skip, version, signal, company) {
   return { rows: value, version: rowVersion, more: value.length === PAGE_SIZE };
 }
 
-async function readSnapshot(companies, signal, company) {
-  let coverage = await readPage('Coverage', companies, 0, null, signal, company);
+async function readSnapshot(companies, signal, company, sorts) {
+  let coverage = await readPage('Coverage', companies, 0, null, signal, company, sorts.Coverage);
   let version = coverage.version;
   let groups;
   if (version !== null) {
-    groups = await readPage('Groups', companies, 0, version, signal, company);
+    groups = await readPage('Groups', companies, 0, version, signal, company, sorts.Groups);
   } else {
-    groups = await readPage('Groups', companies, 0, null, signal, company);
+    groups = await readPage('Groups', companies, 0, null, signal, company, sorts.Groups);
     version = groups.version;
-    if (version !== null) coverage = await readPage('Coverage', companies, 0, version, signal, company);
+    if (version !== null) coverage = await readPage('Coverage', companies, 0, version, signal, company, sorts.Coverage);
   }
   if ((coverage.version !== null && coverage.version !== version)
     || (groups.version !== null && groups.version !== version)) {
@@ -350,11 +388,17 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [slice, setSlice] = useState(() => sliceFromRoute(routeSlice));
   const [selectedRow, setSelectedRow] = useState(null);
   const [search, setSearch] = useState('');
+  const [coverageSortChoice, setCoverageSortChoice] = useState(() => sortValue(COVERAGE_DEFAULT_SORT.field, COVERAGE_DEFAULT_SORT.direction));
+  const [groupSortChoice, setGroupSortChoice] = useState(() => sortValue(GROUP_DEFAULT_SORT.field, GROUP_DEFAULT_SORT.direction));
   const [pinned, togglePinned] = usePinned('invoice-timing');
   const accessibleTotal = useAccessibleTotal(view.companies);
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
   const lastRouteRef = useRef({ tab: routeTabOf(routeTab), slice: routeSlice ?? null });
+  const coverageSort = parseSortValue(coverageSortChoice, COVERAGE_SORT_OPTIONS, COVERAGE_DEFAULT_SORT);
+  const groupSort = parseSortValue(groupSortChoice, GROUP_SORT_OPTIONS, GROUP_DEFAULT_SORT);
+  const sortKey = `${sortValue(coverageSort.field, coverageSort.direction)}|${sortValue(groupSort.field, groupSort.direction)}`;
+  const sorts = { Coverage: coverageSort, Groups: groupSort };
 
   useEffect(() => {
     const nextTab = routeTabOf(routeTab);
@@ -372,7 +416,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     const controller = new AbortController();
     controllerRef.current = controller;
     setData(null); setError(null); setLoading(null);
-    readSnapshot(view.companies, controller.signal, slice?.company_code ?? null).then((result) => {
+    readSnapshot(view.companies, controller.signal, slice?.company_code ?? null, sorts).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) {
@@ -384,7 +428,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view, reload, slice?.company_code]);
+  }, [view, reload, slice?.company_code, sortKey]);
 
   function handleError(failure, generation = generationRef.current) {
     if (generation !== generationRef.current) return;
@@ -404,7 +448,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     if (!(coverage ? data.coverageMore : data.groupsMore)) return;
     setLoading(entity); setError(null);
     try {
-      const next = await readPage(entity, view.companies, rows.length, data.version, controller.signal, slice?.company_code ?? null);
+      const next = await readPage(entity, view.companies, rows.length, data.version, controller.signal,
+        slice?.company_code ?? null, coverage ? coverageSort : groupSort);
       if (!controller.signal.aborted) setData((current) => {
         if (!current || current.version !== next.version) return current;
         return coverage
@@ -477,8 +522,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     row.source_invoice_count, row.pair_rows, row.unknown, row.measured, row.ambiguous_invoices,
     row.median_days, row.exception_count, row.earliest_exception_days, row.latest_exception_days,
   ].some((value) => String(value ?? '').toLowerCase().includes(needle));
-  const shownCoverage = data ? data.coverage.filter(matches) : [];
-  const shownGroups = data ? data.groups.filter(matches) : [];
+  const sortedCoverage = data
+    ? sortRows(data.coverage, coverageSort, COVERAGE_FIELD_TYPES, COVERAGE_TIE_BREAKERS) : [];
+  const sortedGroups = data
+    ? sortRows(data.groups, groupSort, GROUP_FIELD_TYPES, GROUP_TIE_BREAKERS) : [];
+  const shownCoverage = sortedCoverage.filter(matches);
+  const shownGroups = sortedGroups.filter(matches);
 
   const coverageSection = (showMore) => (
     <section className="invoice-timing-section" aria-labelledby="invoice-timing-coverage-heading">
@@ -486,6 +535,13 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         {showMore && data.version !== null && data.coverageMore && <button className="invoice-timing-more" type="button"
           onClick={() => loadMore('Coverage')} disabled={!!loading}>{loading === 'Coverage' ? 'Loading coverage…' : 'More coverage'}</button>}
       </div>
+      <SortByControl
+        idPrefix="timing-coverage-sort"
+        label="Sort coverage rows by"
+        value={coverageSortChoice}
+        onChange={setCoverageSortChoice}
+        options={COVERAGE_SORT_OPTIONS}
+      />
       <CoverageTable rows={shownCoverage} onOpenRow={setSelectedRow}
         emptyMessage={data.coverage.length > 0 && needle ? 'No loaded coverage rows match this loaded-row search.' : undefined} />
     </section>
@@ -496,6 +552,13 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         {showMore && data.version !== null && data.groupsMore && <button className="invoice-timing-more" type="button"
           onClick={() => loadMore('Groups')} disabled={!!loading}>{loading === 'Groups' ? 'Loading results…' : 'More results'}</button>}
       </div>
+      <SortByControl
+        idPrefix="timing-groups-sort"
+        label="Sort results rows by"
+        value={groupSortChoice}
+        onChange={setGroupSortChoice}
+        options={GROUP_SORT_OPTIONS}
+      />
       <GroupsTable rows={shownGroups} onOpenRow={setSelectedRow}
         emptyMessage={data.groups.length > 0 && needle ? 'No loaded result rows match this loaded-row search.' : undefined} />
     </section>
@@ -667,7 +730,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       filterBar={slice ? (
         <span className="invoice-timing-slice-note">Rows were re-queried on the server with a company filter for coverage and results. Clear the slice to restore the full scope.</span>
       ) : null}
-      chart={data ? coverageChart(data.coverage, slice, applySlice) : undefined}
+      chart={data ? coverageChart(sortedCoverage, slice, applySlice) : undefined}
       figure={figure}
       resultCount={resultCount}
       exportAction={exportAction}

@@ -50,7 +50,32 @@ async function mockDpc(page, options = {}) {
         const currency = /currency eq '((?:[^']|'')*)'/.exec(filter)?.[1]?.replaceAll("''", "'");
         return (!company || row.company_code === company) && (!currency || row.currency === currency);
       });
-      const result = { json: { value: filtered.map((row) => ({ ...row, version: currentVersion })).slice(skip, skip + Number(query.get('$top') ?? 200)) } };
+      let ordered = filtered;
+      if (options.applyOrder) {
+        const clauses = (query.get('$orderby') ?? '').split(',').filter(Boolean).map((token) => {
+          const [field, ...rest] = token.trim().split(/\s+/);
+          return { field, direction: rest.includes('desc') ? 'desc' : 'asc' };
+        });
+        const numeric = (value) => typeof value === 'number' || /^-?\d+(?:\.\d+)?$/.test(String(value ?? ''));
+        const compare = (leftRow, rightRow, clause) => {
+          const a = leftRow?.[clause.field]; const b = rightRow?.[clause.field];
+          const aMissing = a === null || a === undefined || a === '';
+          const bMissing = b === null || b === undefined || b === '';
+          if (aMissing || bMissing) return aMissing && bMissing ? 0 : (aMissing ? 1 : -1);
+          const compared = numeric(a) && numeric(b)
+            ? (Number(a) === Number(b) ? 0 : (Number(a) < Number(b) ? -1 : 1))
+            : String(a).localeCompare(String(b), 'en', { numeric: true });
+          return clause.direction === 'desc' ? -compared : compared;
+        };
+        ordered = [...filtered].sort((left, right) => {
+          for (const clause of clauses) {
+            const compared = compare(left, right, clause);
+            if (compared !== 0) return compared;
+          }
+          return 0;
+        });
+      }
+      const result = { json: { value: ordered.map((row) => ({ ...row, version: currentVersion })).slice(skip, skip + Number(query.get('$top') ?? 200)) } };
       if (holdPage) { try { return await route.fulfill(result); } catch { return; } }
       return route.fulfill(result);
     }
@@ -277,6 +302,59 @@ test('a group with blank or whitespace-only company or currency does not slice r
   await expect(blankBars.first()).toHaveAttribute('aria-pressed', 'false');
   expect(mock.requests.filter(({ query }) => query.get('$filter'))).toHaveLength(0);
   await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' }).getByRole('row', { name: /S001 EUR/ })).toBeVisible();
+});
+
+test('visible sort controls default to company A–Z coverage and highest still_to_pay groups with allow-listed $orderby', async ({ page }) => {
+  const coverage = [
+    coverageRow('S002', { chain_rows: 9 }),
+    coverageRow('S001', { chain_rows: 2 }),
+  ];
+  const groups = [
+    groupRow('S002', 'JPY', { still_to_pay: '5.000000', certified_period: '300.000000' }),
+    groupRow('S001', 'EUR', { still_to_pay: '50.000000', certified_period: '10.000000' }),
+    groupRow('S001', 'USD', { still_to_pay: '-1.000000', certified_period: '20.000000' }),
+  ];
+  const mock = await mockDpc(page, { coverage, groups, applyOrder: true });
+  await openDpc(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+  const coverageSelect = panel.getByLabel('Sort coverage rows by');
+  const groupsSelect = panel.getByLabel('Sort group rows by');
+  await expect(coverageSelect).toHaveValue('company_code:asc');
+  await expect(groupsSelect).toHaveValue('still_to_pay:desc');
+  const coverageTable = panel.getByRole('region', { name: 'Down Payment Chains coverage table' });
+  const coverageOrder = () => coverageTable.locator('tbody tr th').allTextContents();
+  await expect.poll(coverageOrder).toEqual(['S001', 'S002']);
+  const amounts = panel.getByRole('region', { name: 'Down Payment Chains amounts table' });
+  const diagnostics = panel.getByRole('region', { name: 'Down Payment Chains reconciliation diagnostics table' });
+  const groupOrder = (table) => table.locator('tbody tr').evaluateAll((rows) => rows.map((row) => `${row.children[0].textContent}|${row.children[1].textContent}`));
+  await expect.poll(() => groupOrder(amounts)).toEqual(['S001|EUR', 'S002|JPY', 'S001|USD']);
+  await expect.poll(() => groupOrder(diagnostics)).toEqual(['S001|EUR', 'S002|JPY', 'S001|USD']);
+  const reads = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
+  expect(reads[0].query.get('$orderby')).toBe('company_code');
+  expect(reads[1].query.get('$orderby')).toBe('still_to_pay desc,company_code,currency');
+
+  const sortRequest = (entity, orderby) => page.waitForResponse((response) => response.url().includes(`/odata/v4/down-payment-chains/${entity}?`)
+    && new URL(response.url()).searchParams.get('$orderby') === orderby);
+  const groupAsc = sortRequest('Groups', 'certified_period,company_code,currency');
+  await groupsSelect.selectOption('certified_period:asc');
+  await groupAsc;
+  await expect.poll(() => groupOrder(amounts)).toEqual(['S001|EUR', 'S001|USD', 'S002|JPY']);
+  const groupAscRead = mock.requests.filter(({ path }) => path.endsWith('/Groups')).at(-1);
+  expect(groupAscRead.query.get('$skip')).toBe('0');
+  expect(groupAscRead.query.get('expected_version')).toBe('11');
+
+  const coverageSort = sortRequest('Coverage', 'chain_rows desc,company_code');
+  await coverageSelect.selectOption('chain_rows:desc');
+  await coverageSort;
+  await expect.poll(coverageOrder).toEqual(['S002', 'S001']);
+  const coverageRead = mock.requests.filter(({ path }) => path.endsWith('/Coverage')).at(-1);
+  expect(coverageRead.query.get('$skip')).toBe('0');
+  expect(coverageRead.query.get('expected_version')).toBeNull();
+
+  const currencySort = sortRequest('Groups', 'currency,company_code');
+  await groupsSelect.selectOption('currency:asc');
+  await currencySort;
+  await expect.poll(() => groupOrder(amounts)).toEqual(['S001|EUR', 'S002|JPY', 'S001|USD']);
 });
 
 test('Down Payment Chains target report shell: back link, question, document currency, coverage, loaded search, figure and Continue exploring', async ({ page }) => {

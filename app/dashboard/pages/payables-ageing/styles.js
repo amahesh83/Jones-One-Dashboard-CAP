@@ -21,6 +21,7 @@
 .payables-ageing-table .amount { text-align: right; font-variant-numeric: tabular-nums; }
 .payables-ageing-status, .payables-ageing-error { color: var(--text-muted-strong); font-size: 11px; line-height: 1.55; }
 .payables-ageing-error { color: var(--error-text); }
+.payables-ageing-sort-note { margin: 0 0 7px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
 .payables-ageing-error button, .payables-ageing-more { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 600; }
 .payables-ageing-error button:hover, .payables-ageing-more:hover:not(:disabled) { border-color: var(--accent); }
 .payables-ageing-more:disabled { cursor: not-allowed; opacity: 0.7; }

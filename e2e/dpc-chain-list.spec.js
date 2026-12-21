@@ -117,7 +117,7 @@ test('Chain rows keep their identity, separate measures, version and version-pin
   expect(reads[0].query.get('expected_version')).toBeNull();
   expect(reads[0].query.get('$top')).toBe('200');
   expect(reads[0].query.get('$skip')).toBe('0');
-  expect(reads[0].query.get('$orderby')).toBe('company_code,currency,chain_id');
+  expect(reads[0].query.get('$orderby')).toBe('still_to_pay desc,company_code,currency,chain_id');
   expect(reads[0].query.get('$select')).toContain('chain_id');
   expect(reads[0].query.get('$select')).not.toContain('vendor_name');
   expect(reads[0].query.get('$select')).not.toContain('company_name');
@@ -296,6 +296,55 @@ test('a chain with blank or whitespace-only company or currency does not slice r
   await expect(blankBars.first()).toHaveAttribute('aria-pressed', 'false');
   expect(mock.requests.filter(({ query }) => query.get('$filter'))).toHaveLength(0);
   await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
+});
+
+test('visible sort control defaults to exact highest still_to_pay first and switches with allow-listed $orderby', async ({ page }) => {
+  const firstRows = [
+    chain('S002', 'JPY', 'C300', { still_to_pay: '9007199254740992.999', certified_period: '5.000000' }),
+    chain('S001', 'EUR', 'C100', { still_to_pay: '9007199254740993.126', certified_period: '10.000000' }),
+    chain('S001', 'EUR', 'C101', { still_to_pay: '9007199254740993.125', certified_period: '300.000000' }),
+  ];
+  const mock = await mockChains(page, { firstRows });
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  const select = panel.getByLabel('Sort chains by');
+  await expect(select).toHaveValue('still_to_pay:desc');
+  await expect(select).toHaveAttribute('id', 'dpc-chain-list-sort-sort');
+  const table = panel.getByRole('region', { name: 'Down Payment Chain List table' });
+  const chainOrder = () => table.locator('tbody tr td:nth-child(3)').allTextContents();
+  await expect.poll(chainOrder).toEqual(['C100', 'C101', 'C300']);
+  const reads = mock.requests.filter(({ path }) => path.endsWith('/Chains'));
+  expect(reads[0].query.get('$orderby')).toBe('still_to_pay desc,company_code,currency,chain_id');
+
+  const sortRequest = (orderby) => page.waitForResponse((response) => response.url().includes('/odata/v4/down-payment-chains/Chains?')
+    && new URL(response.url()).searchParams.get('$orderby') === orderby);
+  const asc = sortRequest('still_to_pay,company_code,currency,chain_id');
+  await select.selectOption('still_to_pay:asc');
+  await asc;
+  await expect.poll(chainOrder).toEqual(['C300', 'C101', 'C100']);
+  const ascRead = mock.requests.filter(({ path }) => path.endsWith('/Chains')).at(-1);
+  expect(ascRead.query.get('$skip')).toBe('0');
+  expect(ascRead.query.get('expected_version')).toBeNull();
+
+  const certified = sortRequest('certified_period desc,company_code,currency,chain_id');
+  await select.selectOption('certified_period:desc');
+  await certified;
+  await expect.poll(chainOrder).toEqual(['C101', 'C100', 'C300']);
+
+  const company = sortRequest('company_code,currency,chain_id');
+  await select.selectOption('company_code:asc');
+  await company;
+  await expect.poll(chainOrder).toEqual(['C100', 'C101', 'C300']);
+
+  const currency = sortRequest('currency,company_code,chain_id');
+  await select.selectOption('currency:asc');
+  await currency;
+  await expect.poll(chainOrder).toEqual(['C100', 'C101', 'C300']);
+
+  const chainId = sortRequest('chain_id,company_code,currency');
+  await select.selectOption('chain_id:asc');
+  await chainId;
+  await expect.poll(chainOrder).toEqual(['C100', 'C101', 'C300']);
 });
 
 test('Down Payment Chain List target report shell: back link, question, document currency, coverage, loaded search, figure and Continue exploring', async ({ page }) => {

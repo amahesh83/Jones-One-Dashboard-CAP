@@ -40,7 +40,31 @@ async function mockTiming(page, options = {}) {
       const scoped = selected === 'all' ? source : source.filter((row) => selected.split(',').includes(row.company_code));
       const companyFilter = /company_code eq '([^']*)'/.exec(query.get('$filter') ?? '');
       const sliced = companyFilter ? scoped.filter((row) => row.company_code === companyFilter[1].replaceAll("''", "'")) : scoped;
-      const result = { json: { value: sliced.map((row) => ({ ...row, version: currentVersion })).slice(skip, skip + Number(query.get('$top') ?? 200)) } };
+      let ordered = sliced;
+      if (options.applyOrder) {
+        const clauses = (query.get('$orderby') ?? '').split(',').filter(Boolean).map((token) => {
+          const [field, ...rest] = token.trim().split(/\s+/);
+          return { field, direction: rest.includes('desc') ? 'desc' : 'asc' };
+        });
+        const numeric = (value) => typeof value === 'number' || /^-?\d+(?:\.\d+)?$/.test(String(value ?? ''));
+        const compareValue = (a, b, clause) => {
+          const aMissing = a === null || a === undefined || a === '';
+          const bMissing = b === null || b === undefined || b === '';
+          if (aMissing || bMissing) return aMissing && bMissing ? 0 : (aMissing ? 1 : -1);
+          const compared = numeric(a) && numeric(b)
+            ? (Number(a) === Number(b) ? 0 : (Number(a) < Number(b) ? -1 : 1))
+            : String(a).localeCompare(String(b), 'en', { numeric: true });
+          return clause.direction === 'desc' ? -compared : compared;
+        };
+        ordered = [...sliced].sort((left, right) => {
+          for (const clause of clauses) {
+            const compared = compareValue(left?.[clause.field], right?.[clause.field], clause);
+            if (compared !== 0) return compared;
+          }
+          return 0;
+        });
+      }
+      const result = { json: { value: ordered.map((row) => ({ ...row, version: currentVersion })).slice(skip, skip + Number(query.get('$top') ?? 200)) } };
       if (holdPage) { try { return await route.fulfill(result); } catch { return; } }
       return route.fulfill(result);
     }
@@ -325,6 +349,56 @@ test('Invoice Timing load-more under a company slice keeps $filter and pinning f
     expect(query.get('$filter')).toContain("company_code eq 'S001'");
     expect(query.get('expected_version')).toBe('11');
   }
+});
+
+test('visible sort controls default to highest counts and use allow-listed $orderby with nulls last on client re-sort', async ({ page }) => {
+  const coverage = [
+    coverageRow('S001', { source_invoice_count: 5, pair_rows: 100, ambiguous_invoices: 5 }),
+    coverageRow('S002', { source_invoice_count: 9, pair_rows: 2, ambiguous_invoices: 50 }),
+  ];
+  const groups = [
+    groupRow('S001', { measured: 3, median_days: '10.0', exception_count: 2 }),
+    groupRow('S002', { measured: 9, median_days: null, exception_count: 7 }),
+  ];
+  const mock = await mockTiming(page, { coverage, groups, applyOrder: true });
+  await openTiming(page);
+  const panel = page.getByRole('region', { name: 'Invoice Timing report' });
+  const coverageSelect = panel.getByLabel('Sort coverage rows by');
+  const groupsSelect = panel.getByLabel('Sort results rows by');
+  await expect(coverageSelect).toHaveValue('source_invoice_count:desc');
+  await expect(groupsSelect).toHaveValue('measured:desc');
+  const coverageTable = panel.getByRole('region', { name: 'Invoice Timing coverage table' });
+  const resultsTable = panel.getByRole('region', { name: 'Invoice Timing results table' });
+  const companyOrder = (table) => table.locator('tbody tr th').allTextContents();
+  await expect.poll(() => companyOrder(coverageTable)).toEqual(['S002', 'S001']);
+  await expect.poll(() => companyOrder(resultsTable)).toEqual(['S002', 'S001']);
+  const initial = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
+  expect(initial[0].query.get('$orderby')).toBe('source_invoice_count desc,company_code');
+  expect(initial[1].query.get('$orderby')).toBe('measured desc,company_code');
+
+  const sortRequest = (entity, orderby) => page.waitForResponse((response) => response.url().includes(`/odata/v4/invoice-timing/${entity}?`)
+    && new URL(response.url()).searchParams.get('$orderby') === orderby);
+  const pairSort = sortRequest('Coverage', 'pair_rows desc,company_code');
+  await coverageSelect.selectOption('pair_rows:desc');
+  await pairSort;
+  await expect.poll(() => companyOrder(coverageTable)).toEqual(['S001', 'S002']);
+  const pairRead = mock.requests.filter(({ path }) => path.endsWith('/Coverage')).at(-1);
+  expect(pairRead.query.get('$skip')).toBe('0');
+  expect(pairRead.query.get('expected_version')).toBeNull();
+
+  const medianSort = sortRequest('Groups', 'median_days,company_code');
+  await groupsSelect.selectOption('median_days:asc');
+  await medianSort;
+  await expect.poll(() => companyOrder(resultsTable)).toEqual(['S001', 'S002']);
+  await expect(resultsTable.getByRole('row', { name: /S002 .* Not available/ })).toBeVisible();
+  const medianRead = mock.requests.filter(({ path }) => path.endsWith('/Groups')).at(-1);
+  expect(medianRead.query.get('$skip')).toBe('0');
+  expect(medianRead.query.get('expected_version')).toBe('11');
+
+  const companySort = sortRequest('Groups', 'company_code');
+  await groupsSelect.selectOption('company_code:asc');
+  await companySort;
+  await expect.poll(() => companyOrder(resultsTable)).toEqual(['S001', 'S002']);
 });
 
 test('Invoice Timing target report shell: back link, question, snapshot coverage, chart, loaded search and Continue exploring', async ({ page }) => {

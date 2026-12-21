@@ -77,7 +77,18 @@ test('a published group and chain expose every contributing key through the serv
   assert.deepEqual(groupKeys.map((row) => row.row_key).sort(), [...group.contributing_row_keys].sort());
 
   const chain = calculated.chains.find((row) => row.chain === '10');
+  const [publishedChain] = await db.run(cds.ql.SELECT.from('jod.mart.DpcChains')
+    .where({ version: staged.version, company_code: 'S003', currency: 'EUR', chain_id: '10' }));
+  assert.equal(publishedChain.contributing_row_keys, null, 'the bounded chain string field is not truncated; child rows carry the full list');
   const chainKeys = await readAllKeys('ChainKeys');
   assert.deepEqual(chainKeys.filter((row) => row.chain_id === '10').map((row) => row.row_key).sort(),
     [...chain.contributing_row_keys].sort());
+});
+
+test('DPC staging refuses a stored chain key row that is missing from the calculated result', async () => {
+  const { load_id, source_counts, calculated } = await buildLargeGroup();
+  await db.run(cds.ql.DELETE.from('jod.core.DpcChainKeys').where({
+    load_id, company_code: 'S003', currency: 'EUR', chain_id: '10', row_key: calculated.chains.find((row) => row.chain === '10').contributing_row_keys[0],
+  }));
+  await assert.rejects(stageDpc(db, load_id, { ...calculated, windows, source_counts }), /chain contributing row keys/);
 });

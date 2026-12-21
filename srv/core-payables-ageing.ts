@@ -303,8 +303,22 @@ export async function buildPayablesAgeingFromLoad(
     const reversalDate = reversedBy.get(headerKey);
     if (reversalDate !== undefined && reversalDate.date <= asOf) open = false;
     if (reversalHeaders.has(headerKey)) open = false;
-    const itemState = open ? 'OPEN' : 'CLEARED';
 
+    // Standard SAP special G/L items are shown separately, never counted in the normal payable
+    // ageing (FBL1N rule, owner decision 33). They are not Jones down-payment chains: those are
+    // the /SAPPCE DPC tables and their own measure (docs/measures/down-payment-chains.md).
+    if (!sapBlank(item.UMSKZ)) {
+      if (open) {
+        const key = `${company}\0${documentCurrency}`;
+        const current = specialGl.get(key) ?? { company_code: company, currency: documentCurrency, items: 0, amount: parseDecimal('0') };
+        current.items += 1;
+        current.amount = addDecimal(current.amount, parseDecimal(documentAmount));
+        specialGl.set(key, current);
+      }
+      continue;
+    }
+
+    const itemState = open ? 'OPEN' : 'CLEARED';
     const documentKey = `${String(item.GJAHR)}${String(item.BELNR)}`;
     if (documentKey.length > 20) throw new Error('Payables ageing keys exceed CORE storage width');
     const lineKey = String(item.BUZEI);
@@ -325,14 +339,6 @@ export async function buildPayablesAgeingFromLoad(
       if (open) current.open_rows += 1;
       else current.cleared_rows += 1;
       coverage.set(key, current);
-    }
-
-    if (open && !sapBlank(item.UMSKZ)) {
-      const key = `${company}\0${documentCurrency}`;
-      const current = specialGl.get(key) ?? { company_code: company, currency: documentCurrency, items: 0, amount: parseDecimal('0') };
-      current.items += 1;
-      current.amount = addDecimal(current.amount, parseDecimal(documentAmount));
-      specialGl.set(key, current);
     }
   }
 

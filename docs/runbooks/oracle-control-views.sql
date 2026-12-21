@@ -82,5 +82,18 @@ CREATE VIEW <REF>.CTL_LIFECYCLE AS (
 -- map: company_code=BUKRS, category=CATEGORY, dimension=DIM, status=STATUS, currency=CCY, lines=LINES, total=AMOUNT
 -- Note: a deleted line carries its net here (status CANCELLED), not what was consumed.
 
+-- payables_ageing: normal vendor items only (KIND = 'NORMAL'), summed per company, basis and currency for FBL1N.
+CREATE VIEW <REF>.CTL_PAYABLES AS (
+  SELECT BUKRS, BASIS, CCY, SUM(ITEMS) AS ITEMS, SUM(AMOUNT) AS AMOUNT
+  FROM <REF>.EXP_PAYABLES_AGEING WHERE KIND = 'NORMAL' GROUP BY BUKRS, BASIS, CCY);
+-- map CTL_PAYABLES to payables_ageing (company_code=BUKRS, basis=BASIS, currency=CCY, lines=ITEMS, total=AMOUNT);
+-- EXP_PAYABLES_AGEING is materialized for one fixed AS_OF, so rebuild it for the run's key date first.
+
+-- payables_ageing special G/L: standard SAP special G/L items shown separately, for a manual check against the
+-- special_gl_item DataNote (not a run control; they are not part of the normal payable total and not Jones DPC chains).
+CREATE VIEW <REF>.CTL_PAYABLES_SPECIAL AS (
+  SELECT BUKRS, BASIS, CCY, SUM(ITEMS) AS ITEMS, SUM(AMOUNT) AS AMOUNT
+  FROM <REF>.EXP_PAYABLES_AGEING WHERE KIND = 'SPECIAL_GL' GROUP BY BUKRS, BASIS, CCY);
+
 -- Clean-up when the test is over:
--- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP VIEW <REF>.CTL_ALLOC; DROP VIEW <REF>.CTL_LIFECYCLE;
+-- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP VIEW <REF>.CTL_ALLOC; DROP VIEW <REF>.CTL_LIFECYCLE; DROP VIEW <REF>.CTL_PAYABLES; DROP VIEW <REF>.CTL_PAYABLES_SPECIAL;

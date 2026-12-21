@@ -246,21 +246,38 @@ test('partial payment: the cleared part is excluded and the residual open item i
     [['DOCUMENT', 'S001', 'EUR', 2, 1, 1, 1, 0]]);
 });
 
-test('special G/L items stay in the balance and are counted in DataNotes as BUCKET', async () => {
+test('standard SAP special G/L items are excluded from normal payable ageing and counted in DataNotes', async () => {
   const db = await database();
   const load_id = await seedLoad(db, {
-    headers: [{ BELNR: 'SP1', BUDAT: '20250610' }],
-    open: [{ BELNR: 'SP1', UMSKZ: 'A', WRBTR: '50.00', DMBTR: '50.00' }],
+    companies: [{ BUKRS: 'S001', WAERS: 'EUR' }, { BUKRS: 'S002', WAERS: 'EUR' }],
+    headers: [
+      { BUKRS: 'S001', BELNR: 'NORM1', BUDAT: '20250601' },
+      { BUKRS: 'S002', BELNR: 'SP1', BUDAT: '20250610' },
+    ],
+    open: [
+      { BUKRS: 'S001', BELNR: 'NORM1', WRBTR: '100.00', DMBTR: '100.00' },
+      { BUKRS: 'S002', BELNR: 'SP1', UMSKZ: 'A', SHKZG: 'H', WRBTR: '50.00', DMBTR: '50.00' },
+    ],
   });
   const publication = await build(db, load_id);
-  assert.deepEqual(groupsOf(publication), [['S001', 'EUR', '0-30', '50.00', 1]]);
+  assert.deepEqual(publication.groups.map((group) => [
+    group.basis, group.company_code, group.currency, group.bucket, group.total_text, group.line_count,
+  ]), [
+    ['DOCUMENT', 'S001', 'EUR', '0-30', '100.00', 1],
+    ['LOCAL', 'S001', 'EUR', '0-30', '100.00', 1],
+  ]);
+  assert.deepEqual(coverageOf(publication), [
+    ['DOCUMENT', 'S001', 'EUR', 1, 1, 0, 1, 0],
+    ['LOCAL', 'S001', 'EUR', 1, 1, 0, 1, 0],
+  ]);
+  assert.equal(JSON.stringify(publication).includes('S002'), false, 'a company with only a special G/L item has no payable group or coverage');
   const notes = await db.run(SELECT.from('jod.core.DataNotes').where({
     load_id, measure: 'payables-ageing', reason: 'special_gl_item',
   }));
   assert.equal(notes.length, 1);
   const [note] = notes;
   assert.deepEqual([note.company_code, note.table_name, note.field_name, note.outcome, note.items, note.currency_document],
-    ['S001', 'BSIK/BSAK', 'UMSKZ', 'BUCKET', 1, 'EUR']);
+    ['S002', 'BSIK/BSAK', 'UMSKZ', 'BUCKET', 1, 'EUR']);
   assert.equal(Number(note.amount_document), 50);
 });
 
@@ -436,6 +453,33 @@ test('staging refuses a group without coverage and empty CORE with non-empty exp
     { company_code: 'S001', period: 'ALL', basis: 'DOCUMENT', currency: 'EUR', lines: 1, total: '100.00' },
   ]), /CORE is empty while source control totals are present/);
   assert.equal((await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'payables-ageing' }))).length, 0);
+});
+
+test('an explicitly controlled empty population stages checked only when every expected group is zero', async () => {
+  const db = await database();
+  const emptyLoad = await seedLoad(db, { headers: [], open: [], cleared: [] });
+  await build(db, emptyLoad);
+  const zeroExpected = [
+    { company_code: 'S001', period: 'ALL', basis: 'DOCUMENT', currency: 'EUR', lines: 0, total: '0' },
+    { company_code: 'S001', period: 'ALL', basis: 'LOCAL', currency: 'EUR', lines: 0, total: '0.00' },
+    { company_code: 'S002', period: 'ALL', basis: 'DOCUMENT', currency: 'EUR', lines: 0, total: '-0.0' },
+  ];
+  const staged = await stagePayablesAgeingFromSource(db, emptyLoad, zeroExpected);
+  assert.deepEqual([staged.status, staged.version], ['checked', 1]);
+  const markers = await db.run(SELECT.from('jod.mart.ControlTotals').where({ measure: 'payables-ageing', version: staged.version }));
+  assert.deepEqual(markers.map((row) => [row.company_code, row.basis, row.currency, Number(row.lines), Number(row.total)])
+    .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))), [
+    ['S001', 'DOCUMENT', 'EUR', 0, 0],
+    ['S001', 'LOCAL', 'EUR', 0, 0],
+    ['S002', 'DOCUMENT', 'EUR', 0, 0],
+  ]);
+
+  const badLoad = await seedLoad(db, { headers: [], open: [], cleared: [] });
+  await build(db, badLoad);
+  await assert.rejects(stagePayablesAgeingFromSource(db, badLoad, [
+    { company_code: 'S001', period: 'ALL', basis: 'DOCUMENT', currency: 'EUR', lines: 0, total: '0.01' },
+  ]), /CORE is empty while source control totals are present/);
+  assert.equal((await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'payables-ageing' }))).length, 1);
 });
 
 test('blank currency, blank amount and unknown SHKZG stop with named RunProblems; zero open rows stay in coverage', async () => {

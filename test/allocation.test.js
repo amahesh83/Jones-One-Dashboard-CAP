@@ -204,11 +204,22 @@ function assertNoKeysOrSharesLeak(message) {
   }
 }
 
-test('an individual zero weight in an otherwise positive split refuses with the aggregate diagnostic only', async (t) => {
+test('an individual zero weight in an otherwise positive active split is allowed and listed', async (t) => {
   const { db, load_id } = await purchasingEkkn(t, { set: { MENGE: '0.000' }, zekkn: '01' });
-  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
-  assert.equal(error.message, 'Allocation: 1 PO line(s) in company S001 has an account line with no positive quantity share (QUANTITY split; rows positive 2 / zero 1 / negative 0 / blank 0; total weight positive; line conservation true)');
-  assertNoKeysOrSharesLeak(error.message);
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+  const rows = built.lines.filter((r) => r.document_key === '4500000001' && r.line_key === '00010');
+  const amounts = (basis) => rows.filter((r) => r.basis === basis)
+    .sort((a, b) => a.account_line.localeCompare(b.account_line)).map((r) => [r.account_line, r.amount]);
+  assert.deepEqual(amounts('DOCUMENT'), [['01', '0.000'], ['02', '50.063'], ['03', '50.062']]);
+  assert.deepEqual(amounts('LOCAL'), [['01', '0'], ['02', '500'], ['03', '500']]);
+  assert.deepEqual(built.coverage.filter((c) => c.company_code === 'S001')
+    .map(({ source_line_count, account_row_count }) => [source_line_count, account_row_count]), [[5, 6]]);
+  const ledgerNotes = await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id, measure: 'allocation', reason: 'zero_share_assignment' }));
+  assert.deepEqual(ledgerNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
+    [['S001', 'zero_share_assignment', 1]]);
+  for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
 });
 
 test('an all-zero split refuses with the aggregate diagnostic at the VALUE fallback', async (t) => {
@@ -570,7 +581,7 @@ test('a blank share on a proven zero value line still refuses via the named blan
     ['S001', 'MENGE', '4500000002', '00010-01']);
 });
 
-test('a non-deleted line with zero net history still refuses', async (t) => {
+test('a non-deleted line with zero net history is allowed by the weight rule and listed as zero_share_assignment', async (t) => {
   const { db, load_id } = await zeroShareDeletedLoad(t, async (db, load_id) => {
     await zeroNetHistory(db, load_id);
     await db.run(cds.ql.UPDATE('jod.raw.EKPO').set({ LOEKZ: null })
@@ -579,6 +590,118 @@ test('a non-deleted line with zero net history still refuses', async (t) => {
   const { ledgerLines } = await openLedgerInput(db, load_id, '2026');
   const active = ledgerLines.find((line) => line.document_key === '4500000002' && line.line_key === '00010');
   assert.deepEqual([active.item_state, active.history_settled], ['ACTIVE', '']);
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+  const rows = built.lines.filter((r) => r.document_key === '4500000002' && r.line_key === '00010');
+  const amounts = (basis) => rows.filter((r) => r.basis === basis)
+    .sort((a, b) => a.account_line.localeCompare(b.account_line)).map((r) => [r.account_line, r.amount]);
+  assert.deepEqual(amounts('DOCUMENT'), [['01', '0.000'], ['02', '50.000']]);
+  assert.deepEqual(amounts('LOCAL'), [['01', '0'], ['02', '500']]);
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id, measure: 'allocation', reason: 'zero_value_split' })), []);
+  const ledgerNotes = await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id, measure: 'allocation', reason: 'zero_share_assignment' }));
+  assert.deepEqual(ledgerNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
+    [['S001', 'zero_share_assignment', 1]]);
+  for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
+});
+
+// --- Approved rule: explicit zero share beside positive shares on an ACTIVE line (IE01 kept-load shape) ---
+async function onlyPurchasingLine(db, load_id, ebeln) {
+  await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BSTYP: 'X' }).where({ load_id, MANDT: '300' }));
+  await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BSTYP: 'F' }).where({ load_id, MANDT: '300', EBELN: ebeln }));
+}
+
+test('an active IE01-shape line with percentage weights 0/0 allocates all value to the positive quantity row', async (t) => {
+  const { db, load_id } = await zeroShareDeletedLoad(t, async (db, load_id) => {
+    await onlyPurchasingLine(db, load_id, '4500000002');
+    await db.run(cds.ql.UPDATE('jod.raw.EKPO').set({ LOEKZ: null })
+      .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010' }));
+    await db.run(cds.ql.UPDATE('jod.raw.EKKN').set({ MENGE: '0.000', VPROZ: '0.0', NETWR: '0.00' })
+      .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010', ZEKKN: '01' }));
+    await db.run(cds.ql.UPDATE('jod.raw.EKKN').set({ MENGE: '1.000', VPROZ: '0.0', NETWR: '500.00' })
+      .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010', ZEKKN: '02' }));
+    // Every history posting sits on the positive account row.
+    await db.run(cds.ql.UPDATE('jod.raw.EKBE').set({ ZEKKN: '02' })
+      .where({ load_id, EBELN: '4500000002', EBELP: '00010' }));
+  });
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  assert.deepEqual(committed.map((r) => [r.company_code, r.basis, r.currency, r.lines, r.total]), [
+    ['S001', 'DOCUMENT', 'BHD', 1, '50.000'],
+    ['S001', 'LOCAL', 'JPY', 1, '500'],
+  ]);
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+  const rows = built.lines.filter((r) => r.document_key === '4500000002' && r.line_key === '00010');
+  const amounts = (basis) => rows.filter((r) => r.basis === basis).sort((a, b) => a.account_line.localeCompare(b.account_line))
+    .map((r) => [r.account_line, r.amount]);
+  assert.deepEqual(amounts('DOCUMENT'), [['01', '0.000'], ['02', '50.000']]);
+  assert.deepEqual(amounts('LOCAL'), [['01', '0'], ['02', '500']]);
+  // Both account rows are kept in the account-row counts.
+  assert.deepEqual(built.coverage.map(({ company_code, source_line_count, account_row_count }) =>
+    [company_code, source_line_count, account_row_count]), [['S001', 1, 2]]);
+  // A zero_share_assignment LIST exception is recorded.
+  const ledgerNotes = await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id, measure: 'allocation', reason: 'zero_share_assignment' }));
+  assert.deepEqual(ledgerNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
+    [['S001', 'zero_share_assignment', 1]]);
+  const dataNotes = await db.run(cds.ql.SELECT.from('jod.core.DataNotes')
+    .where({ load_id, measure: 'allocation', outcome: 'LIST', reason: 'zero_share_assignment' }));
+  assert.deepEqual(dataNotes.map((n) => [n.company_code, n.table_name, n.field_name, Number(n.items)]),
+    [['S001', 'EKKN', 'MENGE', 1]]);
+  // Planned totals reconcile: the staged DOCUMENT and LOCAL groups equal the supplied source totals.
+  const staged = await stageAllocation(db, load_id, built);
+  assert.equal(staged.status, 'checked');
+  const coverage = await db.run(cds.ql.SELECT.from('jod.mart.AllocationCoverage').where({ version: staged.version }));
+  assert.deepEqual(coverage.map((r) => [r.company_code, Number(r.source_line_count), Number(r.account_row_count)]),
+    [['S001', 1, 2]]);
+  const groups = await db.run(cds.ql.SELECT.from('jod.mart.AllocationGroups').where({ version: staged.version }));
+  assert.deepEqual(groups.map((g) => [g.basis, g.currency, Number(g.source_line_count), Number(g.allocated_share_count),
+    String(g.source_total), String(g.allocated_total)]).sort(), [
+    ['DOCUMENT', 'BHD', 1, 2, '50.000000000', '50.000000000'],
+    ['LOCAL', 'JPY', 1, 2, '500.000000000', '500.000000000'],
+  ]);
+});
+
+test('a deleted line with a nonzero invoice posting on its zero-share row still refuses', async (t) => {
+  const { db, load_id } = await zeroShareDeletedLoad(t, async (db, load_id) => {
+    await zeroNetHistory(db, load_id);
+    await db.run(cds.ql.INSERT.into('jod.raw.EKBE').entries([
+      zeroShareEkbe(load_id, { ZEKKN: '01', VGABE: '2', BELNR: '5100000961', SHKZG: 'S',
+        WRBTR: '100.00', DMBTR: '1.00', BPMNG: '10.000', MENGE: '10.000' }),
+    ]));
+  });
+  const { ledgerLines } = await openLedgerInput(db, load_id, '2026');
+  const deleted = ledgerLines.find((line) => line.document_key === '4500000002' && line.line_key === '00010');
+  assert.deepEqual([deleted.item_state, deleted.history_settled], ['DELETED', 'N']);
   const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
   assert.equal(error.message, zeroShareMessage);
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id, document_key: '4500000002' })), []);
+});
+
+test('a deleted proven-zero line reconciles zero consumed totals in both bases', async (t) => {
+  const { db, load_id } = await zeroShareDeletedLoad(t, async (db, load_id) => {
+    await onlyPurchasingLine(db, load_id, '4500000002');
+    await zeroNetHistory(db, load_id);
+  });
+  const { ledgerLines } = await openLedgerInput(db, load_id, '2026');
+  const deleted = ledgerLines.find((line) => line.document_key === '4500000002' && line.line_key === '00010');
+  assert.deepEqual([deleted.item_state, deleted.consumed_document, deleted.consumed_local], ['DELETED', '0.000', '0']);
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  assert.deepEqual(committed.map((r) => [r.company_code, r.basis, r.currency, r.lines, r.total]), [
+    ['S001', 'DOCUMENT', 'BHD', 1, '0.000'],
+    ['S001', 'LOCAL', 'JPY', 1, '0'],
+  ]);
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+  assert.deepEqual(built.groups.map((g) => [g.basis, g.currency, g.source_line_count, g.allocated_share_count,
+    g.source_total, g.allocated_total]).sort(), [
+    ['DOCUMENT', 'BHD', 1, 2, '0.000000000', '0.000000000'],
+    ['LOCAL', 'JPY', 1, 2, '0.000000000', '0.000000000'],
+  ]);
+  const staged = await stageAllocation(db, load_id, built);
+  assert.equal(staged.status, 'checked');
+  const martGroups = await db.run(cds.ql.SELECT.from('jod.mart.AllocationGroups').where({ version: staged.version }));
+  assert.deepEqual(martGroups.map((g) => [g.basis, String(g.source_total), String(g.allocated_total)]).sort(), [
+    ['DOCUMENT', '0.000000000', '0.000000000'],
+    ['LOCAL', '0.000000000', '0.000000000'],
+  ]);
 });

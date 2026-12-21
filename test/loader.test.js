@@ -46,12 +46,12 @@ await put('BSAK', { ...doc('C2', '1900000001', '2025'), BUZEI: '001', LIFNR: 'V2
 await put('BSID', { ...doc('C1', '1900000001', '2025'), BUZEI: '001', KUNNR: 'CUST1', UMSKZ: 'F' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001', KUNNR: 'CUST2', UMSKZ: 'M' });
 await put('BSAD', { ...doc('C2', '1900000001', '2025'), BUZEI: '001', KUNNR: 'CUST1', UMSKZ: '' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001', KUNNR: 'CUST3', UMSKZ: 'F' },
   { ...doc('C2', '1900000009', '2024'), BUZEI: '001', KUNNR: 'CUST4', UMSKZ: 'M' });
-const move = (mblnr, mjahr, zeile, budat, extra = {}) => ({ MANDT: M, MBLNR: mblnr, MJAHR: mjahr, ZEILE: zeile, EBELN: '4500000001', EBELP: '00010', ZEKKN: '00',
-  BWART: '101', SHKZG: 'S', MENGE: '1.000', BUDAT: budat, WAERS: 'EUR', DMBTR: '10.00', WRBTR: '10.00', SMBLN: '0000000000', SJAHR: '0000', SMBLP: '0000', ...extra });
-await put('MSEG', move('4900000001', '2025', '0001', '20250102'), move('4900000002', '2025', '0001', '20250506', { EBELN: '4500000004', BWART: '102', SHKZG: 'H' }),
-  move('4900000003', '2024', '0001', '20241231'), move('4900000004', '2026', '0001', '20260101'),
-  move('4900000005', '2024', '0001', '20251231'), move('4900000006', '2025', '0001', '20260101'),
-  { ...move('4900000001', '2025', '0001', '20250102'), MANDT: '100' });
+const move = (mblnr, mjahr, zeile, extra = {}) => ({ MANDT: M, MBLNR: mblnr, MJAHR: mjahr, ZEILE: zeile, EBELN: '4500000001', EBELP: '00010', ZEKKN: '00',
+  BWART: '101', SHKZG: 'S', MENGE: '1.000', WAERS: 'EUR', DMBTR: '10.00', WRBTR: '10.00', SMBLN: '0000000000', SJAHR: '0000', SMBLP: '0000', ...extra });
+await put('MSEG', move('4900000001', '2025', '0001'), move('4900000002', '2025', '0001', { EBELN: '4500000004', BWART: '102', SHKZG: 'H' }),
+  move('4900000003', '2024', '0001'), move('4900000004', '2026', '0001'),
+  move('4900000005', '2025', '0001'), move('4900000006', '2024', '0001'),
+  { ...move('4900000001', '2025', '0001'), MANDT: '100' });
 const chain = (bukrs, dpcnr, date) => ({ MANDT: M, BUKRS: bukrs, DPCNR: dpcnr, DCPNR: '1', DPNRB: '1', PSTNG_DATE: date });
 await put('SAPPCE_TDPC20', chain('C1', 'D1', '20250601'), chain('C1', 'D2', '20241201'));
 await put('SAPPCE_TDPC21', { MANDT: M, BUKRS: 'C1', DPCNR: 'D1', DCPNR: '1', DPNRB: '1', DPNRS: '1' }, { MANDT: M, BUKRS: 'C1', DPCNR: 'D2', DCPNR: '1', DPNRB: '1', DPNRS: '1' });
@@ -316,6 +316,73 @@ test('chains with several TDPC20 rows load once each when the chain list is cut 
     for (const table of ['SAPPCE_TDPC20', 'SAPPCE_TDPC21', 'SAPPCE_TDPC01']) await db.run(`DELETE FROM SRC_${table} WHERE DPCNR IN (${chains.map((d) => `'${d}'`).join(', ')})`);
     if (result) await discardLoad(db, result.load_id);
   }
+});
+
+// A source relation without RAW columns fails before any slice of that table is loaded, naming every missing column.
+test('a source missing entity columns is refused before any rows are inserted', async () => {
+  await db.run('DROP TABLE SRC_T074T');
+  await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').filter((c) => c !== 'KTEXT' && c !== 'LTEXT').join(', ')})`);
+  await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F' });
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_T074T');
+    await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').join(', ')})`);
+    await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
+      { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
+      { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'T074T: KTEXT, LTEXT do not exist on the SAP source. Fix db/raw.cds before loading.');
+  assert.equal((await read('T074T', result.load_id)).length, 0, 'the RAW table is empty');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
+// An empty source has no row keys, so each expected column is probed and every missing one is named.
+test('an empty source missing entity columns is refused naming every missing column', async () => {
+  await db.run('DROP TABLE SRC_TBSL');
+  await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').filter((c) => c !== 'KOART' && c !== 'XZAHL').join(', ')})`);
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_TBSL');
+    await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').join(', ')})`);
+    await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'TBSL: KOART, XZAHL do not exist on the SAP source. Fix db/raw.cds before loading.');
+  assert.equal((await read('TBSL', result.load_id)).length, 0, 'the RAW table is empty');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
+// Some drivers omit NULL-valued columns from a row's keys; the empty probe must still see the column exists.
+test('a NULL-valued column in the first row is not reported missing', async () => {
+  await db.run('DROP TABLE SRC_TCURX');
+  await db.run(`CREATE TABLE SRC_TCURX (${cols('TCURX').join(', ')})`);
+  await db.run("INSERT INTO SRC_TCURX (CURRKEY, CURRDEC) VALUES ('EUR', NULL)");
+  const noNullKeys = {
+    model: db.model,
+    run: async (...args) => {
+      const rows = await db.run(...args);
+      return typeof args[0] === 'string' && args[0].startsWith('SELECT * FROM SRC_TCURX')
+        ? rows.map((row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)))
+        : rows;
+    },
+    tx: (fn) => db.tx((tx) => fn(tx)),
+  };
+  let result;
+  try {
+    result = await loadFromSource(noNullKeys, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_TCURX');
+    await db.run(`CREATE TABLE SRC_TCURX (${cols('TCURX').join(', ')})`);
+    await put('TCURX', { CURRKEY: 'EUR', CURRDEC: '2' }, { CURRKEY: 'JPY', CURRDEC: '0' });
+  }
+  assert.equal(result.status, 'complete', result.problem);
+  assert.deepEqual(await keys('TCURX', result.load_id, 'CURRKEY'), ['EUR']);
+  assert.equal((await read('TCURX', result.load_id))[0].CURRDEC, null);
 });
 
 test('a canary loads one company, keeps nothing and registers no load', async () => {

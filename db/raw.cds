@@ -104,7 +104,7 @@ entity BSAD : CustomerItem {}
 entity MSEG : Loaded {
   key MANDT : String(3); key MBLNR : String(10); key MJAHR : String(4); key ZEILE : String(4);
   EBELN : String(10); EBELP : String(5); ZEKKN : String(2); BWART : String(3); SHKZG : String(1);
-  MENGE : Quantity; BUDAT : String(8); WAERS : String(5); DMBTR : Amount; WRBTR : Amount;
+  MENGE : Quantity; WAERS : String(5); DMBTR : Amount; WRBTR : Amount;
   SMBLN : String(10); SJAHR : String(4); SMBLP : String(4);
 }
 

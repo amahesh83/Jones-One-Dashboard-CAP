@@ -96,12 +96,14 @@ CREATE VIEW <REF>.CTL_DPC_COUNTS AS (
 --     rules) and which fiscal-year column bounds it to <YEAR>, including opening/carry-over treatment for items
 --     posted before <YEAR> and cleared in <YEAR> (and the reverse). Unconfirmed -- leave open, do not default.
 --   * <UNVERIFIED_YEAR_FILTER>: the <YEAR> value/filter for that table, once its year column is confirmed.
--- Contract grain (independent of the physical table): POSTING_KEY = '39' and SP_GL_IND IN ('K','J') only
--- (srv/measures/downPaymentChains.ts:335-336 counts nothing else; other rows would be summed by the control
--- reader and then ignored, which must not be relied on). One row per (BUKRS, CURRENCY, POSTING_KEY,
--- SP_GL_IND, SHKZG): controlRows sums AMT_DOCCUR_NET per grain (load/controls.ts:80-85), and the build signs
--- H positive / S negative itself (downPaymentChains.ts:332-341), so the view must emit the UNSIGNED
--- AMT_DOCCUR_NET per sign row (or equivalently per-line unsigned rows); never pre-sign, never net H against S.
+-- Contract grain (independent of the physical table): POSTING_KEY IN ('39','29') and SP_GL_IND IN ('K','J') only
+-- (srv/measures/downPaymentChains.ts controlTotals counts nothing else; other rows would be summed by the control
+-- reader and then ignored, which must not be relied on). Posting keys 39 and 29 are the two halves of the same
+-- FI activity posting, signed (H positive, S negative); 29 is the opposite half, not a documented reversal, and
+-- there is no recorded reversal reference (owner decision; QAS IE01 FY2025 evidence: 39+29 matches 8/8 groups).
+-- One row per (BUKRS, CURRENCY, POSTING_KEY, SP_GL_IND, SHKZG): controlRows sums AMT_DOCCUR_NET per grain
+-- (load/controls.ts:80-85), and the build signs H positive / S negative itself, so the view must emit the
+-- UNSIGNED AMT_DOCCUR_NET per sign row (or equivalently per-line unsigned rows); never pre-sign, never net H against S.
 -- Every company in CTL_DPC_COUNTS needs at least one row here (load/run-now.ts:216-218 refuses, naming the
 -- company, otherwise). A company with verified nothing open must get ONE explicit zero-amount grain row minted by
 -- this view's T001-universe LEFT JOIN (same universe rule as CTL_DPC_COUNTS; the view must mint it -- it is not
@@ -110,15 +112,15 @@ CREATE VIEW <REF>.CTL_DPC_COUNTS AS (
 CREATE VIEW <REF>.CTL_DPC_FI AS (
   SELECT BUKRS, CURRENCY, POSTING_KEY, SP_GL_IND, SHKZG, SUM(AMT_DOCCUR_NET) AS AMT_DOCCUR_NET
   FROM <UNVERIFIED_FI_TABLE>
-  WHERE POSTING_KEY = '39' AND SP_GL_IND IN ('K', 'J')
+  WHERE POSTING_KEY IN ('39', '29') AND SP_GL_IND IN ('K', 'J')
     AND <UNVERIFIED_OPEN_ITEM_FILTER>          -- TODO(UNVERIFIED): open-item rule on the confirmed table
     AND <UNVERIFIED_YEAR_FILTER>               -- TODO(UNVERIFIED): <YEAR> bound on the confirmed table
   GROUP BY BUKRS, CURRENCY, POSTING_KEY, SP_GL_IND, SHKZG);
 -- map: BUKRS=BUKRS, CURRENCY=CURRENCY, POSTING_KEY=POSTING_KEY, SP_GL_IND=SP_GL_IND, SHKZG=SHKZG,
 --      AMT_DOCCUR_NET=AMT_DOCCUR_NET  (no period column mapped; the view is for <YEAR> only)
 -- The zero-row rule above is NOT in the skeleton: add it only together with the confirmed table, as a
--- LEFT JOIN from the same T001 universe emitting one '39'/'K'/'H'/0 row per counts company with no FI grain
--- row at all. Do not add zero rows for a single missing currency/SP_GL grain of a company that has others:
+-- LEFT JOIN from the same T001 universe emitting one explicit-zero row (POSTING_KEY '39' is fine for that
+-- synthetic zero) per counts company with no FI grain row at all. Do not add zero rows for a single missing currency/SP_GL grain of a company that has others:
 -- the build reads a missing grain as not_available for that account (downPaymentChains.ts:343-347), which is
 -- a different, visible state from a verified company zero.
 

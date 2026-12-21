@@ -196,7 +196,7 @@ for (const theme of ['light', 'dark']) {
     await expect(indicator(page, 'overdue')).toContainText('—');
     await expect(indicator(page, 'overdue')).toContainText(/not published/i);
     await expect(indicator(page, 'margin')).toContainText(/Project forecasts not published/i);
-    await expect(indicator(page, 'no-po')).toContainText(/0 of 2 invoice lines/i);
+    await expect(indicator(page, 'no-po')).toContainText(/1 of 1 invoice lines · basis Local/i);
     await expect(indicator(page, 'supplier')).toContainText(/Synthetic Supplier 01/i);
     await expect(indicator(page, 'supplier')).toContainText(/7 of 10 POs for S001/i);
 
@@ -327,7 +327,11 @@ test('empty service results stay unknown rather than displaying zero', async ({ 
   for (const card of await cards.all()) await expect(card.locator('b')).toHaveText(/—|…/);
   await expect(finance(page).getByText(/No activity in published data/).first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Business activity' })).toContainText('No fiscal-period rows were returned for this scope. Counts are unknown, not zero.');
-  await expect(page.getByRole('region', { name: 'Needs attention' })).toContainText('No current issues');
+  // Fiscal periods and PO counts returned no versioned rows, so checks are unavailable: never claim all clear.
+  const attention = page.getByRole('region', { name: 'Needs attention' });
+  await expect(attention).not.toContainText('No current issues');
+  await expect(attention).toContainText('Some checks unavailable');
+  await expect(attention).toContainText(/cannot confirm no issues/i);
   const details = await openExactDetails(page);
   await expect(details).toContainText('No data returned for this selection; amounts are unknown, not zero.');
   await expect(page.getByText('$0')).toHaveCount(0);
@@ -448,9 +452,13 @@ test('multi-company and All scopes show Group EUR unavailable and never pool cur
     await expect(finance(page)).toContainText('Financials by currency');
     await expect(finance(page)).toContainText('AED 1');
     await expect(finance(page)).toContainText('EUR 1');
-    // Each company's own currency amount is listed, never summed into 50.22, 300 or 1234618.115.
+    // Each selected ISO currency chip shows only its own companies' amounts,
+    // never summed into 50.22, 300 or 1234618.115.
     await expect(finance(page)).toContainText('EUR 20.22');
+    await expect(finance(page)).not.toContainText('AED 30.00');
+    await finance(page).locator('.jo-moneytabs button').filter({ hasText: 'AED' }).click();
     await expect(finance(page)).toContainText('AED 30.00');
+    await expect(finance(page)).not.toContainText('EUR 20.22');
     await expect(page.getByText('50.22')).toHaveCount(0);
     await expect(page.getByText(/\b300(?:\.00)?\b/)).toHaveCount(0);
     await expect(page.getByText('1234618.115')).toHaveCount(0);

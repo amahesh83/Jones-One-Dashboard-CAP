@@ -1,7 +1,12 @@
 export default `
 .supplier-classes { min-width: 0; }
 .supplier-classes .report-frame { min-width: 0; }
-.supplier-classes-synthetic { margin: 0 0 10px; color: var(--status-text); font-size: 12px; font-weight: 700; line-height: 1.6; }
+.supplier-classes-synthetic { margin: 0 0 6px; color: var(--status-text); font-size: 12px; font-weight: 700; line-height: 1.6; }
+.supplier-classes-group-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.supplier-classes-figure { min-width: 0; }
+.supplier-classes-figure .eyebrow { margin: 0 0 8px; }
+.supplier-classes-figure-big { margin: 0 0 8px; color: var(--text); font-size: clamp(1.7rem, 3vw, 2.35rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.supplier-classes-figure p { margin-bottom: 6px; font-size: 12px; line-height: 1.5; }
 .supplier-classes-scope { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); font-size: 12px; line-height: 1.6; }
 .supplier-classes-scope p { margin: 0 0 4px; }
 .supplier-classes-scope p:last-child { margin-bottom: 0; }
@@ -11,7 +16,19 @@ export default `
 .supplier-classes-status { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .supplier-classes-error { color: var(--error-text); font-size: 11px; line-height: 1.5; }
 .supplier-classes-error .btn { margin-left: 6px; }
-.supplier-classes-chips { margin-bottom: var(--s4); }
+.supplier-spend-window { margin: 0 0 12px; }
+.supplier-spend-window p { margin: 0 0 6px; color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
+.supplier-spend-window-narrowed { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); border-radius: 9px; background: var(--accent-soft); }
+.supplier-spend-window-narrowed p { color: var(--text); }
+.supplier-spend-window-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.supplier-spend-window .linkish { min-height: 30px; font-size: 11px; cursor: pointer; }
+.supplier-spend-window-form { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+.supplier-spend-window-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0 8px; }
+.supplier-spend-window-fields label { color: var(--text); font-size: 11px; font-weight: 700; }
+.supplier-spend-window-fields input { min-height: 30px; padding: 3px 7px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; }
+.supplier-spend-window-fields input[aria-invalid='true'] { border-color: var(--error-text); }
+.supplier-spend-window .supplier-spend-window-error { color: var(--error-text); font-size: 11px; line-height: 1.5; }
+.supplier-classes-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--s4); }
 .supplier-classes .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 .supplier-classes-chart-card { min-width: 0; margin: 0 0 16px; padding: 15px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .supplier-classes-chart-card h2 { margin: 0 0 5px; font-size: 14px; }
@@ -31,6 +48,8 @@ export default `
 .supplier-classes-table th, .supplier-classes-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
 .supplier-classes-table thead th { color: var(--muted); font-size: 10px; font-weight: 700; }
 .supplier-classes-table .amount { text-align: right; font-variant-numeric: tabular-nums; }
+.supplier-classes-table thead th:first-child { position: sticky; left: 0; z-index: 3; background: var(--panel-solid, var(--panel)); }
+.supplier-classes-table tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid, var(--panel)); }
 .supplier-classes-row-group { min-width: 0; margin: 0 0 var(--s5); }
 .supplier-classes-row-group h3 { margin: 0 0 5px; font-size: 13px; }
 @media (max-width: 680px) {

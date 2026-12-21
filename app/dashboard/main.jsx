@@ -2,13 +2,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
-import { AREAS, areaById } from './areas.js';
-import { ReportsLibrary } from './library.jsx';
+import { installFetchGuard, subscribeAuthRequired } from './request-guard.js';
+import {
+  clearStoredScope, inspectStoredScope, validateStoredScope, writeStoredScope,
+} from './scope-storage.js';
+import { AREAS, areaById, REPORT_QUESTIONS as AREA_REPORT_QUESTIONS } from './areas.js';
+import * as LibraryModule from './library.jsx';
+import { CompareCompaniesPage } from './compare-companies.jsx';
+import { applyPreferencesToDocument, preferenceFromStorageEvent, readPreferences, writePreference } from './preferences.js';
+import { loadPinnedIds, savePinnedIds, togglePinnedId } from './favourites.js';
 import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
 import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
 import { CompanyPicker, FilterBar, scopeDraftFromView } from './scope.jsx';
+import { canonicalCompanyCodes } from './contracts.js';
 import { entryFor, pageReadiness, readinessStatus } from './registry.js';
 import { SettingsPage } from './settings.jsx';
 import { upcoming, UpcomingPage } from './upcoming.jsx';
@@ -16,6 +24,30 @@ import AdminHub, { adminPageAllowed } from './admin.jsx';
 import {
   BrandMark, BridgeArtwork, Icon, Modal, NavPair, areaIcon, areaLabel,
 } from './ui.jsx';
+
+const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
+// FavouritesPage lands with the reports library workstream (PR #333); this
+// namespace seam picks it up as soon as that export is present without
+// duplicating the component or breaking this build.
+const favouritesExportName = 'FavouritesPage';
+const FavouritesPage = typeof LibraryModule[favouritesExportName] === 'function'
+  ? LibraryModule[favouritesExportName] : null;
+
+function browserStorage() {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function browserSessionStorage() {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
 
 // Snapshot reports with as-of semantics show their returned as-of date beside
 // the title. The shell does not fetch report data itself, so it reads the
@@ -76,16 +108,13 @@ function useReportAsOf(pageId, resetKey) {
   return [ref, asOf];
 }
 
-// Jones One workspace navigation. Destinations with no registered route yet
-// render as clearly unavailable entries rather than pretending to work.
+// Jones One workspace navigation. Every destination is wired to a route.
 const WORKSPACE_NAV = [
   { id: 'home', label: 'Overview', icon: 'home' },
-  { id: 'compare', label: 'Compare companies', icon: 'chart', unavailable: true },
+  { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
-  { id: 'favourites', label: 'My favourites', icon: 'star', unavailable: true },
+  { id: 'favourites', label: 'My favourites', icon: 'star' },
 ];
-
-const UNAVAILABLE_NAV_NOTE = 'unavailable-nav-note';
 
 // The signed-in name may be supplied by an access/profile payload in future;
 // initials fall back to the workspace mark when no name is available.
@@ -107,8 +136,11 @@ function userInitials(name) {
 // Destinations reachable from the palette and breadcrumb fallback.
 const NAV = [
   { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
+  { id: 'favourites', label: 'My favourites', icon: 'star' },
   { id: 'reports', label: 'All reports', icon: 'folder' },
+  { id: 'downloads', label: 'Downloads', icon: 'export' },
   { id: 'information', label: 'Information', icon: 'info' },
   { id: 'settings', label: 'Preferences', icon: 'tune' },
 ];
@@ -128,6 +160,77 @@ const upcomingAreaFor = (entry) => {
 const RECENT_KEY = 'jod-recent-reports';
 const TREE_KEY = 'jod-report-tree';
 
+// Search uses the library's visible wording first so the palette and the
+// Reports library describe each report with the same title, question and
+// definition. The areas.js questions are only a fallback.
+const SEARCH_QUESTIONS = LibraryModule.REPORT_QUESTIONS ?? AREA_REPORT_QUESTIONS;
+const SEARCH_DEFINITIONS = LibraryModule.REPORT_DEFINITIONS ?? {};
+
+// Safe navigation synonyms only (no data): lets page ids and everyday names
+// find the existing destinations.
+const NAV_KEYWORDS = {
+  home: ['home', 'overview', 'dashboard'],
+  compare: ['companies', 'compare'],
+  needs: ['needs', 'needs you', 'attention', 'action centre'],
+  favourites: ['favourites', 'pinned', 'recent'],
+  reports: ['reports', 'library', 'report library'],
+  downloads: ['downloads', 'export', 'exports'],
+  information: ['information', 'help', 'definitions', 'measures'],
+  settings: ['settings', 'preferences', 'appearance'],
+  admin: ['administration', 'admin'],
+};
+
+function normalizeSearchText(value) {
+  return String(value ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function paletteEntry(key, label, detail, keywords, action) {
+  const fields = [label, detail, ...(Array.isArray(keywords) ? keywords : [])]
+    .map(normalizeSearchText)
+    .filter(Boolean);
+  return { key, label, detail, action, fields, searchText: fields.join(' ') };
+}
+
+// Exact and prefix matches rank above substring matches, with shorter fields
+// first for the same match kind; canonical order breaks every tie.
+function paletteMatchScore(item, query) {
+  if (!query) return 0;
+  let best = Number.POSITIVE_INFINITY;
+  for (const field of item.fields) {
+    if (field === query) return 0;
+    if (field.startsWith(query)) best = Math.min(best, 1 + field.length / 100000);
+    else {
+      const at = field.indexOf(query);
+      if (at >= 0) best = Math.min(best, 2 + at / 100000 + field.length / 1000000);
+    }
+  }
+  return best;
+}
+
+// Approved rail/library order comes from each area's reportIds. Unknown ids
+// sort after known ones by their registry order so new pages are never lost.
+function compareAreaReports(area, a, b) {
+  const order = Array.isArray(area?.reportIds) ? area.reportIds : [];
+  const aIndex = order.indexOf(a.id);
+  const bIndex = order.indexOf(b.id);
+  const aRank = aIndex === -1 ? 1000 + (a.order ?? 0) : aIndex;
+  const bRank = bIndex === -1 ? 1000 + (b.order ?? 0) : bIndex;
+  return aRank - bRank
+    || String(a.title ?? '').localeCompare(String(b.title ?? ''))
+    || String(a.id ?? '').localeCompare(String(b.id ?? ''));
+}
+
+// Only registered, ready report pages the signed-in roles may open are
+// searchable. Held/upcoming routes, admin entries and unknown ids never are.
+function reportAllowedForRoles(page, roles) {
+  if (!page || page.kind !== 'report') return false;
+  const entry = entryFor(page.id);
+  if (!entry || entry.kind !== 'report' || pageReadiness(page) !== 'ready') return false;
+  if (!Array.isArray(roles)) return false;
+  if (!Array.isArray(entry.roles) || entry.roles.length === 0) return true;
+  return entry.roles.some((role) => roles.includes(role));
+}
+
 // Rail status dots: distinct shape and colour per readiness, paired with the legend text
 // and each dot's accessible name. A working screen is "Report available" (a filled
 // circle), Held a filled square and Upcoming a hollow dashed ring, so the states differ
@@ -143,6 +246,18 @@ const REPORT_STATUS_STYLES = `
 .availability-legend { display: flex; flex-wrap: wrap; gap: 4px 9px; margin: 0 5px 8px; color: var(--nav-muted); font-size: 9px; line-height: 1.35; }
 .availability-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .availability-legend-note { flex-basis: 100%; }
+`;
+
+// Shell-level notices: expired session (confirmed auth failures only) and a
+// saved scope that could not be restored. Both are inline so the shared
+// stylesheet stays untouched.
+const REQUEST_NOTICE_STYLES = `
+.session-expired-banner, .scope-restore-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line, var(--border)); border-radius: 8px; background: var(--panel2, var(--panel)); color: var(--text, inherit); font-size: 12px; line-height: 1.5; }
+.session-expired-banner { border-color: color-mix(in srgb, var(--bad, #b42318) 45%, var(--line, var(--border))); }
+.session-expired-banner p { margin: 0; display: flex; flex-direction: column; flex: 1 1 220px; }
+.session-expired-banner p span { color: var(--muted, inherit); }
+.scope-restore-notice { border-color: color-mix(in srgb, var(--warning, #b35210) 45%, var(--line, var(--border))); }
+.scope-restore-notice span { flex: 1 1 220px; }
 `;
 
 function ReportStatusDot({ page }) {
@@ -229,6 +344,50 @@ function loadRecentIds() {
   }
 }
 
+function DownloadsContent({ downloads, onClear, treePages, onOpenReport }) {
+  const exportPages = treePages.filter((page) => (entryFor(page.id)?.exportFormats?.length ?? 0) > 0);
+  const screenOnlyPages = treePages.filter((page) => !(entryFor(page.id)?.exportFormats?.length));
+  return (
+    <>
+      <p className="muted">Session-only history. File contents are never stored here; a request is not proof that your browser saved the file.</p>
+      <h3 className="modal-section-title">This session</h3>
+      {downloads.length === 0 ? <p className="muted" role="status">No downloads requested in this session.</p> : (
+        <>
+          <ul className="downloads-list">
+            {downloads.map((entry, index) => (
+              <li key={`${entry.name}-${entry.at}-${index}`} className="between field">
+                <span className="download-name">{entry.name}</span>
+                <span className="tag">Requested {new Date(entry.at).toLocaleTimeString('en-GB')}</span>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="text" onClick={onClear}>Clear session history</button>
+        </>
+      )}
+      <h3 className="modal-section-title">Reports with exports</h3>
+      <div className="download-shortcuts">
+        {exportPages.map((page) => (
+          <button key={page.id} type="button" className="item download-shortcut" onClick={() => onOpenReport(page.id)}>
+            <Icon name={areaIcon(areaById.get(page.area))} />
+            <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · {(entryFor(page.id)?.exportFormats ?? []).map((format) => format.toUpperCase()).join(' / ')}</small></span>
+            <Icon name="right" />
+          </button>
+        ))}
+      </div>
+      <h3 className="modal-section-title">On-screen reports</h3>
+      <div className="download-shortcuts">
+        {screenOnlyPages.map((page) => (
+          <button key={page.id} type="button" className="item download-shortcut" onClick={() => onOpenReport(page.id)}>
+            <Icon name={areaIcon(areaById.get(page.area))} />
+            <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · on screen only</small></span>
+            <Icon name="right" />
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
 function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
@@ -248,11 +407,19 @@ function App({ pages }) {
   });
   const [upcomingBack, setUpcomingBack] = useState('reports');
   const [scopeRun, setScopeRun] = useState(0);
+  const [sessionExpired, setSessionExpired] = useState(null);
+  const [scopeRestoreNotice, setScopeRestoreNotice] = useState(null);
+  const scopeTouchedRef = useRef(false);
+  const restoreCheckedRef = useRef(false);
   const [needsYou, setNeedsYou] = useState(null);
   const needsYouCacheRef = useRef(new Map());
-  const [theme, setTheme] = useState(() => localStorage.getItem('jod-theme') || 'light');
-  const [menuPosition, setMenuPosition] = useState(() => localStorage.getItem('jod-menu') || 'left');
-  const [compactHeader, setCompactHeader] = useState(() => localStorage.getItem('jod-header') === 'compact');
+  const [initialPreferences] = useState(() => readPreferences(browserStorage()));
+  const [theme, setTheme] = useState(initialPreferences.theme);
+  const [menuPosition, setMenuPosition] = useState(initialPreferences.menu);
+  const [compactHeader, setCompactHeader] = useState(initialPreferences.header === 'compact');
+  const [amountMode, setAmountMode] = useState(initialPreferences.amountMode);
+  const [chartMode, setChartMode] = useState(initialPreferences.chartMode);
+  const [density, setDensity] = useState(initialPreferences.density);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -260,6 +427,11 @@ function App({ pages }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [downloads, setDownloads] = useState([]);
+  const reportIds = useMemo(
+    () => pages.filter((page) => page.kind === 'report').map((page) => page.id),
+    [pages],
+  );
+  const [pinnedIds, setPinnedIds] = useState(() => loadPinnedIds(browserStorage(), reportIds));
   const [expandedAreas, setExpandedAreas] = useState(loadExpandedAreas);
   const [recentIds, setRecentIds] = useState(() => {
     const reportIds = new Set(pages.filter((page) => page.kind === 'report').map((page) => page.id));
@@ -279,13 +451,21 @@ function App({ pages }) {
   const mainContentRef = useRef(null);
   const reportHeadingRef = useRef(null);
   const pendingReportHeadingFocusRef = useRef(false);
+  const pendingCompanyScopeRef = useRef(null);
   const sidebarRef = useRef(null);
   const skipLinkRef = useRef(null);
   const menuFocusDoneRef = useRef(false);
 
   const registered = useMemo(() => [...pages].sort((a, b) => a.order - b.order), [pages]);
   const reportPages = registered.filter((page) => !page.scopeFree);
-  const treePages = registered.filter((page) => page.kind === 'report');
+  const treePages = (() => {
+    const seen = new Set();
+    return registered.filter((page) => {
+      if (page.kind !== 'report' || seen.has(page.id)) return false;
+      seen.add(page.id);
+      return true;
+    });
+  })();
   const roles = access.roles;
   const gateLoading = roles === null && !access.error;
   const permittedAdminPages = registered.filter(
@@ -329,11 +509,13 @@ function App({ pages }) {
   // either: the hub and the page's own heading are the only headings there.
   // The Reports library is company-independent too (UI-6), so its route is
   // likewise scope-free; suppressing the panel does not suppress the library.
-  const showScope = !isNotFound && route.name !== 'reports' && route.name !== 'admin' && !selectedPage?.scopeFree && !selectedUpcoming;
-  const inlineFilterRoutes = ['home', 'report', 'area', 'needs'];
+  const showScope = !isNotFound
+    && !['reports', 'admin', 'downloads', 'favourites'].includes(route.name)
+    && !selectedPage?.scopeFree && !selectedUpcoming;
+  const inlineFilterRoutes = ['home', 'compare', 'report', 'area', 'needs'];
   const showInlineFilter = showScope && inlineFilterRoutes.includes(route.name);
   const reportEntry = selectedPage?.kind === 'report' ? entryFor(selectedPage.id) : null;
-  const filterMeta = route.name === 'home'
+  const filterMeta = route.name === 'home' || route.name === 'compare'
     ? {
       context: 'home',
       dateSemantics: 'home',
@@ -367,7 +549,9 @@ function App({ pages }) {
   const needsYouPublished = needsYou?.state === 'published' ? needsYou : null;
   const needsYouCount = needsYouPublished?.count;
   const areaReports = routeArea
-    ? treePages.filter((page) => page.area === routeArea.id).map((page) => ({ id: page.id, title: page.title }))
+    ? treePages.filter((page) => page.area === routeArea.id)
+      .sort((a, b) => compareAreaReports(routeArea, a, b))
+      .map((page) => ({ id: page.id, title: page.title }))
     : [];
   const areaComingLater = routeArea
     ? upcoming.filter((entry) => !entry.admin && upcomingAreaFor(entry) === routeArea.id)
@@ -377,8 +561,13 @@ function App({ pages }) {
     : selectedPage?.kind === 'report' ? selectedPage.area : null;
   const pagesByArea = orderedAreas.map((area) => ({
     area,
-    entries: treePages.filter((page) => page.area === area.id),
+    entries: treePages.filter((page) => page.area === area.id)
+      .sort((a, b) => compareAreaReports(area, a, b)),
   }));
+  const orderedTreePages = [
+    ...pagesByArea.flatMap(({ entries }) => entries),
+    ...treePages.filter((page) => !areaById.has(page.area)),
+  ];
   const recentPages = recentIds
     .map((id) => treePages.find((page) => page.id === id))
     .filter(Boolean);
@@ -393,13 +582,20 @@ function App({ pages }) {
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Administration'
     : selectedPage?.kind === 'report' ? areaLabel(areaById.get(selectedPage.area)) || 'REPORT' : 'REFERENCE';
 
+  // Only confirmed authentication failures (401 or an HTML login redirect
+  // page) prompt sign-in. Non-auth errors stay with their panel retry.
+  useEffect(() => subscribeAuthRequired((event) => {
+    setSessionExpired((previous) => previous ?? event);
+  }), []);
+
   // The one myAccess() fetch, owned by the shell. Stable across renders so
   // it can be the companies effect's dependency and Settings' retry callback
   // (onRetryAccess) without refetching on ordinary re-renders. A retry first
   // returns the gate to its checking state (roles null, no error), then
   // settles exactly as the first fetch does: 401/403 settle denied with no
   // error, any other failure (including a malformed roles payload) keeps
-  // roles [] with the error object the Admin hub displays.
+  // roles [] with the error object the Admin hub displays. It returns the
+  // settled outcome so scope restoration validates against real access.
   const loadAccess = useCallback(async () => {
     setAccess({ roles: null, name: null, error: null });
     try {
@@ -407,12 +603,86 @@ function App({ pages }) {
       // No trailing period: the hub alert adds its own sentence break.
       if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
       setAccess({ roles: mine.roles, name: accessName(mine), error: null });
+      return { ok: true, roles: mine.roles };
     } catch (failure) {
-      setAccess(failure.status === 401 || failure.status === 403
+      const denied = failure.status === 401 || failure.status === 403 || failure.requiresSignIn === true;
+      setAccess(denied
         ? { roles: [], name: null, error: null }
         : { roles: [], name: null, error: failure });
+      return { ok: false, denied, failure };
     }
   }, []);
+
+  // Apply a session-scoped saved scope only after myCompanies() and myAccess()
+  // have both settled. Auth expiry keeps the saved selection for reload and
+  // sign-in; an invalid or revoked selection is cleared and withheld, never
+  // rewritten to All companies.
+  const restoreSavedScope = useCallback((rows, accessOutcome) => {
+    if (restoreCheckedRef.current || scopeTouchedRef.current) return;
+    const storedState = inspectStoredScope(browserSessionStorage());
+    if (!storedState.present) {
+      restoreCheckedRef.current = true;
+      return;
+    }
+    if (!storedState.view) {
+      clearStoredScope(browserSessionStorage());
+      restoreCheckedRef.current = true;
+      setView(null);
+      setScopeDraft(scopeDraftFromView(null));
+      setScopeRestoreNotice('Your saved scope is no longer valid. Choose a scope to continue.');
+      return;
+    }
+    const stored = storedState.view;
+    if (!accessOutcome || !accessOutcome.ok) {
+      const failure = accessOutcome?.failure;
+      if (failure?.requiresSignIn || failure?.status === 401) {
+        // Keep the saved selection so reload + sign-in can restore it.
+        restoreCheckedRef.current = true;
+        return;
+      }
+      clearStoredScope(browserSessionStorage());
+      restoreCheckedRef.current = true;
+      setScopeRestoreNotice('Your saved scope could not be checked. Choose a scope to continue.');
+      return;
+    }
+    const authorizedCodes = Array.isArray(rows)
+      ? rows.map((row) => row?.code).filter((code) => typeof code === 'string')
+      : [];
+    const result = validateStoredScope(stored, { authorizedCodes, roles: accessOutcome.roles });
+    restoreCheckedRef.current = true;
+    if (result.ok) {
+      setView(result.view);
+      setScopeDraft(scopeDraftFromView(result.view));
+      setScopeRestoreNotice(null);
+      return;
+    }
+    clearStoredScope(browserSessionStorage());
+    setView(null);
+    setScopeDraft(scopeDraftFromView(null));
+    setScopeRestoreNotice(result.reason === 'revoked'
+      ? 'Your saved scope includes a company you no longer have access to. Choose a scope to continue.'
+      : result.reason === 'access'
+        ? 'Your access could not be confirmed for the saved scope. Choose a scope to continue.'
+        : 'Your saved scope is no longer valid. Choose a scope to continue.');
+  }, []);
+
+  const loadCompanies = useCallback(async () => {
+    setError(null);
+    try {
+      const result = await json('odata/v4/companies/myCompanies()');
+      setCompanies(result.value);
+      // The admin gate, once, after the companies fetch has succeeded.
+      const outcome = await loadAccess();
+      restoreSavedScope(result.value, outcome);
+    } catch (failure) {
+      // A companies failure never reaches myAccess(), so settle the gate
+      // denied (no Admin entry; admin routes resolve to not-found) instead
+      // of leaving it in the perpetual checking state. The companies error
+      // itself stays visible in the scope panel as before.
+      setError(failure);
+      setAccess({ roles: [], error: null });
+    }
+  }, [loadAccess, restoreSavedScope]);
 
   // One published-check read per company selection, shared by the nav badge,
   // Home and the area panels. Cached by companies (the check ignores dates),
@@ -443,27 +713,34 @@ function App({ pages }) {
   }, [view]);
 
   useEffect(() => {
-    json('odata/v4/companies/myCompanies()').then(async (result) => {
-      setCompanies(result.value);
-      // The admin gate, once, after the companies fetch has succeeded.
-      await loadAccess();
-    }, (failure) => {
-      // A companies failure never reaches myAccess(), so settle the gate
-      // denied (no Admin entry; admin routes resolve to not-found) instead
-      // of leaving it in the perpetual checking state. The companies error
-      // itself stays visible in the scope panel as before.
-      setError(failure);
-      setAccess({ roles: [], error: null });
-    });
-  }, [loadAccess]);
+    loadCompanies();
+  }, [loadCompanies]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('jod-theme', theme);
-  }, [theme]);
-
-  useEffect(() => { localStorage.setItem('jod-menu', menuPosition); }, [menuPosition]);
-  useEffect(() => { localStorage.setItem('jod-header', compactHeader ? 'compact' : 'regular'); }, [compactHeader]);
+    applyPreferencesToDocument(document, { theme, amountMode, chartMode, density });
+  }, [theme, amountMode, chartMode, density]);
+  useEffect(() => { writePreference(browserStorage(), 'theme', theme); }, [theme]);
+  useEffect(() => { writePreference(browserStorage(), 'menu', menuPosition); }, [menuPosition]);
+  useEffect(() => {
+    writePreference(browserStorage(), 'header', compactHeader ? 'compact' : 'regular');
+  }, [compactHeader]);
+  useEffect(() => { writePreference(browserStorage(), 'amountMode', amountMode); }, [amountMode]);
+  useEffect(() => { writePreference(browserStorage(), 'chartMode', chartMode); }, [chartMode]);
+  useEffect(() => { writePreference(browserStorage(), 'density', density); }, [density]);
+  useEffect(() => {
+    const onStorage = (event) => {
+      const next = preferenceFromStorageEvent(event.key, event.newValue);
+      if (!next) return;
+      if (next.name === 'theme') setTheme(next.value);
+      else if (next.name === 'menu') setMenuPosition(next.value);
+      else if (next.name === 'header') setCompactHeader(next.value === 'compact');
+      else if (next.name === 'amountMode') setAmountMode(next.value);
+      else if (next.name === 'chartMode') setChartMode(next.value);
+      else if (next.name === 'density') setDensity(next.value);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -474,14 +751,27 @@ function App({ pages }) {
       setRoute(parsed);
       setPaletteOpen(false);
       setProfileOpen(false);
-      setDownloadsOpen(false);
+      // The toolbar Downloads button both opens the session dialog and routes
+      // to the Downloads page, so a hash change to that page keeps it open.
+      if (parsed.name !== 'downloads') setDownloadsOpen(false);
       setSearch('');
       setMenuOpen(false);
       setScopeOpen(false);
+      // Report pages that still own their star control write the same storage
+      // key; reload the shared favourites on every route change so the rail,
+      // area pages and My favourites agree immediately.
+      setPinnedIds(loadPinnedIds(browserStorage(), reportIds));
+      // When the hash change unmounts the focused control (browser Back or a
+      // direct hash link), keep keyboard users on the page content instead of
+      // dropping focus onto the document body.
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (!active || active === document.body) mainContentRef.current?.focus();
+      });
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+  }, [reportIds]);
 
   // A direct visit to a legacy admin hash (for example #/admin/settings-admin)
   // resolves through the router and rewrites the address to the canonical route.
@@ -489,6 +779,16 @@ function App({ pages }) {
     const canonical = canonicalAdminHash(route);
     if (canonical) window.history.replaceState(null, '', canonical);
   }, [route]);
+
+  // Choosing a company from the palette on a scope-free route first moves to
+  // Overview; once that route renders with scope controls, open the popover
+  // with the authorised code already chosen. The hashchange closes the
+  // popover, so this opens it after the route has settled.
+  useEffect(() => {
+    if (!pendingCompanyScopeRef.current || !showScope) return;
+    pendingCompanyScopeRef.current = null;
+    setScopeOpen(true);
+  }, [route, showScope]);
 
   // Only the active area group stays open: navigation to an area or report
   // expands that group and collapses every other one, so the rail never turns
@@ -705,7 +1005,7 @@ function App({ pages }) {
       const currentId = route.name === 'report' ? route.id
         : route.name === 'information' ? 'information'
           : route.name === 'admin' ? selectedPage?.id : route.name;
-      setUpcomingBack(['reports', 'settings', 'home'].includes(currentId) ? currentId
+      setUpcomingBack(['reports', 'settings', 'home', 'compare', 'favourites', 'downloads'].includes(currentId) ? currentId
         : currentId === destination.parent && destination.admin ? currentId : parent);
       navigateTo({ name: 'upcoming', id }, true);
       return;
@@ -724,7 +1024,8 @@ function App({ pages }) {
       navigateTo(page.kind === 'admin' ? { name: 'admin', id } : { name: 'report', id }, focusReportHeading ? false : moveFocus);
       return;
     }
-    if (id === 'home' || id === 'needs' || id === 'reports' || id === 'settings') {
+    if (id === 'home' || id === 'compare' || id === 'needs' || id === 'favourites'
+      || id === 'reports' || id === 'downloads' || id === 'settings') {
       navigateTo({ name: id }, moveFocus);
       return;
     }
@@ -740,6 +1041,20 @@ function App({ pages }) {
   // into the popover. Applying or Esc closes it and returns focus to the
   // scope button.
   const openScopePopover = () => setScopeOpen(true);
+  const openCompanyInScope = (code) => {
+    const companyCode = String(code ?? '').trim();
+    if (!companyCode) return;
+    setPaletteOpen(false);
+    setSearch('');
+    setScopeDraft((previous) => ({ ...previous, all: false, chosen: [companyCode] }));
+    if (showScope) {
+      setScopeOpen(true);
+      return;
+    }
+    pendingCompanyScopeRef.current = companyCode;
+    navigateTo({ name: 'home' });
+  };
+  const openFilterDialog = () => setFilterOpenSignal((value) => value + 1);
   const closeScopePopover = (returnFocus = false) => {
     setScopeOpen(false);
     if (returnFocus) requestAnimationFrame(() => scopeButtonRef.current?.focus());
@@ -752,17 +1067,41 @@ function App({ pages }) {
       to: next.to ?? '',
       currency: next.currency === 'document' && filterMeta.context === 'report' ? 'document' : 'company',
     };
+    scopeTouchedRef.current = true;
+    setScopeRestoreNotice(null);
     setView(normalized);
     setScopeDraft(scopeDraftFromView(normalized));
+    // Replace any earlier saved scope so a change never leaves incompatible
+    // stored state behind.
+    if (!writeStoredScope(browserSessionStorage(), normalized)) {
+      clearStoredScope(browserSessionStorage());
+    }
     setScopeRun((run) => run + 1);
     setScopeOpen(false);
     // Home, area and Needs you render the scoped view themselves, so
     // applying a scope there stays on the route instead of jumping to the
     // first report.
-    if (!selectedPage && reportPages[0] && route.name !== 'home' && route.name !== 'area' && route.name !== 'needs') navigateById(reportPages[0].id);
+    if (!selectedPage && reportPages[0] && !['home', 'compare', 'area', 'needs', 'reports', 'settings', 'downloads', 'favourites'].includes(route.name)) navigateById(reportPages[0].id);
     // Only the top-bar popover returns focus to the scope button; the modal
     // filter dialog returns focus to its own opener in FilterBar.
     if (fromPopover) requestAnimationFrame(() => scopeButtonRef.current?.focus());
+  };
+
+  // Selecting "View only S002" in a company drawer narrows the applied scope to
+  // that one authorised code while keeping the applied period and currency
+  // basis. The filter bar, scope band and panels update from the same view
+  // state; focus moves to the main region because the drawer opener may be
+  // replaced when the scope narrows.
+  const selectCompanyScope = (code) => {
+    const codes = canonicalCompanyCodes([code]);
+    if (codes.length === 0) return;
+    applyScope({
+      companies: codes.join(','),
+      from: view?.from ?? '',
+      to: view?.to ?? '',
+      currency: view?.currency === 'document' ? 'document' : 'company',
+    });
+    requestAnimationFrame(() => mainContentRef.current?.focus());
   };
 
   // Home uses one target convention: a page id, 'needs', or 'area:<id>'.
@@ -776,6 +1115,135 @@ function App({ pages }) {
     navigateById(target);
   };
 
+  const togglePinned = (id) => {
+    setPinnedIds((previous) => {
+      const next = togglePinnedId(previous, id);
+      savePinnedIds(browserStorage(), next);
+      return next;
+    });
+  };
+  const openSearchPalette = () => {
+    paletteOpenerRef.current = searchButtonRef.current;
+    setPaletteOpen(true);
+  };
+
+  // Permitted palette index: navigation destinations and areas, ready
+  // registered reports with their decision questions and library definitions,
+  // permitted admin pages, static coming-later entries, the caller's own
+  // company codes/names from myCompanies(), and the existing appearance/scope
+  // actions. Every target has one stable key, so duplicate results never
+  // appear; matching uses metadata text only and never financial data.
+  const paletteEntries = [];
+  const paletteKeys = new Set();
+  const addPaletteEntry = (entry) => {
+    if (!entry || paletteKeys.has(entry.key)) return;
+    paletteKeys.add(entry.key);
+    paletteEntries.push(entry);
+  };
+  for (const item of navItems) {
+    addPaletteEntry(paletteEntry(
+      `nav:${item.id}`,
+      item.label,
+      'Page',
+      [item.id, ...(NAV_KEYWORDS[item.id] ?? [])],
+      () => (item.id === 'settings'
+        ? navigateTo({ name: 'settings', section: 'appearance' }, true)
+        : navigateById(item.id)),
+    ));
+  }
+  for (const area of orderedAreas) {
+    addPaletteEntry(paletteEntry(
+      `area:${area.id}`,
+      areaLabel(area),
+      'Area',
+      [area.id, area.name, area.title, area.question, area.blurb],
+      () => navigateTo({ name: 'area', id: area.id }, true),
+    ));
+  }
+  for (const page of orderedTreePages) {
+    if (!reportAllowedForRoles(page, roles)) continue;
+    const area = areaById.get(page.area);
+    const entry = entryFor(page.id);
+    addPaletteEntry(paletteEntry(
+      `report:${page.id}`,
+      page.title,
+      areaLabel(area) || 'Report',
+      [
+        page.id,
+        entry?.label,
+        entry?.path,
+        area?.id,
+        areaLabel(area),
+        SEARCH_QUESTIONS[page.id],
+        SEARCH_DEFINITIONS[page.id],
+      ],
+      () => navigateById(page.id),
+    ));
+  }
+  for (const page of registered) {
+    if (page.kind !== 'admin' || !adminPageAllowed(page.id, roles)) continue;
+    addPaletteEntry(paletteEntry(
+      `admin:${page.id}`,
+      page.title,
+      'Admin',
+      [page.id, entryFor(page.id)?.label],
+      () => navigateById(page.id),
+    ));
+  }
+  for (const entry of publicUpcoming) {
+    addPaletteEntry(paletteEntry(
+      `upcoming:${entry.id}`,
+      entry.title,
+      'Upcoming',
+      [entry.id, entry.title, entry.description],
+      () => navigateById(entry.id),
+    ));
+  }
+  const authorisedCompanies = Array.isArray(companies)
+    ? [...(new Map(companies
+      .filter((company) => company && typeof company.code === 'string' && company.code.trim() !== '')
+      .map((company) => {
+        const code = company.code.trim();
+        const name = typeof company.name === 'string' ? company.name.trim() : '';
+        return [code.toUpperCase(), { code, name }];
+      })).values())].sort((a, b) => a.code.localeCompare(b.code))
+    : [];
+  for (const company of authorisedCompanies) {
+    addPaletteEntry(paletteEntry(
+      `company:${company.code}`,
+      company.name ? `${company.code} · ${company.name}` : company.code,
+      'Company',
+      [company.code, company.name],
+      () => openCompanyInScope(company.code),
+    ));
+  }
+  addPaletteEntry(paletteEntry(
+    'action:theme',
+    theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme',
+    'Appearance',
+    ['theme', 'appearance', 'dark', 'light'],
+    () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); },
+  ));
+  if (showScope) {
+    addPaletteEntry(paletteEntry(
+      'action:scope',
+      'Choose report scope',
+      'Company and dates',
+      ['scope', 'company', 'companies', 'dates', 'filter'],
+      () => {
+        if (route.name === 'home' || route.name === 'compare') setFilterOpenSignal((value) => value + 1);
+        else openScopePopover();
+        setPaletteOpen(false);
+      },
+    ));
+  }
+  const paletteQuery = normalizeSearchText(search);
+  const paletteResults = paletteEntries
+    .filter((item) => !paletteQuery || item.searchText.includes(paletteQuery))
+    .map((item, index) => ({ item, index, score: paletteMatchScore(item, paletteQuery) }))
+    .sort((a, b) => a.score - b.score || a.index - b.index)
+    .map(({ item }) => item);
+
   const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
   const filterBar = showInlineFilter ? (
@@ -786,6 +1254,7 @@ function App({ pages }) {
       draft={scopeDraft}
       onDraftChange={setScopeDraft}
       onApply={applyScope}
+      onRetry={error && !error.requiresSignIn ? loadCompanies : undefined}
       meta={filterMeta}
       openSignal={filterOpenSignal}
     />
@@ -793,7 +1262,7 @@ function App({ pages }) {
 
   return (
     <div className={`app-shell menu-${menuPosition}${compactHeader ? ' compact-header' : ''}`}>
-      <style>{REPORT_STATUS_STYLES}</style>
+      <style>{REPORT_STATUS_STYLES}{REQUEST_NOTICE_STYLES}</style>
       <a ref={skipLinkRef} className="skip-link" href="#main-content" onClick={(event) => {
         event.preventDefault();
         mainContentRef.current?.focus();
@@ -805,26 +1274,12 @@ function App({ pages }) {
         </div>
         <nav className="primary-nav rail-nav" id="primary-nav" aria-label="Primary">
           <div className="navhead">Workspace</div>
-          <p id={UNAVAILABLE_NAV_NOTE} className="visually-hidden">
-            Compare companies and My favourites are not yet available and will be added in a later update.
-          </p>
           {WORKSPACE_NAV.map((item) => {
             const active = route.name === item.id;
             const badgeCount = item.id === 'needs' && needsYouPublished?.count > 0 ? needsYouPublished.count : 0;
             const accessible = badgeCount
               ? `${item.label}, ${badgeCount} incomplete-origin group${badgeCount === 1 ? '' : 's'}`
               : item.label;
-            if (item.unavailable) {
-              return (
-                <button key={item.id} className="navitem nav-link nav-unavailable" type="button" disabled
-                  aria-disabled="true" aria-describedby={UNAVAILABLE_NAV_NOTE}
-                  title={`${item.label} — available in a later update`}>
-                  <Icon name={item.icon} />
-                  <span className="nav-label">{item.label}</span>
-                  <span className="visually-hidden"> — not yet available</span>
-                </button>
-              );
-            }
             return (
               <button key={item.id} className={`navitem nav-link${active ? ' on active' : ''}`} type="button"
                 onClick={() => navigateById(item.id)} aria-current={active ? 'page' : undefined}>
@@ -943,7 +1398,7 @@ function App({ pages }) {
           </div>
           <div className="topbar-actions actions end">
             {showScope && <div className="scope-control" ref={scopeControlRef}>
-              {route.name !== 'home' && (
+              {route.name !== 'home' && route.name !== 'compare' && (
                 <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
                   aria-controls="scope-popover" onClick={() => setScopeOpen(!scopeOpen)}>
                   <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
@@ -953,7 +1408,8 @@ function App({ pages }) {
                 <div className="scope-popover-head"><div><p className="eyebrow">REPORT CONTROLS</p><h2>Choose your scope</h2>
                   <p className="muted">Choose company codes and, if needed, a complete posting date range. “All companies” is an explicit choice.</p></div>
                   <button type="button" className="icon-button" aria-label="Close scope controls" onClick={() => closeScopePopover(true)}>×</button></div>
-                {error && <p role="alert" className="inline-error">{error.message}</p>}
+                {error && <p role="alert" className="inline-error">{error.message}
+                  {!error.requiresSignIn && <> <button type="button" className="text" onClick={loadCompanies}>Retry</button></>}</p>}
                 {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope}
                   draft={scopeDraft} onDraftChange={setScopeDraft} meta={filterMeta} />
                   : !error && <p role="status" className="muted">Loading company codes…</p>}
@@ -964,7 +1420,11 @@ function App({ pages }) {
               <Icon name="search" /><span>Search</span>{' '}<kbd>Ctrl K</kbd>
             </button>
             <button ref={downloadsButtonRef} className="icbtn downloads-button" type="button" aria-label="Downloads" title="Downloads"
-              onClick={() => { downloadsOpenerRef.current = downloadsButtonRef.current; setDownloadsOpen(true); }}>
+              onClick={() => {
+                downloadsOpenerRef.current = downloadsButtonRef.current;
+                navigateTo({ name: 'downloads' });
+                setDownloadsOpen(true);
+              }}>
               <Icon name="export" />
             </button>
             <button className="icbtn help-button" type="button" aria-label="Help and definitions" title="Help"
@@ -983,6 +1443,29 @@ function App({ pages }) {
         </header>
 
         <main ref={mainContentRef} id="main-content" className="content" tabIndex={-1}>
+          {sessionExpired && (
+            <div className="session-expired-banner" role="alert" data-session-expired="true"
+              data-status={sessionExpired.status ?? undefined}
+              data-correlation-id={sessionExpired.correlationId ?? undefined}>
+              <span className="banner-icon" aria-hidden="true">!</span>
+              <p>
+                <strong>Session expired</strong>
+                <span>Your session has expired. Sign in again to reload this data.</span>
+              </p>
+              <button type="button" className="button button-primary" onClick={() => window.location.reload()}>
+                Reload and sign in
+              </button>
+            </div>
+          )}
+          {scopeRestoreNotice && (
+            <div className="scope-restore-notice" role="alert" data-scope-restore-error="true">
+              <span>{scopeRestoreNotice}</span>
+              <button type="button" className="button" onClick={() => {
+                if (route.name === 'home' || route.name === 'compare') setFilterOpenSignal((value) => value + 1);
+                else openScopePopover();
+              }}>Change scope</button>
+            </div>
+          )}
           <div className="status-banner" role="note">
             <span className="banner-icon" aria-hidden="true">i</span>
             <p><strong>Unaudited management information</strong><span>Figures are for review until reconciled with SAP.</span></p>
@@ -996,20 +1479,60 @@ function App({ pages }) {
 
           {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}
             filterBar={filterBar}
+            onOpenScope={openFilterDialog}
+            onSelectCompany={selectCompanyScope}
             areas={orderedAreas.map((area) => ({ id: area.id, name: area.name, blurb: area.blurb }))}
-            needsYouCount={needsYouCount} />}
+            needsYouCount={needsYouCount}
+            amountMode={amountMode}
+            onAmountModeChange={setAmountMode}
+            chartMode={chartMode}
+            onChartModeChange={setChartMode} />}
 
-          {route.name === 'reports' && <ReportsLibrary pages={registered} areas={AREAS} upcoming={upcoming} onNavigate={navigateById} />}
+          {route.name === 'compare' && <CompareCompaniesPage view={view}
+            onNavigate={navigateFromHome}
+            filterBar={filterBar}
+            onOpenScope={openFilterDialog}
+            onSelectCompany={selectCompanyScope}
+            onBack={() => navigateTo({ name: 'home' }, true)}
+            amountMode={amountMode}
+            onAmountModeChange={setAmountMode} />}
 
-          {route.name === 'needs' && <>{filterBar}<NeedsYouPage view={view} onNavigate={navigateById} /></>}
+          {route.name === 'favourites' && (FavouritesPage
+            ? <FavouritesPage pages={registered} onNavigate={navigateById}
+              pinnedIds={pinnedIds} onTogglePin={togglePinned}
+              onFindReports={() => navigateById('reports')} />
+            : <section className="page-panel panel favourites" aria-label="My favourites">
+              <p className="eyebrow">Workspace</p>
+              <h1>My favourites</h1>
+              <p className="muted">Pinned and recently viewed reports connect with the reports library. Browse all
+                reports to choose what to keep here.</p>
+              <button type="button" className="button button-primary" onClick={() => navigateById('reports')}>All reports</button>
+            </section>)}
+
+          {route.name === 'downloads' && <section className="page-panel panel downloads-page" aria-label="Downloads">
+            <p className="eyebrow">Workspace</p>
+            <h1>Downloads</h1>
+            <DownloadsContent downloads={downloads} onClear={() => setDownloads([])} treePages={treePages}
+              onOpenReport={(pageId) => navigateById(pageId)} />
+          </section>}
+
+          {route.name === 'reports' && <ReportsLibrary pages={registered} areas={AREAS} upcoming={upcoming}
+            onNavigate={navigateById} onSearch={openSearchPalette}
+            pinnedIds={pinnedIds} onTogglePin={togglePinned} />}
+
+          {route.name === 'needs' && <>{filterBar}<NeedsYouPage view={view} onNavigate={navigateById} roles={roles} /></>}
 
           {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
+            favouriteIds={pinnedIds} onToggleFavourite={togglePinned}
             needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage section={route.section} theme={theme}
             menuPosition={menuPosition} compactHeader={compactHeader} onTheme={setTheme}
             onMenuPosition={setMenuPosition} onCompactHeader={setCompactHeader}
+            amountMode={amountMode} onAmountMode={setAmountMode}
+            chartMode={chartMode} onChartMode={setChartMode}
+            density={density} onDensity={setDensity}
             onOpenScope={() => setScopeOpen(true)}
             accessRoles={roles} accessLoading={gateLoading}
             accessError={access.error ? access.error.message : null}
@@ -1056,29 +1579,7 @@ function App({ pages }) {
           <h2 id="palette-title" className="visually-hidden">Search pages and actions</h2>
           <div className="palette-input"><span aria-hidden="true">⌕</span><input autoFocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search pages and actions…" aria-label="Search pages and actions" />
             <button className="icon-button" type="button" onClick={() => { setPaletteOpen(false); requestAnimationFrame(() => paletteOpenerRef.current?.focus()); }} aria-label="Close search">×</button></div>
-          <div className="palette-results">{[
-            ...navItems.map((item) => ({
-              label: item.label,
-              detail: 'Page',
-              action: () => (item.id === 'settings'
-                ? navigateTo({ name: 'settings', section: 'appearance' }, true)
-                : navigateById(item.id)),
-            })),
-            ...orderedAreas.map((area) => ({
-              label: areaLabel(area),
-              detail: 'Area',
-              action: () => navigateTo({ name: 'area', id: area.id }, true),
-            })),
-            ...treePages.map((page) => ({ label: page.title, detail: areaLabel(areaById.get(page.area)) || 'Report', action: () => navigateById(page.id) })),
-            ...registered.filter((page) => page.kind === 'admin' && adminPageAllowed(page.id, roles)).map((page) => ({ label: page.title, detail: 'Admin', action: () => navigateById(page.id) })),
-            ...publicUpcoming.map((entry) => ({ label: entry.title, detail: 'Upcoming', action: () => navigateById(entry.id) })),
-            { label: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', detail: 'Appearance', action: () => { setTheme(theme === 'light' ? 'dark' : 'light'); setPaletteOpen(false); } },
-            ...(showScope ? [{ label: 'Choose report scope', detail: 'Company and dates', action: () => {
-              if (route.name === 'home') setFilterOpenSignal((value) => value + 1);
-              else openScopePopover();
-              setPaletteOpen(false);
-            } }] : []),
-          ].filter((item) => item.label.toLowerCase().includes(search.toLowerCase())).map((item) => <button key={`${item.detail}-${item.label}`} type="button" onClick={item.action}>
+          <div className="palette-results">{paletteResults.map((item) => <button key={item.key} type="button" onClick={item.action}>
             <span>{item.label}</span><small>{item.detail}</small><span aria-hidden="true">↵</span></button>)}</div>
           <div className="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> to navigate <kbd>Esc</kbd> to close</div>
         </section>
@@ -1119,47 +1620,8 @@ function App({ pages }) {
 
       {downloadsOpen && (
         <Modal title="Downloads" onClose={() => setDownloadsOpen(false)} returnFocusRef={downloadsOpenerRef}>
-          <p className="muted">Session-only history. File contents are never stored here; a request is not proof that your browser saved the file.</p>
-          <h3 className="modal-section-title">This session</h3>
-          {downloads.length === 0 ? <p className="muted" role="status">No downloads requested in this session.</p> : (
-            <>
-              <ul className="downloads-list">
-                {downloads.map((entry, index) => (
-                  <li key={`${entry.name}-${entry.at}-${index}`} className="between field">
-                    <span className="download-name">{entry.name}</span>
-                    <span className="tag">Requested {new Date(entry.at).toLocaleTimeString('en-GB')}</span>
-                  </li>
-                ))}
-              </ul>
-              <button type="button" className="text" onClick={() => setDownloads([])}>Clear session history</button>
-            </>
-          )}
-          <h3 className="modal-section-title">Reports with exports</h3>
-          <div className="download-shortcuts">
-            {treePages.filter((page) => (entryFor(page.id)?.exportFormats?.length ?? 0) > 0).map((page) => (
-              <button key={page.id} type="button" className="item download-shortcut" onClick={() => {
-                setDownloadsOpen(false);
-                navigateById(page.id);
-              }}>
-                <Icon name={areaIcon(areaById.get(page.area))} />
-                <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · {(entryFor(page.id)?.exportFormats ?? []).map((format) => format.toUpperCase()).join(' / ')}</small></span>
-                <Icon name="right" />
-              </button>
-            ))}
-          </div>
-          <h3 className="modal-section-title">On-screen reports</h3>
-          <div className="download-shortcuts">
-            {treePages.filter((page) => !(entryFor(page.id)?.exportFormats?.length)).map((page) => (
-              <button key={page.id} type="button" className="item download-shortcut" onClick={() => {
-                setDownloadsOpen(false);
-                navigateById(page.id);
-              }}>
-                <Icon name={areaIcon(areaById.get(page.area))} />
-                <span>{page.title}<small>{areaLabel(areaById.get(page.area))} · on screen only</small></span>
-                <Icon name="right" />
-              </button>
-            ))}
-          </div>
+          <DownloadsContent downloads={downloads} onClear={() => setDownloads([])} treePages={treePages}
+            onOpenReport={(pageId) => { setDownloadsOpen(false); navigateById(pageId); }} />
         </Modal>
       )}
     </div>
@@ -1167,5 +1629,8 @@ function App({ pages }) {
 }
 
 export function start(pages) {
+  // Install the same-origin OData guard before the first render so direct
+  // fetch() callers on pages are covered too.
+  installFetchGuard(window);
   createRoot(document.getElementById('app')).render(<App pages={pages} />);
 }

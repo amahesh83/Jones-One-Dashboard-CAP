@@ -79,13 +79,14 @@ async function openScope(page) {
 async function openList(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/dpc-chain-list'; });
+  await expect(page.getByText('Choose a scope to continue')).toBeVisible();
   await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
   await page.getByLabel('Posted from').fill('2026-01-01');
   await page.getByLabel('Posted to').fill('2026-03-31');
   await page.getByRole('button', { name: 'Show' }).click();
-  await page.evaluate(() => { globalThis.location.hash = '#/report/dpc-chain-list'; });
   await expect(page.getByRole('region', { name: 'Down Payment Chain List', exact: true })).toBeVisible();
 }
 
@@ -209,11 +210,15 @@ test('A failed next page keeps the loaded rows and offers a retry', async ({ pag
   await expect(panel.getByRole('button', { name: 'Retry list' })).toBeVisible();
 });
 
-test('An unpublished source says Not loaded yet and offers no rows or exports', async ({ page }) => {
+test('An unpublished source says Not published for this selection and offers no rows or exports', async ({ page }) => {
   await mockChains(page, { unpublished: true });
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
-  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
+  await expect(panel.getByText(/shared with the Down Payment Chains summary/)).toBeVisible();
+  await expect(panel).not.toContainText('Not loaded yet');
+  await expect(panel).not.toContainText('No published data is available');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('group', { name: 'Export Down Payment Chain List' })).toHaveCount(0);
   await expect(panel.getByRole('alert')).toHaveCount(0);
@@ -241,7 +246,8 @@ test('An unpublished export withdraws the rows rather than showing a stale list'
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: 'CSV' }).click();
-  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection', { exact: true }).last()).toBeVisible();
+  await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Refresh list' })).toBeVisible();
 });
@@ -290,4 +296,44 @@ test('a chain with blank or whitespace-only company or currency does not slice r
   await expect(blankBars.first()).toHaveAttribute('aria-pressed', 'false');
   expect(mock.requests.filter(({ query }) => query.get('$filter'))).toHaveLength(0);
   await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
+});
+
+test('Down Payment Chain List target report shell: back link, question, document currency, coverage, loaded search, figure and Continue exploring', async ({ page }) => {
+  await mockChains(page);
+  await openList(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+
+  await expect(panel.getByRole('link', { name: /Projects & Margins/ })).toHaveAttribute('href', '#/area/projects');
+  const pin = panel.getByRole('button', { name: 'Pin Down Payment Chain List' });
+  await pin.click();
+  await expect(panel.getByRole('button', { name: 'Unpin Down Payment Chain List' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'Unpin Down Payment Chain List' }).click();
+  await panel.getByRole('button', { name: /Definition/ }).click();
+  const definition = page.getByRole('dialog');
+  await expect(definition.getByText(/source mapping unverified/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close definition' }).click();
+
+  await expect(panel.getByRole('heading', { name: 'Which contracts explain the balance?' })).toBeVisible();
+  await expect(panel.getByText(/No dashboard date filter · Published data · version 11\./)).toBeVisible();
+  await expect(panel.getByText('Document currency', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Dates not applied')).toBeVisible();
+  await expect(panel.locator('.dpcl-figure')).toContainText('3');
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+
+  await panel.getByRole('button', { name: '2 / 2 reporting' }).click();
+  const coverageDialog = page.getByRole('dialog');
+  await expect(coverageDialog.getByText('Report coverage')).toBeVisible();
+  await expect(coverageDialog.getByText(/2 chains loaded/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close report coverage' }).click();
+
+  const search = panel.getByLabel('Search loaded rows');
+  await search.fill('C200');
+  await expect(panel.getByRole('row', { name: /S002 JPY C200/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
+
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Down Payment Chains' })).toHaveAttribute('href', '#/report/down-payment-summary');
+  await expect(panel.getByRole('link', { name: 'Committed' })).toHaveAttribute('href', '#/report/committed');
 });

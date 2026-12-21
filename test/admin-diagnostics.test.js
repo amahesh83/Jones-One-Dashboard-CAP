@@ -242,6 +242,10 @@ test('the exception CSV is complete, audited as an export, and scoped', async ()
   const response = await reportCsvCall('root', LOAD, 'received');
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-disposition') ?? '', /jod_exception-report-.*received\.csv/);
+  assert.match(response.headers.get('cache-control') ?? '', /\bno-store\b/);
+  assert.match(response.headers.get('cache-control') ?? '', /\bprivate\b/);
+  assert.equal(response.headers.get('pragma'), 'no-cache');
+  assert.equal(response.headers.get('expires'), '0');
   const csv = response.body;
   assert.ok(csv.startsWith('\uFEFF'));
   for (const doc of ['4500000001', '4500000002', '4500000003', '9000000001']) {
@@ -295,6 +299,10 @@ test('the run-log CSV holds all six sections for the run, scoped and audited', a
   const response = await runLogCall('root', RUN1);
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-disposition') ?? '', /jod_run-log-.*\.csv/);
+  assert.match(response.headers.get('cache-control') ?? '', /\bno-store\b/);
+  assert.match(response.headers.get('cache-control') ?? '', /\bprivate\b/);
+  assert.equal(response.headers.get('pragma'), 'no-cache');
+  assert.equal(response.headers.get('expires'), '0');
   const csv = response.body;
   for (const title of ['Runs', 'RunMeasures', 'LoadLog', 'LoadProgress', 'RunProblems', 'DataNotes']) {
     assert.ok(csv.includes(`# Section: ${title}`), `section ${title}`);

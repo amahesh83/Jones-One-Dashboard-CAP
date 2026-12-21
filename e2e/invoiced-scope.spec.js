@@ -65,7 +65,7 @@ test('selected posting dates stay aligned across summary, rows, supplier classes
   await expect(scope).toContainText('Applied company scope: S001');
   await expect(scope).toContainText('Applied invoice posting-date range: 2026-02-01 to 2026-02-28 (inclusive)');
   await expect(scope).toContainText('The date range applies to invoice posting date.');
-  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'DATE-ROW' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'DATE-ROW', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Supplier classes' }).getByRole('heading', { name: /S001.*Document.*BHD/ })).toBeVisible();
 
   await expect.poll(() => [requests.summary.length, requests.rows.length, requests.supplier.length]).toEqual([1, 1, 1]);
@@ -82,10 +82,15 @@ test('selected posting dates stay aligned across summary, rows, supplier classes
 
   await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Exports' }).click();
-  for (const [name, button] of [['csv', 'Export CSV'], ['xlsx', 'Export Excel']]) {
-    const download = page.waitForEvent('download');
+  for (const [name, button, downloadLabel] of [['csv', 'Export CSV', 'Download CSV'], ['xlsx', 'Export Excel', 'Download Excel']]) {
     await page.getByRole('button', { name: button }).click();
+    const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+    await expect(exportDialog).toBeVisible();
+    await expect(exportDialog.getByRole('radio', { name: name === 'xlsx' ? 'Excel' : 'CSV' })).toBeChecked();
+    const download = page.waitForEvent('download');
+    await exportDialog.getByRole('button', { name: downloadLabel }).click();
     expect((await download).suggestedFilename()).toBe(`jod_invoiced_v41.${name}`);
+    await expect(exportDialog).toHaveCount(0);
   }
   expect(requests.exports).toHaveLength(2);
   for (const url of requests.exports) {
@@ -150,10 +155,14 @@ test('without dates Invoiced explicitly covers all posting dates and sends no da
   expect(requests.supplier[0]).not.toContain('date_from=');
   expect(requests.supplier[0]).not.toContain('date_to=');
 
-  const download = page.waitForEvent('download');
   await page.getByRole('tab', { name: 'Exports' }).click();
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  const download = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   expect((await download).suggestedFilename()).toBe('jod_invoiced_v42.csv');
+  await expect(exportDialog).toHaveCount(0);
   expect(requests.exports).toHaveLength(1);
   expect(requests.exports[0]).toContain("companies='S002'");
   expect(requests.exports[0]).toContain('expected_version=42');
@@ -209,7 +218,7 @@ test('a held summary for the old company is aborted and cannot replace the newly
   await expect(page.locator('.scope-popover')).toHaveCount(0);
   const panel = page.getByRole('region', { name: 'Invoiced', exact: true });
   await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S002/ })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'NEW-ROW', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Supplier classes' }).getByRole('heading', { name: /S002/ })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('S002');
   await expect.poll(() => oldRequestFailed).toBe(true);
@@ -265,9 +274,17 @@ test('an export from the old date scope is aborted and cannot download after the
   await openInvoiced(page, 'S001', { from: '2026-01-01', to: '2026-01-31' });
   await page.getByRole('tab', { name: 'Exports' }).click();
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   await oldStarted;
   expect(oldExportUrl).toContain('expected_version=43');
   expect(oldExportUrl).toContain('date_to=2026-01-31');
+
+  // Closing the dialog cancels the in-flight export; no stale file may arrive.
+  await page.keyboard.press('Escape');
+  await expect(exportDialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeFocused();
 
   await page.locator('.scope-summary').click();
   await expect(page.getByRole('dialog', { name: 'Report scope' }).locator('.scope-form')).toHaveCount(1);
@@ -282,7 +299,7 @@ test('an export from the old date scope is aborted and cannot download after the
   const scope = page.getByRole('region', { name: 'Applied scope' });
   await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
   await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S001/ })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'CURRENT-ROW' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'CURRENT-ROW', exact: true })).toBeVisible();
   await expect.poll(() => summaryUrls.length).toBe(2);
   expect(summaryUrls[1]).toContain('date_from=2026-02-01');
   expect(summaryUrls[1]).toContain('date_to=2026-02-28');

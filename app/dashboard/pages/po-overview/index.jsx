@@ -2,7 +2,11 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { UnpublishedState } from '../../report-unpublished.jsx';
+import {
+  classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
+  safeServiceMessage,
+} from '../../service-state.js';
 // Procurement's front door inside ReportFrame. It leads with the answer
 // (ordered value and remaining PO value), then PO counts, receipt activity and
 // lifecycle. Four datasets are read on this page and each keeps its own
@@ -169,15 +173,31 @@ const CALC = {
 };
 
 async function fetchRows(url, signal) {
-  const response = await fetch(url, { signal });
+  let response;
+  try {
+    response = await fetch(url, { signal });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw Object.assign(new Error('the service could not be reached'), { kind: 'network' });
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
       status: response.status, code: body.error?.code,
     });
   }
-  const { value } = await response.json();
-  if (!Array.isArray(value)) throw new Error('The service returned an invalid list response.');
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw Object.assign(new Error('the service returned an unexpected response instead of JSON'), {
+      status: response.status, kind: 'malformed',
+    });
+  }
+  const { value } = payload ?? {};
+  if (!Array.isArray(value)) {
+    throw Object.assign(new Error('The service returned an invalid list response.'), { kind: 'malformed' });
+  }
   return value;
 }
 
@@ -216,7 +236,7 @@ async function readAgeing(companies, signal, slice = null) {
   return { version, coverage, groups };
 }
 
-function isConflict(error) { return error?.status === 409 || error?.code === 'VersionChanged'; }
+function isConflict(error) { return isVersionChangedFailure(error); }
 function valueText(value) {
   if (value === null) return 'Not available';
   if (value === undefined) return 'Not returned';
@@ -273,35 +293,52 @@ function blockingCardError(state) {
 }
 
 function serviceOverview(states) {
-  const errors = KEYS.map((key) => blockingCardError(states[key])).filter(Boolean);
-  const reporting = KEYS.filter((key) => {
+  const per = KEYS.map((key) => {
     const state = states[key];
-    return !state.loading && !blockingCardError(state) && state.data && state.data.version !== null;
-  }).length;
-  const anyLoading = KEYS.some((key) => states[key].loading);
+    const failure = blockingCardError(state);
+    if (state?.loading) return { key, status: 'loading', ready: false };
+    if (failure) {
+      if (isConflict(failure.error)) return { key, status: 'version-changed', ready: false };
+      if (isUnpublishedFailure(failure.error)) return { key, status: 'unpublished', ready: false };
+      return { key, status: 'failed', ready: false };
+    }
+    if (!state?.data) return { key, status: 'unavailable', ready: false };
+    if (state.data.version === null || state.data.version === undefined) {
+      return { key, status: 'unavailable', ready: false };
+    }
+    return { key, status: 'ready', ready: true };
+  });
+  const counts = { loading: 0, ready: 0, unpublished: 0, 'version-changed': 0, failed: 0, unavailable: 0 };
+  for (const item of per) counts[item.status] += 1;
+  const anyLoading = counts.loading > 0;
+  const reporting = counts.ready;
   let state = 'ready';
   if (anyLoading) state = 'loading';
-  else if (errors.some((failure) => isConflict(failure.error))) state = 'version-changed';
-  else if (errors.some((failure) => failure.error?.code === 'SourceNotPublished')) state = 'unpublished';
-  else if (errors.length) state = 'error';
-  else if (reporting < KEYS.length) state = 'no-activity';
-  return { state, reporting, total: KEYS.length };
+  else if (reporting === KEYS.length) state = 'ready';
+  else if (reporting > 0) state = 'partial';
+  else if (counts.failed > 0) state = 'failed';
+  else if (counts['version-changed'] > 0) state = 'version-changed';
+  else if (counts.unpublished > 0) state = 'unpublished';
+  else state = 'unavailable';
+  return {
+    state, reporting, total: KEYS.length, settled: !anyLoading, loading: anyLoading, counts, per,
+  };
 }
 
 function cardCoverageState(key, state) {
   const failure = blockingCardError(state);
-  if (state.loading) return { state: 'loading', stateLabel: 'Loading' };
+  if (state.loading) return { state: 'loading', stateLabel: 'Checking' };
   if (failure) {
     if (isConflict(failure.error)) {
       return { state: 'error', stateLabel: 'Version changed', detail: 'Refresh the report to load the latest service version.' };
     }
-    if (failure.error?.code === 'SourceNotPublished') {
-      return { state: 'unpublished', stateLabel: 'Not published', detail: 'No published data is available for this selection.' };
+    if (isUnpublishedFailure(failure.error)) {
+      return { state: 'unpublished', stateLabel: 'Not published', detail: 'The service returned SourceNotPublished for this selection; no rows are available.' };
     }
-    return { state: 'error', stateLabel: 'Error', detail: failure.error?.message ?? 'Service could not be loaded.' };
+    return { state: 'error', stateLabel: 'Failed', detail: `${failureMessageFor(failure.error, key)}` };
   }
   if (!state.data) return { state: 'missing', stateLabel: 'Unavailable' };
-  if (state.data.version === null) {
+  if (state.data.version === null || state.data.version === undefined) {
     return { state: 'missing', stateLabel: 'No rows or version returned', detail: 'Empty results do not establish zero; publication status is unknown.' };
   }
   const detail = key === 'ageing'
@@ -356,7 +393,7 @@ const ROW_TABLES = {
     tableLabel: 'PO count coverage by company',
     loadingMessage: 'Loading PO count rows…',
     tieBreakers: ['company_code', 'date_from', 'date_to'],
-    rowKey: (row) => row.company_code,
+    rowKey: (row) => `${row.company_code}|${row.date_from}|${row.date_to}`,
     columns: [
       textColumn('company_code', 'Company'),
       textColumn('date_from', 'Service coverage from'),
@@ -438,7 +475,7 @@ const ROW_SORTS = Object.fromEntries(Object.entries(ROW_TABLES).map(([name, tabl
   labels: Object.fromEntries(table.columns.map(({ key, label }) => [key, label])),
 }]));
 
-function DatasetRows({ name, companies, version, slice, paged, sort, onSortChange, onRefresh, onShowAllRows }) {
+function DatasetRows({ name, companies, version, slice, paged, blocked = false, sort, onSortChange, onRefresh, onShowAllRows }) {
   const table = ROW_TABLES[name];
   return <ReportRows
     ariaLabel={table.ariaLabel}
@@ -456,6 +493,8 @@ function DatasetRows({ name, companies, version, slice, paged, sort, onSortChang
     sort={sort}
     onSortChange={onSortChange}
     paged={paged}
+    blocked={blocked}
+    blockedMessage="No rows were returned. Publication status and measures are unknown; an empty result does not mean zero."
     emptyMessage="No rows were returned. Publication status and measures are unknown; an empty result does not mean zero."
     loadingMessage={table.loadingMessage}
     onRefresh={onRefresh}
@@ -642,7 +681,7 @@ function CountBars({ rows, version, more, companies, onSlice, sliceCompany }) {
           const company = <span className="po-count-chart-company">{row.company_code}{' '}</span>;
           const value = <span className="po-count-chart-value">{shown}</span>;
           const ariaLabel = `${row.company_code} ${shown}, ${label}, filter rows by company ${row.company_code}`;
-          return <li key={row.company_code}>
+          return <li key={`${row.company_code}|${row.date_from}|${row.date_to}`}>
             {onSlice ? (
               <button type="button" className="po-count-chart-slice" aria-label={ariaLabel} aria-pressed={sliceCompany === row.company_code} title={ariaLabel}
                 onClick={() => onSlice(row.company_code)}>{company}{value}</button>
@@ -704,7 +743,8 @@ function EmptyNote({ slice }) {
 
 function Card({ name, title, level = 2, note, asOf, calculation, state, retry, preview, rowCounts, slice, loadingName, children }) {
   const conflict = state.error && isConflict(state.error.error);
-  const unpublished = state.error?.error?.code === 'SourceNotPublished';
+  const unpublished = isUnpublishedFailure(state.error?.error);
+  const errorKind = state.error ? classifyServiceFailure(state.error.error) : null;
   const Heading = level === 3 ? 'h3' : 'h2';
   const asOfText = typeof asOf === 'function' ? asOf(state) : asOf;
   const data = state.data && !state.loading ? state.data : null;
@@ -716,11 +756,16 @@ function Card({ name, title, level = 2, note, asOf, calculation, state, retry, p
     </div>
     {calculation && <HowCalculated lines={calculation} />}
     {state.loading && <p role="status" className="po-overview-status">Loading {loadingName ?? name.toLowerCase()}…</p>}
-    {unpublished && state.error.kind === 'load' ? <UnpublishedStatus /> : state.error && <p role="alert" className="po-overview-error">
+    {unpublished && state.error.kind === 'load' ? (
+      <UnpublishedState service={name} error={state.error.error}
+        detail={`${name} has no active publication for the applied company scope. Missing publication is not an empty result and does not mean zero.`} />
+    ) : state.error && <p role="alert" className="po-overview-error">
       {unpublished ? 'The publication is no longer available. Previous values and exports are withheld. '
         : conflict ? 'This service version changed. Its previous values and exports are withheld. '
-          : state.error.kind === 'export' ? `Export failed: ${state.error.error.message}. Current rows remain displayed. `
-          : `${name} could not be loaded: ${state.error.error.message}. `}
+          : state.error.kind === 'export' ? `Export failed: ${safeServiceMessage(state.error.error, 'the export failed')}. Current rows remain displayed. `
+            : errorKind === 'version-changed' ? 'This service version changed. Its previous values and exports are withheld. '
+              : errorKind === 'unpublished' ? 'The publication is no longer available. Previous values and exports are withheld. '
+                : `${failureMessageFor(state.error.error, name)} `}
       <button type="button" onClick={retry}>{conflict || unpublished ? 'Refresh report' : 'Retry report'}</button>
     </p>}
     {data && <>
@@ -750,7 +795,7 @@ function OverviewExports({ states, companies, generationRef, onFailure }) {
     <details className="report-frame-export-menu po-overview-export-menu">
       <summary className="btn primary sm">Export</summary>
       <div className="po-overview-export-menu-body panel">
-        <p className="po-overview-hint">Each export covers the full applied company scope and is pinned to the version its service shows. A Rows company slice does not change exports.</p>
+        <p className="po-overview-hint">Each export covers the full applied company scope and is pinned to the version its service shows. Rows filters, sort and slice do not change exports. The service caps exports at 5,000 rows; a larger result is refused.</p>
         {datasets.map(({ keyName, label }) => {
           const state = states[keyName];
           const version = state.data?.version;
@@ -799,7 +844,7 @@ function FrontDoorHeadline({ states }) {
   const commitment = states.commitment;
   const rows = commitment.data?.rows ?? [];
   const conflict = commitment.error && isConflict(commitment.error.error);
-  const unpublished = commitment.error?.error?.code === 'SourceNotPublished';
+  const unpublished = isUnpublishedFailure(commitment.error?.error);
   return <div className="po-frontdoor-answer" aria-label="PO Overview answer">
     <div className="txt po-frontdoor-answer-item">
       <span className="cap">Ordered value (Committed)</span>
@@ -808,7 +853,7 @@ function FrontDoorHeadline({ states }) {
     </div>
     <div className="txt po-frontdoor-answer-item">
       <span className="cap">Remaining PO value (Open Commitment)</span>
-      {commitment.loading && <span className="cap">Loading open commitment…</span>}
+      {commitment.loading && <span className="cap">Checking open commitment…</span>}
       {!commitment.loading && commitment.error && <span className="cap">{unpublished
         ? 'Open commitment is not published for this scope.'
         : conflict ? 'Open commitment version changed; refresh to see remaining value.'
@@ -917,6 +962,14 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     if (previous.ageGroup !== null && next.ageGroup === null) restoreListState();
   }, [routeTab, routeSlice]);
 
+  // A new company slice starts its local ageing table at page 1 with no
+  // expanded group carried over from the previous slice.
+  const sliceCompany = slice?.company_code ?? null;
+  useEffect(() => {
+    setExpandedGroup(null);
+    setAgePage(0);
+  }, [sliceCompany]);
+
   // One group detail page fetch, pinned to the group key's version. A 409 keeps
   // the last-good lines on screen and never silently switches to newer numbers.
   useEffect(() => {
@@ -949,12 +1002,20 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     const skip = page * DETAIL_PAGE_SIZE;
     const url = `${PO_AGEING_SERVICE}detail(companies=${text(view.companies)},group=${text(group)},expected_version=${decoded.version},skip=${skip},top=${DETAIL_PAGE_SIZE})`;
     fetch(url, { signal: controller.signal }).then(async (response) => {
-      const body = await response.json().catch(() => ({}));
       if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
         const code = body.error?.code;
         const conflict = response.status === 409 || code === 'VersionChanged';
         throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
           status: response.status, code, conflict,
+        });
+      }
+      let body;
+      try {
+        body = await response.json();
+      } catch {
+        throw Object.assign(new Error('the service returned an unexpected response instead of JSON'), {
+          status: response.status, kind: 'malformed',
         });
       }
       if (controller.signal.aborted || detailController.current !== controller) return;
@@ -962,7 +1023,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     }).catch((error) => {
       if (controller.signal.aborted || detailController.current !== controller) return;
       if (error?.name === 'AbortError') return;
-      const kind = error.conflict ? 'conflict' : error.status === 404 ? 'missing' : 'error';
+      const failureKind = classifyServiceFailure(error);
+      const kind = error.conflict || failureKind === 'version-changed' ? 'conflict'
+        : failureKind === 'not-found' ? 'missing' : 'error';
       setDetail((previous) => ({
         key,
         group,
@@ -970,7 +1033,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         dataPage: previous.group === group ? previous.dataPage : 0,
         loading: false,
         data: previous.group === group ? previous.data : null,
-        error: { kind, message: error.message },
+        error: { kind, message: safeServiceMessage(error, 'the ageing lines could not be loaded') },
       }));
     });
     return () => { controller.abort(); };
@@ -1051,7 +1114,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
 
   function fail(key, error, started, kind) {
     if (started !== generations.current[key]) return;
-    if (isConflict(error) || error?.code === 'SourceNotPublished') {
+    if (isConflict(error) || isUnpublishedFailure(error)) {
       generations.current[key] += 1;
       controllers.current[key]?.abort();
       setOne(key, { loading: false, loadingMore: null, data: null, error: { error, kind: isConflict(error) ? 'conflict' : kind } });
@@ -1141,6 +1204,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     version={version}
     slice={slice}
     paged={paged}
+    blocked={version === null}
     sort={sorts[name]}
     onSortChange={(next) => setSorts((current) => ({
       ...current,
@@ -1266,7 +1330,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const exportsPanel = (
     <section aria-label="Exports">
       <h2>Exports</h2>
-      <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. A Rows slice does not change any export.</p>
+      <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. Rows filters, sort and slice do not change any export. Each service caps exports at 5,000 rows; a larger result is refused.</p>
       <div className="po-overview-grid">
         {exportSection({ name: 'PO count coverage', exportName: 'PO count coverage', keyName: 'counts' })}
         {exportSection({ name: 'Open Commitment groups', exportName: 'Open Commitment groups', keyName: 'commitment' })}
@@ -1279,16 +1343,22 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   function exportSection({ name, exportName, keyName }) {
     const state = states[keyName];
     const conflict = state.error && isConflict(state.error.error);
-    const unpublished = state.error?.error?.code === 'SourceNotPublished';
+    const unpublished = isUnpublishedFailure(state.error?.error);
+    const errorKind = state.error ? classifyServiceFailure(state.error.error) : null;
     return (
       <section className="po-overview-card po-overview-export-section" aria-label={`${name} exports`}>
         <div className="po-overview-card-head"><h3>{name} exports</h3></div>
         {state.loading && <p role="status" className="po-overview-status">Loading {name.toLowerCase()}…</p>}
-        {unpublished && state.error.kind === 'load' ? <UnpublishedStatus /> : state.error && <p role="alert" className="po-overview-error">
+        {unpublished && state.error.kind === 'load' ? (
+          <UnpublishedState service={name} error={state.error.error}
+            detail={`${name} has no active publication for the applied company scope. No rows or exports are available.`} />
+        ) : state.error && <p role="alert" className="po-overview-error">
           {unpublished ? 'The publication is no longer available. Previous values and exports are withheld. '
             : conflict ? 'This service version changed. Its previous values and exports are withheld. '
-              : state.error.kind === 'export' ? `Export failed: ${state.error.error.message}. Current rows remain displayed. `
-              : `${name} could not be loaded: ${state.error.error.message}. `}
+              : state.error.kind === 'export' ? `Export failed: ${safeServiceMessage(state.error.error, 'the export failed')}. Current rows remain displayed. `
+                : errorKind === 'version-changed' ? 'This service version changed. Its previous values and exports are withheld. '
+                  : errorKind === 'unpublished' ? 'The publication is no longer available. Previous values and exports are withheld. '
+                    : `${failureMessageFor(state.error.error, name)} `}
           <button type="button" onClick={retry}>{conflict || unpublished ? 'Refresh report' : 'Retry report'}</button>
         </p>}
         {state.data && !state.loading && <>
@@ -1388,10 +1458,38 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     }),
   };
   const overviewMessage = overviewStatus.state === 'loading'
-    ? 'Loading four independent services; each card below shows its own version and state.'
+    ? 'Checking four independent services; each card below shows its own version and state.'
     : overviewStatus.state === 'ready'
       ? 'Four independent services; each card below shows its own version and state.'
-      : 'One or more independent services need attention; each card keeps its own version and state.';
+      : overviewStatus.state === 'partial'
+        ? `Some services need attention: ${overviewStatus.reporting} of ${overviewStatus.total} cards have a returned service version. Each card keeps its own version and state.`
+        : overviewStatus.state === 'failed'
+          ? 'One or more independent services failed to load. Each card keeps its own version and state.'
+          : overviewStatus.state === 'version-changed'
+            ? 'One or more independent services changed version; refresh required. Each card keeps its own version and state.'
+            : overviewStatus.state === 'unpublished'
+              ? 'One or more independent services are not published for this selection. Each card keeps its own version and state.'
+              : 'No service version was returned; publication status and measures are unknown. Each card keeps its own state.';
+  const frameServiceState = overviewStatus.state === 'failed'
+    ? 'error'
+    : overviewStatus.state === 'unavailable' ? 'partial' : overviewStatus.state;
+  const overviewStatusLabel = (() => {
+    const { counts } = overviewStatus;
+    const others = [];
+    if (counts.unpublished > 0) others.push(`${counts.unpublished} not published`);
+    if (counts['version-changed'] > 0) others.push(`${counts['version-changed']} version changed`);
+    if (counts.failed > 0) others.push(`${counts.failed} failed`);
+    if (counts.unavailable > 0) others.push(`${counts.unavailable} unavailable`);
+    if (overviewStatus.state === 'loading') return 'Checking services…';
+    if (overviewStatus.state === 'ready') return 'Ready: all four services published under known versions.';
+    if (overviewStatus.state === 'partial') {
+      return `Partial: ${overviewStatus.reporting} of ${overviewStatus.total} published under known versions${others.length ? `; ${others.join(', ')}` : ''}.`;
+    }
+    if (overviewStatus.state === 'failed') return `Failed: ${others.join(', ')}. None of the four services is available.`;
+    if (overviewStatus.state === 'version-changed') return 'Version changed: refresh to reload the services. None of the four services is available.';
+    if (overviewStatus.state === 'unpublished') return `Not published: ${others.join(', ')}.`;
+    return `Unavailable: ${others.join(', ') || 'no service returned a known version'}.`;
+  })();
   const countsState = states.counts;
   const countsChartNode = countsState.data && !countsState.loading ? (
     <CountBars rows={countsState.data.rows} version={countsState.data.version} more={countsState.data.more}
@@ -1399,27 +1497,36 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   ) : (
     <section className="report-chart panel po-overview-chart-state" aria-label="PO counts chart">
       <h2>PO counts by company</h2>
-      <p>{countsState.error
+      <p role={countsState.error ? undefined : 'status'}>{countsState.error
         ? 'The PO counts chart is unavailable while its service reports a problem. The card below keeps its own state.'
-        : 'Loading the PO counts chart…'}</p>
+        : 'Checking the PO counts chart…'}</p>
     </section>
   );
   const overviewFigure = (
     <figure className="po-overview-figure" aria-label="PO Overview figure">
       <p className="eyebrow">Four independent services</p>
-      <p className="po-overview-figure-value">{overviewStatus.reporting} / {overviewStatus.total}</p>
-      <p>Published under a known version. Each service keeps its own version, date basis, error and export state; no shared snapshot or cross-currency total is formed.</p>
+      {overviewStatus.state === 'loading' ? (
+        <p className="po-overview-figure-value po-overview-figure-checking" role="status" data-service-state="loading">Checking services…</p>
+      ) : (
+        <p className="po-overview-figure-value" data-service-state={overviewStatus.state}>{overviewStatus.reporting} / {overviewStatus.total}</p>
+      )}
+      <p className="po-overview-figure-state" role="status" data-service-state={overviewStatus.state}>{overviewStatusLabel}</p>
+      <p>
+        {overviewStatus.state === 'loading'
+          ? 'Waiting for all four service checks to settle. Values are not shown as zero while checking.'
+          : 'Each service keeps its own version, date basis, error and export state; no shared snapshot or cross-currency total is formed.'}
+      </p>
       <dl className="po-overview-figure-facts">
         {KEYS.map((key) => {
           const state = states[key];
           const failure = blockingCardError(state);
           let value = 'Unavailable';
-          if (state.loading) value = 'Loading…';
+          if (state.loading) value = 'Checking…';
           else if (failure && isConflict(failure.error)) value = 'Version changed';
-          else if (failure?.error?.code === 'SourceNotPublished') value = 'Not published';
-          else if (failure) value = 'Unavailable';
+          else if (isUnpublishedFailure(failure?.error)) value = 'Not published';
+          else if (failure) value = 'Failed';
           else if (!state.data) value = 'Unavailable';
-          else if (state.data.version === null) value = 'No rows or version returned';
+          else if (state.data.version === null || state.data.version === undefined) value = 'No rows or version returned';
           else value = `Version ${state.data.version}`;
           return <div key={key}><dt>{CARD_INFO[key].name}</dt><dd>{value}</dd></div>;
         })}
@@ -1453,7 +1560,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         dateSemantics="none"
         from={view.from}
         to={view.to}
-        serviceState={overviewStatus.state}
+        serviceState={frameServiceState}
         serviceMessage={overviewMessage}
         companyLabel={companies}
         onOpenCompanyPicker={openScopePicker}

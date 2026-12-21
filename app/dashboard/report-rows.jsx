@@ -57,10 +57,16 @@ const ROWS_STYLES = `
 .report-rows .report-rows-table-wrap.report-rows-scroll-x { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
 .report-rows .report-rows-table-wrap:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .report-rows .report-rows-table-wrap thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); box-shadow: inset 0 -1px 0 var(--border); }
+/* A horizontal scroll container computes overflow-y: visible to auto, so its
+   sticky header would offset from the wrapper instead of the viewport and
+   cover the first row. Keep horizontal pinning but drop the vertical offset
+   whenever the wrapper scrolls sideways. */
+.report-rows .report-rows-table-wrap.report-rows-scroll-x thead th { top: auto; }
 .report-rows .report-rows-table-wrap thead th:first-child { left: 0; z-index: 3; }
 .report-rows .report-rows-table-wrap tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid); }
 @media (max-width: 680px) {
   .report-rows .report-rows-table-wrap { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
+  .report-rows .report-rows-table-wrap thead th { top: auto; }
 }
 `;
 

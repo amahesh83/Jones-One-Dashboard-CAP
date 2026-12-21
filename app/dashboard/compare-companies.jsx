@@ -5,28 +5,28 @@
 import { useEffect, useMemo, useState } from 'react';
 import { serializeSlice } from './report-slice.js';
 import {
-  CompanyIdentity, Icon, PanelState, ScopeBand, goHash, openScopeDialog,
+  CompanyIdentity, Icon, PanelState, goHash, openScopeDialog,
 } from './compare-common.jsx';
 import {
   ORDER_VOLUME_METRICS, THRESHOLDS, buildCompanies, currencyGroups, initialCurrency,
-  orderVolumeModel, performanceRows, rankedOrderVolume,
+  orderVolumeModel, performanceRows, rankedOrderVolume, scopeSummary,
 } from './compare-model.js';
 import { useOverviewData } from './compare-data.js';
-import { FinancialsPanel, PerformancePanel, SingleCompanyDetail } from './compare-panels.jsx';
+import {
+  FinancialsPanel, PerformancePanel, SelectionScopeBand, SingleCompanyDetail,
+} from './compare-panels.jsx';
+import { failureMessageFor } from './service-state.js';
 import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, ThresholdsDialog,
 } from './compare-dialogs.jsx';
 import styles from './home-styles.js';
 
-function companySelectionText(companies, view) {
-  if (!view?.companies) return 'Choose companies';
-  if (view.companies === 'all') return `All companies${companies.length ? ` (${companies.length})` : ''}`;
-  if (companies.length === 1) return `${companies[0].code} · ${companies[0].currency || 'currency unavailable'}`;
-  return `${companies.length || String(view.companies).split(',').filter(Boolean).length} companies`;
+function companySelectionText(companies, view, companyList = null) {
+  return scopeSummary({ companies, view, companyList }).selectionText;
 }
 
 function OrderVolumeSection({
-  companies, poState, singleCompany, onOpen, onOpenScope,
+  companies, poState, singleCompany, onOpen, onOpenScope, onRefresh,
 }) {
   const [metric, setMetric] = useState('po');
   const model = orderVolumeModel({ companies, poState });
@@ -60,7 +60,7 @@ function OrderVolumeSection({
             <CompanyIdentity company={companies[0]} />
             <span className="jo-tag">Scoped company</span>
           </div>
-          <PanelState label="PO counts" state={poState} onRefresh={() => onOpen?.('home')} />
+          <PanelState label="PO counts" state={poState} onRefresh={onRefresh} />
           {model.status === 'ready' && (() => {
             const row = model.rows[0];
             return (
@@ -84,21 +84,13 @@ function OrderVolumeSection({
               </>
             );
           })()}
-          {model.status !== 'ready' && model.status !== 'loading' && (
-            <p role="status" className="jo-state">{model.reason ?? 'PO counts are not available for this selection.'}</p>
-          )}
-          {model.status === 'loading' && <p role="status" className="jo-state">Loading PO counts…</p>}
           <div className="jo-panel-foot">
             <button type="button" className="jo-btn primary" onClick={onOpenScope}>Add companies</button>
           </div>
         </>
       ) : (
         <>
-          <PanelState label="PO counts" state={poState} onRefresh={() => onOpen?.('home')} />
-          {model.status === 'unpublished' && <p role="status" className="jo-state">{model.reason}</p>}
-          {model.status === 'stale' && <p role="alert" className="jo-state jo-error">{model.reason}</p>}
-          {model.status === 'error' && <p role="alert" className="jo-state jo-error">{model.reason}</p>}
-          {model.status === 'loading' && <p role="status" className="jo-state">Loading PO counts…</p>}
+          <PanelState label="PO counts" state={poState} onRefresh={onRefresh} />
           {model.status === 'ready' && ranked && (
             <>
               {ranked.unavailable ? (
@@ -166,11 +158,18 @@ function OrderVolumeSection({
 }
 
 export default function CompareCompaniesPage({
-  view, onNavigate, filterBar, onOpenScope, onSelectCompany, areas,
+  view, onNavigate, filterBar, onOpenScope, onSelectCompany, onBack,
+  amountMode, onAmountModeChange,
 }) {
   const data = useOverviewData(view);
   const [currency, setCurrency] = useState('');
-  const [exact, setExact] = useState(false);
+  const [localExact, setLocalExact] = useState(false);
+  const exact = amountMode === 'exact' || amountMode === 'compact' ? amountMode === 'exact' : localExact;
+  const setExact = (next) => {
+    const value = Boolean(next);
+    if (typeof onAmountModeChange === 'function') onAmountModeChange(value ? 'exact' : 'compact');
+    else setLocalExact(value);
+  };
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
   const [currencyHelpOpen, setCurrencyHelpOpen] = useState(false);
   const [coverageFocus, setCoverageFocus] = useState(undefined);
@@ -194,6 +193,13 @@ export default function CompareCompaniesPage({
   }, [groupsKey, companies, groups, currency]);
   const selectedCurrency = groups.some((group) => group.currency === currency)
     ? currency : initialCurrency(companies, groups);
+  const companyListChecking = Boolean(data.companies?.loading)
+    && !(Array.isArray(data.companies?.rows) && data.companies.rows.length > 0);
+  const companyListSettledEmpty = !data.companies?.loading && (
+    Boolean(data.companies?.error)
+    || (Array.isArray(data.companies?.rows) && data.companies.rows.length === 0)
+  );
+  const noCompanies = !companyListChecking && (companyListSettledEmpty || companies.length === 0);
   const singleCompany = Boolean(view?.companies) && companies.length === 1;
   const onOpen = (target) => { if (typeof onNavigate === 'function') onNavigate(target); };
   const openScope = () => openScopeDialog(onOpenScope);
@@ -221,6 +227,11 @@ export default function CompareCompaniesPage({
               <h1>Compare companies</h1>
               <p className="jo-muted">Compare operational rates, volumes or company amounts.</p>
             </div>
+            {typeof onBack === 'function' && (
+              <div className="jo-actions">
+                <button type="button" className="jo-textbtn" onClick={onBack}>Back to Overview</button>
+              </div>
+            )}
           </header>
           {filterBar}
           <section className="jo-panel" aria-label="Choose a scope">
@@ -248,89 +259,115 @@ export default function CompareCompaniesPage({
             </p>
           </div>
           <div className="jo-actions">
+            {typeof onBack === 'function' && (
+              <button type="button" className="jo-textbtn" onClick={onBack}>Back to Overview</button>
+            )}
             <button type="button" className="jo-btn" onClick={openScope}>
-              <Icon name="bank" /> {companySelectionText(companies, view)} <Icon name="down" />
+              <Icon name="bank" /> {companySelectionText(companies, view, data.companies)} <Icon name="down" />
             </button>
           </div>
         </header>
         {filterBar}
-        <ScopeBand
+        <SelectionScopeBand
           companies={companies}
           groups={groups}
           selectedCurrency={selectedCurrency}
           view={view}
+          companyList={data.companies}
           onOpenHelp={() => setCurrencyHelpOpen(true)}
           onOpenCoverage={() => setCoverageFocus(null)}
         />
         <div className="jo-stack">
-          {singleCompany ? (
-            <section className="jo-panel" aria-label="Performance" data-panel="performance">
-              <div className="jo-panel-head">
-                <h2>Performance</h2>
-                <p className="jo-muted">
-                  Rate columns require published overdue and project data, which the current services do not publish.
-                  One company is selected, so no ranking is shown; add companies to compare.
-                </p>
+          {companyListChecking ? (
+            <section className="jo-panel" aria-label="Authorised companies">
+              <h2>Checking authorised companies…</h2>
+              <p className="jo-muted" role="status">
+                Waiting for the authorised company list for this selection. No figures are shown while checking.
+              </p>
+            </section>
+          ) : noCompanies ? (
+            <section className="jo-panel" aria-label="No authorised companies">
+              <h2>{data.companies?.error ? 'Authorised companies could not be loaded' : 'No authorised companies for this selection'}</h2>
+              <p className="jo-muted" role="alert">
+                {data.companies?.error
+                  ? `${failureMessageFor(data.companies.error, 'Authorised companies')} No figures are shown.`
+                  : 'None of the selected companies are available for your role, or no company is authorised for this selection. No figures are shown.'}
+              </p>
+              <div className="jo-actions jo-space">
+                {data.companies?.error && typeof data.refresh === 'function' && (
+                  <button type="button" className="jo-btn" onClick={data.refresh}>Retry</button>
+                )}
+                <button type="button" className="jo-btn" onClick={openScope}>Open company scope</button>
               </div>
-              <SingleCompanyDetail
-                company={companies[0]}
-                states={states}
-                poState={data.poCompanies}
-                onOpen={onOpen}
-                onOpenScope={openScope}
-                onOpenCompany={setDrawerCompany}
-                onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
-              />
             </section>
           ) : (
-            <PerformancePanel
-              rows={performance.rows}
-              limit={0}
-              heading="Performance"
-              subtitle="Company performance across currencies · denominators and coverage shown per company"
-              showCompareAll={false}
-              examineAll
-              onOpen={onOpen}
-              onOpenCompany={setDrawerCompany}
-              onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
-              onOpenThresholds={setThresholdsOpen}
-            />
+            <>
+              {singleCompany ? (
+                <SingleCompanyDetail
+                  company={companies[0]}
+                  states={states}
+                  poState={data.poCompanies}
+                  exact={exact}
+                  sectionLabel="Performance"
+                  panelId="performance"
+                  onOpen={onOpen}
+                  onOpenScope={openScope}
+                  onOpenCompany={setDrawerCompany}
+                  onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
+                />
+              ) : (
+                <PerformancePanel
+                  rows={performance.rows}
+                  limit={0}
+                  heading="Performance"
+                  subtitle="Company performance across currencies · denominators and coverage shown per company"
+                  showCompareAll={false}
+                  examineAll
+                  onOpen={onOpen}
+                  onOpenCompany={setDrawerCompany}
+                  onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
+                  onOpenThresholds={setThresholdsOpen}
+                />
+              )}
+              <OrderVolumeSection
+                companies={companies}
+                poState={data.poCompanies}
+                singleCompany={singleCompany}
+                onOpen={onOpen}
+                onOpenScope={openScope}
+                onRefresh={data.refresh}
+              />
+              <FinancialsPanel
+                companies={companies}
+                groups={groups}
+                heading="Financials"
+                currency={selectedCurrency}
+                onCurrencyChange={setCurrency}
+                states={states}
+                poState={data.poCompanies}
+                exact={exact}
+                onExactChange={setExact}
+                onOpen={onOpen}
+                onOpenCompany={setDrawerCompany}
+                onOpenScope={openScope}
+                onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
+                onOpenCurrencyHelp={() => setCurrencyHelpOpen(true)}
+                onRefresh={data.refresh}
+                invoicedState={data.invoiced}
+                narrow={data.supplierRange}
+                narrowSuggestion={null}
+                onNarrow={data.narrowSupplier}
+                onClearNarrow={data.clearSupplierNarrow}
+                variant="compare"
+                singleCompany={singleCompany}
+              />
+              <p className="jo-meta">
+                Rates use each company’s own denominator; percentages are never averaged across companies. Illustration
+                thresholds ({THRESHOLDS.overduePct}% overdue, {THRESHOLDS.directPct}% direct invoices, {THRESHOLDS.marginPp} pp
+                margin decline) are not approved policy. No amount is converted or combined across currencies.
+              </p>
+            </>
           )}
-          <OrderVolumeSection
-            companies={companies}
-            poState={data.poCompanies}
-            singleCompany={singleCompany}
-            onOpen={onOpen}
-            onOpenScope={openScope}
-          />
-          <FinancialsPanel
-            companies={companies}
-            groups={groups}
-            currency={selectedCurrency}
-            onCurrencyChange={setCurrency}
-            states={states}
-            poState={data.poCompanies}
-            exact={exact}
-            onExactChange={setExact}
-            onOpen={onOpen}
-            onOpenCompany={setDrawerCompany}
-            onOpenScope={openScope}
-            onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
-            onOpenCurrencyHelp={() => setCurrencyHelpOpen(true)}
-            onRefresh={data.refresh}
-            invoicedState={data.invoiced}
-            narrow={data.supplierRange}
-            narrowSuggestion={null}
-            onNarrow={data.narrowSupplier}
-            onClearNarrow={data.clearSupplierNarrow}
-            variant="compare"
-            singleCompany={singleCompany}
-          />
-          <p className="jo-meta">
-            Rates use each company’s own denominator; percentages are never averaged across companies. Illustration
-            thresholds ({THRESHOLDS.overduePct}% overdue, {THRESHOLDS.directPct}% direct invoices, {THRESHOLDS.marginPp} pp
-            margin decline) are not approved policy. No amount is converted or combined across currencies.
-          </p>
         </div>
         {thresholdsOpen && <ThresholdsDialog onClose={() => setThresholdsOpen(false)} />}
         {currencyHelpOpen && (

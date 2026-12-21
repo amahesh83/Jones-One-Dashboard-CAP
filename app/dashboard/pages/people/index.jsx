@@ -19,7 +19,10 @@ import {
   parseCount,
   toggleSort,
 } from '../../report-rows.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { UnpublishedState } from '../../report-unpublished.jsx';
+import {
+  classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
+} from '../../service-state.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './styles.js';
 
@@ -63,7 +66,7 @@ const GROUP_SORT = {
 };
 
 function isVersionConflict(failure) {
-  return failure?.status === 409 || failure?.code === 'VersionChanged';
+  return isVersionChangedFailure(failure);
 }
 
 function scrollTableWithKeyboard(event) {
@@ -121,11 +124,11 @@ function CoverageRows({
 }) {
   const { status, rows, total, more, error } = state;
   const info = pageInfo({ page, pageSize, rowCount: rows.length, total, more });
-  const showTable = !(status === 'ready' && rows.length === 0);
-  const versionChanged = error?.code === 'VersionChanged';
+  const showTable = status === 'ready' && rows.length > 0;
+  const versionChanged = isVersionConflict(error);
   const errorText = versionChanged
     ? 'The data has changed since this view was loaded. Refresh to load the latest version.'
-    : `Coverage rows could not be loaded${error?.message ? `: ${error.message}` : ''}.`;
+    : `${failureMessageFor(error, 'Coverage rows', 'Coverage rows could not be loaded')}`;
 
   return (
     <>
@@ -348,14 +351,27 @@ function Page({ view }) {
     : { key: coverageUrl, status: 'loading', rows: [], total: null, more: false, error: null };
   const initialError = !loaded ? activeCoverage.error : null;
   const versionChanged = isVersionConflict(initialError);
-  const status = initialError?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : initialError && (
+  const initialFailureKind = initialError ? classifyServiceFailure(initialError) : null;
+  const companyScope = view.companies === 'all' ? 'all accessible companies' : String(view.companies).split(',').join(', ');
+  const status = isUnpublishedFailure(initialError) ? (
+    <UnpublishedState
+      service="People"
+      companies={companyScope}
+      error={initialError}
+      detail={`People has no active publication for this company scope. Missing publication is not an empty result and does not mean zero.`}
+    />
+  ) : initialError && (
     <p role="alert" className="people-error">
       {versionChanged ? 'The publication version changed while this report was loading. Previous values are withheld. '
-        : `People could not be loaded: ${initialError.message}. `}
-      {versionChanged && <button type="button" onClick={() => refreshReport()}>Refresh report</button>}
+        : `${failureMessageFor(initialError, 'People')} `}
+      {versionChanged
+        ? <button type="button" onClick={() => refreshReport()}>Refresh report</button>
+        : initialFailureKind !== 'access-denied' && initialFailureKind !== 'sign-in'
+          ? <button type="button" onClick={() => refreshReport()}>Retry report</button>
+          : null}
     </p>
   );
-  const loading = !loaded && !initialError ? <p role="status" className="people-status">Loading People aggregates…</p> : null;
+  const loading = !loaded && !initialError ? <p role="status" className="people-status">Checking People aggregates…</p> : null;
   // Coverage is server-paged, so this warning names only the unavailable
   // companies visible on the current Coverage page, not the whole scope.
   const unavailable = activeCoverage.status === 'ready'
@@ -485,9 +501,43 @@ function Page({ view }) {
   const exportsPanel = (
     <section className="people-section" aria-label="Exports">
       <h2>Exports</h2>
+      {status}
       <p role="status" className="people-status">Exports are not available for People. The People service declares no export functions, so no CSV or Excel file can be produced from this screen.</p>
     </section>
   );
+
+  let headline = (
+    <span className="txt">
+      <span className="cap">People</span>
+      <span className="big">—</span>
+      <span className="cap">No single headline figure: exact amounts stay by company, document kind, classification and currency.</span>
+    </span>
+  );
+  if (!loaded && !initialError) {
+    headline = (
+      <span className="txt">
+        <span className="cap">People</span>
+        <span className="big">…</span>
+        <span className="cap">Checking published People aggregates…</span>
+      </span>
+    );
+  } else if (isUnpublishedFailure(initialError)) {
+    headline = (
+      <span className="txt">
+        <span className="cap">People</span>
+        <span className="big">Not published</span>
+        <span className="cap">No active People publication for this selection; no figures are shown.</span>
+      </span>
+    );
+  } else if (initialError) {
+    headline = (
+      <span className="txt">
+        <span className="cap">People</span>
+        <span className="big">Unavailable</span>
+        <span className="cap">People could not be loaded; see the status below. No figures are shown.</span>
+      </span>
+    );
+  }
 
   return (
     <div className="people">
@@ -496,15 +546,10 @@ function Page({ view }) {
         ariaLabel="People report"
         eyebrow="Procurement / report"
         definition={PEOPLE_NOTES.definition}
+        question="Who is creating the orders?"
         calculation={calculationLines(PEOPLE_NOTES)}
         scopeBar={<AppliedScope view={view} version={version} loaded={loaded} />}
-        headline={(
-          <span className="txt">
-            <span className="cap">People</span>
-            <span className="big">—</span>
-            <span className="cap">No single headline figure: exact amounts stay by company, document kind, classification and currency.</span>
-          </span>
-        )}
+        headline={headline}
         tab={tab}
         onTabChange={setTab}
         overview={overview}

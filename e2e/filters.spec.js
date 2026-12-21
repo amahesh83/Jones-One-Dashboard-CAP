@@ -60,7 +60,7 @@ async function mockServices(page, companies = COMPANIES) {
 
 async function openHome(page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Financial overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar).toBeVisible();
   return bar;
@@ -97,20 +97,26 @@ test('compact filter bar opens the compact V3 dialog and applies IE01 + FY2025 +
   expect(Math.abs(barBoxAfter.y - barBoxBefore.y)).toBeLessThanOrEqual(1);
   expect(Math.abs(barBoxAfter.height - barBoxBefore.height)).toBeLessThanOrEqual(1);
 
-  // The capped company list is the only scrollable element in the dialog
-  // and the page; the dialog itself is not a scroll container.
+  // The capped company list is the only element that actually scrolls in the
+  // dialog and page at the supported viewports. The dialog body keeps an
+  // overflow guard for very short screens, but at 1440x900 its content fits;
+  // the dialog itself, html and body never become scroll containers.
   const scroll = await dialog.evaluate((node) => {
     const list = node.querySelector('.company-list');
+    const form = node.querySelector('.filter-dialog-form');
     const listStyle = globalThis.getComputedStyle(list);
+    const formStyle = globalThis.getComputedStyle(form);
     const dialogStyle = globalThis.getComputedStyle(node);
     const htmlStyle = globalThis.getComputedStyle(globalThis.document.documentElement);
     const bodyStyle = globalThis.getComputedStyle(globalThis.document.body);
+    const actuallyOverflows = (element) => element.scrollHeight > element.clientHeight + 1
+      || element.scrollWidth > element.clientWidth + 1;
     const others = [...node.querySelectorAll('*')]
+      .filter((element) => element !== list && element.getClientRects().length)
       .filter((element) => {
-        if (element === list || !element.getClientRects().length) return false;
         const style = globalThis.getComputedStyle(element);
-        return ['auto', 'scroll'].includes(style.overflowY)
-          || ['auto', 'scroll'].includes(style.overflowX);
+        return (['auto', 'scroll'].includes(style.overflowY) && element.scrollHeight > element.clientHeight + 1)
+          || (['auto', 'scroll'].includes(style.overflowX) && element.scrollWidth > element.clientWidth + 1);
       })
       .map((element) => element.className || element.tagName);
     return {
@@ -119,12 +125,19 @@ test('compact filter bar opens the compact V3 dialog and applies IE01 + FY2025 +
       listMaxHeight: listStyle.maxHeight,
       listScrollHeight: list.scrollHeight,
       listClientHeight: list.clientHeight,
+      formOverflowY: formStyle.overflowY,
+      formOverflows: actuallyOverflows(form),
+      formScrollHeight: form.scrollHeight,
+      formClientHeight: form.clientHeight,
       dialogOverflowY: dialogStyle.overflowY,
       dialogOverflowX: dialogStyle.overflowX,
+      dialogOverflows: actuallyOverflows(node),
       htmlOverflowY: htmlStyle.overflowY,
       htmlOverflowX: htmlStyle.overflowX,
+      htmlOverflows: actuallyOverflows(globalThis.document.documentElement),
       bodyOverflowY: bodyStyle.overflowY,
       bodyOverflowX: bodyStyle.overflowX,
+      bodyOverflows: actuallyOverflows(globalThis.document.body),
       others,
     };
   });
@@ -132,12 +145,18 @@ test('compact filter bar opens the compact V3 dialog and applies IE01 + FY2025 +
   expect(['auto', 'scroll']).not.toContain(scroll.listOverflowX);
   expect(scroll.listMaxHeight).not.toBe('none');
   expect(scroll.listScrollHeight).toBeGreaterThan(scroll.listClientHeight);
+  expect(['auto', 'scroll']).toContain(scroll.formOverflowY);
+  expect(scroll.formOverflows).toBe(false);
+  expect(scroll.formScrollHeight).toBeLessThanOrEqual(scroll.formClientHeight + 1);
   expect(['auto', 'scroll']).not.toContain(scroll.dialogOverflowY);
   expect(['auto', 'scroll']).not.toContain(scroll.dialogOverflowX);
+  expect(scroll.dialogOverflows).toBe(false);
   expect(['auto', 'scroll']).not.toContain(scroll.htmlOverflowY);
   expect(['auto', 'scroll']).not.toContain(scroll.htmlOverflowX);
+  expect(scroll.htmlOverflows).toBe(false);
   expect(['auto', 'scroll']).not.toContain(scroll.bodyOverflowY);
   expect(['auto', 'scroll']).not.toContain(scroll.bodyOverflowX);
+  expect(scroll.bodyOverflows).toBe(false);
   expect(scroll.others).toEqual([]);
 
   // Apply filters and Cancel stay visible without scrolling.
@@ -245,14 +264,16 @@ test('validation stays inside the dialog and Custom shows paired dates', async (
   const bar = await openHome(page);
   const dialog = await openFilterDialog(page, bar);
 
-  // Apply with no company shows the error line inside the dialog.
+  // Apply is blocked with no company; the dialog keeps the selection empty.
   await dialog.getByRole('radio', { name: 'Selected companies' }).check();
-  await dialog.getByRole('button', { name: 'Apply filters' }).click();
-  await expect(dialog.getByRole('alert')).toContainText('Choose at least one company');
+  const apply = dialog.getByRole('button', { name: 'Apply filters' });
+  await expect(apply).toBeDisabled();
+  await expect(apply).toHaveAttribute('aria-disabled', 'true');
   await expect(bar.locator(':scope > [role="alert"]')).toHaveCount(0);
 
   await dialog.getByLabel('Search companies').fill('IE01');
   await dialog.getByRole('checkbox', { name: /IE01/ }).check();
+  await expect(apply).toBeEnabled();
   await expect(dialog.getByRole('alert')).toHaveCount(0);
 
   // Custom reveals From/To and validates the paired range in the dialog.
@@ -297,6 +318,30 @@ test('at 390x844 the filter dialog has no page-wide horizontal overflow', async 
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   await expect(dialog.getByRole('button', { name: 'Apply filters' })).toBeInViewport();
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport();
+
+  // At the mobile viewport the dialog still fits without a second scroll:
+  // only the capped company list actually scrolls, not the dialog body/page.
+  const mobileScroll = await dialog.evaluate((node) => {
+    const list = node.querySelector('.company-list');
+    const form = node.querySelector('.filter-dialog-form');
+    const scrolling = [...node.querySelectorAll('*')]
+      .filter((element) => element.getClientRects().length)
+      .filter((element) => {
+        const style = globalThis.getComputedStyle(element);
+        return (['auto', 'scroll'].includes(style.overflowY) && element.scrollHeight > element.clientHeight + 1)
+          || (['auto', 'scroll'].includes(style.overflowX) && element.scrollWidth > element.clientWidth + 1);
+      })
+      .map((element) => (element === list ? 'company-list' : (element.className || element.tagName)));
+    return {
+      listScrolls: list.scrollHeight > list.clientHeight + 1,
+      formScrolls: form.scrollHeight > form.clientHeight + 1,
+      scrolling,
+    };
+  });
+  expect(mobileScroll.listScrolls).toBe(true);
+  expect(mobileScroll.formScrolls).toBe(false);
+  expect(mobileScroll.scrolling).toEqual(['company-list']);
+
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await noPageOverflow();

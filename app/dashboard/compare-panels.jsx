@@ -14,8 +14,8 @@ import {
   activityModel, basisLabel, buildActivityDrill, canonicalCodes, compareDescThenCode,
   countOf, exactBarWidth, explicitCodes, figureOfRows, formatMoney,
   invoiceCounts, isUnpublishedError, isVersionError, maxExactMagnitude, measureCoverage,
-  noPoIndicator, originLabel, parseExact, ratioPercent, rowsForCompany, sliceHashForInvoiced,
-  topSupplier,
+  noPoIndicator, originLabel, parseExact, publicationSourceLabel, ratioPercent, rowsForCompany,
+  scopeSummary, sliceHashForInvoiced, topSupplier,
 } from './compare-model.js';
 import {
   axisTicks, barGeometry, compactTickLabel, hasDrawableValues, lineSegments, pointPositions,
@@ -309,9 +309,15 @@ export function IndicatorCards({
 }
 
 // --- Needs attention -------------------------------------------------------
+function sourceListText(keys) {
+  const list = Array.isArray(keys) ? keys : [];
+  return list.map((key) => publicationSourceLabel(key)).join(', ');
+}
+
 export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCoverage }) {
   const tasks = [];
-  if (Number.isSafeInteger(needsYouCount) && needsYouCount > 0) {
+  const needsYouKnown = Number.isSafeInteger(needsYouCount);
+  if (needsYouKnown && needsYouCount > 0) {
     tasks.push({
       id: 'unresolved-origin',
       label: 'Unresolved invoice origins',
@@ -324,14 +330,32 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
     });
   }
   const gapCount = gaps?.count || 0;
-  const partialSources = gaps?.partialSources ?? [];
+  const partialSources = Array.isArray(gaps?.partialSources) ? gaps.partialSources : [];
+  const unavailableSources = Array.isArray(gaps?.unavailableSources) ? gaps.unavailableSources : [];
+  const checkingSources = Array.isArray(gaps?.checkingSources) ? gaps.checkingSources : [];
+  const checking = Boolean(gaps?.checking);
+  const otherUnavailable = unavailableSources.filter((key) => !partialSources.includes(key));
+  if (checking) {
+    tasks.push({
+      id: 'publication-checking',
+      label: 'Checking publication coverage',
+      explanation: checkingSources.length > 0
+        ? `Waiting for ${sourceListText(checkingSources)}; counts are not final until every required check settles.`
+        : 'Waiting for the required checks; counts are not final until they settle.',
+      pending: true,
+      icon: 'clock',
+      tone: CC[0],
+      action: () => onOpenCoverage?.(),
+      actionLabel: 'Open publication coverage',
+    });
+  }
   if (gapCount > 0 || partialSources.length > 0) {
     tasks.push({
       id: 'publication-gaps',
       label: 'Publication gaps',
       explanation: gapCount > 0
-        ? 'Selected companies are missing at least one published measure for this selection.'
-        : 'A published measure is partial or unavailable for this selection.',
+        ? `Selected companies are missing at least one published measure for this selection.${Array.isArray(gaps?.companies) && gaps.companies.length > 0 ? ` Missing: ${gaps.companies.join(', ')}.` : ''}`
+        : `Partial or unavailable published measures: ${sourceListText(partialSources)}.`,
       count: gapCount > 0 ? gapCount : partialSources.length,
       countWord: gapCount > 0 ? 'companies' : 'measures',
       icon: 'alert',
@@ -340,7 +364,34 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
       actionLabel: 'Open publication coverage',
     });
   }
+  if (otherUnavailable.length > 0) {
+    tasks.push({
+      id: 'checks-unavailable',
+      label: 'Some checks unavailable',
+      explanation: `Cannot confirm no issues: ${sourceListText(otherUnavailable)} could not be confirmed.`,
+      count: otherUnavailable.length,
+      countWord: 'checks',
+      icon: 'alert',
+      tone: CC[3],
+      action: () => onOpenCoverage?.(),
+      actionLabel: 'Open publication coverage',
+    });
+  }
   const visible = tasks.slice(0, 3);
+  let emptyText = null;
+  if (visible.length === 0) {
+    if (checking) {
+      emptyText = 'Checking publication coverage and current issues…';
+    } else if (gaps?.allClear === true && needsYouKnown) {
+      emptyText = 'No current issues in the published data for this selection.';
+    } else if (gaps?.allClear === true) {
+      emptyText = 'Some checks unavailable — cannot confirm no issues: the unresolved invoice origins check is unavailable or still checking.';
+    } else if (unavailableSources.length > 0) {
+      emptyText = `Some checks unavailable — cannot confirm no issues: ${sourceListText(unavailableSources)} could not be confirmed.`;
+    } else {
+      emptyText = 'Some checks unavailable — cannot confirm no issues.';
+    }
+  }
   return (
     <section className="jo-panel jo-queue" aria-label="Needs attention">
       <div className="jo-between">
@@ -351,9 +402,9 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
         </button>
       </div>
       {visible.length === 0 ? (
-        <p className="jo-space jo-muted">No current issues in the published data for this selection.</p>
+        <p className="jo-space jo-muted" role="status" data-checks-state={checking ? 'checking' : gaps?.allClear ? 'clear' : 'unavailable'}>{emptyText}</p>
       ) : (
-        <div>
+        <div role="status" aria-label="Current attention items">
           {visible.map((task) => (
             <div className="jo-taskline" key={task.id} style={{ '--tone': task.tone }}>
               <button type="button" className="jo-item" onClick={task.action}>
@@ -362,7 +413,9 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
                   <strong>{task.label}</strong>
                   <small>{task.explanation}</small>
                 </span>
-                <b>{task.count} <small>{task.countWord ?? ''}</small></b>
+                {task.pending
+                  ? <b>Checking…</b>
+                  : <b>{task.count} <small>{task.countWord ?? ''}</small></b>}
                 <Icon name="right" />
                 <span className="visually-hidden">{task.actionLabel}.</span>
               </button>
@@ -370,7 +423,7 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
           ))}
         </div>
       )}
-      <p className="jo-meta jo-space">Issue counts are independent across categories and are never added together.</p>
+      <p className="jo-meta jo-space">Issue counts are independent across categories and are never added together. Issues are only called clear after every required check succeeds.</p>
     </section>
   );
 }
@@ -423,8 +476,14 @@ function figureText(figures) {
   return figures.map((figure) => figure.text).join(' · ');
 }
 
+function figureTitle(figures) {
+  if (!Array.isArray(figures) || figures.length === 0) return undefined;
+  const parts = figures.map((figure) => `${figure.exactAmount ?? figure.text} ${figure.currency}`);
+  return `Exact amount${figures.length === 1 ? '' : 's'} as returned: ${parts.join(' · ')}`;
+}
+
 export function CompanyAmountsTable({
-  rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency',
+  rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency', currency = null,
 }) {
   const [sort, setSort] = useState({ key: 'name', dir: 'asc' });
   const sorted = sortable ? sortCompanyRows(rows, sort) : rows;
@@ -453,7 +512,7 @@ export function CompanyAmountsTable({
     <div className="jo-table-wrap jo-space" role="region" aria-label={regionLabel} tabIndex="0" onKeyDown={scrollTable}>
       <table className="jo-table jo-company-table">
         <caption className="visually-hidden">
-          Company amounts in each company’s own code currency; no total row and no combined total across currencies
+          Company amounts in each company’s own code currency{currency ? `, showing ${currency} companies selected by the ISO currency chip` : ''}; no total row and no combined total across currencies
         </caption>
         <thead>
           <tr>
@@ -478,10 +537,10 @@ export function CompanyAmountsTable({
                     label={`Open company details for ${row.code}`} />
                 </th>
                 <td className="jo-right">{row.poCount === null ? '—' : row.poCount.toString()}</td>
-                <td className="jo-right">{figureText(row.invoicedPo)}</td>
-                <td className="jo-right">{figureText(row.invoicedNonPo)}</td>
-                <td className="jo-right">{figureText(row.committed)}</td>
-                <td className="jo-right">{figureText(row.open)}</td>
+                <td className="jo-right" title={figureTitle(row.invoicedPo)}>{figureText(row.invoicedPo)}</td>
+                <td className="jo-right" title={figureTitle(row.invoicedNonPo)}>{figureText(row.invoicedNonPo)}</td>
+                <td className="jo-right" title={figureTitle(row.committed)}>{figureText(row.committed)}</td>
+                <td className="jo-right" title={figureTitle(row.open)}>{figureText(row.open)}</td>
                 <td>
                   <button type="button" className={`jo-tag ${row.status === 'Complete' || row.status === 'Published zero' ? 'good' : row.status === 'Checking' ? '' : 'warn'}`}
                     title={row.statusDetail}
@@ -496,6 +555,130 @@ export function CompanyAmountsTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+// Top published business exceptions for a multi-company Home scope. Uses only
+// server-returned issue data: No-PO invoice posting-line counts from the
+// Invoiced summary and publication gaps from not_published. Counts only, with
+// the basis named; no rate, threshold or policy is invented, and a direct
+// invoice is not automatically an error.
+export function TopBusinessExceptions({
+  companies, states, gaps, onOpenCoverage,
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const list = Array.isArray(companies) ? companies : [];
+  const invoicedState = states?.invoiced;
+  const data = invoicedState?.data ?? null;
+  const counts = data ? invoiceCounts(data) : null;
+  const byCode = new Map(list.map((company) => [company.code, company]));
+  const rows = counts?.basis ? [...counts.byCompany.values()]
+    .filter((entry) => byCode.has(entry.code) && entry.nonPo > 0n)
+    .map((entry) => ({
+      ...byCode.get(entry.code),
+      code: entry.code,
+      nonPo: entry.nonPo.toString(),
+      total: entry.total.toString(),
+    }))
+    .sort((left, right) => compareDescThenCode(left.nonPo, right.nonPo, left.code, right.code))
+    : [];
+  const shown = expanded ? rows : rows.slice(0, 5);
+
+  let poBody;
+  if (invoicedState?.loading) {
+    poBody = <p role="status" className="jo-state jo-loading">Loading published business exceptions…</p>;
+  } else if (invoicedState?.error) {
+    poBody = (
+      <p role="status" className="jo-state">
+        {isUnpublishedError(invoicedState.error)
+          ? 'Invoiced summary is not published for this selection; No-PO invoice lines are unavailable, not zero.'
+          : isVersionError(invoicedState.error)
+            ? 'Invoiced summary version changed; refresh required before showing No-PO invoice lines.'
+            : 'Invoiced summary could not be loaded; No-PO invoice lines are unavailable.'}
+      </p>
+    );
+  } else if (data?.readiness === 'wrong-period') {
+    poBody = <p role="status" className="jo-state">No Invoiced data for the selected dates; No-PO invoice lines are unavailable.</p>;
+  } else if (!counts?.basis || rows.length === 0) {
+    poBody = (
+      <p role="status" className="jo-state">
+        No published No-PO invoice lines for this selection{counts?.basis ? ` on the ${basisLabel(counts.basis)} basis` : ''}.
+      </p>
+    );
+  } else {
+    poBody = (
+      <>
+        <ul className="jo-unavailable-list" aria-label="Top invoice lines without PO">
+          {shown.map((row) => (
+            <li key={row.code} className="jo-between">
+              <span>
+                <strong>{row.code}</strong> · {String(row.name || '').trim() || 'Name withheld for your role'} ·{' '}
+                {row.nonPo} of {row.total} invoice lines without PO · basis {basisLabel(counts.basis)}
+              </span>
+              <button type="button" className="jo-textbtn"
+                onClick={() => goHash(sliceHashForInvoiced({ company: row.code, origin: 'NON_PO' }))}>
+                Review {row.code} No PO lines
+              </button>
+            </li>
+          ))}
+        </ul>
+        {rows.length > 5 && (
+          <button type="button" className="jo-textbtn jo-space" aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}>
+            {expanded ? 'Show top 5 exceptions' : `Show all ${rows.length} exceptions`}
+          </button>
+        )}
+      </>
+    );
+  }
+
+  const gapCount = gaps?.count ?? 0;
+  const partialSources = Array.isArray(gaps?.partialSources) ? gaps.partialSources : [];
+  const unavailableSources = Array.isArray(gaps?.unavailableSources) ? gaps.unavailableSources : [];
+  let gapText;
+  if (gaps?.checking) {
+    gapText = 'Checking publication gaps…';
+  } else if (gapCount > 0) {
+    gapText = `${gapCount} compan${gapCount === 1 ? 'y' : 'ies'} missing at least one published measure${gaps?.companies?.length ? `: ${gaps.companies.join(', ')}` : ''}.`
+      + (partialSources.length > 0 ? ` Partial or unavailable measures: ${sourceListText(partialSources)}.` : '')
+      + (unavailableSources.some((key) => !partialSources.includes(key))
+        ? ` Some checks unavailable — cannot confirm no issues: ${sourceListText(unavailableSources.filter((key) => !partialSources.includes(key)))} could not be confirmed.`
+        : '');
+  } else if (partialSources.length > 0) {
+    gapText = `Partial or unavailable published measures: ${sourceListText(partialSources)}.`;
+  } else if (unavailableSources.length > 0) {
+    gapText = `Some checks unavailable — cannot confirm no publication gaps: ${sourceListText(unavailableSources)} could not be confirmed.`;
+  } else if (gaps?.allClear === true) {
+    gapText = 'No publication gaps in the published data for this selection.';
+  } else {
+    gapText = 'Publication gaps status unavailable.';
+  }
+
+  return (
+    <section className="jo-panel" role="region" aria-label="Top business exceptions" data-panel="exceptions">
+      <div className="jo-between jo-panel-head">
+        <div>
+          <h2>Top business exceptions</h2>
+          <p className="jo-muted">
+            Published No-PO invoice lines and publication gaps returned by the service. Counts only; no rate, threshold
+            or policy is invented, and a direct invoice may be legitimate.
+          </p>
+        </div>
+      </div>
+      <div className="jo-field jo-between">
+        <span><strong>Publication gaps</strong> · <span role="status">{gapText}</span></span>
+        {onOpenCoverage && (
+          <button type="button" className="jo-textbtn" onClick={() => onOpenCoverage(null)}>
+            Open publication coverage
+          </button>
+        )}
+      </div>
+      {poBody}
+      <p className="jo-meta jo-space">
+        Overdue order status and project margin forecasts are not published by the current services; no exception rate
+        or policy threshold is invented for them. Issue counts are not added together across categories.
+      </p>
+    </section>
   );
 }
 
@@ -748,7 +931,7 @@ export function FinancialsPanel({
   companies, groups, currency, onCurrencyChange, states, poState,
   exact, onExactChange, onOpen, onOpenCompany, onOpenScope, onOpenCoverage,
   onOpenCurrencyHelp, onRefresh, invoicedState, narrow, narrowSuggestion,
-  onNarrow, onClearNarrow, variant = 'home', singleCompany = false,
+  onNarrow, onClearNarrow, variant = 'home', singleCompany = false, heading: headingProp = null,
 }) {
   const [selectedMetric, setSelectedMetric] = useState('invoiced');
   const group = groups.find((item) => item.currency === currency) ?? groups[0] ?? { currency: '', codes: [], companies: [] };
@@ -760,7 +943,7 @@ export function FinancialsPanel({
     { key: 'open', label: 'Open balance', state: states.open, report: 'open-commitment', dateBasis: 'no date range applies', noDates: true },
   ];
   const activeMetric = metricDefs.find((metric) => metric.key === selectedMetric) ?? metricDefs[0];
-  const tableRows = (Array.isArray(companies) ? companies : []).map((company) => {
+  const tableRows = groupCompanies.map((company) => {
     const currencyFor = company.currency || null;
     const invoicedData = states.invoiced?.data ?? null;
     const invoiceRows = rowsForCompany(invoicedData, company.code, currencyFor);
@@ -867,11 +1050,11 @@ export function FinancialsPanel({
   }
   const maxBar = maxExactMagnitude(barItems.map((item) => item.value));
 
-  const heading = group.currency !== '' && groups.length === 1 && !singleCompany
+  const heading = headingProp ?? (group.currency !== '' && groups.length === 1 && !singleCompany
     ? 'Financials'
-    : 'Financials by currency';
+    : 'Financials by currency');
   const subtitle = singleCompany && groupCompanies.length === 1
-    ? `${groupCompanies[0].name || groupCompanies[0].code} · ${groupCompanies[0].code} · ${group.currency || 'ISO unavailable'} — Invoiced across all origins`
+    ? `${String(groupCompanies[0].name || '').trim() || 'Name withheld for your role'} · ${groupCompanies[0].code} · ${group.currency || 'ISO unavailable'} — Invoiced across all origins`
     : groups.length === 1 && group.currency !== 'UNSPECIFIED'
       ? `Selected companies · ${group.currency} · same currency · separate reported amounts`
       : 'Select a currency to compare companies on the same scale. Company amounts stay separate.';
@@ -964,7 +1147,8 @@ export function FinancialsPanel({
           {groupCompanies.length > 1 && (
             <p className="jo-note" role="note">
               No same-currency total is published by the server for this scope; separate reported companies are shown
-              instead. The browser never adds company amounts together or averages percentages.
+              instead. The server also does not publish each company’s contribution share or percentage, so none is
+              calculated here; the browser never adds company amounts together or averages percentages.
             </p>
           )}
           {groupCompanies.length > 1 && (
@@ -993,12 +1177,18 @@ export function FinancialsPanel({
               })}
             </div>
           )}
+          {groups.length > 1 && (
+            <p className="jo-meta jo-space">
+              Company table shows {group.currency} companies only; select another ISO currency chip above to see its companies.
+            </p>
+          )}
           <CompanyAmountsTable
             rows={tableRows}
             sortable={variant === 'compare'}
             onOpenCompany={onOpenCompany}
             onOpenCoverage={onOpenCoverage}
             regionLabel={variant === 'compare' ? 'Company financials' : 'Company amounts by currency'}
+            currency={group.currency}
           />
           <p className="jo-note" role="note">
             Amounts stay in each company’s own code currency; there is no total column and no cross-currency sum.
@@ -1141,7 +1331,8 @@ export function PerformancePanel({
 }
 
 export function SingleCompanyDetail({
-  company, states, poState, onOpen, onOpenScope, onOpenCompany, onOpenCoverage,
+  company, states, poState, exact = true, onOpen, onOpenScope, onOpenCompany, onOpenCoverage,
+  sectionLabel = 'Company detail', panelId = 'company-detail',
 }) {
   if (!company) return null;
   const poRow = (poState?.data?.rows ?? []).find((row) => row?.company_code === company.code);
@@ -1151,10 +1342,10 @@ export function SingleCompanyDetail({
   const rate = countEntry ? ratioPercent(countEntry.nonPo, countEntry.total) : null;
   const rowsFor = (state) => rowsForCompany(state?.data, company.code, company.currency);
   return (
-    <section className="jo-panel" aria-label="Company detail" data-panel="company-detail">
+    <section className="jo-panel" aria-label={sectionLabel} data-panel={panelId}>
       <div className="jo-between jo-panel-head">
         <div>
-          <h2>Company detail</h2>
+          <h2>{sectionLabel}</h2>
           <p className="jo-muted">One company selected. Add companies to compare; no ranking is shown.</p>
         </div>
         <div className="jo-actions">
@@ -1180,7 +1371,7 @@ export function SingleCompanyDetail({
       </div>
       {[['Invoiced', states.invoiced, false], ['Paid', states.paid, false], ['Committed', states.committed, false], ['Open balance', states.open, true]].map(([label, state, noDates]) => {
         const rows = rowsFor(state);
-        const figures = figureOfRows(rows.rows, true);
+        const figures = figureOfRows(rows.rows, exact);
         const coverage = measureCoverage(state, [company.code]);
         return (
           <div className="jo-field" key={label}>
@@ -1193,7 +1384,7 @@ export function SingleCompanyDetail({
               </span>
             </div>
             {figures && figures.length > 0 ? (
-              <p className="jo-figure-line">{figures.map((figure) => figure.text).join(' · ')}</p>
+              <p className="jo-figure-line" title={figureTitle(figures)}>{figures.map((figure) => figure.text).join(' · ')}</p>
             ) : (
               <p className="jo-muted">
                 {state?.loading ? 'Loading…'
@@ -1225,9 +1416,44 @@ export function SingleCompanyDetail({
   );
 }
 
+// --- Scope band shared by touched Overview/Compare screens -----------------
+// Same markup and classes as compare-common ScopeBand, but the description
+// comes from scopeSummary so All companies / specific selection / truly none
+// can never contradict the header selection button.
+export function SelectionScopeBand({
+  companies, groups, selectedCurrency, view, onOpenHelp, onOpenCoverage, companyList = null,
+}) {
+  const summary = scopeSummary({ companies, groups, view, companyList });
+  const desc = summary.desc;
+  const period = view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates';
+  return (
+    <div className="jo-scopeband scopeband" role="note" aria-label="Scope and currency">
+      <div className="jo-scopeband-main">
+        <button type="button" className="jo-scopeband-btn" onClick={onOpenHelp}
+          aria-label={`Which currency am I seeing? ${desc}`}>
+          <Icon name="bank" />
+          <strong>{desc}</strong>
+        </button>
+        <span className="jo-scopeband-meta">Company code currency · Period {period}</span>
+      </div>
+      <div className="jo-scopeband-side">
+        <span className="jo-scopeband-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.</span>
+        <button type="button" className="jo-scopeband-btn" onClick={onOpenHelp}>
+          <Icon name="info" /> Currency help
+        </button>
+        {onOpenCoverage && (
+          <button type="button" className="jo-scopeband-btn" onClick={onOpenCoverage}>
+            Review company coverage
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // --- Publication coverage and pinned reports -------------------------------
 export function PublicationCoveragePanel({
-  companies, states, poCompanies, fiscal, onOpen, onOpenCoverage, onOpenScope,
+  companies, states, poCompanies, fiscal, gaps = null, onOpen, onOpenCoverage, onOpenScope,
 }) {
   const sources = [
     ['Invoiced', states.invoiced, false, 'posting dates'],
@@ -1236,11 +1462,26 @@ export function PublicationCoveragePanel({
     ['Open Commitment', states.open, true, 'no date range applies'],
   ];
   const missing = new Set();
-  for (const [key, state] of [['invoiced', states.invoiced], ['paid', states.paid], ['committed', states.committed], ['open', states.open]]) {
+  for (const state of [states.invoiced, states.paid, states.committed, states.open]) {
     if (state?.data) {
       for (const code of canonicalCodes(state.data.not_published)) missing.add(code);
     }
-    if (state?.error && isUnpublishedError(state.error)) missing.add(key);
+  }
+  if (gaps?.checking) {
+    return (
+      <section className="jo-panel" aria-label="Publication coverage" data-panel="coverage">
+        <div className="jo-between jo-panel-head">
+          <div>
+            <h2>Publication coverage</h2>
+            <p className="jo-muted">Each measure keeps its own publication version and date basis. No shared cross-service snapshot is claimed.</p>
+          </div>
+        </div>
+        <p role="status" className="jo-state jo-loading">
+          Checking publication coverage… {Array.isArray(gaps.checkingSources) && gaps.checkingSources.length > 0
+            ? `Waiting for ${sourceListText(gaps.checkingSources)}.` : ''}
+        </p>
+      </section>
+    );
   }
   const poRows = poCompanies?.data?.rows ?? [];
   const poVersion = poCompanies?.data?.version ?? null;
@@ -1301,6 +1542,19 @@ export function PublicationCoveragePanel({
         <p className="jo-note jo-space" role="note">
           Companies with at least one missing publication for this selection: {[...missing].sort().join(', ')}.
           Missing data is never shown as zero.
+        </p>
+      )}
+      {Array.isArray(gaps?.partialSources) && gaps.partialSources.length > 0 && (
+        <p className="jo-note jo-space" role="note">
+          Partial or unavailable published measures: {sourceListText(gaps.partialSources)}.
+          {Array.isArray(gaps.unavailableSources) && gaps.unavailableSources.length > 0
+            ? ` Some checks unavailable — cannot confirm no issues: ${sourceListText(gaps.unavailableSources)} could not be confirmed.` : ''}
+        </p>
+      )}
+      {Array.isArray(gaps?.unavailableSources) && gaps.unavailableSources.length > 0
+        && !(Array.isArray(gaps?.partialSources) && gaps.partialSources.length > 0) && (
+        <p className="jo-note jo-space" role="note">
+          Some checks unavailable — cannot confirm no publication gaps: {sourceListText(gaps.unavailableSources)} could not be confirmed.
         </p>
       )}
       <div className="jo-actions jo-space">

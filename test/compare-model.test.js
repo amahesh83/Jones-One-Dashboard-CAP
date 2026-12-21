@@ -23,6 +23,7 @@ import {
   rankedOrderVolume,
   ratioPercent,
   rowsForCompany,
+  scopeSummary,
   supplierNarrowSuggestion,
   topSupplier,
 } from '../app/dashboard/compare-model.js';
@@ -97,19 +98,24 @@ test('currency groups count companies and keep a stable default without changing
   assert.equal(initialCurrency([{ code: 'AE01', currency: 'AED' }], mixedGroups), 'AED');
 });
 
-test('invoiceCounts counts one basis only and noPoIndicator reports a count ratio context', () => {
+test('invoiceCounts counts one basis only, prefers LOCAL for the company-currency dashboard, and falls back to DOCUMENT', () => {
   const data = summary({
     totals: [
-      { company_code: 'IE01', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '100.00', lines: 1 },
+      { company_code: 'IE01', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '100.00', lines: 4 },
       { company_code: 'IE01', basis: 'DOCUMENT', currency: 'EUR', origin: 'NON_PO', total: '60.00', lines: 1 },
       { company_code: 'IE01', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '100.00', lines: 1 },
       { company_code: 'IE01', basis: 'LOCAL', currency: 'EUR', origin: 'NON_PO', total: '60.00', lines: 1 },
     ],
   });
   const counts = invoiceCounts(data);
-  assert.equal(counts.basis, 'DOCUMENT');
+  assert.equal(counts.basis, 'LOCAL');
   assert.equal(counts.byCompany.get('IE01').total, 2n);
   assert.equal(counts.byCompany.get('IE01').nonPo, 1n);
+  const fallback = invoiceCounts(summary({
+    totals: [{ company_code: 'IE01', basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '10.00', lines: 4 }],
+  }));
+  assert.equal(fallback.basis, 'DOCUMENT');
+  assert.equal(fallback.byCompany.get('IE01').total, 4n);
   const indicator = noPoIndicator({ loading: false, data, error: null }, null);
   assert.equal(indicator.state, 'ready');
   assert.equal(indicator.numerator, '1');
@@ -382,6 +388,126 @@ test('publication gaps use the service not_published lists without disclosing re
   assert.deepEqual(gaps.companies, ['EU04']);
   assert.equal(gaps.count, 1);
   assert.deepEqual(gaps.partialSources, ['committed']);
+  assert.deepEqual(gaps.unavailableSources, ['committed']);
+  assert.equal(gaps.allClear, false);
+});
+
+test('publication gaps stay checking while any required source is unsettled and never claim all clear', () => {
+  const checking = publicationGaps({
+    invoiced: { loading: true, data: null, error: null },
+    paid: { loading: false, data: summary({ not_published: ['A001'] }), error: null },
+    committed: { loading: false, data: summary({ not_published: [] }), error: null },
+    open: { loading: false, data: summary({ not_published: [] }), error: null },
+    fiscal: { loading: false, data: { rows: [{ version: 1 }], version: 1 }, error: null },
+    poCompanies: { loading: false, data: { rows: [{ version: 2 }], version: 2 }, error: null },
+    poVendors: { loading: false, data: { rows: [{ version: 2 }], version: 2 }, error: null },
+  });
+  assert.equal(checking.checking, true);
+  assert.equal(checking.settled, false);
+  assert.equal(checking.allClear, false);
+  assert.equal(checking.status, 'checking');
+  assert.deepEqual(checking.checkingSources, ['invoiced']);
+  assert.deepEqual(checking.companies, ['A001']);
+});
+
+test('publication gaps count failed and successful panels together without hiding settled gaps', () => {
+  const gaps = publicationGaps({
+    invoiced: { loading: false, data: summary({ not_published: ['A001', 'A002'] }), error: null },
+    paid: { loading: false, data: null, error: { status: 503, message: 'Synthetic outage' } },
+    committed: { loading: false, data: summary({ not_published: [] }), error: null },
+    open: { loading: false, data: summary({ not_published: [] }), error: null },
+    fiscal: { loading: false, data: { rows: [{ version: 1 }], version: 1 }, error: null },
+    poCompanies: { loading: false, data: { rows: [{ version: 2 }], version: 2 }, error: null },
+    poVendors: { loading: false, data: { rows: [{ version: 2 }], version: 2 }, error: null },
+  });
+  assert.deepEqual(gaps.companies, ['A001', 'A002']);
+  assert.equal(gaps.count, 2);
+  assert.deepEqual(gaps.failedSources, ['paid']);
+  assert.deepEqual(gaps.unavailableSources, ['paid']);
+  assert.equal(gaps.allClear, false);
+  assert.equal(gaps.status, 'gaps');
+  // A failed source with no other gaps still blocks all clear.
+  const failedOnly = publicationGaps({
+    invoiced: { loading: false, data: summary({ not_published: [] }), error: null },
+    paid: { loading: false, data: null, error: { status: 500 } },
+    committed: { loading: false, data: summary({ not_published: [] }), error: null },
+    open: { loading: false, data: summary({ not_published: [] }), error: null },
+  });
+  assert.equal(failedOnly.allClear, false);
+  assert.equal(failedOnly.status, 'unavailable');
+  assert.deepEqual(failedOnly.failedSources, ['paid']);
+});
+
+test('publication gaps are all clear only when every required check settles and succeeds', () => {
+  const clear = publicationGaps({
+    invoiced: { loading: false, data: summary({ readiness: 'ready', not_published: [] }), error: null },
+    paid: { loading: false, data: summary({ readiness: 'no-data', not_published: [] }), error: null },
+    committed: { loading: false, data: summary({ readiness: 'ready', not_published: [] }), error: null },
+    open: { loading: false, data: summary({ readiness: 'ready', not_published: [] }), error: null },
+    fiscal: { loading: false, data: { rows: [], version: 4, more: false }, error: null },
+    poCompanies: { loading: false, data: { rows: [{ version: 2 }], version: 2 }, error: null },
+    poVendors: { loading: false, data: { rows: [{ version: 2 }], version: 2 }, error: null },
+  });
+  assert.equal(clear.allClear, true);
+  assert.equal(clear.status, 'clear');
+  assert.equal(clear.unavailableCount, 0);
+  assert.equal(clear.checks.every((check) => ['published', 'empty'].includes(check.status)), true);
+  // Empty 200 without a version is unknown, not a settled success.
+  const unknown = publicationGaps({
+    invoiced: { loading: false, data: summary({ not_published: [] }), error: null },
+    paid: { loading: false, data: summary({ not_published: [] }), error: null },
+    committed: { loading: false, data: null, error: null },
+    open: { loading: false, data: summary({ not_published: [] }), error: null },
+  });
+  assert.equal(unknown.allClear, false);
+  assert.deepEqual(unknown.unknownSources, ['committed']);
+  // Version conflict is stale, not published and not zero.
+  const stale = publicationGaps({
+    invoiced: { loading: false, data: null, error: { status: 409, code: 'VersionChanged' } },
+    paid: { loading: false, data: summary({ not_published: [] }), error: null },
+    committed: { loading: false, data: summary({ not_published: [] }), error: null },
+    open: { loading: false, data: summary({ not_published: [] }), error: null },
+  });
+  assert.equal(stale.allClear, false);
+  assert.deepEqual(stale.staleSources, ['invoiced']);
+});
+
+test('scope summary matches the actual All, specific or truly none selection without contradiction', () => {
+  const rows = [
+    { code: 'A001', name: 'Synthetic One', currency: 'EUR' },
+    { code: 'A002', name: 'Synthetic Two', currency: 'EUR' },
+  ];
+  // All while the authorised list is still loading: never "No company selected".
+  const allLoading = scopeSummary({ companies: [], view: { companies: 'all' }, companyList: { loading: true, rows: [], error: null } });
+  assert.equal(allLoading.state, 'checking');
+  assert.notEqual(allLoading.desc, 'No company selected');
+  assert.match(allLoading.desc, /All companies/);
+  assert.match(allLoading.desc, /checking authorised companies/i);
+  assert.match(allLoading.selectionText, /^All companies/);
+  // All with authorised rows.
+  const allLoaded = scopeSummary({
+    companies: buildCompanies({ rows, view: { companies: 'all' } }),
+    groups: currencyGroups(buildCompanies({ rows, view: { companies: 'all' } })),
+    view: { companies: 'all' },
+  });
+  assert.match(allLoaded.desc, /All companies \(2\)/);
+  assert.match(allLoaded.desc, /EUR · same currency/);
+  // Explicit multi selection with currencies not known yet: still states the selection, never none.
+  const explicitLoading = scopeSummary({
+    companies: buildCompanies({ rows: [], view: { companies: 'A001,A002' } }),
+    view: { companies: 'A001,A002' },
+    companyList: { loading: true, rows: [], error: null },
+  });
+  assert.equal(explicitLoading.desc, '2 companies selected · checking currency…');
+  assert.equal(explicitLoading.selectionText, '2 companies');
+  // Truly none.
+  const none = scopeSummary({ companies: [], view: null });
+  assert.equal(none.desc, 'No company selected');
+  assert.equal(none.selectionText, 'Choose companies');
+  // All with no authorised companies is an empty selection, not "No company selected".
+  const allEmpty = scopeSummary({ companies: [], view: { companies: 'all' }, companyList: { loading: false, rows: [], error: null } });
+  assert.equal(allEmpty.state, 'empty');
+  assert.match(allEmpty.desc, /no authorised companies/i);
 });
 
 test('exact bar widths and max magnitudes use exact decimals only', () => {

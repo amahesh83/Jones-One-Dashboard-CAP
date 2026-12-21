@@ -68,6 +68,17 @@ test('commitment ageing publishes complete groups and company coverage, reads an
   const lineExport = await app.call('viewer', "commitment-ageing/exportLines(companies='S001',format='csv',expected_version=1)?$format=json");
   assert.equal(lineExport.status, 200, JSON.stringify(lineExport.body));
   assert.match(lineExport.bytes.toString('utf8'), /S001,5000000008,00010,PO,2026-01-17,29,0-30,-20\.000,BHD,-2000,JPY/);
+
+  // The capped line list is one company only: `all` and multi-company selections are refused with 400.
+  assert.equal((await app.call('viewer', 'commitment-ageing/Lines?companies=all')).status, 400);
+  for (const companies of ['all', 'ALL', 'S001,S002']) {
+    const refused = await app.call('viewer',
+      `commitment-ageing/exportLines(companies='${companies}',format='csv',expected_version=1)?$format=json`);
+    assert.equal(refused.status, 400, `${companies}: ${JSON.stringify(refused.body)}`);
+  }
+  // Aggregates may still be exported across companies.
+  const allGroups = await app.call('viewer', "commitment-ageing/exportGroups(companies='all',format='csv',expected_version=1)?$format=json");
+  assert.equal(allGroups.status, 200, JSON.stringify(allGroups.body));
 });
 
 test('commitment ageing preserves one 5,000-row prefix per company after multi-company calculation', async (t) => {

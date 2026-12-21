@@ -88,7 +88,7 @@ test('catalogue shows returned setting groups, exact values and scoped editors',
   await expect(defaulted.locator('.admin-setting-values div').nth(1).locator('dd')).toHaveText('["PO"]');
   await expect(defaulted.getByText('Using default', { exact: true })).toBeVisible();
   await expect(defaulted.getByText('Not available', { exact: true })).toBeVisible();
-  await expect(panel.getByText('PRIVATE-SYNTHETIC-CHANGED-BY')).toHaveCount(0);
+  await expect(changed.getByText('PRIVATE-SYNTHETIC-CHANGED-BY · 2026-12-01T09:00:00Z')).toBeVisible();
   await expect(panel.getByRole('textbox', { name: /New value \(JSON text\) for/ })).toHaveCount(0);
   await expect(panel.getByRole('spinbutton')).toHaveCount(2);
   await expect(panel.getByRole('button', { name: /^Save change — / })).toHaveCount(4);

@@ -1,19 +1,86 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { UnpublishedState } from '../../report-unpublished.jsx';
+import {
+  classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
+  safeServiceMessage,
+} from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { json, request, save, text } from '../../api.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DOWN_PAYMENT_SUMMARY_NOTES = notesFor('down-payment-summary');
 const PAGE_SIZE = 200;
+const PINS_KEY = 'jod-pinned-reports';
 const COLUMNS = {
   Coverage: ['version', 'company_code', 'period_from', 'period_through', 'running_from', 'running_through', 'chain_rows', 'document_rows', 'segment_rows'],
   Groups: ['version', 'company_code', 'currency', 'certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable',
     'retention_held', 'paid', 'still_to_pay', 'reconciliation_verdict', 'awaiting_ledger', 'awaiting_control', 'awaiting_difference',
     'awaiting_verdict', 'retention_ledger', 'retention_control', 'retention_difference', 'retention_verdict', 'contributing_row_keys'],
 };
+
+function readPinned(id) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+    return Array.isArray(raw) && raw.includes(id);
+  } catch {
+    return false;
+  }
+}
+
+function usePinned(id) {
+  const [pinned, setPinned] = useState(() => readPinned(id));
+  function toggle() {
+    setPinned((current) => {
+      const next = !current;
+      try {
+        const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+        const list = Array.isArray(raw) ? raw.filter((item) => typeof item === 'string') : [];
+        const updated = next ? [...new Set([id, ...list])] : list.filter((item) => item !== id);
+        localStorage.setItem(PINS_KEY, JSON.stringify(updated));
+      } catch {
+        // Pinning is a harmless display preference only.
+      }
+      return next;
+    });
+  }
+  return [pinned, toggle];
+}
+
+function openScopePicker() {
+  if (typeof document === 'undefined') return;
+  document.querySelector('.topbar .scope-summary')?.click();
+}
+
+function companyScopeText(companies) {
+  if (companies === 'all') return 'All companies I can access';
+  if (!companies) return 'No company selected';
+  return String(companies).split(',').filter(Boolean).join(', ');
+}
+
+function useAccessibleTotal(companies) {
+  const [total, setTotal] = useState(() => {
+    if (!companies) return null;
+    if (companies !== 'all') return new Set(String(companies).split(',').filter(Boolean)).size;
+    return null;
+  });
+  useEffect(() => {
+    if (!companies) { setTotal(null); return undefined; }
+    if (companies !== 'all') {
+      setTotal(new Set(String(companies).split(',').filter(Boolean)).size);
+      return undefined;
+    }
+    let alive = true;
+    json('odata/v4/companies/myCompanies()').then((result) => {
+      if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
+    }).catch(() => { if (alive) setTotal(null); });
+    return () => { alive = false; };
+  }, [companies]);
+  return total;
+}
+
+const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
 
 function listUrl(entity, companies, skip, version, slice) {
   const expected = version === null ? '' : `&expected_version=${version}`;
@@ -65,7 +132,7 @@ async function readSnapshot(companies, signal, slice) {
 }
 
 function isVersionConflict(failure) {
-  return failure?.status === 409 || failure?.code === 'VersionChanged';
+  return isVersionChangedFailure(failure);
 }
 
 function valueText(value) {
@@ -158,42 +225,6 @@ function hasSliceIdentity(row) {
   return !blank(row.company_code) && !blank(row.currency);
 }
 
-function Headline({ data, error, slice }) {
-  if (!data) {
-    return (
-      <span className="txt">
-        <span className="cap">Certified this period</span>
-        <span className="big">—</span>
-        <span className="cap">{error ? 'No figures until the summary loads.' : 'Loading certified figures…'}</span>
-      </span>
-    );
-  }
-  if (!data.groups.length) {
-    return (
-      <span className="txt">
-        <span className="cap">Certified this period</span>
-        <span className="big">—</span>
-        <span className="cap">No certified figures were returned for this company scope; an absent group does not establish a zero amount.</span>
-      </span>
-    );
-  }
-  return (
-    <>
-      <span className="txt">
-        <span className="cap">Down Payment Chains</span>
-        <span className="dpc-headline-note">Exact figures as returned, separately by company and currency. The Certified running total stays separate; nothing is combined across currencies.</span>
-      </span>
-      {data.groups.map((row) => (
-        <span className={`txt${sliceMatchesGroup(slice, row) ? ' dpc-headline-active' : ''}`} key={`${row.company_code}|${row.currency}`}>
-          <span className="big">{valueText(row.certified_period)}</span>
-          <span className="cap">{row.company_code} · {row.currency} · Certified this period</span>
-          <span className="cap">Certified running total {valueText(row.certified_running_total)} {row.currency}</span>
-        </span>
-      ))}
-    </>
-  );
-}
-
 function CertifiedChart({ groups, slice, onSlice }) {
   const scale = Math.max(0, ...groups.map((row) => String(row.certified_period ?? '').split('.')[1]?.length ?? 0));
   const magnitudes = groups.map((row) => exactMagnitude(row.certified_period, scale));
@@ -208,10 +239,10 @@ function CertifiedChart({ groups, slice, onSlice }) {
     return Number((magnitude * 5000n) / max) / 100;
   };
   return (
-    <section className="dpc-chart" aria-label="Certified this period by company and currency">
+    <section className="dpc-chart panel" aria-label="Certified this period by company and currency">
       <h2>Certified this period by company and currency</h2>
       <p className="dpc-hint">Each bar is one returned group figure, labelled with its exact value. Activate a bar to filter the rows to that company and currency on the server.</p>
-      <div role="group" aria-label="Certified this period bars by company and currency">
+      <div className="dpc-chart-bars" role="group" aria-label="Certified this period bars by company and currency">
         {groups.map((row, index) => {
           const canSlice = hasSliceIdentity(row);
           // Accessible name starts with the exact visible bar label and value
@@ -260,27 +291,47 @@ function Exports({ companies, version, generation, onError }) {
   </div>;
 }
 
-function Page({ view }) {
+function rowMatchesSearch(row, needle) {
+  if (!needle) return true;
+  return Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(needle));
+}
+
+function Page({ view, routeTab = null, onRouteState }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [errorScope, setErrorScope] = useState('load');
   const [loading, setLoading] = useState(null);
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [slice, setSlice] = useState(null);
+  const [search, setSearch] = useState('');
+  const [pinned, togglePinned] = usePinned('down-payment-summary');
+  const accessibleTotal = useAccessibleTotal(view.companies);
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
+
+  useEffect(() => {
+    const next = routeTabOf(routeTab);
+    setTab(next ?? 'overview');
+  }, [routeTab]);
+
+  function changeTab(next) {
+    const normalized = routeTabOf(next);
+    setTab(normalized ?? 'overview');
+    onRouteState?.({ tab: normalized, slice: null });
+  }
 
   useEffect(() => {
     generationRef.current += 1;
     const controller = new AbortController();
     controllerRef.current = controller;
-    setData(null); setError(null); setLoading(null);
+    setData(null); setError(null); setErrorScope('load'); setLoading(null);
     readSnapshot(view.companies, controller.signal, slice).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) {
-        if (isVersionConflict(failure)) generationRef.current += 1;
-        setError(failure); setData(null);
+        if (isVersionConflict(failure) || isUnpublishedFailure(failure)) generationRef.current += 1;
+        setError(failure); setErrorScope('load'); setData(null);
       }
     });
     return () => {
@@ -289,13 +340,15 @@ function Page({ view }) {
     };
   }, [view, reload, slice]);
 
-  function handleError(failure, generation = generationRef.current) {
+  function handleError(failure, generation = generationRef.current, scope = 'export') {
     if (generation !== generationRef.current) return;
-    if (isVersionConflict(failure)) generationRef.current += 1;
-    setError(failure);
-    if (isVersionConflict(failure)) {
-      controllerRef.current?.abort(); setData(null);
+    if (isVersionConflict(failure) || isUnpublishedFailure(failure)) {
+      generationRef.current += 1;
+      controllerRef.current?.abort();
+      setData(null);
     }
+    setError(failure);
+    setErrorScope(scope);
   }
 
   async function loadMore(entity) {
@@ -313,48 +366,71 @@ function Page({ view }) {
           : { ...current, groups: [...current.groups, ...next.rows], groupsMore: next.more };
       });
     } catch (failure) {
-      if (!controller.signal.aborted) handleError(failure);
+      if (!controller.signal.aborted) handleError(failure, generationRef.current, 'page');
     } finally {
       if (!controller.signal.aborted) setLoading(null);
     }
   }
 
-  function refresh() { generationRef.current += 1; setReload((value) => value + 1); }
+  function refresh() {
+    generationRef.current += 1;
+    setError(null);
+    setErrorScope('load');
+    setReload((value) => value + 1);
+  }
   const versionChanged = isVersionConflict(error);
+  const unpublished = isUnpublishedFailure(error);
+  const failureKind = error ? classifyServiceFailure(error) : null;
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
   const versionLine = data ? <p className="dpc-version">{data.version === null
     ? 'No row version was returned for this company scope; publication status and versioned exports are unknown.'
     : `Data version ${data.version}`}</p> : null;
   const tableHint = <p className="dpc-table-hint">On narrow screens, focus each table and use the arrow keys to reach every column.</p>;
+  const needle = search.trim().toLowerCase();
+  const shownCoverage = data ? data.coverage.filter((row) => rowMatchesSearch(row, needle)) : [];
+  const shownGroups = data ? data.groups.filter((row) => rowMatchesSearch(row, needle)) : [];
+  const searchActive = needle !== '';
+
   // One status block, rendered at the top of the active panel only (as in
-  // Invoiced), so its worded state — loading, not published, version changed,
-  // error — stays distinct and each carries a way to recover.
-  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error ? <p role="alert" className="dpc-error">
+  // Invoiced), so its worded state — checking, not published, version changed,
+  // failed/export error — stays distinct and each carries a way to recover.
+  const status = unpublished ? (
+    <UnpublishedState
+      service="Down Payment Chains"
+      companies={companies}
+      error={error}
+      detail="Down Payment Chains has no active publication for this company scope. This publication status is shared with the Down Payment Chain List. Missing publication (including a held or failed build) is not an empty result and does not mean zero."
+    >
+      {errorScope !== 'load' && <button type="button" onClick={refresh}>Refresh summary</button>}
+    </UnpublishedState>
+  ) : error ? <p role="alert" className="dpc-error">
     {versionChanged ? 'The publication version changed while this summary was loading, paging, or exporting. Previous values and export actions are withheld. '
-      : `Down Payment Chains summary could not be loaded or exported: ${error.message}. `}
-    <button type="button" onClick={refresh}>{versionChanged ? 'Refresh summary' : 'Retry summary'}</button>
-  </p> : !data ? <p role="status" className="dpc-status">Loading Down Payment Chains summary…</p> : null;
+      : errorScope === 'export'
+        ? `Down Payment Chains summary export failed: ${safeServiceMessage(error, 'the export failed')}. Current values remain displayed. `
+        : `${failureMessageFor(error, 'Down Payment Chains summary')} `}
+    {failureKind !== 'access-denied' && failureKind !== 'sign-in' && (
+      <button type="button" onClick={refresh}>{versionChanged ? 'Refresh summary' : 'Retry summary'}</button>
+    )}
+  </p> : !data ? <p role="status" className="dpc-status">Checking Down Payment Chains summary…</p> : null;
 
   const overview = (
     <>
       {status}
       {data && <>
         {versionLine}
-        {!!data.groups.length && <CertifiedChart groups={data.groups.slice(0, PAGE_SIZE)} slice={slice} onSlice={(next) => { setSlice(next); setTab('rows'); }} />}
         {tableHint}
         <section className="dpc-section" aria-labelledby="dpc-coverage-heading">
           <div className="dpc-heading"><h2 id="dpc-coverage-heading">Coverage</h2></div>
-          <CoverageTable rows={data.coverage.slice(0, PAGE_SIZE)} />
+          <CoverageTable rows={shownCoverage.slice(0, PAGE_SIZE)} />
         </section>
         <section className="dpc-section" aria-labelledby="dpc-groups-heading">
           <div className="dpc-heading"><h2 id="dpc-groups-heading">Groups by company and currency</h2></div>
           <h3 className="dpc-subheading">Period measures and Certified running total</h3>
-          <AmountTable rows={data.groups.slice(0, PAGE_SIZE)} />
-          {!!data.groups.length && <><h3 className="dpc-subheading">Reconciliation diagnostics</h3><p className="dpc-hint">Unavailable controls and differences remain unavailable; they are not zero. Verdicts and contributing source keys are returned diagnostics.</p>
-            <DiagnosticsTable rows={data.groups.slice(0, PAGE_SIZE)} /></>}
+          <AmountTable rows={shownGroups.slice(0, PAGE_SIZE)} />
+          {shownGroups.length > 0 && <><h3 className="dpc-subheading">Reconciliation diagnostics</h3><p className="dpc-hint">Unavailable controls and differences remain unavailable; they are not zero. Verdicts and contributing source keys are returned diagnostics.</p>
+            <DiagnosticsTable rows={shownGroups.slice(0, PAGE_SIZE)} /></>}
         </section>
-        <button className="dpc-more" type="button" onClick={() => setTab('rows')}>View full rows table</button>
       </>}
     </>
   );
@@ -369,7 +445,7 @@ function Page({ view }) {
             {data.version !== null && data.coverageMore && <button className="dpc-more" type="button" onClick={() => loadMore('Coverage')} disabled={!!loading}>
               {loading === 'Coverage' ? 'Loading coverage…' : 'More coverage'}</button>}
           </div>
-          <CoverageTable rows={data.coverage} />
+          <CoverageTable rows={shownCoverage} />
         </section>
         <section className="dpc-section" aria-labelledby="dpc-groups-heading">
           <div className="dpc-heading"><h2 id="dpc-groups-heading">Groups by company and currency</h2>
@@ -377,9 +453,9 @@ function Page({ view }) {
               {loading === 'Groups' ? 'Loading groups…' : 'More groups'}</button>}
           </div>
           <h3 className="dpc-subheading">Period measures and Certified running total</h3>
-          <AmountTable rows={data.groups} />
-          {!!data.groups.length && <><h3 className="dpc-subheading">Reconciliation diagnostics</h3><p className="dpc-hint">Unavailable controls and differences remain unavailable; they are not zero. Verdicts and contributing source keys are returned diagnostics.</p>
-            <DiagnosticsTable rows={data.groups} /></>}
+          <AmountTable rows={shownGroups} />
+          {shownGroups.length > 0 && <><h3 className="dpc-subheading">Reconciliation diagnostics</h3><p className="dpc-hint">Unavailable controls and differences remain unavailable; they are not zero. Verdicts and contributing source keys are returned diagnostics.</p>
+            <DiagnosticsTable rows={shownGroups} /></>}
         </section>
         {loading && <p role="status" className="dpc-status">Loading more {loading.toLowerCase()} rows…</p>}
       </>}
@@ -395,6 +471,65 @@ function Page({ view }) {
     </>
   );
 
+  let serviceState;
+  if (unpublished) serviceState = 'unpublished';
+  else if (isVersionConflict(error)) serviceState = 'version-changed';
+  else if (error) serviceState = 'error';
+  else if (!data) serviceState = 'loading';
+  else if (data.version === null) serviceState = 'unknown';
+  else serviceState = 'ready';
+
+  const selectedCodes = view.companies === 'all' ? null : String(view.companies).split(',').filter(Boolean);
+  const totalCompanies = view.companies === 'all' ? accessibleTotal : (selectedCodes?.length ?? null);
+  const returnedCompanies = data && data.version !== null
+    ? [...new Set([...data.coverage, ...data.groups].map((row) => row.company_code).filter((code) => code !== null && code !== undefined && String(code).trim() !== ''))]
+    : [];
+  const coverageInfo = data ? (data.version === null ? {
+    note: 'No row version was returned for this empty company scope; publication status is unknown.',
+    items: [],
+  } : {
+    reporting: returnedCompanies.length,
+    total: totalCompanies ?? undefined,
+    note: 'Coverage period_from to period_through and running_from to running_through are shown per company. Certified running total stays separate from the period measures.',
+    items: returnedCompanies.map((code) => {
+      const row = data.coverage.find((item) => item.company_code === code);
+      return {
+        code,
+        state: row ? 'ready' : 'partial',
+        stateLabel: row ? 'Published' : 'Coverage row not returned',
+        detail: row
+          ? `Period ${row.period_from} to ${row.period_through} · Running ${row.running_from} to ${row.running_through}`
+          : 'Measures returned; coverage windows unknown',
+      };
+    }),
+  }) : undefined;
+
+  const figure = data ? (
+    <div className="dpc-figure">
+      <p className="eyebrow">Certified this period</p>
+      {data.groups.length === 1 ? (
+        <>
+          <p className="dpc-figure-big">{valueText(data.groups[0].certified_period)} <span>{data.groups[0].currency}</span></p>
+          <p className="muted">{data.groups[0].company_code} · Certified running total {valueText(data.groups[0].certified_running_total)} {data.groups[0].currency}</p>
+        </>
+      ) : (
+        <>
+          <p className="dpc-figure-big">{data.groups.length}</p>
+          <p className="muted">published company/currency group{data.groups.length === 1 ? '' : 's'} returned. No combined total is calculated.</p>
+        </>
+      )}
+      <p className="muted">Certified this period and Certified running total are separate; amounts stay separate by company and currency. Group EUR unavailable.</p>
+    </div>
+  ) : null;
+
+  const resultCount = data ? [
+    `${shownCoverage.length}${searchActive ? ` of ${data.coverage.length}` : ''} coverage row${shownCoverage.length === 1 ? '' : 's'} loaded${data.coverageMore ? ' (more available)' : ''}`,
+    `${shownGroups.length}${searchActive ? ` of ${data.groups.length}` : ''} company/currency group row${shownGroups.length === 1 ? '' : 's'} loaded${data.groupsMore ? ' (more available)' : ''}`,
+  ].join(' · ') : null;
+  const exportAction = data && data.version !== null
+    ? <button type="button" className="btn primary sm" onClick={() => changeTab('exports')}>Export</button>
+    : data ? <span className="tag">Export unavailable</span> : null;
+
   const calculation = [
     ...calculationLines(DOWN_PAYMENT_SUMMARY_NOTES),
     ...(data && data.version !== null && data.version !== undefined
@@ -407,23 +542,61 @@ function Page({ view }) {
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Down Payment Chains summary"
+        reportTitle="Down Payment Chains"
+        pinned={pinned}
+        onTogglePin={togglePinned}
+        backLabel="Projects & Margins"
+        backHref="#/area/projects"
         eyebrow="Projects & subcontracts / report"
         definition={DOWN_PAYMENT_SUMMARY_NOTES.definition}
         calculation={calculation}
+        definitionDetails={[
+          { label: 'Coverage windows', text: 'Coverage returns period_from to period_through and running_from to running_through per company; the snapshot version pins Coverage, Groups and exports.' },
+          { label: 'Currency basis', text: 'Document currency only, separate per company and currency. No basis column and no Group EUR.' },
+          { label: 'Synthetic status', text: 'Synthetic summary · source mapping unverified · not reconciled or certified to SAP' },
+        ]}
+        availableFilters={['company_code', 'currency']}
+        dateSemantics="none"
+        serviceState={serviceState === 'unpublished' ? undefined : serviceState}
+        dataVersion={data && data.version !== null ? data.version : undefined}
+        companyLabel={companyScopeText(view.companies)}
+        onOpenCompanyPicker={openScopePicker}
+        periodLabel="Dates not applied"
+        currencyModes={['DOCUMENT']}
+        question="How much certified work is still unpaid?"
+        explanation="Portfolio totals by company and document currency: certified this period, awaiting release, released, payable, retention held, paid and still to pay, with the Certified running total reported separately. Dates are not taken from the dashboard; the coverage windows and publication version are shown."
+        coverage={coverageInfo}
         scopeBar={(
-          <div className="dpc-intro">
+          <section className="dpc-intro scopeband panel" aria-label="Applied scope">
             <p className="dpc-synthetic">Synthetic summary · source mapping unverified · not reconciled or certified to SAP</p>
             <p>Dashboard dates ({dates}) are not applied. Coverage shows the returned period and Certified running-total windows.</p>
             <p>Certified this period and Certified running total are separate; the running total is not added to the seven period measures. Amounts stay separate by company and currency.</p>
             <p>Applied company scope: <strong>{companies}</strong></p>
-          </div>
+            <p className="dpc-group-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+          </section>
         )}
-        headline={<Headline data={data} error={error} slice={slice} />}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={changeTab}
         slice={slice}
-        onSliceChange={setSlice}
+        onSliceChange={(next) => setSlice(next)}
         sliceLabel={slice?.label}
+        search={{
+          label: 'Search loaded rows',
+          value: search,
+          onChange: setSearch,
+          placeholder: 'Search loaded coverage and group rows',
+          hint: 'Searches only the coverage and group rows already loaded on this page; the service has no free-text search contract.',
+        }}
+        onClearFilters={(searchActive || slice) ? () => { setSearch(''); setSlice(null); } : undefined}
+        chart={data && data.groups.length > 0
+          ? <CertifiedChart groups={shownGroups.slice(0, PAGE_SIZE)} slice={slice} onSlice={(next) => { setSlice(next); changeTab('rows'); }} />
+          : undefined}
+        figure={figure}
+        resultCount={resultCount}
+        exportAction={exportAction}
+        explore={[
+          { key: 'dpc-chain-list', label: 'Down Payment Chain List', href: '#/report/dpc-chain-list' },
+        ]}
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}

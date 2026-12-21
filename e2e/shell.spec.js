@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import axe from 'axe-core';
+import { switchTheme } from './theme-readiness.js';
 
 async function violations(panel) {
   return panel.evaluate(async (element) => {
@@ -27,18 +28,34 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   });
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
 
-  // Unavailable workspace destinations expose their reason beyond the title,
-  // and the avatar falls back to the workspace initials when no name is returned.
+  // Enabled workspace destinations navigate to their routes and show the
+  // current-page state; the avatar falls back to workspace initials when no
+  // name is returned.
   const primaryNav = page.getByRole('navigation', { name: 'Primary' });
-  for (const label of ['Compare companies', 'My favourites']) {
-    const unavailable = primaryNav.getByRole('button', { name: new RegExp(label) });
-    await expect(unavailable).toBeDisabled();
-    await expect(unavailable).toHaveAttribute('aria-describedby', 'unavailable-nav-note');
+  const compareNav = primaryNav.getByRole('button', { name: 'Compare companies', exact: true });
+  const favouritesNav = primaryNav.getByRole('button', { name: 'My favourites', exact: true });
+  const overviewNav = primaryNav.getByRole('button', { name: 'Overview', exact: true });
+  for (const destination of [compareNav, favouritesNav]) {
+    await expect(destination).toBeEnabled();
+    await expect(destination).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(destination).not.toHaveAttribute('aria-describedby');
   }
-  await expect(page.locator('#unavailable-nav-note')).toContainText('later update');
+  await expect(page.locator('#unavailable-nav-note')).toHaveCount(0);
   await expect(page.locator('.avatar > span:first-child')).toHaveText('JO');
+  await compareNav.click();
+  await expect(page).toHaveURL(/#\/compare$/);
+  await expect(compareNav).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();
+  await favouritesNav.click();
+  await expect(page).toHaveURL(/#\/favourites$/);
+  await expect(favouritesNav).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'My favourites', exact: true, level: 1 })).toBeVisible();
+  await overviewNav.click();
+  await expect(page).toHaveURL(/#\/home$/);
+  await expect(overviewNav).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
 
   // Home has one filter entry: the compact filter bar, not a top-bar trigger.
   const filterBar = page.getByRole('region', { name: 'Report filters' });
@@ -58,8 +75,9 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(filterDialog.getByRole('checkbox', { name: 'S001' })).not.toBeChecked();
   await expect(filterDialog.getByLabel('Period')).toHaveValue('All dates');
   await expect(filterDialog.getByLabel('Posted from')).toHaveCount(0);
-  await filterDialog.getByRole('button', { name: 'Apply filters' }).click();
-  await expect(filterDialog.getByRole('alert')).toContainText('Choose at least one company');
+  const applyFilters = filterDialog.getByRole('button', { name: 'Apply filters' });
+  await expect(applyFilters).toBeDisabled();
+  await expect(applyFilters).toHaveAttribute('aria-disabled', 'true');
   expect(summaryRequests).toBe(0);
 
   // Esc closes the dialog, discards it and returns focus to the bar's opener.
@@ -123,11 +141,15 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(rows.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(rows.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Exports' }).click();
-  let download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  let download = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   let csv = await readFile(await (await download).path(), 'utf8');
   expect(csv).toContain('S002');
   expect(csv).not.toContain('S001');
+  await expect(exportDialog).toHaveCount(0);
 
   // Reapplying the same scope also starts a fresh report request.
   await page.getByRole('button', { name: 'S002' }).first().click();
@@ -146,11 +168,14 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(rows.getByRole('cell', { name: 'S002', exact: true }).first()).toBeVisible();
   await expect(rows.getByRole('cell', { name: 'S001', exact: true })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Exports' }).click();
-  download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(exportDialog).toBeVisible();
+  download = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   csv = await readFile(await (await download).path(), 'utf8');
   expect(csv).toContain('S002');
   expect(csv).not.toContain('S001');
+  await expect(exportDialog).toHaveCount(0);
 
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'Search pages and actions' });
@@ -230,11 +255,15 @@ test('downloads modal opens from the toolbar and profile, returns focus on Escap
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Exports' }).click();
-  const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
+  const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await expect(exportDialog).toBeVisible();
+  const downloadPromise = page.waitForEvent('download');
+  await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   const download = await downloadPromise;
   const filename = download.suggestedFilename();
   expect(filename).toMatch(/^jod_invoiced_v\d+\.csv$/);
+  await expect(exportDialog).toHaveCount(0);
 
   // Toolbar path: the modal lists the requested filename and Escape returns focus to its trigger.
   const downloadsButton = page.getByRole('button', { name: 'Downloads', exact: true });
@@ -275,7 +304,7 @@ test('downloads modal opens from the toolbar and profile, returns focus on Escap
 test('hash routes support Back, the area toggle, recent reports and not-found', async ({ page }) => {
   await mockMyAccess(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
   expect(page.url()).not.toContain('#/');
 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
@@ -348,7 +377,7 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
   await page.locator('.not-found-panel').getByRole('button', { name: 'Overview' }).click();
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
   await expect(page).toHaveURL(/#\/home$/);
 
   // The Reports route is the grouped library (UI-6): one heading, the five
@@ -476,7 +505,12 @@ test('admin gate: a non-403 access failure shows Admin with an error state and n
   await expect(page.getByRole('heading', { name: 'Admin', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(page.getByRole('alert')).toContainText('Admin access could not be checked');
-  await expect(page.getByRole('alert')).toContainText('Synthetic access service unavailable');
+  await expect(page.getByRole('alert')).toContainText('The service is temporarily unavailable. Try again.');
+  await expect(page.getByRole('alert')).toContainText('Admin pages are not shown until access can be checked');
+  await expect(page.locator('#main-content')).not.toContainText('Synthetic access service unavailable');
+  // A 5xx access check is not a confirmed sign-in failure: no session-expired prompt.
+  await expect(page.locator('[data-session-expired="true"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reload and sign in' })).toHaveCount(0);
   await expect(sections.getByRole('button', { name: 'Data Feeds' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toHaveCount(0);
 });
@@ -537,9 +571,13 @@ for (const [label, payload] of [
 }
 
 test('admin gate: a companies failure settles the gate denied instead of checking forever', async ({ page }) => {
+  let companiesAvailable = false;
   await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, (route) => route.fulfill({
-    status: 500, contentType: 'application/json',
-    body: JSON.stringify({ error: { message: 'Synthetic companies service unavailable' } }),
+    status: companiesAvailable ? 200 : 500,
+    contentType: 'application/json',
+    body: JSON.stringify(companiesAvailable
+      ? { value: [{ code: 'S001', name: 'Synthetic Company 01', currency: 'EUR' }] }
+      : { error: { message: 'Synthetic companies service unavailable' } }),
   }));
   // Even an Admin myAccess response must not surface: the gate is chained
   // after myCompanies() succeeds, so a companies failure settles it denied.
@@ -551,14 +589,34 @@ test('admin gate: a companies failure settles the gate denied instead of checkin
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(filterDialog).toBeVisible();
-  await expect(filterDialog.getByRole('alert')).toContainText('Synthetic companies service unavailable');
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' })).toHaveCount(0);
+  const filterAlert = filterDialog.getByRole('alert');
+  await expect(filterAlert).toContainText('The service is temporarily unavailable. Try again.');
+  await expect(filterAlert).not.toContainText('Synthetic companies service unavailable');
+  // Non-auth 5xx offers a retry and never prompts sign-in.
+  await expect(page.locator('[data-session-expired="true"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reload and sign in' })).toHaveCount(0);
+  const retry = filterAlert.getByRole('button', { name: 'Retry' });
+  await expect(retry).toBeVisible();
+  const primaryNav = page.getByRole('navigation', { name: 'Primary' });
+  await expect(primaryNav.getByRole('button', { name: 'Admin' })).toHaveCount(0);
 
   await page.evaluate(() => { globalThis.location.hash = '#/admin'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.getByText('Checking admin access…')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Admin sections' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toHaveCount(0);
+
+  // Retry after the service recovers reloads the companies and access gate.
+  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await expect(page.getByRole('region', { name: 'Report filters' })).toBeVisible();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await expect(filterDialog).toBeVisible();
+  await expect(filterDialog.getByRole('alert')).toContainText('The service is temporarily unavailable. Try again.');
+  companiesAvailable = true;
+  await filterDialog.getByRole('alert').getByRole('button', { name: 'Retry' }).click();
+  await expect(filterDialog.getByRole('alert')).toHaveCount(0);
+  await expect(primaryNav.getByRole('button', { name: 'Admin' })).toBeVisible();
+  await expect(filterDialog.getByRole('checkbox', { name: 'S001' })).toBeVisible();
 });
 
 test('shell chrome, open palette and upcoming page pass axe in both themes and fit 680px and 320px', async ({ page }) => {
@@ -608,18 +666,11 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
   expect(await violations(upcoming)).toEqual([]);
 
   // Dark theme: shell chrome, upcoming page and open palette all pass axe.
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-  // Theme colours animate for 150ms (.nav-link/.button transitions in
-  // styles.css); audit only once the dark values have settled, or axe
-  // reports the mid-transition blend as a contrast failure.
-  await page.waitForFunction(() => {
-    const label = globalThis.document.querySelector('.rail-nav .nav-link .nav-label');
-    const search = globalThis.document.querySelector('.search-button');
-    return globalThis.document.documentElement.dataset.theme === 'dark'
-      && label !== null && search !== null
-      && globalThis.getComputedStyle(label).color === 'rgb(214, 226, 246)'
-      && globalThis.getComputedStyle(search).backgroundColor === 'rgb(27, 43, 70)';
-  });
+  // Issue #346: wait for the theme swap's CSS transitions to settle first, or
+  // axe samples the mid-transition blend as a contrast failure.
+  await switchTheme(page, 'dark');
+  await expect(page.locator('.rail-nav .nav-link .nav-label').first()).toHaveCSS('color', 'rgb(214, 226, 246)');
+  await expect(page.locator('.search-button')).toHaveCSS('background-color', 'rgb(27, 43, 70)');
   expect(await violations(shell)).toEqual([]);
   expect(await violations(upcoming)).toEqual([]);
   await searchButton.click();
@@ -726,6 +777,8 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   await expect(primaryNav.getByRole('button', { name: 'Overview', exact: true })).toBeFocused();
   await expect(reportsNav).toBeVisible();
   await primaryNav.getByRole('button', { name: /^Action centre/ }).focus();
+  await page.keyboard.press('Tab');
+  await expect(primaryNav.getByRole('button', { name: 'My favourites', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(reportsNav.getByRole('button', { name: 'Procurement', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
@@ -844,13 +897,10 @@ test('scope picker and company list add no nested scroll and keep opaque surface
   expect(await violations(scopePopover)).toEqual([]);
 
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await switchTheme(page, 'dark');
   await scopeButton.click();
   await expect(scopePopover).toBeVisible();
-  await page.waitForFunction(() => {
-    const popover = globalThis.document.querySelector('.scope-popover');
-    return popover && globalThis.getComputedStyle(popover).backgroundColor === 'rgb(18, 31, 53)';
-  });
+  await expect(scopePopover).toHaveCSS('background-color', 'rgb(18, 31, 53)');
   expect(await violations(scopePopover)).toEqual([]);
   await page.keyboard.press('Escape');
 });

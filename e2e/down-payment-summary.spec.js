@@ -78,11 +78,13 @@ async function openScope(page) {
 
 async function openDpc(page, { companies = ['S001', 'S002'], dates = true } = {}) {
   await page.goto('/'); await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/down-payment-summary'; });
+  await expect(page.getByText('Choose a scope to continue')).toBeVisible();
   await openScope(page);
   if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
   else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
   if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-03-31'); }
-  await page.getByRole('button', { name: 'Show' }).click(); await page.evaluate(() => { globalThis.location.hash = '#/report/down-payment-summary'; });
+  await page.getByRole('button', { name: 'Show' }).click();
   await expect(page.getByRole('region', { name: 'Down Payment Chains summary' })).toBeVisible();
 }
 
@@ -91,7 +93,7 @@ const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocume
 test('Coverage and Groups preserve exact windows, measures, diagnostics and version-pinned exports', async ({ page }) => {
   const mock = await mockDpc(page, { holdCoverage: true }); await openDpc(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
-  await mock.loadingCoverage.started; await expect(panel.getByRole('status')).toContainText('Loading Down Payment Chains summary'); mock.loadingCoverage.release();
+  await mock.loadingCoverage.started; await expect(panel.getByRole('status')).toContainText('Checking Down Payment Chains summary'); mock.loadingCoverage.release();
   await expect(panel.getByText('Synthetic summary · source mapping unverified · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/Dashboard dates \(2026-01-01 to 2026-03-31\) are not applied/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
@@ -275,4 +277,45 @@ test('a group with blank or whitespace-only company or currency does not slice r
   await expect(blankBars.first()).toHaveAttribute('aria-pressed', 'false');
   expect(mock.requests.filter(({ query }) => query.get('$filter'))).toHaveLength(0);
   await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' }).getByRole('row', { name: /S001 EUR/ })).toBeVisible();
+});
+
+test('Down Payment Chains target report shell: back link, question, document currency, coverage, loaded search, figure and Continue exploring', async ({ page }) => {
+  await mockDpc(page);
+  await openDpc(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+
+  await expect(panel.getByRole('link', { name: /Projects & Margins/ })).toHaveAttribute('href', '#/area/projects');
+  const pin = panel.getByRole('button', { name: 'Pin Down Payment Chains' });
+  await pin.click();
+  await expect(panel.getByRole('button', { name: 'Unpin Down Payment Chains' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'Unpin Down Payment Chains' }).click();
+  await panel.getByRole('button', { name: /Definition/ }).click();
+  const definition = page.getByRole('dialog');
+  await expect(definition.getByText(/source mapping unverified/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close definition' }).click();
+
+  await expect(panel.getByRole('heading', { name: 'How much certified work is still unpaid?' })).toBeVisible();
+  await expect(panel.getByText(/No dashboard date filter · Published data · version 11\./)).toBeVisible();
+  await expect(panel.getByText('Document currency', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Dates not applied')).toBeVisible();
+  await expect(panel.locator('.dpc-figure')).toContainText('3');
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+
+  await panel.getByRole('button', { name: '2 / 2 reporting' }).click();
+  const coverageDialog = page.getByRole('dialog');
+  await expect(coverageDialog.getByText('Report coverage')).toBeVisible();
+  await expect(coverageDialog.getByText(/Period 2026-01-01 to 2026-03-31/).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Close report coverage' }).click();
+
+  const search = panel.getByLabel('Search loaded rows');
+  await search.fill('USD');
+  const amounts = panel.getByRole('region', { name: 'Down Payment Chains amounts table' });
+  await expect(amounts.getByRole('row', { name: /S001 USD/ })).toBeVisible();
+  await expect(amounts.getByRole('row', { name: /S001 EUR/ })).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'Down Payment Chains coverage table' })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(amounts.getByRole('row', { name: /S001 EUR/ })).toBeVisible();
+
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Down Payment Chain List' })).toHaveAttribute('href', '#/report/dpc-chain-list');
 });

@@ -1452,7 +1452,11 @@ function App({ pages }) {
                 <strong>Session expired</strong>
                 <span>Your session has expired. Sign in again to reload this data.</span>
               </p>
-              <button type="button" className="button button-primary" onClick={() => window.location.reload()}>
+              <button type="button" className="button button-primary" onClick={() => {
+                const url = new URL(window.location.href);
+                url.searchParams.set('_auth', String(Date.now()));
+                window.location.replace(url.toString());
+              }}>
                 Reload and sign in
               </button>
             </div>

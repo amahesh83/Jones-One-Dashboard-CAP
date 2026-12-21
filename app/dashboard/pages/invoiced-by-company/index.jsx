@@ -321,7 +321,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       {data && (
         <>
           {data.not_published?.length > 0 && (
-            <p role="note" className={`${PREFIX}-hint`}>Not loaded yet for: {data.not_published.join(', ')}.</p>
+            <p role="note" className={`${PREFIX}-hint`}>Not published for: {data.not_published.join(', ')}.</p>
           )}
           {data.readiness === 'partial' && (
             <p role="status" className={`${PREFIX}-partial`}>

@@ -615,12 +615,12 @@ function Page({ view, routeTab = null, onRouteState }) {
       {meta.error.code === 'VersionChanged'
         ? <>The data version changed while this report was loading, paging or exporting. Previous rows are withheld. <button type="button" onClick={refreshReport}>Refresh report</button></>
         : meta.error.code === 'SourceNotPublished'
-          ? 'Not loaded yet. No published data is available for this selection. Choose a different company scope or posting dates, then choose Show again.'
+          ? 'Not published for this selection. Missing publication is not an empty result and does not mean zero. Choose a different company scope or posting dates, then choose Show again.'
           : `Paid rows could not be loaded: ${meta.error.message}. Change the scope and choose Show again, or refresh the page.`}
     </p>
   ) : null;
   const linesErrorMessage = meta.error?.code === 'SourceNotPublished'
-    ? 'Paid rows could not be loaded. Not loaded yet: no published data is available for this selection. Choose a different company scope or posting dates, then choose Show again'
+    ? 'Not published for this selection. Missing publication is not an empty result and does not mean zero. Choose a different company scope or posting dates, then choose Show again'
     : 'Paid rows could not be loaded';
   const versionText = stale || meta.status !== 'ready'
     ? 'Data version —'

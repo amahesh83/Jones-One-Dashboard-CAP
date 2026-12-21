@@ -12,6 +12,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { dated, text } from './api.js';
 import { areaById, REPORT_QUESTIONS } from './areas.js';
+import { failureMessageFor, safeServiceMessage } from './service-state.js';
+import { classifySupplierSpendError } from './supplier-spend-window.js';
 import { REPORT_DEFINITIONS } from './library.jsx';
 import { decodeGroupKey, encodeGroupKey } from './po-ageing-key.js';
 import { serializeSlice } from './report-slice.js';
@@ -534,6 +536,7 @@ function classifyError(error) {
   if (error?.code === 'SourceNotPublished' || error?.status === 424) return 'not-published';
   if (error?.code === 'VersionChanged' || error?.status === 409) return 'version-changed';
   if (error?.status === 404) return 'unavailable';
+  if (classifySupplierSpendError(error).kind === 'too-many-rows') return 'limit';
   return 'error';
 }
 
@@ -577,7 +580,10 @@ function StatePanel({ state, label, error, meta, onRetry }) {
   }
   if (state === 'no-scope') return null;
   if (state === 'not-published') {
-    return <p className="area-state"><strong>— Not published yet.</strong> No published data for this selection. Open the report, or try another scope.</p>;
+    return <p className="area-state"><strong>— Not published yet.</strong> Missing publication is not an empty result and does not mean zero. Open the report, or try another scope.</p>;
+  }
+  if (state === 'limit') {
+    return <p className="area-state"><strong>— Supplier-class limit reached.</strong> The supplier-class breakdown exceeds the server&apos;s 100,000-row limit for these dates. Invoiced totals are unchanged. Open Spend by supplier class to narrow the supplier-class dates; the dashboard scope is not changed.</p>;
   }
   if (state === 'unavailable') {
     return <p className="area-state"><strong>— Not available yet.</strong> This figure needs a summary the service does not publish yet. The report rows may still be available.</p>;
@@ -590,8 +596,10 @@ function StatePanel({ state, label, error, meta, onRetry }) {
     const empty = emptyMessage(meta);
     return <p className="area-state"><strong>{empty.title}</strong> {empty.body}</p>;
   }
-  return <p role="alert" className="area-state area-state-error">{label} could not be loaded: {error?.message ?? 'unknown error'}.
-    <button type="button" className="area-mini-btn" onClick={onRetry}>Retry</button></p>;
+  return <p role="alert" className="area-state area-state-error">
+    {failureMessageFor(error, label, 'the service could not be loaded')}{' '}
+    <button type="button" className="area-mini-btn" onClick={onRetry}>Retry</button>
+  </p>;
 }
 
 function panelState({ hasScope, result, count }) {
@@ -965,10 +973,11 @@ function coverageRow(read, result, hasScope) {
   if (!result) return { status: 'Loading', detail: 'Request in progress or not requested yet.', tone: '' };
   if (result.status === 'error') {
     const kind = classifyError(result.error);
-    if (kind === 'not-published') return { status: 'Not published', detail: 'No published data for this selection.', tone: 'warn' };
+    if (kind === 'not-published') return { status: 'Not published', detail: 'Missing publication is not an empty result and does not mean zero.', tone: 'warn' };
+    if (kind === 'limit') return { status: 'Limit reached', detail: 'Supplier-class breakdown exceeds the 100,000-row source limit; open Spend by supplier class to narrow dates.', tone: 'warn' };
     if (kind === 'version-changed') return { status: 'Version changed', detail: 'Previous values withheld; refresh to recover.', tone: 'warn' };
     if (kind === 'unavailable') return { status: 'Unavailable', detail: 'The service does not publish this summary yet.', tone: 'warn' };
-    return { status: 'Error', detail: result.error?.message ?? 'Unknown error.', tone: 'warn' };
+    return { status: 'Error', detail: `${safeServiceMessage(result.error, 'The service could not be loaded')}.`, tone: 'warn' };
   }
   const meta = result.payload?.meta ?? {};
   const detail = footnoteText(meta, read.asOfLabel ?? 'Loaded', null);
@@ -1283,7 +1292,7 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
                 ? '— Not published yet. No published line list is available for this group.'
                 : errorKind === 'unavailable' || state.error?.status === 404
                   ? 'This ageing group is not available for the selected company scope.'
-                  : `Ageing lines could not be loaded: ${state.error.message}.`}
+                  : failureMessageFor(state.error, 'Ageing lines')}
             {errorKind === 'version-changed' && (
               <button type="button" className="area-mini-btn"
                 onClick={() => { onRetry?.(); onClose(); }}>Refresh groups</button>

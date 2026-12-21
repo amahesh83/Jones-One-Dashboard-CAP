@@ -459,7 +459,7 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
       {groups.map((group) => (
         <SupplierClassGroup key={`${group.company_code}|${group.basis}|${group.currency}`} group={group} onSlice={onSlice} />
       ))}
-      {result?.not_published?.length > 0 && <p role="note" className="supplier-class-status">Not loaded yet for: {result.not_published.join(', ')}.</p>}
+      {result?.not_published?.length > 0 && <p role="note" className="supplier-class-status">Not published for: {result.not_published.join(', ')}.</p>}
     </section>
   );
 }
@@ -489,7 +489,7 @@ function CompanyBars({ totals, slice, onSlice }) {
     return (
       <section className="company-bars report-chart" aria-label="Invoiced by company">
         <h2>Invoiced by company</h2>
-        <p role="status" className="muted">No published invoiced totals in this scope and basis. Clear the basis filter or change the scope.</p>
+        <p role="status" className="muted">No invoiced totals in this selection. Clear the basis filter or change the scope.</p>
       </section>
     );
   }
@@ -574,7 +574,7 @@ function CompanyBars({ totals, slice, onSlice }) {
 function Readiness({ card, view }) {
   return (
     <>
-      {card.not_published.length > 0 && <p role="note">Not loaded yet: {card.not_published.join(', ')}.</p>}
+      {card.not_published.length > 0 && <p role="note">Not published: {card.not_published.join(', ')}.</p>}
       {card.readiness === 'partial' && (
         <p role="status" className="partial">
           Partial: the data covers {card.covered_from} to {card.covered_to}, and you asked for {view.from} to {view.to}.
@@ -1152,7 +1152,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       ) : (
         <>
           <p className="invoiced-figure-big">—</p>
-          <p className="muted">No published invoiced totals for this basis in the current scope.</p>
+          <p className="muted">No invoiced totals for this basis in the current selection.</p>
         </>
       )}
       <p className="muted">Group EUR unavailable; currencies are never converted or combined.</p>
@@ -1161,7 +1161,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
 
   const resultCount = bounds.noOverlap ? '0 invoice lines (month outside the posting-date range)'
     : linesCount !== null ? `${linesCount} invoice line${linesCount === 1 ? '' : 's'} in this selection`
-      : card ? 'Invoice line count loading…' : null;
+      : !card ? null
+        : card.readiness === 'no-data' ? 'No invoice lines in this selection.'
+          : card.readiness === 'wrong-period' ? 'No invoice lines for the selected dates.'
+            : totalsShown ? 'Invoice line count loading…' : null;
   const exportAction = card ? (
     totalsShown
       ? <button type="button" className="btn primary sm" onClick={() => changeTab('exports')}>Export</button>

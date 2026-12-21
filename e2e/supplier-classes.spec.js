@@ -163,7 +163,7 @@ test('Spend by supplier class shows the not-published state on 424 and never req
     onSummary: async () => ({ status: 424, json: { error: { code: 'SourceNotPublished', message: 'Not loaded yet' } } }),
   });
   const panel = await openSupplierClasses(page);
-  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection. Missing publication is not an empty result and does not mean zero.')).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
   expect(record.supplierUrls).toHaveLength(0);
 });
@@ -198,12 +198,12 @@ test('Spend by supplier class withholds values on a version change and recovers 
   await expect(panel.getByText('777.123400 BHD')).toBeVisible();
 });
 
-test('Spend by supplier class names companies the service has not loaded yet', async ({ page }) => {
+test('Spend by supplier class names companies the service has not published', async ({ page }) => {
   await mockInvoiced(page, {
     onSupplier: async () => ({ json: { ...supplierSpend, not_published: ['S002'] } }),
   });
   const panel = await openSupplierClasses(page);
-  await expect(panel.getByText('Supplier classes not loaded yet for: S002.')).toBeVisible();
+  await expect(panel.getByText('Supplier classes not published for: S002.')).toBeVisible();
   await expect(panel.getByText('777.123400 BHD')).toBeVisible();
 });
 

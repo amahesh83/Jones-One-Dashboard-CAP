@@ -774,7 +774,7 @@ function SupplierClassDetails({
       )}
       {spend && groups.length === 0 && <p role="status" className="jo-state">No supplier class amounts in this scope.</p>}
       {spend?.not_published?.length > 0 && (
-        <p role="note" className="jo-state">Supplier classes not loaded yet for: {spend.not_published.join(', ')}.</p>
+        <p role="note" className="jo-state">Supplier classes not published for: {spend.not_published.join(', ')}.</p>
       )}
       {group && (
         <>

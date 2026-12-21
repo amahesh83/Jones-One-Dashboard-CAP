@@ -235,7 +235,7 @@ test('Suppliers by PO count shows the not-published state on 424', async ({ page
     await route.continue();
   });
   const panel = await openSupplierPoCounts(page, requests);
-  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection. Missing publication is not an empty result and does not mean zero.')).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
 });
 

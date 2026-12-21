@@ -1,5 +1,7 @@
 import cds from '@sap/cds';
+import { sapDate } from './source-values.ts';
 import {
+  PEOPLE_REASON_LIMIT, PEOPLE_RULESET, missingSourceFields, sumExactAmounts,
   creatorSplit, type CreatorGroup, type CreatorRow, type CreatorList, type IdentityMap,
 } from './measures/people.ts';
 
@@ -22,23 +24,79 @@ export type PeopleCoverage = {
 };
 export type PeoplePublication = { groups: PeopleGroup[]; coverage: PeopleCoverage[] };
 
+export type PeopleSourceOptions = {
+  companies: ReadonlySet<string>;
+  start: string;
+  end: string;
+  identities?: IdentityMap;
+  creatorList?: CreatorList;
+};
+
+const EMPTY_IDENTITIES = (): IdentityMap => ({ technicalUsers: new Set(), requesterAliases: new Map() });
+const EMPTY_CREATOR_LIST = (): CreatorList => ({ technical: new Set(), business: new Set() });
+
 const within = (row: CreatorRow, input: PeopleInput) => input.companies.has(row.company_code) &&
   row.created_on >= input.start && row.created_on <= input.end;
-const identityKeys = (input: PeopleInput) => [
-  ...input.identities.technicalUsers,
-  ...input.identities.requesterAliases.keys(), ...input.identities.requesterAliases.values(),
-  ...input.creatorList.technical, ...input.creatorList.business,
+const collectIdentityKeys = (identities: IdentityMap, creatorList: CreatorList) => [
+  ...identities.technicalUsers,
+  ...identities.requesterAliases.keys(), ...identities.requesterAliases.values(),
+  ...creatorList.technical, ...creatorList.business,
 ];
+const identityKeys = (input: PeopleInput) => collectIdentityKeys(input.identities, input.creatorList);
 
-function assertNoDimensionCollisions(output: PeoplePublication, input: PeopleInput, inScope: CreatorRow[]): void {
+function assertNoDimensionCollisions(output: PeoplePublication, identifiers: Iterable<string>): void {
   const dimensions = new Set([
     ...output.groups.flatMap((row) => [row.company_code, row.document_kind, row.currency_code, row.classification, row.basis]),
     ...output.coverage.flatMap((row) => [row.company_code, row.state, row.ruleset]),
   ]);
-  const identifiers = new Set([...inScope.map((row) => row.creator_id), ...identityKeys(input)]);
   if ([...identifiers].some((id) => dimensions.has(id))) {
     throw new Error('People aggregates cannot expose a creator identifier as a dimension');
   }
+}
+
+function isIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function validKey(value: unknown): value is string {
+  return typeof value === 'string' && Boolean(value) && value === value.trim() &&
+    !/[\p{C}\p{Z}]/u.test(value.replace(/ /g, ''));
+}
+
+function sourceElements(model: any, entity: string): Record<string, any> | null {
+  const elements = model?.definitions?.[entity]?.elements;
+  return elements && typeof elements === 'object' ? elements : null;
+}
+
+/** Table/column availability in the compiled RAW model, in `PEOPLE_REQUIRED_SOURCE_FIELDS` spelling. */
+export function availablePeopleSourceFields(model: any): Set<string> {
+  const available = new Set<string>();
+  const header = sourceElements(model, 'jod.raw.EKKO');
+  // EKKO has ERNAM/EKGRP but no creation-date field: BEDAT is the document date and AEDAT is last change.
+  for (const field of ['ERNAM', 'EKGRP']) {
+    if (header && Object.prototype.hasOwnProperty.call(header, field)) available.add(`EKKO-${field}`);
+  }
+  const requisition = sourceElements(model, 'jod.raw.EBAN');
+  if (requisition) {
+    available.add('EBAN');
+    for (const field of ['ERDAT', 'ERNAM']) {
+      if (Object.prototype.hasOwnProperty.call(requisition, field)) available.add(`EBAN-${field}`);
+    }
+  }
+  if (sourceElements(model, 'jod.raw.T024')) available.add('T024');
+  return available;
+}
+
+function missingSourceReason(missing: readonly string[]): string {
+  let items = '';
+  for (const item of missing) {
+    const next = items ? `${items}, ${item}` : item;
+    if (`creator field not in source: ${next}; owner D7 approval`.length > PEOPLE_REASON_LIMIT) break;
+    items = next;
+  }
+  return `creator field not in source: ${items}; owner D7 approval`;
 }
 
 /** Synthetic only: creator IDs are inputs to the in-memory split and never CORE columns. */
@@ -76,7 +134,7 @@ export async function buildPeople(db: any, load_id: string, input: PeopleInput):
     };
   });
   const publication = { groups, coverage };
-  assertNoDimensionCollisions(publication, input, inScope);
+  assertNoDimensionCollisions(publication, [...inScope.map((row) => row.creator_id), ...identityKeys(input)]);
 
   await db.tx(async (tx: any) => {
     const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));
@@ -86,5 +144,215 @@ export async function buildPeople(db: any, load_id: string, input: PeopleInput):
     if (groups.length) await tx.run(INSERT.into('jod.core.PeopleGroups').entries(groups.map((row) => ({ load_id, ...row }))));
     await tx.run(INSERT.into('jod.core.PeopleCoverage').entries(coverage.map((row) => ({ load_id, ...row }))));
   });
+  return publication;
+}
+
+type RawHeader = Record<string, any>;
+type RawItem = Record<string, any>;
+
+function groupByHeader(items: RawItem[]): Map<string, RawItem[]> {
+  const byHeader = new Map<string, RawItem[]>();
+  for (const item of items) {
+    const key = String(item.EBELN ?? '');
+    if (!key) continue;
+    const list = byHeader.get(key) ?? [];
+    list.push(item);
+    byHeader.set(key, list);
+  }
+  return byHeader;
+}
+
+function buildPoCreatorRows(headers: RawHeader[], itemsByHeader: Map<string, RawItem[]>): CreatorRow[] {
+  const rows: CreatorRow[] = [];
+  for (const header of headers) {
+    const document = String(header.EBELN ?? '');
+    const headerCurrency = String(header.WAERS ?? '').trim();
+    // PO activity is on EKKO.BEDAT, the document date; EKKO has no creation date.
+    const created = sapDate(header.BEDAT);
+    if (created === null) throw new Error('People source header has no document date');
+    const creator = String(header.ERNAM ?? '').trim();
+    const currencyAmounts = new Map<string, string[]>();
+    for (const item of itemsByHeader.get(document) ?? []) {
+      const lineCurrency = String(item.WAERS ?? '').trim() || headerCurrency;
+      const amounts = currencyAmounts.get(lineCurrency) ?? [];
+      amounts.push(String(item.NETWR ?? '0'));
+      currencyAmounts.set(lineCurrency, amounts);
+    }
+    if (!currencyAmounts.size) currencyAmounts.set(headerCurrency, []);
+    const multipleCurrencies = currencyAmounts.size > 1;
+    for (const [currency, amounts] of [...currencyAmounts].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) {
+      rows.push({
+        company_code: String(header.BUKRS),
+        document_kind: 'PO',
+        document_key: multipleCurrencies && currency !== headerCurrency ? `${document}#${currency}` : document,
+        created_on: created,
+        currency_code: currency,
+        amount: sumExactAmounts(amounts),
+        creator_id: creator,
+      });
+    }
+  }
+  return rows;
+}
+
+/** PR rows only exist when a future load carries EBAN with ERDAT and ERNAM (EBAN has ERDAT). */
+function buildPrCreatorRows(requisitions: RawItem[], companies: ReadonlySet<string>, start: string, end: string): CreatorRow[] {
+  const documents = new Map<string, { company: string; document: string; created: string; creator: string; currencies: Map<string, string[]> }>();
+  for (const row of requisitions) {
+    const company = String(row.BUKRS ?? '');
+    const document = String(row.BANFN ?? '').trim();
+    if (!companies.has(company) || !document) continue;
+    const created = sapDate(row.ERDAT);
+    const creator = String(row.ERNAM ?? '').trim();
+    const currency = String(row.WAERS ?? '').trim();
+    if (created === null || created < start || created > end || !creator || !currency) continue;
+    const key = `${company}\u0000${document}`;
+    const entry = documents.get(key) ?? { company, document, created, creator, currencies: new Map<string, string[]>() };
+    const amounts = entry.currencies.get(currency) ?? [];
+    amounts.push(String(row.PREIS ?? '0'));
+    entry.currencies.set(currency, amounts);
+    documents.set(key, entry);
+  }
+  const rows: CreatorRow[] = [];
+  for (const entry of documents.values()) {
+    const multipleCurrencies = entry.currencies.size > 1;
+    for (const [currency, amounts] of [...entry.currencies].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) {
+      rows.push({
+        company_code: entry.company,
+        document_kind: 'PR',
+        document_key: multipleCurrencies ? `${entry.document}#${currency}` : entry.document,
+        created_on: entry.created,
+        currency_code: currency,
+        amount: sumExactAmounts(amounts),
+        creator_id: entry.creator,
+      });
+    }
+  }
+  return rows;
+}
+
+function requisitionNote(available: Set<string>): string {
+  if (!available.has('EBAN')) return 'requisition activity not available: EBAN not in source';
+  const missing = ['EBAN-ERDAT', 'EBAN-ERNAM'].filter((field) => !available.has(field));
+  return missing.length ? `requisition activity not available: ${missing.join(', ')} not in source` : '';
+}
+
+/**
+ * People from a load's own RAW rows. Today's RAW source has no EKKO creator fields (and no
+ * EBAN/T024), so only per-company PO header coverage on the document-date basis
+ * (`EKKO.BEDAT`, explicitly not a creation date) is published: state `not_available`, no
+ * groups, reason naming the missing source fields. When a future load carries the EKKO
+ * creator fields, PO headers become creator rows at header grain and classification runs
+ * through `creatorSplit`; creator IDs remain in memory and never reach CORE columns.
+ */
+export async function buildPeopleFromLoad(
+  db: any, load_id: string, options: PeopleSourceOptions,
+): Promise<PeoplePublication> {
+  const { SELECT, INSERT } = (cds as any).ql;
+  const companies = options?.companies;
+  if (!(companies instanceof Set) || !companies.size ||
+    [...companies].some((company) => !validKey(company)) ||
+    !isIsoDate(options.start) || !isIsoDate(options.end) || options.end < options.start) {
+    throw new Error('Explicit company scope and ordered creation-date bounds required');
+  }
+  const { start, end } = options;
+
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  if (!load) throw new Error('Unknown load');
+  const headerRows: RawHeader[] = await db.run(
+    SELECT.from('jod.raw.EKKO').where({ load_id, source: load.source, MANDT: load.client }),
+  );
+  const headers = headerRows.filter((row) => {
+    if (!companies.has(row.BUKRS) || row.BSTYP !== 'F') return false;
+    const documentDate = sapDate(row.BEDAT);
+    return documentDate !== null && documentDate >= start && documentDate <= end;
+  });
+  const documentKeys = new Map<string, Set<string>>();
+  for (const company of companies) documentKeys.set(company, new Set());
+  for (const header of headers) documentKeys.get(String(header.BUKRS))?.add(String(header.EBELN ?? ''));
+
+  const available = availablePeopleSourceFields((db as any).model ?? (cds as any).model);
+  const creatorFields = ['EKKO-ERNAM', 'EKKO-EKGRP'];
+  const creatorReady = creatorFields.every((field) => available.has(field));
+  const sortedCompanies = [...companies].sort();
+
+  const write = async (publication: PeoplePublication) => {
+    await db.tx(async (tx: any) => {
+      const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+      const [existingCoverage] = await tx.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id }));
+      const [existingGroup] = await tx.run(SELECT.from('jod.core.PeopleGroups').where({ load_id }));
+      if (!currentLoad) throw new Error('Unknown load');
+      if (existingCoverage || existingGroup) throw new Error('People load has already been built');
+      if (publication.groups.length) {
+        await tx.run(INSERT.into('jod.core.PeopleGroups').entries(
+          publication.groups.map((row) => ({ load_id, ...row })),
+        ));
+      }
+      await tx.run(INSERT.into('jod.core.PeopleCoverage').entries(
+        publication.coverage.map((row) => ({ load_id, ...row })),
+      ));
+    });
+  };
+
+  if (!creatorReady) {
+    const reason = missingSourceReason(missingSourceFields(available));
+    const publication: PeoplePublication = {
+      groups: [],
+      coverage: sortedCompanies.map((company_code) => ({
+        company_code, date_from: start, date_to: end, state: 'not_available',
+        documents: documentKeys.get(company_code)!.size, unclassified_documents: null,
+        reason, ruleset: PEOPLE_RULESET,
+      })),
+    };
+    await write(publication);
+    return publication;
+  }
+
+  const itemRows: RawItem[] = await db.run(
+    SELECT.from('jod.raw.EKPO').where({ load_id, source: load.source, MANDT: load.client }),
+  );
+  const rows = buildPoCreatorRows(headers, groupByHeader(itemRows));
+  if (available.has('EBAN') && available.has('EBAN-ERDAT') && available.has('EBAN-ERNAM')) {
+    const requisitions: RawItem[] = await db.run(
+      SELECT.from('jod.raw.EBAN').where({ load_id, source: load.source, MANDT: load.client }),
+    );
+    rows.push(...buildPrCreatorRows(requisitions, companies, start, end));
+  }
+
+  const identities = options.identities ?? EMPTY_IDENTITIES();
+  const creatorList = options.creatorList ?? EMPTY_CREATOR_LIST();
+  const split = creatorSplit(rows, { identities, creatorList, companies, start, end });
+  const groups: PeopleGroup[] = split.state === 'available' ? split.groups.map((group) => ({
+    company_code: group.company, document_kind: group.kind, currency_code: group.currency,
+    classification: group.classification, amount_text: group.amount, documents: group.documents,
+    basis: group.basis, label: group.label, ruleset: group.ruleset,
+  })) : [];
+  const inScopeRows = rows.filter((row) => companies.has(row.company_code) &&
+    row.created_on >= start && row.created_on <= end);
+  const prNote = requisitionNote(available);
+  const coverage: PeopleCoverage[] = sortedCompanies.map((company_code) => {
+    const companyGroups = groups.filter((group) => group.company_code === company_code);
+    if (split.state === 'available') {
+      const documents = companyGroups.reduce((sum, group) => sum + group.documents, 0);
+      const companyRows = inScopeRows.filter((row) => row.company_code === company_code).length;
+      if (documents !== companyRows) throw new Error('People aggregate counts do not reconcile');
+      return {
+        company_code, date_from: start, date_to: end, state: 'available', documents,
+        unclassified_documents: companyGroups.filter((group) => group.classification === 'UNCLASSIFIED')
+          .reduce((sum, group) => sum + group.documents, 0),
+        reason: prNote, ruleset: split.ruleset,
+      };
+    }
+    return {
+      company_code, date_from: start, date_to: end, state: 'not_available',
+      documents: documentKeys.get(company_code)!.size, unclassified_documents: null,
+      reason: split.reason, ruleset: split.ruleset,
+    };
+  });
+  const publication = { groups, coverage };
+  assertNoDimensionCollisions(publication, [
+    ...inScopeRows.map((row) => row.creator_id), ...collectIdentityKeys(identities, creatorList),
+  ]);
+  await write(publication);
   return publication;
 }

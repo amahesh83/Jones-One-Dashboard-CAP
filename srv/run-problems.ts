@@ -170,6 +170,12 @@ export const PROBLEM_CATALOGUE: Record<string, ProblemDef> = {
     fix: 'No value is moved; the line stays visible as a data-quality exception. Check the account assignment in SAP (ME23N) if the split needs correcting.',
     owner: 'SAP data',
   },
+  zero_share_assignment: {
+    code: 'zero_share_assignment',
+    plain: 'An active purchase order line has an explicit zero account share beside positive shares; the zero row receives no value and the positive rows take the full amount.',
+    fix: 'The line stays visible as a data-quality exception. Check the account assignment in SAP (ME23N) if the split needs correcting.',
+    owner: 'SAP data',
+  },
   unclassified_fallback: {
     code: 'unclassified_fallback',
     plain: 'The build stopped with a problem that has no catalogue code yet.',

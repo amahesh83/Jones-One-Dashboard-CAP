@@ -178,29 +178,54 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
   // A proven zero-value deleted line (one explicit zero share beside positive shares, raw history all
   // zero, line amount zero in both bases) is not put through the strict positive-share split: no value
   // is moved and no split is inferred. Its account rows are kept and each allocated exactly zero.
+  // An active line with explicit zero shares beside positive shares is allocated by its weights: the
+  // zero rows keep share 0 and receive zero, while the positive weights split the full line amount.
   const zeroValueKeys = new Set(ledgerExcluded.filter((row) => row.reason === 'zero_value_split').map((row) => baseKey(row)));
-  const otherLines = planned.filter((line) => !zeroValueKeys.has(baseKey(line)));
-  const zeroLines = planned.filter((line) => zeroValueKeys.has(baseKey(line)));
-  const zeroAllocated = zeroLines.flatMap((line) => {
-    if (compareDecimal(parseDecimal(line.amount), parseDecimal('0')) !== 0) {
-      throw new Error('Allocation zero-value split line amount is not zero');
-    }
-    const places = options.currency_decimals[line.currency];
+  const zeroShareKeys = new Set(ledgerExcluded.filter((row) => row.reason === 'zero_share_assignment').map((row) => baseKey(row)));
+  const otherLines = planned.filter((line) => !zeroValueKeys.has(baseKey(line)) && !zeroShareKeys.has(baseKey(line)));
+  const zeroValueLines = planned.filter((line) => zeroValueKeys.has(baseKey(line)));
+  const zeroShareLines = planned.filter((line) => zeroShareKeys.has(baseKey(line)) && !zeroValueKeys.has(baseKey(line)));
+  const orderedAccountShares = (line: PlannedLine): AccountShares => {
     const ordered = [...line.shares].sort((a, b) => a.account_line.localeCompare(b.account_line));
     if (!ordered.length || ordered.some((share) => !share.account_line || !share.gl_account || !(share.cost_center || share.wbs_element)) ||
       new Set(ordered.map((share) => share.account_line)).size !== ordered.length ||
       new Set(ordered.map((share) => share.distribution)).size !== 1) {
       throw new Error('Invalid canonical allocation account row');
     }
-    return ordered.map((share) => ({
+    return ordered;
+  };
+  const zeroAllocated: AllocatedShare[] = zeroValueLines.flatMap((line) => {
+    if (compareDecimal(parseDecimal(line.amount), parseDecimal('0')) !== 0) {
+      throw new Error('Allocation zero-value split line amount is not zero');
+    }
+    const places = options.currency_decimals[line.currency];
+    return orderedAccountShares(line).map((share) => ({
       company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
       basis: line.basis, currency: line.currency, account_line: share.account_line,
       cost_center: share.cost_center, wbs_element: share.wbs_element, gl_account: share.gl_account,
       amount: toFixedDecimal(parseDecimal('0'), places),
     }));
   });
+  const zeroShareAllocated: AllocatedShare[] = zeroShareLines.flatMap((line) => {
+    const places = options.currency_decimals[line.currency];
+    const positiveShares: AccountShares = [];
+    const zeroRows: AllocatedShare[] = [];
+    for (const share of orderedAccountShares(line)) {
+      const weight = compareDecimal(parseDecimal(share.share), parseDecimal('0'));
+      if (weight < 0) throw new Error('Invalid canonical allocation account row');
+      if (weight > 0) positiveShares.push(share);
+      else zeroRows.push({
+        company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
+        basis: line.basis, currency: line.currency, account_line: share.account_line,
+        cost_center: share.cost_center, wbs_element: share.wbs_element, gl_account: share.gl_account,
+        amount: toFixedDecimal(parseDecimal('0'), places),
+      });
+    }
+    if (!positiveShares.length || !zeroRows.length) throw new Error('Invalid canonical allocation account row');
+    return [...allocatePlanned([{ ...line, shares: positiveShares }], options), ...zeroRows];
+  });
   const textOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  const allocated = [...allocatePlanned(otherLines, options), ...zeroAllocated]
+  const allocated = [...allocatePlanned(otherLines, options), ...zeroAllocated, ...zeroShareAllocated]
     .sort((a, b) => textOrder(a.company_code, b.company_code) || textOrder(a.document_key, b.document_key) ||
       textOrder(a.line_key, b.line_key) || textOrder(a.basis, b.basis) || textOrder(a.account_line, b.account_line))
     .map((row) => {
@@ -288,6 +313,7 @@ export async function buildAllocationFromLoad(
     lineAmounts.set(key, found);
   }
   const zeroValueExceptions: LedgerExclusion[] = [];
+  const zeroShareExceptions: LedgerExclusion[] = [];
   // Aggregate-only diagnostics for a non-positive chosen weight (handover P5; rule A4 is unchanged):
   // per company and distribution, the affected PO-line count, the account-row counts by weight sign
   // (positive/zero/negative/blank), the summed chosen weight's sign, and whether every affected
@@ -346,9 +372,19 @@ export async function buildAllocationFromLoad(
           && ledgerLine.history_settled === 'Y'
           && zeroCount === 1 && positive >= 1 && negative === 0 && blankCount === 0
           && zeroLineAmounts && zeroConsumed;
+        const zeroShareAssignment = ledgerLine !== undefined && ledgerLine.item_state === 'ACTIVE'
+          && zeroCount >= 1 && positive >= 1 && negative === 0 && blankCount === 0
+          && compareDecimal(lineTotal, zero) > 0;
         if (zeroValueSplit) {
           zeroValueExceptions.push({
             company_code: ledgerLine.company_code, document_key, line_key, reason: 'zero_value_split',
+            ...(ledgerLine.document_date ? { period: ledgerLine.document_date.slice(0, 7) } : {}),
+            category: ledgerLine.document_category, state: ledgerLine.item_state, return_item: ledgerLine.return_item,
+            account_field: chosen,
+          });
+        } else if (zeroShareAssignment) {
+          zeroShareExceptions.push({
+            company_code: ledgerLine.company_code, document_key, line_key, reason: 'zero_share_assignment',
             ...(ledgerLine.document_date ? { period: ledgerLine.document_date.slice(0, 7) } : {}),
             category: ledgerLine.document_category, state: ledgerLine.item_state, return_item: ledgerLine.return_item,
             account_field: chosen,
@@ -419,5 +455,6 @@ export async function buildAllocationFromLoad(
   const differ = companies.filter((company) => (assigned.get(company)?.size ?? 0) !== Number(accountControl.get(company)!.assigned_lines));
   if (differ.length) throw new Error(`Allocation: lines with account assignment differ from the source for: ${differ.join(', ')}`);
   const options: AllocationOptions = { rounding: 'HALF_EVEN', currency_decimals: base.currency_decimals };
-  return writeAllocation(db, load_id, lines, accounts, options, controls, [...excluded, ...zeroValueExceptions], run_id, orphanRecords);
+  return writeAllocation(db, load_id, lines, accounts, options, controls,
+    [...excluded, ...zeroValueExceptions, ...zeroShareExceptions], run_id, orphanRecords);
 }

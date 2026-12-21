@@ -16,7 +16,7 @@ export const CORE_TABLES: Record<string, string[]> = {
   'allocation': ['AllocationCoverage', 'AllocationGroups', 'AllocationLines'],
   'lifecycle': ['LifecycleStatusGroups', 'LifecycleDownPayments'],
   'invoice-timing': ['TimingCoverage', 'TimingGroups'],
-  'down-payment-chains': ['DpcCoverage', 'DpcGroups', 'DpcChains'],
+  'down-payment-chains': ['DpcCoverage', 'DpcGroups', 'DpcChains', 'DpcGroupKeys', 'DpcChainKeys'],
   'paid': ['PaidLines'],
   'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope'],
   'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage'],

@@ -218,17 +218,29 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
       retention_ledger: row.reconciliation.retention_held.ledger, retention_control: row.reconciliation.retention_held.control,
       retention_difference: row.reconciliation.retention_held.difference, retention_verdict: row.reconciliation.retention_held.verdict,
       retention_adjustment: retention.adjustment, retention_adjusted_control: retention.adjusted_control,
-      retention_adjusted_difference: retention.adjusted_difference, retention_adjusted_verdict: retention.verdict,
-      contributing_row_keys: json(row.contributing_row_keys, 5000, 'group row keys') };
+      retention_adjusted_difference: retention.adjusted_difference, retention_adjusted_verdict: retention.verdict };
   });
   const chainRows = result.chains.map((row) => ({ load_id, company_code: row.company, currency: row.currency, chain_id: row.chain,
     purchase_order: row.purchase_order, purchase_order_item: row.purchase_order_item, vendor_code: row.vendor,
-    flags: json(row.flags, 4000, 'flags'), ...Object.fromEntries(AMOUNTS.map((field) => [field, row[field]])),
-    contributing_row_keys: json(row.contributing_row_keys, 5000, 'chain row keys') }));
+    flags: json(row.flags, 4000, 'flags'), ...Object.fromEntries(AMOUNTS.map((field) => [field, row[field]])) }));
+  const groupKeyRows = result.groups.flatMap((row) => row.contributing_row_keys.map((row_key) => ({
+    load_id, company_code: row.company, currency: row.currency, row_key,
+  })));
+  const chainKeyRows = result.chains.flatMap((row) => row.contributing_row_keys.map((row_key) => ({
+    load_id, company_code: row.company, currency: row.currency, chain_id: row.chain, row_key,
+  })));
+  const KEY_BATCH = 500;
   await db.tx(async (tx: any) => {
+    const insertKeys = async (target: string, rows: any[]) => {
+      for (let start = 0; start < rows.length; start += KEY_BATCH) {
+        await tx.run(INSERT.into(target).entries(rows.slice(start, start + KEY_BATCH)));
+      }
+    };
     if (coverage.length) await tx.run(INSERT.into('jod.core.DpcCoverage').entries(coverage));
     if (groupRows.length) await tx.run(INSERT.into('jod.core.DpcGroups').entries(groupRows));
     if (chainRows.length) await tx.run(INSERT.into('jod.core.DpcChains').entries(chainRows));
+    await insertKeys('jod.core.DpcGroupKeys', groupKeyRows);
+    await insertKeys('jod.core.DpcChainKeys', chainKeyRows);
   });
   return { ...result, exceptions: allExceptions };
 }

@@ -52,15 +52,24 @@ function expectedGroups(load_id: string, groups: DpcPublication['groups'], adjus
     retention_adjustment: adjusted(row.company, row.currency, 'retention_held').adjustment,
     retention_adjusted_control: adjusted(row.company, row.currency, 'retention_held').adjusted_control,
     retention_adjusted_difference: adjusted(row.company, row.currency, 'retention_held').adjusted_difference,
-    retention_adjusted_verdict: adjusted(row.company, row.currency, 'retention_held').verdict,
-    contributing_row_keys: JSON.stringify(row.contributing_row_keys) }));
+    retention_adjusted_verdict: adjusted(row.company, row.currency, 'retention_held').verdict }));
 }
 function expectedChains(load_id: string, chains: DpcPublication['chains']) {
   return chains.map((row) => ({ load_id, company_code: row.company, currency: row.currency, chain_id: row.chain,
     purchase_order: row.purchase_order, purchase_order_item: row.purchase_order_item, vendor_code: row.vendor,
     flags: JSON.stringify(row.flags), certified_period: row.certified_period, certified_running_total: row.certified_running_total,
     awaiting_release: row.awaiting_release, released: row.released, payable: row.payable, retention_held: row.retention_held,
-    paid: row.paid, still_to_pay: row.still_to_pay, contributing_row_keys: JSON.stringify(row.contributing_row_keys) }));
+    paid: row.paid, still_to_pay: row.still_to_pay }));
+}
+function expectedGroupKeys(load_id: string, groups: DpcPublication['groups']) {
+  return groups.flatMap((row) => row.contributing_row_keys.map((row_key) => ({
+    load_id, company_code: row.company, currency: row.currency, row_key,
+  })));
+}
+function expectedChainKeys(load_id: string, chains: DpcPublication['chains']) {
+  return chains.flatMap((row) => row.contributing_row_keys.map((row_key) => ({
+    load_id, company_code: row.company, currency: row.currency, chain_id: row.chain, row_key,
+  })));
 }
 
 export async function stageDpc(db: any, load_id: string, expected: DpcPublication, options: DpcStageOptions = {}): Promise<Staged> {
@@ -72,10 +81,12 @@ export async function stageDpc(db: any, load_id: string, expected: DpcPublicatio
   const expectedTotals = withMarkers(totals(expected.source_counts, expected.windows.period.from.slice(0, 7)), exceptions, 'total');
   return stageMeasure(db, 'down-payment-chains', load_id,
     expectedTotals, async () => {
-      const [coverage, groups, chains] = await Promise.all([
+      const [coverage, groups, chains, groupKeys, chainKeys] = await Promise.all([
         db.run(SELECT.from('jod.core.DpcCoverage').where({ load_id })),
         db.run(SELECT.from('jod.core.DpcGroups').where({ load_id })),
         db.run(SELECT.from('jod.core.DpcChains').where({ load_id })),
+        db.run(SELECT.from('jod.core.DpcGroupKeys').where({ load_id })),
+        db.run(SELECT.from('jod.core.DpcChainKeys').where({ load_id })),
       ]);
       const expectedCoverage = expected.source_counts.map((row) => ({ company_code: row.company_code,
         period_from: expected.windows.period.from, period_through: expected.windows.period.through,
@@ -96,6 +107,12 @@ export async function stageDpc(db: any, load_id: string, expected: DpcPublicatio
       if (!equalRows(chains, expectedChains(load_id, expected.chains), ['certified_period', 'certified_running_total',
         'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay'])) {
         throw new Error('DPC chain rows do not match the calculated result');
+      }
+      if (!equalRows(groupKeys, expectedGroupKeys(load_id, expected.groups), [])) {
+        throw new Error('DPC group contributing row keys do not match the calculated result');
+      }
+      if (!equalRows(chainKeys, expectedChainKeys(load_id, expected.chains), [])) {
+        throw new Error('DPC chain contributing row keys do not match the calculated result');
       }
       const actualTotals = totals(coverage.map((row: any) => ({ company_code: row.company_code, chain_rows: Number(row.chain_rows),
         document_rows: Number(row.document_rows), segment_rows: Number(row.segment_rows) })),

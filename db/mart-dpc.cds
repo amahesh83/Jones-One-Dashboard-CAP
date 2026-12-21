@@ -57,7 +57,25 @@ view DpcGroups as select from core.DpcGroups as group
       group.retention_adjusted_control,
       group.retention_adjusted_difference,
       group.retention_adjusted_verdict,
-      group.contributing_row_keys
+      cast(case
+        when (select count(*) from core.DpcGroupKeys as gk
+          where gk.load_id = group.load_id and gk.company_code = group.company_code and gk.currency = group.currency) = 0 then '[]'
+        when (select sum(length(gk.row_key)) + 3 * count(*) from core.DpcGroupKeys as gk
+          where gk.load_id = group.load_id and gk.company_code = group.company_code and gk.currency = group.currency) <= 4999
+          then '["' || (select string_agg(gk.row_key, '","' order by gk.row_key) from core.DpcGroupKeys as gk
+            where gk.load_id = group.load_id and gk.company_code = group.company_code and gk.currency = group.currency) || '"]'
+        else null
+      end as String(5000)) as contributing_row_keys
+};
+
+@jod.measure: 'down-payment-chains'
+view DpcGroupKeys as select from core.DpcGroupKeys as k
+  inner join Versions as batch on batch.load_id = k.load_id and batch.measure = 'down-payment-chains' and batch.status = 'checked'
+{
+  key batch.version,
+  key k.company_code,
+  key k.currency,
+  key k.row_key
 };
 
 @jod.measure: 'down-payment-chains'
@@ -85,5 +103,27 @@ view DpcChains as select from core.DpcChains as chain
       chain.retention_held,
       chain.paid,
       chain.still_to_pay,
-      chain.contributing_row_keys
+      cast(case
+        when (select count(*) from core.DpcChainKeys as ck
+          where ck.load_id = chain.load_id and ck.company_code = chain.company_code and ck.currency = chain.currency
+            and ck.chain_id = chain.chain_id) = 0 then '[]'
+        when (select sum(length(ck.row_key)) + 3 * count(*) from core.DpcChainKeys as ck
+          where ck.load_id = chain.load_id and ck.company_code = chain.company_code and ck.currency = chain.currency
+            and ck.chain_id = chain.chain_id) <= 4999
+          then '["' || (select string_agg(ck.row_key, '","' order by ck.row_key) from core.DpcChainKeys as ck
+            where ck.load_id = chain.load_id and ck.company_code = chain.company_code and ck.currency = chain.currency
+              and ck.chain_id = chain.chain_id) || '"]'
+        else null
+      end as String(5000)) as contributing_row_keys
+};
+
+@jod.measure: 'down-payment-chains'
+view DpcChainKeys as select from core.DpcChainKeys as k
+  inner join Versions as batch on batch.load_id = k.load_id and batch.measure = 'down-payment-chains' and batch.status = 'checked'
+{
+  key batch.version,
+  key k.company_code,
+  key k.currency,
+  key k.chain_id,
+  key k.row_key
 };

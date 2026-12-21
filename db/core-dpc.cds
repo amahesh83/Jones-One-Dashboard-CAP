@@ -42,7 +42,13 @@ entity DpcGroups {
   retention_adjusted_control : Decimal(28, 6);
   retention_adjusted_difference : Decimal(28, 6);
   retention_adjusted_verdict : String(16) not null;
-  contributing_row_keys : String(5000) not null;
+}
+
+entity DpcGroupKeys {
+  key load_id : String(36);
+  key company_code : String(4);
+  key currency : String(5);
+  key row_key : String(128);
 }
 
 entity DpcChains {
@@ -62,5 +68,12 @@ entity DpcChains {
   retention_held : Decimal(28, 6) not null;
   paid : Decimal(28, 6) not null;
   still_to_pay : Decimal(28, 6) not null;
-  contributing_row_keys : String(5000) not null;
+}
+
+entity DpcChainKeys {
+  key load_id : String(36);
+  key company_code : String(4);
+  key currency : String(5);
+  key chain_id : String(10);
+  key row_key : String(128);
 }

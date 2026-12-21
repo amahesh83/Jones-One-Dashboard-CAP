@@ -87,6 +87,16 @@ test('lists are stored in one canonical order and states must include ACTIVE', a
   assert.equal((await audit()).filter((r) => r.subject === 'committed.included_states').length, 1);
 });
 
+test('the people.show_creator setting is a boolean and off by default', async () => {
+  assert.equal(await settingValue(db, 'people.show_creator'), false);
+  assert.equal((await set('root', 'people.show_creator', 'true')).status, 204);
+  assert.equal(await settingValue(db, 'people.show_creator'), true);
+  assert.equal((await set('root', 'people.show_creator', 'false')).status, 204);
+  assert.equal((await set('root', 'people.show_creator', '"true"')).status, 400);
+  await reset('root', 'people.show_creator');
+  assert.equal(await settingValue(db, 'people.show_creator'), false);
+});
+
 test('a value the measure would refuse is refused, and nothing is stored or recorded', async () => {
   const before = JSON.stringify([await stored(), await audit()]);
   const refused = [

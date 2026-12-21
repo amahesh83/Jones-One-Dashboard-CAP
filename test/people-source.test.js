@@ -6,6 +6,7 @@ import {
   availablePeopleSourceFields, buildPeopleFromLoad, buildPoCreatorRows, buildPrCreatorRows,
 } from '../srv/core-people.ts';
 import { publishPeople, stagePeopleFromSource } from '../srv/people-publish.ts';
+import { setSetting } from '../srv/admin-settings.ts';
 import {
   PEOPLE_REQUIRED_SOURCE_FIELDS, PEOPLE_RULESET, missingSourceFields,
 } from '../srv/measures/people.ts';
@@ -210,16 +211,42 @@ test('source-aware staging refuses a company that has no CORE coverage row', asy
   assert.equal((await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'people' }))).length, 0);
 });
 
-test('the RAW model exposes none of the creator source contract today; missingSourceFields reports the gaps', async () => {
+test('the RAW model exposes the EKKO creator fields and missingSourceFields reports the remaining gaps', async () => {
   const db = await database();
-  assert.deepEqual([...availablePeopleSourceFields(db.model)].filter((field) => !field.startsWith('EBAN-')), []);
+  assert.deepEqual([...availablePeopleSourceFields(db.model)].filter((field) => !field.startsWith('EBAN-')), ['EKKO-ERNAM', 'EKKO-EKGRP']);
   assert.deepEqual(missingSourceFields(new Set()), [...PEOPLE_REQUIRED_SOURCE_FIELDS]);
   assert.deepEqual(missingSourceFields(PEOPLE_REQUIRED_SOURCE_FIELDS), []);
   // EKKO has no ERDAT column: BEDAT is its document date and the supported PO activity basis.
   assert.equal(PEOPLE_REQUIRED_SOURCE_FIELDS.includes('EKKO-ERDAT'), false);
   assert.ok(Object.prototype.hasOwnProperty.call(db.model.definitions['jod.raw.EKKO'].elements, 'BEDAT'));
+  assert.ok(Object.prototype.hasOwnProperty.call(db.model.definitions['jod.raw.EKKO'].elements, 'EKGRP'));
+  assert.ok(Object.prototype.hasOwnProperty.call(db.model.definitions['jod.raw.EKKO'].elements, 'ERNAM'));
   assert.deepEqual(missingSourceFields(new Set(['EKKO-ERDAT', 'EBAN'])), ['EKKO-ERNAM', 'EKKO-EKGRP', 'T024']);
   assert.deepEqual(missingSourceFields(new Set(['EKKO-ERDAT', 'EKKO-ERNAM', 'EKKO-EKGRP'])), ['EBAN', 'T024']);
+});
+
+test('EKKO creator fields classify headers, and creator IDs are stored only after admin opt-in', async () => {
+  const db = await database();
+  const identities = { technicalUsers: new Set(['BATCH02']), requesterAliases: new Map() };
+  const creatorList = { technical: new Set(['TECH01']), business: new Set() };
+  const withIdentities = { ...scope(['C1']), identities, creatorList };
+
+  const offLoad = await sourceLoad(db);
+  await header(db, offLoad, { EBELN: '4500000001', ERNAM: 'TECH01', EKGRP: '001' });
+  await item(db, offLoad, { EBELN: '4500000001' });
+  const off = await buildPeopleFromLoad(db, offLoad, withIdentities);
+  assert.equal(off.coverage[0].state, 'available');
+  assert.deepEqual(off.groups.map((group) => [group.classification, group.documents]), [['TECHNICAL', 1]]);
+  assert.equal((await db.run(SELECT.from('jod.core.PeopleCreatorGroups').where({ load_id: offLoad }))).length, 0,
+    'creator IDs are not stored while the setting is off');
+
+  await setSetting(db, 'root', 'people.show_creator', 'true');
+  const onLoad = await sourceLoad(db);
+  await header(db, onLoad, { EBELN: '4500000001', ERNAM: 'TECH01', EKGRP: '001' });
+  await item(db, onLoad, { EBELN: '4500000001' });
+  await buildPeopleFromLoad(db, onLoad, withIdentities);
+  const details = await db.run(SELECT.from('jod.core.PeopleCreatorGroups').where({ load_id: onLoad }));
+  assert.deepEqual(details.map((row) => [row.creator_id, row.classification, row.documents]), [['TECH01', 'TECHNICAL', 1]]);
 });
 
 test('a PO header with a blank EBELN is refused before CORE counts collapse onto an empty key', async () => {

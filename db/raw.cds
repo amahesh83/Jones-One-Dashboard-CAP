@@ -111,7 +111,7 @@ entity MSEG : Loaded {
 entity EKKO : Loaded {
   key MANDT : String(3); key EBELN : String(10);
   BUKRS : String(4); LIFNR : String(10); BSTYP : String(1); BSART : String(4); WAERS : String(5); BEDAT : String(8);
-  WKURS : Decimal(9, 5); MEMORY : String(1); FRGRL : String(1);
+  WKURS : Decimal(9, 5); MEMORY : String(1); FRGRL : String(1); EKGRP : String(3); ERNAM : String(12);
 }
 
 entity EKPO : Loaded {

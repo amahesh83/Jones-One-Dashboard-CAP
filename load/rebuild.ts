@@ -20,7 +20,7 @@ export const CORE_TABLES: Record<string, string[]> = {
   'paid': ['PaidLines'],
   'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope'],
   'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage'],
-  'people': ['PeopleGroups', 'PeopleCoverage'],
+  'people': ['PeopleGroups', 'PeopleCreatorGroups', 'PeopleCoverage'],
 };
 /** Tables shared by several measures, whose rows carry the measure name (cleared by measure, not by table). */
 export const SHARED_CORE_TABLES = ['LedgerNotes', 'DataNotes'];

@@ -19,6 +19,9 @@ import { buildCommitmentAgeingFromLoad } from '../srv/core-commitment-ageing.ts'
 import { publishCommitmentAgeing, stageCommitmentAgeing } from '../srv/commitment-ageing-publish.ts';
 import { buildOpenCommitmentFromLoad } from '../srv/core-open-commitment.ts';
 import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitment-publish.ts';
+import { buildPayablesAgeingFromLoad } from '../srv/core-payables-ageing.ts';
+import { publishPayablesAgeing, stagePayablesAgeingFromSource } from '../srv/payables-ageing-publish.ts';
+import type { PayablesAgeingSettings } from '../srv/measures/payablesAgeing.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { fiControlGaps } from '../srv/measures/downPaymentChains.ts';
@@ -51,6 +54,8 @@ export interface RunConfig {
   rebuild?: boolean;
   /** Milliseconds between lock heartbeats (a minute unless a test says otherwise). */
   heartbeatMs?: number;
+  /** Deployment settings for Payables ageing: age_basis is required at runtime and has no default. */
+  payables?: { age_basis?: string; as_of?: string };
 }
 
 export interface MeasureOutcome { measure: string; status: 'published' | 'not-published' | 'publish-refused' | 'build-failed'; version: number | null; problem: string; seconds?: number; rss_mb?: number; peak_rss_mb?: number }
@@ -60,7 +65,8 @@ export interface RunOutcome { run_id: string; status: 'published' | 'partial' | 
 interface Job {
   measure: string;
   publish: (db: any, version: number) => Promise<void>;
-  run: (db: any, load_id: string, controls: ControlSource, c: ControlContext) => Promise<{ version: number; status: string; problem: string }>;
+  run: (db: any, load_id: string, controls: ControlSource, c: ControlContext,
+    settings?: { payables?: RunConfig['payables'] }) => Promise<{ version: number; status: string; problem: string }>;
 }
 // The ageing settings of config/commitment-ageing.json, written out here because the load code does not read config files.
 // A test keeps the two the same; change both together.
@@ -243,6 +249,25 @@ export const JOBS: Job[] = [
       return stagePaid(db, load_id, await controls.read('paid', c) as any, await controls.read('paid_classes', c) as any, { run_id: c.run_id, exceptions });
     },
   },
+  {
+    // Payables ageing reconstructs the open vendor item position at the key date from RAW (BSIK/BSAK/BKPF/T001/TCURX),
+    // aged by posting date only. Finance decision 0.9 requires an explicit basis with no default.
+    measure: 'payables-ageing',
+    publish: publishPayablesAgeing,
+    async run(db, load_id, controls, c, settings) {
+      if (!settings?.payables?.age_basis) {
+        throw new Error('Supplier invoice ageing is unavailable: Finance decision 0.9 must set the invoice-age basis');
+      }
+      const as_of = settings.payables.as_of ?? `${c.year}-12-31`;
+      const expected = (await controls.read('payables_ageing', c) as any[]).map((row) => ({ ...row, period: 'ALL' }));
+      if (!expected.length) throw new Error('No Payables Ageing control totals from the source');
+      await buildPayablesAgeingFromLoad(db, load_id, {
+        settings: { age_basis: settings.payables.age_basis as PayablesAgeingSettings['age_basis'] },
+        as_of, run_id: c.run_id,
+      });
+      return stagePayablesAgeingFromSource(db, load_id, expected as any);
+    },
+  },
 ];
 
 const text = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 500);
@@ -395,7 +420,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
         try {
           // What the earlier attempt left is cleared so the measure can be staged again (the plan already left live ones out).
           if (plan && !(await clearUnpublished(db, load.load_id, job.measure)).cleared) throw new Error('Version became live meanwhile: not rebuilt');
-          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id });
+          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id }, { payables: config.payables });
           done.version = staged.version;
           if (staged.status === 'checked') {
             done.status = 'publish-refused';

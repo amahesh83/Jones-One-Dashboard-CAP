@@ -69,7 +69,7 @@ export function calculatePayablesAgeing(
 
   for (const row of rows) {
     if (!row || !['DOCUMENT', 'LOCAL'].includes(row.basis) || !['OPEN', 'CLEARED'].includes(row.item_state) ||
-      !/^[A-Za-z0-9]{1,10}$/.test(row.company_code) || !/^\d{1,20}$/.test(row.document_key) || !/^\d{1,3}$/.test(row.line_key) ||
+      !/^[A-Za-z0-9]{1,10}$/.test(row.company_code) || !/^[A-Za-z0-9]{1,20}$/.test(row.document_key) || !/^[A-Za-z0-9]{1,5}$/.test(row.line_key) ||
       !/^[A-Z]{3}$/.test(row.currency)) throw new Error('Supplier invoice ageing row is invalid');
     const rowKey = `${row.company_code}/${row.document_key}/${row.line_key}`;
     const duplicateKey = JSON.stringify([row.company_code, row.document_key, row.line_key, row.basis]);

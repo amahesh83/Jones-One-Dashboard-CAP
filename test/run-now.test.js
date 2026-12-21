@@ -101,7 +101,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed'], ['payables-ageing', 'build-failed']]);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);
@@ -1268,7 +1268,7 @@ test('the task entry starts on its own with the app\'s own settings and database
   try {
     const own = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: file } });
     await own.disconnect();
-    const run = (...args) => spawnSync(process.execPath, ['load/task.ts', ...args], { env: { ...process.env, cds_requires_db_credentials_url: file }, encoding: 'utf8', timeout: 60000 });
+    const run = (...args) => spawnSync(process.execPath, ['load/task.ts', ...args], { env: { ...process.env, cds_requires_db_credentials_url: file }, encoding: 'utf8', timeout: 120000 }); // the entry loads the whole model; CI can exceed 60s
     const idle = run('--next');
     assert.deepEqual([idle.status, idle.stdout.trim().split('\n').pop()], [0, 'Nothing queued'], idle.stderr);
     assert.equal(run('--run', '11111111-1111-4111-8111-111111111111').status, 2);

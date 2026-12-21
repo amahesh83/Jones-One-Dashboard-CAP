@@ -608,4 +608,4 @@ function Page({ view, routeTab = null, onRouteState }) {
   );
 }
 
-export default { id: 'down-payment-summary', title: 'Down Payment Chains', order: 80, area: 'projects', kind: 'report', Page };
+export default { id: 'down-payment-summary', title: 'Down Payment Chains — FY2025 activity', order: 80, area: 'projects', kind: 'report', Page };

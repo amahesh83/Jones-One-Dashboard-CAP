@@ -11,6 +11,7 @@ begin_attempt wait-task "wait for one task" "33-wait-task.sh"
 want="${1:-}"
 poll_s="${JOD_WAIT_POLL_S:-20}"
 case "$poll_s" in ''|*[!0-9]*) poll_s=20 ;; esac
+[ "$poll_s" -lt 1 ] && poll_s=20
 wait_timeout="${JOD_WAIT_TIMEOUT_S:-5400}"
 case "$wait_timeout" in ''|*[!0-9]*) wait_timeout=5400 ;; esac
 tasks_tmp="$(mktemp)"

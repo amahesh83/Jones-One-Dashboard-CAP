@@ -35,7 +35,7 @@ Wait for READY FOR REDEPLOY on issue #58 for the commit you will deploy. Then:
 | 3 | `11-install.sh` | `npm ci` |
 | 4 | `12-build.sh` | `mbt build`; keeps the last archive as `jod_1.0.0.previous.mtar` and notes the commit |
 | 5 | `02-preflight.sh` | Read-only checks (main, clean, Node, mbt, mtaext, archive, space) |
-| 6 | `13-deploy.sh` | `cf deploy mta_archives/jod_1.0.0.mtar -e deploy/test.mtaext --version-rule ALL`; asks for `yes`; refuses another space; fails before deploying if `BUILT_FROM.txt` is absent (the version cannot be proven); **stops hard on a stale archive** (no `yes` prompt; deploy the current code with `12-build.sh`; only `JOD_ALLOW_STALE_ARCHIVE=yes` deliberately redeploys an older known-good archive) |
+| 6 | `13-deploy.sh` | `cf deploy mta_archives/jod_1.0.0.mtar -e deploy/test.mtaext --version-rule ALL`; asks for `yes`; refuses another space; fails before deploying if `BUILT_FROM.txt` is absent (the version cannot be proven); **stops hard on a stale archive** (no `yes` prompt; deploy the current code with `12-build.sh`; only `JOD_ALLOW_STALE_ARCHIVE=yes` deliberately redeploys an older known-good archive; the override also works from `scripts/bas/.env` and should not be left set permanently) |
 | 7 | `14-after-deploy.sh` | Apps started, latest database task SUCCEEDED, bootstrap line present, `/` and `/index.html` not 5xx; **fails non-zero if any check fails or is missing** |
 | | `16-deploy-everything.sh` | Steps 2, 3, 4, 6, 7 in one go (still asks before the deploy) |
 | | `15-rollback.sh` | Redeploys the previous archive; asks first |

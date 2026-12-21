@@ -222,6 +222,37 @@ printf '%s' '${curlRoot}'; exit ${curlExitRoot}
   return { bin, calls };
 }
 
+function makeWaitStub({ states = ['RUNNING', 'SUCCEEDED'], tasksExit = 0 } = {}) {
+  const bin = mkdtempSync(join(tmpdir(), 'jod-wait-'));
+  const data = join(bin, 'data');
+  mkdirSync(data);
+  const binPosix = bin.replace(/\\/g, '/');
+  writeFileSync(join(data, 'states.txt'), `${states.join('\n')}\n`);
+  writeFileSync(join(data, 'count'), '0');
+  writeFileSync(join(data, 'recentLog.txt'), `${taskLog('2026-12-17T10:05:00+0000', 'load-next-wait-1', '{"jod_event":"run.end","outcome":"success"}')}\n`);
+  const script = `#!/usr/bin/env bash
+d="${binPosix}/data"
+echo "$*" >> "${binPosix}/calls.log"
+case "$1" in
+  target) printf 'org:   o\\nspace:   jod-dev\\n' ;;
+  apps) echo "jod-srv started" ;;
+  tasks)
+    if [ "${tasksExit}" -ne 0 ]; then echo "cf tasks failed" >&2; exit ${tasksExit}; fi
+    n="$(cat "$d/count" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$d/count"
+    state="$(sed -n "\${n}p" "$d/states.txt")"
+    [ -n "$state" ] || state="$(tail -n 1 "$d/states.txt")"
+    echo "id name state start time command"
+    echo "4 load-next-wait-1 $state Thu, 17 Dec 2026 10:00:00 UTC node --max-old-space-size=3072 load/task.ts --next"
+    ;;
+  logs) cat "$d/recentLog.txt" ;;
+esac
+`;
+  writeFileSync(join(bin, 'cf'), script);
+  chmodSync(join(bin, 'cf'), 0o755);
+  const calls = () => { try { return readFileSync(join(bin, 'calls.log'), 'utf8'); } catch { return ''; } };
+  return { bin, calls };
+}
+
 const posixPath = (p) => p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`);
 
 function runStubbed(f, stub, { input = '', args = [], env = {}, scriptsDir = dir } = {}) {
@@ -508,6 +539,33 @@ test('what-changed compares the archive build commit with HEAD, and stops cleanl
   const gone = spawnSync('bash', [join(ghost.scriptsDir, '34-what-changed.sh')], { encoding: 'utf8' });
   assert.equal(gone.status, 0, gone.stdout + gone.stderr);
   assert.match(gone.stdout, /git does not know that commit/);
+});
+
+test('wait-task polls until the task is terminal, then runs 27 and keeps its verdict; times out at the limit; and reports a failing cf tasks', opts, () => {
+  // (a) RUNNING then SUCCEEDED: ends by running 27-task-status.sh and exits 0 with its SUCCESS verdict.
+  const done = makeWaitStub({ states: ['RUNNING', 'SUCCEEDED'] });
+  const finished = runStubbed('33-wait-task.sh', done, { args: ['4'], env: { JOD_WAIT_POLL_S: '1' } });
+  assert.equal(finished.status, 0, finished.stdout + finished.stderr);
+  assert.match(finished.stdout, /Task 4 RUNNING/);
+  assert.match(finished.stdout, /Task 4 SUCCEEDED after/);
+  assert.match(finished.stdout, /TASK 4 SUCCEEDED/);
+  assert.match(finished.stdout, /Result: SUCCESS/);
+  assert.match(done.calls(), /tasks jod-srv/);
+  assert.doesNotMatch(done.calls(), /\b(deploy|run-task|restart)\b/);
+  // (b) always RUNNING with a tiny timeout: exits 124 with a TIMEOUT summary and no deploy/run-task/restart.
+  const running = makeWaitStub({ states: ['RUNNING'] });
+  const timedOut = runStubbed('33-wait-task.sh', running, { args: ['4'], env: { JOD_WAIT_TIMEOUT_S: '1', JOD_WAIT_POLL_S: '1' } });
+  assert.equal(timedOut.status, 124, timedOut.stdout + timedOut.stderr);
+  assert.match(timedOut.stdout, /Result: TIMEOUT/);
+  assert.match(timedOut.stdout, /JOD_WAIT_TIMEOUT_S=1/);
+  assert.doesNotMatch(running.calls(), /\b(deploy|run-task|restart)\b/);
+  // (c) cf tasks failing: exits with cf's own status and a FAILED summary.
+  const broken = makeWaitStub({ states: ['RUNNING'], tasksExit: 7 });
+  const failed = runStubbed('33-wait-task.sh', broken, { args: ['4'], env: { JOD_WAIT_POLL_S: '1' } });
+  assert.equal(failed.status, 7, failed.stdout + failed.stderr);
+  assert.match(failed.stdout, /Result: FAILED/);
+  assert.match(failed.stdout, /Run 01-cf-login\.sh/);
+  assert.doesNotMatch(broken.calls(), /\b(deploy|run-task|restart)\b/);
 });
 
 test('deploy preserves the real exit status through tee, reports a timeout honestly, honours log classification on exit 0, and a clean deploy gets a fresh header log', opts, () => {

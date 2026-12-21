@@ -31,6 +31,20 @@ if [ "$built" = "$head" ]; then
   ok "The archive matches HEAD ($head). A deploy would deploy exactly the current code."
   exit 0
 fi
+if ! git merge-base --is-ancestor "$built" HEAD 2>/dev/null; then
+  if git merge-base --is-ancestor HEAD "$built" 2>/dev/null; then
+    say "The archive was built from commit $built, which is AHEAD of HEAD $head: the archive has code that is not in this checkout, so nothing newer is waiting here."
+  else
+    say "The archive was built from commit $built, which has DIVERGED from HEAD $head (neither is an ancestor of the other), so there is no simple list of changes a deploy would bring."
+  fi
+  echo "Check the branch/commit you are on, or rebuild with 12-build.sh."
+  echo
+  step "Differences between the archive commit and HEAD (diff --stat)"
+  git --no-pager diff --stat "$built" HEAD || true
+  echo
+  echo "Archive build record: $(cat "$built_file")"
+  exit 0
+fi
 say "The archive is from commit $built; the code is now HEAD $head. A deploy would bring these changes:"
 step "Commits from $built to HEAD"
 git --no-pager log --oneline "$built..HEAD" || true

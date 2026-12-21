@@ -40,9 +40,25 @@ elif [ -n "$want_arg" ]; then
 fi
 
 task_start_hhmm_of_line() {
-  local line="$1" t=""
+  local line="$1" t="" zone=""
   t="$(printf '%s\n' "$line" | grep -Eo '[0-9]{2}:[0-9]{2}:[0-9]{2} (UTC|GMT|[+-][0-9]{4})' | head -n 1 || true)"
-  if [ -n "$t" ]; then printf '%s\n' "${t:0:5}"; return 0; fi
+  if [ -n "$t" ]; then
+    zone="${t##* }"
+    case "$zone" in UTC|GMT) zone=UTC ;; esac
+    printf '%s %s\n' "${t:0:5}" "$zone"; return 0
+  fi
+  t="$(printf '%s\n' "$line" | grep -Eo '[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:?[0-9]{2})?' | head -n 1 || true)"
+  if [ -n "$t" ]; then
+    zone=""
+    case "$t" in
+      *Z) zone=Z; t="${t%Z}" ;;
+      *+[0-9][0-9]:[0-9][0-9]|*-[0-9][0-9]:[0-9][0-9]) zone="${t: -6}"; t="${t%??????}" ;;
+      *+[0-9][0-9][0-9][0-9]|*-[0-9][0-9][0-9][0-9]) zone="${t: -5}"; t="${t%?????}" ;;
+    esac
+    case "$zone" in Z|+00:00|+0000|-00:00|-0000) zone=UTC ;; esac
+    if [ -n "$zone" ]; then printf '%s %s\n' "${t:11:5}" "$zone"; else printf '%s\n' "${t:11:5}"; fi
+    return 0
+  fi
   t="$(printf '%s\n' "$line" | grep -Eo '[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}' | head -n 1 || true)"
   if [ -n "$t" ]; then printf '%s\n' "${t:11:5}"; fi
 }
@@ -60,7 +76,7 @@ start_epoch="$(task_start_epoch_of_line "$current_line")"
 case "$state" in
   RUNNING|PENDING)
     start_hhmm="$(task_start_hhmm_of_line "$current_line")"
-    if [ -n "$start_hhmm" ]; then say "TASK $want_id ($want_name) $state - started $start_hhmm UTC"
+    if [ -n "$start_hhmm" ]; then say "TASK $want_id ($want_name) $state - started $start_hhmm"
     else say "TASK $want_id ($want_name) $state"; fi
     ;;
   *) say "TASK $want_id ${state:-UNKNOWN}" ;;

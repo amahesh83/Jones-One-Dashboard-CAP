@@ -33,7 +33,7 @@ setting of the remote source, not of the loader), one slice at a time, EKBE by i
 |---|---|---|
 | T001, TCURF, TBSL | whole table, `MANDT` | small |
 | TCURX | whole table, no client (SAP's TCURX has none) | small, 62 rows in the pilot |
-| BKPF, RBKP, BSIK, BSAK | one per company code, `GJAHR` = year | about 15k rows each |
+| BKPF, RBKP, BSIK, BSAK, BSID, BSAD | one per company code, `GJAHR` = year | about 15k rows each |
 | BSEG | company code x first 6 characters of `BELNR`, from the loaded BKPF | pilot design |
 | RSEG, RBCO | first 6 characters of `BELNR`, from the loaded RBKP | same pattern |
 | TDPC20 | one per company code, posting date in the year | pilot design |

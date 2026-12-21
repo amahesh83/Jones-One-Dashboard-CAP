@@ -179,6 +179,8 @@ export const PLANS: Plan[] = [
   { table: 'RBCO', slices: byKeys({ table: 'RBKP', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'BSIK', slices: eachCompany(mandtYear) },
   { table: 'BSAK', slices: eachCompany(mandtYear) },
+  { table: 'BSID', slices: eachCompany(mandtYear) },
+  { table: 'BSAD', slices: eachCompany(mandtYear) },
   { table: 'SAPPCE_TDPC20', slices: eachCompany((c) => `${mandt(c)} AND ${dateRange('PSTNG_DATE', c)}`) },
   // Exact chain keys from the loaded TDPC20 rows: the pilot's 100-chain blocks fetched five times what it kept.
   { table: 'SAPPCE_TDPC21', slices: byList({ col: 'DPCNR', by: 'BUKRS', sources: [{ table: 'SAPPCE_TDPC20' }] }, mandt) },

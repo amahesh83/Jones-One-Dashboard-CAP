@@ -40,6 +40,9 @@ await put('RSEG', { MANDT: M, BELNR: '5100000001', GJAHR: '2025', BUZEI: '000001
 await put('RBCO', { MANDT: M, BELNR: '5100000001', GJAHR: '2025', BUZEI: '000001', COBL_NR: '0001' });
 await put('BSIK', { ...doc('C1', '1900000001', '2025'), BUZEI: '001', LIFNR: 'V1' });
 await put('BSAK', { ...doc('C2', '1900000001', '2025'), BUZEI: '001', LIFNR: 'V2' }, { ...doc('C2', '1900000009', '2024'), BUZEI: '001', LIFNR: 'V4' });
+await put('BSID', { ...doc('C1', '1900000001', '2025'), BUZEI: '001', KUNNR: 'CUST1', UMSKZ: 'F' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001', KUNNR: 'CUST2', UMSKZ: 'M' });
+await put('BSAD', { ...doc('C2', '1900000001', '2025'), BUZEI: '001', KUNNR: 'CUST1', UMSKZ: '' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001', KUNNR: 'CUST3', UMSKZ: 'F' },
+  { ...doc('C2', '1900000009', '2024'), BUZEI: '001', KUNNR: 'CUST4', UMSKZ: 'M' });
 const chain = (bukrs, dpcnr, date) => ({ MANDT: M, BUKRS: bukrs, DPCNR: dpcnr, DCPNR: '1', DPNRB: '1', PSTNG_DATE: date });
 await put('SAPPCE_TDPC20', chain('C1', 'D1', '20250601'), chain('C1', 'D2', '20241201'));
 await put('SAPPCE_TDPC21', { MANDT: M, BUKRS: 'C1', DPCNR: 'D1', DCPNR: '1', DPNRB: '1', DPNRS: '1' }, { MANDT: M, BUKRS: 'C1', DPCNR: 'D2', DCPNR: '1', DPNRB: '1', DPNRS: '1' });
@@ -85,6 +88,8 @@ test('loads only the year and client, every table, with source and provenance', 
   assert.equal((await read('RBCO', id)).length, 1);
   assert.deepEqual(await keys('BSIK', id, 'LIFNR'), ['V1']);
   assert.deepEqual(await keys('BSAK', id, 'LIFNR'), ['V2']);
+  assert.deepEqual(await keys('BSID', id, 'KUNNR', 'UMSKZ'), ['CUST1/F', 'CUST2/M']);
+  assert.deepEqual(await keys('BSAD', id, 'KUNNR', 'UMSKZ'), ['CUST1/', 'CUST3/F']);
   // Down-payment chains: only the chain posted in the year, and its follow-on rows by exact key.
   assert.deepEqual(await keys('SAPPCE_TDPC20', id, 'DPCNR'), ['D1']);
   assert.deepEqual(await keys('SAPPCE_TDPC21', id, 'DPCNR'), ['D1']);

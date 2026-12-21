@@ -318,23 +318,71 @@ test('chains with several TDPC20 rows load once each when the chain list is cut 
   }
 });
 
-// A source relation without a RAW column fails before any slice of that table is loaded, naming every missing column.
-test('a source missing an entity column is refused before any rows are inserted', async () => {
-  await db.run('DROP TABLE SRC_TCURX');
-  await db.run(`CREATE TABLE SRC_TCURX (${cols('TCURX').filter((c) => c !== 'CURRDEC').join(', ')})`);
-  await put('TCURX', { CURRKEY: 'EUR' });
+// A source relation without RAW columns fails before any slice of that table is loaded, naming every missing column.
+test('a source missing entity columns is refused before any rows are inserted', async () => {
+  await db.run('DROP TABLE SRC_T074T');
+  await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').filter((c) => c !== 'KTEXT' && c !== 'LTEXT').join(', ')})`);
+  await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F' });
   let result;
   try {
     result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_T074T');
+    await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').join(', ')})`);
+    await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
+      { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
+      { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'T074T: KTEXT, LTEXT do not exist on the SAP source. Fix db/raw.cds before loading.');
+  assert.equal((await read('T074T', result.load_id)).length, 0, 'the RAW table is empty');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
+// An empty source has no row keys, so each expected column is probed and every missing one is named.
+test('an empty source missing entity columns is refused naming every missing column', async () => {
+  await db.run('DROP TABLE SRC_TBSL');
+  await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').filter((c) => c !== 'KOART' && c !== 'XZAHL').join(', ')})`);
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_TBSL');
+    await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').join(', ')})`);
+    await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'TBSL: KOART, XZAHL do not exist on the SAP source. Fix db/raw.cds before loading.');
+  assert.equal((await read('TBSL', result.load_id)).length, 0, 'the RAW table is empty');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
+// Some drivers omit NULL-valued columns from a row's keys; the empty probe must still see the column exists.
+test('a NULL-valued column in the first row is not reported missing', async () => {
+  await db.run('DROP TABLE SRC_TCURX');
+  await db.run(`CREATE TABLE SRC_TCURX (${cols('TCURX').join(', ')})`);
+  await db.run("INSERT INTO SRC_TCURX (CURRKEY, CURRDEC) VALUES ('EUR', NULL)");
+  const noNullKeys = {
+    model: db.model,
+    run: async (...args) => {
+      const rows = await db.run(...args);
+      return typeof args[0] === 'string' && args[0].startsWith('SELECT * FROM SRC_TCURX')
+        ? rows.map((row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)))
+        : rows;
+    },
+    tx: (fn) => db.tx((tx) => fn(tx)),
+  };
+  let result;
+  try {
+    result = await loadFromSource(noNullKeys, { source: 'qas-extract' });
   } finally {
     await db.run('DROP TABLE SRC_TCURX');
     await db.run(`CREATE TABLE SRC_TCURX (${cols('TCURX').join(', ')})`);
     await put('TCURX', { CURRKEY: 'EUR', CURRDEC: '2' }, { CURRKEY: 'JPY', CURRDEC: '0' });
   }
-  assert.equal(result.status, 'failed');
-  assert.equal(result.problem, 'TCURX: CURRDEC does not exist on the SAP source. Fix db/raw.cds before loading.');
-  assert.equal((await read('TCURX', result.load_id)).length, 0, 'the RAW table is empty');
-  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+  assert.equal(result.status, 'complete', result.problem);
+  assert.deepEqual(await keys('TCURX', result.load_id, 'CURRKEY'), ['EUR']);
+  assert.equal((await read('TCURX', result.load_id))[0].CURRDEC, null);
 });
 
 test('a canary loads one company, keeps nothing and registers no load', async () => {

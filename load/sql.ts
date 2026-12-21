@@ -45,26 +45,22 @@ export async function execSql(db: any, sql: string): Promise<void> {
   await db.run(sql);
 }
 
-/** The column names of a source relation, from at most one discarded row. An empty relation has no row keys, so the
- *  expected columns are checked with an empty SELECT instead (and one by one to name every missing column). */
+/** The column names a source relation has, from at most one discarded row. A row may omit NULL columns in some drivers,
+ *  so any expected column its keys lack is probed with an empty SELECT; only a failing probe means it is missing. */
 export async function sourceColumns(db: any, relation: string, expected: string[]): Promise<string[]> {
   if (!expected.length) return [];
-  const rows: Row[] = await db.run(`SELECT * FROM ${relation} LIMIT 1`);
-  if (rows.length) return Object.keys(rows[0] ?? {});
   for (const column of expected) if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(column)) throw new Error(`Column is not a plain name: ${column}`);
-  try {
-    await db.run(`SELECT ${expected.join(', ')} FROM ${relation} WHERE 1=0`);
-    return expected;
-  } catch {
-    const found: string[] = [];
-    for (const column of expected) {
-      try {
-        await db.run(`SELECT ${column} FROM ${relation} WHERE 1=0`);
-        found.push(column);
-      } catch {
-        // missing on the source; the caller reports every one it finds
-      }
+  const rows: Row[] = await db.run(`SELECT * FROM ${relation} LIMIT 1`);
+  const found = rows.length ? Object.keys(rows[0] ?? {}) : [];
+  const have = new Set(found.map((name) => name.toLowerCase()));
+  for (const column of expected) {
+    if (have.has(column.toLowerCase())) continue;
+    try {
+      await db.run(`SELECT ${column} FROM ${relation} WHERE 1=0`);
+      found.push(column);
+    } catch {
+      // missing on the source; the caller reports every one it finds
     }
-    return found;
   }
+  return found;
 }

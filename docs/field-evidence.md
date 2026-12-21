@@ -60,6 +60,7 @@ that a `MANDT`/company filter reaches SAP (no Explain Plan yet). Those are step 
 | EKKO key MANDT, EBELN | TST 300 | exists | [TST DD03L notes, pinned to `0446c82`](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L13-L24) |
 | EKKO-BSTYP | TST 300; QAS 300 | exists | [TST DD03L notes](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L19-L27); [QAS DD03L notes](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-qas-po-pilot.md#L8-L13) |
 | EKKO-BSTYP = F Purchase Order | QAS 300 | meaning | [QAS DD03L notes, pinned to `0446c82`](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-qas-po-pilot.md#L8-L13) |
+| EKKO-EKGRP, EKKO-ERNAM | TST 300 | exists | SAP metadata export, 2026-12-21 (metadata only; no business rows recorded) |
 | BSIK / BSAK-EBELN, EBELP (PO reference on down-payment lines) | TST 300 | exists | TST `:159` |
 | BSIK / BSAK-UMSKZ A (down payment), F (down-payment request) | TST 300 | meaning | TST `:192-193` |
 

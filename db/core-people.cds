@@ -14,6 +14,21 @@ entity PeopleGroups {
       ruleset          : String(40) not null;
 }
 
+// Creator-level groups, written only when the admin enables People creator display.
+entity PeopleCreatorGroups {
+  key load_id          : String(36);
+  key company_code     : String(4);
+  key document_kind    : String(2);
+  key currency_code    : String(3);
+  key classification   : String(12);
+  key creator_id       : String(12);
+      amount_text      : String(2048) not null;
+      documents        : Integer not null;
+      basis            : String(8) not null;
+      label            : String(256) not null;
+      ruleset          : String(40) not null;
+}
+
 entity PeopleCoverage {
   key load_id                 : String(36);
   key company_code            : String(4);

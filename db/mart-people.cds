@@ -14,6 +14,7 @@ view PeopleGroups as
     key aggregate.document_kind,
     key aggregate.currency_code,
     key aggregate.classification,
+        cast(null as String(12)) as creator_id,
         aggregate.amount_text,
         aggregate.documents,
         aggregate.basis,

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { buildPeople } from '../srv/core-people.ts';
+import { setSetting } from '../srv/admin-settings.ts';
 import { publishPeople, stagePeople } from '../srv/people-publish.ts';
 import { grant, startServer } from './server.js';
 
@@ -168,4 +169,23 @@ test('People service returns exact amount text without numeric coercion', async 
   assert.equal(groups.body.value.length, 1);
   assert.equal(groups.body.value[0].amount_text, '1E-7');
   assert.equal(typeof groups.body.value[0].amount_text, 'string');
+});
+
+test('people.show_creator keeps creator_id out of the service by default and shows it when enabled', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'C1', 'C3');
+
+  await publishPeople(app.db, await buildAndStage(app.db, input, controls));
+  const off = await app.call('viewer', 'people/Groups?companies=C1');
+  assert.equal(off.status, 200);
+  assert.ok(off.body.value.length > 0);
+  for (const row of off.body.value) assert.equal('creator_id' in row, false, 'creator_id is not returned while off');
+
+  await setSetting(app.db, 'root', 'people.show_creator', 'true');
+  await publishPeople(app.db, await buildAndStage(app.db, input, controls));
+  const on = await app.call('viewer', 'people/Groups?companies=C1');
+  assert.equal(on.status, 200);
+  const shown = on.body.value.map((row) => row.creator_id).sort();
+  assert.deepEqual(shown, ['BATCH01', 'BATCH02', 'U0001', 'U0009', 'U0100']);
 });

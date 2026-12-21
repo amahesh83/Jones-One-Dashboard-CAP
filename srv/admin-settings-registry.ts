@@ -74,6 +74,12 @@ export const REGISTRY: SettingDef[] = [
     check: (value) => (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 5
       ? value : bad('The number of versions must be a whole number from 1 to 5')),
   },
+  {
+    name: 'people.show_creator', group: 'People', label: 'Show creator IDs in the People report',
+    help: 'When off, creator IDs are hidden from the People service and published report; classification counts stay available. When on, each People group shows its creator ID. Personal-data privacy approval remains an owner step.',
+    default: false,
+    check: (value) => (typeof value === 'boolean' ? value : bad('The creator display setting must be true or false')),
+  },
 ];
 
 export const settingDef = (name: unknown): SettingDef | undefined => REGISTRY.find((def) => def.name === name);

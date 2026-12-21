@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { settingValue } from './admin-settings.ts';
 import { sapDate } from './source-values.ts';
 import {
   PEOPLE_REASON_LIMIT, PEOPLE_RULESET, missingSourceFields, sumExactAmounts,
@@ -15,9 +16,10 @@ export type PeopleInput = {
   start: string;
   end: string;
 };
-export type PeopleGroup = Omit<CreatorGroup, 'company' | 'kind' | 'currency' | 'amount'> & {
+export type PeopleGroup = Omit<CreatorGroup, 'company' | 'kind' | 'currency' | 'amount' | 'creator_id'> & {
   company_code: string; document_kind: string; currency_code: string; amount_text: string;
 };
+export type PeopleCreatorGroup = PeopleGroup & { creator_id: string };
 export type PeopleCoverage = {
   company_code: string; date_from: string; date_to: string; state: 'available' | 'not_available';
   documents: number; unclassified_documents: number | null; reason: string; ruleset: string;
@@ -118,6 +120,10 @@ export async function buildPeople(db: any, load_id: string, input: PeopleInput):
     classification: group.classification, amount_text: group.amount, documents: group.documents,
     basis: group.basis, label: group.label, ruleset: group.ruleset,
   })) : [];
+  const creatorGroups = await creatorGroupsFor(db, input.rows, {
+    identities: input.identities, creatorList: input.creatorList,
+    companies: input.companies, start: input.start, end: input.end,
+  }, split.state);
   const inScope = input.rows.filter((row) => within(row, input));
   const coverage: PeopleCoverage[] = [...input.companies].sort().map((company_code) => {
     const companyRows = inScope.filter((row) => row.company_code === company_code);
@@ -139,12 +145,32 @@ export async function buildPeople(db: any, load_id: string, input: PeopleInput):
   await db.tx(async (tx: any) => {
     const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));
     const [existing] = await tx.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id }));
+    const [existingCreator] = await tx.run(SELECT.from('jod.core.PeopleCreatorGroups').where({ load_id }));
     if (currentLoad?.source !== 'synthetic') throw new Error('People publication requires a synthetic load');
-    if (existing) throw new Error('People load has already been built');
+    if (existing || existingCreator) throw new Error('People load has already been built');
     if (groups.length) await tx.run(INSERT.into('jod.core.PeopleGroups').entries(groups.map((row) => ({ load_id, ...row }))));
+    if (creatorGroups.length) await tx.run(INSERT.into('jod.core.PeopleCreatorGroups').entries(creatorGroups.map((row) => ({ load_id, ...row }))));
     await tx.run(INSERT.into('jod.core.PeopleCoverage').entries(coverage.map((row) => ({ load_id, ...row }))));
   });
   return publication;
+}
+
+/** Creator-level People groups only when the admin setting allows showing creator IDs. */
+async function creatorGroupsFor(
+  db: any,
+  rows: readonly CreatorRow[],
+  options: Pick<PeopleInput, 'identities' | 'creatorList' | 'companies' | 'start' | 'end'>,
+  state: 'available' | 'not_available',
+): Promise<PeopleCreatorGroup[]> {
+  if (state !== 'available' || (await settingValue(db, 'people.show_creator')) !== true) return [];
+  const detail = creatorSplit(rows, { ...options, splitByCreator: true });
+  if (detail.state !== 'available') return [];
+  return detail.groups.map((group) => ({
+    creator_id: group.creator_id!,
+    company_code: group.company, document_kind: group.kind, currency_code: group.currency,
+    classification: group.classification, amount_text: group.amount, documents: group.documents,
+    basis: group.basis, label: group.label, ruleset: group.ruleset,
+  }));
 }
 
 type RawHeader = Record<string, any>;
@@ -255,12 +281,10 @@ function requisitionNote(available: Set<string>): string {
 }
 
 /**
- * People from a load's own RAW rows. Today's RAW source has no EKKO creator fields (and no
- * EBAN/T024), so only per-company PO header coverage on the document-date basis
- * (`EKKO.BEDAT`, explicitly not a creation date) is published: state `not_available`, no
- * groups, reason naming the missing source fields. When a future load carries the EKKO
- * creator fields, PO headers become creator rows at header grain and classification runs
- * through `creatorSplit`; creator IDs remain in memory and never reach CORE columns.
+ * People from a load's own RAW rows. PO headers become creator rows at header grain on the
+ * document-date basis (`EKKO.BEDAT`, explicitly not a creation date); creator IDs stay in
+ * memory and reach CORE only when the admin enables `people.show_creator`. Without EKKO
+ * creator values the publication keeps the unavailable state naming the missing source fields.
  */
 export async function buildPeopleFromLoad(
   db: any, load_id: string, options: PeopleSourceOptions,
@@ -294,19 +318,28 @@ export async function buildPeopleFromLoad(
 
   const available = availablePeopleSourceFields((db as any).model ?? (cds as any).model);
   const creatorFields = ['EKKO-ERNAM', 'EKKO-EKGRP'];
-  const creatorReady = creatorFields.every((field) => available.has(field));
+  const hasCreatorFields = creatorFields.every((field) => available.has(field));
+  const hasCreatorValue = headers.some((header) => String(header.ERNAM ?? '').trim() !== '');
+  if (!hasCreatorValue) for (const field of creatorFields) available.delete(field);
+  const creatorReady = hasCreatorFields && hasCreatorValue;
   const sortedCompanies = [...companies].sort();
 
-  const write = async (publication: PeoplePublication) => {
+  const write = async (publication: PeoplePublication, creatorGroups: PeopleCreatorGroup[] = []) => {
     await db.tx(async (tx: any) => {
       const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));
       const [existingCoverage] = await tx.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id }));
       const [existingGroup] = await tx.run(SELECT.from('jod.core.PeopleGroups').where({ load_id }));
+      const [existingCreator] = await tx.run(SELECT.from('jod.core.PeopleCreatorGroups').where({ load_id }));
       if (!currentLoad) throw new Error('Unknown load');
-      if (existingCoverage || existingGroup) throw new Error('People load has already been built');
+      if (existingCoverage || existingGroup || existingCreator) throw new Error('People load has already been built');
       if (publication.groups.length) {
         await tx.run(INSERT.into('jod.core.PeopleGroups').entries(
           publication.groups.map((row) => ({ load_id, ...row })),
+        ));
+      }
+      if (creatorGroups.length) {
+        await tx.run(INSERT.into('jod.core.PeopleCreatorGroups').entries(
+          creatorGroups.map((row) => ({ load_id, ...row })),
         ));
       }
       await tx.run(INSERT.into('jod.core.PeopleCoverage').entries(
@@ -374,6 +407,9 @@ export async function buildPeopleFromLoad(
   assertNoDimensionCollisions(publication, [
     ...inScopeRows.map((row) => row.creator_id), ...collectIdentityKeys(identities, creatorList),
   ]);
-  await write(publication);
+  const creatorGroups = await creatorGroupsFor(db, rows, {
+    identities, creatorList, companies, start, end,
+  }, split.state);
+  await write(publication, creatorGroups);
   return publication;
 }

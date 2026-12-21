@@ -172,6 +172,7 @@ export const PLANS: Plan[] = [
   { table: 'TCURX', slices: whole(() => '1 = 1') }, // client-independent: SAP's TCURX has no MANDT
   { table: 'TCURF', slices: whole(mandt) },
   { table: 'TBSL', slices: whole(mandt) },
+  { table: 'T074T', slices: whole(mandt) },
   { table: 'BKPF', slices: eachCompany(mandtYear) },
   { table: 'BSEG', needs: 'BKPF', slices: byKeys({ table: 'BKPF', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BUKRS' }, { col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'RBKP', slices: eachCompany(mandtYear) },
@@ -181,6 +182,8 @@ export const PLANS: Plan[] = [
   { table: 'BSAK', slices: eachCompany(mandtYear) },
   { table: 'BSID', slices: eachCompany(mandtYear) },
   { table: 'BSAD', slices: eachCompany(mandtYear) },
+  // Material document items by their posting date in the load year, in posting-date windows like EKBE.
+  { table: 'MSEG', slices: byWindows('BUDAT', (c) => `${mandt(c)} AND ${dateRange('BUDAT', c)}`) },
   { table: 'SAPPCE_TDPC20', slices: eachCompany((c) => `${mandt(c)} AND ${dateRange('PSTNG_DATE', c)}`) },
   // Exact chain keys from the loaded TDPC20 rows: the pilot's 100-chain blocks fetched five times what it kept.
   { table: 'SAPPCE_TDPC21', slices: byList({ col: 'DPCNR', by: 'BUKRS', sources: [{ table: 'SAPPCE_TDPC20' }] }, mandt) },

@@ -31,7 +31,7 @@ setting of the remote source, not of the loader), one slice at a time, EKBE by i
 
 | Table | Slices | Why |
 |---|---|---|
-| T001, TCURF, TBSL | whole table, `MANDT` | small |
+| T001, TCURF, TBSL, T074T | whole table, `MANDT` | small |
 | TCURX | whole table, no client (SAP's TCURX has none) | small, 62 rows in the pilot |
 | BKPF, RBKP, BSIK, BSAK, BSID, BSAD | one per company code, `GJAHR` = year | about 15k rows each |
 | BSEG | company code x first 6 characters of `BELNR`, from the loaded BKPF | pilot design |
@@ -39,6 +39,7 @@ setting of the remote source, not of the loader), one slice at a time, EKBE by i
 | TDPC20 | one per company code, posting date in the year | pilot design |
 | TDPC21, TDPC01 | exact chain keys (`DPCNR`) per company code, from the loaded TDPC20, 200 per request | the pilot fetched five times what it kept |
 | EKBE | `GJAHR` = year, in 7-day posting-date windows plus one slice before and one after, so every row of the year is covered | decision of 14 Dec: by own posting year, not PO date (PR 119) |
+| MSEG | `BUDAT` = year, in 7-day posting-date windows plus one slice before and one after, like EKBE | evidence work |
 | EKKO | company codes with `BEDAT` in the year, then the older POs that the year's EKBE names, by exact key | PR 124 |
 | EKPO, EKKN, EKET | first 7 characters of `EBELN` for the year's POs (cut back to those POs), then older POs by exact key | pilot design plus PR 124 |
 | LFA1 | suppliers that appear in the loaded EKKO, RBKP, BSIK or BSAK, 200 per request | data minimisation |

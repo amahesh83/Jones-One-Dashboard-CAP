@@ -1,9 +1,18 @@
 import cds from '@sap/cds';
-import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { addDecimal, compareDecimal, parseDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import type { ControlTotal } from './invoiced.ts';
+import { knownSource } from './load-source.ts';
+import { openLedgerInput } from './core-open-commitment.ts';
+import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
+import { ledgerDataNotes, persistLedgerProblems } from './po-reconciliation.ts';
 import { allocatePlanned, type AllocatedShare, type AllocationOptions, type PlannedLine } from './measures/allocation.ts';
+import { addTo } from './group.ts';
+import { blankAccountKey, sapBlank } from './source-values.ts';
+import { parseRawAmount } from './problem-values.ts';
 
 export const MAX_ALLOCATION_ROWS = 100_000;
+/** PO numbers per block of account-line reads. */
+export const ACCOUNT_BLOCK = 2000;
 export type AllocationSourceLine = Omit<PlannedLine, 'shares'> & { category: string };
 export type AllocationAccountRow = PlannedLine['shares'][number] & Pick<PlannedLine, 'company_code' | 'document_key' | 'line_key'>;
 type AccountShares = PlannedLine['shares'];
@@ -138,10 +147,17 @@ function aggregate(lines: AllocationPublication['lines'], selected: AllocationSo
 
 export async function buildAllocation(db: any, load_id: string, lines: AllocationSourceLine[], accounts: AllocationAccountRow[],
   options: AllocationOptions, controls: AllocationControls): Promise<AllocationPublication> {
-  const { SELECT, INSERT } = (cds as any).ql;
+  const { SELECT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   if (load.source !== 'synthetic') throw new Error('Allocation currently accepts synthetic canonical inputs only');
+  return writeAllocation(db, load_id, lines, accounts, options, controls);
+}
+
+async function writeAllocation(db: any, load_id: string, lines: AllocationSourceLine[], accounts: AllocationAccountRow[],
+  options: AllocationOptions, controls: AllocationControls, ledgerExcluded: LedgerExclusion[] = [], run_id?: string,
+  orphanRecords: import('./run-problems.ts').ProblemRecord[] = []): Promise<AllocationPublication> {
+  const { INSERT } = (cds as any).ql;
   validateControls(lines, accounts, controls);
   if (!options || options.rounding !== 'HALF_EVEN' || !options.currency_decimals) throw new Error('Allocation settings are required');
   for (const line of lines) {
@@ -159,11 +175,64 @@ export async function buildAllocation(db: any, load_id: string, lines: Allocatio
   }
   const planned: PlannedLine[] = lines.map((line) => ({ ...line, shares: accountsByLine.get(baseKey(line)) ?? [] }));
   const byLine = new Map(lines.map((line) => [lineKey(line), line]));
-  const allocated = allocatePlanned(planned, options).map((row) => {
-    const source = byLine.get(lineKey(row));
-    if (!source) throw new Error('Allocation output has no selected source line');
-    return { ...row, category: source.category };
+  // A proven zero-value deleted line (one explicit zero share beside positive shares, raw history all
+  // zero, line amount zero in both bases) is not put through the strict positive-share split: no value
+  // is moved and no split is inferred. Its account rows are kept and each allocated exactly zero.
+  // An active line with explicit zero shares beside positive shares is allocated by its weights: the
+  // zero rows keep share 0 and receive zero, while the positive weights split the full line amount.
+  const zeroValueKeys = new Set(ledgerExcluded.filter((row) => row.reason === 'zero_value_split').map((row) => baseKey(row)));
+  const zeroShareKeys = new Set(ledgerExcluded.filter((row) => row.reason === 'zero_share_assignment').map((row) => baseKey(row)));
+  const otherLines = planned.filter((line) => !zeroValueKeys.has(baseKey(line)) && !zeroShareKeys.has(baseKey(line)));
+  const zeroValueLines = planned.filter((line) => zeroValueKeys.has(baseKey(line)));
+  const zeroShareLines = planned.filter((line) => zeroShareKeys.has(baseKey(line)) && !zeroValueKeys.has(baseKey(line)));
+  const orderedAccountShares = (line: PlannedLine): AccountShares => {
+    const ordered = [...line.shares].sort((a, b) => a.account_line.localeCompare(b.account_line));
+    if (!ordered.length || ordered.some((share) => !share.account_line || !share.gl_account || !(share.cost_center || share.wbs_element)) ||
+      new Set(ordered.map((share) => share.account_line)).size !== ordered.length ||
+      new Set(ordered.map((share) => share.distribution)).size !== 1) {
+      throw new Error('Invalid canonical allocation account row');
+    }
+    return ordered;
+  };
+  const zeroAllocated: AllocatedShare[] = zeroValueLines.flatMap((line) => {
+    if (compareDecimal(parseDecimal(line.amount), parseDecimal('0')) !== 0) {
+      throw new Error('Allocation zero-value split line amount is not zero');
+    }
+    const places = options.currency_decimals[line.currency];
+    return orderedAccountShares(line).map((share) => ({
+      company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
+      basis: line.basis, currency: line.currency, account_line: share.account_line,
+      cost_center: share.cost_center, wbs_element: share.wbs_element, gl_account: share.gl_account,
+      amount: toFixedDecimal(parseDecimal('0'), places),
+    }));
   });
+  const zeroShareAllocated: AllocatedShare[] = zeroShareLines.flatMap((line) => {
+    const places = options.currency_decimals[line.currency];
+    const positiveShares: AccountShares = [];
+    const zeroRows: AllocatedShare[] = [];
+    for (const share of orderedAccountShares(line)) {
+      const weight = compareDecimal(parseDecimal(share.share), parseDecimal('0'));
+      if (weight < 0) throw new Error('Invalid canonical allocation account row');
+      if (weight > 0) positiveShares.push(share);
+      else zeroRows.push({
+        company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
+        basis: line.basis, currency: line.currency, account_line: share.account_line,
+        cost_center: share.cost_center, wbs_element: share.wbs_element, gl_account: share.gl_account,
+        amount: toFixedDecimal(parseDecimal('0'), places),
+      });
+    }
+    if (!positiveShares.length || !zeroRows.length) throw new Error('Invalid canonical allocation account row');
+    return [...allocatePlanned([{ ...line, shares: positiveShares }], options), ...zeroRows];
+  });
+  const textOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const allocated = [...allocatePlanned(otherLines, options), ...zeroAllocated, ...zeroShareAllocated]
+    .sort((a, b) => textOrder(a.company_code, b.company_code) || textOrder(a.document_key, b.document_key) ||
+      textOrder(a.line_key, b.line_key) || textOrder(a.basis, b.basis) || textOrder(a.account_line, b.account_line))
+    .map((row) => {
+      const source = byLine.get(lineKey(row));
+      if (!source) throw new Error('Allocation output has no selected source line');
+      return { ...row, category: source.category };
+    });
   if (allocated.length > MAX_ALLOCATION_ROWS) throw new Error('Allocation output exceeds the row limit');
   const coverage = controls.companies.map((row) => ({ load_id, ...row }))
     .sort((a, b) => a.company_code.localeCompare(b.company_code));
@@ -174,6 +243,218 @@ export async function buildAllocation(db: any, load_id: string, lines: Allocatio
     if (asLine.length) await tx.run(INSERT.into('jod.core.AllocationLines').entries(asLine));
     if (coverage.length) await tx.run(INSERT.into('jod.core.AllocationCoverage').entries(coverage));
     if (groups.length) await tx.run(INSERT.into('jod.core.AllocationGroups').entries(groups));
+    if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'allocation', ledgerExcluded)));
+    // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
+    const data = ledgerDataNotes(load_id, 'allocation', ledgerExcluded, orphanRecords);
+    if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
+  // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
+  await persistLedgerProblems(db, run_id, 'allocation', ledgerExcluded, orphanRecords);
   return publication;
+}
+
+export interface AllocationSourceAccounts { company_code: string; account_rows: number; assigned_lines: number }
+type ControlRow = { company_code: string; basis: string; currency: string; lines: number | string; total: string };
+
+/**
+ * Splits the year's PO commitment (what Committed counts: PO lines that are active or deleted, signed, a deleted line at what was
+ * consumed) over the EKKN account lines of the load. The weights follow the FY2025 oracle: one account line takes all; percentages
+ * that add to 100 split by percentage; else quantities; else values. The source's Committed totals (outside the loaded rows)
+ * must match the selected lines, and its account-row counts the EKKN rows loaded.
+ */
+export async function buildAllocationFromLoad(
+  db: any, load_id: string, year: string, committed: ControlRow[], sourceAccounts: AllocationSourceAccounts[],
+  run_id?: string,
+): Promise<AllocationPublication> {
+  const { SELECT } = (cds as any).ql;
+  const { load, ledgerLines, excluded, orphanRecords, base } = await openLedgerInput(db, load_id, year);
+  if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
+  const selected = ledgerLines.filter((line) => line.document_category === 'PO' && ['ACTIVE', 'DELETED'].includes(line.item_state));
+  if (!selected.length) throw new Error('No PO lines to allocate');
+  const places = (currency: string) => base.currency_decimals[currency];
+  const signed = (value: string, returned: boolean, currency: string) => {
+    const d = parseDecimal(value);
+    return toFixedDecimal({ ...d, coefficient: returned ? -d.coefficient : d.coefficient }, places(currency));
+  };
+  const lines: AllocationSourceLine[] = selected.flatMap((line) => [
+    { company_code: line.company_code, document_key: line.document_key, line_key: line.line_key, category: 'PO', basis: 'DOCUMENT' as const,
+      currency: line.currency_document, amount: signed(line.item_state === 'DELETED' ? line.consumed_document : line.net_document, line.return_item === 'Y', line.currency_document) },
+    { company_code: line.company_code, document_key: line.document_key, line_key: line.line_key, category: 'PO', basis: 'LOCAL' as const,
+      currency: line.currency_local, amount: signed(line.item_state === 'DELETED' ? line.consumed_local : line.net_local, line.return_item === 'Y', line.currency_local) },
+  ]);
+
+  // Account lines of the selected PO lines only (the load also holds EKKN rows of older POs and of lines that are not selected).
+  const companyOf = new Map(selected.map((line) => [`${line.document_key}\0${line.line_key}`, line.company_code]));
+  // Read in blocks of PO numbers and only the columns used, so memory never holds the whole of EKKN (the agent has 512 MB).
+  const byLine = new Map<string, any[]>();
+  const documents = [...new Set(selected.map((line) => line.document_key))].sort();
+  for (let at = 0; at < documents.length; at += ACCOUNT_BLOCK) {
+    const rows = await db.run(SELECT.from('jod.raw.EKKN')
+      .columns('EBELN', 'EBELP', 'ZEKKN', 'MENGE', 'VPROZ', 'NETWR', 'KOSTL', 'PS_PSP_PNR', 'SAKTO')
+      .where({ load_id, MANDT: load.client, EBELN: { in: documents.slice(at, at + ACCOUNT_BLOCK) } }));
+    for (const row of rows) {
+      const key = `${row.EBELN}\0${row.EBELP}`;
+      if (!companyOf.has(key)) continue;
+      addTo(byLine, key, row);
+    }
+  }
+  const accounts: AllocationAccountRow[] = [];
+  let unusable = 0;
+  // An unused account field is blank or, for the numeric WBS key, all zeros ('00000000'); both mean "not set".
+  // The rule lives in srv/source-values.ts (`blankAccountKey`, DQ-10) so every build shares it.
+  const blank = blankAccountKey;
+  const zero = parseDecimal('0');
+  const selectedByLine = new Map(selected.map((line) => [`${line.document_key}\0${line.line_key}`, line]));
+  const lineAmounts = new Map<string, { DOCUMENT: Decimal; LOCAL: Decimal }>();
+  for (const line of lines) {
+    const key = `${line.document_key}\0${line.line_key}`;
+    const found = lineAmounts.get(key) ?? { DOCUMENT: zero, LOCAL: zero };
+    found[line.basis] = parseDecimal(line.amount);
+    lineAmounts.set(key, found);
+  }
+  const zeroValueExceptions: LedgerExclusion[] = [];
+  const zeroShareExceptions: LedgerExclusion[] = [];
+  // Aggregate-only diagnostics for a non-positive chosen weight (handover P5; rule A4 is unchanged):
+  // per company and distribution, the affected PO-line count, the account-row counts by weight sign
+  // (positive/zero/negative/blank), the summed chosen weight's sign, and whether every affected
+  // line's chosen weights total positive (its proportional denominator). No PO key, share or amount
+  // is collected here, so none can reach the refusal message. A blank chosen weight never reaches
+  // this diagnostic: it refuses through parseRawAmount's named blank_amount_text problem below.
+  type ShareDiagnostic = { company_code: string; distribution: string; lines: number;
+    positive: number; zero_count: number; negative: number; blank_count: number;
+    total: Decimal; conserved: boolean };
+  const shareDiagnostics = new Map<string, ShareDiagnostic>();
+  for (const [key, rows] of byLine) {
+    const [document_key, line_key] = key.split('\0');
+    const ctx = (row: any, field_name: string) => ({ company_code: companyOf.get(key)!, table_name: 'EKKN', field_name,
+      document: document_key, item: `${line_key}-${String(row.ZEKKN ?? '')}` });
+    // A blank share candidate is absent, never 0 (no `?? 0`): an all-blank column adds nothing to its
+    // sum. A present value goes through the shared raw-amount rule (blank -> blank_amount_text,
+    // malformed -> malformed_value), so a malformed candidate is never silently skipped.
+    const sum = (field: string) => rows.reduce((total, row) =>
+      sapBlank(row[field]) ? total : addDecimal(total, parseRawAmount(row[field], ctx(row, field))), zero);
+    const distribution = rows.length === 1 ? 'SINGLE' : compareDecimal(sum('VPROZ'), parseDecimal('100')) === 0 ? 'PERCENT'
+      : compareDecimal(sum('MENGE'), zero) > 0 ? 'QUANTITY' : 'VALUE';
+    const field = { PERCENT: 'VPROZ', QUANTITY: 'MENGE', VALUE: 'NETWR' } as Record<string, string>;
+    // The chosen field's weights, parsed once: a blank is a named STOP (never a zero share),
+    // malformed is named too. A non-positive weight does not throw here: the line is classified
+    // into the aggregate diagnostic and the refusal is raised once, after every line is read.
+    const parsedShares: Decimal[] = [];
+    if (distribution !== 'SINGLE') {
+      const chosen = field[distribution]!;
+      let positive = 0; let zeroCount = 0; let negative = 0; let blankCount = 0;
+      let lineTotal = zero;
+      for (const row of rows) {
+        if (sapBlank(row[chosen])) { blankCount += 1; parsedShares.push(zero); continue; }
+        const parsed = parseRawAmount(row[chosen], ctx(row, chosen));
+        parsedShares.push(parsed);
+        lineTotal = addDecimal(lineTotal, parsed);
+        if (compareDecimal(parsed, zero) > 0) positive += 1;
+        else if (compareDecimal(parsed, zero) === 0) zeroCount += 1;
+        else negative += 1;
+      }
+      if (blankCount) {
+        // Route the first blank through the named path, exactly as a per-row parse would.
+        const blankRow = rows.find((row) => sapBlank(row[chosen]))!;
+        parseRawAmount(blankRow[chosen], ctx(blankRow, chosen));
+      }
+      if (zeroCount || negative) {
+        const ledgerLine = selectedByLine.get(key);
+        const amounts = lineAmounts.get(key);
+        // Both document and local line amounts must be proven zero, never assumed from a displayed zero.
+        const zeroLineAmounts = amounts !== undefined
+          && compareDecimal(amounts.DOCUMENT, zero) === 0 && compareDecimal(amounts.LOCAL, zero) === 0;
+        const zeroConsumed = ledgerLine !== undefined && ledgerLine.item_state === 'DELETED'
+          && ledgerLine.consumed_document !== '' && ledgerLine.consumed_local !== ''
+          && compareDecimal(parseDecimal(ledgerLine.consumed_document), zero) === 0
+          && compareDecimal(parseDecimal(ledgerLine.consumed_local), zero) === 0;
+        const zeroValueSplit = ledgerLine !== undefined && ledgerLine.item_state === 'DELETED'
+          && ledgerLine.history_settled === 'Y'
+          && zeroCount === 1 && positive >= 1 && negative === 0 && blankCount === 0
+          && zeroLineAmounts && zeroConsumed;
+        const zeroShareAssignment = ledgerLine !== undefined && ledgerLine.item_state === 'ACTIVE'
+          && zeroCount >= 1 && positive >= 1 && negative === 0 && blankCount === 0
+          && compareDecimal(lineTotal, zero) > 0;
+        if (zeroValueSplit) {
+          zeroValueExceptions.push({
+            company_code: ledgerLine.company_code, document_key, line_key, reason: 'zero_value_split',
+            ...(ledgerLine.document_date ? { period: ledgerLine.document_date.slice(0, 7) } : {}),
+            category: ledgerLine.document_category, state: ledgerLine.item_state, return_item: ledgerLine.return_item,
+            account_field: chosen,
+          });
+        } else if (zeroShareAssignment) {
+          zeroShareExceptions.push({
+            company_code: ledgerLine.company_code, document_key, line_key, reason: 'zero_share_assignment',
+            ...(ledgerLine.document_date ? { period: ledgerLine.document_date.slice(0, 7) } : {}),
+            category: ledgerLine.document_category, state: ledgerLine.item_state, return_item: ledgerLine.return_item,
+            account_field: chosen,
+          });
+        } else {
+          const company_code = companyOf.get(key)!;
+          const diagKey = `${company_code}\0${distribution}`;
+          const found = shareDiagnostics.get(diagKey) ?? { company_code, distribution, lines: 0,
+            positive: 0, zero_count: 0, negative: 0, blank_count: 0, total: zero, conserved: true };
+          found.lines += 1;
+          found.positive += positive;
+          found.zero_count += zeroCount;
+          found.negative += negative;
+          found.blank_count += blankCount;
+          found.total = addDecimal(found.total, lineTotal);
+          found.conserved = found.conserved && compareDecimal(lineTotal, zero) > 0;
+          shareDiagnostics.set(diagKey, found);
+        }
+      }
+    }
+    for (const [index, row] of rows.entries()) {
+      let share = '1';
+      if (distribution !== 'SINGLE') share = toFixedDecimal(parsedShares[index]!, parsedShares[index]!.scale);
+      const account = { company_code: companyOf.get(key)!, document_key, line_key, account_line: String(row.ZEKKN), distribution: distribution as AccountShares[number]['distribution'],
+        share, cost_center: blank(row.KOSTL), wbs_element: blank(row.PS_PSP_PNR), gl_account: blank(row.SAKTO) };
+      if (!account.gl_account || !(account.cost_center || account.wbs_element)) unusable += 1;
+      accounts.push(account);
+    }
+  }
+  if (shareDiagnostics.size) {
+    const groups = [...shareDiagnostics.values()]
+      .sort((a, b) => `${a.company_code}\0${a.distribution}`.localeCompare(`${b.company_code}\0${b.distribution}`))
+      .map((found) => {
+        const totalWord = compareDecimal(found.total, zero) > 0 ? 'positive'
+          : compareDecimal(found.total, zero) === 0 ? 'zero' : 'negative';
+        return `${found.lines} PO line(s) in company ${found.company_code} ${found.lines === 1 ? 'has' : 'have'} an account line with no positive ${found.distribution.toLowerCase()} share (${found.distribution} split; rows positive ${found.positive} / zero ${found.zero_count} / negative ${found.negative} / blank ${found.blank_count}; total weight ${totalWord}; line conservation ${found.conserved})`;
+      });
+    throw new Error(`Allocation: ${groups.join('; ')}`);
+  }
+  if (unusable) throw new Error(`Allocation: ${unusable} account lines have no G/L account or neither cost centre nor WBS element (other account assignment types are not loaded)`);
+
+  // Source controls: the Committed totals with the months added (lines with nothing selected are left out), and the account rows.
+  // Listed PO lines are not reconciled here: their account assignment (EKKN rows) is not read, since only valued lines
+  // are allocated. A source control that still holds a listed line refuses with "Allocation source totals do not
+  // reconcile", "Allocation source line or account row controls do not reconcile" or "Allocation: lines with account
+  // assignment differ from the source for: <companies>". The exception report names the listed lines.
+  const totals = new Map<string, ControlTotal>();
+  for (const row of committed) {
+    if (Number(row.lines) === 0 && compareDecimal(parseDecimal(String(row.total)), zero) === 0) continue;
+    const key = JSON.stringify([row.company_code, row.basis, row.currency]);
+    const found = totals.get(key) ?? { company_code: row.company_code, period: 'ALL', basis: row.basis as 'DOCUMENT' | 'LOCAL', currency: row.currency, lines: 0, total: '0' };
+    found.lines += Number(row.lines);
+    found.total = toFixedDecimal(addDecimal(parseDecimal(found.total), parseDecimal(String(row.total))), 9);
+    totals.set(key, found);
+  }
+  const source_totals = [...totals.values()];
+  const companies = [...new Set(lines.map((line) => line.company_code))].sort();
+  const accountControl = new Map(sourceAccounts.map((row) => [row.company_code, row]));
+  const controls: AllocationControls = { source_totals, companies: companies.map((company_code) => {
+    const found = accountControl.get(company_code);
+    if (!found) throw new Error(`Allocation: no account-row control from the source for ${company_code}`);
+    return { company_code, account_row_count: Number(found.account_rows),
+      source_line_count: source_totals.filter((row) => row.company_code === company_code && row.basis === 'DOCUMENT').reduce((sum, row) => sum + row.lines, 0) };
+  }) };
+  // Lines that got an account split, per company: the source says how many have one (the rest are unassigned).
+  const assigned = new Map<string, Set<string>>();
+  for (const account of accounts) assigned.set(account.company_code, (assigned.get(account.company_code) ?? new Set()).add(`${account.document_key}\0${account.line_key}`));
+  const differ = companies.filter((company) => (assigned.get(company)?.size ?? 0) !== Number(accountControl.get(company)!.assigned_lines));
+  if (differ.length) throw new Error(`Allocation: lines with account assignment differ from the source for: ${differ.join(', ')}`);
+  const options: AllocationOptions = { rounding: 'HALF_EVEN', currency_decimals: base.currency_decimals };
+  return writeAllocation(db, load_id, lines, accounts, options, controls,
+    [...excluded, ...zeroValueExceptions, ...zeroShareExceptions], run_id, orphanRecords);
 }

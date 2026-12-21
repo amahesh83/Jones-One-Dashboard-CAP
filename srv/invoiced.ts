@@ -1,5 +1,16 @@
+import cds from '@sap/cds';
+import { sapBlank, sapDate } from './source-values.ts';
+import { RunProblem } from './run-problems.ts';
+import { assertIndicator, rawCurrencyPlaces } from './problem-values.ts';
+import { contribution, type ExceptionContribution, type MeasureException } from './measure-exceptions.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { recordQuery } from './audit.ts';
+import { chosenCompanies } from './scope.ts';
+import { summarise } from './summary.ts';
+
 export type Origin = 'PO' | 'NON_PO';
 export type Basis = 'DOCUMENT' | 'LOCAL';
+export const ORIGINS: readonly Origin[] = ['PO', 'NON_PO'];
 
 export interface InvoiceRow {
   company_code: string;
@@ -31,6 +42,12 @@ export interface Calculation {
 
 export interface InvoiceOptions {
   currency_decimals: Record<string, number>;
+  /**
+   * Whether the load's TCURX extract is known complete (srv/source-values.ts), threaded by the
+   * DB build that read the map (srv/core-invoiced.ts). Pure/caller-supplied uses omit it, where
+   * the shared helper's two-decimal default for a missing currency is preserved exactly as before.
+   */
+  tcurx_complete?: boolean;
   company_currencies: Record<string, string>;
   max_rows?: number;
   date_from?: string;
@@ -68,6 +85,8 @@ export interface SourceResult {
   rows: InvoiceRow[];
   exclusions: Array<{ company_code: string; reason: string; count: number }>;
   diagnostics: Array<{ company_code: string; reason: string; count: number }>;
+  /** Rows left out with a LIST reason (blank currency, blank mandatory date), for RunProblems/DataNotes. */
+  exceptions: MeasureException[];
 }
 
 type Decimal = { coefficient: bigint; scale: number };
@@ -151,9 +170,10 @@ function date(value: unknown, sap = false): string {
 }
 
 function currencyPlaces(currency: string, options: InvoiceOptions): number {
-  const places = options.currency_decimals[currency] ?? 2;
-  if (!Number.isInteger(places) || places < 0 || places > 6) return fail(`Unsupported TCURX decimals for ${currency}`);
-  return places;
+  // TCURX split (F7): an incomplete extract and an unusable CURRDEC are named STOPs (RunProblem),
+  // never a relabelled bare sentence; the two-decimal default is kept for a caller-supplied map.
+  return rawCurrencyPlaces(currency, options.currency_decimals, options.tcurx_complete ?? true,
+    { table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
 }
 
 function external(value: string, currency: string, options: InvoiceOptions): Decimal {
@@ -190,13 +210,13 @@ export function calculateInvoiced(rows: InvoiceRow[], options: InvoiceOptions): 
         [row.company_code, row.document_key, row.line_key].every(validKey))) return fail('Invoice keys must be non-empty text');
     }
     const day = date(row.posting_date);
-    if (!['PO', 'NON_PO'].includes(row.origin) || !['INVOICE', 'CREDIT_MEMO', 'REVERSAL'].includes(row.event_kind)) {
+    if (!ORIGINS.includes(row.origin) || !['INVOICE', 'CREDIT_MEMO', 'REVERSAL'].includes(row.event_kind)) {
       return fail('Unknown invoice classification');
     }
     for (const currency of [row.currency_document, row.currency_local]) {
-      if (!/^[A-Z]{3}$/.test(currency)) {
-        return fail('Invalid invoice currency');
-      }
+      // Blanks are listed by the source step (normalizeSourceRows); a blank reaching here is a wiring error, not a guess.
+      if (sapBlank(currency)) return fail('Blank invoice currency was not listed by the source step');
+      if (!/^[A-Z]{3}$/.test(currency)) return fail(`Invalid invoice currency: ${String(currency)}`);
       currencyPlaces(currency, options);
     }
     if (options.company_currencies[row.company_code] !== row.currency_local) return fail('Local currency differs from company currency');
@@ -324,10 +344,114 @@ export function sameAmount(left: string, right: string): boolean {
   return compare(decimal(left), decimal(right)) === 0;
 }
 
+export interface HeadlineSourceTotal {
+  company_code: string;
+  basis: string;
+  currency: string;
+  origin: string;
+  total: string;
+  lines: number;
+}
+
+export interface HeadlineTotal {
+  company_code: string;
+  basis: Basis;
+  currency: string;
+  total: string;
+  lines: number;
+}
+
+// An origin outside the entity's PO/NON_PO allow-list is not summed and not given an invented
+// bucket: its lines are counted here so the caller can surface what was left out.
+export interface HeadlineNote {
+  company_code: string;
+  basis: Basis;
+  currency: string;
+  origin: string;
+  lines: number;
+}
+
+export interface HeadlineResult {
+  totals: HeadlineTotal[];
+  notes: HeadlineNote[];
+}
+
+// The company-currency headline: one row per company, basis and currency. PO and NON_PO rows in
+// the same group are summed on the server in exact decimal arithmetic; currencies and bases are
+// never combined, and the sign of credits and reversals is kept.
+export function headlineTotals(totals: HeadlineSourceTotal[]): HeadlineResult {
+  if (!Array.isArray(totals)) return fail('Headline totals must be an array');
+  const groups = new Map<string, {
+    basis: Basis; company_code: string; currency: string; amount: Decimal; scale: number; lines: number;
+  }>();
+  const notes: HeadlineNote[] = [];
+  for (const row of totals) {
+    if (!row || !['DOCUMENT', 'LOCAL'].includes(row.basis) ||
+      typeof row.company_code !== 'string' || !row.company_code.trim() ||
+      typeof row.currency !== 'string' || !/^[A-Z]{3}$/.test(row.currency) ||
+      !Number.isInteger(row.lines) || row.lines < 0) return fail('Invalid headline total row');
+    const basis = row.basis as Basis;
+    if (typeof row.origin !== 'string' || !ORIGINS.includes(row.origin as Origin)) {
+      if (row.lines > 0) {
+        notes.push({
+          company_code: row.company_code, basis, currency: row.currency,
+          origin: typeof row.origin === 'string' ? row.origin : '', lines: row.lines,
+        });
+      }
+      continue;
+    }
+    const amount = parseDecimal(row.total);
+    const key = JSON.stringify([basis, row.company_code, row.currency]);
+    const current = groups.get(key);
+    if (current) {
+      current.amount = addDecimal(current.amount, amount);
+      current.scale = Math.max(current.scale, amount.scale);
+      current.lines += row.lines;
+    } else {
+      groups.set(key, {
+        basis, company_code: row.company_code, currency: row.currency,
+        amount, scale: amount.scale, lines: row.lines,
+      });
+    }
+  }
+  const result = [...groups.values()]
+    .sort((a, b) => JSON.stringify([a.basis, a.company_code, a.currency])
+      .localeCompare(JSON.stringify([b.basis, b.company_code, b.currency])))
+    .map((group) => ({
+      company_code: group.company_code,
+      basis: group.basis,
+      currency: group.currency,
+      total: toFixedDecimal(group.amount, group.scale),
+      lines: group.lines,
+    }));
+  return { totals: result, notes };
+}
+
+// The headline keeps the summary readiness, version, coverage and not_published rules unchanged;
+// only the per-origin totals are collapsed to one row per company, basis and currency.
+export async function summariseHeadline(db: any, companies: string[], date_from?: string, date_to?: string) {
+  const summary = await summarise(db, companies, date_from, date_to);
+  const { totals, notes } = headlineTotals(summary.totals);
+  return { ...summary, totals, notes };
+}
+
+// The Invoiced service implementation lives in srv/invoiced-service.ts; register the headline
+// read on it when CAP builds the service, so the existing summary and its handlers stay untouched.
+(cds as any).on('serving:InvoicedService', (service: any) => {
+  service.on('headline', async (req: any) => {
+    const db = (cds as any).db;
+    const companies = await chosenCompanies(db, req.user.id, req.data.companies);
+    const answer = await summariseHeadline(db, companies, req.data.date_from, req.data.date_to);
+    await recordQuery(db, req.user.id, 'InvoicedService.headline', JSON.stringify(req.data));
+    return answer;
+  });
+});
+
 export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOptions): SourceResult {
   const rows: InvoiceRow[] = [];
   const excluded = new Map<string, { company_code: string; reason: string; count: number }>();
   const diagnosed = new Map<string, { company_code: string; reason: string; count: number }>();
+  const exceptions: MeasureException[] = [];
   const skip = (company: string, reason: string) => {
     const key = `${company}\0${reason}`;
     const item = excluded.get(key) ?? { company_code: company, reason, count: 0 };
@@ -340,9 +464,65 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
     item.count += 1;
     diagnosed.set(key, item);
   };
+  const tableOf = (source: SourceRow) => source.source === 'PO' ? 'EKBE' : source.source === 'VENDOR' ? 'BSIK/BSAK' : 'RBCO/RBKP';
+  const directionOf = (source: SourceRow): number => {
+    // An indicator outside S/H (a blank included) is `unknown_code`; a malformed shape `malformed_value`.
+    assertIndicator(source.debit_credit, ['S', 'H'], { company_code: source.company_code, table_name: tableOf(source),
+      field_name: 'SHKZG', document: source.document_key, item: source.line_key });
+    return source.source === 'VENDOR' ? (source.debit_credit === 'H' ? 1 : -1) : (source.debit_credit === 'S' ? 1 : -1);
+  };
+  // The same valuation the counted path uses, for one basis: tax netted for vendor lines, then the source sign.
+  const value = (source: SourceRow, currency: string, raw: string, tax: string | undefined): Decimal => {
+    let amount = external(raw, currency, options);
+    if (source.source === 'VENDOR') amount = subtract(amount, external(tax ?? '0', currency, options));
+    const direction = directionOf(source);
+    return direction < 0 ? negate(amount) : amount;
+  };
+  // A row left out with a reason: its record, and what each basis would have added (a count-only marker
+  // when the currency or the period is unknown; the other basis is still valued when it can be).
+  const list = (code: string, source: SourceRow, field: string, raw: unknown, day: string | null,
+    documentCurrency: string | null, localCurrency: string | null, companyCurrency: string | undefined) => {
+    const contributions: ExceptionContribution[] = [];
+    let amount: string | undefined;
+    let amountCurrency: string | undefined;
+    for (const basis of ['DOCUMENT', 'LOCAL'] as const) {
+      const currency = basis === 'DOCUMENT' ? documentCurrency : localCurrency ?? companyCurrency;
+      const period = day?.slice(0, 7);
+      if (!period || !currency) {
+        contributions.push(contribution({ set: 'total', company_code: source.company_code, basis: 'UNVALUED', period, currency: 'XXX' }));
+        continue;
+      }
+      const places = currencyPlaces(currency, options);
+      const signed = fixed(value(source, currency, basis === 'DOCUMENT' ? source.document_amount : source.local_amount,
+        basis === 'DOCUMENT' ? source.tax_document : source.tax_local), places);
+      if (amount === undefined) { amount = signed; amountCurrency = currency; }
+      contributions.push(contribution({ set: 'total', company_code: source.company_code, basis, period, currency, amount: signed }));
+    }
+    exceptions.push({
+      code,
+      record: { company_code: source.company_code, table_name: tableOf(source), field_name: field,
+        document: source.document_key, item: source.line_key, value: raw == null ? '' : String(raw),
+        amount_document: amount, currency_document: amountCurrency, count: 1 },
+      contributions,
+    });
+  };
+  const malformed = (source: SourceRow, field: string, raw: unknown): never => {
+    throw new RunProblem('malformed_value', [{ company_code: source.company_code, table_name: tableOf(source), field_name: field,
+      document: source.document_key, item: source.line_key, value: raw == null ? '(blank)' : String(raw) }]);
+  };
+  // The posting day when it is a real date, else null. A currency listing happens before the date rule, so it
+  // values the period only when the date is known: a malformed or blank date never invents a month.
+  const knownDay = (value: unknown): string | null => {
+    try {
+      return sapDate(value);
+    } catch {
+      return null;
+    }
+  };
+
   for (const source of sourceRows) {
     const company = source.company_code;
-    const postingDate = date(source.posting_date, true);
+    // Exclusion filters first: a row that is not Invoiced for its own reason is not checked for a date it never needs.
     if (source.source === 'PO') {
       if (!source.purchase_order?.trim()) {
         skip(company, 'Invoice documents: line without a PO');
@@ -357,9 +537,6 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
       skip(company, `Invoice documents: status ${source.status?.trim() || '(blank)'} is not posted`);
       continue;
     }
-    if (!/^[A-Z]{3}$/.test(source.currency_document) || !/^[A-Z]{3}$/.test(source.currency_local)) return fail('Invalid source currency');
-    const companyCurrency = options.company_currencies[company];
-    if (!companyCurrency) return fail('Declared company currency required');
     if (source.source === 'VENDOR') {
       if (source.special_gl?.trim()) {
         skip(company, `Vendor lines: special G/L indicator ${source.special_gl.trim()} is not Invoiced`);
@@ -379,27 +556,63 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
       continue;
     }
     if (source.source === 'GL' && typeof source.has_po_lines !== 'boolean') return fail('PO-document membership required for G/L lines');
-    if (source.currency_local !== companyCurrency) {
+
+    // Currencies: one reason per row, document currency before local currency before date.
+    const documentCurrency = sapBlank(source.currency_document) ? null : String(source.currency_document).trim();
+    if (documentCurrency && !/^[A-Z]{3}$/.test(documentCurrency)) malformed(source, 'WAERS', source.currency_document);
+    const localCurrency = sapBlank(source.currency_local) ? null : String(source.currency_local).trim();
+    if (localCurrency && !/^[A-Z]{3}$/.test(localCurrency)) malformed(source, 'HSWAE', source.currency_local);
+    // T001 is configuration: a blank (SAP blank includes all spaces, §3) is missing, and every company is named;
+    // a present but unusable code is malformed, never reported as missing.
+    const declaredCurrency = options.company_currencies[company];
+    const companyCurrency = sapBlank(declaredCurrency) ? '' : String(declaredCurrency).trim();
+    if (!companyCurrency) {
+      throw new RunProblem('company_currency_missing', [{ company_code: company, table_name: 'T001', field_name: 'WAERS' }]);
+    }
+    if (!/^[A-Z]{3}$/.test(companyCurrency)) {
+      throw new RunProblem('malformed_value', [{ company_code: company, table_name: 'T001', field_name: 'WAERS', value: companyCurrency }]);
+    }
+    if (!documentCurrency) {
+      list('blank_document_currency', source, 'WAERS', source.currency_document, knownDay(source.posting_date), null, localCurrency, companyCurrency);
+      continue;
+    }
+    if (!localCurrency) {
+      list('blank_local_currency', source, 'HSWAE', source.currency_local, knownDay(source.posting_date), documentCurrency, null, companyCurrency);
+      continue;
+    }
+    if (localCurrency !== companyCurrency) {
       skip(company, 'Invoice line in another company\'s local currency');
       continue;
     }
-    const documentPlaces = currencyPlaces(source.currency_document, options);
-    const localPlaces = currencyPlaces(source.currency_local, options);
-    let document = external(source.document_amount, source.currency_document, options);
-    let local = external(source.local_amount, source.currency_local, options);
+
+    // Dates after the filters and currencies: blank is period unknown (listed), a present invalid date stops.
+    const postingDate: string | null = (() => {
+      try {
+        return sapDate(source.posting_date);
+      } catch {
+        return malformed(source, 'BUDAT', source.posting_date);
+      }
+    })();
+    if (postingDate && postingDate.startsWith('0000')) malformed(source, 'BUDAT', source.posting_date);
+    if (!postingDate) {
+      list('blank_mandatory_date', source, 'BUDAT', source.posting_date, null, documentCurrency, localCurrency, companyCurrency);
+      continue;
+    }
+
+    const documentPlaces = currencyPlaces(documentCurrency, options);
+    const localPlaces = currencyPlaces(localCurrency, options);
+    let document = external(source.document_amount, documentCurrency, options);
+    let local = external(source.local_amount, localCurrency, options);
     if (source.source === 'VENDOR') {
-      const taxDocument = external(source.tax_document ?? '0', source.currency_document, options);
-      const taxLocal = external(source.tax_local ?? '0', source.currency_local, options);
+      const taxDocument = external(source.tax_document ?? '0', documentCurrency, options);
+      const taxLocal = external(source.tax_local ?? '0', localCurrency, options);
       document = subtract(document, taxDocument);
       local = subtract(local, taxLocal);
       if (source.tax_code?.trim() && taxDocument.coefficient === 0n) {
         diagnose(company, 'Type A lines with a tax code but no tax amount; value may be gross');
       }
     }
-    if (!['S', 'H'].includes(source.debit_credit)) return fail('Unexpected debit/credit indicator');
-    const direction = source.source === 'VENDOR'
-      ? (source.debit_credit === 'H' ? 1 : -1)
-      : (source.debit_credit === 'S' ? 1 : -1);
+    const direction = directionOf(source);
     if (direction < 0) {
       document = negate(document);
       local = negate(local);
@@ -411,13 +624,13 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
       company_code: company,
       document_key: source.document_key,
       line_key: source.line_key,
-      posting_date: postingDate,
+      posting_date: date(postingDate),
       origin: source.source === 'PO' ? 'PO' : 'NON_PO',
       event_kind,
       net_document: fixed(document, documentPlaces),
-      currency_document: source.currency_document,
+      currency_document: documentCurrency,
       net_local: fixed(local, localPlaces),
-      currency_local: source.currency_local,
+      currency_local: localCurrency,
       reversal_document: reversalDocument,
       reversal_line: reversalLine,
     });
@@ -426,5 +639,6 @@ export function normalizeSourceRows(sourceRows: SourceRow[], options: InvoiceOpt
     rows,
     exclusions: [...excluded.values()].sort((a, b) => `${a.company_code}/${a.reason}`.localeCompare(`${b.company_code}/${b.reason}`)),
     diagnostics: [...diagnosed.values()].sort((a, b) => `${a.company_code}/${a.reason}`.localeCompare(`${b.company_code}/${b.reason}`)),
+    exceptions,
   };
 }

@@ -31,14 +31,15 @@ setting of the remote source, not of the loader), one slice at a time, EKBE by i
 
 | Table | Slices | Why |
 |---|---|---|
-| T001, TCURF, TBSL | whole table, `MANDT` | small |
+| T001, TCURF, TBSL, T074T | whole table, `MANDT` | small |
 | TCURX | whole table, no client (SAP's TCURX has none) | small, 62 rows in the pilot |
-| BKPF, RBKP, BSIK, BSAK | one per company code, `GJAHR` = year | about 15k rows each |
+| BKPF, RBKP, BSIK, BSAK, BSID, BSAD | one per company code, `GJAHR` = year | about 15k rows each |
 | BSEG | company code x first 6 characters of `BELNR`, from the loaded BKPF | pilot design |
 | RSEG, RBCO | first 6 characters of `BELNR`, from the loaded RBKP | same pattern |
 | TDPC20 | one per company code, posting date in the year | pilot design |
 | TDPC21, TDPC01 | exact chain keys (`DPCNR`) per company code, from the loaded TDPC20, 200 per request | the pilot fetched five times what it kept |
 | EKBE | `GJAHR` = year, in 7-day posting-date windows plus one slice before and one after, so every row of the year is covered | decision of 14 Dec: by own posting year, not PO date (PR 119) |
+| MSEG | `MJAHR` = year, one slice (MSEG has no posting date: `BUDAT` belongs to MKPF) | evidence work |
 | EKKO | company codes with `BEDAT` in the year, then the older POs that the year's EKBE names, by exact key | PR 124 |
 | EKPO, EKKN, EKET | first 7 characters of `EBELN` for the year's POs (cut back to those POs), then older POs by exact key | pilot design plus PR 124 |
 | LFA1 | suppliers that appear in the loaded EKKO, RBKP, BSIK or BSAK, 200 per request | data minimisation |
@@ -68,8 +69,9 @@ them); the delta mode (decision 30, after the full load works); the run-now job 
 
 An admin starts `POST /odata/v4/run/runNow` (no parameters); `GET /odata/v4/run/runs()` shows the 20 newest runs with
 one result per measure. The run goes on in the background (a load takes tens of minutes), commits slice by slice, and
-holds one lock (`jod.load.RunLock`): a second start answers 409 `RunInProgress`; a lock older than 12 hours is
-treated as abandoned. Year, client, source label, schema or relations and the totals relations come from the
+holds one lock (`jod.load.RunLock`): a second start answers 409 `RunInProgress`; the running process writes a heartbeat
+on its run (`Runs.heartbeat_at`) every minute, and a lock whose run has not beaten for 5 minutes is a dead process's and is taken over (the run behind it is
+failed, compare-and-swap on the beat it saw). A sweep every minute does the same for runs nobody tries to start over. Only a stale lock is ever taken, so several instances or a separate worker can share it. Year, client, source label, schema or relations and the totals relations come from the
 deployment setting `jod.load` in `CDS_CONFIG`, never from the caller. Every start writes an audit row (`run:<id>`).
 
 Steps: load into RAW (fails the run if any slice fails); then, per measure, build CORE, stage against the
@@ -85,3 +87,22 @@ filled from the independent FY2025 oracle can be named for testing.
 
 Example (`CDS_CONFIG`):
 `{"jod":{"load":{"year":"2025","schema":"JOD_PILOT","controls":{"invoiced":{"relation":"\"JOD_TESTREF\".\"EXP_INVOICED\"","columns":{"company_code":"BUKRS","period":"PERIOD","basis":"BASIS","currency":"CCY","lines":"LINES","total":"AMOUNT"}}}}}}`
+
+## Resume per table (15 Dec 2026)
+
+A load writes a `jod.load.LoadHeader` row (year, client, source, a hash of the plan's table order, state `loading`) before its first RAW
+write, and marks a table's `LoadLog` row `complete` only when every plan of that table has finished. If the process dies or the run is
+displaced, `runNow(resume: true)` carries on **the same load id**: tables marked complete are kept, everything else the attempt wrote
+(RAW rows, log rows, progress rows of the other tables) is removed, then those tables are loaded again. Redoing the whole unfinished
+table, not the unfinished slice, is what makes a crash between a slice's commit and its log row harmless (nothing is doubled).
+
+| Rule | Why |
+|---|---|
+| Only the same year, client, source and plan | A different plan or source would mix two loads under one id |
+| Only within 24 hours (`RESUME_WINDOW_MS`) | The source moves; older partial loads are removed by the start-up cleanup |
+| Only when the earlier run is not still running | The live run owns the load |
+| A displaced run (lost its lock) leaves its rows | The process that took over may be resuming that load; every slice also checks the lock row inside its own transaction (`fenceLock`), so a slice of a displaced run cannot commit after the takeover |
+| A failed count check still discards the whole load | A data failure is not a crash; it is not resumable |
+
+Not covered: the source changing between the two attempts (the per-slice count check catches rows that differ in the tables redone, not in the
+tables kept). Measure builds are not resumed; they are minutes, not tens of minutes, and a resumed run rebuilds every measure.

@@ -1,14 +1,49 @@
+import { ReportFrame } from '../../report-frame.jsx';
+import { ReportRows } from '../../report-rows.jsx';
+import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
+import { calculationLines, notesFor } from '../../report-notes.js';
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { request, text } from '../../api.js';
 import styles from './styles.js';
 
+// Committed inside ReportFrame: a bounded metadata read establishes the live
+// version, the company/currency filter options and the document-date scope;
+// the shared ReportRows table then reads and pages Lines on the server, pinned
+// to that version. The inclusive PO document-date filter, the export contract
+// and the version-change guard are unchanged. A company chip is the slice:
+// Lines rows are re-queried on the server with a company_code predicate while
+// the summary scope stays put. Committed has no headline total of its own:
+// signed document and local amounts stay on each row in their own currency,
+// and nothing is summed in the browser.
 const SERVICE = 'odata/v4/committed/';
-const PAGE_SIZE = 200;
-const COLUMNS = [
-  'version', 'company_code', 'document_key', 'line_key', 'category', 'document_date',
-  'amount_document', 'currency_document', 'amount_local', 'currency_local',
-];
+const COMMITTED_NOTES = notesFor('committed');
+const PROBE_ROWS = 200;
+const PROBE_SELECT = ['version', 'company_code', 'currency_document', 'currency_local'];
 const ORDER = ['company_code', 'document_date', 'document_key', 'line_key'];
+const LINES_COLUMNS = [
+  { key: 'company_code', label: 'Company' },
+  { key: 'document_date', label: 'PO document date' },
+  { key: 'document_key', label: 'Document key' },
+  { key: 'line_key', label: 'Line key' },
+  { key: 'category', label: 'Category' },
+  { key: 'amount_document', label: 'Document amount', amount: true },
+  { key: 'currency_document', label: 'Document currency' },
+  { key: 'amount_local', label: 'Local amount', amount: true },
+  { key: 'currency_local', label: 'Local currency' },
+];
+// Server-side sort allow-list: Lines fields only, with the stable key as tie-break.
+const LINES_SORT = {
+  allowed: LINES_COLUMNS.map(({ key }) => key),
+  tieBreakers: ORDER,
+  defaultField: 'document_date',
+  defaultDirection: 'desc',
+  fieldTypes: { document_date: 'date', amount_document: 'amount', amount_local: 'amount' },
+  labels: Object.fromEntries(LINES_COLUMNS.map(({ key, label }) => [key, label])),
+};
+const LINES_FILTER_HINT = 'Company and currency filters match the Lines entity fields '
+  + 'company_code, currency_document and currency_local. Document and local amounts '
+  + 'stay separate in their own currencies.';
 
 function documentDateScope(view) {
   if (!view.from && !view.to) return null;
@@ -16,15 +51,16 @@ function documentDateScope(view) {
   return { from: view.from, to: view.to };
 }
 
-function linesUrl(view, period, skip, version) {
-  const expected = version === null ? '' : `&expected_version=${version}`;
-  const filter = period ? `&$filter=document_date ge ${period.from} and document_date le ${period.to}` : '';
-  return `${SERVICE}Lines?companies=${encodeURIComponent(view.companies)}${expected}`
-    + `&$select=${COLUMNS.join(',')}&$orderby=${ORDER.join(',')}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
+function probeUrl(view, period) {
+  const predicates = [];
+  if (period) predicates.push(`document_date ge ${period.from} and document_date le ${period.to}`);
+  const filter = predicates.length ? `&$filter=${predicates.join(' and ')}` : '';
+  return `${SERVICE}Lines?companies=${encodeURIComponent(view.companies)}`
+    + `&$select=${PROBE_SELECT.join(',')}&$orderby=${ORDER.join(',')}&$top=${PROBE_ROWS}&$skip=0${filter}`;
 }
 
-async function readLines(view, period, skip, version, signal) {
-  const response = await fetch(linesUrl(view, period, skip, version), { signal });
+async function readProbe(view, period, signal) {
+  const response = await fetch(probeUrl(view, period), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
@@ -33,56 +69,72 @@ async function readLines(view, period, skip, version, signal) {
   }
   const { value = [] } = await response.json();
   if (!Array.isArray(value)) throw new Error('The service returned an invalid Committed rows response.');
-  const rowVersion = version ?? value[0]?.version ?? null;
+  const rowVersion = value[0]?.version ?? null;
   if (value.some((row) => row.version !== rowVersion) || (value.length && rowVersion === null)) {
     throw Object.assign(new Error('The service returned Committed rows from different or unknown versions.'), { code: 'VersionChanged' });
   }
-  return { rows: value, version: rowVersion, more: value.length === PAGE_SIZE };
+  const unique = (field) => [...new Set(value.map((row) => row[field]).filter(Boolean))].sort();
+  return {
+    version: rowVersion,
+    companies: unique('company_code'),
+    documentCurrencies: unique('currency_document'),
+    localCurrencies: unique('currency_local'),
+  };
 }
 
 function isVersionConflict(failure) {
   return failure?.status === 409 || failure?.code === 'VersionChanged';
 }
 
-function scrollTableWithKeyboard(event) {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-  event.preventDefault();
-  event.currentTarget.scrollLeft += event.key === 'ArrowRight'
-    ? Math.round(event.currentTarget.clientWidth * 0.8)
-    : -Math.round(event.currentTarget.clientWidth * 0.8);
-}
-
-function LinesTable({ rows }) {
-  if (!rows.length) {
-    return <p role="status" className="committed-status">No Committed rows were returned for this scope. This does not establish a zero committed amount.</p>;
+function rowsFilterFields(probe, view, slice) {
+  const companies = new Set();
+  if (view.companies !== 'all') {
+    String(view.companies).split(',').filter(Boolean).forEach((code) => companies.add(code));
   }
-  return <>
-    <p className="committed-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
-    <div className="committed-table-wrap" role="region" aria-label="Committed rows table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
-      <table className="committed-table">
-        <caption className="visually-hidden">Committed rows by company and inclusive PO document date, with document and local values shown separately</caption>
-        <thead><tr><th scope="col">Company</th><th scope="col">PO document date</th><th scope="col">Document key</th>
-          <th scope="col">Line key</th><th scope="col">Category</th><th scope="col">Document amount</th>
-          <th scope="col">Document currency</th><th scope="col">Local amount</th><th scope="col">Local currency</th></tr></thead>
-        <tbody>{rows.map((row) => (
-          <tr key={`${row.company_code}|${row.document_date}|${row.document_key}|${row.line_key}`}>
-            <th scope="row">{row.company_code}</th><td>{row.document_date}</td><td>{row.document_key}</td><td>{row.line_key}</td>
-            <td>{row.category}</td><td className="amount">{row.amount_document}</td><td>{row.currency_document}</td>
-            <td className="amount">{row.amount_local}</td><td>{row.currency_local}</td>
-          </tr>
-        ))}</tbody>
-      </table>
-    </div>
-  </>;
+  for (const code of probe?.companies ?? []) companies.add(code);
+  if (slice?.company_code) companies.add(slice.company_code);
+  return [
+    {
+      key: 'company_code',
+      label: 'Company',
+      options: [...companies].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z0-9]{1,4}$/.test(value),
+      predicate: (value) => `company_code eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'currency_document',
+      label: 'Document currency',
+      options: (probe?.documentCurrencies ?? []).map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z]{3}$/.test(value),
+      predicate: (value) => `currency_document eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'currency_local',
+      label: 'Local currency',
+      options: (probe?.localCurrencies ?? []).map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z]{3}$/.test(value),
+      predicate: (value) => `currency_local eq ${odataLiteral(value)}`,
+    },
+  ];
 }
 
-function Exports({ view, period, version, generation, onError }) {
+function Exports({ view, period, version, generationRef, onError }) {
   async function download(format) {
-    const startedGeneration = generation;
+    const startedGeneration = generationRef.current;
     try {
       const response = await request(`${SERVICE}exportLines(companies=${text(view.companies)},date_from='${period.from}',date_to='${period.to}',format='${format}',expected_version=${version})`);
-      await save(response, `jod_committed_v${version}.${format}`);
-    } catch (failure) { onError(failure, startedGeneration); }
+      if (generationRef.current !== startedGeneration) return;
+      const blob = await response.blob();
+      if (generationRef.current !== startedGeneration) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `jod_committed_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (failure) {
+      if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
+    }
   }
   return <div className="committed-exports" aria-label="Export Committed rows">
     <button type="button" onClick={() => download('csv')}>Export CSV</button>
@@ -91,105 +143,205 @@ function Exports({ view, period, version, generation, onError }) {
 }
 
 function Page({ view }) {
-  const [data, setData] = useState(null);
+  const [probe, setProbe] = useState(null);
   const [error, setError] = useState(null);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [reload, setReload] = useState(0);
-  const controllerRef = useRef(null);
+  const [tab, setTab] = useState('overview');
+  const [slice, setSlice] = useState(null);
+  const [rowFilters, setRowFilters] = useState({});
+  const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, LINES_SORT));
   const generationRef = useRef(0);
   const period = documentDateScope(view);
+  const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
+  const filterFields = rowsFilterFields(probe, view, effectiveSlice);
 
   useEffect(() => {
     generationRef.current += 1;
     const controller = new AbortController();
-    controllerRef.current = controller;
-    setData(null);
+    setProbe(null);
     setError(null);
-    setLoadingMore(false);
     if (period?.invalid) {
       setError(Object.assign(new Error('Choose a complete, forward-moving dashboard date range for PO document dates.'), { code: 'InvalidDateRange' }));
-      return () => {
-        controller.abort();
-        if (controllerRef.current === controller) controllerRef.current = null;
-      };
+      return () => controller.abort();
     }
-    readLines(view, period, 0, null, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setData(result);
+    readProbe(view, period, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setProbe(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) {
         setError(failure);
-        if (isVersionConflict(failure)) setData(null);
+        if (isVersionConflict(failure)) setProbe(null);
       }
     });
-    return () => {
-      controller.abort();
-      if (controllerRef.current === controller) controllerRef.current = null;
-    };
+    return () => controller.abort();
   }, [view, reload]);
+  useEffect(() => () => { generationRef.current += 1; }, []);
 
   function handleError(failure, generation = generationRef.current) {
     if (generation !== generationRef.current) return;
     if (isVersionConflict(failure)) generationRef.current += 1;
     setError(failure);
-    if (isVersionConflict(failure)) {
-      controllerRef.current?.abort();
-      setData(null);
-    }
+    if (isVersionConflict(failure)) setProbe(null);
   }
 
-  async function loadMore() {
-    const controller = controllerRef.current;
-    if (!data?.more || data.version === null || loadingMore || !controller || controller.signal.aborted || period?.invalid) return;
-    setLoadingMore(true);
+  function reloadReport() {
+    generationRef.current += 1;
+    setSlice(null);
+    setRowFilters({});
     setError(null);
-    try {
-      const next = await readLines(view, period, data.rows.length, data.version, controller.signal);
-      if (!controller.signal.aborted) {
-        setData((current) => current && current.version === next.version
-          ? { ...current, rows: [...current.rows, ...next.rows], more: next.more }
-          : current);
-      }
-    } catch (failure) {
-      if (!controller.signal.aborted) {
-        handleError(failure);
-        if (isVersionConflict(failure)) controller.abort();
-      }
-    } finally {
-      if (!controller.signal.aborted) setLoadingMore(false);
-    }
+    setProbe(null);
+    setReload((value) => value + 1);
   }
+
+  function applyCompanySlice(companyCode) {
+    if (probe?.version === null || probe?.version === undefined) return;
+    setSlice({
+      company_code: companyCode,
+      companies: view.companies,
+      label: `Company ${companyCode}`,
+    });
+    setTab('rows');
+  }
+
+  function onSliceChange(next) {
+    setSlice(next);
+  }
+
+  const applyFilters = (next) => setRowFilters(sanitizeFilters(next, filterFields));
 
   const versionChanged = isVersionConflict(error);
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const appliedDates = period?.invalid ? 'Invalid range'
     : period ? `${period.from} to ${period.to} inclusive`
       : 'All available PO document dates (no dashboard date range selected)';
-  return <section className="committed-report" aria-label="Committed report">
-    <style>{styles}</style>
-    <div className="committed-intro">
-      <p className="eyebrow">PURCHASE ORDERS</p>
+  const companyOptions = view.companies === 'all'
+    ? (probe?.companies ?? [])
+    : view.companies.split(',');
+  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error ? <p role="alert" className="committed-error">
+    {versionChanged ? 'The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld. '
+      : `Committed rows could not be loaded or exported: ${error.message}. `}
+    {versionChanged && <button type="button" onClick={reloadReport}>Refresh report</button>}
+  </p> : !probe ? <p role="status" className="committed-status">Loading Committed rows…</p> : null;
+  const scopeBar = (
+    <section className="committed-intro" aria-label="Applied scope">
       <p className="committed-synthetic">Synthetic calculation · Finance approval pending · not reconciled to SAP</p>
-      <p>The selected date range filters PO document date inclusively, not posting date. Signed document and local amounts are shown separately with their returned currencies; no totals are calculated.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <p>Applied document-date scope: <strong>{appliedDates}</strong></p>
-    </div>
-    {error && <p role="alert" className="committed-error">
-      {versionChanged ? 'The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld. '
-        : `Committed rows could not be loaded or exported: ${error.message}. `}
-      {versionChanged && <button type="button" onClick={() => { generationRef.current += 1; setReload((value) => value + 1); }}>Refresh report</button>}
-    </p>}
-    {!data && !error && <p role="status" className="committed-status">Loading Committed rows…</p>}
-    {!period && <p className="committed-export-note">Select a complete dashboard date range to enable CSV and Excel exports; exports require both PO document-date boundaries.</p>}
-    {data && <>
-      <p className="committed-version">{data.version === null ? 'No Committed row version was returned for this empty scope.' : `Data version ${data.version}`}</p>
-      <LinesTable rows={data.rows} />
-      {data.more && data.version !== null && <button className="committed-more" type="button" onClick={loadMore} disabled={loadingMore}>
-        {loadingMore ? 'Loading rows…' : 'More rows'}
-      </button>}
-      {loadingMore && <p role="status" className="committed-status">Loading more Committed rows…</p>}
-      {data.version !== null && period && !period.invalid && <Exports view={view} period={period} version={data.version} generation={generationRef.current} onError={handleError} />}
-    </>}
-  </section>;
+      {probe && <p className="committed-version">{probe.version === null ? 'No Committed row version was returned for this empty scope.' : `Data version ${probe.version}`}</p>}
+    </section>
+  );
+  const basePredicates = [];
+  if (period?.from && period?.to && !period.invalid) {
+    basePredicates.push(`document_date ge ${period.from}`, `document_date le ${period.to}`);
+  }
+  if (effectiveSlice?.company_code) {
+    basePredicates.push(`company_code eq ${odataLiteral(effectiveSlice.company_code)}`);
+  }
+  const noRowsStatus = (
+    <p role="status" className="committed-status">
+      No Committed rows were returned for this scope. This does not establish a zero committed amount.
+    </p>
+  );
+  const renderRows = (paged) => {
+    if (!probe || probe.version === null) return null;
+    return (
+      <ReportRows
+        ariaLabel="Committed rows"
+        heading={paged ? 'Rows' : ''}
+        tableLabel="Committed rows table"
+        tableClassName="plain-table committed-table"
+        columns={LINES_COLUMNS}
+        rowKey={(row) => `${row.company_code}|${row.document_date}|${row.document_key}|${row.line_key}`}
+        service={SERVICE}
+        entity="Lines"
+        params={[['companies', view.companies], ['expected_version', probe.version]]}
+        basePredicates={basePredicates}
+        filterFields={filterFields}
+        filters={rowFilters}
+        onApplyFilters={applyFilters}
+        onClearFilters={() => setRowFilters({})}
+        filterHint={LINES_FILTER_HINT}
+        showFilters={paged}
+        sortSpec={LINES_SORT}
+        sort={rowsSort}
+        onSortChange={setRowsSort}
+        paged={paged}
+        blocked={Boolean(period?.invalid)}
+        blockedMessage="Choose a complete, forward-moving dashboard date range for PO document dates."
+        emptyMessage="No Committed rows were returned for this scope. This does not establish a zero committed amount."
+        loadingMessage="Loading Committed rows…"
+        errorMessage="Committed rows could not be loaded"
+        onRefresh={reloadReport}
+        onShowAllRows={paged ? undefined : () => setTab('rows')}
+      />
+    );
+  };
+  const overview = (
+    <>
+      {status}
+      {probe && (probe.version === null ? noRowsStatus : <>
+        <p className="committed-table-hint">Preview of the first page of rows from the server; the Rows tab shows every page.</p>
+        {renderRows(false)}
+      </>)}
+    </>
+  );
+  const rowsPanel = (
+    <>
+      {status}
+      {probe && (probe.version === null ? noRowsStatus : renderRows(true))}
+    </>
+  );
+  const exportsPanel = (
+    <>
+      {status}
+      {probe && !period && <p className="committed-export-note">Select a complete dashboard date range to enable CSV and Excel exports; exports require both PO document-date boundaries.</p>}
+      {probe && probe.version !== null && period && !period.invalid && <>
+        <p className="committed-table-hint">Exports cover the full company and document-date scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <Exports view={view} period={period} version={probe.version} generationRef={generationRef} onError={handleError} />
+      </>}
+      {probe && period && !period.invalid && probe.version === null && <p role="status" className="committed-status">Exports are available when a row version is returned for this scope.</p>}
+    </>
+  );
+
+  return <div className="committed-report">
+    <style>{styles}</style>
+    <ReportFrame
+      ariaLabel="Committed report"
+      eyebrow="Procurement / report"
+      definition={COMMITTED_NOTES.definition}
+      question="What did we commit to buying?"
+      calculation={calculationLines(COMMITTED_NOTES)}
+      scopeBar={scopeBar}
+      headline={(
+        <span className="txt">
+          <span className="cap">Committed</span>
+          <span className="big">—</span>
+          <span className="cap">No combined total is shown here; signed document and local amounts stay on each row in their own currency.</span>
+        </span>
+      )}
+      tab={tab}
+      onTabChange={setTab}
+      slice={effectiveSlice}
+      onSliceChange={onSliceChange}
+      sliceLabel={effectiveSlice?.label}
+      filterBar={probe && probe.version !== null && !effectiveSlice && companyOptions.length > 0 ? (
+        <span className="committed-company-chips" role="group" aria-label="Filter rows by company">
+          {companyOptions.map((code) => (
+            <button key={code} type="button" className="chip" aria-label={`Filter rows by company ${code}`}
+              onClick={() => applyCompanySlice(code)}>{code}</button>
+          ))}
+          {view.companies === 'all' && <span className="committed-slice-note">Company chips come from the loaded rows.</span>}
+        </span>
+      ) : effectiveSlice ? (
+        <span className="committed-slice-note">Rows are filtered on the server by company. Document and local amounts remain separate on each row.</span>
+      ) : null}
+      overview={overview}
+      rows={rowsPanel}
+      exports={exportsPanel}
+      footNote={probe && probe.version !== null
+        ? <>Source: CommittedService · Coverage: PO document dates · {appliedDates} · Version {probe.version} · Read only · subject to reconciliation</>
+        : <>Source: CommittedService · Coverage: PO document dates · {appliedDates} · Read only · subject to reconciliation</>}
+    />
+  </div>;
 }
 
-export default { id: 'committed', title: 'Committed', order: 60, Page };
+export default { id: 'committed', title: 'Committed', order: 60, area: 'procurement', kind: 'report', Page };

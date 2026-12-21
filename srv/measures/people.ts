@@ -6,6 +6,35 @@ export const CREATOR_CLASSIFICATION_UNAVAILABLE =
   'creator classification not available: no technical-creator list supplied';
 export const BUSINESS_FLOOR_LABEL =
   'business creator figure is a floor, not a total: creators the identity map does not name as a person are unclassified and are not counted here';
+// Source contract for real creator/classification activity. Today's RAW load has none of these:
+// EKKO has no creator fields, and EBAN/T024 are not loaded at all. The PO date basis is
+// EKKO-BEDAT (document date), already in RAW; EKKO has no creation date (AEDAT is last change),
+// so nothing here is labelled a creation date.
+export const PEOPLE_REQUIRED_SOURCE_FIELDS = [
+  'EKKO-ERNAM', 'EKKO-EKGRP', 'EBAN', 'T024',
+] as const;
+export const PEOPLE_REASON_LIMIT = 120;
+
+/** Which of the People source contract items are absent from the supplied table/column names. */
+export function missingSourceFields(
+  available: ReadonlySet<string> | readonly string[] = [],
+): string[] {
+  const present = new Set<string>(available);
+  return PEOPLE_REQUIRED_SOURCE_FIELDS.filter((field) => !present.has(field));
+}
+
+/** Exact decimal sum of amount texts in the creator ledger's Decimal-compatible syntax. */
+export function sumExactAmounts(amounts: readonly string[]): string {
+  if (!Array.isArray(amounts)) refuse('Amounts must be an array');
+  if (!amounts.length) return '0';
+  const parsed = amounts.map((text) => parseAmount(text));
+  const scale = Math.max(...parsed.map((amount) => amount.scale));
+  let coefficient = 0n;
+  for (const amount of parsed) {
+    coefficient += amount.coefficient * 10n ** BigInt(scale - amount.scale);
+  }
+  return amountText({ coefficient, scale });
+}
 
 const KINDS = new Set(['PR', 'PO']);
 const USER_ID = /^[A-Z0-9._-]{1,12}$/;
@@ -36,7 +65,7 @@ export interface IdentityMap { technicalUsers: ReadonlySet<string>; requesterAli
 export interface CreatorList { technical: ReadonlySet<string>; business: ReadonlySet<string> }
 export interface CreatorListAudit { offered: number; accepted: number; rejected: number; duplicates: number; technical: number; business: number; supplied: boolean; ruleset: 'creator-list-v1' }
 export interface ParsedCreatorList { list: CreatorList; audit: CreatorListAudit }
-export interface CreatorGroup { company: string; kind: string; currency: string; classification: string; amount: string; documents: number; basis: 'exact' | 'floor'; label: string; ruleset: string }
+export interface CreatorGroup { company: string; kind: string; currency: string; classification: string; amount: string; documents: number; basis: 'exact' | 'floor'; label: string; ruleset: string; creator_id?: string }
 
 export type CreatorSplit =
   | { state: 'not_available'; documents: number; reason: string; ruleset: string }
@@ -276,9 +305,11 @@ export function creatorSplit(
     companies: ReadonlySet<string>;
     start: string;
     end: string;
+    /** Also keep each creator's ID in the group key and output (only after admin opt-in). */
+    splitByCreator?: boolean;
   },
 ): CreatorSplit {
-  const { identities, creatorList, companies, start, end } = options;
+  const { identities, creatorList, companies, start, end, splitByCreator = false } = options;
   validateIdentities(identities);
   const list = validateCreatorList(creatorList);
   validateListAgreement(list, identities);
@@ -311,7 +342,7 @@ export function creatorSplit(
   const totals = new Map<string, { amount: ExactAmount; documents: number }>();
   for (const row of inScope) {
     const classification = classificationFor(row.creator, identities, list);
-    const key = `${row.company}\u0000${row.kind}\u0000${row.currency}\u0000${classification}`;
+    const key = `${row.company}\u0000${row.kind}\u0000${row.currency}\u0000${classification}${splitByCreator ? `\u0000${row.creator}` : ''}`;
     const previous = totals.get(key);
     totals.set(key, {
       amount: addAmount(previous?.amount ?? { coefficient: 0n, scale: 0 }, row.amount, precision),
@@ -319,10 +350,11 @@ export function creatorSplit(
     });
   }
   const groups: CreatorGroup[] = [...totals].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([key, total]) => {
-    const [company, kind, currency, classification] = key.split('\u0000');
+    const [company, kind, currency, classification, creator_id] = key.split('\u0000');
     const basis = classification === BUSINESS ? 'floor' : 'exact';
     return {
       company, kind, currency, classification,
+      ...(splitByCreator ? { creator_id } : {}),
       amount: amountText(total.amount),
       documents: total.documents,
       basis,
@@ -340,6 +372,6 @@ export function creatorSplit(
     business_label: BUSINESS_FLOOR_LABEL,
     ruleset: PEOPLE_RULESET,
   };
-  assertCreatorFree(split, inScope.map((row) => row.creator));
+  if (!splitByCreator) assertCreatorFree(split, inScope.map((row) => row.creator));
   return split;
 }

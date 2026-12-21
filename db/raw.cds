@@ -20,7 +20,7 @@ aspect Loaded {
 
 entity T001 : Loaded {
   key MANDT : String(3); key BUKRS : String(4);
-  BUTXT : String(25); WAERS : String(5);
+  BUTXT : String(25); WAERS : String(5); PERIV : String(4);
 }
 
 entity TCURX : Loaded {
@@ -36,6 +36,12 @@ entity TCURF : Loaded {
 entity TBSL : Loaded {
   key MANDT : String(3); key BSCHL : String(2);
   KOART : String(1); SHKZG : String(1); XZAHL : String(1);
+}
+
+// Special G/L indicator names: account type (K vendor, D customer) and the indicator code.
+entity T074T : Loaded {
+  key MANDT : String(3); key SPRAS : String(1); key KOART : String(1); key SHBKZ : String(1);
+  KTEXT : String(20); LTEXT : String(50);
 }
 
 entity LFA1 : Loaded {
@@ -80,10 +86,32 @@ aspect VendorItem : Loaded {
 entity BSIK : VendorItem {}
 entity BSAK : VendorItem {}
 
+// Customer items (down payments and ordinary items): F = down payment request, M = normal retentions, blank = ordinary.
+// Open (BSID) and cleared (BSAD) customer items share one layout. Only columns that exist on
+// SAP's BSID/BSAD: no vendor-item columns such as EBELN, WMWST, MWSTS, MWSKZ, REBZG or WSKTO.
+aspect CustomerItem : Loaded {
+  key MANDT : String(3); key BUKRS : String(4); key BELNR : String(10); key GJAHR : String(4); key BUZEI : String(3);
+  KUNNR : String(10); UMSKZ : String(1); AUGDT : String(8); AUGBL : String(10); BSCHL : String(2); SHKZG : String(1);
+  WAERS : String(5); WRBTR : Amount; DMBTR : Amount;
+}
+
+// Open customer items
+entity BSID : CustomerItem {}
+// Cleared customer items
+entity BSAD : CustomerItem {}
+
+// Material document items (goods movements): key is the material document number, its year and the item.
+entity MSEG : Loaded {
+  key MANDT : String(3); key MBLNR : String(10); key MJAHR : String(4); key ZEILE : String(4);
+  EBELN : String(10); EBELP : String(5); ZEKKN : String(2); BWART : String(3); SHKZG : String(1);
+  MENGE : Quantity; WAERS : String(5); DMBTR : Amount;
+  SMBLN : String(10); SJAHR : String(4); SMBLP : String(4);
+}
+
 entity EKKO : Loaded {
   key MANDT : String(3); key EBELN : String(10);
   BUKRS : String(4); LIFNR : String(10); BSTYP : String(1); BSART : String(4); WAERS : String(5); BEDAT : String(8);
-  WKURS : Decimal(9, 5); MEMORY : String(1); FRGRL : String(1);
+  WKURS : Decimal(9, 5); MEMORY : String(1); FRGRL : String(1); EKGRP : String(3); ERNAM : String(12);
 }
 
 entity EKPO : Loaded {

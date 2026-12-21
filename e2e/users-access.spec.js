@@ -69,12 +69,20 @@ async function installMocks(page, {
   return { db, calls };
 }
 
+async function mockMyAccess(page, roles = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin']) {
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ roles }),
+  }));
+}
+
+// Admin hub routes are global: no company scope is chosen (or needed) to open
+// them, so entry is the Admin nav item, then the hub section.
 async function openUsers(page) {
+  await mockMyAccess(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('checkbox', { name: /^S001(?:\s|$)/ }).check();
-  await page.getByRole('button', { name: 'Show' }).click();
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Users & Access', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Users & Access', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Users & Access admin page' });
   await expect(panel).toBeVisible();
   return panel;
@@ -90,6 +98,8 @@ async function violations(panel) {
 test('lists/searches users and separately saves role, companies, and existing sign-in access', async ({ page }) => {
   const { db, calls } = await installMocks(page);
   const panel = await openUsers(page);
+  await expect(page.getByRole('heading', { name: 'Users & Access', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   const lee = panel.getByRole('article', { name: 'Access settings for lee@example.test' });
   const pat = panel.getByRole('article', { name: 'Access settings for pat@example.test' });
   await expect(lee).toBeVisible();
@@ -97,6 +107,14 @@ test('lists/searches users and separately saves role, companies, and existing si
   await expect(lee.locator('.users-access-grants').getByText('S001', { exact: true })).toBeVisible();
   await expect(pat.getByText('No company grants are visible to this admin.')).toBeVisible();
   await expect(panel.getByText('PRIVATE-COMPANY-NAME-ONE')).toHaveCount(0);
+
+  const leeSummary = lee.getByRole('region', { name: 'Effective access summary for lee@example.test' });
+  const patSummary = pat.getByRole('region', { name: 'Effective access summary for pat@example.test' });
+  await expect(leeSummary).toContainText('viewer role · sign-in enabled · 1 visible company grant');
+  await expect(patSummary).toContainText('analyst role · sign-in disabled · no dashboard access until enabled · 0 visible company grants');
+  const summaryBox = await leeSummary.boundingBox();
+  const grantListBox = await lee.locator('.users-access-companies').boundingBox();
+  expect(summaryBox.y).toBeLessThan(grantListBox.y);
 
   const search = panel.getByRole('searchbox', { name: 'Search loaded users by sign-in ID' });
   await search.fill('missing@example.test');
@@ -107,6 +125,7 @@ test('lists/searches users and separately saves role, companies, and existing si
   await lee.getByRole('button', { name: 'Save role and sign-in status — lee@example.test', exact: true }).click();
   await expect(lee.getByText('Role and sign-in status for lee@example.test succeeded; the access directory was refreshed.')).toBeVisible();
   await expect(lee.getByRole('combobox', { name: 'Role for lee@example.test' })).toHaveValue('analyst');
+  await expect(lee.getByRole('region', { name: 'Effective access summary for lee@example.test' })).toContainText('analyst role · sign-in enabled · 1 visible company grant');
 
   await lee.getByRole('checkbox', { name: 'Grant S001 to lee@example.test', exact: true }).uncheck();
   await lee.getByRole('checkbox', { name: 'Grant S002 to lee@example.test', exact: true }).check();
@@ -121,6 +140,10 @@ test('lists/searches users and separately saves role, companies, and existing si
   await expect(add.getByRole('checkbox', { name: 'Enable this sign-in' })).toBeChecked();
   await add.getByRole('button', { name: 'Add existing sign-in', exact: true }).click();
   await expect(panel.getByRole('article', { name: 'Access settings for new@example.test' })).toBeVisible();
+  // The directory refresh after the add is async, and its token fetch is
+  // logged by the route handler: poll until all three actions' token
+  // fetches have settled into the log before asserting on it.
+  await expect.poll(() => calls.token.length).toBeGreaterThanOrEqual(3);
   expect(calls.token.every(({ method, token }) => method === 'GET' && token === 'Fetch')).toBe(true);
   expect(calls.actions).toEqual([
     { action: 'setUser', body: { user_id: 'lee@example.test', role: 'analyst' }, token: 'SYNTHETIC-ACCESS-TOKEN' },
@@ -157,7 +180,7 @@ test('company replacement waits for every bounded grant page and user search pag
   await expect(lee.getByRole('button', { name: 'Save company access — lee@example.test' })).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Load next user page' })).toBeVisible();
   await panel.getByRole('button', { name: 'Load next company-grants page' }).click();
-  await expect(lee.getByText('S002', { exact: true })).toBeVisible();
+  await expect(lee.locator('.users-access-grants').getByText('S002', { exact: true })).toBeVisible();
   await expect(lee.getByRole('button', { name: 'Save company access — lee@example.test' })).toBeDisabled();
   await panel.getByRole('button', { name: 'Load next user page' }).click();
   await expect(panel.getByRole('article', { name: 'Access settings for next@example.test' })).toBeVisible();

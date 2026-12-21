@@ -4,10 +4,12 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { discardLoad, loadFromSource, relationFor } from '../load/loader.ts';
 import { byWindows, lit, PLANS } from '../load/plan.ts';
+import { hanaCase, hanaCaseOn } from './hana-case.js';
 
 const model = await cds.load('db');
 const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
 db.model = cds.compile.for.nodejs(model);
+if (hanaCaseOn) hanaCase(db);   // JOD_TEST_HANA_CASE=1: plain SQL answers in upper-case column names, as HANA does
 const { SELECT } = cds.ql;
 
 // A synthetic source: one SRC_<TABLE> relation per RAW table, in the same database, holding SAP-shaped rows for
@@ -29,6 +31,9 @@ await put('T001', { MANDT: M, BUKRS: 'C1', WAERS: 'EUR' }, { MANDT: M, BUKRS: 'C
 await put('TCURX', { CURRKEY: 'EUR', CURRDEC: '2' }, { CURRKEY: 'JPY', CURRDEC: '0' });
 await put('TCURF', { MANDT: M, KURST: 'M', FCURR: 'USD', TCURR: 'EUR', GDATU: '79999999' }, { MANDT: '100', KURST: 'M', FCURR: 'USD', TCURR: 'EUR', GDATU: '79999999' });
 await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
+await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
+  { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
+  { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
 const doc = (bukrs, belnr, gjahr) => ({ MANDT: M, BUKRS: bukrs, BELNR: belnr, GJAHR: gjahr });
 await put('BKPF', doc('C1', '1900000001', '2025'), doc('C1', '1900000002', '2025'), doc('C1', '1900000003', '2024'), doc('C2', '1900000001', '2025'), { ...doc('C9', '1900000001', '2025'), MANDT: '100' });
 await put('BSEG', { ...doc('C1', '1900000001', '2025'), BUZEI: '001' }, { ...doc('C1', '1900000001', '2025'), BUZEI: '002' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001' },
@@ -38,6 +43,15 @@ await put('RSEG', { MANDT: M, BELNR: '5100000001', GJAHR: '2025', BUZEI: '000001
 await put('RBCO', { MANDT: M, BELNR: '5100000001', GJAHR: '2025', BUZEI: '000001', COBL_NR: '0001' });
 await put('BSIK', { ...doc('C1', '1900000001', '2025'), BUZEI: '001', LIFNR: 'V1' });
 await put('BSAK', { ...doc('C2', '1900000001', '2025'), BUZEI: '001', LIFNR: 'V2' }, { ...doc('C2', '1900000009', '2024'), BUZEI: '001', LIFNR: 'V4' });
+await put('BSID', { ...doc('C1', '1900000001', '2025'), BUZEI: '001', KUNNR: 'CUST1', UMSKZ: 'F' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001', KUNNR: 'CUST2', UMSKZ: 'M' });
+await put('BSAD', { ...doc('C2', '1900000001', '2025'), BUZEI: '001', KUNNR: 'CUST1', UMSKZ: '' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001', KUNNR: 'CUST3', UMSKZ: 'F' },
+  { ...doc('C2', '1900000009', '2024'), BUZEI: '001', KUNNR: 'CUST4', UMSKZ: 'M' });
+const move = (mblnr, mjahr, zeile, extra = {}) => ({ MANDT: M, MBLNR: mblnr, MJAHR: mjahr, ZEILE: zeile, EBELN: '4500000001', EBELP: '00010', ZEKKN: '00',
+  BWART: '101', SHKZG: 'S', MENGE: '1.000', WAERS: 'EUR', DMBTR: '10.00', SMBLN: '0000000000', SJAHR: '0000', SMBLP: '0000', ...extra });
+await put('MSEG', move('4900000001', '2025', '0001'), move('4900000002', '2025', '0001', { EBELN: '4500000004', BWART: '102', SHKZG: 'H' }),
+  move('4900000003', '2024', '0001'), move('4900000004', '2026', '0001'),
+  move('4900000005', '2025', '0001'), move('4900000006', '2024', '0001'),
+  { ...move('4900000001', '2025', '0001'), MANDT: '100' });
 const chain = (bukrs, dpcnr, date) => ({ MANDT: M, BUKRS: bukrs, DPCNR: dpcnr, DCPNR: '1', DPNRB: '1', PSTNG_DATE: date });
 await put('SAPPCE_TDPC20', chain('C1', 'D1', '20250601'), chain('C1', 'D2', '20241201'));
 await put('SAPPCE_TDPC21', { MANDT: M, BUKRS: 'C1', DPCNR: 'D1', DCPNR: '1', DPNRB: '1', DPNRS: '1' }, { MANDT: M, BUKRS: 'C1', DPCNR: 'D2', DCPNR: '1', DPNRB: '1', DPNRS: '1' });
@@ -76,6 +90,7 @@ test('loads only the year and client, every table, with source and provenance', 
   assert.deepEqual(await keys('TCURX', id, 'CURRKEY'), ['EUR', 'JPY']);
   assert.equal((await read('TCURF', id)).length, 1);
   assert.equal((await read('TBSL', id)).length, 1);
+  assert.deepEqual(await keys('T074T', id, 'SPRAS', 'KOART', 'SHBKZ'), ['E/D/F', 'E/K/F']);
   assert.deepEqual(await keys('BKPF', id, 'BUKRS', 'BELNR'), ['C1/1900000001', 'C1/1900000002', 'C2/1900000001']);
   assert.equal((await read('BSEG', id)).length, 4);
   assert.deepEqual(await keys('RBKP', id, 'BELNR'), ['5100000001']);
@@ -83,6 +98,9 @@ test('loads only the year and client, every table, with source and provenance', 
   assert.equal((await read('RBCO', id)).length, 1);
   assert.deepEqual(await keys('BSIK', id, 'LIFNR'), ['V1']);
   assert.deepEqual(await keys('BSAK', id, 'LIFNR'), ['V2']);
+  assert.deepEqual(await keys('BSID', id, 'KUNNR', 'UMSKZ'), ['CUST1/F', 'CUST2/M']);
+  assert.deepEqual(await keys('BSAD', id, 'KUNNR', 'UMSKZ'), ['CUST1/', 'CUST3/F']);
+  assert.deepEqual(await keys('MSEG', id, 'MBLNR', 'ZEILE', 'SHKZG'), ['4900000001/0001/S', '4900000002/0001/H', '4900000005/0001/S']);
   // Down-payment chains: only the chain posted in the year, and its follow-on rows by exact key.
   assert.deepEqual(await keys('SAPPCE_TDPC20', id, 'DPCNR'), ['D1']);
   assert.deepEqual(await keys('SAPPCE_TDPC21', id, 'DPCNR'), ['D1']);
@@ -204,4 +222,251 @@ test('a plan that cannot find its keys fails the load with a log row instead of 
   assert.match(result.problem, /^T001: keys unreadable/);
   const [row] = await db.run(SELECT.from('jod.load.LoadLog').where({ load_id: result.load_id }));
   assert.deepEqual([row.table_name, row.status], ['T001', 'failed']);
+});
+
+test('a database that answers plain SQL with upper-case column names (HANA) loads exactly the same rows', async () => {
+  // HANA returns K0, K, G, V for `AS k0` etc.; SQLite returns them as written. The planner must not depend on the case.
+  const original = db.run.bind(db);
+  const upper = (row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toUpperCase(), v]));
+  db.run = async (...args) => {
+    const rows = await original(...args);
+    return typeof args[0] === 'string' && /^SELECT /.test(args[0]) && Array.isArray(rows) ? rows.map(upper) : rows;
+  };
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    db.run = original;
+  }
+  assert.equal(result.status, 'complete', result.problem);
+  const id = result.load_id;
+  assert.deepEqual(await keys('BKPF', id, 'BUKRS', 'BELNR'), ['C1/1900000001', 'C1/1900000002', 'C2/1900000001']);
+  assert.equal((await read('BSEG', id)).length, 4);
+  assert.deepEqual(await keys('BSAK', id, 'LIFNR'), ['V2']);
+  assert.ok(result.tables.every((t) => t.status === 'ok'));
+});
+
+test('a read that comes back without the key column stops the load instead of slicing on the text "undefined"', async () => {
+  // This is what the first HANA run did: every key-driven table was cut by `BUKRS = 'undefined'`, loaded 0 rows and still passed 0 = 0.
+  const original = db.run.bind(db);
+  db.run = async (...args) => {
+    const rows = await original(...args);
+    return typeof args[0] === 'string' && /^SELECT DISTINCT /.test(args[0]) && Array.isArray(rows)
+      ? rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase() === 'k0' ? 'renamed' : k, v])))
+      : rows;
+  };
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    db.run = original;
+  }
+  assert.equal(result.status, 'failed');
+  assert.match(result.problem, /without column k0/);
+  assert.equal((await read('BKPF', result.load_id)).length, 0, 'a failed load leaves nothing behind');
+});
+
+test('a key-driven table that loads nothing although its parent has rows fails the load', async () => {
+  const plans = PLANS.map((plan) => (plan.table === 'BSEG' ? { ...plan, slices: async () => [{ label: 'matches nothing', where: "MANDT = '999'" }] } : plan));
+  const result = await loadFromSource(db, { source: 'qas-extract', plans });
+  assert.equal(result.status, 'failed');
+  assert.match(result.problem, /BSEG: loaded no rows although BKPF has rows/);
+});
+
+test('a key list of tens of thousands of values is cut into IN lists in well under a second (no quadratic copying)', async () => {
+  // The first HANA run was killed out of memory (exit 137) while cutting the 60,000-odd PO numbers of EKBE into slices.
+  const { byList } = await import('../load/plan.ts');
+  const many = Array.from({ length: 80_000 }, (_, i) => ({ v: String(4500000000 + i) }));
+  const slices = byList({ col: 'EBELN', sources: [{ table: 'EKBE' }] }, () => "MANDT = '300'");
+  const started = Date.now();
+  const out = await slices({ load_id: 'x', client: '300', year: '2025', listSize: 200, windowDays: 7, read: async () => many });
+  assert.equal(out.length, 400);
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+  assert.match(out[0].where, /EBELN IN \('4500000000', '4500000001'/);
+});
+
+test('a key list drops repeated values and asks SQL for DISTINCT ones (a chain has several TDPC20 rows)', async () => {
+  const { byList } = await import('../load/plan.ts');
+  let sql = '';
+  const rows = ['D1', 'D1', 'D1', 'D2', 'D2', 'D3'].map((v) => ({ g: 'C1', v }));
+  const out = await byList({ col: 'DPCNR', by: 'BUKRS', sources: [{ table: 'SAPPCE_TDPC20' }] }, () => "MANDT = '300'")(
+    { load_id: 'x', client: '300', year: '2025', listSize: 2, windowDays: 7, read: async (text) => { sql = text; return rows; } });
+  assert.match(sql, /^SELECT DISTINCT /);
+  assert.deepEqual(out.map((s) => s.label), ['BUKRS C1, DPCNR D1..D2', 'BUKRS C1, DPCNR D3..D3']);
+});
+
+test('chains with several TDPC20 rows load once each when the chain list is cut into small IN lists', async () => {
+  // The first canary on jod-dev failed here: the list held every chain once per TDPC20 row, so a chain sat in two neighbouring lists,
+  // its TDPC21 rows were inserted twice and the RAW key refused the second insert. The shared source has one row per chain, which hid it.
+  const chains = ['E1', 'E2', 'E3', 'E4', 'E5'];
+  for (const d of chains) {
+    for (const n of ['1', '2', '3']) {
+      await put('SAPPCE_TDPC20', { ...chain('C1', d, '20250701'), DCPNR: n });
+      await put('SAPPCE_TDPC21', { MANDT: M, BUKRS: 'C1', DPCNR: d, DCPNR: n, DPNRB: '1', DPNRS: '1' });
+    }
+    await put('SAPPCE_TDPC01', { MANDT: M, BUKRS: 'C1', DPCNR: d });
+  }
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract', listSize: 2 });
+    assert.equal(result.status, 'complete', result.problem);
+    assert.equal((await keys('SAPPCE_TDPC21', result.load_id, 'DPCNR')).length, 16, 'D1 plus 5 chains of 3 rows, each once');
+    assert.equal((await keys('SAPPCE_TDPC01', result.load_id, 'DPCNR')).length, 6, 'D1 plus 5 chain heads, each once');
+  } finally {
+    for (const table of ['SAPPCE_TDPC20', 'SAPPCE_TDPC21', 'SAPPCE_TDPC01']) await db.run(`DELETE FROM SRC_${table} WHERE DPCNR IN (${chains.map((d) => `'${d}'`).join(', ')})`);
+    if (result) await discardLoad(db, result.load_id);
+  }
+});
+
+// A source relation without RAW columns fails before any slice of that table is loaded, naming every missing column.
+test('a source missing entity columns is refused before any rows are inserted', async () => {
+  await db.run('DROP TABLE SRC_T074T');
+  await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').filter((c) => c !== 'KTEXT' && c !== 'LTEXT').join(', ')})`);
+  await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F' });
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_T074T');
+    await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').join(', ')})`);
+    await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
+      { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
+      { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'Column check failed - fix db/raw.cds before loading:\n  T074T: KTEXT, LTEXT');
+  assert.equal((await read('T074T', result.load_id)).length, 0, 'the RAW table is empty');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
+// Every bad table is reported in the one up-front refusal, and no table is loaded first.
+test('missing columns in two tables are reported together before any table loads', async () => {
+  await db.run('DROP TABLE SRC_T074T');
+  await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').filter((c) => c !== 'KTEXT' && c !== 'LTEXT').join(', ')})`);
+  await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F' });
+  await db.run('DROP TABLE SRC_TBSL');
+  await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').filter((c) => c !== 'KOART' && c !== 'XZAHL').join(', ')})`);
+  await put('TBSL', { MANDT: M, BSCHL: '31' });
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_T074T');
+    await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').join(', ')})`);
+    await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
+      { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
+      { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
+    await db.run('DROP TABLE SRC_TBSL');
+    await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').join(', ')})`);
+    await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'Column check failed - fix db/raw.cds before loading:\n  T074T: KTEXT, LTEXT\n  TBSL: KOART, XZAHL');
+  for (const table of rawTables) assert.equal((await read(table, result.load_id)).length, 0, `${table} is empty`);
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
+// A relation that cannot be probed at all is reported with the missing columns of every other table.
+test('a missing relation and missing columns are both named in the one refusal', async () => {
+  await db.run('DROP TABLE SRC_T074T');
+  await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').filter((c) => c !== 'KTEXT' && c !== 'LTEXT').join(', ')})`);
+  await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F' });
+  await db.run('DROP TABLE SRC_TBSL');
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_T074T');
+    await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').join(', ')})`);
+    await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
+      { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
+      { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
+    await db.run('DROP TABLE IF EXISTS SRC_TBSL');
+    await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').join(', ')})`);
+    await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'Column check failed - fix db/raw.cds before loading:\n  T074T: KTEXT, LTEXT\n  TBSL: no such table: SRC_TBSL in: SELECT * FROM SRC_TBSL LIMIT 1');
+  for (const table of rawTables) assert.equal((await read(table, result.load_id)).length, 0, `${table} is empty`);
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
+// An empty source has no row keys, so each expected column is probed and every missing one is named.
+test('an empty source missing entity columns is refused naming every missing column', async () => {
+  await db.run('DROP TABLE SRC_TBSL');
+  await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').filter((c) => c !== 'KOART' && c !== 'XZAHL').join(', ')})`);
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_TBSL');
+    await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').join(', ')})`);
+    await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'Column check failed - fix db/raw.cds before loading:\n  TBSL: KOART, XZAHL');
+  assert.equal((await read('TBSL', result.load_id)).length, 0, 'the RAW table is empty');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
+// Some drivers omit NULL-valued columns from a row's keys; the empty probe must still see the column exists.
+test('a NULL-valued column in the first row is not reported missing', async () => {
+  await db.run('DROP TABLE SRC_TCURX');
+  await db.run(`CREATE TABLE SRC_TCURX (${cols('TCURX').join(', ')})`);
+  await db.run("INSERT INTO SRC_TCURX (CURRKEY, CURRDEC) VALUES ('EUR', NULL)");
+  const noNullKeys = {
+    model: db.model,
+    run: async (...args) => {
+      const rows = await db.run(...args);
+      return typeof args[0] === 'string' && args[0].startsWith('SELECT * FROM SRC_TCURX')
+        ? rows.map((row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)))
+        : rows;
+    },
+    tx: (fn) => db.tx((tx) => fn(tx)),
+  };
+  let result;
+  try {
+    result = await loadFromSource(noNullKeys, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_TCURX');
+    await db.run(`CREATE TABLE SRC_TCURX (${cols('TCURX').join(', ')})`);
+    await put('TCURX', { CURRKEY: 'EUR', CURRDEC: '2' }, { CURRKEY: 'JPY', CURRDEC: '0' });
+  }
+  assert.equal(result.status, 'complete', result.problem);
+  assert.deepEqual(await keys('TCURX', result.load_id, 'CURRKEY'), ['EUR']);
+  assert.equal((await read('TCURX', result.load_id))[0].CURRDEC, null);
+});
+
+test('a canary loads one company, keeps nothing and registers no load', async () => {
+  const result = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'C1' });
+  assert.equal(result.status, 'complete', result.problem);
+  assert.equal(result.canary, true);
+  const bkpf = result.tables.find((t) => t.table === 'BKPF');
+  assert.equal(bkpf.loaded_rows, 2, 'only the two FY2025 documents of C1 (C2 and the 2024 document are not read)');
+  assert.ok(result.tables.find((t) => t.table === 'T001').loaded_rows >= 1);
+  for (const table of rawTables) assert.equal((await read(table, result.load_id)).length, 0, `${table} rows are discarded`);
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'never registered, so no build can use it');
+  const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id: result.load_id }));
+  assert.equal(header.state, 'discarded');
+});
+
+test('a canary for a company that is not in T001 fails, and a bad company code is refused', async () => {
+  const unknown = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'ZZ' });
+  assert.equal(unknown.status, 'failed');
+  assert.match(unknown.problem, /Canary company ZZ is not in T001/);
+  await assert.rejects(loadFromSource(db, { source: 'qas-extract', canaryCompany: "C1' OR '1'='1" }), /canary names one company code/);
+});
+
+test('a canary cut off part-way is never resumable and its rows are removed at start-up', async () => {
+  const { findResumable } = await import('../load/loader.ts');
+  const { discardOrphanLoads } = await import('../load/run-now.ts');
+  let slices = 0;
+  const cut = await loadFromSource(db, { source: 'qas-extract', canaryCompany: 'C1', shouldStop: () => ++slices > 6 });
+  assert.equal(cut.status, 'failed');
+  assert.notEqual(await findResumable(db, { year: '2025', client: '300', source: 'qas-extract' }), cut.load_id);
+  // A kill leaves the header `loading` and the rows in place; the next start removes them.
+  await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ state: 'loading' }).where({ load_id: cut.load_id }));
+  assert.ok((await read('T001', cut.load_id)).length > 0, 'a lock-lost load leaves its rows');
+  assert.ok((await discardOrphanLoads(db)).includes(cut.load_id));
+  assert.equal((await read('T001', cut.load_id)).length, 0);
 });

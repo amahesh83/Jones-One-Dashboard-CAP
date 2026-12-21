@@ -15,6 +15,32 @@ entity LoadLog {
       trimmed_rows: Integer;   // fetched because a slice was wider than the key set, then removed
       status      : String(8) not null;   // ok | failed
       note        : String(500);
+      complete    : Boolean;   // true once every plan of the table has finished: a resumed load keeps such tables and redoes the others
+}
+
+// One row per load attempt, written before the first RAW write. It is what a resume is checked against (same year, client, source
+// and plan) and what keeps a cut-off load from being cleaned up as an orphan while it can still be resumed (24 hours).
+entity LoadHeader {
+  key load_id   : String(36);
+      year      : String(4) not null;
+      client    : String(3) not null;
+      source    : String(20) not null;
+      plan      : String(16) not null;   // short hash of the table order of the plan
+      started_at: Timestamp not null;
+      state     : String(9) not null;    // loading | complete | discarded
+}
+
+// One row per finished slice, written as the load goes (the per-table LoadLog row says only that a table is done).
+// A killed run leaves these behind, so the last row says where it stopped; a running one shows its progress from them.
+entity LoadProgress {
+  key load_id     : String(36);
+  key seq         : Integer;
+      table_name  : String(30) not null;
+      slice_label : String(100);
+      loaded_rows : Integer;   // rows this slice added to RAW (after trimming)
+      seconds     : Decimal(9, 1);
+      rss_mb      : Integer;   // memory of the process (resident set, MB) when the slice finished
+      finished_at : Timestamp not null;
 }
 
 // One row per "run now" (load, build, stage, publish). Admin-started; one at a time (RunLock).
@@ -24,7 +50,14 @@ entity Runs {
       finished_at  : Timestamp;
       requested_by : String(100) not null;
       year         : String(4) not null;
-      status       : String(9) not null;   // running | published | partial | failed
+      status       : String(9) not null;   // queued | running | published | partial | failed | canary (load of one company, nothing built)
+      heartbeat_at : Timestamp;            // beaten about every minute by the process running it; the lock is stale when this is 5 minutes old (load/lock.ts)
+      resume       : Boolean;              // asked for a resume (kept on a queued run until a task claims it)
+      resumed_from : String(36);           // the interrupted run whose load this run carried on (per-table resume)
+      rebuild      : Boolean;              // asked to build again on the newest complete load, no new load (kept on a queued run until a task claims it)
+      measures     : String(200);          // the measures asked for (comma separated); empty = every wired measure
+      owner        : String(100);          // the process that runs it (instance id): a crash handler only fails the runs of its own process
+      loading_id   : String(36);           // set before the load writes anything: the RAW rows to remove if the app dies mid-load
       load_id      : String(36);           // set once the load is complete
       problem      : String(500);
 }
@@ -36,11 +69,40 @@ entity RunMeasures {
       status  : String(20) not null;
       version : Integer;
       problem : String(500);
+      seconds     : Decimal(9, 1);
+      rss_mb      : Integer;   // memory of the process (resident set, MB) when the measure finished
+      peak_rss_mb : Integer;   // highest resident set since the process started, MB
 }
 
-// One row at most: the primary key is the lock. A row older than 12 hours is an abandoned run and may be replaced.
+// Record-level run diagnostics (docs/blank-source-values.md §10 item 2, §11.1 #4, §12): one row per offending
+// record, written in its own transaction after a build rolls back, so a failed build still leaves its records.
+// Every record is stored (no cap here; a STOP offender-list cap is the caller's choice). Keyed by run_id plus a
+// per-run sequence assigned by the writer, so a rebuild (a new run) never doubles the first run's rows.
+entity RunProblems {
+  key run_id            : String(36);
+  key seq               : Integer;
+      measure           : String(32);
+      step              : String(10) not null;   // load | build | stage | publish
+      code              : String(50) not null;   // catalogue code in srv/run-problems.ts
+      outcome           : String(6) not null;    // STOP | LIST | BUCKET
+      company_code      : String(4);
+      table_name        : String(30);
+      field_name        : String(30);
+      document          : String(40);
+      item              : String(20);
+      value             : String(500);
+      amount_document   : Decimal(28, 6);
+      currency_document : String(3);
+      count             : Integer;
+      created_at        : Timestamp not null;
+}
+
+// One row at most: the primary key is the lock. Whether its holder is alive is `Runs.heartbeat_at` of the run behind it (a lock
+// whose run has not beaten for five minutes belongs to a dead process and may be taken over, load/lock.ts). The beat is on the
+// Runs row, not here, because the load's slice transactions touch this row (the fence) and would block a beat on it.
 entity RunLock {
-  key name  : String(10);
-      run_id : String(36) not null;
-      since  : Timestamp not null;
+  key name         : String(10);
+      run_id       : String(36) not null;
+      since        : Timestamp not null;
+      owner        : String(100);
 }

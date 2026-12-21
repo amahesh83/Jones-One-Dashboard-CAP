@@ -43,7 +43,39 @@ async function mockDpc(page, options = {}) {
         return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic snapshot changed' } } });
       }
       const selected = query.get('companies'); const scoped = selected === 'all' ? source : source.filter((row) => selected.split(',').includes(row.company_code));
-      const result = { json: { value: scoped.map((row) => ({ ...row, version: currentVersion })).slice(skip, skip + Number(query.get('$top') ?? 200)) } };
+      // A Rows slice is a server $filter on company_code and currency (Groups only).
+      const filter = query.get('$filter');
+      const filtered = !filter ? scoped : scoped.filter((row) => {
+        const company = /company_code eq '((?:[^']|'')*)'/.exec(filter)?.[1]?.replaceAll("''", "'");
+        const currency = /currency eq '((?:[^']|'')*)'/.exec(filter)?.[1]?.replaceAll("''", "'");
+        return (!company || row.company_code === company) && (!currency || row.currency === currency);
+      });
+      let ordered = filtered;
+      if (options.applyOrder) {
+        const clauses = (query.get('$orderby') ?? '').split(',').filter(Boolean).map((token) => {
+          const [field, ...rest] = token.trim().split(/\s+/);
+          return { field, direction: rest.includes('desc') ? 'desc' : 'asc' };
+        });
+        const numeric = (value) => typeof value === 'number' || /^-?\d+(?:\.\d+)?$/.test(String(value ?? ''));
+        const compare = (leftRow, rightRow, clause) => {
+          const a = leftRow?.[clause.field]; const b = rightRow?.[clause.field];
+          const aMissing = a === null || a === undefined || a === '';
+          const bMissing = b === null || b === undefined || b === '';
+          if (aMissing || bMissing) return aMissing && bMissing ? 0 : (aMissing ? 1 : -1);
+          const compared = numeric(a) && numeric(b)
+            ? (Number(a) === Number(b) ? 0 : (Number(a) < Number(b) ? -1 : 1))
+            : String(a).localeCompare(String(b), 'en', { numeric: true });
+          return clause.direction === 'desc' ? -compared : compared;
+        };
+        ordered = [...filtered].sort((left, right) => {
+          for (const clause of clauses) {
+            const compared = compare(left, right, clause);
+            if (compared !== 0) return compared;
+          }
+          return 0;
+        });
+      }
+      const result = { json: { value: ordered.map((row) => ({ ...row, version: currentVersion })).slice(skip, skip + Number(query.get('$top') ?? 200)) } };
       if (holdPage) { try { return await route.fulfill(result); } catch { return; } }
       return route.fulfill(result);
     }
@@ -61,12 +93,23 @@ async function mockDpc(page, options = {}) {
   return { requests, pendingExport, pendingPage, loadingCoverage };
 }
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function openDpc(page, { companies = ['S001', 'S002'], dates = true } = {}) {
   await page.goto('/'); await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/down-payment-summary'; });
+  await expect(page.getByText('Choose a scope to continue')).toBeVisible();
+  await openScope(page);
   if (!companies.length) await page.getByRole('checkbox', { name: /All companies I can access/ }).check();
   else for (const company of companies) await page.getByRole('checkbox', { name: company, exact: true }).check();
   if (dates) { await page.getByLabel('Posted from').fill('2026-01-01'); await page.getByLabel('Posted to').fill('2026-03-31'); }
-  await page.getByRole('button', { name: 'Show' }).click(); await page.getByRole('button', { name: 'Down Payment Chains', exact: true }).click();
+  await page.getByRole('button', { name: 'Show' }).click();
   await expect(page.getByRole('region', { name: 'Down Payment Chains summary' })).toBeVisible();
 }
 
@@ -75,10 +118,14 @@ const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocume
 test('Coverage and Groups preserve exact windows, measures, diagnostics and version-pinned exports', async ({ page }) => {
   const mock = await mockDpc(page, { holdCoverage: true }); await openDpc(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
-  await mock.loadingCoverage.started; await expect(panel.getByRole('status')).toContainText('Loading Down Payment Chains summary'); mock.loadingCoverage.release();
+  await mock.loadingCoverage.started; await expect(panel.getByRole('status')).toContainText('Checking Down Payment Chains summary'); mock.loadingCoverage.release();
   await expect(panel.getByText('Synthetic summary · source mapping unverified · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/Dashboard dates \(2026-01-01 to 2026-03-31\) are not applied/)).toBeVisible();
-  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11')).toBeVisible();
+  await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
+  // ReportFrame tabs: Overview is active first, and exports live only on the Exports tab.
+  await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'false');
+  await expect(panel.getByRole('group', { name: /Export Down Payment Chains/ })).toHaveCount(0);
   await expect(panel.getByText(/focus each table and use the arrow keys to reach every column/)).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S001 2026-01-01 2026-03-31 2026-01-01 2026-03-31 4 7 13' })).toBeVisible();
   await expect(panel.getByRole('row', { name: 'S002 2026-04-01 2026-06-30 2026-01-01 2026-06-30 4 7 13' })).toBeVisible();
@@ -108,6 +155,8 @@ test('Coverage and Groups preserve exact windows, measures, diagnostics and vers
     }
     expect(await violations(panel)).toEqual([]);
   }
+  await panel.getByRole('tab', { name: 'Exports' }).click();
+  await expect(panel.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
   for (const [entity, label, format] of [['Coverage', 'coverage', 'csv'], ['Coverage', 'coverage', 'xlsx'], ['Groups', 'groups', 'csv'], ['Groups', 'groups', 'xlsx']]) {
     const download = page.waitForEvent('download');
     await panel.getByRole('group', { name: `Export Down Payment Chains ${label}` }).getByRole('button', { name: format === 'csv' ? 'CSV' : 'Excel' }).click();
@@ -116,6 +165,23 @@ test('Coverage and Groups preserve exact windows, measures, diagnostics and vers
   const exports = mock.requests.filter(({ path }) => path.includes('/export'));
   expect(exports).toHaveLength(4);
   for (const { path } of exports) { expect(path).toContain("companies='S001,S002'"); expect(path).toContain('expected_version=11'); expect(path).toMatch(/format='(?:csv|xlsx)'/); expect(path).not.toMatch(/date_from|date_to/); }
+
+  // A chart bar sets a slice and re-queries Groups on the server with $filter;
+  // clearing the slice restores the unfiltered read.
+  await panel.getByRole('tab', { name: 'Overview' }).click();
+  await panel.getByRole('button', { name: /S001 · EUR 100\.000000, Certified this period\. Filter rows/ }).click();
+  await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.locator('.report-frame-slice-chip')).toContainText('S001 · EUR');
+  await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' }).getByRole('row', { name: /S001 EUR/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' }).getByRole('row', { name: /S001 USD/ })).toHaveCount(0);
+  await expect.poll(() => mock.requests.filter(({ query }) => query.get('$filter')).length).toBeGreaterThan(0);
+  const sliced = mock.requests.filter(({ query }) => query.get('$filter')).at(-1);
+  expect(sliced.path.endsWith('/Groups')).toBe(true);
+  expect(sliced.query.get('$filter')).toContain("company_code eq 'S001'");
+  expect(sliced.query.get('$filter')).toContain("currency eq 'EUR'");
+  await panel.getByRole('button', { name: 'Clear slice filter' }).click();
+  await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' }).getByRole('row', { name: /S001 USD/ })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
 });
 
 test('Coverage and Groups use explicit bounded pages pinned to the same version', async ({ page }) => {
@@ -123,6 +189,7 @@ test('Coverage and Groups use explicit bounded pages pinned to the same version'
   const coverage = companies.map((company) => coverageRow(company)); const groups = companies.map((company) => groupRow(company, 'EUR'));
   const mock = await mockDpc(page, { coverage, groups }); await openDpc(page, { companies: [], dates: false });
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('button', { name: 'More coverage' }).click(); await expect(panel.getByRole('row', { name: /C200/ })).toBeVisible();
   await panel.getByRole('button', { name: 'More groups' }).click();
   await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' }).getByRole('row', { name: /C200 EUR/ })).toBeVisible();
@@ -136,16 +203,20 @@ test('Coverage and Groups use explicit bounded pages pinned to the same version'
 test('empty publication and absent groups stay unknown rather than becoming zero', async ({ page }) => {
   const mock = await mockDpc(page, { coverage: [coverageRow('S001')], groups: [] }); await openDpc(page, { companies: ['S001'], dates: false });
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
-  await expect(panel.getByText('Data version 11')).toBeVisible();
+  await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
   await expect(panel.getByText(/No group rows were returned.*does not establish a zero amount/)).toBeVisible();
+  await panel.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('group', { name: 'Export Down Payment Chains groups' })).toBeVisible();
   await page.getByRole('button', { name: 'S001', exact: false }).first().click();
   await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
+  await panel.getByRole('tab', { name: 'Overview' }).click();
   await expect(panel.getByText(/No row version was returned.*publication status and versioned exports are unknown/)).toBeVisible();
   await expect(panel.getByText(/No coverage rows were returned/)).toBeVisible();
   await expect(panel.getByText(/No group rows were returned/)).toBeVisible();
+  await panel.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('group', { name: /Export Down Payment Chains/ })).toHaveCount(0);
+  await expect(panel.getByText(/Exports are available when a row version was returned/)).toBeVisible();
   expect(mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups')).at(-1).query.get('companies')).toBe('S002');
 });
 
@@ -154,7 +225,8 @@ test('409 on the pinned Groups read or export withholds stale values and refresh
   await openDpc(page); const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await panel.getByRole('button', { name: 'Refresh summary' }).click();
-  await expect(panel.getByText('Data version 12')).toBeVisible();
+  await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
+  await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Down Payment Chains groups' }).getByRole('button', { name: 'CSV' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Down Payment Chains/ })).toHaveCount(0);
@@ -165,15 +237,18 @@ test('409 on the pinned Groups read or export withholds stale values and refresh
 test('409 on a later Groups page withholds both summary tables', async ({ page }) => {
   const groups = Array.from({ length: 201 }, (_, i) => groupRow(`C${String(i).padStart(3, '0')}`, 'EUR'));
   await mockDpc(page, { groups, failPage: 'Groups', bumpVersion: true }); await openDpc(page, { companies: [], dates: false });
-  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' }); await panel.getByRole('button', { name: 'More groups' }).click();
+  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await panel.getByRole('button', { name: 'More groups' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Down Payment Chains/ })).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Refresh summary' }).click(); await expect(panel.getByText('Data version 12')).toBeVisible();
+  await panel.getByRole('button', { name: 'Refresh summary' }).click(); await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
 });
 
 test('a late export failure cannot replace a DPC version-conflict refresh state', async ({ page }) => {
   const mock = await mockDpc(page, { holdFirstExport: true, failExport: true }); await openDpc(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+  await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Down Payment Chains coverage' }).getByRole('button', { name: 'CSV' }).click(); await mock.pendingExport.started;
   await panel.getByRole('group', { name: 'Export Down Payment Chains groups' }).getByRole('button', { name: 'CSV' }).click();
   await expect(panel.getByRole('button', { name: 'Refresh summary' })).toBeVisible(); const late = page.waitForResponse((response) => response.url().includes('/exportCoverage('));
@@ -196,11 +271,129 @@ test('changing company scope cancels a pending version-pinned Groups page', asyn
   const coverage = [coverageRow('S002'), ...Array.from({ length: 200 }, (_, i) => coverageRow(`C${String(i).padStart(3, '0')}`))];
   const groups = [groupRow('S002', 'EUR'), ...Array.from({ length: 200 }, (_, i) => groupRow(`C${String(i).padStart(3, '0')}`, 'EUR'))];
   const mock = await mockDpc(page, { coverage, groups, holdPage: true }); await openDpc(page, { companies: [], dates: false });
-  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' }); await panel.getByRole('button', { name: 'More groups' }).click(); await mock.pendingPage.started;
+  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await panel.getByRole('button', { name: 'More groups' }).click(); await mock.pendingPage.started;
   await page.getByRole('button', { name: 'All accessible companies' }).click(); await page.getByRole('checkbox', { name: /All companies I can access/ }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect.poll(() => page.evaluate(() => globalThis.abortedDpc)).toEqual(['200']);
   await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
   await expect(panel.getByRole('row', { name: /S002 EUR/ })).toHaveCount(2);
   await expect(panel.getByRole('row', { name: /C000/ })).toHaveCount(0); mock.pendingPage.release();
+});
+
+test('a group with blank or whitespace-only company or currency does not slice rows', async ({ page }) => {
+  // companies=all so the mock returns the blank-identity groups (the company
+  // scope filter in the mock would otherwise drop a whitespace company).
+  const mock = await mockDpc(page, { groups: [
+    groupRow('S001', 'EUR'),
+    groupRow('   ', 'EUR', { certified_period: '7.000000', certified_running_total: '7.000000' }),
+    groupRow('S001', ' ', { certified_period: '9.000000', certified_running_total: '9.000000' }),
+    groupRow('S001', '', { certified_period: '11.000000', certified_running_total: '11.000000' }),
+  ] });
+  await openDpc(page, { companies: [], dates: false });
+  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+  const blankBars = panel.getByRole('button', { name: /does not filter rows/ });
+  await expect(blankBars).toHaveCount(3);
+  await expect(panel.getByRole('button', { name: /Filter rows by this company and currency/ })).toHaveCount(1);
+  for (let index = 0; index < 3; index += 1) await blankBars.nth(index).click();
+  await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(panel.locator('.report-frame-slice-chip')).toHaveCount(0);
+  await expect(blankBars.first()).toHaveAttribute('aria-pressed', 'false');
+  expect(mock.requests.filter(({ query }) => query.get('$filter'))).toHaveLength(0);
+  await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' }).getByRole('row', { name: /S001 EUR/ })).toBeVisible();
+});
+
+test('visible sort controls default to company A–Z coverage and highest still_to_pay groups with allow-listed $orderby', async ({ page }) => {
+  const coverage = [
+    coverageRow('S002', { chain_rows: 9 }),
+    coverageRow('S001', { chain_rows: 2 }),
+  ];
+  const groups = [
+    groupRow('S002', 'JPY', { still_to_pay: '5.000000', certified_period: '300.000000' }),
+    groupRow('S001', 'EUR', { still_to_pay: '50.000000', certified_period: '10.000000' }),
+    groupRow('S001', 'USD', { still_to_pay: '-1.000000', certified_period: '20.000000' }),
+  ];
+  const mock = await mockDpc(page, { coverage, groups, applyOrder: true });
+  await openDpc(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+  const coverageSelect = panel.getByLabel('Sort coverage rows by');
+  const groupsSelect = panel.getByLabel('Sort group rows by');
+  await expect(coverageSelect).toHaveValue('company_code:asc');
+  await expect(groupsSelect).toHaveValue('still_to_pay:desc');
+  const coverageTable = panel.getByRole('region', { name: 'Down Payment Chains coverage table' });
+  const coverageOrder = () => coverageTable.locator('tbody tr th').allTextContents();
+  await expect.poll(coverageOrder).toEqual(['S001', 'S002']);
+  const amounts = panel.getByRole('region', { name: 'Down Payment Chains amounts table' });
+  const diagnostics = panel.getByRole('region', { name: 'Down Payment Chains reconciliation diagnostics table' });
+  const groupOrder = (table) => table.locator('tbody tr').evaluateAll((rows) => rows.map((row) => `${row.children[0].textContent}|${row.children[1].textContent}`));
+  await expect.poll(() => groupOrder(amounts)).toEqual(['S001|EUR', 'S002|JPY', 'S001|USD']);
+  await expect.poll(() => groupOrder(diagnostics)).toEqual(['S001|EUR', 'S002|JPY', 'S001|USD']);
+  const reads = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
+  expect(reads[0].query.get('$orderby')).toBe('company_code');
+  expect(reads[1].query.get('$orderby')).toBe('still_to_pay desc,company_code,currency');
+
+  const sortRequest = (entity, orderby) => page.waitForResponse((response) => response.url().includes(`/odata/v4/down-payment-chains/${entity}?`)
+    && new URL(response.url()).searchParams.get('$orderby') === orderby);
+  const groupAsc = sortRequest('Groups', 'certified_period,company_code,currency');
+  await groupsSelect.selectOption('certified_period:asc');
+  await groupAsc;
+  await expect.poll(() => groupOrder(amounts)).toEqual(['S001|EUR', 'S001|USD', 'S002|JPY']);
+  const groupAscRead = mock.requests.filter(({ path }) => path.endsWith('/Groups')).at(-1);
+  expect(groupAscRead.query.get('$skip')).toBe('0');
+  expect(groupAscRead.query.get('expected_version')).toBe('11');
+
+  const coverageSort = sortRequest('Coverage', 'chain_rows desc,company_code');
+  await coverageSelect.selectOption('chain_rows:desc');
+  await coverageSort;
+  await expect.poll(coverageOrder).toEqual(['S002', 'S001']);
+  const coverageRead = mock.requests.filter(({ path }) => path.endsWith('/Coverage')).at(-1);
+  expect(coverageRead.query.get('$skip')).toBe('0');
+  expect(coverageRead.query.get('expected_version')).toBeNull();
+
+  const currencySort = sortRequest('Groups', 'currency,company_code');
+  await groupsSelect.selectOption('currency:asc');
+  await currencySort;
+  await expect.poll(() => groupOrder(amounts)).toEqual(['S001|EUR', 'S002|JPY', 'S001|USD']);
+});
+
+test('Down Payment Chains target report shell: back link, question, document currency, coverage, loaded search, figure and Continue exploring', async ({ page }) => {
+  await mockDpc(page);
+  await openDpc(page);
+  const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
+
+  await expect(panel.getByRole('link', { name: /Projects & Margins/ })).toHaveAttribute('href', '#/area/projects');
+  const pin = panel.getByRole('button', { name: 'Pin Down Payment Chains' });
+  await pin.click();
+  await expect(panel.getByRole('button', { name: 'Unpin Down Payment Chains' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'Unpin Down Payment Chains' }).click();
+  await panel.getByRole('button', { name: /Definition/ }).click();
+  const definition = page.getByRole('dialog');
+  await expect(definition.getByText(/source mapping unverified/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close definition' }).click();
+
+  await expect(panel.getByRole('heading', { name: 'How much certified work is still unpaid?' })).toBeVisible();
+  await expect(panel.getByText(/No dashboard date filter · Published data · version 11\./)).toBeVisible();
+  await expect(panel.getByText('Document currency', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Dates not applied')).toBeVisible();
+  await expect(panel.locator('.dpc-figure')).toContainText('3');
+  await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+
+  await panel.getByRole('button', { name: '2 / 2 reporting' }).click();
+  const coverageDialog = page.getByRole('dialog');
+  await expect(coverageDialog.getByText('Report coverage')).toBeVisible();
+  await expect(coverageDialog.getByText(/Period 2026-01-01 to 2026-03-31/).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Close report coverage' }).click();
+
+  const search = panel.getByLabel('Search loaded rows');
+  await search.fill('USD');
+  const amounts = panel.getByRole('region', { name: 'Down Payment Chains amounts table' });
+  await expect(amounts.getByRole('row', { name: /S001 USD/ })).toBeVisible();
+  await expect(amounts.getByRole('row', { name: /S001 EUR/ })).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'Down Payment Chains coverage table' })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(amounts.getByRole('row', { name: /S001 EUR/ })).toBeVisible();
+
+  await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Down Payment Chain List' })).toHaveAttribute('href', '#/report/dpc-chain-list');
 });

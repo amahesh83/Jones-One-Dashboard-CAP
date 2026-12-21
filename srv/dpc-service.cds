@@ -35,13 +35,15 @@ annotate DpcService.Coverage with @(
 annotate DpcService.Groups with @(
   jod.export.measure   : 'down-payment-chains',
   jod.export.view      : 'Down-payment chain totals by company and document currency',
-  jod.export.definition: 'Period amounts and Certified running total are separate. FI reconciliation is diagnostic; missing controls stay unavailable.',
+  jod.export.definition: 'Period amounts and Certified running total are separate. FI reconciliation is diagnostic: the raw FI line and the adjusted view (raw less the listed segments of zeroed chains) are shown, the verdict is judged on the adjusted view, and missing controls stay unavailable.',
   jod.export.file      : 'down-payment-chain-groups',
   jod.export.order     : ['company_code', 'currency'],
   jod.export.columns   : ['company_code', 'currency', 'certified_period', 'certified_running_total', 'awaiting_release',
     'released', 'payable', 'retention_held', 'paid', 'still_to_pay', 'reconciliation_verdict', 'awaiting_ledger',
-    'awaiting_control', 'awaiting_difference', 'awaiting_verdict', 'retention_ledger', 'retention_control',
-    'retention_difference', 'retention_verdict', 'contributing_row_keys']
+    'awaiting_control', 'awaiting_difference', 'awaiting_verdict', 'awaiting_adjustment', 'awaiting_adjusted_control',
+    'awaiting_adjusted_difference', 'awaiting_adjusted_verdict', 'retention_ledger', 'retention_control',
+    'retention_difference', 'retention_verdict', 'retention_adjustment', 'retention_adjusted_control',
+    'retention_adjusted_difference', 'retention_adjusted_verdict', 'contributing_row_keys']
 ) {
   version @jod.number: true;
   company_name @jod.name: true;
@@ -56,9 +58,15 @@ annotate DpcService.Groups with @(
   awaiting_ledger @jod.currency: 'currency';
   awaiting_control @jod.currency: 'currency';
   awaiting_difference @jod.currency: 'currency';
+  awaiting_adjustment @jod.currency: 'currency';
+  awaiting_adjusted_control @jod.currency: 'currency';
+  awaiting_adjusted_difference @jod.currency: 'currency';
   retention_ledger @jod.currency: 'currency';
   retention_control @jod.currency: 'currency';
   retention_difference @jod.currency: 'currency';
+  retention_adjustment @jod.currency: 'currency';
+  retention_adjusted_control @jod.currency: 'currency';
+  retention_adjusted_difference @jod.currency: 'currency';
 };
 
 annotate DpcService.Chains with @(

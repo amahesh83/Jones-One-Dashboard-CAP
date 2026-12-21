@@ -60,6 +60,7 @@ that a `MANDT`/company filter reaches SAP (no Explain Plan yet). Those are step 
 | EKKO key MANDT, EBELN | TST 300 | exists | [TST DD03L notes, pinned to `0446c82`](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L13-L24) |
 | EKKO-BSTYP | TST 300; QAS 300 | exists | [TST DD03L notes](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-tst-first-run.md#L19-L27); [QAS DD03L notes](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-qas-po-pilot.md#L8-L13) |
 | EKKO-BSTYP = F Purchase Order | QAS 300 | meaning | [QAS DD03L notes, pinned to `0446c82`](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/data-dictionary-qas-po-pilot.md#L8-L13) |
+| EKKO-EKGRP, EKKO-ERNAM | TST 300 | exists | SAP metadata export, 2026-12-21 (metadata only; no business rows recorded) |
 | BSIK / BSAK-EBELN, EBELP (PO reference on down-payment lines) | TST 300 | exists | TST `:159` |
 | BSIK / BSAK-UMSKZ A (down payment), F (down-payment request) | TST 300 | meaning | TST `:192-193` |
 
@@ -244,6 +245,26 @@ corrected the `FAGLFLEXA` client field to `RCLNT`.
   [B12 scope rule](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L517-L536),
   [B5/B12 decisions](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/decisions/register.md#L214-L221)).
 
+## Cloud Foundry CLI v8 task output shapes (2026-12-17)
+
+Recorded from documented CF CLI v8 behaviour (Cloud Foundry docs "Running tasks in your apps", the
+CLI `run-task` command source/reference, and a 2024 SAP BTP community example cited in review of
+PR #248), **not** from a live BAS run — the BAS scripts' synthetic `cf` stub is shaped to match this.
+No live BTP access was made for this record.
+
+| Output | Real shape | Consequence for the BAS scripts |
+|---|---|---|
+| `cf run-task <app> --name X ...` | Prints `task name:   X` and a **numeric** `task id:     3` (the task sequence id). There is no GUID / `task guid:` line. | `26-run-task.sh` parses that numeric id from the launch's own output only; nothing is scraped from a whole log that also holds an earlier `cf tasks` snapshot |
+| `cf tasks <app>` | Table rows `id name state start time command`, numeric first column; the start time is **RFC1123** (`Thu, 17 Dec 2026 10:00:00 UTC` - CLI v8.7.9 `command/v7/tasks_command.go` formats it with `t.Format(time.RFC1123)`), never ISO | Rows are matched by exact first column (`awk '$1 == id'`); substring-grepping a numeric id also matches digits inside timestamps and other rows. The start window parses the RFC1123 time to epoch seconds (ISO rows still accepted) - an ISO-only parser never matches a real row |
+| `cf logs <app> --recent` task lines | `<timestamp> [APP/TASK/<task-name>/0] OUT ...`, keyed by task **name**, which is not unique across launches; log timestamps carry their own UTC offset | `26-run-task.sh` launches with a unique name per attempt (`load-next-<UTC timestamp>-<pid>-<random>`); `27`/`21`/`23` scope by the exact `[APP/TASK/<name>/0]` prefix, plus the task row's RFC1123 start time as an epoch window (each log line's offset honoured), so an earlier same-name task's lines are excluded |
+
+## Search record (CF shapes above)
+
+Sources: Cloud Foundry task documentation and CLI v8 `run-task`/`tasks` reference output quoted in
+the PR #248 reviews (comments 7793938708 and 7794639662; the latter cites CLI v8.7.9
+`command/v7/tasks_command.go` `t.Format(time.RFC1123)` for the `cf tasks` start-time shape above).
+Live verification in BAS is still the owner's first real run.
+
 **Search record for this evidence slice:** checked this file first; then the reference commit's
 `docs/metric-definitions.md`, `docs/data-dictionary-tst-first-run.md`,
 `docs/data-dictionary-qas-po-pilot.md`, `docs/operations/tst-2025-source-counts-2026-11-27.md`,
@@ -253,3 +274,50 @@ sections and field/code terms (`BPMNG`, `NETPR`, `PEINH`, `EKBE`, `EKET`, `EKKN`
 `TCURR`). The old repository's `docs/data-dictionary.md` is synthetic only and is not treated as
 SAP proof. No live SAP access was made for this update; only reference records and this project's
 previously recorded evidence were used. No SAP amount reconciliation for these measures was found.
+
+## Source availability checked live, 2026-12-21 (metadata only)
+
+Checked by the owner's own already-signed-in sessions: HANA Database Explorer on `vob-hana-dev`
+(schemas `JOD_PILOT`, `JOD_TESTREF` and the app's HDI container) and the QAS 300 SAP WebGUI
+(`SE16` table display, capped at 200 entries). Only metadata, object names, column names and entry
+counts were read; no business row, amount, vendor or person was recorded. Nothing was written to
+SAP or HANA.
+
+### Source relations in the app's HDI container
+
+`SRC_` source relations exist for exactly the load plan's 22 tables: `BKPF`, `BSAD`, `BSAK`,
+`BSEG`, `BSID`, `BSIK`, `EKBE`, `EKET`, `EKKN`, `EKKO`, `EKPO`, `LFA1`, `RBCO`, `RBKP`, `RSEG`,
+`SAPPCE_TDPC01`, `SAPPCE_TDPC20`, `SAPPCE_TDPC21`, `T001`, `TBSL`, `TCURF`, `TCURX`.
+There is **no** `SRC_EBAN`, `SRC_T024`, `SRC_T052` or `SRC_LFC1`.
+
+### Tables and fields in the `JOD_PILOT` copy
+
+`JOD_PILOT` holds `BKPF`, `BSAK`, `BSIK`, `EBAN`, `EKKO`, `EKPO`, `T001` and `TCURX` (checked
+against a named list; it does not hold `T024`, `T052` or `LFC1`).
+
+| Table | Fields seen (metadata) | Meaning for the measures |
+|---|---|---|
+| `BSIK`, `BSAK` | `ZFBDT`, `ZTERM`, `ZLSPR` | Due-date ageing, payment terms and payment-block fields exist in SAP and in the pilot copy, but are not in this project's RAW model |
+| `EBAN` | `BANFN`, `BNFPO`, `ERDAT`, `ERNAM`, `AFNAM`, `EKGRP`, `PREIS`, `WAERS`, `BEDAT`, `LOEKZ`, `MENGE` | Requisition source exists in the pilot copy; not in the HDI source |
+| `EKKO` | `ERNAM`, `EKGRP`, `AEDAT`, `BEDAT`, `WAERS`, `LOEKZ` | **`EKKO` has no `ERDAT`**: there is no PO creation date. `AEDAT` is the last-change date; `BEDAT` is the document date |
+| `EKPO` | `AFNAM`, `BANFN`, `BNFPO`, `AEDAT`, `EREKZ`, `LOEKZ` | Requester/requisition references exist at item level |
+
+### QAS 300 SAP tables (SE16, display only)
+
+| Table | Finding |
+|---|---|
+| `T052` (payment terms) | Exists; 27 entries (below the 200 display cap) |
+| `T024` (purchasing groups) | Exists; 70 entries (below the 200 display cap) |
+| `LFC1` (vendor balances) | Exists; the selection screen was accepted and named `BUKRS`/`LIFNR`. No rows were read |
+
+### Independent oracle in `JOD_TESTREF`
+
+| Relation | Columns seen |
+|---|---|
+| `EXP_PAYABLES_AGEING` | `BUKRS`, `BASIS`, `CCY`, `BUCKET`, `KIND`, `ITEMS`, `AMOUNT` |
+| `EXP_PEOPLE` | `BUKRS`, `CCY`, `PERIOD`, `PO_DOCS`, `PO_AMOUNT`, `DISTINCT_CREATORS` |
+| `EXP_PR_COUNTS` | `PERIOD`, `PR_DOCS`, `PR_ITEMS`, `DISTINCT_CREATORS`, `DISTINCT_REQUESTERS` |
+| `CTL_PO_COUNTS` | `BUKRS`, `H`, `L` |
+
+These are oracle outputs for validation, not SAP source tables. Their column meanings still need
+to be checked against the oracle SQL before a `jod.load.controls` mapping is written.

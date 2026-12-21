@@ -30,7 +30,7 @@ First matching row wins. Values are from the canonical PO-line v2 ledger. Delive
 | Payment | Net settlement covers invoice and has cash | PAID |
 | Payment | Net settlement covers invoice without cash | SETTLED_WITHOUT_CASH |
 
-A deleted line always retains history as CANCELLED. PO category and state filters come from Committed settings; deleted lines are included even when their state is not selected. Return lines have negative amounts in delivery and invoice status groups.
+A deleted line always retains history as CANCELLED. PO category and state filters come from Committed settings; deleted lines are included even when their state is not selected. Return lines have negative amounts in delivery and invoice status groups. A deleted line's group amount is its signed net (`SG * NET_DOC` in `EXP_LIFECYCLE`), not the consumed value Committed counts for the same line (`CONS_DOC`/`COMMIT_DOC` in `TR_LINE_EXP`); the two measures deliberately carry different amounts for a deleted line. A group whose signed amounts cancel to zero is still reported (lines counted, net zero), never treated as absent.
 
 Payment status uses invoice events only, plus reversals of those invoice events. Credit memos and their reversals do not receive a payment status. A document's status is decided from its full net and settlement; a mixed PO/non-PO invoice shares that status, with its amount reported under each origin. Reversal payments subtract on their own event. A linked down payment is not an invoice settlement and stays in the separate down-payment count.
 
@@ -39,6 +39,13 @@ Both source ledgers must be complete and bounded before statuses are returned. P
 ## Unknown and source limits
 
 `UNKNOWN` is an explicit delivery/invoice status accepted by the vocabulary. The current canonical ledgers require complete progress flags, values, currencies, and source controls, so no producer emits `UNKNOWN` yet. A whole ledger whose completeness cannot be established is rejected/unavailable; a dimension must not be relabelled `NOT_DELIVERED`, `NOT_INVOICED`, or `UNPAID` when its facts are unknown. Payment has no `UNKNOWN` status in the reference vocabulary; incomplete payment publication is unavailable. Services and limits remain `NOT_DELIVERED` if their canonical line has no received value because the current PO-line model has no GR-expected flag; this known source-model limit is not guessed around here.
+
+The stage compares the CORE status groups (and down-payment counts) with the calculated result after
+canonicalizing both sides the same way: field names in lower case, counts as exact safe integers, amounts as
+injective normalized plain decimals (whole and fraction separately, no rounding), codes trimmed, fields in a
+fixed order. A driver that answers a Decimal at the column's nine places, string counts, upper-case field names
+or padded codes therefore cannot read as a different row; a genuinely different count, amount, status or group
+still refuses.
 
 ## Parity
 

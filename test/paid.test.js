@@ -84,3 +84,10 @@ test('unsigned reversal magnitudes and source currency precision are validated b
   const fractionalJpyCredit = { ...fractionalJpyDebit, payment_key: '1700000002', debit_credit: 'H' };
   assert.throws(() => calculatePaid([fractionalJpyDebit, fractionalJpyCredit], precision), /precision/);
 });
+
+test('a duplicate Paid row says which two rules produced it, with codes, flags and dates only', () => {
+  const row = { ...ledger[0], gross_document: '110.000', gross_local: '1100', entry_type: 'CASH_PAYMENT', document_type: 'ZP', reversal: 'N' };
+  const again = { ...row, entry_type: 'CLEARING', payment_date: '2026-02-03' };
+  assert.throws(() => calculatePaid([row, again], precision), (error) =>
+    /^Duplicate Paid row key: company \S+, CASH_PAYMENT on a ZP document, reversal N, dated \S+, and CLEARING on a ZP document, reversal N, dated 2026-02-03; event key is the payment key$/.test(error.message));
+});

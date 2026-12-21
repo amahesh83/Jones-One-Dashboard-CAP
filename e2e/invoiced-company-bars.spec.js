@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
+async function openScope(page) {
+  const scopeButton = page.locator('.scope-summary');
+  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
+  await scopeButton.click();
+  await expect(scopePopover).toBeVisible();
+  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+}
+
 async function companyBarViolations(page) {
   await page.addScriptTag({ content: axe.source });
   return page.locator('.company-bars').evaluate(async (panel) => {
@@ -20,7 +28,8 @@ for (const theme of ['light', 'dark']) {
     await page.goto('/');
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
     await expect(page.getByText('Unaudited management information')).toBeVisible();
-    await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+    await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+    await openScope(page);
     await page.getByLabel('All companies I can access').check();
     await page.getByLabel('Posted from').fill('2026-01-01');
     await page.getByLabel('Posted to').fill('2026-01-31');
@@ -55,7 +64,8 @@ for (const theme of ['light', 'dark']) {
 
 test('Invoiced company bars discard the old company scope when a new scope is applied', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   const firstResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/summary('));
   await page.getByRole('button', { name: 'Show' }).click();
@@ -92,7 +102,8 @@ test('company bars scale signed exact amounts without combining currencies or so
     }),
   }));
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Registered reports' }).getByRole('button', { name: 'Invoiced', exact: true }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await openScope(page);
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 
@@ -100,6 +111,10 @@ test('company bars scale signed exact amounts without combining currencies or so
   await expect(chart.getByRole('heading', { name: 'Document · BHD' })).toBeVisible();
   await expect(chart.getByRole('heading', { name: 'Document · JPY' })).toBeVisible();
   await expect(chart.locator('.company-bar-row')).toHaveCount(3);
+  const firstBar = chart.locator('button.company-bar-row').first();
+  await expect(firstBar).toHaveAttribute('aria-label', /^S001 · PO -9007199254740993\.125 BHD, Document basis, PO source, 1 lines$/);
+  await firstBar.focus();
+  await expect(firstBar).toBeFocused();
   const negative = chart.locator('.company-bar-row').filter({ hasText: 'S001 · PO' }).locator('.company-bar-fill');
   const positive = chart.locator('.company-bar-row').filter({ hasText: 'S001 · No PO' }).locator('.company-bar-fill').first();
   await expect(negative).toHaveClass(/negative/);

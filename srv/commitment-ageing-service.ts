@@ -3,7 +3,8 @@ import { exportRows } from './export.ts';
 import { scopeReads } from './scoped-service.ts';
 
 function oneCompany(value: unknown): boolean {
-  return typeof value === 'string' && /^[A-Za-z0-9]{1,4}$/.test(value);
+  if (typeof value !== 'string' || value.toLowerCase() === 'all') return false;
+  return /^[A-Za-z0-9]{1,4}$/.test(value);
 }
 
 export default class CommitmentAgeingService extends (cds as any).ApplicationService {

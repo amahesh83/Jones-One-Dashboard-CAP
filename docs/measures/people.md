@@ -2,6 +2,19 @@
 
 Status: **synthetic implementation; SAP source mapping unverified; not reconciled to SAP.**
 
+Status (real source): **supported PO header activity is published; creator display is admin-controlled.**
+Today the supported activity is per-company distinct PO header counts on the **document-date basis**
+(`EKKO.BEDAT`, explicitly not a creation date). On the owner's instruction EKKO-ERNAM (creator ID)
+and EKKO-EKGRP (purchasing group) are now loaded into RAW. The admin setting `people.show_creator`
+defaults to false: while off, the creator ID is never returned by the People service or written to
+the published report, and classification counts may still be computed as today. When an admin
+enables it, the People groups show `creator_id`. PR activity, requisition/purchasing-group text
+and creator detail beyond that remain undelivered: `EBAN` (purchase requisitions) and `T024`
+(purchasing-group text) are still missing, and SAP's `EKKO` has no `ERDAT` creation-date column
+(`AEDAT` is last change, `EKKO-BEDAT` is the PO document date). The previous project's D7 privacy
+decision's formal documentation (purpose, retention, DPIA, jurisdictions) is still an owner step
+and is not done by this change; loading EKKO-ERNAM does not complete it.
+
 ## Definition and tooltip
 
 For explicit companies and inclusive creation dates, count PR/PO documents and sum exact
@@ -18,12 +31,71 @@ Tooltip: “PR and PO documents created in the selected period, grouped by techn
 |---|---|---|
 | `company_code`, `document_kind`, `document_key`, `created_on` | Synthetic canonical creator ledger v1 | Scope, PR/PO, duplicate check; key is never returned |
 | `currency_code`, `amount` | Synthetic canonical creator ledger v1 | Exact document-currency amount and grouping |
-| `creator_id` | Synthetic canonical creator ledger v1 | Classification input; never returned |
+| `creator_id` | Synthetic canonical creator ledger v1 | Classification input; hidden by default and returned in People groups only when `people.show_creator` is on |
 | `technicalUsers`, requester-alias targets | Owner identity map | Technical accounts and positive evidence that an ID is a person |
 | technical/business creator keys | A65 owner list | Explicit class; internal input only, excluded from audit |
 
-No SAP table or field is claimed; reference code leaves the creator field (ERNAM or AFNAM)
-unverified (`backend/creator_overview.py:16–21`).
+`EKKO-ERNAM` and `EKKO-EKGRP` availability is recorded in `docs/field-evidence.md` (TST 300 metadata
+export, 2026-12-21); the reference code leaves the creator field (ERNAM or AFNAM) origin unverified
+(`backend/creator_overview.py:16–21`).
+
+## SAP source contract and availability
+
+The source-aware build reads `jod.raw.EKKO`/`EKPO` for the load. `EKKO-ERNAM` and `EKKO-EKGRP`
+are now in the RAW model and load plan; `EBAN` and `T024` are still not loaded. `EKKO` has no
+creation-date field: `EKKO-BEDAT` is the document date and `EKKO-AEDAT` is last change, never
+creation. When creator values are present the PO headers become creator rows on the document-date
+basis; classification counts run as today, while creator IDs are written only when the admin
+enables `people.show_creator` (default false). With the setting off no creator ID is stored in
+CORE or returned by the service.
+
+| Needed for | SAP table-field | Availability in this project's RAW | Approval needed |
+|---|---|---|---|
+| Company scope | `EKKO-BUKRS` | Loaded | None (already in source) |
+| Supported PO activity date basis (document date, not creation) | `EKKO-BEDAT` | Loaded | None for a document-date-labelled PO count |
+| Standard PO eligibility | `EKKO-BSTYP = 'F'` | Loaded | None (existing PO eligibility rule) |
+| Distinct PO header | `EKKO-EBELN` | Loaded | None |
+| PO currency and line value (future amounts) | `EKKO-WAERS`, `EKPO-NETWR`, `EKPO-EBELP` | Loaded | None |
+| Creator ID | `EKKO-ERNAM` | Loaded; hidden by default through `people.show_creator` (off). When on, shown as `creator_id` in People groups; classification counts stay as today. | Owner instructed loading; formal D7 privacy documentation (purpose, retention, DPIA, jurisdictions) remains an owner step. |
+| Purchasing group | `EKKO-EKGRP` | Loaded | Owner instructed loading |
+| Purchasing-group description | `T024` (`EKNAM`) | **Table not loaded** | Owner SAP allow-list addition |
+| Requisition document and item | `EBAN-BANFN`, `EBAN-BNFPO` | **Table `EBAN` not loaded** | Owner SAP allow-list addition |
+| Requisition creation date and creator | `EBAN-ERDAT`, `EBAN-ERNAM` (also `AFNAM` if approved) | **Table `EBAN` not loaded** | Owner SAP allow-list addition **and** D7/DPIA owner approval for personal fields |
+| Requisition value and currency | `EBAN-PREIS`, `EBAN-WAERS` | **Table `EBAN` not loaded** | Owner SAP allow-list addition |
+| Requisition-to-order link (independent PR reconciliation) | `EBAN-EBELN`, `EBAN-EBELP` | **Table `EBAN` not loaded** | Owner SAP allow-list addition |
+
+`EKKO-ERDAT` does not exist in SAP EKKO. `EKKO-AEDAT` is the last-change date, not creation, and is
+never used as one; PO activity stays on the `EKKO-BEDAT` document date.
+
+## Owner steps to unblock
+
+1. Owner adds `EBAN` and `T024` to the source allow-list / load plan (EKKO-ERNAM and EKKO-EKGRP
+   are already loaded on the owner's instruction; owner-only SAP access; TST, QAS or DEV client 300,
+   display/read only, bounded reads per `docs/sap-access.md` and `docs/field-evidence.md`; no PRD
+   and no SAP writes).
+2. Owner/DPO records the formal D7 privacy documentation for `ERNAM`/`AFNAM` creator IDs: purpose,
+   permitted roles, jurisdictions, DPIA/works-council applicability, retention/erasure and approval
+   of the creator list/identity map. This is still an owner step and was not done by loading
+   EKKO-ERNAM; the People creator display is admin-controlled and off by default meanwhile.
+3. Owner runs the normal bounded QAS reload and rebuilds People: creator rows are classified when
+   the identity inputs are supplied and `people.show_creator` is on; the requisition path stays
+   unavailable unless `EBAN` is loaded with `ERDAT`/`ERNAM`.
+
+## Reconciliation
+
+The only control today is the existing per-company PO header count from the PO-count measure
+(`po_headers`). Source-aware People staging builds expected `COVERAGE` markers from those PO counts
+and compares them with CORE `PeopleCoverage.documents` (distinct `EKKO` standard-PO headers on the
+document-date basis). A matching count stages `checked`; a differing count stages `failed` and a
+failed version can never move `jod.mart.Active`. The existing PO-count control (F07 `po_headers`)
+counts distinct `EBELN` over eligible `TR_LINE_EXP` lines (`ACTIVE`/`DELETED`), not distinct `EKKO`
+header rows, so the two populations can differ and the control is a cross-check, not an
+independent `EKKO` extract. No SAP reconciliation is claimed.
+
+There is no independent PR control yet because `EBAN` is not loaded. An independent PR control
+would need `EBAN` loaded (company, `BANFN`/`BNFPO`, an approved creation/posting date basis and
+scope flags), its own per-company requisition header count as source control, and a bounded
+reconciliation to the PR population; People could then stage PO and PR counts side by side.
 
 ## Rules
 
@@ -34,7 +106,7 @@ unverified (`backend/creator_overview.py:16–21`).
 | 3 | Technical comes from the A65 technical list or identity-map technical users. Business comes from the A65 business list or requester-alias targets. Input disagreement in either direction is refused. | `backend/creator_overview.py:151–210` |
 | 4 | Keep unmatched creators separate. Without any technical key, report state, reason and document count only; do not emit zero class figures. | `backend/creator_overview.py:20–38,445–473` |
 | 5 | Group by company, kind, currency and class; add exact decimals only within a group, supporting 80-digit operands and bounded exponents. Parse Decimal-compatible whitespace/Unicode digits and serialize like Python Decimal. Business is a floor; other class totals are exact. | `backend/creator_overview.py:211–237,317–417` |
-| 6 | Creator keys never enter aggregate or audit output. A collision with an output dimension fails closed. | `backend/creator_overview.py:381–427`; `backend/creator_list.py:12–20` |
+| 6 | With `people.show_creator` off (default), creator keys never enter aggregate, published report or audit output; when on, `creator_id` appears only in People groups per admin opt-in. A collision with an output dimension fails closed. | `backend/creator_overview.py:381–427`; `backend/creator_list.py:12–20` |
 
 ## Sign and currency
 
@@ -52,7 +124,7 @@ refuse the split. No SAP reconciliation is claimed.
 ## Open points
 
 - Verify the creator field before real-data use. Owner maintains the list and identity map; real keys and mappings stay out of fixtures and audit.
-- Requester display, release timing, per-person reports, cycle times, fiscal periods, publication and role-restricted serving are out of scope; no technical key means unavailable, not zero.
+- With `people.show_creator` off (default), publication stores only aggregate groups and per-company coverage and returns no creator ID; when on, `creator_id` is shown in People groups. Real creator-source mapping for requisitions, role-restricted serving beyond that, requester display, release timing, per-person reports, cycle times and fiscal periods remain out of scope; no technical key means unavailable, not zero.
 
 ## Reference-sheet correction
 

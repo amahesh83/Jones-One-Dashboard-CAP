@@ -46,3 +46,11 @@ test('a column RAW does not know refuses the whole load', async () => {
   assert.equal((await read('Loads', {})).length, before);
   await assert.rejects(loadSynthetic(db, '../parity'), /Unknown synthetic scenario/);
 });
+
+test('RAW EKKO carries the purchasing group and creator ID columns', () => {
+  const elements = db.model.definitions['jod.raw.EKKO'].elements;
+  assert.equal(elements.EKGRP.type, 'cds.String');
+  assert.equal(elements.EKGRP.length, 3);
+  assert.equal(elements.ERNAM.type, 'cds.String');
+  assert.equal(elements.ERNAM.length, 12);
+});

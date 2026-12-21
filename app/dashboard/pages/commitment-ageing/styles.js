@@ -5,15 +5,12 @@ export default `
 .commitment-ageing-intro p:not(.eyebrow) { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .commitment-ageing-intro .commitment-ageing-synthetic { color: var(--status-text); font-weight: 700; }
 .commitment-ageing-intro strong { color: var(--text); }
-.commitment-ageing-details { margin: 7px 0; color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
-.commitment-ageing-details summary { width: fit-content; color: var(--text); cursor: pointer; font-weight: 600; }
-.commitment-ageing-details p { margin: 6px 0 0; }
 .commitment-ageing-version { margin: 0 0 14px; color: var(--text-muted-strong); font-size: 11px; }
 .commitment-ageing-section { margin: 20px 0 26px; }
 .commitment-ageing-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 9px; }
 .commitment-ageing-section-heading h2 { margin: 0; color: var(--text); font-size: 15px; }
 .commitment-ageing-table-hint { margin: 0 0 7px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
-.commitment-ageing-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
+.commitment-ageing-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; }
 .commitment-ageing-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .commitment-ageing-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .commitment-ageing-table th, .commitment-ageing-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
@@ -46,13 +43,46 @@ export default `
 .commitment-ageing-chart-bar { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
 .commitment-ageing-chart-negative .commitment-ageing-chart-bar { background: var(--amber); }
 .commitment-ageing-chart:focus-within { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+.report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
+.commitment-ageing-chart-bar-button { display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.commitment-ageing-chart-bar-button:hover { text-decoration: underline; }
+.commitment-ageing-slice-note { margin: 0; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
 @media (max-width: 680px) {
   .commitment-ageing-intro p:not(.eyebrow) { font-size: 11px; }
   .commitment-ageing-chart-row { grid-template-columns: 46px minmax(0, 1fr); gap: 5px 8px; }
   .commitment-ageing-chart-amount { grid-column: 1 / -1; text-align: left; }
   .commitment-ageing-section-heading { align-items: flex-start; }
+  .commitment-ageing-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; }
   .commitment-ageing-table { min-width: 900px; font-size: 10px; }
   .commitment-ageing-table th, .commitment-ageing-table td { padding: 7px; }
   .commitment-ageing-exports { gap: 12px; }
 }
+@media (max-width: 1100px) { .commitment-ageing-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
+/* Jones One report target additions */
+.commitment-ageing-intro { display: grid; gap: 4px; max-width: none; margin: 0 0 14px; padding: 11px 14px; border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line)); border-radius: 14px; background: var(--surface-tint); }
+.commitment-ageing-intro p:not(.eyebrow) { margin: 0; }
+.commitment-ageing-intro .commitment-ageing-version { margin: 0; }
+.report-frame-chart-pair > .commitment-ageing-chart { margin: 0; border-radius: 17px; background: var(--panel-solid); }
+.commitment-ageing-header-basis { display: inline-flex; align-items: center; min-width: 0; }
+.commitment-ageing-basis-segmented { flex-wrap: wrap; }
+.commitment-ageing-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.commitment-ageing-filter { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted-strong); font-size: 11px; font-weight: 600; }
+.commitment-ageing-filter select { min-height: 34px; max-width: 100%; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.commitment-ageing-filter select:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+.commitment-ageing-filter select:disabled { opacity: .6; cursor: not-allowed; }
+.commitment-ageing-figure { display: grid; gap: 8px; margin: 0; min-width: 0; color: var(--text); font-size: 12px; line-height: 1.5; }
+.commitment-ageing-figure > p { margin: 0; color: var(--text-muted-strong); }
+.commitment-ageing-figure .commitment-ageing-figure-value { color: var(--text); font-size: 28px; font-weight: 700; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.commitment-ageing-figure-facts { display: grid; gap: 6px; margin: 4px 0 0; }
+.commitment-ageing-figure-facts > div { display: flex; justify-content: space-between; gap: 10px; padding-top: 6px; border-top: 1px solid var(--line); }
+.commitment-ageing-figure-facts dt { color: var(--text-muted-strong); }
+.commitment-ageing-figure-facts dd { margin: 0; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+.commitment-ageing-export-menu { position: relative; }
+.commitment-ageing-export-menu > summary { list-style: none; cursor: pointer; }
+.commitment-ageing-export-menu > summary::-webkit-details-marker { display: none; }
+.commitment-ageing-export-menu > summary::after { content: ' ▾'; font-size: 11px; }
+.commitment-ageing-export-menu[open] > summary::after { content: ' ▴'; }
+.commitment-ageing-export-menu-body { position: absolute; right: 0; z-index: 6; display: grid; gap: 8px; width: min(420px, 86vw); max-height: min(420px, 70vh); overflow: auto; margin-top: 6px; padding: 12px; text-align: left; }
+.report-frame-results-head .report-frame-result-count { min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.report-frame-controls .report-frame-period { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 `;

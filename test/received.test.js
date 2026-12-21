@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { calculateReceivedEvent } from '../srv/measures/received.ts';
+import { calculateReceivedDocument, calculateReceivedEvent } from '../srv/measures/received.ts';
 
 const folder = new URL('../parity/received/', import.meta.url);
 const inputs = JSON.parse(readFileSync(new URL('input/events.json', folder), 'utf8'));
@@ -52,6 +52,21 @@ test('zero BPMNG stays zero even when unrelated fallback amounts or quantities e
   const roundedAwayCredit = calculate(inputs.find(({ id }) => id === 'credit-rounds-to-zero'));
   assert.equal(roundedAwayCredit.amount_document, '0');
   assert.equal(roundedAwayCredit.amount_local, '0');
+});
+
+test('calculateReceivedDocument is the event document leg: same rounding, null currency, validated inputs', () => {
+  const input = { quantity: '1', net_price: '1.005', price_unit: '1', currency_document: 'EUR', currency_decimals, shkzg: 'S' };
+  // The one rounding rule, not a second copy: the document leg equals the event's.
+  assert.equal(calculateReceivedDocument(input), '1.01');
+  assert.equal(calculateReceivedDocument(input), calculateReceivedEvent({ ...input, currency_local: 'EUR' }).amount_document);
+  assert.equal(calculateReceivedDocument({ ...input, shkzg: 'H' }), '-1.01');
+  // No PO currency: no amount can be rounded, and nothing is guessed from the company currency.
+  assert.equal(calculateReceivedDocument({ ...input, currency_document: null, currency_decimals: {} }), null);
+  // BPMNG, NETPR, PEINH and SHKZG are validated even when there is no currency.
+  for (const patch of [{ quantity: '' }, { net_price: '' }, { net_price: '1,5' }, { price_unit: '0' }, { price_unit: '-1' }, { shkzg: '?' }]) {
+    assert.throws(() => calculateReceivedDocument({ ...input, ...patch }), /Received input rejected/);
+    assert.throws(() => calculateReceivedDocument({ ...input, currency_document: null, currency_decimals: {}, ...patch }), /Received input rejected/);
+  }
 });
 
 test('regression: reference valuation differs from old raw WRBTR history amount', () => {

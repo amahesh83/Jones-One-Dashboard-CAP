@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parseCsv } from '../srv/measures/csv.ts';
-import { calculateLifecycle, calculatePaymentStatuses, PAYMENT, PO_LINE_VOCABULARY, UNKNOWN } from '../srv/measures/lifecycle.ts';
+import { calculateLifecycle, calculatePaymentStatuses, calculatePoLineStatuses, PAYMENT, PO_LINE_VOCABULARY, UNKNOWN } from '../srv/measures/lifecycle.ts';
+import { canonicalLifecycleRow, lifecycleRowsMatch } from '../srv/lifecycle-publish.ts';
 
 const json = (url) => JSON.parse(readFileSync(new URL(url, import.meta.url), 'utf8'));
 const csv = (url) => {
@@ -61,6 +62,53 @@ test('4.8 follows independent PO-line precedence and preserves return sign', () 
   assert.equal(returned?.document_net, '70.000'); // other delivered rows plus the -30.000 return
   assert.equal(result.po_line_statuses.every((group) => group.currency === 'BHD' || group.currency === 'EUR'), true);
   assert.deepEqual([...new Set(result.po_line_statuses.map(({ dimension }) => dimension))].sort(), ['DELIVERY', 'INVOICE']);
+});
+
+test('4.8 a deleted line carries its signed net as CANCELLED, not its consumed value', () => {
+  // Row 5000000005 is DELETED with net 50.000 and consumed 0.000. EXP_LIFECYCLE (50-expected-po-side.sql)
+  // groups SG*NET_DOC under CANCELLED, while Committed counts the same line at CONS_DOC; the two must not
+  // be confused. ACTIVE lines are never CANCELLED, so the source's ACTIVE+DELETED sum (CTL_LIFECYCLE)
+  // lands the deleted line alone in this group.
+  const result = calculate();
+  for (const dimension of ['DELIVERY', 'INVOICE']) {
+    const cancelled = result.po_line_statuses.find((group) => group.dimension === dimension &&
+      group.status === 'CANCELLED' && group.company_code === 'S001' && group.currency === 'BHD');
+    assert.deepEqual([cancelled?.line_count, cancelled?.document_net], [1, '50.000'], dimension);
+    assert.deepEqual(cancelled?.row_keys, [['5000000005', '00010']], dimension);
+  }
+});
+
+test('4.8 return lines sign the group amount negative while progress compares unsigned magnitudes', () => {
+  // DELIVERED (S001/PO/BHD): three plain lines (75.000 + 20.000 + 15.000) and two returns
+  // (-30.000, -10.000) = 70.000 over 5 lines. The returns are DELIVERED because their unsigned
+  // received equals their unsigned net; only the group amount carries the return sign.
+  const result = calculate();
+  const delivered = result.po_line_statuses.find((group) => group.dimension === 'DELIVERY' &&
+    group.status === 'DELIVERED' && group.company_code === 'S001' && group.category === 'PO' && group.currency === 'BHD');
+  assert.deepEqual([delivered?.line_count, delivered?.document_net], [5, '70.000']);
+  assert.ok(delivered.row_keys.some(([key]) => key === '5000000008'));
+  assert.ok(delivered.row_keys.some(([key]) => key === '5000000009'));
+});
+
+test('4.8 a status group whose signed nets cancel to zero is still present, never absent', () => {
+  const plain = scenario.rows.find((row) => row.document_key === '5000000006');
+  const returned = { ...plain, document_key: '5000000099', return_item: 'Y' };
+  const rows = [plain, returned];
+  const options = poOptions({
+    companies: ['S001'],
+    controls: [
+      { basis: 'DOCUMENT', company_code: 'S001', currency: 'BHD', count: 2, total: '40.000' },
+      { basis: 'LOCAL', company_code: 'S001', currency: 'JPY', count: 2, total: '4000' },
+    ],
+    progress_controls: [
+      { basis: 'DOCUMENT', company_code: 'S001', currency: 'BHD', received: '40.000', invoiced: '50.000' },
+      { basis: 'LOCAL', company_code: 'S001', currency: 'JPY', received: '4000', invoiced: '5000' },
+    ],
+  });
+  const groups = calculatePoLineStatuses(rows, options);
+  assert.deepEqual(groups.map(({ dimension, status, line_count, document_net }) =>
+    [dimension, status, line_count, document_net]),
+  [['DELIVERY', 'DELIVERED', 2, '0.000'], ['INVOICE', 'INVOICED', 2, '0.000']]);
 });
 
 test('4.8 PO lifecycle accepts canonical currency precision through nine places', () => {
@@ -229,4 +277,38 @@ test('4.8 applies invoice-date bounds to documents and payment-date bounds to do
     { ...invoiceOptions, date_from: '2026-01-16', date_to: '2026-01-16' }, paymentRows, paymentOptions, ['S001']);
   assert.deepEqual(downPaymentDate.groups, []);
   assert.deepEqual(downPaymentDate.down_payments, [{ company_code: 'S001', count: 1 }]);
+});
+
+test('stage canonicalization reads equivalent CORE row shapes as the calculated rows, value for value', () => {
+  const group = { group_kind: 'PO_LINE', company_code: 'S001', category: 'PO', dimension: 'DELIVERY',
+    status: 'PARTIALLY_DELIVERED', currency: 'BHD', line_count: 5, document_net: '70.000' };
+  const hana = { LOAD_ID: 'abc', DOCUMENT_NET: '70.000000000', LINE_COUNT: '5', CURRENCY: 'BHD ',
+    STATUS: 'PARTIALLY_DELIVERED  ', DIMENSION: 'DELIVERY ', CATEGORY: ' PO', COMPANY_CODE: 'S001  ', GROUP_KIND: 'PO_LINE' };
+  assert.equal(lifecycleRowsMatch([hana], [group]), true);
+  assert.deepEqual(canonicalLifecycleRow(hana), canonicalLifecycleRow(group));
+  assert.equal(lifecycleRowsMatch([{ ...hana, DOCUMENT_NET: 70 }], [{ ...group, document_net: 70 }]), true);
+  const down = { COMPANY_CODE: 'S002 ', COUNT: '3', LOAD_ID: 'abc' };
+  assert.equal(lifecycleRowsMatch([down], [{ company_code: 'S002', count: 3 }]), true);
+  // Canonicalization is not a weakening: a different count, amount or status still differs.
+  assert.equal(lifecycleRowsMatch([{ ...hana, LINE_COUNT: '6' }], [group]), false);
+  assert.equal(lifecycleRowsMatch([{ ...hana, DOCUMENT_NET: '70.000000001' }], [group]), false);
+  assert.equal(lifecycleRowsMatch([{ ...hana, STATUS: 'DELIVERED' }], [group]), false);
+  // Blank or malformed counts are invalid markers, never zero or null; two distinct invalids never match.
+  for (const blank of ['', '   ', null, undefined]) {
+    assert.equal(lifecycleRowsMatch([{ ...group, line_count: blank }], [group]), false, `${String(blank)} is not zero`);
+  }
+  assert.equal(lifecycleRowsMatch([{ ...group, line_count: 'abc' }], [{ ...group, line_count: 'def' }]), false);
+  assert.equal(lifecycleRowsMatch([{ ...group, line_count: 1.5 }], [{ ...group, line_count: '1.5' }]), false);
+  // Decimal canonicalization keeps whole and fraction digits distinct: amounts below 1 never alias.
+  for (const [left, right] of [
+    ['0.001', '0.1'], ['0.01', '0.1'], ['0.000000001', '0.1'],
+    ['-0.001', '-0.1'], ['-0.001', '0.001'], [70.0000000001, '70'],
+  ]) {
+    assert.equal(lifecycleRowsMatch([{ ...group, document_net: left }], [{ ...group, document_net: right }]),
+      false, `${left} is not ${right}`);
+  }
+  assert.equal(lifecycleRowsMatch([{ ...group, document_net: 1e-9 }], [{ ...group, document_net: '0.000000001' }]), true);
+  assert.equal(lifecycleRowsMatch([{ ...group, document_net: '-0.0' }], [{ ...group, document_net: '0' }]), true);
+  // Keys differing only by case never silently overwrite each other (last-wins): a collision is invalid.
+  assert.equal(lifecycleRowsMatch([{ ...hana, company_code: 'S001' }], [group]), false);
 });

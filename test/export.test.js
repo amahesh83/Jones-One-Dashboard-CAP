@@ -78,6 +78,18 @@ test('XLSX: a rows sheet and an "About this export" sheet', async () => {
   assert.ok(files['xl/worksheets/sheet2.xml'].includes('unaudited management information'));
 });
 
+test('exported files carry no-store headers so browsers and proxies keep no copy', async () => {
+  for (const format of ['csv', 'xlsx']) {
+    const { status, headers } = await exportAs('bob', `companies='all',format='${format}',expected_version=1`);
+    assert.equal(status, 200, format);
+    assert.match(headers.get('cache-control') ?? '', /\bno-store\b/, format);
+    assert.match(headers.get('cache-control') ?? '', /\bprivate\b/, format);
+    assert.equal(headers.get('pragma'), 'no-cache', format);
+    assert.equal(headers.get('expires'), '0', format);
+    assert.match(headers.get('content-disposition') ?? '', /attachment;.*jod_invoiced_v1\./, format);
+  }
+});
+
 test('the file holds only the caller\'s companies', async () => {
   const { rows } = parts((await csv('alice')).body);
   assert.equal(rows.length, 4);
@@ -168,6 +180,17 @@ test('each export is recorded with its count and filter hash', async () => {
   assert.match(rows[0].filter_hash, /^[0-9a-f]{64}$/);
   assert.equal(rows[0].filter_hash, rows[1].filter_hash);
   assert.notEqual(rows[0].filter_hash, rows[2].filter_hash);
+});
+
+test('expected_version must be a positive integer; only a genuine live mismatch is 409', async () => {
+  for (const version of [-1, 0]) {
+    const invalid = await exportAs('bob', `companies='all',format='csv',expected_version=${version}`);
+    assert.equal(invalid.status, 400, `expected_version=${version}`);
+    assert.match(invalid.body.error.message, /expected_version/);
+  }
+  const stale = await exportAs('bob', "companies='all',format='csv',expected_version=2");
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error.code, 'VersionChanged');
 });
 
 test('another version than the one on screen is 409, with no file', async () => {

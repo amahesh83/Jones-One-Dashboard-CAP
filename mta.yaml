@@ -18,6 +18,8 @@ modules:
       buildpack: nodejs_buildpack
       memory: 512M
       disk-quota: 1024M
+      # ONE instance on purpose: a run lives inside this process and start-up recovery assumes no other instance is running one.
+      instances: 1
     build-parameters:
       builder: npm-ci
     provides:
@@ -35,6 +37,13 @@ modules:
       buildpack: nodejs_buildpack
     requires:
       - name: jod-db
+        properties:
+          TARGET_CONTAINER: ~{hdi-service-name}
+      - name: jod-qas-grantor
+        group: SERVICE_REPLACEMENTS
+        properties:
+          key: jod-qas-grantor
+          service: ~{grantor-service-name}
 
   - name: jod-approuter
     type: approuter.nodejs
@@ -63,6 +72,16 @@ resources:
     parameters:
       service: hana
       service-plan: hdi-shared
+    properties:
+      hdi-service-name: ${service-name}
+  # Grantor for the source read access (step 2.1). Created by the owner with `cf cups` before the
+  # deploy, never by this file: see docs/runbooks/app-container-source-access.md.
+  - name: jod-qas-grantor
+    type: org.cloudfoundry.existing-service
+    parameters:
+      service-name: jod-qas-grantor
+    properties:
+      grantor-service-name: ${service-name}
   - name: jod-uaa
     type: org.cloudfoundry.managed-service
     requires:

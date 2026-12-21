@@ -1,75 +1,247 @@
+import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
+import { ReportRows } from '../../report-rows.jsx';
+import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
+import { UnpublishedStatus } from '../../report-status.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { request, text } from '../../api.js';
+import styles from './styles.js';
 
+// Open Commitment inside ReportFrame: the company/basis/currency chart and the
+// shared Rows table on Overview, the full paged table on Rows, and the exports
+// on their own tab. The chart's snapshot Groups read and its version pinning
+// stay unchanged; the table reads paged Groups through the shared component,
+// pinned to the version already on screen. A chart bar or quick chip is a
+// server-side $filter slice on the Groups fields company_code, basis, currency
+// and category, pinned to that version; clearing it re-queries the unfiltered
+// groups. No figure is summed or converted in the browser: bars scale within
+// one company, basis and currency series, and every exact amount is labelled.
 const SERVICE = 'odata/v4/open-commitment/';
-const PAGE_SIZE = 200;
-const COLUMNS = ['version', 'company_code', 'category', 'basis', 'currency', 'open_commitment', 'line_count'];
-const ORDER = ['company_code', 'basis', 'currency', 'category'];
+const OPEN_COMMITMENT_NOTES = notesFor('open-commitment');
+const SNAPSHOT_PAGE_SIZE = 200;
+const SNAPSHOT_ORDER = ['company_code', 'basis', 'currency', 'category'];
+const SELECT_FIELDS = ['version', 'company_code', 'category', 'basis', 'currency', 'open_commitment', 'line_count'];
+const SLICE_KEYS = ['company_code', 'basis', 'currency', 'category'];
 
-function groupsUrl(companies, skip, version) {
-  const expected = version === null ? '' : `&expected_version=${version}`;
-  return `${SERVICE}Groups?companies=${encodeURIComponent(companies)}${expected}`
-    + `&$select=${COLUMNS.join(',')}&$orderby=${ORDER.join(',')}&$top=${PAGE_SIZE}&$skip=${skip}`;
+const GROUP_COLUMNS = [
+  { key: 'company_code', label: 'Company' },
+  { key: 'category', label: 'Category' },
+  { key: 'basis', label: 'Basis' },
+  { key: 'currency', label: 'Currency' },
+  { key: 'open_commitment', label: 'Open commitment', amount: true },
+  { key: 'line_count', label: 'Lines', amount: true },
+];
+
+// Server-side sort allow-list: only Groups columns, with the key columns as a
+// stable tie-break so equal amounts never shuffle between pages.
+const GROUPS_SORT = {
+  allowed: GROUP_COLUMNS.map(({ key }) => key),
+  tieBreakers: ['company_code', 'basis', 'currency', 'category'],
+  defaultField: 'open_commitment',
+  defaultDirection: 'desc',
+  fieldTypes: { open_commitment: 'amount', line_count: 'count' },
+  labels: Object.fromEntries(GROUP_COLUMNS.map(({ key, label }) => [key, label])),
+};
+
+const GROUPS_FILTER_HINT = 'Company, basis, currency and category are the only Groups dimensions filtered here, '
+  + 'and every value is sent to the server as an allow-listed $filter predicate. '
+  + 'Open Commitment has no date dimension, so no date filter applies.';
+
+function snapshotUrl(companies) {
+  return `${SERVICE}Groups?companies=${encodeURIComponent(companies)}`
+    + `&$select=${SELECT_FIELDS.join(',')}&$orderby=${SNAPSHOT_ORDER.join(',')}`
+    + `&$top=${SNAPSHOT_PAGE_SIZE}&$skip=0`;
 }
 
-async function readGroups(companies, skip, version, signal) {
-  const response = await fetch(groupsUrl(companies, skip, version), { signal });
+async function readSnapshot(companies, signal) {
+  const response = await fetch(snapshotUrl(companies), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
       status: response.status, code: body.error?.code,
     });
   }
-  const { value = [] } = await response.json();
-  const rowVersion = version ?? value[0]?.version ?? null;
+  const body = await response.json();
+  const value = Array.isArray(body?.value) ? body.value : [];
+  const rowVersion = value[0]?.version ?? null;
   if (value.some((group) => group.version !== rowVersion)) {
     throw Object.assign(new Error('The service returned groups from different versions.'), { code: 'VersionChanged' });
   }
-  return { groups: value, version: rowVersion, more: value.length === PAGE_SIZE };
+  return { groups: value, version: rowVersion, more: value.length === SNAPSHOT_PAGE_SIZE };
 }
 
-function scrollTableWithKeyboard(event) {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-  event.preventDefault();
-  event.currentTarget.scrollLeft += event.key === 'ArrowRight'
-    ? Math.round(event.currentTarget.clientWidth * 0.8)
-    : -Math.round(event.currentTarget.clientWidth * 0.8);
+function sliceLabelFor(slice) {
+  return SLICE_KEYS.map((key) => slice[key]).filter(Boolean).join(' · ');
 }
 
-function GroupsTable({ groups }) {
-  if (!groups.length) {
-    return <p role="status" className="open-commitment-status">No Open Commitment groups were returned for this company scope.</p>;
+// Quick chip options come from the applied scope and the snapshot rows (plus
+// any applied slice value), so every filter value is an allow-listed Groups
+// value. Only Groups' own fields are offered.
+function groupsFilterFields(view, data, slice) {
+  const companies = new Set();
+  if (view.companies !== 'all') {
+    String(view.companies).split(',').filter(Boolean).forEach((code) => companies.add(code));
   }
-  return (
-    <>
-      <p className="open-commitment-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
-      <div className="open-commitment-table-wrap" role="region" aria-label="Open Commitment groups table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
-        <table className="open-commitment-table">
-          <caption className="visually-hidden">Open Commitment groups as returned by the service</caption>
-          <thead><tr>
-            <th scope="col">Company</th><th scope="col">Category</th><th scope="col">Basis</th>
-            <th scope="col">Currency</th><th scope="col">Open commitment</th><th scope="col">Lines</th>
-          </tr></thead>
-          <tbody>{groups.map((group) => (
-            <tr key={`${group.company_code}|${group.category}|${group.basis}|${group.currency}`}>
-              <th scope="row">{group.company_code}</th><td>{group.category}</td><td>{group.basis}</td>
-              <td>{group.currency}</td><td className="amount">{group.open_commitment}</td>
-              <td className="amount">{group.line_count}</td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
-    </>
-  );
+  const currencies = new Set();
+  const categories = new Set();
+  for (const group of data?.groups ?? []) {
+    if (group.company_code) companies.add(group.company_code);
+    if (group.currency) currencies.add(group.currency);
+    if (group.category) categories.add(group.category);
+  }
+  if (slice?.company_code) companies.add(slice.company_code);
+  if (slice?.currency) currencies.add(slice.currency);
+  if (slice?.category) categories.add(slice.category);
+  return [
+    {
+      key: 'company_code',
+      label: 'Company',
+      options: [...companies].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z0-9]{1,4}$/.test(value),
+      predicate: (value) => `company_code eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'basis',
+      label: 'Basis',
+      options: [{ value: 'DOCUMENT', label: 'Document' }, { value: 'LOCAL', label: 'Local' }],
+      test: (value) => value === 'DOCUMENT' || value === 'LOCAL',
+      predicate: (value) => `basis eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'currency',
+      label: 'Currency',
+      options: [...currencies].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z]{3}$/.test(value),
+      predicate: (value) => `currency eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'category',
+      label: 'Category',
+      options: [...categories].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Za-z0-9_ .-]{1,24}$/.test(value),
+      predicate: (value) => `category eq ${odataLiteral(value)}`,
+    },
+  ];
 }
 
-function Exports({ companies, version, onError }) {
+function parseAmountUnits(value) {
+  const match = /^(-?)([0-9]+)(?:[.]([0-9]{1,6}))?$/.exec(String(value));
+  if (!match) return null;
+  const magnitude = BigInt(match[2]) * 1000000n + BigInt((match[3] ?? '').padEnd(6, '0'));
+  return match[1] === '-' ? -magnitude : magnitude;
+}
+
+function absolute(value) {
+  return value < 0n ? -value : value;
+}
+
+function percentWidth(value, maximum) {
+  if (value === 0n || maximum === 0n) return '0%';
+  const hundredths = (absolute(value) * 10000n) / maximum;
+  return String(hundredths / 100n) + '.' + String(hundredths % 100n).padStart(2, '0') + '%';
+}
+
+// The service orders company_code, basis and currency before category; a key
+// change closes the preceding series, as on Commitment Ageing.
+function companySeries(rows) {
+  const grouped = [];
+  for (const row of rows) {
+    const key = JSON.stringify([row.company_code, row.basis, row.currency]);
+    let series = grouped[grouped.length - 1];
+    if (!series || series.key !== key) {
+      series = { key, company_code: row.company_code, basis: row.basis, currency: row.currency, rows: [] };
+      grouped.push(series);
+    }
+    series.rows.push(row);
+  }
+  return grouped;
+}
+
+function CompanyChart({ groups, more, version, onSlice }) {
+  if (version === null) return null;
+  if (!groups.length) {
+    return <section className="open-commitment-chart" aria-label="Open commitment chart">
+      <h2 className="open-commitment-chart-title">Open commitment by company</h2>
+      <p role="status">No groups were returned; no chart is drawn and no zero amount is inferred.</p>
+    </section>;
+  }
+
+  const allSeries = companySeries(groups);
+  const incomplete = more ? allSeries.pop() : null;
+  const preview = allSeries.slice(0, 6);
+  const beyondPreview = allSeries.length > preview.length;
+  return <section className="open-commitment-chart" aria-label="Open commitment chart">
+    <h2 className="open-commitment-chart-title">Open commitment by company</h2>
+    <div className="legend open-commitment-chart-legend" aria-label="Bar colours">
+      <div><span className="dot" aria-hidden="true" />Open commitment</div>
+      <div><span className="dot" aria-hidden="true" />Negative amount</div>
+    </div>
+    <p className="open-commitment-chart-note">Version {version}. Showing up to six complete company, basis and currency series from the currently loaded Groups rows. Bars compare categories within one currency only; each series uses its own relative scale, and the exact signed amount and line count appear beside every bar. Exact values for every loaded group are in the table below; unrequested rows are not represented.</p>
+    {incomplete && <p className="open-commitment-chart-note">The final loaded series is omitted while more Groups may exist, because it could continue on the next page.</p>}
+    {beyondPreview && <p className="open-commitment-chart-note">Additional complete loaded series are omitted from this compact preview and remain in the exact table.</p>}
+    {!preview.length && <p role="status">No complete series is shown yet. Load more Groups to determine the final series boundary.</p>}
+    <div className="open-commitment-chart-series-list">
+      {preview.map((series) => {
+        const values = series.rows.map((row) => parseAmountUnits(row.open_commitment));
+        if (values.some((value) => value === null)) {
+          return <p key={series.key} role="status">Chart unavailable for one series because a returned amount is not an exact decimal string.</p>;
+        }
+        const maximum = values.reduce((largest, value) => absolute(value) > largest ? absolute(value) : largest, 0n);
+        const label = [series.company_code, series.basis, series.currency].join(' · ');
+        return <figure className="open-commitment-chart-series" key={series.key}>
+          <figcaption>{label}</figcaption>
+          <ul>{series.rows.map((row, index) => {
+            const units = values[index];
+            const ariaLabel = `Filter rows: ${series.company_code}, ${series.basis} basis, ${series.currency}, ${row.category} category, open commitment ${row.open_commitment} ${series.currency}, ${row.line_count} lines. Filter rows by this company, basis, currency and category.`;
+            return (
+              <li className="open-commitment-chart-row" key={row.category}>
+                <span className="open-commitment-chart-category">{row.category}</span>
+                <button
+                  type="button"
+                  className="open-commitment-chart-bar-button"
+                  aria-label={ariaLabel}
+                  title={ariaLabel}
+                  onClick={() => onSlice({
+                    company_code: series.company_code,
+                    basis: series.basis,
+                    currency: series.currency,
+                    category: row.category,
+                    label: `${series.company_code} · ${series.basis} · ${series.currency} · ${row.category}`,
+                  })}
+                >
+                  <span className="open-commitment-chart-track" aria-hidden="true">
+                    <span
+                      className={`open-commitment-chart-bar${units < 0n ? ' negative' : ''}`}
+                      style={{ width: percentWidth(units, maximum), minWidth: units === 0n ? '0px' : '1px' }}
+                    />
+                  </span>
+                </button>
+                <span className="open-commitment-chart-amount">{row.open_commitment} {row.currency}</span>
+              </li>
+            );
+          })}</ul>
+        </figure>;
+      })}
+    </div>
+  </section>;
+}
+
+function Exports({ companies, version, generationRef, onError }) {
   async function download(format) {
+    const startedGeneration = generationRef.current;
     try {
       const response = await request(`${SERVICE}exportGroups(companies=${text(companies)},format='${format}',expected_version=${version})`);
-      await save(response, `jod_open-commitment_v${version}.${format}`);
+      if (generationRef.current !== startedGeneration) return;
+      const blob = await response.blob();
+      if (generationRef.current !== startedGeneration) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `jod_open-commitment_v${version}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
     } catch (failure) {
-      onError(failure);
+      if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return (
@@ -83,17 +255,22 @@ function Exports({ companies, version, onError }) {
 function Page({ view }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [reload, setReload] = useState(0);
+  const [tab, setTab] = useState('overview');
+  const [slice, setSlice] = useState(null);
+  const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, GROUPS_SORT));
   const controllerRef = useRef(null);
+  const generationRef = useRef(0);
+  const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
 
   useEffect(() => {
+    generationRef.current += 1;
     const controller = new AbortController();
     controllerRef.current = controller;
     setData(null);
     setError(null);
-    setLoadingMore(false);
-    readGroups(view.companies, 0, null, controller.signal).then((result) => {
+    setSlice(null);
+    readSnapshot(view.companies, controller.signal).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) setError(failure);
@@ -103,66 +280,189 @@ function Page({ view }) {
       if (controllerRef.current === controller) controllerRef.current = null;
     };
   }, [view, reload]);
+  useEffect(() => () => { generationRef.current += 1; }, []);
 
-  async function loadMore() {
-    const controller = controllerRef.current;
-    if (!data?.more || loadingMore || !controller || controller.signal.aborted) return;
-    setLoadingMore(true);
-    setError(null);
-    try {
-      const next = await readGroups(view.companies, data.groups.length, data.version, controller.signal);
-      if (!controller.signal.aborted) {
-        setData((current) => current && current.version === next.version
-          ? { ...current, groups: [...current.groups, ...next.groups], more: next.more }
-          : current);
-      }
-    } catch (failure) {
-      if (!controller.signal.aborted) {
-        setError(failure);
-        if (failure.code === 'VersionChanged') {
-          setData(null);
-          controller.abort();
-        }
-      }
-    } finally {
-      if (!controller.signal.aborted) setLoadingMore(false);
-    }
+  function refreshReport() {
+    generationRef.current += 1;
+    setSlice(null);
+    setReload((value) => value + 1);
   }
 
-  function handleError(failure) {
-    setError(failure);
-    if (failure.code === 'VersionChanged') {
+  function handleError(failure, startedGeneration = generationRef.current) {
+    if (startedGeneration !== generationRef.current) return;
+    if (failure?.status === 409 || failure?.code === 'VersionChanged') {
+      generationRef.current += 1;
       controllerRef.current?.abort();
       setData(null);
     }
+    setError(failure);
+  }
+
+  function applySlice(partial) {
+    if (data?.version === null || data?.version === undefined) return;
+    setSlice({ ...partial, version: data.version, companies: view.companies });
+    setTab('rows');
+  }
+
+  function onSliceChange(next) {
+    if (!next) {
+      setSlice(null);
+      return;
+    }
+    if (data?.version === null || data?.version === undefined) return;
+    const normalized = { ...next, version: data.version, companies: view.companies };
+    setSlice({ ...normalized, label: normalized.label ?? sliceLabelFor(normalized) });
+  }
+
+  // Quick chips edit the same slice dimensions the chart bars set, so the
+  // chip bar and the Rows query stay one applied state pinned to the version.
+  function applyRowFilters(nextFilters) {
+    const clean = sanitizeFilters(nextFilters, filterFields);
+    const picked = {};
+    for (const key of SLICE_KEYS) if (clean[key]) picked[key] = clean[key];
+    if (!Object.keys(picked).length) {
+      setSlice(null);
+      return;
+    }
+    if (data?.version === null || data?.version === undefined) return;
+    setSlice({ ...picked, version: data.version, companies: view.companies, label: sliceLabelFor(picked) });
+  }
+
+  function clearRowFilters() {
+    setSlice(null);
+  }
+
+  const filterFields = groupsFilterFields(view, data, effectiveSlice);
+  const tableVersion = effectiveSlice?.version ?? data?.version ?? null;
+  const appliedFilters = {
+    company_code: effectiveSlice?.company_code ?? '',
+    basis: effectiveSlice?.basis ?? '',
+    currency: effectiveSlice?.currency ?? '',
+    category: effectiveSlice?.category ?? '',
+  };
+
+  function renderRows(paged) {
+    if (!data || tableVersion === null) return null;
+    return (
+      <ReportRows
+        key={`${view.companies}|${tableVersion}`}
+        ariaLabel="Rows"
+        heading="Rows"
+        tableLabel="Open Commitment groups table"
+        tableClassName="plain-table open-commitment-table"
+        columns={GROUP_COLUMNS}
+        rowKey={(row) => `${row.company_code}|${row.category}|${row.basis}|${row.currency}`}
+        service={SERVICE}
+        entity="Groups"
+        params={[
+          ['companies', view.companies],
+          ['expected_version', tableVersion],
+          ['$select', SELECT_FIELDS.join(',')],
+        ]}
+        filterFields={filterFields}
+        filters={appliedFilters}
+        onApplyFilters={applyRowFilters}
+        onClearFilters={clearRowFilters}
+        filterHint={GROUPS_FILTER_HINT}
+        showFilters={paged}
+        sortSpec={GROUPS_SORT}
+        sort={rowsSort}
+        onSortChange={setRowsSort}
+        paged={paged}
+        emptyMessage={effectiveSlice
+          ? 'No Open Commitment groups match this slice.'
+          : 'No Open Commitment groups were returned for this company scope.'}
+        loadingMessage={effectiveSlice ? 'Loading filtered groups…' : 'Loading Open Commitment groups…'}
+        errorMessage="Open Commitment groups could not be loaded"
+        onRefresh={refreshReport}
+        onShowAllRows={paged ? undefined : () => setTab('rows')}
+      />
+    );
   }
 
   const versionChanged = error?.code === 'VersionChanged';
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  return (
-    <section className="open-commitment" aria-label="Open Commitment report">
-      <div className="open-commitment-intro">
-        <p className="eyebrow">PURCHASE ORDERS</p>
-        <p className="open-commitment-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
-        <p>The global dashboard date range does not filter these groups.</p>
-        <p>Applied company scope: <strong>{appliedCompanies}</strong></p>
-      </div>
-      {error && <p role="alert" className="open-commitment-error">
-        {versionChanged ? 'The data version changed while this report was loading or exporting. Previous values are withheld. ' : `Open Commitment groups could not be loaded: ${error.message}. `}
-        {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
-      </p>}
-      {!data && !error && <p role="status" className="open-commitment-status">Loading Open Commitment groups…</p>}
-      {data && <>
-        <p className="open-commitment-version">{data.version === null ? 'No group version was returned for this scope.' : `Data version ${data.version}`}</p>
-        <GroupsTable groups={data.groups} />
-        {data.more && <button className="open-commitment-more" type="button" onClick={loadMore} disabled={loadingMore}>
-          {loadingMore ? 'Loading groups…' : 'More groups'}
-        </button>}
-        {loadingMore && <p role="status" className="open-commitment-status">Loading more Open Commitment groups…</p>}
-        {data.version !== null && <Exports companies={view.companies} version={data.version} onError={handleError} />}
-      </>}
+  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="open-commitment-error">
+    {versionChanged ? 'The data version changed while this report was loading or exporting. Previous values are withheld. ' : `Open Commitment groups could not be loaded: ${error.message}. `}
+    {versionChanged && <button type="button" onClick={refreshReport}>Refresh report</button>}
+  </p>;
+  const scopeBar = (
+    <section className="open-commitment-intro" aria-label="Applied scope">
+      <p className="open-commitment-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
+      <p>The global dashboard date range does not filter these groups.</p>
+      <p>Applied company scope: <strong>{appliedCompanies}</strong></p>
+      {data && <p className="open-commitment-version">{data.version === null ? 'No group version was returned for this scope.' : `Data version ${data.version}`}</p>}
     </section>
+  );
+  const loadingStatus = !data && !error && <p role="status" className="open-commitment-status">Loading Open Commitment groups…</p>;
+  const noGroupsStatus = <p role="status" className="open-commitment-status">No Open Commitment groups were returned for this company scope.</p>;
+  const overview = (
+    <>
+      {status}
+      {loadingStatus}
+      {data && <>
+        <CompanyChart groups={data.groups} more={data.more} version={data.version}
+          onSlice={(partial) => applySlice(partial)} />
+        {tableVersion === null ? noGroupsStatus : <>
+          <p className="open-commitment-table-hint">Showing the first loaded page of groups; the Rows tab shows the full paged table.</p>
+          {renderRows(false)}
+        </>}
+      </>}
+    </>
+  );
+  const rowsPanel = (
+    <>
+      {status}
+      {loadingStatus}
+      {data && (tableVersion === null ? noGroupsStatus : renderRows(true))}
+    </>
+  );
+  const exportsPanel = (
+    <>
+      {status}
+      {loadingStatus}
+      {data?.version !== null && data?.version !== undefined && <>
+        <p className="open-commitment-table-hint">Exports cover the full company scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <Exports companies={view.companies} version={data.version} generationRef={generationRef} onError={handleError} />
+      </>}
+      {data && data.version === null && <p role="status" className="open-commitment-status">Exports are available when a group version is returned for this scope.</p>}
+    </>
+  );
+
+  return (
+    <>
+      <style>{styles}</style>
+      <ReportFrame
+        ariaLabel="Open Commitment report"
+        eyebrow="Procurement / report"
+        definition={OPEN_COMMITMENT_NOTES.definition}
+        question="What value is still outstanding?"
+        calculation={calculationLines(OPEN_COMMITMENT_NOTES)}
+        scopeBar={scopeBar}
+        headline={(
+          <span className="txt">
+            <span className="cap">Open commitment</span>
+            <span className="big">—</span>
+            <span className="cap">Figures stay separate by company, basis, currency and category in the groups below; no combined total is calculated.</span>
+          </span>
+        )}
+        tab={tab}
+        onTabChange={setTab}
+        slice={effectiveSlice}
+        onSliceChange={onSliceChange}
+        sliceLabel={effectiveSlice?.label ?? (effectiveSlice ? sliceLabelFor(effectiveSlice) : undefined)}
+        filterBar={effectiveSlice ? (
+          <span className="open-commitment-slice-note">Rows are filtered on the server by company, basis, currency and category.</span>
+        ) : null}
+        overview={overview}
+        rows={rowsPanel}
+        exports={exportsPanel}
+        footNote={data && data.version !== null
+          ? <>Source: OpenCommitmentService · Coverage: the applied company scope · Version {data.version} · Read only · subject to reconciliation</>
+          : 'Source: OpenCommitmentService · Coverage: the applied company scope · Read only · subject to reconciliation'}
+      />
+    </>
   );
 }
 
-export default { id: 'open-commitment', title: 'Open Commitment', order: 30, Page };
+export default { id: 'open-commitment', title: 'Open Commitment', order: 30, area: 'procurement', kind: 'report', Page };

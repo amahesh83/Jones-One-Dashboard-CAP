@@ -4,8 +4,11 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { parseCsv } from '../srv/measures/csv.ts';
-import { buildLifecycle } from '../srv/core-lifecycle.ts';
+import { buildLifecycle, buildLifecycleFromLoad } from '../srv/core-lifecycle.ts';
+import { openLedgerInput } from '../srv/core-open-commitment.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
 import { publishLifecycle, stageLifecycle } from '../srv/lifecycle-publish.ts';
+import { loadSynthetic } from '../load/synthetic.ts';
 import { grant, startServer } from './server.js';
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
@@ -120,6 +123,89 @@ test('lifecycle refuses invoices from a company without independently declared p
   await assert.rejects(buildLifecycle(app.db, load_id, scenario.rows, poOptions, rows, options, paymentRows, paymentOptions), /coverage/);
   const groups = await app.db.run(cds.ql.SELECT.from('jod.core.LifecycleStatusGroups').where({ load_id }));
   assert.equal(groups.length, 0);
+});
+
+test('an all-listed lifecycle population stages and publishes; an unexplained empty status set still refuses', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'committed');
+  // Every PO line is listed (unknown category): no valued status group and no source status group.
+  await app.db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BSTYP: 'X' }).where({ load_id }));
+  const result = await buildLifecycleFromLoad(app.db, load_id, '2026', { controls: [], progress_controls: [] }, []);
+  assert.deepEqual([result.po_line_statuses.length, result.empty_explained], [0, true]);
+  const staged = await stageLifecycle(app.db, load_id, result);
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  await publishLifecycle(app.db, staged.version);
+
+  // The same empty status set without the all-listed explanation is still refused at the stage.
+  const other = await loadSynthetic(app.db, 'committed');
+  const refused = await stageLifecycle(app.db, other, { po_line_statuses: [], payment_statuses: [], down_payments: [] });
+  assert.deepEqual([refused.status, refused.problem], ['failed', 'No control totals from the source']);
+});
+
+test('a valued ledger with no selected status refuses at the build, not only at the stage', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await loadSynthetic(app.db, 'committed');
+  // Valued lines, but all of them contracts: no selected PO line, so the status set is empty and no listing explains it.
+  await app.db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BSTYP: 'K' }).where({ load_id }));
+  const { rows, base } = await openLedgerInput(app.db, load_id, '2026');
+  assert.ok(rows.length > 0, 'the ledger is not empty');
+  // The net and progress controls are worked out from those rows, so only the empty status set is under test.
+  const sums = new Map();
+  const add = (basis, row, currency, net, received, invoiced) => {
+    const key = [basis, row.company_code, currency].join('\0');
+    const group = sums.get(key) ?? { basis, company_code: row.company_code, currency, count: 0,
+      total: parseDecimal('0'), received: parseDecimal('0'), invoiced: parseDecimal('0') };
+    group.count += 1; group.total = addDecimal(group.total, parseDecimal(net));
+    group.received = addDecimal(group.received, parseDecimal(received)); group.invoiced = addDecimal(group.invoiced, parseDecimal(invoiced));
+    sums.set(key, group);
+  };
+  for (const row of rows) {
+    add('DOCUMENT', row, row.currency_document, row.net_document, row.received_document, row.invoiced_document);
+    add('LOCAL', row, row.currency_local, row.net_local, row.received_local, row.invoiced_local);
+  }
+  const fixed = (value, currency) => toFixedDecimal(value, base.currency_decimals[currency]);
+  const controls = [...sums.values()].map((group) => ({ basis: group.basis, company_code: group.company_code,
+    currency: group.currency, count: group.count, total: fixed(group.total, group.currency) }));
+  const progress_controls = [...sums.values()].map((group) => ({ basis: group.basis, company_code: group.company_code,
+    currency: group.currency, received: fixed(group.received, group.currency), invoiced: fixed(group.invoiced, group.currency) }));
+  await assert.rejects(buildLifecycleFromLoad(app.db, load_id, '2026', { controls, progress_controls }, []),
+    /No lifecycle statuses from the source/);
+});
+
+// A driver read-back shape: upper-case column names, counts as strings, decimal amounts at the CORE
+// column's nine places, codes padded, fields reordered. The stage must compare value for value, never
+// by the raw representation a driver happens to return.
+function hanaShapedDb(db) {
+  return {
+    run: async (...args) => {
+      const rows = await db.run(...args);
+      if (!Array.isArray(rows) || !/LifecycleStatusGroups|LifecycleDownPayments/.test(JSON.stringify(args[0] ?? ''))) return rows;
+      return rows.map((row) => Object.fromEntries(Object.entries(row).reverse().map(([key, value]) => [
+        key.toUpperCase(),
+        key === 'load_id' ? value
+          : key === 'line_count' || key === 'count' ? String(value)
+            : key === 'document_net' ? Number(value).toFixed(9)
+              : typeof value === 'string' ? `${value}  ` : value,
+      ])));
+    },
+    tx: (...args) => db.tx(...args),
+  };
+}
+
+test('lifecycle staging accepts equivalent driver-shaped CORE read-backs (upper-case keys, padded codes, string counts and 9-place amounts)', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const load_id = await seedLoad(app.db);
+  const expected = await build(app.db, load_id);
+  const staged = await stageLifecycle(hanaShapedDb(app.db), load_id, expected);
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  await publishLifecycle(app.db, staged.version);
+  const rows = await app.db.run(cds.ql.SELECT.from('jod.mart.LifecycleStatusGroups').where({ version: staged.version }));
+  assert.ok(rows.length > 0);
+  const downPayments = await app.db.run(cds.ql.SELECT.from('jod.mart.LifecycleDownPayments').where({ version: staged.version }));
+  assert.deepEqual(downPayments.map(({ company_code, count }) => [company_code, Number(count)]), [['S001', 1]]);
 });
 
 test('lifecycle staging rejects status groups that differ from the calculated result', async (t) => {

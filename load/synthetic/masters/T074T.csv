@@ -1,0 +1,7 @@
+MANDT,SPRAS,KOART,SHBKZ,KTEXT,LTEXT
+300,E,K,F,Request F,Synthetic vendor down payment request
+300,E,K,A,Down payment A,Synthetic vendor down payment
+300,E,K,M,Clearing M,Synthetic vendor down payment clearing
+300,E,D,F,Request F,Synthetic customer down payment request
+300,E,D,A,Down payment A,Synthetic customer down payment
+100,E,K,F,Other client F,Synthetic other client vendor request

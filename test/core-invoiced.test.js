@@ -121,10 +121,39 @@ test('mixed-vendor documents, other PO categories and foreign-currency RBCO line
   }
 });
 
-test('a load with an empty posting date is refused and writes nothing', async () => {
+test('a load with an empty posting date is listed as period unknown, not refused', async () => {
   const load_id = await loadSynthetic(db, 'refused');
-  await assert.rejects(buildInvoiced(db, load_id), /posting date/);
+  const { exceptions } = await buildInvoiced(db, load_id);
+  assert.deepEqual(exceptions.map((e) => [e.code, e.record.field_name]), [['blank_mandatory_date', 'BUDAT']]);
   assert.deepEqual([await lines(load_id), await notes(load_id)], [[], []]);
+});
+
+test('an RBCO line with a blank invoice currency is listed unvalued, never treated as a foreign or company currency', async () => {
+  const load_id = await loadSynthetic(db, 'non-po');
+  await db.run(cds.ql.UPDATE('jod.raw.RBKP').set({ WAERS: '' }).where({ load_id, MANDT: '300', BELNR: '5100000009' }));
+  const { exceptions } = await buildInvoiced(db, load_id);
+  const listedRows = exceptions.filter((e) => e.code === 'blank_document_currency' && e.record.table_name === 'RBCO/RBKP');
+  assert.equal(listedRows.length, 2, 'one per RBCO line of the document');
+  // No header currency: the document currency is unknown and RBCO-WRBTR is never assumed to be the company currency.
+  for (const listed of listedRows) {
+    assert.equal(listed.record.document, 'MM-2025-5100000009', 'the MM source document key, as every other Invoiced exception');
+    assert.equal(listed.record.amount_document, undefined, 'no amount is invented');
+    assert.equal(listed.record.currency_document, undefined);
+    assert.deepEqual(listed.contributions.map((c) => [c.basis, c.period ?? null, c.currency]), [['UNVALUED', '2025-05', 'XXX']]);
+  }
+  assert.equal((await lines(load_id)).some((row) => row.document_key === 'MM-2025-5100000009'), false, 'never counted');
+});
+
+test('an RBCO blank amount or unknown debit/credit indicator on a blank-currency document stops with a named problem', async () => {
+  for (const [label, values, check] of [
+    ['WRBTR', { WRBTR: null }, (error) => error.code === 'blank_amount_text' && error.records[0].field_name === 'WRBTR'],
+    ['SHKZG', { SHKZG: '' }, (error) => error.code === 'unknown_code' && error.records[0].field_name === 'SHKZG'],
+  ]) {
+    const load_id = await loadSynthetic(db, 'non-po');
+    await db.run(cds.ql.UPDATE('jod.raw.RBKP').set({ WAERS: '' }).where({ load_id, MANDT: '300', BELNR: '5100000009' }));
+    await db.run(cds.ql.UPDATE('jod.raw.RBCO').set(values).where({ load_id, MANDT: '300', BELNR: '5100000009', BUZEI: '000001', COBL_NR: '0001' }));
+    await assert.rejects(buildInvoiced(db, load_id), check, label);
+  }
 });
 
 // 5100000001 has PO history receipts and an RBCO line. Without its RSEG rows it would count twice.
@@ -134,10 +163,23 @@ test('an invoice that would count as both PO-based and non-PO is refused', async
   ), /both PO-based and non-PO/);
 });
 
-test('a G/L invoice of a company without a currency in T001 is refused', async () => {
+test('a G/L invoice of a company without a currency in T001 is refused with the named problem', async () => {
   await assert.rejects(built('non-po', (load_id) =>
     db.run(cds.ql.DELETE.from('jod.raw.T001').where({ load_id, BUKRS: 'S003' }))
-  ), /Company without a currency in T001/);
+  ), (error) => error.code === 'company_currency_missing' && error.records[0].company_code === 'S003' && error.records[0].field_name === 'WAERS');
+});
+
+test('an all-spaces company currency in T001 is the named missing problem, not a bare TCURX error', async () => {
+  await assert.rejects(built('non-po', (load_id) =>
+    db.run(cds.ql.UPDATE('jod.raw.T001').set({ WAERS: '   ' }).where({ load_id, BUKRS: 'S003' }))
+  ), (error) => error.code === 'company_currency_missing' && error.records[0].company_code === 'S003' && error.records[0].field_name === 'WAERS');
+});
+
+test('a present but unusable company currency in T001 is malformed, never reported as missing', async () => {
+  await assert.rejects(built('non-po', (load_id) =>
+    db.run(cds.ql.UPDATE('jod.raw.T001').set({ WAERS: 'EU' }).where({ load_id, BUKRS: 'S003' }))
+  ), (error) => error.code === 'malformed_value' && error.records[0].company_code === 'S003'
+    && error.records[0].field_name === 'WAERS' && error.records[0].value === 'EU');
 });
 
 test('an item that is both open and cleared is refused', async () => {

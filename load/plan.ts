@@ -18,6 +18,9 @@ export interface Plan {
   /** Rows that a slice fetched only because it was wider than the key set are removed with this predicate (on RAW). */
   keep?: (c: Ctx) => string;
   slices: (c: Ctx) => Promise<Slice[]>;
+  /** A table that cannot be empty when this parent table (loaded earlier in the same load) has rows: the load fails if it ends up empty.
+   *  It stops a keyed child from passing the count check with 0 = 0 after slicing on nothing. */
+  needs?: string;
 }
 
 export interface Ctx {
@@ -25,11 +28,14 @@ export interface Ctx {
   client: string;
   year: string;
   /** Reads RAW of this load (never the source). */
-  read: (sql: string) => Promise<Record<string, unknown>[]>;
+  /** Reads RAW with SQL text; `columns` are the lower-case aliases the caller needs (see load/sql.ts: a missing one is an error). */
+  read: (sql: string, columns: string[]) => Promise<Record<string, unknown>[]>;
   /** Largest number of key values in one IN list. */
   listSize: number;
   /** Days of posting dates in one EKBE slice. */
   windowDays: number;
+  /** Canary load: only this company code, and only the first month of EKBE. A dry run of every code path on a small part of the data. */
+  company?: string;
 }
 
 const VALUE = /^[A-Za-z0-9]+$/;
@@ -39,7 +45,19 @@ export function lit(value: unknown): string {
   if (!VALUE.test(text)) throw new Error(`Key value is not plain letters and digits: ${JSON.stringify(text).slice(0, 40)}`);
   return `'${text}'`;
 }
+/** Raise this whenever the planner's slice rules change in a way that makes a half-finished load unsafe to carry on. It is part of the
+ *  load-plan signature, so a load cut off by an older planner (for example the first HANA run, whose key slices were all 'undefined') can
+ *  never be resumed. */
+export const PLANNER_VERSION = 2;
 export const rawTable = (table: string): string => `jod_raw_${table}`;
+
+/** A key value read back from RAW. A missing one (a column the read did not return) must stop the load: `String(undefined)` is the text
+ *  "undefined", which passes `lit` and would make every later slice filter on a key that matches nothing (found on the first HANA run). */
+export function keyValue(row: Record<string, unknown>, column: string): string {
+  const value = row[column];
+  if (value === undefined || value === null) throw new Error(`The planner read a row without column ${column}: refusing to build slices from it`);
+  return String(value);
+}
 
 const mandt = (c: Ctx): string => `MANDT = ${lit(c.client)}`;
 const mandtYear = (c: Ctx): string => `${mandt(c)} AND GJAHR = ${lit(c.year)}`;
@@ -56,17 +74,20 @@ export function byKeys(parent: { table: string; where?: (c: Ctx) => string }, ke
     const make = async (lens: (number | undefined)[]): Promise<Slice[]> => {
       const expr = (k: Key, i: number): string => lens[i] ? `SUBSTR(${k.col}, 1, ${lens[i]})` : k.col;
       const rows = await c.read(`SELECT DISTINCT ${keys.map((k, i) => `${expr(k, i)} AS k${i}`).join(', ')} FROM ${rawTable(parent.table)} ` +
-        `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} ORDER BY ${keys.map((_, i) => `k${i}`).join(', ')}`);
+        `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} ORDER BY ${keys.map((_, i) => `k${i}`).join(', ')}`, keys.map((_, i) => `k${i}`));
       return rows.map((row) => {
-        const values = keys.map((_, i) => String(row[`k${i}`]));
+        const values = keys.map((_, i) => keyValue(row, `k${i}`));
         const where = [base(c), ...keys.map((k, i) => (lens[i] ? `${k.col} LIKE '${lit(values[i]).slice(1, -1)}%'` : `${k.col} = ${lit(values[i])}`))].join(' AND ');
         const last = keys.length - 1;
         const split = lens[last] && lens[last]! < 10 ? async () => {
           const deeper = [...lens]; deeper[last] = lens[last]! + 1;
           const again = await c.read(`SELECT DISTINCT SUBSTR(${keys[last].col}, 1, ${deeper[last]}) AS k FROM ${rawTable(parent.table)} ` +
-            `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} AND SUBSTR(${keys[last].col}, 1, ${lens[last]}) = ${lit(values[last])} ORDER BY k`);
-          return again.map((r) => ({ label: `${keys[last].col} ${r.k}`,
-            where: [base(c), ...keys.slice(0, last).map((k, i) => `${k.col} = ${lit(values[i])}`), `${keys[last].col} LIKE '${lit(r.k).slice(1, -1)}%'`].join(' AND ') }));
+            `WHERE ${mine(c)}${parent.where ? ` AND ${parent.where(c)}` : ''} AND SUBSTR(${keys[last].col}, 1, ${lens[last]}) = ${lit(values[last])} ORDER BY k`, ['k']);
+          return again.map((r) => {
+            const next = keyValue(r, 'k');
+            return { label: `${keys[last].col} ${next}`,
+              where: [base(c), ...keys.slice(0, last).map((k, i) => `${k.col} = ${lit(values[i])}`), `${keys[last].col} LIKE '${lit(next).slice(1, -1)}%'`].join(' AND ') };
+          });
         } : undefined;
         return { label: keys.map((k, i) => `${k.col} ${values[i]}`).join(' '), where, split };
       });
@@ -99,14 +120,20 @@ export function byList(
   return async (c: Ctx): Promise<Slice[]> => {
     const cols = spec.by ? `${spec.by} AS g, ${spec.col} AS v` : `${spec.col} AS v`;
     const union = spec.sources.map((s) => `SELECT ${cols} FROM ${rawTable(s.table)} WHERE ${mine(c)}${s.where ? ` AND ${s.where(c)}` : ''}`).join(' UNION ');
-    const rows = await c.read(`SELECT g2.${spec.by ? 'g, g2.' : ''}v FROM (${union}) g2 WHERE g2.v <> ''` +
-      `${spec.notIn ? ` AND g2.v NOT IN (SELECT ${spec.col} FROM ${rawTable(spec.notIn)} WHERE ${mine(c)})` : ''} ORDER BY ${spec.by ? 'g2.g, ' : ''}g2.v`);
-    const groups = new Map<string, string[]>();
+    // DISTINCT matters: with one source there is no UNION to remove repeats, and a chain has several TDPC20 rows (a PO has several EKBE rows), so the same
+    // key would sit in two neighbouring lists, the rows would load twice and the second INSERT would break the RAW key (canary on jod-dev, 15 Dec).
+    const rows = await c.read(`SELECT DISTINCT g2.${spec.by ? 'g, g2.' : ''}v FROM (${union}) g2 WHERE g2.v <> ''` +
+      `${spec.notIn ? ` AND g2.v NOT IN (SELECT ${spec.col} FROM ${rawTable(spec.notIn)} WHERE ${mine(c)})` : ''} ORDER BY ${spec.by ? 'g2.g, ' : ''}g2.v`, spec.by ? ['g', 'v'] : ['v']);
+    const groups = new Map<string, Set<string>>();
     for (const row of rows) {
-      const key = spec.by ? String(row.g) : '';
-      groups.set(key, [...(groups.get(key) ?? []), String(row.v)]);
+      const key = spec.by ? keyValue(row, 'g') : '';
+      // add, never `[...old, x]`: copying the list for every row is quadratic (about 66,000 PO numbers = billions of copies, and the
+      // first HANA run's app was killed out of memory, exit 137, right after reading that list).
+      const value = keyValue(row, 'v');
+      const set = groups.get(key);
+      if (set) set.add(value); else groups.set(key, new Set([value]));   // a Set keeps the first-seen order, which is the sorted order, and drops repeats
     }
-    return [...groups].flatMap(([by, values]) => slicesOf(c, spec.by ? by : null, values));
+    return [...groups].flatMap(([by, values]) => slicesOf(c, spec.by ? by : null, [...values]));
   };
 }
 
@@ -126,14 +153,16 @@ export function byWindows(col: string, base: (c: Ctx) => string) {
         return [window(from, mid), window(mid + 86_400_000, to)];
       } : undefined,
     });
-    const out: Slice[] = [{ label: `${col} before ${c.year}`, where: `${base(c)} AND ${col} < '${c.year}0101'` }];
-    for (let from = first; from <= last; from += c.windowDays * 86_400_000) out.push(window(from, Math.min(last, from + (c.windowDays - 1) * 86_400_000)));
-    out.push({ label: `${col} after ${c.year}`, where: `${base(c)} AND ${col} > '${c.year}1231'` });
+    // A canary reads the first 31 days of the year only (every kind of slice still runs, on a small part of the data).
+    const end = c.company ? Math.min(last, first + 30 * 86_400_000) : last;
+    const out: Slice[] = c.company ? [] : [{ label: `${col} before ${c.year}`, where: `${base(c)} AND ${col} < '${c.year}0101'` }];
+    for (let from = first; from <= end; from += c.windowDays * 86_400_000) out.push(window(from, Math.min(end, from + (c.windowDays - 1) * 86_400_000)));
+    if (!c.company) out.push({ label: `${col} after ${c.year}`, where: `${base(c)} AND ${col} > '${c.year}1231'` });
     return out;
   };
 }
 
-const companies = { table: 'T001' };
+const companies = { table: 'T001', where: (c: Ctx): string => (c.company ? `BUKRS = ${lit(c.company)}` : '1 = 1') };
 const yearPos = (c: Ctx): string => dateRange('BEDAT', c);
 const eachCompany = (base: (c: Ctx) => string) => byKeys(companies, [{ col: 'BUKRS' }], base);
 
@@ -143,13 +172,18 @@ export const PLANS: Plan[] = [
   { table: 'TCURX', slices: whole(() => '1 = 1') }, // client-independent: SAP's TCURX has no MANDT
   { table: 'TCURF', slices: whole(mandt) },
   { table: 'TBSL', slices: whole(mandt) },
+  { table: 'T074T', slices: whole(mandt) },
   { table: 'BKPF', slices: eachCompany(mandtYear) },
-  { table: 'BSEG', slices: byKeys({ table: 'BKPF', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BUKRS' }, { col: 'BELNR', len: 6 }], mandtYear) },
+  { table: 'BSEG', needs: 'BKPF', slices: byKeys({ table: 'BKPF', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BUKRS' }, { col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'RBKP', slices: eachCompany(mandtYear) },
-  { table: 'RSEG', slices: byKeys({ table: 'RBKP', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BELNR', len: 6 }], mandtYear) },
+  { table: 'RSEG', needs: 'RBKP', slices: byKeys({ table: 'RBKP', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'RBCO', slices: byKeys({ table: 'RBKP', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'BSIK', slices: eachCompany(mandtYear) },
   { table: 'BSAK', slices: eachCompany(mandtYear) },
+  { table: 'BSID', slices: eachCompany(mandtYear) },
+  { table: 'BSAD', slices: eachCompany(mandtYear) },
+  // Material document items by material document year (MJAHR; MSEG has no posting date, BUDAT is on MKPF).
+  { table: 'MSEG', slices: whole((c) => `${mandt(c)} AND MJAHR = ${lit(c.year)}`) },
   { table: 'SAPPCE_TDPC20', slices: eachCompany((c) => `${mandt(c)} AND ${dateRange('PSTNG_DATE', c)}`) },
   // Exact chain keys from the loaded TDPC20 rows: the pilot's 100-chain blocks fetched five times what it kept.
   { table: 'SAPPCE_TDPC21', slices: byList({ col: 'DPCNR', by: 'BUKRS', sources: [{ table: 'SAPPCE_TDPC20' }] }, mandt) },
@@ -163,6 +197,7 @@ export const PLANS: Plan[] = [
   ...['EKPO', 'EKKN', 'EKET'].flatMap((table): Plan[] => [
     {
       table,
+      ...(table === 'EKPO' ? { needs: 'EKKO' } : {}),
       keep: (c) => `EBELN IN (SELECT EBELN FROM ${rawTable('EKKO')} WHERE ${mine(c)} AND ${yearPos(c)})`,
       slices: byKeys({ table: 'EKKO', where: yearPos }, [{ col: 'EBELN', len: 7 }], mandt),
     },

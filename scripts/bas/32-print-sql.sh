@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# JOD-MENU: Debug | Print the SQL for reading a run in Database Explorer
+# Database Explorer is in your browser, not here: copy these into it. Replace [CONTAINER_SCHEMA] and [RUN_ID].
+# Table names are CAP's usual mapping (unverified until listed, see end-to-end-test-day.md).
+set -uo pipefail
+cat <<'SQL'
+-- 1. Latest load, one row per table
+SELECT TABLE_NAME, STATUS, SECONDS, SLICES, RETRIES, SOURCE_ROWS, LOADED_ROWS, TRIMMED_ROWS, NOTE
+FROM "[CONTAINER_SCHEMA]"."JOD_LOAD_LOADLOG"
+WHERE LOAD_ID = (SELECT LOAD_ID FROM "[CONTAINER_SCHEMA]"."JOD_LOAD_LOADLOG" ORDER BY STARTED_AT DESC LIMIT 1)
+ORDER BY STARTED_AT;
+
+-- 2. A run and its measures
+SELECT r.STARTED_AT, r.STATUS, r.PROBLEM, m.MEASURE, m.STATUS AS MEASURE_STATUS, m."VERSION", m.PROBLEM AS MEASURE_PROBLEM
+FROM "[CONTAINER_SCHEMA]"."JOD_LOAD_RUNS" r
+LEFT JOIN "[CONTAINER_SCHEMA]"."JOD_LOAD_RUNMEASURES" m ON m.RUN_ID = r.RUN_ID
+WHERE r.RUN_ID = '[RUN_ID]' ORDER BY m.MEASURE;
+
+-- 3. Memory: biggest slices and measures of a load / run
+SELECT TABLE_NAME, SLICE_LABEL, RSS_MB FROM "[CONTAINER_SCHEMA]"."JOD_LOAD_LOADPROGRESS" WHERE LOAD_ID = '[LOAD_ID]' ORDER BY RSS_MB DESC LIMIT 10;
+SELECT MEASURE, STATUS, SECONDS, RSS_MB, PEAK_RSS_MB FROM "[CONTAINER_SCHEMA]"."JOD_LOAD_RUNMEASURES" WHERE RUN_ID = '[RUN_ID]' ORDER BY PEAK_RSS_MB DESC;
+SQL

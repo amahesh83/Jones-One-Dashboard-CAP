@@ -18,43 +18,102 @@
 import cds from '@sap/cds';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { COMMITTED_FIELDS, PERIOD_FIELDS, reconcileRow, type ControlAdjustment, type ControlFields, type PeriodMode } from './measures/reconcile.ts';
+import { sapBlank, tcurxCompleteForLoad } from './source-values.ts';
+import { adjustExpected, persistMeasureExceptions, withMarkers, type MeasureException } from './measure-exceptions.ts';
 
 const VERSIONS = 'jod.mart.Versions';
 const ACTIVE = 'jod.mart.Active';
 const HISTORY = 'jod.mart.ActiveHistory';
 
 export interface Staged { version: number; status: 'checked' | 'failed'; problem: string }
+export type PublishGuard = (tx: any, batch: Record<string, any>, active: Record<string, any> | null) => Promise<void>;
 
 const group = (c: ControlTotal) => `${c.company_code} ${c.period} ${c.basis} ${c.currency}`;
 
 // Empty text means the totals match. The message names the groups, never the amounts.
-function differences(actual: ControlTotal[], expected: ControlTotal[]): string {
-  if (!expected.length) return 'No control totals from the source';
+// A group may also match after the listed rows of that group are taken out (srv/measures/reconcile.ts).
+// `emptyExplained` allows no source totals at all when the listed rows explain the emptiness
+// (every PO line of the population was listed): only marker rows may then be on the actual side.
+function differences(actual: ControlTotal[], expected: ControlTotal[], adjustments: ControlAdjustment[] = [], mode: PeriodMode = 'month',
+  emptyExplained = false, fields: ControlFields = PERIOD_FIELDS): string {
+  if (!expected.length) {
+    if (!emptyExplained) return 'No control totals from the source';
+    const real = actual.filter((c) => !isMarker(c));
+    return real.length ? `Control totals differ: ${real.map(group).sort().join('; ')}`.slice(0, 500) : '';
+  }
   const wanted = new Map(expected.map((c) => [group(c), c]));
   if (wanted.size !== expected.length) return 'The source repeats a control total';
   const found = new Map(actual.map((c) => [group(c), c]));
-  const wrong = [...new Set([...found.keys(), ...wanted.keys()])].filter((key) => {
+  const wrong = [...new Set([...found.keys(), ...wanted.keys()])].filter((key) =>
+    reconcileRow(found.get(key), wanted.get(key), adjustments, mode, fields) === 'none');
+  return wrong.length ? `Control totals differ: ${wrong.sort().join('; ')}`.slice(0, 500) : '';
+}
+
+// Marker rows are count-only controls exchanged on both sides (currency XXX, zero total): they
+// describe a counted population, not a valued group. One recognition, with why each basis exists:
+// - UNVALUED: a listed line with no known currency group (period, ALL, build and progress shapes);
+// - AGEING: commitment ageing's included / outside-window line count (ALL shape);
+// - COVERAGE: PO counts' and down-payment chains' per-company coverage count (ALL shape).
+// A marker is count-only: a real group that happens to use one of these bases (a valued AGEING
+// amount, a COVERAGE row with money) is not a marker.
+const MARKER_BASES = new Set(['UNVALUED', 'AGEING', 'COVERAGE']);
+const isMarker = (c: { basis?: string; currency?: string; total?: string }): boolean =>
+  MARKER_BASES.has(String(c.basis)) && String(c.currency) === 'XXX' && sameAmount(String(c.total ?? '0'), '0');
+
+// For the log, not for the screen: the stored problem text names the groups (and is cut at 500 characters), so it cannot say whether the
+// rows or only the amounts differ. This says it per group with line counts only, never amounts: "lines app/source", "amount only",
+// "only in app" or "only in source". It is how a mismatch of many groups is told apart (a few missing events, or a rate or rounding rule).
+export function differenceHints(actual: ControlTotal[], expected: ControlTotal[], limit = 60): string[] {
+  const found = new Map(actual.map((c) => [group(c), c]));
+  const wanted = new Map(expected.map((c) => [group(c), c]));
+  const hints: string[] = [];
+  for (const key of [...new Set([...found.keys(), ...wanted.keys()])].sort()) {
     const a = found.get(key);
     const b = wanted.get(key);
-    return !a || !b || a.lines !== b.lines || !sameAmount(a.total, b.total);
-  });
-  return wrong.length ? `Control totals differ: ${wrong.sort().join('; ')}`.slice(0, 500) : '';
+    if (a && b && a.lines === b.lines && sameAmount(a.total, b.total)) continue;
+    hints.push(`${key}: ${!a ? 'only in source' : !b ? 'only in app' : a.lines !== b.lines ? `lines ${a.lines}/${b.lines}` : 'amount only'}`);
+  }
+  if (hints.length > limit) return [...hints.slice(0, limit), `and ${hints.length - limit} more`];
+  return hints;
 }
 
 // Companies and months the live version holds that the new one lacks. Names only, never amounts.
 // A company or month that really leaves the scope is a reviewed code change, not a flag (design note 4, R1).
+// On the live side the UNVALUED listed-line marker is discounted: it annotates a group and never claims one,
+// so a leftover marker must not force a later version to keep its company/month (test/publish.test.js).
+// On the new side it is kept: when every line of a company/month is listed, the marker is the only
+// ControlTotals row that still stands for the group, and dropping it would refuse an all-listed
+// publish (test/received-blank.test.js); a marker beside a valued group is harmless there.
+// AGEING and COVERAGE are never discounted, because for commitment ageing / PO counts they can be the
+// only ControlTotals row a company has: ignoring them would switch this guard off for those measures.
 async function dropped(tx: any, measure: string, live: number, next: number): Promise<string[]> {
   const { SELECT } = (cds as any).ql;
-  const groups = async (version: number): Promise<Set<string>> => new Set<string>((await tx.run(SELECT.from('jod.mart.ControlTotals')
-    .columns('company_code', 'period').where({ measure, version }))).map((c: any) => `${c.company_code} ${c.period}`));
-  const [held, wanted] = [await groups(live), await groups(next)];
-  return [...held].filter((key) => !wanted.has(key)).sort();
+  const rows = async (version: number): Promise<any[]> => tx.run(SELECT.from('jod.mart.ControlTotals')
+    .columns('company_code', 'period', 'basis', 'currency', 'total').where({ measure, version }));
+  const key = (c: any): string => `${c.company_code} ${c.period}`;
+  const listedOnly = (c: any): boolean => isMarker(c) && String(c.basis) === 'UNVALUED';
+  const held = new Set<string>((await rows(live)).filter((c) => !listedOnly(c)).map(key));
+  const wanted = new Set<string>((await rows(next)).map(key));
+  return [...held].filter((group) => !wanted.has(group)).sort();
+}
+
+export interface StageOptions {
+  /** Listed rows taken out of the source groups when the direct total does not match (§12 D2). */
+  adjustments?: ControlAdjustment[];
+  /** How the staged groups are keyed: by month, or one ALL group. */
+  mode?: PeriodMode;
+  /** Which listed-row contribution reconciles the groups (default: the unsigned net). */
+  fields?: ControlFields;
+  /** True when the listed rows explain an empty valued ledger, so no source totals may legitimately be left. */
+  empty_explained?: boolean;
 }
 
 // `expected` is the source system's own totals for the load, never totals derived from the rows here.
 export async function stageMeasure(
   db: any, measure: string, load_id: string, expected: ControlTotal[],
   totals: (load: Record<string, any>) => Promise<ControlTotal[]>,
+  options: StageOptions = {},
 ): Promise<Staged> {
   const { SELECT, INSERT } = (cds as any).ql;
   // HANA would reject a longer name than the column holds; SQLite would not notice.
@@ -64,8 +123,12 @@ export async function stageMeasure(
   const [alreadyStaged] = await db.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));
   if (alreadyStaged) throw new Error('Load has already been staged');
   const actual = await totals(load);
-  const problem = differences(actual, expected);
+  const problem = differences(actual, expected, options.adjustments, options.mode, options.empty_explained === true, options.fields);
   const status = problem ? 'failed' : 'checked';
+  if (problem && expected.length) {
+    const hints = differenceHints(actual, expected);
+    (cds as any).log('publish').warn(`${measure} control totals differ in ${hints.length} groups: ${hints.join('; ')}`);
+  }
 
   return db.tx(async (tx: any) => {
     const [duplicate] = await tx.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));
@@ -118,12 +181,13 @@ async function move(tx: any, active: any, to: number, action: 'published' | 'rol
   await tx.run(INSERT.into(HISTORY).entries(rows.map((row, i) => ({ measure: active.measure, seq: (last ?? 0) + i + 1, at, ...row }))));
 }
 
-export async function publishMeasure(db: any, measure: string, version: number): Promise<void> {
+export async function publishMeasure(db: any, measure: string, version: number, guard?: PublishGuard): Promise<void> {
   const { SELECT, INSERT } = (cds as any).ql;
   await db.tx(async (tx: any) => {
     const [batch] = await tx.run(SELECT.from(VERSIONS).where({ measure, version }));
     if (batch?.status !== 'checked') throw new Error('Only a checked version can go live');
     const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
+    await guard?.(tx, batch, active ?? null);
     if (!active) {
       const at = new Date().toISOString();
       await tx.run(INSERT.into(ACTIVE).entries({ measure, version, previous: null, changed_at: at }));
@@ -159,9 +223,18 @@ export async function rollbackChain(db: any, measure: string): Promise<number[]>
 }
 
 // Invoiced: the totals come from its CORE lines, in each company's own currency decimals.
-export function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+export interface InvoicedStageOptions {
+  run_id?: string;
+  exceptions?: MeasureException[];
+}
+export async function stageInvoiced(db: any, load_id: string, expected: ControlTotal[], options: InvoicedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
-  return stageMeasure(db, 'invoiced', load_id, expected, async (load) => {
+  const exceptions = options.exceptions ?? [];
+  await persistMeasureExceptions(db, { run_id: options.run_id, load_id, measure: 'invoiced' }, exceptions);
+  // Markers on both sides would let an all-listed batch with no independent source totals look checked.
+  if (!expected.length && exceptions.length) throw new Error('No Invoiced control totals from the source: the listed rows cannot certify an empty population');
+  const adjusted = withMarkers(adjustExpected(expected, exceptions, 'total'), exceptions, 'total');
+  return stageMeasure(db, 'invoiced', load_id, adjusted, async (load) => {
     const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
     const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {
       const row = { ...line };
@@ -171,19 +244,34 @@ export function stageInvoiced(db: any, load_id: string, expected: ControlTotal[]
     });
     const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
     const decimals = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
-    return controlTotals(rows, {
-      company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, r.WAERS])),
-      currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)])),
+    // The same raw CURRDEC and completeness the build read: a null stays null (never Number(null) = 0),
+    // and a missing TCURX row is only defaulted when this load's extract is known complete.
+    const totals = controlTotals(rows, {
+      // Same rule as the build: a SAP blank (all spaces too) is an absent company currency, never a code.
+      company_currencies: Object.fromEntries(companies.map((r: any) => [r.BUKRS, sapBlank(r.WAERS) ? '' : String(r.WAERS).trim()])),
+      currency_decimals: Object.fromEntries(decimals.map((r: any) => [r.CURRKEY, r.CURRDEC == null ? null : Number(r.CURRDEC)])),
+      tcurx_complete: await tcurxCompleteForLoad(db, load_id),
     });
+    return withMarkers(totals, exceptions, 'total');
   });
 }
 export const publishInvoiced = (db: any, version: number): Promise<void> => publishMeasure(db, 'invoiced', version);
 export const rollbackInvoiced = (db: any): Promise<number> => rollbackMeasure(db, 'invoiced');
 
 // Committed uses the shared publication pointer and checks its CORE rows by document month and currency.
-export async function stageCommitted(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
+// `listed` carries the rows the ledger left out (F5): their exact contributions let a source group that still
+// holds them match after they are taken out, and count-only markers are exchanged on both sides.
+export interface ListedStageOptions {
+  adjustments?: ControlAdjustment[];
+  /** Marker rows of the period shape (UNVALUED/XXX, count only), exchanged on both sides. */
+  markers?: Array<Record<string, any>>;
+  /** True when every PO line of the population was listed: an empty source control set is then explained. */
+  empty_explained?: boolean;
+}
+export async function stageCommitted(db: any, load_id: string, expected: ControlTotal[], listed: ListedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
-  return stageMeasure(db, 'committed', load_id, expected, async () => {
+  const markers = (listed.markers ?? []) as ControlTotal[];
+  return stageMeasure(db, 'committed', load_id, [...expected, ...markers], async () => {
     const rows = await db.run(SELECT.from('jod.core.CommittedLines').where({ load_id }));
     const coverage = await db.run(SELECT.from('jod.core.CommittedCoverage').where({ load_id }));
     const totals = new Map<string, any>();
@@ -202,6 +290,10 @@ export async function stageCommitted(db: any, load_id: string, expected: Control
       if (!totals.has(key)) totals.set(key, { company_code: group.company_code, period: group.period,
         basis: group.basis, currency: group.currency, lines: 0, total: '0' });
     }
+    for (const marker of markers) {
+      const key = [marker.company_code, marker.period, marker.basis, marker.currency].join('\0');
+      if (!totals.has(key)) totals.set(key, marker);
+    }
     return [...totals.values()];
-  });
+  }, { adjustments: listed.adjustments, mode: 'month', fields: COMMITTED_FIELDS, empty_explained: listed.empty_explained });
 }

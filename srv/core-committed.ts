@@ -1,14 +1,12 @@
 import cds from '@sap/cds';
-import { calculateCommitted, type CommittedControl, type CommittedRow } from './measures/committed.ts';
-import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { ledgerNotes, poLedger } from './po-ledger.ts';
+import { ledgerDataNotes, ledgerMarkers, ledgerReconciliation, persistLedgerProblems, type LedgerReconciliation } from './po-reconciliation.ts';
+import { calculateCommitted, type CommittedControl, type CommittedRow, type ControlMarker } from './measures/committed.ts';
+import { parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { tcurxCompleteForLoad } from './source-values.ts';
+import { rawCurrencyPlaces } from './problem-values.ts';
 
 const SETTINGS = { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] };
-const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
-
-const isoDate = (value: string) => {
-  if (!/^\d{8}$/.test(value) || value === '00000000') throw new Error('Committed PO document date is invalid');
-  return `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
-};
 
 type SapItem = { LOEKZ?: string; RETPO?: string };
 type SapOrder = { MEMORY?: string; FRGRL?: string };
@@ -26,50 +24,51 @@ export function committedState(item: SapItem, order: SapOrder): CommittedRow['it
 /**
  * `year` limits the build to the PO cohort of that year (PO date in the year). A real load also holds older POs that
  * the year's invoice and receipt events point to; they belong to the receipts and invoices, not to Committed.
+ * Returns what the ledger listed (F5): the exact control adjustments, the count-only markers exchanged with the
+ * staged controls, and the exclusions themselves (DataNotes written in the build transaction, RunProblems after it).
  */
-export async function buildCommitted(db: any, load_id: string, controls: CommittedControl[], options: { year?: string } = {}): Promise<void> {
+export async function buildCommitted(db: any, load_id: string, controls: CommittedControl[],
+  options: { year?: string; run_id?: string } = {}): Promise<LedgerReconciliation> {
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
-  const read = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, MANDT: load.client }));
-  const [headers, items, companies, currencies] = await Promise.all([
-    read('EKKO'), read('EKPO'), read('T001'), db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
+  // PO lines are valued once, for every PO-line measure, by the PO ledger (foreign currency at the PO's own rate, deleted
+  // lines by what was consumed, lines that cannot be valued listed with a reason).
+  const ledger = await poLedger(db, load_id, options.year);
+  const [companies, currencies] = await Promise.all([
+    db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client })),
+    db.run(SELECT.from('jod.raw.TCURX').where({ load_id })),
   ]);
-  const orders = new Map(headers.map((row: any) => [row.EBELN, row]));
   const companyCurrency = Object.fromEntries(companies.map((row: any) => [row.BUKRS, row.WAERS]));
-  const places = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, Number(row.CURRDEC)]));
-  const decimals = (currency: string) => {
-    const value = places[currency] ?? 2;
-    if (!Number.isInteger(value) || value < 0 || value > 6) throw new Error('Unsupported Committed currency precision');
-    return value;
-  };
-  const inCohort = (order: any): boolean => !options.year || String(order.BEDAT ?? '').startsWith(options.year);
-  const rows: CommittedRow[] = items.filter((item: any) => {
-    const order = orders.get(item.EBELN) as any;
-    return !order || inCohort(order);
-  }).map((item: any) => {
-    const order = orders.get(item.EBELN) as any;
-    if (!order) throw new Error('Committed PO item has no header');
-    const currency = order.WAERS;
-    if (!/^[A-Z]{3}$/.test(currency) || !companyCurrency[order.BUKRS]) throw new Error('Committed currency is missing');
-    if (currency !== companyCurrency[order.BUKRS]) throw new Error('Committed foreign-currency adapter requires verified WKURS/TCURF mapping');
-    const deletion = item.LOEKZ ?? '';
-    const state = committedState(item, order);
-    const rawAmount = String(item.NETWR);
-    const amount = toFixedDecimal(shiftDecimal(parseDecimal(rawAmount), 2 - decimals(currency)), decimals(currency));
-    return {
-      company_code: order.BUKRS, document_key: item.EBELN, line_key: item.EBELP,
-      document_date: isoDate(order.BEDAT), document_category: CATEGORIES[order.BSTYP] ?? order.BSTYP,
-      item_state: state, return_item: item.RETPO === 'X' ? 'Y' : 'N',
-      net_document: amount, currency_document: currency, net_local: amount, currency_local: companyCurrency[order.BUKRS],
-      consumed_document: '', consumed_local: '', loekz: deletion,
-    };
-  });
+  const places = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
+  const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
+  // One company per currency, for the named record of a TCURX STOP (first line that uses it).
+  const currencyCompany = new Map<string, string>();
+  for (const line of ledger.lines) for (const currency of [line.currency_document, line.currency_local]) {
+    if (!currencyCompany.has(currency)) currencyCompany.set(currency, line.company_code);
+  }
+  const decimals = (currency: string): number => rawCurrencyPlaces(currency, places, tcurxComplete,
+    { company_code: currencyCompany.get(currency), table_name: 'TCURX', field_name: 'CURRDEC', currency_document: currency });
+  const rows: CommittedRow[] = ledger.lines.map((line) => ({
+    company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
+    document_date: line.document_date, document_category: line.document_category, item_state: line.item_state,
+    return_item: line.return_item, net_document: line.net_document, currency_document: line.currency_document,
+    net_local: line.net_local, currency_local: line.currency_local,
+    consumed_document: line.consumed_document, consumed_local: line.consumed_local, loekz: line.loekz,
+  }));
+  const listed = ledgerReconciliation(ledger);
+  const { adjustments, empty_explained } = listed;
+  const buildMarkers = ledgerMarkers(ledger.excluded, 'build') as ControlMarker[];
+  // A currency is known from a valued line or from a listed one whose amount is exact: an all-listed
+  // population still has to declare the precision of the controls it is reconciled against.
+  const usedCurrencies = [...new Set(rows.flatMap((row) => [row.currency_document, row.currency_local])
+    .concat(ledger.excluded.flatMap((row) => [row.document?.currency, row.local?.currency])
+      .filter((currency): currency is string => currency !== undefined)))];
   const groups = calculateCommitted(rows, {
-    settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code))],
-    currency_decimals: Object.fromEntries([...new Set(rows.flatMap((row) => [row.currency_document, row.currency_local]))]
-      .map((currency) => [currency, decimals(currency)])),
+    settings: SETTINGS, companies: [...new Set(rows.map((row) => row.company_code).concat(ledger.excluded.map((row) => row.company_code)))],
+    currency_decimals: Object.fromEntries(usedCurrencies.map((currency) => [currency, decimals(currency)])),
     company_currencies: companyCurrency, controls,
+    control_adjustments: adjustments, control_markers: buildMarkers, empty_explained,
   });
   const included = new Map<string, string>();
   for (const group of groups) for (const [document, line] of group.row_keys) {
@@ -82,8 +81,8 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
     const signed = (value: string) => toFixedDecimal({ ...parseDecimal(value),
       coefficient: parseDecimal(value).coefficient * (row.return_item === 'Y' ? -1n : 1n) }, 6);
     return { load_id, company_code, document_key, line_key, category, document_date: row.document_date,
-      amount_document: signed(row.net_document), currency_document: row.currency_document,
-      amount_local: signed(row.net_local), currency_local: row.currency_local };
+      amount_document: signed(row.item_state === 'DELETED' ? row.consumed_document : row.net_document), currency_document: row.currency_document,
+      amount_local: signed(row.item_state === 'DELETED' ? row.consumed_local : row.net_local), currency_local: row.currency_local };
   });
   const coverage = new Map<string, { load_id: string; company_code: string; period: string; basis: string;
     currency: string; eligible_lines: number }>();
@@ -109,5 +108,13 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.CommittedLines').entries(entries));
     if (coverageRows.length) await tx.run(INSERT.into('jod.core.CommittedCoverage').entries(coverageRows));
+    // Lines the ledger could not value: kept as counts per company and reason, never dropped silently.
+    const notes = ledgerNotes(load_id, 'committed', ledger.excluded);
+    if (notes.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(notes));
+    const data = ledgerDataNotes(load_id, 'committed', ledger.excluded, ledger.orphanRecords);
+    if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));
   });
+  // Record level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
+  await persistLedgerProblems(db, options.run_id, 'committed', ledger.excluded, ledger.orphanRecords);
+  return listed;
 }

@@ -1,5 +1,8 @@
 import cds from '@sap/cds';
+import { knownSource } from './load-source.ts';
+import { distinctNumbers, inBlocks } from './raw-blocks.ts';
 import { calculateInvoiceTiming, MAX_INVOICE_ROWS } from './measures/timing.ts';
+import { addTo } from './group.ts';
 
 export type TimingPairInput = {
   company_code: string;
@@ -31,10 +34,16 @@ const date = (value: unknown, field: string): string | null => {
 };
 
 export async function buildTiming(db: any, load_id: string, pairs: TimingPairInput[], controls: TimingSourceControl[]): Promise<TimingPublication> {
-  const { SELECT, INSERT } = (cds as any).ql;
+  const { SELECT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   if (load.source !== 'synthetic') throw new Error('Timing publication currently accepts synthetic loads only');
+  return writeTiming(db, load, pairs, controls);
+}
+
+async function writeTiming(db: any, load: any, pairs: TimingPairInput[], controls: TimingSourceControl[]): Promise<TimingPublication> {
+  const { SELECT, INSERT } = (cds as any).ql;
+  const load_id: string = load.load_id;
   if (!Array.isArray(pairs) || !Array.isArray(controls) || !controls.length) throw new Error('Timing pairs and source coverage are required');
   const controlByCompany = new Map<string, TimingSourceControl>();
   let sourceTotal = 0;
@@ -89,4 +98,66 @@ export async function buildTiming(db: any, load_id: string, pairs: TimingPairInp
     await tx.run(INSERT.into('jod.core.TimingGroups').entries(groups));
   });
   return { coverage, groups };
+}
+
+export interface TimingSourceInvoices { company_code: string; invoices: number; ambiguous: number }
+const isoDate = (sap: string): string => (sap === '00000000' ? sap : `${sap.slice(0, 4)}-${sap.slice(4, 6)}-${sap.slice(6, 8)}`);
+
+/**
+ * Invoice timing from the load's own purchase order history (EKBE): every invoice receipt (debit) posted in `year` is paired with the
+ * single goods receipt (debit) of the same PO item; an item with several receipts is counted as ambiguous, one with none as unknown.
+ * The source's invoice and ambiguous counts per company (outside the loaded rows) must match before anything is written.
+ * A company the source lists no invoices for must have none here.
+ */
+export async function buildTimingFromLoad(db: any, load_id: string, year: string, source: TimingSourceInvoices[]): Promise<TimingPublication> {
+  const { SELECT } = (cds as any).ql;
+  if (!/^\d{4}$/.test(year)) throw new Error('Timing needs a four-digit year');
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  if (!load) throw new Error('Unknown load');
+  if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
+  const [headers, companies] = await Promise.all([
+    db.run(SELECT.from('jod.raw.EKKO').columns('EBELN', 'BUKRS').where({ load_id, MANDT: load.client })),
+    db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client })),
+  ]);
+  const companyOf = new Map<string, string>(headers.map((row: any) => [row.EBELN, row.BUKRS]));
+  const itemKey = (row: any) => `${row.EBELN}\0${row.EBELP}`;
+  const pairs: TimingPairInput[] = [];
+  const ambiguous = new Map<string, number>();
+  const total = new Map<string, number>();
+  // Every rule here is per PO item, so the history is read per block of PO numbers (receipts and invoices only, debits only) and
+  // only the columns used: memory holds one block, not all of EKPO and EKBE.
+  const numbers = await distinctNumbers(db, 'EKBE', { load_id, MANDT: load.client, VGABE: { in: ['1', '2'] }, SHKZG: 'S' });
+  for (const block of inBlocks(numbers)) {
+    const [items, history] = await Promise.all([
+      db.run(SELECT.from('jod.raw.EKPO').columns('EBELN', 'EBELP').where({ load_id, MANDT: load.client, EBELN: { in: block } })),
+      db.run(SELECT.from('jod.raw.EKBE').columns('EBELN', 'EBELP', 'ZEKKN', 'GJAHR', 'BELNR', 'BUZEI', 'VGABE', 'SHKZG', 'BUDAT')
+        .where({ load_id, MANDT: load.client, EBELN: { in: block }, VGABE: { in: ['1', '2'] }, SHKZG: 'S' })),
+    ]);
+    const known = new Set<string>(items.filter((row: any) => companyOf.has(row.EBELN)).map(itemKey));
+    const receipts = new Map<string, string[]>();
+    const invoices: any[] = [];
+    for (const row of history) {
+      if (!known.has(itemKey(row))) continue;
+      if (row.VGABE === '1') addTo(receipts, itemKey(row), row.BUDAT);
+      else if (row.VGABE === '2' && String(row.BUDAT).slice(0, 4) === year) invoices.push(row);
+    }
+    for (const row of invoices) {
+      const company_code = companyOf.get(row.EBELN)!;
+      total.set(company_code, (total.get(company_code) ?? 0) + 1);
+      const gr = receipts.get(itemKey(row)) ?? [];
+      if (gr.length > 1) { ambiguous.set(company_code, (ambiguous.get(company_code) ?? 0) + 1); continue; }
+      pairs.push({ company_code, pair_key: JSON.stringify([row.EBELN, row.EBELP, row.ZEKKN, row.GJAHR, row.BELNR, row.BUZEI]),
+        received_date: gr.length ? isoDate(gr[0]) : null, invoice_date: isoDate(row.BUDAT) });
+    }
+  }
+  // The source's counts, per company of the load; none listed means none expected.
+  const given = new Map(source.map((row) => [row.company_code, row]));
+  const controls: TimingSourceControl[] = companies.map((row: any) => {
+    const found = given.get(row.BUKRS);
+    return { company_code: row.BUKRS, source_invoice_count: Number(found?.invoices ?? 0), ambiguous_invoices: Number(found?.ambiguous ?? 0) };
+  });
+  const differ = controls.filter((c) => c.source_invoice_count !== (total.get(c.company_code) ?? 0) ||
+    c.ambiguous_invoices !== (ambiguous.get(c.company_code) ?? 0)).map((c) => c.company_code);
+  if (differ.length) throw new Error(`Timing invoice counts differ from the source for: ${differ.join(', ')}`);
+  return writeTiming(db, load, pairs, controls);
 }

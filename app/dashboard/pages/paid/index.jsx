@@ -1,17 +1,131 @@
-import { useEffect, useRef, useState } from 'react';
-import { request, save, text } from '../../api.js';
+import { ReportFrame } from '../../report-frame.jsx';
+import { calculationLines, notesFor } from '../../report-notes.js';
+import { ReportRows } from '../../report-rows.jsx';
+import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
+import { useLayoutEffect, useRef, useState, useEffect } from 'react';
+import { dated, json, request, save, text } from '../../api.js';
 import paidStyles from './styles.js';
 
+// The Paid page inside ReportFrame: the applied scope, the chart and concise
+// figure, the shared rows table (preview on Overview, full paged table on Rows)
+// and the exports on their own tab.
+// One view stays on one data version; if a newer one is live the user is asked to refresh.
+//
+// Paid has no summary read pinning: the first Lines page is unpinned (it reports the
+// live version in each row), and later pages, sorts and filters are pinned to
+// that version. ReportRows builds every request from fixed params, so this
+// page decorates only its own Lines requests: it keeps the first request
+// unpinned, adds expected_version to later requests, checks mixed versions,
+// and records the version, dimensions and errors the page shows. No extra
+// request is made and other service calls pass through untouched. A separate
+// read of the existing PaidService.summary supplies the chart, figure and
+// coverage only when its version matches the shown Lines version.
+//
+// Slice drill-down: quick chips set company, basis, currency and entry class,
+// all Lines fields, and re-query Lines on the server with a $filter. Clearing
+// the slice restores the unfiltered Lines query. Rows are never filtered or
+// sorted in the browser and amounts are never summed here; the headline band
+// shows no total because Net Paid is withheld. Exports always cover the full
+// company and month scope.
 const SERVICE = 'odata/v4/paid/';
-const PAGE_SIZE = 200;
-const COLUMNS = [
-  'version', 'company_code', 'month', 'entry_class', 'basis', 'currency', 'source_year',
-  'payment_key', 'line_key', 'event_key', 'amount',
+const PAID_NOTES = notesFor('paid');
+const PINS_KEY = 'jod-pinned-reports';
+
+const LINES_COLUMNS = [
+  { key: 'company_code', label: 'Company' },
+  { key: 'month', label: 'Month' },
+  { key: 'entry_class', label: 'Entry class' },
+  { key: 'basis', label: 'Basis' },
+  { key: 'currency', label: 'Currency' },
+  { key: 'source_year', label: 'Source year' },
+  { key: 'payment_key', label: 'Payment key' },
+  { key: 'line_key', label: 'Line key' },
+  { key: 'event_key', label: 'Event key' },
+  { key: 'amount', label: 'Amount', amount: true },
 ];
-const ORDER = [
+
+// Server-side sort allow-list: only Lines fields, with the stable key as tie-break.
+const LINES_ORDER = [
   'company_code', 'month', 'basis', 'currency', 'entry_class', 'source_year',
   'payment_key', 'line_key', 'event_key',
 ];
+const LINES_SORT = {
+  allowed: LINES_COLUMNS.map(({ key }) => key),
+  tieBreakers: LINES_ORDER,
+  defaultField: 'month',
+  defaultDirection: 'desc',
+  fieldTypes: { month: 'date', amount: 'amount' },
+  labels: Object.fromEntries(LINES_COLUMNS.map(({ key, label }) => [key, label])),
+};
+
+const PAID_FILTER_HINT = 'Paid Lines has one currency column per row; Document and Local rows stay separate by basis and currency. '
+  + 'Entry class is a Lines field. Filters and sorting are sent to the server; rows are never filtered or sorted in the browser.';
+
+const LINES_EMPTY = 'No Paid rows were returned for this scope. This does not mean that a zero amount was observed.';
+const LINES_LOADING = 'Loading Paid rows… If this does not finish, change the scope and choose Show again.';
+const EMPTY_SEEN = { companies: [], currencies: [], entry_classes: [] };
+
+function readPinned(id) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+    return Array.isArray(raw) && raw.includes(id);
+  } catch {
+    return false;
+  }
+}
+
+function usePinned(id) {
+  const [pinned, setPinned] = useState(() => readPinned(id));
+  function toggle() {
+    setPinned((current) => {
+      const next = !current;
+      try {
+        const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+        const list = Array.isArray(raw) ? raw.filter((item) => typeof item === 'string') : [];
+        const updated = next ? [...new Set([id, ...list])] : list.filter((item) => item !== id);
+        localStorage.setItem(PINS_KEY, JSON.stringify(updated));
+      } catch {
+        // Pinning is a harmless display preference only.
+      }
+      return next;
+    });
+  }
+  return [pinned, toggle];
+}
+
+function openScopePicker() {
+  if (typeof document === 'undefined') return;
+  document.querySelector('.topbar .scope-summary')?.click();
+}
+
+function companyScopeText(companies) {
+  if (companies === 'all') return 'All companies I can access';
+  if (!companies) return 'No company selected';
+  return String(companies).split(',').filter(Boolean).join(', ');
+}
+
+function useAccessibleTotal(companies) {
+  const [total, setTotal] = useState(() => {
+    if (!companies) return null;
+    if (companies !== 'all') return new Set(String(companies).split(',').filter(Boolean)).size;
+    return null;
+  });
+  useEffect(() => {
+    if (!companies) { setTotal(null); return undefined; }
+    if (companies !== 'all') {
+      setTotal(new Set(String(companies).split(',').filter(Boolean)).size);
+      return undefined;
+    }
+    let alive = true;
+    json('odata/v4/companies/myCompanies()').then((result) => {
+      if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
+    }).catch(() => { if (alive) setTotal(null); });
+    return () => { alive = false; };
+  }, [companies]);
+  return total;
+}
+
+const basisLabel = (basis) => (basis === 'LOCAL' ? 'Local' : basis === 'DOCUMENT' ? 'Document' : String(basis ?? ''));
 
 function monthScope(view) {
   if (!view.from && !view.to) return null;
@@ -19,63 +133,117 @@ function monthScope(view) {
   return { from: view.from.slice(0, 7), to: view.to.slice(0, 7) };
 }
 
-function linesUrl(view, period, skip, version) {
-  const expected = version === null ? '' : `&expected_version=${version}`;
-  const filter = period ? `&$filter=month ge '${period.from}' and month le '${period.to}'` : '';
-  return `${SERVICE}Lines?companies=${encodeURIComponent(view.companies)}${expected}`
-    + `&$select=${COLUMNS.join(',')}&$orderby=${ORDER.join(',')}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
+function mergeSeen(current, rows) {
+  const companies = new Set(current.companies);
+  const currencies = new Set(current.currencies);
+  const entryClasses = new Set(current.entry_classes);
+  for (const row of rows) {
+    if (row.company_code) companies.add(row.company_code);
+    if (row.currency) currencies.add(row.currency);
+    if (row.entry_class) entryClasses.add(row.entry_class);
+  }
+  const next = {
+    companies: [...companies].sort(),
+    currencies: [...currencies].sort(),
+    entry_classes: [...entryClasses].sort(),
+  };
+  return JSON.stringify(next) === JSON.stringify(current) ? current : next;
 }
 
-async function readLines(view, period, skip, version, signal) {
-  const response = await fetch(linesUrl(view, period, skip, version), { signal });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
-      status: response.status, code: body.error?.code,
-    });
+// Quick chip options are built from the values in the applied scope and the
+// rows already returned (plus any applied slice value), so every filter value
+// is allow-listed. Currency is the single Lines currency column; it is never
+// mapped to an Invoiced-style document/local currency field.
+function linesFilterFields(view, seen, slice) {
+  const companies = new Set();
+  if (view.companies !== 'all') {
+    String(view.companies).split(',').filter(Boolean).forEach((code) => companies.add(code));
   }
-  const { value = [] } = await response.json();
-  const rowVersion = version ?? value[0]?.version ?? null;
-  if (value.some((row) => row.version !== rowVersion)) {
-    throw Object.assign(new Error('The service returned Paid rows from different versions.'), { code: 'VersionChanged' });
-  }
-  return { rows: value, version: rowVersion, more: value.length === PAGE_SIZE };
+  for (const code of seen.companies) companies.add(code);
+  if (slice?.company_code) companies.add(slice.company_code);
+  const currencies = new Set(seen.currencies);
+  if (slice?.currency) currencies.add(slice.currency);
+  const entryClasses = new Set(seen.entry_classes);
+  if (slice?.entry_class) entryClasses.add(slice.entry_class);
+  return [
+    {
+      key: 'company_code',
+      label: 'Company',
+      options: [...companies].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z0-9]{1,4}$/.test(value),
+      predicate: (value) => `company_code eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'basis',
+      label: 'Basis',
+      options: [{ value: 'DOCUMENT', label: 'Document' }, { value: 'LOCAL', label: 'Local' }],
+      test: (value) => value === 'DOCUMENT' || value === 'LOCAL',
+      predicate: (value) => `basis eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'currency',
+      label: 'Currency',
+      options: [...currencies].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z]{3}$/.test(value),
+      predicate: (value) => `currency eq ${odataLiteral(value)}`,
+    },
+    {
+      key: 'entry_class',
+      label: 'Entry class',
+      options: [...entryClasses].sort().map((value) => ({ value, label: value })),
+      test: (value) => /^[A-Z0-9_]{1,20}$/.test(value),
+      predicate: (value) => `entry_class eq ${odataLiteral(value)}`,
+    },
+  ];
 }
 
-function scrollTableWithKeyboard(event) {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-  event.preventDefault();
-  event.currentTarget.scrollLeft += event.key === 'ArrowRight'
-    ? Math.round(event.currentTarget.clientWidth * 0.8)
-    : -Math.round(event.currentTarget.clientWidth * 0.8);
-}
-
-function LinesTable({ rows }) {
-  if (!rows.length) {
-    return <p role="status" className="paid-status">No Paid rows were returned for this scope. This does not mean that a zero amount was observed.</p>;
-  }
+function RowDrawer({ row, onClose }) {
+  const facts = [
+    ['Company', row.company_code ?? '—'],
+    ['Month', row.month ?? '—'],
+    ['Entry class', row.entry_class ?? '—'],
+    ['Basis', row.basis ?? '—'],
+    ['Currency', row.currency ?? '—'],
+    ['Source year', row.source_year ?? '—'],
+    ['Payment key', row.payment_key ?? '—'],
+    ['Line key', row.line_key ?? '—'],
+    ['Event key', row.event_key ?? '—'],
+    ['Amount', row.amount === undefined || row.amount === null ? '—' : `${row.amount} ${row.currency ?? ''}`.trim()],
+  ];
   return (
     <>
-      <p className="paid-table-hint">Focus and scroll this table horizontally to reach every column; use the arrow keys when it has focus.</p>
-      <div className="paid-table-wrap" role="region" aria-label="Paid rows table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
-        <table className="paid-table">
-          <caption className="visually-hidden">Paid payment, settlement and down-payment rows by selected month</caption>
-          <thead><tr>
-            <th scope="col">Company</th><th scope="col">Month</th><th scope="col">Entry class</th>
-            <th scope="col">Basis</th><th scope="col">Currency</th><th scope="col">Source year</th>
-            <th scope="col">Payment key</th><th scope="col">Line key</th><th scope="col">Event key</th><th scope="col">Amount</th>
-          </tr></thead>
-          <tbody>{rows.map((row) => (
-            <tr key={`${row.company_code}|${row.month}|${row.basis}|${row.currency}|${row.entry_class}|${row.source_year}|${row.payment_key}|${row.line_key}|${row.event_key}`}>
-              <th scope="row">{row.company_code}</th><td>{row.month}</td><td>{row.entry_class}</td>
-              <td>{row.basis}</td><td>{row.currency}</td><td>{row.source_year}</td>
-              <td>{row.payment_key}</td><td>{row.line_key}</td><td>{row.event_key}</td>
-              <td className="amount">{row.amount}</td>
-            </tr>
-          ))}</tbody>
-        </table>
+      <div className="drawer-head">
+        <div>
+          <p className="drawer-kicker">Paid line</p>
+          <h2>{row.payment_key}</h2>
+        </div>
+        <button type="button" className="btn ghost sm" onClick={onClose} aria-label="Close row details">Close</button>
+      </div>
+      <div className="drawer-body">
+        <h3>Line facts</h3>
+        <div className="facts">
+          {facts.map(([label, value]) => (
+            <div key={label}><span>{label}</span><b>{value}</b></div>
+          ))}
+        </div>
+        <p className="paid-drawer-note">Values are shown exactly as returned for this line. Amounts stay in their own currency and entry class; nothing is converted or totalled here.</p>
       </div>
     </>
+  );
+}
+
+function AppliedScope({ view, period, versionText }) {
+  const companies = companyScopeText(view.companies);
+  const appliedMonths = period?.invalid ? 'Invalid date range'
+    : period ? `${period.from} through ${period.to}` : 'All available months (no dashboard date range selected)';
+  return (
+    <section className="paid-applied-scope scopeband panel" aria-label="Applied scope">
+      <p><strong>Applied company scope:</strong> {companies}</p>
+      <p><strong>Applied month scope:</strong> {appliedMonths}</p>
+      <p className="paid-scope-basis">Currency basis: Document and local stay separate, by entry class and currency. A dashboard date range applies at month granularity to the months it touches.</p>
+      <p className="paid-scope-group">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+      <p>{versionText}</p>
+    </section>
   );
 }
 
@@ -96,102 +264,624 @@ function Exports({ companies, period, version, onError }) {
   );
 }
 
-function Page({ view }) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [reload, setReload] = useState(0);
-  const controllerRef = useRef(null);
-  const period = monthScope(view);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    setData(null);
-    setError(null);
-    setLoadingMore(false);
-    if (period?.invalid) {
-      setError(Object.assign(new Error('Choose a complete, forward-moving dashboard date range to filter Paid by month.'), { code: 'InvalidMonthRange' }));
-      return () => {
-        controller.abort();
-        if (controllerRef.current === controller) controllerRef.current = null;
-      };
-    }
-    readLines(view, period, 0, null, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setData(result);
-    }).catch((failure) => {
-      if (!controller.signal.aborted) setError(failure);
-    });
-    return () => {
-      controller.abort();
-      if (controllerRef.current === controller) controllerRef.current = null;
-    };
-  }, [view, reload]);
-
-  async function loadMore() {
-    const controller = controllerRef.current;
-    if (!data?.more || loadingMore || !controller || controller.signal.aborted || period?.invalid) return;
-    setLoadingMore(true);
-    setError(null);
-    try {
-      const next = await readLines(view, period, data.rows.length, data.version, controller.signal);
-      if (!controller.signal.aborted) {
-        setData((current) => current && current.version === next.version
-          ? { ...current, rows: [...current.rows, ...next.rows], more: next.more }
-          : current);
-      }
-    } catch (failure) {
-      if (!controller.signal.aborted) {
-        setError(failure);
-        if (failure.code === 'VersionChanged') {
-          setData(null);
-          controller.abort();
-        }
-      }
-    } finally {
-      if (!controller.signal.aborted) setLoadingMore(false);
-    }
+function PaidChart({ summaryState, summary, slice, onSlice }) {
+  if (!summary) {
+    const message = summaryState.status === 'error'
+      ? `Paid summary is unavailable for the chart: ${summaryState.error?.message ?? 'request failed'}. Rows remain usable.`
+      : summaryState.status === 'loading' || summaryState.status === 'idle'
+        ? 'Loading the Paid summary for the chart…'
+        : 'No matching Paid summary version is loaded for this row view; the chart is withheld rather than mixing versions.';
+    return (
+      <section className="report-chart panel" aria-label="Paid chart">
+        <div className="report-chart-head"><div><h2>Vendor payment lines by company</h2>
+          <p className="muted">Paid total class only (VENDOR_PAYMENT); other entry classes stay separate.</p></div></div>
+        <p className="report-chart-empty muted" role="status">{message}</p>
+      </section>
+    );
   }
-
-  function handleError(failure) {
-    setError(failure);
-    if (failure.code === 'VersionChanged') {
-      controllerRef.current?.abort();
-      setData(null);
-    }
+  const totals = summary.totals ?? [];
+  const visible = slice?.basis ? totals.filter((item) => item.basis === slice.basis) : totals;
+  if (!visible.length) {
+    return (
+      <section className="report-chart panel" aria-label="Paid chart">
+        <div className="report-chart-head"><div><h2>Vendor payment lines by company</h2>
+          <p className="muted">Paid total class only (VENDOR_PAYMENT); other entry classes stay separate.</p></div></div>
+        <p className="report-chart-empty muted" role="status">No published Paid total-class groups {slice?.basis ? `for the ${basisLabel(slice.basis)} basis ` : ''}in this selection.</p>
+      </section>
+    );
   }
-
-  const versionChanged = error?.code === 'VersionChanged';
-  const appliedMonths = period?.invalid ? 'Invalid date range'
-    : period ? `${period.from} through ${period.to}` : 'All available months (no dashboard date range selected)';
+  const counts = visible.map((item) => Math.max(0, Number(item.lines) || 0));
+  const max = Math.max(1, ...counts);
   return (
-    <section className="paid-report" aria-label="Paid report">
-      <style>{paidStyles}</style>
-      <div className="paid-intro">
-        <p className="eyebrow">PAYMENTS AND SETTLEMENTS</p>
-        <p className="paid-synthetic">Synthetic implementation · not certified or reconciled to SAP</p>
-        <p>Paid rows stay separate by entry class, DOCUMENT/LOCAL basis and currency. Zero-valued rows are shown when observed; no rows do not imply a zero amount. Net Paid is withheld.</p>
-        {period && !period.invalid && <p>A selected dashboard date range is applied at month granularity to the months it touches.</p>}
-        <p>Applied company scope: <strong>{view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}</strong></p>
-        <p>Applied month scope: <strong>{appliedMonths}</strong></p>
+    <section className="report-chart panel" aria-label="Paid chart">
+      <div className="report-chart-head">
+        <div>
+          <h2>Vendor payment lines by company</h2>
+          <p className="muted">Paid total class only (VENDOR_PAYMENT), counted by company, basis and currency; other entry classes stay separate. No amounts are combined across currencies.</p>
+        </div>
       </div>
-      {error && <p role="alert" className="paid-error">
-        {versionChanged ? 'The data version changed while this report was loading, paging or exporting. Previous rows are withheld. ' : `Paid rows could not be loaded: ${error.message}. `}
-        {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
-      </p>}
-      {!data && !error && <p role="status" className="paid-status">Loading Paid rows…</p>}
-      {!period && <p className="paid-export-note">Select a dashboard date range to enable month-scoped CSV and Excel exports.</p>}
-      {data && <>
-        <p className="paid-version">{data.version === null ? 'No Paid row version was returned for this scope.' : `Data version ${data.version}`}</p>
-        <LinesTable rows={data.rows} />
-        {data.more && <button className="paid-more" type="button" onClick={loadMore} disabled={loadingMore}>
-          {loadingMore ? 'Loading rows…' : 'More rows'}
-        </button>}
-        {loadingMore && <p role="status" className="paid-status">Loading more Paid rows…</p>}
-        {data.version !== null && period && !period.invalid && <Exports companies={view.companies} period={period} version={data.version} onError={handleError} />}
-      </>}
+      <div className="report-chart-bars" role="group" aria-label="Vendor payment lines by company bars">
+        {visible.map((item, index) => {
+          const lines = Math.max(0, Number(item.lines) || 0);
+          const active = Boolean(slice)
+            && slice.company_code === item.company_code
+            && slice.basis === item.basis
+            && slice.currency === item.currency;
+          const countText = `${item.lines} vendor payment line${Number(item.lines) === 1 ? '' : 's'}`;
+          const ariaLabel = `${item.company_code} · ${basisLabel(item.basis)} · ${item.currency}: ${countText} in the Paid total class. Filter rows by company, basis and currency.`;
+          const width = Math.min(100, Math.round((counts[index] / max) * 10000) / 100);
+          return (
+            <button
+              type="button"
+              key={`${item.company_code}|${item.basis}|${item.currency}`}
+              className={`rank insightBar report-chart-bar${active ? ' active' : ''}`}
+              aria-pressed={active}
+              title={ariaLabel}
+              onClick={() => onSlice({
+                company_code: item.company_code,
+                basis: item.basis,
+                currency: item.currency,
+                label: `${item.company_code} · ${basisLabel(item.basis)} · ${item.currency}`,
+              })}
+            >
+              <span>{item.company_code} · {basisLabel(item.basis)} · {item.currency}</span>
+              <span className="report-chart-bar-track" aria-hidden="true">
+                <i style={{ width: `${width}%` }} />
+              </span>
+              <b>{countText}</b>
+              <span className="visually-hidden"> — Filter rows by {item.company_code} {basisLabel(item.basis)} {item.currency}: {countText} in the Paid total class.</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="report-chart-note muted">Counts are server-returned Paid total-class line counts; no monetary total is calculated or combined here. Select a group to filter the rows on the server by company, basis and currency.</p>
     </section>
   );
 }
 
-export default { id: 'paid', title: 'Paid', order: 40, Page };
+function Page({ view, routeTab = null, onRouteState }) {
+  const [reload, setReload] = useState(0);
+  const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
+  const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
+  const [slice, setSlice] = useState(null);
+  const [selectedRow, setSelectedRow] = useState(null);
+  const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, LINES_SORT));
+  const [meta, setMeta] = useState({ status: 'loading', version: null, error: null });
+  const [seen, setSeen] = useState(EMPTY_SEEN);
+  const [exportError, setExportError] = useState(null);
+  const [stale, setStale] = useState(false);
+  const [linesCount, setLinesCount] = useState(null);
+  const [summaryState, setSummaryState] = useState({ status: 'idle', data: null, error: null });
+  const [pinned, togglePinned] = usePinned('paid');
+  const accessibleTotal = useAccessibleTotal(view.companies);
+  const mountedRef = useRef(false);
+  const querySeqRef = useRef(0);
+  const pinRef = useRef(null);
+  const lastTabRef = useRef(routeTabOf(routeTab));
+  const period = monthScope(view);
+  const scopeKey = `${view.companies}|${view.from ?? ''}|${view.to ?? ''}`;
+  const lastScopeRef = useRef(scopeKey);
+
+  useEffect(() => {
+    const next = routeTabOf(routeTab);
+    if (next === lastTabRef.current) return;
+    lastTabRef.current = next;
+    setTab(next ?? 'overview');
+  }, [routeTab]);
+
+  function changeTab(next) {
+    const normalized = routeTabOf(next);
+    if (lastTabRef.current === normalized) return;
+    lastTabRef.current = normalized;
+    setTab(normalized ?? 'overview');
+    onRouteState?.({ tab: normalized, slice: null });
+  }
+
+  function beginQuery() {
+    querySeqRef.current += 1;
+    pinRef.current = null;
+    setMeta({ status: 'loading', version: null, error: null });
+    setExportError(null);
+    setStale(false);
+    setLinesCount(null);
+  }
+
+  function refreshReport() {
+    beginQuery();
+    setSeen(EMPTY_SEEN);
+    setSelectedRow(null);
+    setReload((value) => value + 1);
+  }
+
+  // Scope changes begin a fresh view: the next Lines read is unpinned again.
+  useLayoutEffect(() => {
+    if (lastScopeRef.current === scopeKey) return;
+    lastScopeRef.current = scopeKey;
+    beginQuery();
+    setSeen(EMPTY_SEEN);
+  }, [scopeKey]);
+
+  // Paid Lines page-scoped request decorator: first page stays unpinned and
+  // reports the live version; later requests carry expected_version; mixed
+  // versions and error codes become the page's honest states.
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    const originalFetch = globalThis.fetch;
+    const paidFetch = async (input, init) => {
+      const raw = typeof input === 'string' ? input : null;
+      if (!raw || !(raw === `${SERVICE}Lines` || raw.startsWith(`${SERVICE}Lines?`))) {
+        return originalFetch(input, init);
+      }
+      const signal = init?.signal;
+      const querySeq = querySeqRef.current;
+      let requestInput = input;
+      let url;
+      try {
+        url = new URL(raw, globalThis.location.href);
+      } catch {
+        return originalFetch(input, init);
+      }
+      if (!url.searchParams.has('expected_version')
+        && pinRef.current?.version !== null && pinRef.current?.version !== undefined) {
+        requestInput = `${raw}${raw.includes('?') ? '&' : '?'}expected_version=${encodeURIComponent(String(pinRef.current.version))}`;
+      }
+      const response = await originalFetch(requestInput, init);
+      let body = null;
+      try {
+        body = await response.clone().json();
+      } catch {
+        body = null;
+      }
+      if (!mountedRef.current || signal?.aborted || querySeq !== querySeqRef.current) return response;
+      if (response.ok) {
+        if (!body || !Array.isArray(body.value)) {
+          setMeta({
+            status: 'error',
+            version: null,
+            error: { status: response.status, message: 'The service returned an invalid Paid rows response.' },
+          });
+          return response;
+        }
+        const value = body.value;
+        const expected = pinRef.current?.version ?? null;
+        const rowVersion = expected ?? value[0]?.version ?? null;
+        const mismatch = value.length > 0
+          && (rowVersion === null || value.some((row) => row.version !== rowVersion));
+        if (mismatch) {
+          pinRef.current = null;
+          const failure = { status: 409, code: 'VersionChanged', message: 'The service returned Paid rows from different versions.' };
+          setMeta({ status: 'error', version: null, error: failure });
+          return new Response(JSON.stringify({ error: { code: failure.code, message: failure.message } }), {
+            status: 409,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (rowVersion !== null) pinRef.current = { version: rowVersion };
+        setMeta({ status: 'ready', version: rowVersion, error: null });
+        const total = Number(body?.['@odata.count']);
+        setLinesCount(Number.isInteger(total) && total >= 0 ? total : null);
+        if (value.length > 0) setSeen((current) => mergeSeen(current, value));
+        return response;
+      }
+      const failure = {
+        status: response.status,
+        code: body?.error?.code,
+        message: body?.error?.message ?? `Request failed (${response.status})`,
+      };
+      const conflict = failure.code === 'VersionChanged' || response.status === 409;
+      const unpublished = failure.code === 'SourceNotPublished' || response.status === 424;
+      if (conflict) pinRef.current = null;
+      setLinesCount(null);
+      setMeta((current) => (conflict || unpublished || current.status !== 'ready'
+        ? { status: 'error', version: null, error: failure }
+        : { ...current, error: failure }));
+      return response;
+    };
+    globalThis.fetch = paidFetch;
+    return () => {
+      mountedRef.current = false;
+      if (globalThis.fetch === paidFetch) globalThis.fetch = originalFetch;
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setSummaryState({ status: 'loading', data: null, error: null });
+    fetch(`${SERVICE}summary(companies=${text(view.companies)}${dated(view)})`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
+            status: response.status, code: body.error?.code,
+          });
+        }
+        return response.json();
+      })
+      .then((data) => {
+        if (!controller.signal.aborted) setSummaryState({ status: 'ready', data, error: null });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted && error?.name !== 'AbortError') {
+          setSummaryState({ status: 'error', data: null, error });
+        }
+      });
+    return () => controller.abort();
+  }, [view, reload]);
+
+  const filterFields = linesFilterFields(view, seen, slice);
+  const appliedFilters = {
+    company_code: slice?.company_code ?? '',
+    basis: slice?.basis ?? '',
+    currency: slice?.currency ?? '',
+    entry_class: slice?.entry_class ?? '',
+  };
+  const basePredicates = [];
+  if (period && !period.invalid) {
+    basePredicates.push(`month ge ${odataLiteral(period.from)}`, `month le ${odataLiteral(period.to)}`);
+  }
+
+  function sliceSummary(fields) {
+    const clean = {};
+    for (const key of ['company_code', 'basis', 'currency', 'entry_class']) {
+      if (fields?.[key]) clean[key] = fields[key];
+    }
+    if (!Object.keys(clean).length) return null;
+    clean.label = [clean.company_code, clean.basis, clean.currency, clean.entry_class].filter(Boolean).join(' · ');
+    return clean;
+  }
+
+  function applySliceFields(fields, options = {}) {
+    const next = sliceSummary(fields);
+    setSelectedRow(null);
+    beginQuery();
+    setSlice(next);
+    if (options.toRows) changeTab('rows');
+  }
+
+  function applyRowFilters(nextFilters) {
+    const clean = sanitizeFilters(nextFilters, filterFields);
+    const next = {};
+    for (const key of ['company_code', 'basis', 'currency', 'entry_class']) {
+      if (clean[key]) next[key] = clean[key];
+    }
+    const current = [slice?.company_code ?? '', slice?.basis ?? '', slice?.currency ?? '', slice?.entry_class ?? ''];
+    const chosen = [next.company_code ?? '', next.basis ?? '', next.currency ?? '', next.entry_class ?? ''];
+    if (chosen.every((value, index) => value === current[index])) return;
+    const label = [next.company_code, next.basis, next.currency, next.entry_class].filter(Boolean).join(' · ');
+    setSelectedRow(null);
+    beginQuery();
+    setSlice(label ? { ...next, label } : null);
+    changeTab('rows');
+  }
+
+  function clearRowFilters() {
+    if (!slice) return;
+    setSelectedRow(null);
+    beginQuery();
+    setSlice(null);
+  }
+
+  function removeSliceField(field) {
+    if (!slice) return;
+    const next = { ...slice };
+    delete next[field];
+    delete next.label;
+    applySliceFields(next);
+  }
+
+  function changeBasis(next) {
+    const basis = next === 'document' ? 'DOCUMENT' : 'LOCAL';
+    applySliceFields({ ...slice, basis });
+  }
+
+  function onSliceChange(next) {
+    if (next) {
+      setSlice(next);
+      return;
+    }
+    if (!slice) return;
+    setSelectedRow(null);
+    beginQuery();
+    setSlice(null);
+  }
+
+  function applyChartSlice(next) {
+    applySliceFields(next, { toRows: true });
+  }
+
+  function handleExportError(failure) {
+    setExportError(failure);
+    if (failure?.code === 'VersionChanged') {
+      pinRef.current = null;
+      setStale(true);
+      setMeta({ status: 'error', version: null, error: failure });
+    }
+  }
+
+  const versionChanged = exportError?.code === 'VersionChanged';
+  const blocked = Boolean(period?.invalid || stale);
+  const status = exportError ? (
+    <p role="alert" className="paid-error">
+      {versionChanged ? 'The data version changed while this report was loading, paging or exporting. Previous rows are withheld. ' : `Paid rows could not be loaded: ${exportError.message}. `}
+      {versionChanged
+        ? <button type="button" onClick={refreshReport}>Refresh report</button>
+        : 'Change the scope and choose Show again, or refresh the page.'}
+    </p>
+  ) : period?.invalid ? (
+    <p role="alert" className="paid-error">
+      Paid rows could not be loaded: Choose a complete, forward-moving dashboard date range to filter Paid by month. Change the scope and choose Show again, or refresh the page.
+    </p>
+  ) : null;
+  const linesErrorStatus = meta.status === 'error' && meta.error ? (
+    <p role="alert" className="paid-error">
+      {meta.error.code === 'VersionChanged'
+        ? <>The data version changed while this report was loading, paging or exporting. Previous rows are withheld. <button type="button" onClick={refreshReport}>Refresh report</button></>
+        : meta.error.code === 'SourceNotPublished'
+          ? 'Not published for this selection. Missing publication is not an empty result and does not mean zero. Choose a different company scope or posting dates, then choose Show again.'
+          : `Paid rows could not be loaded: ${meta.error.message}. Change the scope and choose Show again, or refresh the page.`}
+    </p>
+  ) : null;
+  const linesErrorMessage = meta.error?.code === 'SourceNotPublished'
+    ? 'Not published for this selection. Missing publication is not an empty result and does not mean zero. Choose a different company scope or posting dates, then choose Show again'
+    : 'Paid rows could not be loaded';
+  const versionText = stale || meta.status !== 'ready'
+    ? 'Data version —'
+    : meta.version === null
+      ? 'No Paid row version was returned for this scope.'
+      : `Data version ${meta.version}`;
+  const shownVersion = stale || meta.status !== 'ready' ? null : meta.version;
+  const exportable = Boolean(shownVersion !== null && period && !period.invalid && !stale);
+  const matchedSummary = summaryState.status === 'ready' && meta.status === 'ready'
+    && meta.version !== null && summaryState.data?.version === meta.version
+    ? summaryState.data
+    : null;
+  const summaryForDisplay = matchedSummary;
+  const selectedCodes = view.companies === 'all' ? null : String(view.companies).split(',').filter(Boolean);
+  const totalCompanies = view.companies === 'all' ? accessibleTotal : (selectedCodes?.length ?? null);
+  const notPublished = [...new Set(summaryForDisplay?.not_published ?? [])];
+  const reportingCompanies = matchedSummary && totalCompanies !== null
+    ? Math.max(0, totalCompanies - notPublished.length)
+    : undefined;
+  const coverageItems = [];
+  if (matchedSummary) {
+    for (const code of notPublished) {
+      coverageItems.push({ code, state: 'unpublished', stateLabel: 'Not published' });
+    }
+    const totalCodes = [...new Set((matchedSummary.totals ?? []).map((item) => item.company_code).filter(Boolean))];
+    for (const code of totalCodes) {
+      coverageItems.push({
+        code,
+        state: 'ready',
+        stateLabel: 'Published',
+        detail: `${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}`,
+      });
+    }
+    for (const code of selectedCodes ?? []) {
+      if (notPublished.includes(code) || totalCodes.includes(code)) continue;
+      coverageItems.push({
+        code,
+        state: 'no-data',
+        stateLabel: 'No Paid total-class group returned',
+        detail: `${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}`,
+      });
+    }
+  }
+  const coverage = matchedSummary ? {
+    reporting: reportingCompanies,
+    total: totalCompanies ?? undefined,
+    note: `Published month coverage: ${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}; Net Paid is withheld and no Paid total is shown.`,
+    items: coverageItems,
+  } : (summaryState.status === 'ready' && summaryState.data?.version !== meta.version ? {
+    note: 'The Paid summary version does not match the shown row version; coverage is withheld rather than mixed.',
+    items: [],
+  } : undefined);
+
+  let serviceState;
+  if (period?.invalid) serviceState = 'error';
+  else if (exportError) serviceState = versionChanged ? 'version-changed' : (exportError.code === 'SourceNotPublished' ? 'unpublished' : 'error');
+  else if (meta.status === 'error' && meta.error) {
+    if (meta.error.code === 'VersionChanged' || meta.error.status === 409) serviceState = 'version-changed';
+    else if (meta.error.code === 'SourceNotPublished' || meta.error.status === 424) serviceState = 'unpublished';
+    else serviceState = 'error';
+  } else if (meta.status !== 'ready') serviceState = 'loading';
+  else if (meta.version === null) serviceState = 'unknown';
+  else serviceState = 'ready';
+
+  const sliceChips = [
+    slice?.company_code && {
+      key: 'company_code', text: `Company: ${slice.company_code}`,
+      onRemove: () => removeSliceField('company_code'), removeLabel: 'Remove Company filter',
+    },
+    slice?.basis && {
+      key: 'basis', text: `Basis: ${basisLabel(slice.basis)}`,
+      onRemove: () => removeSliceField('basis'), removeLabel: 'Remove Basis filter',
+    },
+    slice?.currency && {
+      key: 'currency', text: `Currency: ${slice.currency}`,
+      onRemove: () => removeSliceField('currency'), removeLabel: 'Remove Currency filter',
+    },
+    slice?.entry_class && {
+      key: 'entry_class', text: `Entry class: ${slice.entry_class}`,
+      onRemove: () => removeSliceField('entry_class'), removeLabel: 'Remove Entry class filter',
+    },
+  ].filter(Boolean);
+
+  const renderRows = (paged) => (
+    <ReportRows
+      key={reload}
+      ariaLabel="Rows"
+      heading="Rows"
+      tableLabel="Paid rows table"
+      tableClassName="plain-table paid-rows-table"
+      columns={LINES_COLUMNS}
+      rowKey={(row) => `${row.company_code}|${row.month}|${row.basis}|${row.currency}|${row.entry_class}|${row.source_year}|${row.payment_key}|${row.line_key}|${row.event_key}`}
+      service={SERVICE}
+      entity="Lines"
+      params={[['companies', view.companies]]}
+      basePredicates={basePredicates}
+      filterFields={filterFields}
+      filters={appliedFilters}
+      onApplyFilters={applyRowFilters}
+      onClearFilters={clearRowFilters}
+      filterHint={PAID_FILTER_HINT}
+      showFilters
+      sortSpec={LINES_SORT}
+      sort={rowsSort}
+      onSortChange={setRowsSort}
+      paged={paged}
+      loadedSearch
+      searchPlaceholder="Search loaded Paid rows"
+      drillLabel="Details"
+      drillAriaLabel={(row) => `View details for payment ${row.payment_key} line ${row.line_key}`}
+      drillIdentifier={(row) => `${row.payment_key} line ${row.line_key}`}
+      emptyMessage={LINES_EMPTY}
+      loadingMessage={LINES_LOADING}
+      errorMessage={linesErrorMessage}
+      onRefresh={refreshReport}
+      onOpenRow={setSelectedRow}
+      onShowAllRows={paged ? undefined : () => changeTab('rows')}
+    />
+  );
+
+  const overview = (
+    <>
+      {status}
+      <div className="paid-intro">
+        <p className="paid-synthetic">Synthetic implementation · not certified or reconciled to SAP</p>
+        {period && !period.invalid && <p>A selected dashboard date range is applied at month granularity to the months it touches.</p>}
+      </div>
+      {!blocked && renderRows(false)}
+    </>
+  );
+  const rowsPanel = (
+    <>
+      {status}
+      {!blocked && renderRows(true)}
+    </>
+  );
+  const exportsPanel = (
+    <>
+      {status}
+      {!exportError && linesErrorStatus}
+      <section aria-label="Exports">
+        <h2>Exports</h2>
+        {exportable ? (
+          <>
+            <p className="paid-export-note">Exports cover the company scope and month range in the scope bar above. A Rows slice does not change the export.</p>
+            <Exports companies={view.companies} period={period} version={shownVersion} onError={handleExportError} />
+          </>
+        ) : !stale && meta.status === 'ready' ? (
+          !period
+            ? <p className="paid-export-note">Select a dashboard date range to enable month-scoped CSV and Excel exports.</p>
+            : <p role="status" className="paid-status">Exports are available when Paid rows and a data version are shown for this scope. Change the scope and choose Show again.</p>
+        ) : null}
+      </section>
+    </>
+  );
+
+  const calculation = shownVersion !== null ? [
+    ...calculationLines(PAID_NOTES),
+    { label: 'Data version', text: `Data version ${shownVersion}.` },
+  ] : undefined;
+  const headlineError = exportError ?? (meta.status === 'error' ? meta.error : null);
+  const basisValue = slice?.basis === 'DOCUMENT' ? 'document' : 'company';
+  const periodControl = (
+    <button type="button" className="btn ghost sm report-frame-period" onClick={openScopePicker}
+      title={period?.invalid ? 'Invalid date range' : period ? `${period.from} through ${period.to}` : 'All available months'}>
+      Event months: {period?.invalid ? 'Invalid date range' : period ? `${period.from} through ${period.to}` : 'All months'}
+    </button>
+  );
+  const figure = (
+    <div className="paid-figure">
+      <p className="eyebrow">Paid total</p>
+      <p className="paid-figure-big">—</p>
+      <p className="muted">No Paid total is shown here; Net Paid is withheld. Entry classes, basis and currencies stay separate.</p>
+      <p className="muted">{matchedSummary
+        ? `Version ${matchedSummary.version} · published months ${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}`
+        : 'Published month coverage is shown when the Paid summary matches the row version.'}</p>
+    </div>
+  );
+  const resultCount = period?.invalid
+    ? 'Row count unavailable: invalid date range'
+    : linesCount !== null
+      ? `${linesCount} payment event row${linesCount === 1 ? '' : 's'} in this selection`
+      : meta.status === 'ready' ? 'Payment event row count loading…' : null;
+  const exportAction = exportable ? (
+    <button type="button" className="btn primary sm" onClick={() => changeTab('exports')}>Export</button>
+  ) : meta.status === 'ready' ? (
+    <span className="tag">{!period ? 'Export unavailable · select a date range' : period.invalid ? 'Export unavailable · invalid date range' : 'Export unavailable'}</span>
+  ) : null;
+
+  return (
+    <>
+      <style>{paidStyles}</style>
+      <ReportFrame
+        ariaLabel="Paid report"
+        reportTitle="Paid"
+        pinned={pinned}
+        onTogglePin={togglePinned}
+        backLabel="Finance & Payables"
+        backHref="#/area/payables"
+        eyebrow="Payables / report"
+        definition={PAID_NOTES.definition}
+        calculation={calculation}
+        definitionDetails={[
+          { label: 'Published months', text: matchedSummary ? `${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}` : 'Not available until the matching Paid summary is loaded' },
+        ]}
+        availableFilters={['company_code', 'month', 'basis', 'currency', 'entry_class']}
+        dateSemantics="event-month"
+        from={view.from ?? ''}
+        to={view.to ?? ''}
+        serviceState={serviceState === 'unpublished' ? undefined : serviceState}
+        dataVersion={shownVersion ?? undefined}
+        companyLabel={companyScopeText(view.companies)}
+        onOpenCompanyPicker={openScopePicker}
+        periodControl={periodControl}
+        basis={basisValue}
+        onBasisChange={changeBasis}
+        currencyModes={['DOCUMENT', 'LOCAL']}
+        question="Which payments were released?"
+        explanation="Payment events by company, event month, entry class, source year, payment, line and event identity. Entry classes, basis and currencies stay separate; no Paid total is shown and Net Paid is withheld."
+        coverage={coverage}
+        scopeBar={<AppliedScope view={view} period={period} versionText={versionText} />}
+        tab={tab}
+        onTabChange={changeTab}
+        slice={slice}
+        onSliceChange={onSliceChange}
+        sliceChips={sliceChips.length ? sliceChips : undefined}
+        sliceLabel={slice?.label}
+        onClearFilters={slice ? () => {
+          setSelectedRow(null);
+          beginQuery();
+          setSlice(null);
+        } : undefined}
+        filterBar={slice ? (
+          <>
+            <span className="paid-slice-note">Rows were re-queried on the server by company, basis, currency and entry class. Clear the slice to restore the full scope.</span>
+            <button type="button" className="linkish" onClick={() => onSliceChange(null)}>Clear slice filter</button>
+          </>
+        ) : null}
+        chart={<PaidChart summaryState={summaryState} summary={summaryForDisplay}
+          slice={slice} onSlice={applyChartSlice} />}
+        figure={figure}
+        resultCount={resultCount}
+        exportAction={exportAction}
+        explore={[
+          { key: 'invoiced', label: 'Invoiced', href: '#/report/invoiced' },
+          { key: 'payables-ageing', label: 'Payables Ageing', href: '#/report/payables-ageing' },
+        ]}
+        overview={overview}
+        rows={rowsPanel}
+        exports={exportsPanel}
+        drawer={selectedRow ? <RowDrawer row={selectedRow} onClose={() => setSelectedRow(null)} /> : null}
+        onCloseDrawer={() => setSelectedRow(null)}
+        drawerLabel="Paid line details"
+        footNote={shownVersion !== null
+          ? <>Source: PaidService · version {shownVersion} · Read only · subject to reconciliation</>
+          : 'Source: PaidService · Read only · subject to reconciliation'}
+      />
+    </>
+  );
+}
+
+export default { id: 'paid', title: 'Paid', order: 40, area: 'payables', kind: 'report', Page };

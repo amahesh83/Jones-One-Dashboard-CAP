@@ -24,6 +24,15 @@ function serviceError(error) {
   return error.message || 'The service request failed.';
 }
 
+// An action refusal comes from the service rule that stopped the change (for
+// example a self change, a non-named admin, or a company outside the admin's
+// own grants). Keep that reason instead of replacing it with a page-level
+// access message.
+function actionError(error) {
+  if (error.status === 401) return 'Your sign-in may have expired. Sign in again, then retry. No change was made.';
+  return error.message || 'The service refused the change. No change was made.';
+}
+
 async function read(url, signal) {
   const response = await fetch(url, { signal });
   let body;
@@ -164,7 +173,7 @@ function UserCard({ user, assigned, codes, companiesComplete, companiesRefreshin
     const report = (message) => { if (mounted.current) setNotice(message); };
     setBusy(operation); setError(null); setNotice(null);
     try { await action(report); }
-    catch (failure) { if (mounted.current) setError(`Could not save ${label} for ${user.user_id}: ${serviceError(failure)}`); }
+    catch (failure) { if (mounted.current) setError(`Could not save ${label} for ${user.user_id}: ${actionError(failure)}`); }
     finally { if (mounted.current) setBusy(null); }
   };
   const saveUser = () => run('user', 'role and sign-in status', (report) => onSaveUser(user, {
@@ -173,11 +182,25 @@ function UserCard({ user, assigned, codes, companiesComplete, companiesRefreshin
   const saveCompanies = () => run('companies', 'company assignments', (report) =>
     onSaveCompanies(user, [...selected].sort(), report));
 
-  return <article className="users-access-card" aria-label={`Access settings for ${user.user_id}`}>
+  const grantSummary = assigned.length === 1 ? '1 visible company grant' : `${assigned.length} visible company grants`;
+  const effectiveAccess = !user.enabled
+    ? `${user.role} role · sign-in disabled · no dashboard access until enabled · ${grantSummary}`
+    : assigned.length === 0
+      ? `${user.role} role · sign-in enabled · ${grantSummary}; no visible company access`
+      : `${user.role} role · sign-in enabled · ${grantSummary}`;
+
+  return <article className="card users-access-card" aria-label={`Access settings for ${user.user_id}`}>
     <header className="users-access-card-heading">
       <div><h3>{user.user_id}</h3><p>{user.enabled ? 'Sign-in enabled' : 'Sign-in disabled'}</p></div>
-      <span className={`users-access-state ${user.enabled ? 'is-enabled' : 'is-disabled'}`}>{user.enabled ? 'Enabled' : 'Disabled'}</span>
+      <span className={`users-access-state ${user.enabled ? 'is-enabled' : 'is-disabled'}`}><span className={`dot ${user.enabled ? 'good' : 'warn'}`} aria-hidden="true" />{user.enabled ? 'Enabled' : 'Disabled'}</span>
     </header>
+    <section className="users-access-summary" aria-label={`Effective access summary for ${user.user_id}`}>
+      <h4>Effective access</h4>
+      <p>{effectiveAccess}</p>
+      {(roleChanged || companiesChanged) && (
+        <p className="users-access-summary-pending">Unsaved edits: saved access is shown here until you save.</p>
+      )}
+    </section>
     <section className="users-access-editor" aria-label={`Role and sign-in status for ${user.user_id}`}>
       <label htmlFor={`role-${user.user_id}`}>Dashboard role</label>
       <select id={`role-${user.user_id}`} aria-label={`Role for ${user.user_id}`} value={role}
@@ -188,7 +211,7 @@ function UserCard({ user, assigned, codes, companiesComplete, companiesRefreshin
         checked={enabled} disabled={!!busy} onChange={(event) => setEnabled(event.target.checked)} />
         Allow this sign-in to use the dashboard
       </label>
-      <button type="button" disabled={!roleChanged || !!busy}
+      <button type="button" className="btn" disabled={!roleChanged || !!busy}
         aria-label={`Save role and sign-in status — ${user.user_id}`} onClick={saveUser}>
         {busy === 'user' ? 'Saving…' : 'Save role and sign-in status'}
       </button>
@@ -209,7 +232,7 @@ function UserCard({ user, assigned, codes, companiesComplete, companiesRefreshin
         </label>)}
       </fieldset>}
       <p className="users-access-muted">Saving replaces only the company grants visible to you; other memberships are left unchanged.</p>
-      <button type="button" disabled={!assignmentReady || companiesRefreshing || !codes.length || !companiesChanged || !!busy}
+      <button type="button" className="btn" disabled={!assignmentReady || companiesRefreshing || !codes.length || !companiesChanged || !!busy}
         aria-label={`Save company access — ${user.user_id}`} onClick={saveCompanies}>
         {busy === 'companies' ? 'Saving…' : 'Save company access'}
       </button>
@@ -242,10 +265,10 @@ function AddUserForm({ users, complete, refreshStamp, onAdd }) {
     try {
       await onAdd({ user_id: userId, role, enabled }, report);
       if (mounted.current) setUserId('');
-    } catch (failure) { if (mounted.current) setError(`Could not add dashboard access: ${serviceError(failure)}`); }
+    } catch (failure) { if (mounted.current) setError(`Could not add dashboard access: ${actionError(failure)}`); }
     finally { if (mounted.current) setBusy(false); }
   };
-  return <form className="users-access-add" onSubmit={submit} aria-label="Add existing sign-in access">
+  return <form className="card users-access-add" onSubmit={submit} aria-label="Add existing sign-in access">
     <div><h2>Add dashboard access</h2>
       <p>Enter an existing Entra sign-in ID. This creates no identity and does not manage passwords.</p></div>
     {!complete && <p className="users-access-muted">Load all user pages before adding, so an existing entry is not changed by mistake.</p>}
@@ -256,7 +279,7 @@ function AddUserForm({ users, complete, refreshStamp, onAdd }) {
       onChange={(event) => setRole(event.target.value)}>{ROLES.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
     <label className="users-access-toggle"><input type="checkbox" aria-label="Enable this sign-in" checked={enabled}
       disabled={!complete || busy} onChange={(event) => setEnabled(event.target.checked)} />Enable dashboard sign-in</label>
-    <button type="submit" disabled={!complete || !userId || duplicate || busy}>
+    <button type="submit" className="btn" disabled={!complete || !userId || duplicate || busy}>
       {busy ? 'Adding…' : 'Add existing sign-in'}</button>
     {notice && <p role="status" className="users-access-feedback">{notice}</p>}
     {error && <p role="alert" className="users-access-error">{error}</p>}
@@ -303,29 +326,36 @@ function Page() {
   const addUser = (payload, report) => save('setUser', payload, `Dashboard access for ${payload.user_id}`, report);
 
   return <><style>{styles}</style><section className="users-access-page" aria-label="Users & Access admin page">
-    <header className="users-access-intro">
-      <p className="users-access-eyebrow">ADMINISTRATION</p>
-      <p className="users-access-lead">Manage dashboard access for existing sign-in IDs.</p>
+    <header className="page-head users-access-head">
+      <div>
+        <p className="eyebrow">Admin</p>
+        <h1>Users &amp; Access</h1>
+        <p>Manage dashboard access for existing sign-in IDs.</p>
+      </div>
+    </header>
+    <section className="panel users-access-intro" aria-label="Users and access notes">
       <p>Sign-in accounts and passwords remain in Entra. This page changes only dashboard roles, sign-in availability, and company access. Company choices come from your own company access; the service keeps other memberships private.</p>
       <p>Role and company changes are saved separately. The service validates every change and returns any refusal here.</p>
-    </header>
-    <div className="users-access-toolbar">
-      <div><h2>Users</h2><p>{directory.users.length} user rows loaded; this is not a directory total.</p></div>
-      <button type="button" disabled={directory.loading || refreshBusy} onClick={refreshDirectory}>
+    </section>
+    <div className="panel users-access-toolbar">
+      <div><h2>Users</h2><p>{directory.loading
+        ? directory.users.length ? `Refreshing ${directory.users.length} loaded user rows…` : 'Loading user rows…'
+        : `${directory.users.length} user rows loaded; this is not a directory total.`}</p></div>
+      <button type="button" className="btn" disabled={directory.loading || refreshBusy} onClick={refreshDirectory}>
         {refreshBusy ? 'Refreshing…' : 'Refresh users and access'}
       </button>
     </div>
     {directory.loading && <p role="status" className="users-access-status">Loading users and company access…</p>}
     {directory.error && <p role="alert" className="users-access-error-panel">
       {directory.users.length || directory.companies.length ? 'Refresh failed. Showing the last successfully loaded data. ' : 'Users and access could not be loaded. '}
-      {serviceError(directory.error)} <button type="button" onClick={refreshDirectory}>Retry</button>
+      {serviceError(directory.error)} <button type="button" className="btn" onClick={refreshDirectory}>Retry</button>
     </p>}
     {directory.usersNext && <p className="users-access-page-more" role="status">
-      More user rows are available. <button type="button" disabled={directory.loading || !!directory.loadingPage}
+      More user rows are available. <button type="button" className="btn" disabled={directory.loading || !!directory.loadingPage}
         onClick={() => directory.loadMore('users')}>{directory.loadingPage === 'users' ? 'Loading…' : 'Load next user page'}</button>
     </p>}
     {directory.companiesNext && <p className="users-access-page-more" role="status">
-      More visible company grants are available. <button type="button" disabled={directory.loading || !!directory.loadingPage}
+      More visible company grants are available. <button type="button" className="btn" disabled={directory.loading || !!directory.loadingPage}
         onClick={() => directory.loadMore('companies')}>{directory.loadingPage === 'companies' ? 'Loading…' : 'Load next company-grants page'}</button>
     </p>}
     {directory.loadingPage && <p role="status" className="users-access-status">Loading the next {directory.loadingPage === 'users' ? 'user' : 'company-grants'} page…</p>}
@@ -345,4 +375,4 @@ function Page() {
   </section></>;
 }
 
-export default { id: 'users-access', title: 'Users & Access', order: 110, area: 'Administration', Page };
+export default { id: 'users-access', title: 'Users & Access', order: 110, area: null, kind: 'admin', Page };

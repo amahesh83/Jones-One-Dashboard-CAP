@@ -6,6 +6,35 @@ export const CREATOR_CLASSIFICATION_UNAVAILABLE =
   'creator classification not available: no technical-creator list supplied';
 export const BUSINESS_FLOOR_LABEL =
   'business creator figure is a floor, not a total: creators the identity map does not name as a person are unclassified and are not counted here';
+// Source contract for real creator/classification activity. Today's RAW load has none of these:
+// EKKO has no creator fields, and EBAN/T024 are not loaded at all. The PO date basis is
+// EKKO-BEDAT (document date), already in RAW; EKKO has no creation date (AEDAT is last change),
+// so nothing here is labelled a creation date.
+export const PEOPLE_REQUIRED_SOURCE_FIELDS = [
+  'EKKO-ERNAM', 'EKKO-EKGRP', 'EBAN', 'T024',
+] as const;
+export const PEOPLE_REASON_LIMIT = 120;
+
+/** Which of the People source contract items are absent from the supplied table/column names. */
+export function missingSourceFields(
+  available: ReadonlySet<string> | readonly string[] = [],
+): string[] {
+  const present = new Set<string>(available);
+  return PEOPLE_REQUIRED_SOURCE_FIELDS.filter((field) => !present.has(field));
+}
+
+/** Exact decimal sum of amount texts in the creator ledger's Decimal-compatible syntax. */
+export function sumExactAmounts(amounts: readonly string[]): string {
+  if (!Array.isArray(amounts)) refuse('Amounts must be an array');
+  if (!amounts.length) return '0';
+  const parsed = amounts.map((text) => parseAmount(text));
+  const scale = Math.max(...parsed.map((amount) => amount.scale));
+  let coefficient = 0n;
+  for (const amount of parsed) {
+    coefficient += amount.coefficient * 10n ** BigInt(scale - amount.scale);
+  }
+  return amountText({ coefficient, scale });
+}
 
 const KINDS = new Set(['PR', 'PO']);
 const USER_ID = /^[A-Z0-9._-]{1,12}$/;

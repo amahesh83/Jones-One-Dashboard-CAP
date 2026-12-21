@@ -22,6 +22,8 @@ import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitme
 import { buildPayablesAgeingFromLoad } from '../srv/core-payables-ageing.ts';
 import { publishPayablesAgeing, stagePayablesAgeingFromSource } from '../srv/payables-ageing-publish.ts';
 import type { PayablesAgeingSettings } from '../srv/measures/payablesAgeing.ts';
+import { buildPeopleFromLoad } from '../srv/core-people.ts';
+import { publishPeople, stagePeopleFromSource } from '../srv/people-publish.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { fiControlGaps } from '../srv/measures/downPaymentChains.ts';
@@ -247,6 +249,23 @@ export const JOBS: Job[] = [
     async run(db, load_id, controls, c) {
       const { exceptions } = await buildPaid(db, load_id);
       return stagePaid(db, load_id, await controls.read('paid', c) as any, await controls.read('paid_classes', c) as any, { run_id: c.run_id, exceptions });
+    },
+  },
+  {
+    // People publishes the supported PO activity from RAW on the document-date basis and marks
+    // creator classification not available. The existing PO-count control is a cross-check:
+    // its population is eligible TR_LINE_EXP lines, not EKKO header rows, so a difference can
+    // occur and stages as failed safely, preserving Active.
+    measure: 'people',
+    publish: publishPeople,
+    async run(db, load_id, controls, c) {
+      const poCounts = await controls.read('po_counts', c) as any[];
+      if (!poCounts.length) throw new Error('No PO counts from the source for People');
+      const companies = new Set(poCounts.map((row) => String(row.company_code)));
+      await buildPeopleFromLoad(db, load_id, { companies, start: `${c.year}-01-01`, end: `${c.year}-12-31` });
+      return stagePeopleFromSource(db, load_id, poCounts.map((row) => ({
+        company_code: String(row.company_code), po_headers: Number(row.po_headers), po_lines: Number(row.po_lines),
+      })));
     },
   },
   {

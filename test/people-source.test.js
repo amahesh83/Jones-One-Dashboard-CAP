@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import cds from '@sap/cds';
+import {
+  availablePeopleSourceFields, buildPeopleFromLoad, buildPoCreatorRows, buildPrCreatorRows,
+} from '../srv/core-people.ts';
+import { publishPeople, stagePeopleFromSource } from '../srv/people-publish.ts';
+import {
+  PEOPLE_REQUIRED_SOURCE_FIELDS, PEOPLE_RULESET, missingSourceFields,
+} from '../srv/measures/people.ts';
+
+const model = await cds.load('db');
+const { SELECT, INSERT } = cds.ql;
+
+async function database() {
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  return db;
+}
+
+async function sourceLoad(db, source = 'qas-extract') {
+  const load_id = randomUUID();
+  await db.run(INSERT.into('jod.raw.Loads').entries({
+    load_id, source, client: '300', loaded_at: new Date().toISOString(),
+  }));
+  return load_id;
+}
+
+async function header(db, load_id, values = {}) {
+  await db.run(INSERT.into('jod.raw.EKKO').entries({
+    load_id, source: 'qas-extract', MANDT: '300', EBELN: '4500000001', BUKRS: 'C1', BSTYP: 'F',
+    BSART: 'NB', WAERS: 'EUR', BEDAT: '20250115', ...values,
+  }));
+}
+
+async function item(db, load_id, values = {}) {
+  await db.run(INSERT.into('jod.raw.EKPO').entries({
+    load_id, source: 'qas-extract', MANDT: '300', EBELN: '4500000001', EBELP: '00010', NETWR: '10.00',
+    NETPR: '10.00', PEINH: 1, LOEKZ: '', ...values,
+  }));
+}
+
+const scope = (companies = ['C1', 'C2']) => ({
+  companies: new Set(companies), start: '2025-01-01', end: '2025-01-31',
+});
+
+test('missing creator fields publish not_available coverage with distinct PO headers and no groups', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  // C1: two standard POs in range, plus one purchase order type L and one outside the date range.
+  await header(db, load_id, { EBELN: '4500000001', BEDAT: '20250110' });
+  await header(db, load_id, { EBELN: '4500000002', BEDAT: '20250131' });
+  await header(db, load_id, { EBELN: '4500000003', BSTYP: 'L', BEDAT: '20250120' });
+  await header(db, load_id, { EBELN: '4500000004', BEDAT: '20250201' });
+  // C2: one standard PO in range and one before the range.
+  await header(db, load_id, { EBELN: '4500000010', BUKRS: 'C2', BEDAT: '20250101' });
+  await header(db, load_id, { EBELN: '4500000011', BUKRS: 'C2', BEDAT: '20241231' });
+  await item(db, load_id, { EBELN: '4500000001' });
+
+  const built = await buildPeopleFromLoad(db, load_id, scope());
+  assert.deepEqual(built.groups, []);
+  assert.deepEqual(built.coverage.map((row) => [row.company_code, row.state, row.documents, row.unclassified_documents, row.ruleset]), [
+    ['C1', 'not_available', 2, null, PEOPLE_RULESET],
+    ['C2', 'not_available', 1, null, PEOPLE_RULESET],
+  ]);
+  for (const row of built.coverage) {
+    assert.deepEqual([row.date_from, row.date_to], ['2025-01-01', '2025-01-31']);
+    for (const field of ['EKKO-ERNAM', 'EKKO-EKGRP', 'EBAN', 'T024', 'owner D7 approval']) {
+      assert.ok(row.reason.includes(field), `reason names ${field}`);
+    }
+    assert.ok(row.reason.length <= 120, 'reason fits the CORE column');
+  }
+  const storedGroups = await db.run(SELECT.from('jod.core.PeopleGroups').where({ load_id }));
+  const storedCoverage = await db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id }));
+  assert.equal(storedGroups.length, 0);
+  assert.equal(storedCoverage.length, 2);
+  assert.equal((await db.run(SELECT.from('jod.raw.EKKO').where({ load_id }))).length, 6, 'RAW source rows are kept');
+  await assert.rejects(buildPeopleFromLoad(db, load_id, scope()), /already been built/);
+});
+
+test('build refuses an empty company scope or unordered/invalid dates before writing CORE', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  await assert.rejects(buildPeopleFromLoad(db, load_id, { ...scope(), companies: new Set() }), /Explicit company scope/);
+  await assert.rejects(buildPeopleFromLoad(db, load_id, { ...scope(), start: '2025-02-30' }), /Explicit company scope/);
+  await assert.rejects(buildPeopleFromLoad(db, load_id, { ...scope(), start: '2025-02-01', end: '2025-01-01' }), /Explicit company scope/);
+  assert.equal((await db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id }))).length, 0);
+});
+
+test('PO headers outside the inclusive document-date range and blank dates are excluded', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  await header(db, load_id, { EBELN: '4500000001', BEDAT: '20241231' });
+  await header(db, load_id, { EBELN: '4500000002', BEDAT: '20250101' });
+  await header(db, load_id, { EBELN: '4500000003', BEDAT: '20250131' });
+  await header(db, load_id, { EBELN: '4500000004', BEDAT: '20250201' });
+  await header(db, load_id, { EBELN: '4500000005', BEDAT: '00000000' });
+  await header(db, load_id, { EBELN: '4500000006', BEDAT: '' });
+  const built = await buildPeopleFromLoad(db, load_id, scope(['C1']));
+  assert.deepEqual(built.coverage.map((row) => [row.company_code, row.documents, row.state]), [
+    ['C1', 2, 'not_available'],
+  ]);
+});
+
+test('multiple EKPO lines under one PO header count as one document, and deleted lines never change it', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  // Rule: the People document count is header-grain from EKKO (scope: BUKRS, BSTYP=F, BEDAT range).
+  // EKPO line multiplicity and LOEKZ='L'/'X' never change it; the lines are read only for amounts.
+  await header(db, load_id, { EBELN: '4500000001' });
+  await item(db, load_id, { EBELN: '4500000001', EBELP: '00010', LOEKZ: '' });
+  await item(db, load_id, { EBELN: '4500000001', EBELP: '00020', LOEKZ: 'L' });
+  await item(db, load_id, { EBELN: '4500000001', EBELP: '00030', LOEKZ: 'X' });
+  await header(db, load_id, { EBELN: '4500000002' });
+  await item(db, load_id, { EBELN: '4500000002', EBELP: '00010', LOEKZ: 'L' });
+  await header(db, load_id, { EBELN: '4500000003' });
+  await header(db, load_id, { EBELN: '4500000004' });
+  await item(db, load_id, { EBELN: '4500000004', EBELP: '00010', LOEKZ: 'X' });
+
+  const built = await buildPeopleFromLoad(db, load_id, scope(['C1']));
+  assert.deepEqual(built.groups, []);
+  assert.equal(built.coverage[0].documents, 4, 'four headers, not the five EKPO rows');
+});
+
+test('two companies stay separate and a single-company scope excludes the other company', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  await header(db, load_id, { EBELN: '4500000001', BUKRS: 'C1' });
+  await header(db, load_id, { EBELN: '4500000002', BUKRS: 'C1' });
+  await header(db, load_id, { EBELN: '4500000010', BUKRS: 'C2' });
+  await header(db, load_id, { EBELN: '4500000020', BUKRS: 'C3' });
+
+  const both = await buildPeopleFromLoad(db, load_id, scope(['C2', 'C1']));
+  assert.deepEqual(both.coverage.map((row) => [row.company_code, row.documents]), [['C1', 2], ['C2', 1]]);
+
+  const secondLoad = await sourceLoad(db);
+  await header(db, secondLoad, { EBELN: '4500000001', BUKRS: 'C1' });
+  await header(db, secondLoad, { EBELN: '4500000002', BUKRS: 'C2' });
+  const onlyC1 = await buildPeopleFromLoad(db, secondLoad, scope(['C1']));
+  assert.deepEqual(onlyC1.coverage.map((row) => [row.company_code, row.documents]), [['C1', 1]]);
+});
+
+test('no creator-like value from RAW or document keys appears in any CORE People row', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  await header(db, load_id, {
+    EBELN: 'BATCH01', LIFNR: 'U0001', BSART: 'U0009', BEDAT: '20250115',
+  });
+  await header(db, load_id, { EBELN: '4500000002', LIFNR: 'BATCH02', BSART: 'TECH01' });
+  await item(db, load_id, { EBELN: 'BATCH01', NETWR: '12.34' });
+
+  await buildPeopleFromLoad(db, load_id, scope(['C1']));
+  const groups = await db.run(SELECT.from('jod.core.PeopleGroups').where({ load_id }));
+  const coverage = await db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id }));
+  assert.equal(groups.length, 0);
+  assert.equal(coverage.length, 1);
+  const text = JSON.stringify([...groups, ...coverage]);
+  for (const token of ['BATCH01', 'BATCH02', 'U0001', 'U0009', 'TECH01', '4500000002', '12.34']) {
+    assert.equal(text.includes(token), false, `CORE People rows must not contain ${token}`);
+  }
+  assert.deepEqual(Object.keys(coverage[0]).sort(), [
+    'company_code', 'date_from', 'date_to', 'documents', 'load_id', 'reason',
+    'ruleset', 'state', 'unclassified_documents',
+  ].sort());
+});
+
+test('source-aware staging matches the PO header control and records mismatches as failed without moving Active', async () => {
+  const db = await database();
+  const goodLoad = await sourceLoad(db);
+  await header(db, goodLoad, { EBELN: '4500000001' });
+  await header(db, goodLoad, { EBELN: '4500000002' });
+  await header(db, goodLoad, { EBELN: '4500000003', BUKRS: 'C2' });
+  await buildPeopleFromLoad(db, goodLoad, scope());
+
+  const good = await stagePeopleFromSource(db, goodLoad, [
+    { company_code: 'C1', po_headers: 2, po_lines: 5 },
+    { company_code: 'C2', po_headers: 1, po_lines: 1 },
+  ]);
+  assert.deepEqual(good, { version: 1, status: 'checked', problem: '' });
+  const markers = await db.run(SELECT.from('jod.mart.ControlTotals').where({ measure: 'people', version: good.version }));
+  assert.deepEqual(markers.map((row) => [row.company_code, row.period, row.basis, row.currency, row.lines, row.total]), [
+    ['C1', 'ALL', 'COVERAGE', 'XXX', 2, '0.000000'],
+    ['C2', 'ALL', 'COVERAGE', 'XXX', 1, '0.000000'],
+  ]);
+  await publishPeople(db, good.version);
+  const activeBefore = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'people' }));
+  assert.deepEqual(activeBefore.map((row) => row.version), [1]);
+
+  const badLoad = await sourceLoad(db);
+  await header(db, badLoad, { EBELN: '4500000011', BUKRS: 'C1' });
+  await buildPeopleFromLoad(db, badLoad, scope(['C1']));
+  const bad = await stagePeopleFromSource(db, badLoad, [{ company_code: 'C1', po_headers: 9, po_lines: 9 }]);
+  assert.equal(bad.status, 'failed');
+  assert.match(bad.problem, /Control totals differ/);
+  await assert.rejects(publishPeople(db, bad.version), /Only a checked version/);
+  const activeAfter = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'people' }));
+  assert.deepEqual(activeAfter.map((row) => [row.version, row.previous]), [[1, null]]);
+});
+
+test('source-aware staging refuses a company that has no CORE coverage row', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  await header(db, load_id, { EBELN: '4500000001', BUKRS: 'C1' });
+  await buildPeopleFromLoad(db, load_id, scope(['C1']));
+  await assert.rejects(stagePeopleFromSource(db, load_id, [
+    { company_code: 'C1', po_headers: 1, po_lines: 1 },
+    { company_code: 'C9', po_headers: 1, po_lines: 1 },
+  ]), /coverage is missing/);
+  assert.equal((await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'people' }))).length, 0);
+});
+
+test('the RAW model exposes none of the creator source contract today; missingSourceFields reports the gaps', async () => {
+  const db = await database();
+  assert.deepEqual([...availablePeopleSourceFields(db.model)].filter((field) => !field.startsWith('EBAN-')), []);
+  assert.deepEqual(missingSourceFields(new Set()), [...PEOPLE_REQUIRED_SOURCE_FIELDS]);
+  assert.deepEqual(missingSourceFields(PEOPLE_REQUIRED_SOURCE_FIELDS), []);
+  // EKKO has no ERDAT column: BEDAT is its document date and the supported PO activity basis.
+  assert.equal(PEOPLE_REQUIRED_SOURCE_FIELDS.includes('EKKO-ERDAT'), false);
+  assert.ok(Object.prototype.hasOwnProperty.call(db.model.definitions['jod.raw.EKKO'].elements, 'BEDAT'));
+  assert.deepEqual(missingSourceFields(new Set(['EKKO-ERDAT', 'EBAN'])), ['EKKO-ERNAM', 'EKKO-EKGRP', 'T024']);
+  assert.deepEqual(missingSourceFields(new Set(['EKKO-ERDAT', 'EKKO-ERNAM', 'EKKO-EKGRP'])), ['EBAN', 'T024']);
+});
+
+test('a PO header with a blank EBELN is refused before CORE counts collapse onto an empty key', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  await header(db, load_id, { EBELN: '' });
+  await assert.rejects(buildPeopleFromLoad(db, load_id, scope(['C1'])), /blank document key/);
+  assert.equal((await db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id }))).length, 0);
+});
+
+test('creator-ready helpers use PO header grain, skip deleted lines, split currencies and refuse incomplete requisitions', () => {
+  const poRows = buildPoCreatorRows([
+    { EBELN: 'PO-1', BUKRS: 'C1', BEDAT: '20250115', WAERS: 'EUR', ERNAM: 'TECH01' },
+    { EBELN: 'PO-2', BUKRS: 'C1', BEDAT: '20250120', WAERS: 'EUR', ERNAM: 'TECH01' },
+  ], new Map([
+    ['PO-1', [
+      { EBELN: 'PO-1', EBELP: '00010', NETWR: '10.00', LOEKZ: '' },
+      { EBELN: 'PO-1', EBELP: '00020', NETWR: '5.50', LOEKZ: '' },
+      { EBELN: 'PO-1', EBELP: '00030', NETWR: '99.00', LOEKZ: 'L' },
+    ]],
+    ['PO-2', [
+      { EBELN: 'PO-2', EBELP: '00010', NETWR: '7.00', LOEKZ: '', WAERS: 'EUR' },
+      { EBELN: 'PO-2', EBELP: '00020', NETWR: '3.00', LOEKZ: '', WAERS: 'USD' },
+      { EBELN: 'PO-2', EBELP: '00030', NETWR: '50.00', LOEKZ: 'X', WAERS: 'EUR' },
+    ]],
+  ]));
+  assert.deepEqual(poRows, [
+    { company_code: 'C1', document_kind: 'PO', document_key: 'PO-1', created_on: '2025-01-15',
+      currency_code: 'EUR', amount: '15.50', creator_id: 'TECH01' },
+    { company_code: 'C1', document_kind: 'PO', document_key: 'PO-2', created_on: '2025-01-20',
+      currency_code: 'EUR', amount: '7.00', creator_id: 'TECH01' },
+    { company_code: 'C1', document_kind: 'PO', document_key: 'PO-2#USD', created_on: '2025-01-20',
+      currency_code: 'USD', amount: '3.00', creator_id: 'TECH01' },
+  ], 'two lines under PO-1 are one header row, deleted lines are excluded, and PO-2 keeps EUR and USD separate');
+
+  const prRows = buildPrCreatorRows([
+    { BUKRS: 'C1', BANFN: 'PR-9', ERDAT: '20250115', ERNAM: 'TECH01', WAERS: 'EUR', PREIS: '4.20' },
+  ], new Set(['C1']), '2025-01-01', '2025-01-31');
+  assert.deepEqual(prRows, [
+    { company_code: 'C1', document_kind: 'PR', document_key: 'PR-9', created_on: '2025-01-15',
+      currency_code: 'EUR', amount: '4.20', creator_id: 'TECH01' },
+  ]);
+
+  assert.throws(() => buildPrCreatorRows([
+    { BUKRS: 'C1', BANFN: 'PR-1', ERDAT: '20250115', ERNAM: '', WAERS: 'EUR', PREIS: '10.00' },
+    { BUKRS: 'C1', BANFN: 'PR-2', ERDAT: '20250116', ERNAM: 'TECH02', WAERS: '', PREIS: '5.00' },
+    { BUKRS: 'C1', BANFN: 'PR-3', ERDAT: '00000000', ERNAM: 'TECH03', WAERS: 'EUR', PREIS: '1.00' },
+  ], new Set(['C1']), '2025-01-01', '2025-01-31'), (error) => {
+    assert.match(error.message, /Requisition items with blank creator, currency or creation date: 3/);
+    for (const token of ['PR-1', 'PR-2', 'PR-3', 'TECH02', 'TECH03']) {
+      assert.equal(error.message.includes(token), false, `error must not echo ${token}`);
+    }
+    return true;
+  });
+});

@@ -2,6 +2,16 @@
 
 Status: **synthetic implementation; SAP source mapping unverified; not reconciled to SAP.**
 
+Status (real source): **real source is not yet sufficient; creator activity cannot be delivered.**
+Today the supported activity is per-company distinct PO header counts on the **document-date basis**
+(`EKKO.BEDAT`, explicitly not a creation date); the source-aware build publishes `not_available`
+coverage with no groups. PR activity, creator classification, purchasing-group breakdown and
+creator detail are not delivered. SAP's `EKKO` has no `ERDAT` creation-date column (`AEDAT` is last
+change); `EKKO-BEDAT` is the PO document date. Missing source items: `EKKO-ERNAM` (creator ID),
+`EKKO-EKGRP` (purchasing group), `EBAN` (purchase requisitions) and `T024` (purchasing-group text).
+The previous project's D7 privacy decision is an owner blocker for any
+real creator ID; nothing personal is loaded, extracted or published until it is approved.
+
 ## Definition and tooltip
 
 For explicit companies and inclusive creation dates, count PR/PO documents and sum exact
@@ -24,6 +34,62 @@ Tooltip: “PR and PO documents created in the selected period, grouped by techn
 
 No SAP table or field is claimed; reference code leaves the creator field (ERNAM or AFNAM)
 unverified (`backend/creator_overview.py:16–21`).
+
+## SAP source contract and availability
+
+The source-aware build reads `jod.raw.EKKO`/`EKPO` for the load. Today's RAW model has none of the
+EKKO creator fields and does not load `EBAN` or `T024`, so it emits only per-company
+`not_available` coverage (distinct standard PO headers by `BUKRS`, `BSTYP = 'F'`,
+`EKKO.BEDAT` inclusive). `EKKO` has no creation-date field: `EKKO-BEDAT` is the document date and
+`EKKO-AEDAT` is last change, never creation. Creator IDs, real identity maps and creator
+classifications are not loaded, extracted, published or committed.
+
+| Needed for | SAP table-field | Availability in this project's RAW | Approval needed |
+|---|---|---|---|
+| Company scope | `EKKO-BUKRS` | Loaded | None (already in source) |
+| Supported PO activity date basis (document date, not creation) | `EKKO-BEDAT` | Loaded | None for a document-date-labelled PO count |
+| Standard PO eligibility | `EKKO-BSTYP = 'F'` | Loaded | None (existing PO eligibility rule) |
+| Distinct PO header | `EKKO-EBELN` | Loaded | None |
+| PO currency and line value (future amounts) | `EKKO-WAERS`, `EKPO-NETWR`, `EKPO-EBELP` | Loaded | None |
+| Creator ID (classification only, never returned) | `EKKO-ERNAM` | **Missing from `jod.raw.EKKO`** | Owner SAP allow-list addition **and** D7/DPIA owner approval (personal data) |
+| Purchasing group | `EKKO-EKGRP` | **Missing from `jod.raw.EKKO`** | Owner SAP allow-list addition |
+| Purchasing-group description | `T024` (`EKNAM`) | **Table not loaded** | Owner SAP allow-list addition |
+| Requisition document and item | `EBAN-BANFN`, `EBAN-BNFPO` | **Table `EBAN` not loaded** | Owner SAP allow-list addition |
+| Requisition creation date and creator | `EBAN-ERDAT`, `EBAN-ERNAM` (also `AFNAM` if approved) | **Table `EBAN` not loaded** | Owner SAP allow-list addition **and** D7/DPIA owner approval for personal fields |
+| Requisition value and currency | `EBAN-PREIS`, `EBAN-WAERS` | **Table `EBAN` not loaded** | Owner SAP allow-list addition |
+| Requisition-to-order link (independent PR reconciliation) | `EBAN-EBELN`, `EBAN-EBELP` | **Table `EBAN` not loaded** | Owner SAP allow-list addition |
+
+`EKKO-ERDAT` does not exist in SAP EKKO. `EKKO-AEDAT` is the last-change date, not creation, and is
+never used as one; PO activity stays on the `EKKO-BEDAT` document date.
+
+## Owner steps to unblock
+
+1. Owner adds `EKKO-ERNAM`, `EKKO-EKGRP`, `EBAN` and `T024` to the source
+   allow-list / load plan (owner-only SAP access; TST, QAS or DEV client 300, display/read only,
+   bounded reads per `docs/sap-access.md` and `docs/field-evidence.md`; no PRD and no SAP writes).
+2. Owner/DPO records the D7 privacy approval for `ERNAM`/`AFNAM` creator IDs: purpose, permitted
+   roles, jurisdictions, DPIA/works-council applicability, retention/erasure and approval of the
+   creator list/identity map. No creator IDs are extracted before this.
+3. Owner runs the normal bounded QAS reload with the added fields/tables, then rebuilds People:
+   the source-aware build detects the fields in the RAW model and fills the creator split; the
+   requisition path stays unavailable unless `EBAN` carries `ERDAT` and `ERNAM`. Until then no
+   personal data is loaded, extracted or published.
+
+## Reconciliation
+
+The only control today is the existing per-company PO header count from the PO-count measure
+(`po_headers`). Source-aware People staging builds expected `COVERAGE` markers from those PO counts
+and compares them with CORE `PeopleCoverage.documents` (distinct `EKKO` standard-PO headers on the
+document-date basis). A matching count stages `checked`; a differing count stages `failed` and a
+failed version can never move `jod.mart.Active`. The existing PO-count control (F07 `po_headers`)
+counts distinct `EBELN` over eligible `TR_LINE_EXP` lines (`ACTIVE`/`DELETED`), not distinct `EKKO`
+header rows, so the two populations can differ and the control is a cross-check, not an
+independent `EKKO` extract. No SAP reconciliation is claimed.
+
+There is no independent PR control yet because `EBAN` is not loaded. An independent PR control
+would need `EBAN` loaded (company, `BANFN`/`BNFPO`, an approved creation/posting date basis and
+scope flags), its own per-company requisition header count as source control, and a bounded
+reconciliation to the PR population; People could then stage PO and PR counts side by side.
 
 ## Rules
 

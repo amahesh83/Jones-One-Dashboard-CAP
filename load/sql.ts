@@ -44,3 +44,27 @@ export async function selectCount(db: any, sql: string): Promise<number> {
 export async function execSql(db: any, sql: string): Promise<void> {
   await db.run(sql);
 }
+
+/** The column names of a source relation, from at most one discarded row. An empty relation has no row keys, so the
+ *  expected columns are checked with an empty SELECT instead (and one by one to name every missing column). */
+export async function sourceColumns(db: any, relation: string, expected: string[]): Promise<string[]> {
+  if (!expected.length) return [];
+  const rows: Row[] = await db.run(`SELECT * FROM ${relation} LIMIT 1`);
+  if (rows.length) return Object.keys(rows[0] ?? {});
+  for (const column of expected) if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(column)) throw new Error(`Column is not a plain name: ${column}`);
+  try {
+    await db.run(`SELECT ${expected.join(', ')} FROM ${relation} WHERE 1=0`);
+    return expected;
+  } catch {
+    const found: string[] = [];
+    for (const column of expected) {
+      try {
+        await db.run(`SELECT ${column} FROM ${relation} WHERE 1=0`);
+        found.push(column);
+      } catch {
+        // missing on the source; the caller reports every one it finds
+      }
+    }
+    return found;
+  }
+}

@@ -182,8 +182,8 @@ export const PLANS: Plan[] = [
   { table: 'BSAK', slices: eachCompany(mandtYear) },
   { table: 'BSID', slices: eachCompany(mandtYear) },
   { table: 'BSAD', slices: eachCompany(mandtYear) },
-  // Material document items by their posting date in the load year, in posting-date windows like EKBE.
-  { table: 'MSEG', slices: byWindows('BUDAT', (c) => `${mandt(c)} AND ${dateRange('BUDAT', c)}`) },
+  // Material document items by material document year (MJAHR; MSEG has no posting date, BUDAT is on MKPF).
+  { table: 'MSEG', slices: whole((c) => `${mandt(c)} AND MJAHR = ${lit(c.year)}`) },
   { table: 'SAPPCE_TDPC20', slices: eachCompany((c) => `${mandt(c)} AND ${dateRange('PSTNG_DATE', c)}`) },
   // Exact chain keys from the loaded TDPC20 rows: the pilot's 100-chain blocks fetched five times what it kept.
   { table: 'SAPPCE_TDPC21', slices: byList({ col: 'DPCNR', by: 'BUKRS', sources: [{ table: 'SAPPCE_TDPC20' }] }, mandt) },

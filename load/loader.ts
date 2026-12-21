@@ -174,9 +174,22 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
         bad.push({ table, missing: [reason] });
       }
     }
-    if (!problem && bad.length) problem = columnCheckFailed(bad);
+    // Keep the complete up-front list, but refuse at the first bad table in plan order: tables before it still
+    // load and write their progress/log rows for resume evidence, then the failed load removes their RAW rows.
+    const badByTable = new Set(bad.map((entry) => entry.table));
+    const badProblem = bad.length ? columnCheckFailed(bad) : '';
     for (const [index, plan] of plans.entries()) {
       if (problem) break;
+      if (badByTable.has(plan.table)) {
+        const t = tables.get(plan.table) ?? { table: plan.table, slices: 0, retries: 0, source_rows: 0, loaded_rows: 0, trimmed_rows: 0, seconds: 0, status: 'failed' as const, note: '', started: new Date(), finished: new Date() };
+        tables.set(plan.table, t);
+        t.finished = new Date();
+        t.status = 'failed';
+        t.note = badProblem.slice(0, 500);
+        problem = badProblem;
+        await logTable(t, false);
+        break;
+      }
       const kept = finished.get(plan.table);
       if (kept) {
         // A table the interrupted attempt had finished: kept as it is, its log row stays.

@@ -22,6 +22,7 @@ const keys = {
   RBKP: 'MANDT BELNR GJAHR', RSEG: 'MANDT BELNR GJAHR BUZEI', RBCO: 'MANDT BELNR GJAHR BUZEI COBL_NR',
   BKPF: 'MANDT BUKRS BELNR GJAHR', BSEG: 'MANDT BUKRS BELNR GJAHR BUZEI',
   BSIK: 'MANDT BUKRS BELNR GJAHR BUZEI', BSAK: 'MANDT BUKRS BELNR GJAHR BUZEI',
+  BSID: 'MANDT BUKRS BELNR GJAHR BUZEI', BSAD: 'MANDT BUKRS BELNR GJAHR BUZEI',
   EKKO: 'MANDT EBELN', EKPO: 'MANDT EBELN EBELP', EKBE: 'MANDT EBELN EBELP ZEKKN VGABE GJAHR BELNR BUZEI',
   EKKN: 'MANDT EBELN EBELP ZEKKN', EKET: 'MANDT EBELN EBELP ETENR', TCURF: 'MANDT KURST FCURR TCURR GDATU',
   SAPPCE_TDPC01: 'MANDT BUKRS DPCNR', SAPPCE_TDPC20: 'MANDT BUKRS DPCNR DCPNR DPNRB',
@@ -44,7 +45,7 @@ const plantedBlank = (folder, field, value) => folder === 'blank-fields' && ['WA
 
 test('synthetic data holds no business identifiers', () => {
   const allowed = {
-    MANDT: /^(100|300)$/, BUKRS: /^S00[1-4]$/, LIFNR: /^00009000\d\d$/,
+    MANDT: /^(100|300)$/, BUKRS: /^S00[1-4]$/, LIFNR: /^00009000\d\d$/, KUNNR: /^00008000\d\d$/,
     NAME1: /^Synthetic Supplier \d\d$/, BUTXT: /^Synthetic Company \d\d$/,
   };
   for (const { folder, name, rows } of tables) {

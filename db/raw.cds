@@ -80,6 +80,20 @@ aspect VendorItem : Loaded {
 entity BSIK : VendorItem {}
 entity BSAK : VendorItem {}
 
+// Customer items (down payments and ordinary items): F = down payment request, M = normal retentions, blank = ordinary.
+// Open (BSID) and cleared (BSAD) customer items share one layout.
+aspect CustomerItem : Loaded {
+  key MANDT : String(3); key BUKRS : String(4); key BELNR : String(10); key GJAHR : String(4); key BUZEI : String(3);
+  KUNNR : String(10); UMSKZ : String(1); AUGDT : String(8); AUGBL : String(10); BSCHL : String(2); SHKZG : String(1);
+  WAERS : String(5); WRBTR : Amount; WMWST : Amount; DMBTR : Amount; MWSTS : Amount;
+  EBELN : String(10); EBELP : String(5); MWSKZ : String(2); REBZG : String(10); WSKTO : Amount;
+}
+
+// Open customer items
+entity BSID : CustomerItem {}
+// Cleared customer items
+entity BSAD : CustomerItem {}
+
 entity EKKO : Loaded {
   key MANDT : String(3); key EBELN : String(10);
   BUKRS : String(4); LIFNR : String(10); BSTYP : String(1); BSART : String(4); WAERS : String(5); BEDAT : String(8);

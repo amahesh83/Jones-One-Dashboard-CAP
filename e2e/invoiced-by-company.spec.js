@@ -8,6 +8,26 @@ const barLabel = (item) => `${item.company_code} · ${originLabel(item.origin)} 
   + `${originLabel(item.origin)} source, ${basisLabel(item.basis)} basis, ${item.currency}, `
   + `exact amount ${item.total} ${item.currency}, ${item.lines} lines`;
 const escapeRegExp = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const exactDecimal = (value) => {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(value));
+  const fraction = (match?.[3] ?? '').replace(/0+$/, '');
+  return { negative: match?.[1] === '-', whole: BigInt(match?.[2] ?? '0'), fraction };
+};
+const compareExactDecimal = (left, right) => {
+  const a = exactDecimal(left); const b = exactDecimal(right);
+  if (a.negative !== b.negative) return a.negative ? -1 : 1;
+  const magnitude = a.whole === b.whole
+    ? a.fraction.padEnd(Math.max(a.fraction.length, b.fraction.length), '0')
+      .localeCompare(b.fraction.padEnd(Math.max(a.fraction.length, b.fraction.length), '0'))
+    : (a.whole < b.whole ? -1 : 1);
+  if (magnitude === 0) return 0;
+  return a.negative ? -magnitude : magnitude;
+};
+const defaultSummaryOrder = (left, right) => compareExactDecimal(right.total, left.total)
+  || left.company_code.localeCompare(right.company_code)
+  || left.basis.localeCompare(right.basis)
+  || left.currency.localeCompare(right.currency)
+  || left.origin.localeCompare(right.origin);
 
 async function panelViolations(page, panel) {
   await page.addScriptTag({ content: axe.source });
@@ -96,8 +116,9 @@ for (const theme of ['light', 'dark']) {
         || left.currency.localeCompare(right.currency));
     const active = summary.totals.filter(
       (item) => item.basis === combos[0].basis && item.currency === combos[0].currency,
-    );
+    ).sort(defaultSummaryOrder);
     expect(active.length).toBeGreaterThan(0);
+    await expect(panel.getByLabel('Sort summary rows by')).toHaveValue('total:desc');
 
     const chips = panel.getByRole('group', { name: 'Basis and currency' });
     for (const [index, combo] of combos.entries()) {
@@ -410,6 +431,45 @@ test('Rows tab shows the full summary totals table with a visible row count and 
   }
   await expect.poll(() => invoicedRequests.length).toBe(1);
   expect(invoicedRequests[0]).toContain('/odata/v4/invoiced/summary(');
+});
+
+test('default amount sort is exact highest-first and the visible sort control switches to lowest and company order', async ({ page }) => {
+  const totals = [
+    { company_code: 'S002', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '100', lines: 10 },
+    { company_code: 'S002', basis: 'DOCUMENT', currency: 'EUR', origin: 'NON_PO', total: '-9007199254740993.125', lines: 1 },
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '9007199254740993.126', lines: 2 },
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'NON_PO', total: '20.000001', lines: 10 },
+  ];
+  await mockSummary(page, {
+    readiness: 'ready', version: 1, covered_from: '2026-01-01', covered_to: '2026-01-31',
+    not_published: [], totals,
+  });
+  const panel = await openReport(page);
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+
+  const select = panel.getByLabel('Sort summary rows by');
+  await expect(select).toBeVisible();
+  await expect(select).toHaveValue('total:desc');
+  const table = panel.getByRole('table');
+  const rowOrder = () => table.locator('tbody tr').evaluateAll((rows) => rows.map((row) => `${row.children[0].textContent}|${row.children[3].textContent}`));
+  await expect.poll(rowOrder).toEqual(['S001|PO', 'S002|PO', 'S001|No PO', 'S002|No PO']);
+  const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
+  await expect(bars.locator('.invoiced-by-company-bar-label')).toHaveText([
+    /S001 · PO/, /S002 · PO/, /S001 · No PO/, /S002 · No PO/,
+  ]);
+
+  await select.selectOption('total:asc');
+  await expect.poll(rowOrder).toEqual(['S002|No PO', 'S001|No PO', 'S002|PO', 'S001|PO']);
+  await select.selectOption('company_code:asc');
+  await expect.poll(rowOrder).toEqual(['S001|No PO', 'S001|PO', 'S002|No PO', 'S002|PO']);
+  await select.selectOption('lines:desc');
+  await expect.poll(rowOrder).toEqual(['S001|No PO', 'S002|PO', 'S001|PO', 'S002|No PO']);
+  await select.selectOption('company_code:desc');
+  await expect.poll(rowOrder).toEqual(['S002|No PO', 'S002|PO', 'S001|No PO', 'S001|PO']);
+  await expect(panel.getByLabel('Sort summary rows by')).toHaveAttribute('id', 'invoiced-by-company-sort-sort');
 });
 
 test('Exports tab states the summary has no export and points to the Invoiced Lines export', async ({ page }) => {

@@ -6,6 +6,8 @@ import {
 } from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json } from '../../api.js';
+import SortByControl from '../../custom-sort-control.jsx';
+import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import styles from './styles.js';
 
 // Payables Ageing inside ReportFrame: published aggregate coverage on Overview, the exact
@@ -26,6 +28,50 @@ const COVERAGE_COLUMNS = ['version', 'company_code', 'basis', 'currency', 'age_b
 const GROUP_COLUMNS = ['version', 'company_code', 'basis', 'currency', 'bucket', 'age_basis', 'as_of', 'total_text', 'line_count'];
 const COVERAGE_ORDER = ['company_code', 'basis', 'currency'];
 const GROUP_ORDER = ['company_code', 'basis', 'currency', 'bucket'];
+const COVERAGE_SORT_OPTIONS = [
+  { field: 'source_rows', direction: 'desc', label: 'Source rows: highest first' },
+  { field: 'source_rows', direction: 'asc', label: 'Source rows: lowest first' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+  { field: 'basis', direction: 'asc', label: 'Basis: A–Z' },
+  { field: 'currency', direction: 'asc', label: 'Currency: A–Z' },
+];
+const COVERAGE_DEFAULT_SORT = { field: 'source_rows', direction: 'desc' };
+const COVERAGE_SORT_FIELDS = ['source_rows', 'company_code', 'basis', 'currency'];
+const COVERAGE_FIELD_TYPES = {
+  source_rows: 'numeric', open_rows: 'numeric', cleared_rows: 'numeric', eligible_rows: 'numeric', zero_open_rows: 'numeric',
+  company_code: 'text', basis: 'text', currency: 'text', as_of: 'date',
+};
+const COVERAGE_TIE_BREAKERS = [
+  { field: 'company_code', direction: 'asc' },
+  { field: 'basis', direction: 'asc' },
+  { field: 'currency', direction: 'asc' },
+];
+const GROUP_SORT_OPTIONS = [
+  { field: 'total_text', direction: 'desc', label: 'Total: highest first' },
+  { field: 'total_text', direction: 'asc', label: 'Total: lowest first' },
+  { field: 'line_count', direction: 'desc', label: 'Lines: highest first' },
+  { field: 'line_count', direction: 'asc', label: 'Lines: lowest first' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+  { field: 'basis', direction: 'asc', label: 'Basis: A–Z' },
+  { field: 'currency', direction: 'asc', label: 'Currency: A–Z' },
+  { field: 'bucket', direction: 'asc', label: 'Bucket: A–Z' },
+];
+const GROUP_DEFAULT_SORT = { field: 'total_text', direction: 'desc' };
+const GROUP_SORT_FIELDS = ['total_text', 'line_count', 'company_code', 'basis', 'currency', 'bucket'];
+// The server compares total_text as text, not as an exact decimal, so the
+// Groups request keeps a stable page order and the loaded rows are sorted
+// exactly in the browser (with an honest note while more rows remain).
+const GROUP_SERVER_FIELDS = ['line_count', 'company_code', 'basis', 'currency', 'bucket'];
+const GROUP_FIELD_TYPES = {
+  total_text: 'amount', line_count: 'numeric',
+  company_code: 'text', basis: 'text', currency: 'text', bucket: 'text', as_of: 'date',
+};
+const GROUP_TIE_BREAKERS = [
+  { field: 'company_code', direction: 'asc' },
+  { field: 'basis', direction: 'asc' },
+  { field: 'currency', direction: 'asc' },
+  { field: 'bucket', direction: 'asc' },
+];
 const EMPTY_FILTERS = Object.freeze({});
 const FILTER_LABELS = Object.freeze({ company_code: 'Company', basis: 'Basis', currency: 'Currency', bucket: 'Age bucket' });
 const SLICE_KEYS = ['company_code', 'basis', 'currency', 'bucket'];
@@ -111,18 +157,25 @@ function filterText(filters, entity) {
   return parts.join(' and ');
 }
 
-function listUrl(entity, companies, skip, version, filters = EMPTY_FILTERS) {
+function listUrl(entity, companies, skip, version, filters = EMPTY_FILTERS, sort = null) {
   const expected = version === null ? '' : `&expected_version=${version}`;
   const columns = entity === 'Coverage' ? COVERAGE_COLUMNS : GROUP_COLUMNS;
-  const order = entity === 'Coverage' ? COVERAGE_ORDER : GROUP_ORDER;
+  let order;
+  if (entity === 'Coverage') {
+    order = serverOrderBy(sort, COVERAGE_SORT_FIELDS, ['company_code', 'basis', 'currency']) || COVERAGE_ORDER.join(',');
+  } else if (sort?.field === 'total_text') {
+    order = GROUP_ORDER.join(',');
+  } else {
+    order = serverOrderBy(sort, GROUP_SERVER_FIELDS, ['company_code', 'basis', 'currency', 'bucket']) || GROUP_ORDER.join(',');
+  }
   const filter = filterText(filters, entity);
   return `${SERVICE}${entity}?companies=${encodeURIComponent(companies)}${expected}`
-    + `&$select=${columns.join(',')}&$orderby=${order.join(',')}&$top=${PAGE_SIZE}&$skip=${skip}`
+    + `&$select=${columns.join(',')}&$orderby=${encodeURIComponent(order)}&$top=${PAGE_SIZE}&$skip=${skip}`
     + (filter ? `&$filter=${encodeURIComponent(filter)}` : '');
 }
 
-async function readPage(entity, companies, skip, version, signal, filters = EMPTY_FILTERS) {
-  const response = await fetch(listUrl(entity, companies, skip, version, filters), { signal });
+async function readPage(entity, companies, skip, version, signal, filters = EMPTY_FILTERS, sort = null) {
+  const response = await fetch(listUrl(entity, companies, skip, version, filters, sort), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
@@ -138,22 +191,22 @@ async function readPage(entity, companies, skip, version, signal, filters = EMPT
   return { rows: value, version: rowVersion, more: value.length === PAGE_SIZE };
 }
 
-async function readSnapshot(companies, signal, filters = EMPTY_FILTERS, pinnedVersion = null) {
+async function readSnapshot(companies, signal, filters = EMPTY_FILTERS, pinnedVersion = null, sorts = {}) {
   let coverage;
   let groups;
   let version = pinnedVersion;
   if (version !== null && version !== undefined) {
-    coverage = await readPage('Coverage', companies, 0, version, signal, filters);
-    groups = await readPage('Groups', companies, 0, version, signal, filters);
+    coverage = await readPage('Coverage', companies, 0, version, signal, filters, sorts.Coverage);
+    groups = await readPage('Groups', companies, 0, version, signal, filters, sorts.Groups);
   } else {
-    coverage = await readPage('Coverage', companies, 0, null, signal, filters);
+    coverage = await readPage('Coverage', companies, 0, null, signal, filters, sorts.Coverage);
     version = coverage.version;
     if (version !== null) {
-      groups = await readPage('Groups', companies, 0, version, signal, filters);
+      groups = await readPage('Groups', companies, 0, version, signal, filters, sorts.Groups);
     } else {
-      groups = await readPage('Groups', companies, 0, null, signal, filters);
+      groups = await readPage('Groups', companies, 0, null, signal, filters, sorts.Groups);
       version = groups.version;
-      if (version !== null) coverage = await readPage('Coverage', companies, 0, version, signal, filters);
+      if (version !== null) coverage = await readPage('Coverage', companies, 0, version, signal, filters, sorts.Coverage);
     }
   }
   if ((coverage.version !== null && coverage.version !== version)
@@ -449,6 +502,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   const [filters, setFilters] = useState(() => sanitizeAgeingFilters(EMPTY_FILTERS));
   const [draft, setDraft] = useState(() => sanitizeAgeingFilters(EMPTY_FILTERS));
   const [search, setSearch] = useState('');
+  const [coverageSortChoice, setCoverageSortChoice] = useState(() => sortValue(COVERAGE_DEFAULT_SORT.field, COVERAGE_DEFAULT_SORT.direction));
+  const [groupSortChoice, setGroupSortChoice] = useState(() => sortValue(GROUP_DEFAULT_SORT.field, GROUP_DEFAULT_SORT.direction));
   const [chartGroups, setChartGroups] = useState(null);
   const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
@@ -459,6 +514,10 @@ function Page({ view, routeTab = null, onRouteState }) {
   const versionRef = useRef(null);
   const scopeRef = useRef(view.companies);
   const filterKey = JSON.stringify(filters);
+  const coverageSort = parseSortValue(coverageSortChoice, COVERAGE_SORT_OPTIONS, COVERAGE_DEFAULT_SORT);
+  const groupSort = parseSortValue(groupSortChoice, GROUP_SORT_OPTIONS, GROUP_DEFAULT_SORT);
+  const sortKey = `${sortValue(coverageSort.field, coverageSort.direction)}|${sortValue(groupSort.field, groupSort.direction)}`;
+  const sorts = { Coverage: coverageSort, Groups: groupSort };
 
   useEffect(() => {
     const next = routeTabOf(routeTab);
@@ -482,7 +541,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     setData(null);
     setError(null);
     setLoading(null);
-    readSnapshot(view.companies, controller.signal, filters, versionRef.current).then((result) => {
+    readSnapshot(view.companies, controller.signal, filters, versionRef.current, sorts).then((result) => {
       if (!controller.signal.aborted) {
         versionRef.current = result.version;
         if (filters.bucket === undefined) setChartGroups(result.groups);
@@ -501,7 +560,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view, reload, filterKey]);
+  }, [view, reload, filterKey, sortKey]);
 
   function changeTab(next) {
     const normalized = routeTabOf(next);
@@ -531,7 +590,8 @@ function Page({ view, routeTab = null, onRouteState }) {
     setLoading(entity);
     setError(null);
     try {
-      const next = await readPage(entity, view.companies, rows.length, data.version, controller.signal, filters);
+      const next = await readPage(entity, view.companies, rows.length, data.version, controller.signal, filters,
+        isCoverage ? coverageSort : groupSort);
       if (!controller.signal.aborted) setData((current) => {
         if (!current || current.version !== next.version) return current;
         return isCoverage
@@ -618,8 +678,16 @@ function Page({ view, routeTab = null, onRouteState }) {
       row.total_text, row.line_count,
     ].some((value) => String(value ?? '').toLowerCase().includes(searchNeedle));
   };
-  const shownCoverage = hasData ? data.coverage.filter(matchSearch) : [];
-  const shownGroups = hasData ? data.groups.filter(matchSearch) : [];
+  const sortedCoverage = hasData
+    ? sortRows(data.coverage, coverageSort, COVERAGE_FIELD_TYPES, COVERAGE_TIE_BREAKERS) : [];
+  const sortedGroups = hasData
+    ? sortRows(data.groups, groupSort, GROUP_FIELD_TYPES, GROUP_TIE_BREAKERS) : [];
+  const shownCoverage = sortedCoverage.filter(matchSearch);
+  const shownGroups = sortedGroups.filter(matchSearch);
+  const chartSource = chartGroups ?? data?.groups ?? null;
+  const sortedChartGroups = chartSource
+    ? sortRows(chartSource, groupSort, GROUP_FIELD_TYPES, GROUP_TIE_BREAKERS) : null;
+  const groupSortPartial = Boolean(data?.groupsMore && groupSort.field === 'total_text');
   const asOfValues = data ? [...new Set([...data.coverage, ...data.groups]
     .map((row) => row.as_of).filter((value) => value !== null && value !== undefined && value !== ''))] : [];
   const ageBasisValues = data ? [...new Set([...data.coverage, ...data.groups]
@@ -673,6 +741,13 @@ function Page({ view, routeTab = null, onRouteState }) {
           {data.version !== null && <button type="button" className="payables-ageing-more" onClick={() => loadMore('Coverage')}
             disabled={!data.coverageMore || !!loading}>{loading === 'Coverage' ? 'Loading coverage…' : 'More coverage'}</button>}
         </div>
+        <SortByControl
+          idPrefix="payables-coverage-sort"
+          label="Sort coverage rows by"
+          value={coverageSortChoice}
+          onChange={setCoverageSortChoice}
+          options={COVERAGE_SORT_OPTIONS}
+        />
         <p className="payables-ageing-table-hint">Age basis and as-of date are shown exactly as each published row returned them. When no age basis is published the row shows Finance basis decision pending; no age basis is assumed or filled in. Coverage is published by company, basis and currency; {hasFilters ? coverageSliceSentence(filters) : 'age buckets are only in Groups.'}</p>
         <CoverageTable rows={shownCoverage} emptyMessage={data.coverage.length > 0 && searchNeedle
           ? 'No loaded coverage rows match this loaded-row search.'
@@ -693,6 +768,18 @@ function Page({ view, routeTab = null, onRouteState }) {
           {data.version !== null && <button type="button" className="payables-ageing-more" onClick={() => loadMore('Groups')}
             disabled={!data.groupsMore || !!loading}>{loading === 'Groups' ? 'Loading groups…' : 'More groups'}</button>}
         </div>
+        <SortByControl
+          idPrefix="payables-groups-sort"
+          label="Sort age-bucket groups by"
+          value={groupSortChoice}
+          onChange={setGroupSortChoice}
+          options={GROUP_SORT_OPTIONS}
+        />
+        {groupSortPartial && (
+          <p role="note" className="payables-ageing-sort-note">
+            Total sorting applies to the {data.groups.length} loaded group rows; more rows are available with More groups.
+          </p>
+        )}
         <p className="payables-ageing-table-hint">Groups by company, basis, currency and bucket. Exact published total_text and line_count are shown as returned; rows are not summed, netted, converted or combined across currencies or buckets. Age basis and as-of date appear verbatim as published.</p>
         <GroupsTable rows={shownGroups} emptyMessage={data.groups.length > 0 && searchNeedle
           ? 'No loaded age-bucket groups match this loaded-row search.'
@@ -820,7 +907,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         placeholder: 'Search loaded coverage and group rows',
         hint: 'Searches only the rows already loaded on this page; the service has no free-text search contract.',
       }}
-      chart={(chartGroups ?? data?.groups) ? <AgeingChart groups={chartGroups ?? data.groups} filters={filters} onSlice={applyBarSlice} /> : undefined}
+      chart={sortedChartGroups ? <AgeingChart groups={sortedChartGroups} filters={filters} onSlice={applyBarSlice} /> : undefined}
       figure={figure}
       resultCount={resultCount}
       exportAction={<span className="tag">On-screen only</span>}

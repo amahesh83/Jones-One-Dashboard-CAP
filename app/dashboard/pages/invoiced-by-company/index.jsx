@@ -11,12 +11,34 @@ import { UnpublishedStatus } from '../../report-status.jsx';
 // unsupported state on Exports (the summary service declares no export).
 import { useEffect, useState } from 'react';
 import { dated, json, text } from '../../api.js';
+import SortByControl from '../../custom-sort-control.jsx';
+import { parseSortValue, sortRows, sortValue } from '../../custom-sort.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const PREFIX = 'invoiced-by-company';
 const INVOICED_BY_COMPANY_NOTES = notesFor('invoiced-by-company');
 const PINS_KEY = 'jod-pinned-reports';
+const SORT_OPTIONS = [
+  { field: 'total', direction: 'desc', label: 'Amount: highest first' },
+  { field: 'total', direction: 'asc', label: 'Amount: lowest first' },
+  { field: 'lines', direction: 'desc', label: 'Lines: highest first' },
+  { field: 'lines', direction: 'asc', label: 'Lines: lowest first' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+  { field: 'company_code', direction: 'desc', label: 'Company: Z–A' },
+  { field: 'currency', direction: 'asc', label: 'Currency: A–Z' },
+  { field: 'origin', direction: 'asc', label: 'Origin: A–Z' },
+];
+const DEFAULT_SORT = { field: 'total', direction: 'desc' };
+const SORT_FIELD_TYPES = {
+  total: 'amount', lines: 'numeric', company_code: 'text', currency: 'text', origin: 'text', basis: 'text',
+};
+const SORT_TIE_BREAKERS = [
+  { field: 'company_code', direction: 'asc' },
+  { field: 'basis', direction: 'asc' },
+  { field: 'currency', direction: 'asc' },
+  { field: 'origin', direction: 'asc' },
+];
 
 async function readSummary(view, signal) {
   const response = await fetch(`${SERVICE}summary(companies=${text(view.companies)}${dated(view)})`, { signal });
@@ -270,6 +292,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   const [selection, setSelection] = useState('');
   const [chosenKey, setChosenKey] = useState('');
   const [search, setSearch] = useState('');
+  const [sortChoice, setSortChoice] = useState(() => sortValue(DEFAULT_SORT.field, DEFAULT_SORT.direction));
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [pinned, togglePinned] = usePinned('invoiced-by-company');
   const accessibleTotal = useAccessibleTotal(view.companies);
@@ -300,7 +323,9 @@ function Page({ view, routeTab = null, onRouteState }) {
   const refresh = () => setReload((value) => value + 1);
   const allTotals = data && Array.isArray(data.totals) ? data.totals : [];
   const needle = search.trim().toLowerCase();
-  const totals = needle ? allTotals.filter((item) => totalMatchesSearch(item, needle)) : allTotals;
+  const sort = parseSortValue(sortChoice, SORT_OPTIONS, DEFAULT_SORT);
+  const filteredTotals = needle ? allTotals.filter((item) => totalMatchesSearch(item, needle)) : allTotals;
+  const totals = sortRows(filteredTotals, sort, SORT_FIELD_TYPES, SORT_TIE_BREAKERS);
   const combos = combosOf(totals);
   const combo = combos.find((entry) => entry.key === selection) ?? combos[0] ?? null;
   const currencies = [...new Set(allTotals.map((item) => item.currency))];
@@ -404,17 +429,28 @@ function Page({ view, routeTab = null, onRouteState }) {
     </section>
   );
 
-  const filterBar = data && combos.length > 0 ? (
-    <div className={`chips ${PREFIX}-chips`} role="group" aria-label="Basis and currency">
-      {combos.map((entry) => (
-        <button type="button" key={entry.key}
-          className={`chip${entry === combo ? ' active' : ''}`}
-          aria-pressed={entry === combo}
-          aria-label={`${basisLabel(entry.basis)} · ${entry.currency}: Show ${basisLabel(entry.basis)} basis in ${entry.currency}`}
-          onClick={() => { setSelection(entry.key); setChosenKey(''); }}>
-          {basisLabel(entry.basis)} · {entry.currency}
-        </button>
-      ))}
+  const filterBar = data && allTotals.length > 0 ? (
+    <div className={`${PREFIX}-controls`}>
+      {combos.length > 0 && (
+        <div className={`chips ${PREFIX}-chips`} role="group" aria-label="Basis and currency">
+          {combos.map((entry) => (
+            <button type="button" key={entry.key}
+              className={`chip${entry === combo ? ' active' : ''}`}
+              aria-pressed={entry === combo}
+              aria-label={`${basisLabel(entry.basis)} · ${entry.currency}: Show ${basisLabel(entry.basis)} basis in ${entry.currency}`}
+              onClick={() => { setSelection(entry.key); setChosenKey(''); }}>
+              {basisLabel(entry.basis)} · {entry.currency}
+            </button>
+          ))}
+        </div>
+      )}
+      <SortByControl
+        idPrefix={`${PREFIX}-sort`}
+        label="Sort summary rows by"
+        value={sortChoice}
+        onChange={setSortChoice}
+        options={SORT_OPTIONS}
+      />
     </div>
   ) : null;
 

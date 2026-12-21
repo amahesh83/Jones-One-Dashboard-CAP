@@ -10,6 +10,8 @@ import {
 } from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
+import SortByControl from '../../custom-sort-control.jsx';
+import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import { IDENTITY, identityProblems } from './identity.js';
 import styles from './styles.js';
 
@@ -20,7 +22,28 @@ const PINS_KEY = 'jod-pinned-reports';
 const FIELDS = ['version', 'company_code', 'currency', 'chain_id', 'purchase_order', 'purchase_order_item',
   'vendor_code', 'flags', 'certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable',
   'retention_held', 'paid', 'still_to_pay', 'contributing_row_keys'];
-const ORDER = 'company_code,currency,chain_id';
+const FALLBACK_ORDER = 'company_code,currency,chain_id';
+const SORT_OPTIONS = [
+  { field: 'still_to_pay', direction: 'desc', label: 'Still to pay: highest first' },
+  { field: 'still_to_pay', direction: 'asc', label: 'Still to pay: lowest first' },
+  { field: 'certified_period', direction: 'desc', label: 'Certified this period: highest first' },
+  { field: 'certified_period', direction: 'asc', label: 'Certified this period: lowest first' },
+  { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
+  { field: 'currency', direction: 'asc', label: 'Currency: A–Z' },
+  { field: 'chain_id', direction: 'asc', label: 'Chain: A–Z' },
+];
+const DEFAULT_SORT = { field: 'still_to_pay', direction: 'desc' };
+const SORT_FIELDS = ['still_to_pay', 'certified_period', 'company_code', 'currency', 'chain_id'];
+const SORT_FIELD_TYPES = {
+  still_to_pay: 'amount', certified_period: 'amount', certified_running_total: 'amount',
+  company_code: 'text', currency: 'text', chain_id: 'text',
+};
+const SORT_TIE_BREAKERS = [
+  { field: 'company_code', direction: 'asc' },
+  { field: 'currency', direction: 'asc' },
+  { field: 'chain_id', direction: 'asc' },
+];
+const SERVER_TIE_FIELDS = ['company_code', 'currency', 'chain_id'];
 const MEASURES = [
   ['certified_period', 'Certified this period'],
   ['certified_running_total', 'Certified running total'],
@@ -94,25 +117,25 @@ function useAccessibleTotal(companies) {
 
 const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
 
-function chainUrl(companies, skip, version, slice) {
+function chainUrl(companies, skip, version, slice, sort) {
   const expected = version === null ? '' : `&expected_version=${version}`;
   // A slice is one returned company and currency (both Chains fields), so Rows
-  // re-queries the server with a $filter. Without a slice the URL is exactly
-  // as before.
+  // re-queries the server with a $filter. Sorting is an allow-listed $orderby.
   const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
   const filter = slice
     ? `&$filter=${encodeURIComponent(`company_code eq ${literal(slice.company_code)} and currency eq ${literal(slice.currency)}`)}`
     : '';
+  const order = serverOrderBy(sort, SORT_FIELDS, SERVER_TIE_FIELDS) || FALLBACK_ORDER;
   return `${SERVICE}Chains?companies=${encodeURIComponent(companies)}${expected}`
-    + `&$select=${FIELDS.join(',')}&$orderby=${ORDER}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
+    + `&$select=${FIELDS.join(',')}&$orderby=${encodeURIComponent(order)}&$top=${PAGE_SIZE}&$skip=${skip}${filter}`;
 }
 
 function conflict(message) {
   return Object.assign(new Error(message), { code: 'VersionChanged' });
 }
 
-async function readPage(companies, skip, version, signal, slice) {
-  const response = await fetch(chainUrl(companies, skip, version, slice), { signal });
+async function readPage(companies, skip, version, signal, slice, sort) {
+  const response = await fetch(chainUrl(companies, skip, version, slice, sort), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
@@ -273,10 +296,13 @@ function Page({ view, routeTab = null, onRouteState }) {
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [slice, setSlice] = useState(null);
   const [search, setSearch] = useState('');
+  const [sortChoice, setSortChoice] = useState(() => sortValue(DEFAULT_SORT.field, DEFAULT_SORT.direction));
   const [pinned, togglePinned] = usePinned('dpc-chain-list');
   const accessibleTotal = useAccessibleTotal(view.companies);
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
+  const sort = parseSortValue(sortChoice, SORT_OPTIONS, DEFAULT_SORT);
+  const sortKey = sortValue(sort.field, sort.direction);
 
   useEffect(() => {
     const next = routeTabOf(routeTab);
@@ -294,7 +320,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     const controller = new AbortController();
     controllerRef.current = controller;
     setData(null); setFailure(null); setIdentity(null); setLoadingMore(false);
-    readPage(view.companies, 0, null, controller.signal, slice).then((result) => {
+    readPage(view.companies, 0, null, controller.signal, slice, sort).then((result) => {
       if (controller.signal.aborted) return;
       setIdentity(identityProblems(result.rows));
       setData(result);
@@ -308,7 +334,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view, reload, slice]);
+  }, [view, reload, slice, sortKey]);
 
   // A conflict or an unpublished source withdraws the loaded rows and the exports. Any other export failure keeps
   // the rows that were loaded from this version, so a failed download cannot hide a valid list.
@@ -328,7 +354,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     const started = generationRef.current;
     setLoadingMore(true); setFailure(null);
     try {
-      const next = await readPage(view.companies, data.rows.length, data.version, controller.signal, slice);
+      const next = await readPage(view.companies, data.rows.length, data.version, controller.signal, slice, sort);
       if (controller.signal.aborted || started !== generationRef.current) return;
       const rows = [...data.rows, ...next.rows];
       setIdentity(identityProblems(rows));
@@ -363,7 +389,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   </p> : null;
   const tableHint = <p className="dpcl-table-hint">On narrow screens, focus the table and use the arrow keys to reach every column.</p>;
   const needle = search.trim().toLowerCase();
-  const shownRows = data ? data.rows.filter((row) => rowMatchesSearch(row, needle)) : [];
+  const sortedRows = data ? sortRows(data.rows, sort, SORT_FIELD_TYPES, SORT_TIE_BREAKERS) : [];
+  const shownRows = sortedRows.filter((row) => rowMatchesSearch(row, needle));
   const searchActive = needle !== '';
   // One status block, rendered at the top of the active panel only (as in
   // Invoiced), so its worded state — checking, not published, version changed,
@@ -398,6 +425,13 @@ function Page({ view, routeTab = null, onRouteState }) {
         {countLine}
         {identityLine}
         {tableHint}
+        <SortByControl
+          idPrefix="dpc-chain-list-sort"
+          label="Sort chains by"
+          value={sortChoice}
+          onChange={setSortChoice}
+          options={SORT_OPTIONS}
+        />
         <ChainTable rows={shownRows.slice(0, PAGE_SIZE)} />
         {searchActive && shownRows.length === 0 && data.rows.length > 0 && (
           <p role="status" className="dpcl-status">No loaded rows match this loaded-row search.</p>
@@ -413,6 +447,13 @@ function Page({ view, routeTab = null, onRouteState }) {
         {countLine}
         {identityLine}
         {tableHint}
+        <SortByControl
+          idPrefix="dpc-chain-list-sort"
+          label="Sort chains by"
+          value={sortChoice}
+          onChange={setSortChoice}
+          options={SORT_OPTIONS}
+        />
         <ChainTable rows={shownRows} />
         {data.version !== null && data.more && <button className="dpcl-more" type="button" onClick={loadMore} disabled={loadingMore}>
           {loadingMore ? 'Loading chains…' : 'More chains'}</button>}

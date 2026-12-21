@@ -135,6 +135,50 @@ test('HTML login page on reload fails safely, preserves saved scope and hash, an
   await noRawErrors(page);
 });
 
+test('Reload and sign in forces a fresh navigation with _auth, preserving query, hash and scope after recovery', async ({ page }) => {
+  await page.goto('/?view=keep', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await applyScope(page, { companies: ['S001'], from: '2026-01-01', to: '2026-03-31' });
+  const expectedScope = await storedScope(page);
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced/rows?slice=month%3D2026-01'; });
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
+  const expectedHash = await page.evaluate(() => globalThis.location.hash);
+
+  await page.route('**/odata/v4/**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'text/html; charset=utf-8',
+    body: LOGIN_HTML,
+  }));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const banner = page.locator('[data-session-expired="true"]');
+  await expect(banner).toBeVisible();
+  const reloadButton = banner.getByRole('button', { name: 'Reload and sign in' });
+  await expect(reloadButton).toBeVisible();
+
+  await page.unroute('**/odata/v4/**');
+  const freshRequest = page.waitForRequest((request) => request.isNavigationRequest()
+    && request.url().includes('_auth='));
+  await reloadButton.click();
+  const navigation = await freshRequest;
+  const navigatedTo = new URL(navigation.url());
+  expect(navigatedTo.searchParams.get('view')).toBe('keep');
+  expect(navigatedTo.searchParams.get('_auth')).toMatch(/^\d+$/);
+
+  await expect(page.locator('[data-session-expired="true"]')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  const current = new URL(page.url());
+  expect(current.searchParams.get('view')).toBe('keep');
+  expect(current.searchParams.get('_auth')).toMatch(/^\d+$/);
+  expect(await page.evaluate(() => globalThis.location.hash)).toBe(expectedHash);
+  expect(await storedScope(page)).toEqual(expectedScope);
+  await expect(filterBar(page).locator('.filter-segment-value').first()).toContainText('S001');
+  await expect(filterBar(page)).toContainText('2026-01-01 to 2026-03-31');
+  await expect(page.getByRole('region', { name: 'Rows', exact: true })).toBeVisible();
+  await noRawErrors(page);
+});
+
 test('direct fetch non-auth HTML and malformed JSON are concise, retryable and keep unaffected panels', async ({ page }) => {
   await openOverview(page);
   await applyScope(page, { companies: ['S001'] });

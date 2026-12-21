@@ -280,7 +280,7 @@ test('partial coverage and not_published companies are stated beside the returne
   await expect(panel.locator('.invoiced-by-company-meta')).toContainText('Data version 3');
   await expect(panel.locator('.invoiced-by-company-meta'))
     .toContainText('Published coverage: 2026-01-05 to 2026-01-20');
-  await expect(panel.getByText('Not loaded yet for: S002')).toBeVisible();
+  await expect(panel.getByText('Not published for: S002')).toBeVisible();
   await expect(panel.getByText(
     /Partial: the data covers 2026-01-05 to 2026-01-20, and you asked for 2026-01-01 to 2026-01-31/,
   )).toBeVisible();
@@ -310,7 +310,7 @@ for (const [readiness, message] of [
   });
 }
 
-test('an unpublished summary says Not loaded yet and offers no bars or rows', async ({ page }) => {
+test('an unpublished summary says Not published for this selection and offers no bars or rows', async ({ page }) => {
   await mockSummary(page, {
     error: { code: 'SourceNotPublished', message: 'Not published for this selection' },
   }, 424);
@@ -319,7 +319,7 @@ test('an unpublished summary says Not loaded yet and offers no bars or rows', as
   await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
   await page.getByRole('button', { name: 'Show' }).click();
 
-  await expect(panel.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+  await expect(panel.getByText('Not published for this selection. Missing publication is not an empty result and does not mean zero.')).toBeVisible();
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(0);
   await expect(panel.getByRole('table')).toHaveCount(0);

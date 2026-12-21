@@ -434,10 +434,10 @@ function Page({ view, routeTab = null, onRouteState }) {
       {!loading && !error && summary && (
         <>
           {summary.not_published?.length > 0 && (
-            <p role="note" className="supplier-classes-hint">Invoiced not loaded yet for: {summary.not_published.join(', ')}.</p>
+            <p role="note" className="supplier-classes-hint">Invoiced not published for: {summary.not_published.join(', ')}.</p>
           )}
           {spend?.not_published?.length > 0 && (
-            <p role="note" className="supplier-classes-hint">Supplier classes not loaded yet for: {spend.not_published.join(', ')}.</p>
+            <p role="note" className="supplier-classes-hint">Supplier classes not published for: {spend.not_published.join(', ')}.</p>
           )}
           {summary.readiness === 'partial' && (
             <p role="status" className="supplier-classes-hint">

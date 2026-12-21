@@ -237,7 +237,7 @@ test('serviceStateFor words every state distinctly and never guesses', () => {
   const noActivity = serviceStateFor('no-activity');
   assert.notEqual(zero.text, unpublished.text);
   assert.notEqual(zero.text, noActivity.text);
-  assert.equal(unpublished.text, 'Not loaded yet. No published data is available for this selection.');
+  assert.equal(unpublished.text, 'Not published for this selection. Missing publication is not an empty result and does not mean zero.');
   assert.equal(serviceStateFor('valid-zero').id, 'zero');
   assert.equal(serviceStateFor('not-published').id, 'unpublished');
   assert.equal(serviceStateFor('incomplete').id, 'partial');
@@ -318,5 +318,5 @@ test('the shared report shell exports its published interface', () => {
   assert.match(status, /export function UnpublishedStatus\(/);
   assert.match(status, /export function ReportState\(/);
   assert.match(status, /export function CoverageList\(/);
-  assert.match(status, /Not loaded yet\. No published data is available for this selection\./);
+  assert.match(status, /Not published for this selection\. Missing publication is not an empty result and does not mean zero\./);
 });

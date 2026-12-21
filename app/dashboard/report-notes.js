@@ -487,7 +487,7 @@ export function serviceStateFor(state, meta = {}) {
   else if (id === 'no-match') computed = 'No rows match the current filters. This does not change the published scope.';
   else if (id === 'partial') computed = hasCounts ? `Incomplete coverage: reporting ${Number(reporting)} of ${Number(total)}.` : 'Incomplete coverage: not every authorised company or date is published.';
   else if (id === 'missing-currency') computed = 'Currency is not published or does not apply for this selection.';
-  else if (id === 'unpublished') computed = 'Not loaded yet. No published data is available for this selection.';
+  else if (id === 'unpublished') computed = 'Not published for this selection. Missing publication is not an empty result and does not mean zero.';
   else if (id === 'held') {
     computed = lastGoodVersion
       ? `Latest refresh held — showing version ${lastGoodVersion}${lastGoodAt ? ` (${lastGoodAt})` : ''}.`

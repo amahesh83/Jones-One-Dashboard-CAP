@@ -11,7 +11,7 @@ import { coverageStateLabel, serviceStateFor } from './report-notes.js';
 
 // A service explicitly reports that no publication exists for this selection.
 export function UnpublishedStatus() {
-  return <p role="status">Not loaded yet. No published data is available for this selection.</p>;
+  return <p role="status">Not published for this selection. Missing publication is not an empty result and does not mean zero.</p>;
 }
 
 const STATUS_STYLES = `

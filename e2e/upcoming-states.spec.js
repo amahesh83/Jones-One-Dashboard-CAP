@@ -25,7 +25,7 @@ for (const [name, endpoint] of [['Invoiced', /\/odata\/v4\/invoiced\/summary/], 
       body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }),
     }));
     await openReport(page, name);
-    await expect(page.getByText('Not loaded yet. No published data is available for this selection.')).toBeVisible();
+    await expect(page.getByText('Not published for this selection. Missing publication is not an empty result and does not mean zero.')).toBeVisible();
   });
 }
 
@@ -35,7 +35,7 @@ test('empty count rows do not establish publication state', async ({ page }) => 
   }));
   await openReport(page, 'PO counts');
   await expect(page.getByText('No count rows were returned. Publication state is unknown.')).toBeVisible();
-  await expect(page.getByText('Not loaded yet. No published data is available for this selection.')).toHaveCount(0);
+  await expect(page.getByText('Not published for this selection. Missing publication is not an empty result and does not mean zero.')).toHaveCount(0);
 });
 
 test('the no-receipt destination is searchable as Upcoming', async ({ page }) => {

@@ -466,7 +466,7 @@ test('Finance & Payables ageing panel shows empty, unpublished and version-chang
   await chooseScope(page);
   summary = page.getByRole('region', { name: 'Invoice ageing by bucket' });
   await expect(summary.getByText('— Not published yet.')).toBeVisible();
-  await expect(summary.getByText(/No published data for this selection/)).toBeVisible();
+  await expect(summary.getByText(/Missing publication is not an empty result and does not mean zero/)).toBeVisible();
   await expect(summary.locator('table')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Invoice origin' }).getByRole('button', { name: /With a PO · 1200\.00 BHD/ })).toBeVisible();
 
@@ -573,7 +573,7 @@ test('Projects & Margins distinguishes no matching rows, unpublished and upcomin
   await chooseScope(page);
   certified = page.getByRole('region', { name: 'Certified this period headline' });
   await expect(certified.getByText('— Not published yet.')).toBeVisible();
-  await expect(certified.getByText(/No published data for this selection/)).toBeVisible();
+  await expect(certified.getByText(/Missing publication is not an empty result and does not mean zero/)).toBeVisible();
   await expect(certified.getByText('0.00')).toHaveCount(0);
   const reports = page.getByRole('region', { name: 'Projects & Margins reports' });
   await reports.locator('details.area-coming-later summary').click();

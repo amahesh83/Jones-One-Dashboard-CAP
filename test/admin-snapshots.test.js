@@ -16,7 +16,10 @@ await addUser(db, 'tech', 'technical');
 
 const { SELECT, INSERT } = cds.ql;
 const json = { 'content-type': 'application/json' };
-const rollbackCall = (user, measure) => call(user, 'snapshots/rollbackMeasure', { method: 'POST', headers: json, body: JSON.stringify({ measure }) });
+const rollbackRequest = (user, data) => call(user, 'snapshots/rollbackMeasure', { method: 'POST', headers: json, body: JSON.stringify(data) });
+const rollbackCall = (user, measure, live = 2, target = 1) => rollbackRequest(user, {
+  measure, expected_live_version: live, expected_target_version: target,
+});
 const overview = async () => (await call('root', 'snapshots/overview()')).body.value;
 const versions = async (measure) => (await call('root', `snapshots/versions(measure='${measure}')`)).body.value;
 // Only the rollback rows: setting changes are 'config' rows too.
@@ -113,7 +116,7 @@ test('versions lists the newest 20 only, and a bad measure name is refused', asy
 
 test('rollback is refused, and changes and records nothing, when there is nothing to go back to or the name is wrong', async () => {
   const before = JSON.stringify([await active('open-commitment'), await audit()]);
-  const one = await rollbackCall('root', 'open-commitment');
+  const one = await rollbackCall('root', 'open-commitment', 1, 2);
   assert.equal(one.status, 409, 'one version only');
   assert.equal(one.body.error.code, 'NoPreviousVersion');
   assert.match(one.body.error.message, /no earlier version/);
@@ -127,12 +130,13 @@ test('rollback is refused, and changes and records nothing, when there is nothin
 
 test('rollback can be repeated, each step audited, nothing is deleted, and the chain ends with a refusal', async () => {
   const kept = JSON.stringify(await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'paid' })));
-  assert.equal((await rollbackCall('root', 'paid')).status, 204);
+  assert.equal((await rollbackCall('root', 'paid', 4, 2)).status, 204);
   let [row] = await active('paid');
   assert.deepEqual([row.version, row.previous], [2, 1]);
   assert.equal(await activeVersion(db, 'paid'), 2, 'readers see it on the next request');
   assert.deepEqual((await overview()).find((r) => r.measure === 'paid').rollback_targets, [1]);
-  assert.equal((await rollbackCall('root', 'paid')).status, 204);
+  assert.equal((await rollbackCall('root', 'paid', 4, 2)).status, 409, 'repeat needs a fresh pair');
+  assert.equal((await rollbackCall('root', 'paid', 2, 1)).status, 204);
   [row] = await active('paid');
   assert.deepEqual([row.version, row.previous], [1, null]);
   assert.equal(JSON.stringify(await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'paid' }))), kept, 'no version removed');
@@ -176,14 +180,37 @@ test('a rollback is rolled back with its audit row and its history row when the 
   assert.equal((await rollbackCall('root', 'timing')).status, 204, 'works afterwards');
 });
 
-test('if the live version changes between the read and the move, nothing is changed', async () => {
-  await publishTwo(db, 'fiscal-periods');
-  const racing = {
-    run: async (query) => {
-      if (query.UPDATE) await db.run(cds.ql.UPDATE('jod.mart.Active').set({ version: 99 }).where({ measure: 'fiscal-periods' }));
-      return db.run(query);
-    },
-  };
-  await assert.rejects(rollback(racing, 'root', 'fiscal-periods'), { status: 409, code: 'VersionChanged' });
-  assert.equal((await active('fiscal-periods'))[0].version, 99, 'the other change stands, ours did not happen');
+test('the action refuses an omitted, invalid or stale version pair without changing pointer, history or audit', async () => {
+  await publishTwo(db, 'committed');
+  const history = () => db.run(SELECT.from('jod.mart.ActiveHistory').where({ measure: 'committed' }).orderBy('seq'));
+  const before = [await active('committed'), await history(), await audit()];
+  for (const pair of [{}, { expected_live_version: 2 }, { expected_target_version: 1 },
+    { expected_live_version: 2, expected_target_version: null }, { expected_live_version: 0, expected_target_version: 1 },
+    { expected_live_version: 2.5, expected_target_version: 1 }]) {
+    assert.equal((await rollbackRequest('root', { measure: 'committed', ...pair })).status, 400);
+  }
+  for (const [live, target] of [[3, 1], [2, 3], [2, 2]]) {
+    const response = await rollbackCall('root', 'committed', live, target);
+    assert.equal(response.status, 409);
+    assert.equal(response.body.error.code, 'VersionChanged');
+  }
+  assert.deepEqual([await active('committed'), await history(), await audit()], before);
+});
+
+test('the update refuses if either member of the confirmed pair changes after the server read', async () => {
+  for (const [measure, change] of [['fiscal-periods', { version: 99 }], ['lifecycle', { previous: 99 }]]) {
+    const [target, live] = await publishTwo(db, measure);
+    const history = () => db.run(SELECT.from('jod.mart.ActiveHistory').where({ measure }).orderBy('seq'));
+    const [[pointer], moves, events] = [await active(measure), await history(), await audit()];
+    const racing = {
+      run: async (query) => {
+        if (query.UPDATE) await db.run(cds.ql.UPDATE('jod.mart.Active').set(change).where({ measure }));
+        return db.run(query);
+      },
+    };
+    await assert.rejects(rollback(racing, 'root', measure, live, target), { status: 409, code: 'VersionChanged' });
+    assert.deepEqual(await active(measure), [{ ...pointer, ...change }], 'only the concurrent change stands');
+    assert.deepEqual(await history(), moves, 'no rollback history row');
+    assert.deepEqual(await audit(), events, 'no rollback audit row');
+  }
 });

@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
-import { text } from '../../api.js';
+import { useEffect, useRef, useState } from 'react';
+import { actionWithCsrf, text } from '../../api.js';
 import styles from './styles.js';
-import { UpcomingBadge } from '../../upcoming.jsx';
 
 const SERVICE = 'odata/v4/snapshots/';
 
@@ -24,8 +23,15 @@ function eligibility(row) {
   return 'Not available';
 }
 
+function rollbackTarget(row) {
+  const target = row?.rollback_targets?.[0];
+  return row?.can_roll_back === true && Number.isSafeInteger(row.live_version) && row.live_version > 0
+    && Array.isArray(row.rollback_targets) && Number.isSafeInteger(target) && target > 0
+    && target < row.live_version && target === row.previous_version ? target : null;
+}
+
 async function readRows(url, signal, label) {
-  const response = await fetch(url, { signal });
+  const response = await fetch(url, { signal, cache: 'no-store' });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error?.message ?? `${label} request failed (${response.status})`);
@@ -43,7 +49,7 @@ function scrollTable(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function OverviewTable({ rows, selected, onSelect }) {
+function OverviewTable({ rows, selected, onSelect, onRollback }) {
   if (!rows.length) {
     return <p className="snapshots-status" role="status">Not loaded yet. The service returned no published-version rows.</p>;
   }
@@ -60,6 +66,7 @@ function OverviewTable({ rows, selected, onSelect }) {
             <th scope="col">Live since</th>
             <th scope="col">Eligibility</th>
             <th scope="col">History</th>
+            <th scope="col">Actions</th>
           </tr></thead>
           <tbody>{rows.map((row) => (
             <tr key={row.measure}>
@@ -72,6 +79,11 @@ function OverviewTable({ rows, selected, onSelect }) {
                 onClick={() => onSelect(row.measure)}>
                 {selected === row.measure ? 'Hide' : 'View'} versions for {display(row.measure)}
               </button></td>
+              <td>{rollbackTarget(row) !== null
+                ? <button type="button" className="btn" onClick={() => onRollback({
+                  measure: row.measure, expected_live_version: row.live_version, expected_target_version: rollbackTarget(row),
+                })}>Roll back {display(row.measure)} to version {rollbackTarget(row)}</button>
+                : 'Not available'}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -93,7 +105,7 @@ function VersionTable({ rows, measure, liveVersion }) {
   };
   return (
     <>
-      <p className="snapshots-hint">Newest versions returned for this measure · up to 20 rows. Read-only: no rollback action can be invoked here.</p>
+      <p className="snapshots-hint">Newest versions returned for this measure · up to 20 rows.</p>
       <div className="table-wrap snapshots-table-wrap" role="region" aria-label={`${measure} version history table`} tabIndex="0" onKeyDown={scrollTable}>
         <table className="data-table snapshots-table">
           <caption className="visually-hidden">Snapshot version status, problem group names, timestamps and live state</caption>
@@ -138,6 +150,22 @@ function Page() {
   const [versions, setVersions] = useState(null);
   const [versionsError, setVersionsError] = useState(null);
   const [versionsReload, setVersionsReload] = useState(0);
+  const [confirmation, setConfirmation] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const dialog = useRef(null);
+  const overviewTitle = useRef(null);
+  const inFlight = useRef(false);
+  const refocus = useRef(false);
+
+  useEffect(() => {
+    if (confirmation && !dialog.current.open) dialog.current.showModal();
+    if (!confirmation && dialog.current.open) {
+      dialog.current.close();
+      if (refocus.current) overviewTitle.current?.focus();
+      refocus.current = false;
+    }
+  }, [confirmation]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -175,6 +203,44 @@ function Page() {
     if (selected) setVersionsReload((value) => value + 1);
   }
 
+  async function confirmRollback() {
+    if (!confirmation || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setResult(null);
+    let actionStarted = false;
+    const measure = confirmation.measure;
+    try {
+      const rows = await readRows(`${SERVICE}overview()`, undefined, 'Overview');
+      const current = rows.find((row) => row.measure === measure);
+      if (current?.live_version !== confirmation.expected_live_version
+        || rollbackTarget(current) !== confirmation.expected_target_version) {
+        setResult({ error: 'The snapshot changed. No rollback was sent. Review the refreshed versions and confirm again.' });
+        return;
+      }
+      actionStarted = true;
+      const response = await actionWithCsrf(SERVICE, `${SERVICE}rollbackMeasure`, confirmation);
+      if (response.status !== 204) throw new Error('The service returned an unexpected response.');
+      setResult({ message: `The service rolled back ${measure} from version ${confirmation.expected_live_version} to ${confirmation.expected_target_version}. Check the refreshed overview for the current live version.` });
+    } catch (error) {
+      const message = !actionStarted ? 'Could not recheck the snapshot. No rollback was sent.'
+        : error.status === 409 ? 'The rollback was not applied. Review the refreshed versions and confirm again.'
+          : 'Could not confirm the rollback result. Check the refreshed overview before trying again.';
+      setResult({ error: message });
+    } finally {
+      refocus.current = true;
+      setConfirmation(null);
+      refreshSnapshot();
+      setBusy(false);
+      inFlight.current = false;
+    }
+  }
+
+  function cancelRollback(event) {
+    event.preventDefault();
+    if (!inFlight.current) setConfirmation(null);
+  }
+
   return (
     <>
       <style>{styles}</style>
@@ -183,19 +249,19 @@ function Page() {
           <div>
             <p className="eyebrow">Admin</p>
             <h1>Snapshots</h1>
-            <p>Admin-only snapshot history · read-only. Published versions per measure.</p>
+            <p>Admin-only snapshot history. Published versions per measure.</p>
           </div>
         </header>
         <section className="panel snapshots-intro" aria-label="Snapshot history notes">
           <p>This history is global. Dashboard company and posting-date selections do not filter these results.</p>
           <p>The service shows version status and timestamps only. Problem details contain group names, not amounts. “Checked” and “Failed” are service status labels, not SAP or Finance certification.</p>
-          <p><strong>Rollback</strong> · <UpcomingBadge /> · Unavailable until the service supports a version-pair confirmation. No rollback action is available here.</p>
+          <p><strong>Rollback:</strong> Move a measure back one version without deleting its history. The service checks the two versions you confirm.</p>
         </section>
 
         <section className="panel snapshots-section" aria-labelledby="snapshots-overview-title">
           <div className="snapshots-section-heading">
             <div>
-              <h2 id="snapshots-overview-title">Published snapshots</h2>
+              <h2 ref={overviewTitle} id="snapshots-overview-title" tabIndex={-1}>Published snapshots</h2>
               <p className="snapshots-hint">Inspect the last check, previous version and recovery eligibility for each measure.</p>
             </div>
             {overview && <button type="button" className="btn" onClick={refreshSnapshot}>Refresh overview</button>}
@@ -205,7 +271,10 @@ function Page() {
             <button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>Retry</button>
           </p>}
           {!overview && !overviewError && <p className="snapshots-status" role="status">Loading snapshot overview…</p>}
-          {overview && <OverviewTable rows={overview} selected={selected} onSelect={selectMeasure} />}
+          {result?.error && <p className="snapshots-error" role="alert">{result.error}</p>}
+          {result?.message && <p className="snapshots-status" role="status">{result.message}</p>}
+          {overview && <OverviewTable rows={overview} selected={selected} onSelect={selectMeasure}
+            onRollback={(pair) => { setResult(null); setConfirmation(pair); }} />}
         </section>
 
         {selected && <section className="panel snapshots-section snapshots-history" aria-labelledby="snapshots-history-title">
@@ -224,6 +293,20 @@ function Page() {
           {versions && <VersionTable rows={versions} measure={selected}
             liveVersion={overview?.find((row) => row.measure === selected)?.live_version} />}
         </section>}
+
+        <dialog ref={dialog} className="snapshots-rollback-dialog" onCancel={cancelRollback}
+          aria-labelledby="snapshots-rollback-title" aria-describedby="snapshots-rollback-description">
+          {confirmation && <>
+            <h2 id="snapshots-rollback-title">Confirm rollback for {display(confirmation.measure)}</h2>
+            <p id="snapshots-rollback-description">Move the live version from <strong>{confirmation.expected_live_version}</strong> to{' '}
+              <strong>{confirmation.expected_target_version}</strong>. No versions will be deleted.</p>
+            {busy && <p className="snapshots-status" role="status">Submitting rollback…</p>}
+            <div className="snapshots-dialog-actions">
+              <button className="btn" type="button" autoFocus disabled={busy} onClick={cancelRollback}>Cancel</button>
+              <button className="btn" type="button" disabled={busy} onClick={confirmRollback}>Confirm rollback</button>
+            </div>
+          </>}
+        </dialog>
       </section>
     </>
   );

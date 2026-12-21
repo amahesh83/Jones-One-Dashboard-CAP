@@ -55,7 +55,7 @@ test('shows global publication summary and only loads history for the selected m
   await expect(sections.getByRole('button', { name: 'Data Feeds', exact: true })).toHaveAttribute('tabindex', '-1');
   await expect(page.getByRole('heading', { name: 'Snapshots', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-  await expect(panel.getByText('Admin-only snapshot history · read-only')).toBeVisible();
+  await expect(panel.getByText('Admin-only snapshot history. Published versions per measure.')).toBeVisible();
   await expect(panel.getByText(/Dashboard company and posting-date selections do not filter/)).toBeVisible();
   await expect(panel.getByText(/not SAP or Finance certification/)).toBeVisible();
   await expect(panel.getByText(/group names, not amounts/)).toBeVisible();
@@ -78,8 +78,8 @@ test('shows global publication summary and only loads history for the selected m
   expect(requests).toHaveLength(2);
   expect(requests[1]).toContain("measure='invoiced'");
   expect(requests[1]).not.toMatch(/[?&](?:companies|date_from|date_to|\$filter)=/);
-  await expect(panel.getByText(/Unavailable until the service supports a version-pair confirmation/)).toBeVisible();
-  await expect(panel.getByRole('button', { name: /rollback/i })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Roll back invoiced to version 6' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /Roll back paid/ })).toHaveCount(0);
   await expect(panel.getByText(/\$\s?\d|\b(?:USD|EUR|GBP)\s?\d/i)).toHaveCount(0);
 
   await page.addScriptTag({ content: axe.source });
@@ -193,4 +193,71 @@ test('either refresh action reloads overview and history without conflicting liv
   expect(overviewCalls).toBe(3);
   expect(versionCalls).toBe(3);
   await expect(overviewRow).toHaveCount(0);
+});
+
+test('only the confirmed rollback pair is sent; a publication after preflight requires fresh confirmation', async ({ page }) => {
+  let live = 7;
+  let publishDuringToken = false;
+  let tokenRequests = 0;
+  const posts = [];
+  await page.route(/\/odata\/v4\/snapshots\/overview\(\)$/, (route) => route.fulfill({ json: { value: [
+    { ...overview[0], live_version: live, previous_version: live - 1, rollback_targets: [live - 1] },
+  ] } }));
+  await page.route(/\/odata\/v4\/snapshots\/$/, async (route) => {
+    expect(route.request().headers()['x-csrf-token']).toBe('Fetch');
+    tokenRequests += 1;
+    if (publishDuringToken) live = 9;
+    await route.fulfill({ json: {}, headers: { 'x-csrf-token': 'synthetic-token' } });
+  });
+  await page.route(/\/odata\/v4\/snapshots\/rollbackMeasure$/, async (route) => {
+    const req = route.request();
+    expect(req.method()).toBe('POST');
+    expect(req.headers()['x-csrf-token']).toBe('synthetic-token');
+    const pair = req.postDataJSON();
+    posts.push(pair);
+    if (pair.expected_live_version !== live || pair.expected_target_version !== live - 1) {
+      await route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Version changed' } } });
+      return;
+    }
+    live = pair.expected_target_version;
+    await route.fulfill({ status: 204 });
+  });
+
+  const panel = await openSnapshots(page);
+  const rollback = (target) => panel.getByRole('button', { name: `Roll back invoiced to version ${target}` });
+  const dialog = page.getByRole('dialog', { name: 'Confirm rollback for invoiced' });
+  const confirm = dialog.getByRole('button', { name: 'Confirm rollback' });
+  await rollback(6).click();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(rollback(6)).toBeFocused();
+
+  await rollback(6).click();
+  live = 8;
+  await confirm.click();
+  await expect(panel.getByRole('alert')).toContainText('No rollback was sent');
+  expect(tokenRequests).toBe(0);
+  expect(posts).toEqual([]);
+
+  await page.setViewportSize({ width: 320, height: 650 });
+  await rollback(7).click();
+  await expect(dialog).toContainText('Move the live version from 8 to 7');
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(dialog)).toEqual([]);
+  publishDuringToken = true;
+  await confirm.click();
+  await expect(panel.getByRole('alert')).toContainText('The rollback was not applied');
+  await expect(dialog).toBeHidden();
+  await expect(panel.getByRole('heading', { name: 'Published snapshots' })).toBeFocused();
+  expect(posts).toEqual([{ measure: 'invoiced', expected_live_version: 8, expected_target_version: 7 }]);
+  await expect(panel.getByRole('row', { name: /invoiced 9 8/ })).toBeVisible();
+
+  publishDuringToken = false;
+  await rollback(8).click();
+  await confirm.click();
+  await expect(panel.getByRole('status').filter({ hasText: /rolled back invoiced/ })).toContainText('from version 9 to 8');
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toEqual({ measure: 'invoiced', expected_live_version: 9, expected_target_version: 8 });
+  await expect(panel.getByRole('row', { name: /invoiced 8 7/ })).toBeVisible();
 });

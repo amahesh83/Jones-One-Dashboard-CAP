@@ -24,6 +24,10 @@ export default `
 .snapshots-status-pill { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .snapshots-status-pill .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: currentColor; flex: none; }
 .snapshots-error { margin: 10px 0 0; color: var(--ad-danger, #b42318); font-size: .86rem; line-height: 1.55; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.snapshots-rollback-dialog { box-sizing: border-box; width: min(34rem, calc(100vw - 28px)); max-height: calc(100dvh - 28px); overflow: auto; margin: auto; padding: 20px; border: 1px solid var(--ad-line, #e1e7f0); border-radius: 14px; background: var(--ad-paper, #ffffff); color: var(--ad-ink, #142340); }
+.snapshots-rollback-dialog::backdrop { background: rgb(10 14 28 / .58); }
+.snapshots-rollback-dialog h2 { margin: 0 0 12px; }
+.snapshots-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 @media (max-width: 630px) {
   .snapshots-intro, .snapshots-section { padding: 16px; }
   .snapshots-section-heading { align-items: flex-start; flex-direction: column; }

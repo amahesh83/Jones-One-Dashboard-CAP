@@ -172,7 +172,10 @@ async function move(tx: any, active: any, to: number, action: 'published' | 'rol
   const after = action === 'published' ? [...before, to] : before.slice(0, -1);
   const changed = await tx.run(UPDATE(ACTIVE)
     .set({ version: to, previous: after.at(-2) ?? null, changed_at: new Date().toISOString() })
-    .where({ measure: active.measure, version: active.version }));
+    .where({ measure: active.measure, version: active.version,
+      // Rollback must still be one step back from the same pair at the write, not just at the read.
+      ...(action === 'rolled-back' ? { previous: active.previous } : {}),
+    }));
   if (changed !== 1) throw new Error('The live version changed meanwhile');
   const [{ last }] = await tx.run(SELECT.from(HISTORY).columns('max(seq) as last').where({ measure: active.measure }));
   const at = new Date().toISOString();
@@ -203,10 +206,15 @@ export async function publishMeasure(db: any, measure: string, version: number, 
 
 // Data-only: moves the pointer one step back, on the caller's transaction, so a caller (the admin rollback) can write
 // its audit row in the same change. Repeatable while there is something left to go back to. Nothing is deleted.
-export async function rollbackOn(tx: any, measure: string): Promise<{ from: number; to: number }> {
+export async function rollbackOn(
+  tx: any, measure: string, expected?: { live: number; target: number },
+): Promise<{ from: number; to: number }> {
   const { SELECT } = (cds as any).ql;
   const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
   if (!active?.previous) throw new Error('No previous version to go back to');
+  if (expected && (active.version !== expected.live || active.previous !== expected.target)) {
+    throw new Error('The live version or rollback target changed meanwhile');
+  }
   await move(tx, active, active.previous, 'rolled-back');
   return { from: active.version, to: active.previous };
 }

@@ -32,7 +32,6 @@ service SnapshotsService {
   // The 20 newest versions of one measure, newest first.
   function versions(measure : String(20)) returns many Snapshot;
 
-  // Goes one step back for one measure. 409 when there is no earlier version to go back to or the live version
-  // changed meanwhile; nothing changes then.
-  action rollbackMeasure(measure : String(20));
+  // Goes one step back only for the exact confirmed pair. A stale pair is refused with 409; nothing changes.
+  action rollbackMeasure(measure : String(20), expected_live_version : Integer, expected_target_version : Integer);
 }

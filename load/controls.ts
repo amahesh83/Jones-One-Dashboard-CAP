@@ -17,7 +17,7 @@ export interface ControlContext {
 
 /** The sets of controls the run can ask for. Each is a relation of one shape (REQUIRED below). */
 export type ControlName = 'invoiced' | 'committed' | 'committed_build' | 'paid' | 'paid_classes' | 'received' | 'dpc_counts' | 'dpc_fi'
-  | 'open' | 'open_build' | 'open_progress' | 'po_counts' | 'allocation_accounts' | 'timing_invoices' | 'lifecycle_statuses';
+  | 'open' | 'open_build' | 'open_progress' | 'po_counts' | 'allocation_accounts' | 'timing_invoices' | 'lifecycle_statuses' | 'payables_ageing';
 
 export interface ControlSource {
   read(name: ControlName, c: ControlContext): Promise<Record<string, any>[]>;
@@ -49,6 +49,8 @@ const REQUIRED: Record<ControlName, string[]> = {
   // Down-payment chains: source row counts per company, and the FI totals the chain amounts are reconciled to.
   dpc_counts: ['company_code', 'chain_rows', 'document_rows', 'segment_rows'],
   dpc_fi: ['BUKRS', 'CURRENCY', 'POSTING_KEY', 'SP_GL_IND', 'SHKZG', 'AMT_DOCCUR_NET'],
+  // Payables ageing: open vendor items and signed open balance per company, basis and currency at the key date.
+  payables_ageing: ['company_code', 'basis', 'currency', 'lines', 'total'],
 };
 
 export interface RelationMap {

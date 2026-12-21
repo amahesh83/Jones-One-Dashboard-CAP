@@ -14,10 +14,12 @@ export function executionMode(): 'inline' | 'task' {
 
 export function runConfig(): RunConfig {
   const s = (cds as any).env.jod?.load ?? {};
+  const payables = (cds as any).env.jod?.payables;
   return {
     load: { year: s.year ?? '2025', client: s.client ?? '300', source: s.source ?? 'qas-extract', schema: s.schema, relations: s.relations },
     controls: configuredControls(s.controls),
     measures: s.measures,
+    payables: payables ? { age_basis: payables.age_basis, as_of: payables.as_of } : undefined,
   };
 }
 

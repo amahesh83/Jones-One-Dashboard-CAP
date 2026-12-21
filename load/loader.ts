@@ -75,15 +75,18 @@ function columns(db: any, table: string): string[] {
   return Object.keys(elements).filter((name) => name !== 'load_id' && name !== 'source');
 }
 
-// Every RAW column must exist on the source relation before that table's first slice loads, so a wrong db/raw.cds column
-// fails once with every missing name before any INSERT reaches SAP.
-async function checkSourceColumns(db: any, table: string, from: string, expected: string[]): Promise<void> {
+// Every RAW column must exist on the source relation before any table loads, so a wrong db/raw.cds column
+// fails once with every bad table and missing name before any INSERT reaches SAP.
+async function missingSourceColumns(db: any, from: string, expected: string[]): Promise<string[]> {
   const found = await sourceColumns(db, from, expected);
   const have = new Set(found.map((name) => name.toLowerCase()));
-  const missing = expected.filter((name) => !have.has(name.toLowerCase()));
-  if (!missing.length) return;
-  throw new Error(`${missing.join(', ')} ${missing.length === 1 ? 'does not exist' : 'do not exist'} on the SAP source. Fix db/raw.cds before loading.`);
+  return expected.filter((name) => !have.has(name.toLowerCase()));
 }
+
+const columnCheckFailed = (bad: { table: string; missing: string[] }[]): string =>
+  `Column check failed - fix db/raw.cds before loading:\n${bad
+    .slice().sort((a, b) => (a.table < b.table ? -1 : a.table > b.table ? 1 : 0))
+    .map(({ table, missing }) => `  ${table}: ${missing.join(', ')}`).join('\n')}`;
 
 async function runSlice(db: any, ctx: Ctx, plan: Plan, slice: Slice, o: Required<Pick<LoadOptions, 'source'>> & LoadOptions) {
   const cols = columns(db, plan.table).join(', ');
@@ -161,8 +164,32 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   };
 
   try {
+    const bad: { table: string; missing: string[] }[] = [];
+    for (const table of new Set(plans.map((p) => p.table))) {
+      try {
+        const missing = await missingSourceColumns(db, relationFor(table, options.relations, options.schema), columns(db, table));
+        if (missing.length) bad.push({ table, missing });
+      } catch (error) {
+        const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 500);
+        bad.push({ table, missing: [reason] });
+      }
+    }
+    // Keep the complete up-front list, but refuse at the first bad table in plan order: tables before it still
+    // load and write their progress/log rows for resume evidence, then the failed load removes their RAW rows.
+    const badByTable = new Set(bad.map((entry) => entry.table));
+    const badProblem = bad.length ? columnCheckFailed(bad) : '';
     for (const [index, plan] of plans.entries()) {
       if (problem) break;
+      if (badByTable.has(plan.table)) {
+        const t = tables.get(plan.table) ?? { table: plan.table, slices: 0, retries: 0, source_rows: 0, loaded_rows: 0, trimmed_rows: 0, seconds: 0, status: 'failed' as const, note: '', started: new Date(), finished: new Date() };
+        tables.set(plan.table, t);
+        t.finished = new Date();
+        t.status = 'failed';
+        t.note = badProblem.slice(0, 500);
+        problem = badProblem;
+        await logTable(t, false);
+        break;
+      }
       const kept = finished.get(plan.table);
       if (kept) {
         // A table the interrupted attempt had finished: kept as it is, its log row stays.
@@ -170,11 +197,9 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
           trimmed_rows: kept.trimmed_rows, seconds: Number(kept.seconds), status: 'ok', note: 'kept from the interrupted attempt', started: new Date(kept.started_at), finished: new Date(kept.finished_at) });
         continue;
       }
-      const first = !tables.has(plan.table);
       const t = tables.get(plan.table) ?? { table: plan.table, slices: 0, retries: 0, source_rows: 0, loaded_rows: 0, trimmed_rows: 0, seconds: 0, status: 'ok' as const, note: '', started: new Date(), finished: new Date() };
       tables.set(plan.table, t);
       try {
-        if (first) await checkSourceColumns(db, plan.table, relationFor(plan.table, options.relations, options.schema), columns(db, plan.table));
         const queue = [...await plan.slices(ctx)];
         for (let slice = queue.shift(); slice && !problem; slice = queue.shift()) {
           if (options.shouldStop?.()) throw new Fenced();

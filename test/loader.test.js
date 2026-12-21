@@ -366,6 +366,31 @@ test('missing columns in two tables are reported together before any table loads
   assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
 });
 
+// A relation that cannot be probed at all is reported with the missing columns of every other table.
+test('a missing relation and missing columns are both named in the one refusal', async () => {
+  await db.run('DROP TABLE SRC_T074T');
+  await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').filter((c) => c !== 'KTEXT' && c !== 'LTEXT').join(', ')})`);
+  await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F' });
+  await db.run('DROP TABLE SRC_TBSL');
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_T074T');
+    await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').join(', ')})`);
+    await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
+      { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
+      { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
+    await db.run('DROP TABLE IF EXISTS SRC_TBSL');
+    await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').join(', ')})`);
+    await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'Column check failed - fix db/raw.cds before loading:\n  T074T: KTEXT, LTEXT\n  TBSL: no such table: SRC_TBSL in: SELECT * FROM SRC_TBSL LIMIT 1');
+  for (const table of rawTables) assert.equal((await read(table, result.load_id)).length, 0, `${table} is empty`);
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
 // An empty source has no row keys, so each expected column is probed and every missing one is named.
 test('an empty source missing entity columns is refused naming every missing column', async () => {
   await db.run('DROP TABLE SRC_TBSL');

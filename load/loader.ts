@@ -170,8 +170,8 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
         const missing = await missingSourceColumns(db, relationFor(table, options.relations, options.schema), columns(db, table));
         if (missing.length) bad.push({ table, missing });
       } catch (error) {
-        problem = `${table}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
-        break;
+        const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 500);
+        bad.push({ table, missing: [reason] });
       }
     }
     if (!problem && bad.length) problem = columnCheckFailed(bad);

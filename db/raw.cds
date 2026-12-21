@@ -81,12 +81,12 @@ entity BSIK : VendorItem {}
 entity BSAK : VendorItem {}
 
 // Customer items (down payments and ordinary items): F = down payment request, M = normal retentions, blank = ordinary.
-// Open (BSID) and cleared (BSAD) customer items share one layout.
+// Open (BSID) and cleared (BSAD) customer items share one layout. Only columns that exist on
+// SAP's BSID/BSAD: no vendor-item columns such as EBELN, WMWST, MWSTS, MWSKZ, REBZG or WSKTO.
 aspect CustomerItem : Loaded {
   key MANDT : String(3); key BUKRS : String(4); key BELNR : String(10); key GJAHR : String(4); key BUZEI : String(3);
   KUNNR : String(10); UMSKZ : String(1); AUGDT : String(8); AUGBL : String(10); BSCHL : String(2); SHKZG : String(1);
-  WAERS : String(5); WRBTR : Amount; WMWST : Amount; DMBTR : Amount; MWSTS : Amount;
-  EBELN : String(10); EBELP : String(5); MWSKZ : String(2); REBZG : String(10); WSKTO : Amount;
+  WAERS : String(5); WRBTR : Amount; DMBTR : Amount;
 }
 
 // Open customer items

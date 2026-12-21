@@ -15,12 +15,12 @@ Agents never type or see a password. No host, user id or password is in this fil
 | Grantor service `jod-qas-grantor` | You create it with `cf cups` (section 4) | Holds that user's name and password for the deployer. **You type the password; no file or chat ever has it.** |
 | `db/src/source/qas-remote-source.hdbgrants` | In git | At deploy, gives the container's object owner `CREATE VIRTUAL TABLE` on `ECC_QAS` only. |
 | `db/src/source/pilot-schema-fallback.hdbgrants` | In git | At deploy, gives the object owner and the app's runtime user `SELECT` on the grantor's schema (`JOD_PILOT`). Delete this file when `JOD_PILOT` is dropped. |
-| `db/src/source/SRC_*.hdbvirtualtable` (22 files) | In git | One virtual table per table the loader reads (`SRC_T001` ... `SRC_LFA1`, the list in section 1a). `SRC_T001` is the proof table (25 rows in client 300). |
+| `db/src/source/SRC_*.hdbvirtualtable` (24 files) | In git | One virtual table per table the loader reads (`SRC_T001` ... `SRC_LFA1`, the list in section 1a). `SRC_T001` is the proof table (25 rows in client 300). |
 | `mta.yaml` | In git | Gives the database deployer the grantor service (and names the target container). Nothing else sees it. |
 
-**Naming for the loader:** relations the loader reads are called `SRC_<SAP table>` with slashes dropped (`SRC_EKPO`, `SRC_SAPPCE_TDPC20`). All 22 are deployed together (list below). If the database deploy fails on one of them, delete that file and redeploy; the others do not depend on it. Slash-named tables (`SRC_SAPPCE_TDPC20/21/01`) are the likeliest to fail in a design-time file, because only the SQL form was proven in the pilot.
+**Naming for the loader:** relations the loader reads are called `SRC_<SAP table>` with slashes dropped (`SRC_EKPO`, `SRC_SAPPCE_TDPC20`). All 24 are deployed together (list below). If the database deploy fails on one of them, delete that file and redeploy; the others do not depend on it. Slash-named tables (`SRC_SAPPCE_TDPC20/21/01`) are the likeliest to fail in a design-time file, because only the SQL form was proven in the pilot.
 
-**1a. The 22 relations:** T001, TCURX, TCURF, TBSL, BKPF, BSEG, RBKP, RSEG, RBCO, BSIK, BSAK, BSID, BSAD, SAPPCE_TDPC20, SAPPCE_TDPC21, SAPPCE_TDPC01, EKBE, EKKO, EKPO, EKKN, EKET, LFA1 (the loader thread's list, 14 Dec; EBAN and FAGLFLEXA are not needed yet).
+**1a. The 24 relations:** T001, TCURX, TCURF, TBSL, T074T, BKPF, BSEG, RBKP, RSEG, RBCO, BSIK, BSAK, BSID, BSAD, MSEG, SAPPCE_TDPC20, SAPPCE_TDPC21, SAPPCE_TDPC01, EKBE, EKKO, EKPO, EKKN, EKET, LFA1 (the loader thread's list, 14 Dec; EBAN and FAGLFLEXA are not needed yet).
 
 ## 2. Order matters (read first)
 

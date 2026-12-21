@@ -47,7 +47,7 @@ each folder.
 
 | Folder | Main tables | Primary consumers |
 |---|---|---|
-| `invoiced` | BKPF, BSIK, BSAK, BSID, BSAD, EKKO, EKBE, RBKP, RSEG | `test/server.js` `publishSynthetic`; `e2e/server.js`; `test/readiness.test.js`, `scope.test.js`, `journey.test.js`, `one-version.test.js`; `parity/invoiced/check.js` |
+| `invoiced` | BKPF, BSIK, BSAK, BSID, BSAD, MSEG, EKKO, EKBE, RBKP, RSEG | `test/server.js` `publishSynthetic`; `e2e/server.js`; `test/readiness.test.js`, `scope.test.js`, `journey.test.js`, `one-version.test.js`; `parity/invoiced/check.js` |
 | `non-po` | BKPF, BSEG, BSIK, BSAK, EKKO, EKBE, RBKP, RSEG, RBCO | `test/core-invoiced.test.js` (non-PO goldens, supplier classes via mutation) |
 | `purchasing` | EKKO, EKPO, EKBE, EKKN, EKET, TCURF | `test/po-ledger.test.js`, `allocation.test.js`, `run-now.test.js`, `synthetic-fixture.test.js` |
 | `payments` | BKPF, BSAK, BSIK | `test/synthetic-fixture.test.js` (row inventory/parity pitfalls); `load/synthetic/README.md` parity case 4; no service test loads it yet |

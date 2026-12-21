@@ -38,6 +38,12 @@ entity TBSL : Loaded {
   KOART : String(1); SHKZG : String(1); XZAHL : String(1);
 }
 
+// Special G/L indicator names: account type (K vendor, D customer) and the indicator code.
+entity T074T : Loaded {
+  key MANDT : String(3); key SPRAS : String(1); key KOART : String(1); key SHBKZ : String(1);
+  KTEXT : String(20); LTEXT : String(50);
+}
+
 entity LFA1 : Loaded {
   key MANDT : String(3); key LIFNR : String(10);
   NAME1 : String(35);
@@ -93,6 +99,14 @@ aspect CustomerItem : Loaded {
 entity BSID : CustomerItem {}
 // Cleared customer items
 entity BSAD : CustomerItem {}
+
+// Material document items (goods movements): key is the material document number, its year and the item.
+entity MSEG : Loaded {
+  key MANDT : String(3); key MBLNR : String(10); key MJAHR : String(4); key ZEILE : String(4);
+  EBELN : String(10); EBELP : String(5); ZEKKN : String(2); BWART : String(3); SHKZG : String(1);
+  MENGE : Quantity; BUDAT : String(8); WAERS : String(5); DMBTR : Amount; WRBTR : Amount;
+  SMBLN : String(10); SJAHR : String(4); SMBLP : String(4);
+}
 
 entity EKKO : Loaded {
   key MANDT : String(3); key EBELN : String(10);

@@ -87,8 +87,8 @@ test('virtual tables: SRC_<SAP table>, one remote source, ABAP adapter names, fi
 });
 
 test('virtual tables: exactly the tables the loader reads (loader list 14 Dec; add here when the loader needs more)', () => {
-  const expected = ['T001', 'TCURX', 'TCURF', 'TBSL', 'T074T', 'BKPF', 'BSEG', 'RBKP', 'RSEG', 'RBCO', 'BSIK', 'BSAK', 'BSID', 'BSAD',
-    'MSEG', 'SAPPCE_TDPC20', 'SAPPCE_TDPC21', 'SAPPCE_TDPC01', 'EKBE', 'EKKO', 'EKPO', 'EKKN', 'EKET', 'LFA1'].map((t) => `SRC_${t}.hdbvirtualtable`);
+  const expected = ['T001', 'TCURX', 'TCURF', 'TBSL', 'T074T', 'T024', 'BKPF', 'BSEG', 'RBKP', 'RSEG', 'RBCO', 'BSIK', 'BSAK', 'BSID', 'BSAD',
+    'MSEG', 'SAPPCE_TDPC20', 'SAPPCE_TDPC21', 'SAPPCE_TDPC01', 'EKBE', 'EKKO', 'EKPO', 'EKKN', 'EKET', 'EBAN', 'LFA1'].map((t) => `SRC_${t}.hdbvirtualtable`);
   assert.deepEqual([...virtualTables].sort(), expected.sort());
 });
 

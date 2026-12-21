@@ -173,6 +173,8 @@ export const PLANS: Plan[] = [
   { table: 'TCURF', slices: whole(mandt) },
   { table: 'TBSL', slices: whole(mandt) },
   { table: 'T074T', slices: whole(mandt) },
+  // Purchasing groups: configuration, about 70 rows in QAS; whole table filtered by client.
+  { table: 'T024', slices: whole(mandt) },
   { table: 'BKPF', slices: eachCompany(mandtYear) },
   { table: 'BSEG', needs: 'BKPF', slices: byKeys({ table: 'BKPF', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BUKRS' }, { col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'RBKP', slices: eachCompany(mandtYear) },
@@ -203,6 +205,8 @@ export const PLANS: Plan[] = [
     },
     { table, slices: byList({ col: 'EBELN', sources: [{ table: 'EKKO', where: (c) => `NOT (${yearPos(c)})` }] }, mandt) },
   ]),
+  // All requisitions with ERDAT in the load year, client 300: bounded posting-date windows, same as EKBE.
+  { table: 'EBAN', slices: byWindows('ERDAT', (c) => `${mandt(c)} AND ${dateRange('ERDAT', c)}`) },
   // Only suppliers that appear in the loaded year (names are admin-visible only).
   { table: 'LFA1', slices: byList({ col: 'LIFNR', sources: ['EKKO', 'RBKP', 'BSIK', 'BSAK'].map((table) => ({ table })) }, mandt) },
 ];

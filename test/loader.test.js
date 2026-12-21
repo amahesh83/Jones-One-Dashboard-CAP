@@ -34,6 +34,12 @@ await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
 await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
   { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
   { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
+await put('T024', { MANDT: M, EKGRP: '001', EKNAM: 'Synthetic Purchasing' }, { MANDT: M, EKGRP: '002', EKNAM: 'Other Purchasing' },
+  { MANDT: '100', EKGRP: '001', EKNAM: 'Other client' });
+const req = (banfn, bnfpo, erdat, extra = {}) => ({ MANDT: M, BANFN: banfn, BNFPO: bnfpo, ERDAT: erdat, EKGRP: '001',
+  PREIS: '12.34', WAERS: 'EUR', BEDAT: erdat, LOEKZ: '', MENGE: '2.000', ...extra });
+await put('EBAN', req('1000000001', '00010', '20250115'), req('1000000002', '00010', '20241231'),
+  req('1000000003', '00010', '20260101'), req('1000000001', '00010', '20250115', { MANDT: '100' }));
 const doc = (bukrs, belnr, gjahr) => ({ MANDT: M, BUKRS: bukrs, BELNR: belnr, GJAHR: gjahr });
 await put('BKPF', doc('C1', '1900000001', '2025'), doc('C1', '1900000002', '2025'), doc('C1', '1900000003', '2024'), doc('C2', '1900000001', '2025'), { ...doc('C9', '1900000001', '2025'), MANDT: '100' });
 await put('BSEG', { ...doc('C1', '1900000001', '2025'), BUZEI: '001' }, { ...doc('C1', '1900000001', '2025'), BUZEI: '002' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001' },
@@ -91,6 +97,8 @@ test('loads only the year and client, every table, with source and provenance', 
   assert.equal((await read('TCURF', id)).length, 1);
   assert.equal((await read('TBSL', id)).length, 1);
   assert.deepEqual(await keys('T074T', id, 'SPRAS', 'KOART', 'SHBKZ'), ['E/D/F', 'E/K/F']);
+  assert.deepEqual(await keys('T024', id, 'EKGRP'), ['001', '002']);
+  assert.deepEqual(await keys('EBAN', id, 'BANFN', 'BNFPO'), ['1000000001/00010']);
   assert.deepEqual(await keys('BKPF', id, 'BUKRS', 'BELNR'), ['C1/1900000001', 'C1/1900000002', 'C2/1900000001']);
   assert.equal((await read('BSEG', id)).length, 4);
   assert.deepEqual(await keys('RBKP', id, 'BELNR'), ['5100000001']);
@@ -193,6 +201,12 @@ test('every table in RAW has a plan, and the windows cover each day of the year 
   assert.match(covered.at(-1).where, /BETWEEN '20241230' AND '20241231'/);
   const children = await covered[0].split();
   assert.deepEqual(children.map((s) => s.where.slice(-31)), ["'20240101' AND '20240104'", "'20240105' AND '20240107'"].map((t) => `BETWEEN ${t}`.slice(-31)));
+  const eban = await PLANS.find((p) => p.table === 'EBAN').slices({ year: '2025', client: '300', windowDays: 7 });
+  assert.equal(eban.length, 2 + 53);
+  assert.ok(eban.every((s) => s.where.startsWith("MANDT = '300' AND ERDAT ")));
+  assert.ok(eban.find((s) => s.where.includes("ERDAT BETWEEN '20250101' AND '20250107'")));
+  const t024 = await PLANS.find((p) => p.table === 'T024').slices({ client: '300' });
+  assert.deepEqual(t024.map((s) => [s.label, s.where]), [['whole table', "MANDT = '300'"]]);
 });
 
 test('each table has its own finish time and seconds, not the end of the whole load', async () => {

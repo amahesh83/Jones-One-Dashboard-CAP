@@ -23,10 +23,12 @@ code and its tests must change before use. Without the 0.9 setting, the calculat
 an explanation.
 
 Age is whole calendar days from `posting_date` to the supplied as-of date, following ADR-0023.
-Cleared items do not contribute. An absent ageing group is absent, not zero; explicitly controlled
-empty company/basis/currency slices remain coverage only. Publication stores aggregate buckets and
-count coverage, never invoice-item keys, vendor numbers or vendor names. Amounts preserve their
-input sign and exact currency precision; currencies and amount bases are never combined.
+Cleared items do not contribute. Normal vendor items form the payable (matching FBL1N); standard
+SAP special G/L items are shown separately and never counted in the payable total. An absent
+ageing group is absent, not zero; explicitly controlled empty company/basis/currency slices remain
+coverage only. Publication stores aggregate buckets and count coverage, never invoice-item keys,
+vendor numbers or vendor names. Amounts preserve their input sign and exact currency precision;
+currencies and amount bases are never combined.
 
 **Posting age is not due date.** Due-date ageing, the word "overdue", and payment-blocked amount
 are **not delivered**. SAP payment-terms, baseline-date, net-due-date and payment-block fields
@@ -60,11 +62,12 @@ the synthetic contract tests. The source build:
     balance (CLEARED), conservatively: the counterpart is not in the loaded single-year
     population, so netting against an absent document would be a guess, and the required source
     control still gates publication.
-  - Special G/L items (`UMSKZ` nonblank) are kept in the as-of position, never silently dropped,
-    and their count and signed document-currency amount are recorded in `jod.core.DataNotes`
+  - Standard SAP special G/L items (`UMSKZ` nonblank) are excluded from the normal payable ageing
+    to match FBL1N; their count and signed document-currency amount stay in `jod.core.DataNotes`
     (`measure = payables-ageing`, `reason = special_gl_item`, `outcome = BUCKET`,
-    `currency_document` and `amount_document`). There is no approved special-G/L policy yet; the
-    balance includes them pending Finance policy.
+    `currency_document` and `amount_document`) and they never enter coverage, buckets or control
+    totals. They are standard SAP special G/L, not the Jones down-payment chains: those are the
+    `/SAPPCE` DPC tables and their own measure (`docs/measures/down-payment-chains.md`).
   - Sign: `SHKZG = 'H'` (credit) is a positive outstanding payable; `SHKZG = 'S'` (debit) is
     negative. A debit balance therefore shows as a negative total and stays visible. Any other or
     blank `SHKZG` is a `RunProblem('unknown_code', ...)`.
@@ -82,10 +85,11 @@ the synthetic contract tests. The source build:
   `jod.core.PayablesAgeGroups` and `jod.core.PayablesAgeCoverage` in one transaction (insert with
   `load_id`). A load with an existing coverage row is refused as already built. CORE stores
   aggregates only; FI item keys, vendor numbers and names stay out of CORE.
-- Coverage per company/basis/currency: `source_rows` (all ordinary and special G/L items posted
-  `<= as_of` with a header), `open_rows`, `cleared_rows` (`open_rows + cleared_rows =
-  source_rows`), `eligible_rows` (open rows that produced a group line; zero-amount open rows do
-  not) and `zero_open_rows = open_rows - eligible_rows`.
+- Coverage per company/basis/currency is over **normal items only** (`UMSKZ` blank):
+  `source_rows` (all normal items posted `<= as_of` with a header), `open_rows`, `cleared_rows`
+  (`open_rows + cleared_rows = source_rows`), `eligible_rows` (open rows that produced a group
+  line; zero-amount open rows do not) and `zero_open_rows = open_rows - eligible_rows`. Special
+  G/L items are excluded from coverage counts.
 
 `srv/payables-ageing-publish.ts` adds `stagePayablesAgeingFromSource(db, load_id, expected)`.
 It reads CORE groups and coverage, derives actual controls
@@ -121,8 +125,9 @@ load's fiscal year and is always visible in the publication.
 - `BKPF-STJAH` (fiscal year of the reversed document) is not in RAW. A reversal target is resolved
   by company and document number, preferring the same `GJAHR`; cross-year targets cannot be fully
   verified without `STJAH`.
-- Special G/L items are included in the balances pending Finance policy; `DataNotes` exposes
-  their count and signed document-currency amount per company and currency.
+- Standard SAP special G/L items (`UMSKZ` nonblank) are excluded from the normal payable ageing
+  to match FBL1N and are never treated as Jones down-payment chains (`docs/measures/down-payment-chains.md`);
+  `DataNotes` exposes their count and signed document-currency amount per company and currency.
 
 ## Source-to-field mapping
 
@@ -136,7 +141,7 @@ load's fiscal year and is always visible in the publication.
 | Document currency | BSIK, BSAK | `WAERS` | Three-letter currency code; blank stops (`blank_document_currency`) | Available | Never defaulted from company currency | None |
 | Company/local currency | T001 | `WAERS` | Keyed by company `BUKRS`; missing/blank stops (`company_currency_missing`) | Available (TST 300 exists; QAS 25 company codes) | Present but malformed stops | None |
 | Currency decimals | TCURX | `CURRDEC` | `rawCurrencyPlaces`; missing row defaults to 2 only when the load's TCURX extract is complete | Available (TST/QAS recorded; keys 7–14 outside 0–6 ignored) | Incomplete extract stops (`reference_table_incomplete`) | None |
-| Special G/L indicator | BSIK, BSAK | `UMSKZ` | Nonblank items stay in the balance; count/signed amount recorded as `special_gl_item` BUCKET DataNote | Available (TST `A`, `F` recorded; meaning `A`/`F` known) | No approved special-G/L policy for open payables ageing | Finance policy approval needed |
+| Special G/L indicator | BSIK, BSAK | `UMSKZ` | Nonblank items are excluded from the normal payable ageing to match FBL1N; count/signed amount recorded as `special_gl_item` BUCKET DataNote; standard SAP special G/L, not Jones down-payment chains | Available (TST `A`, `F` recorded; meaning `A`/`F` known) | Shown separately, not in payable total; `/SAPPCE` DPC tables are a separate measure | None (owner decision 33) |
 | Reversal reference | BKPF | `STBLG` | Matched to same company reversed document, preferring same `GJAHR`; reversal `BUDAT <= as_of` excludes original and reversal own items; missing/ambiguous target excludes the visible leg and records `reversal_target_missing` | Available (TST/QAS `RBKP`/`BKPF` existence; `BKPF-STBLG` recorded) | Target may be outside the load window (which older items are not loaded); missing/ambiguous target is recorded, not guessed; `BKPF-STJAH` is not in RAW, so cross-year targets cannot be fully verified | Confirm reversal treatment/window with Finance; owner approval for `STJAH` if cross-year verification is needed |
 | Payment terms | — | Not in RAW | — | **Not available (source allow-list gap)** | `ZTERM`/`T052` are not loaded | Owner approval to widen RAW allow-list and SAP evidence |
 | Baseline date | — | Not in RAW | — | **Not available (source allow-list gap)** | `ZFBDT` is not loaded | Owner approval to widen RAW allow-list and SAP evidence |
@@ -167,8 +172,8 @@ only, display/read only, never PRD, bounded selections.
 3. Key date = the same `as_of` date as the publication (inside the loaded fiscal year).
 4. Currency basis = run/read both **document currency** (compare to `DOCUMENT` groups) and
    **local/company currency** (compare to `LOCAL` groups).
-5. Special G/L = include special G/L items in the main total (matching the build) and separately
-   read the special G/L count and signed amount to compare with the `special_gl_item` DataNote.
+5. Special G/L = excluded from the normal payable balance; read special G/L items separately and
+   compare their count and signed amount with the `special_gl_item` DataNote.
 6. Open items at the key date = items posted on or before the key date that were still open at
    the key date (cleared before or on the key date are excluded; cleared after the key date are
    open at the key date).
@@ -190,11 +195,11 @@ only, display/read only, never PRD, bounded selections.
 `jod.load.controls.payables_ageing` as a `RelationMap`: map the relation (`relation`) and its
 columns to the required logical names `company_code`, `basis`, `currency`, `lines`, `total`.
 `JOD_TESTREF.EXP_PAYABLES_AGEING` has columns `BUKRS`, `BASIS`, `CCY`, `BUCKET`, `KIND`, `ITEMS`,
-`AMOUNT` (`docs/field-evidence.md`), so the control columns are `ITEMS` and `AMOUNT`. Its rows are
-`KIND` = `NORMAL` or `SPECIAL_GL`, `BASIS` = `DOCUMENT` or `LOCAL`, and `BUCKET` = `0-30`,
-`31-60`, `61-90` or `91+`. The control reader adds every row of one company/basis/currency, so
-no manual `BUCKET`/`KIND` grouping is needed: both kinds are added, which matches this build
-(special G/L is inside the balance pending Finance policy). Three cautions before mapping:
+`AMOUNT` (`docs/field-evidence.md`), so the control columns are `ITEMS` and `AMOUNT`. Use
+`CTL_PAYABLES` (`KIND = 'NORMAL'`, defined in `docs/runbooks/oracle-control-views.sql`) for the
+run control; standard SAP special G/L is shown separately in `CTL_PAYABLES_SPECIAL` for a manual
+check against the `special_gl_item` DataNote and is not a run control. Three cautions before
+mapping:
 
 - `EXP_PAYABLES_AGEING` is a **materialized table built for one fixed `<AS_OF>`** (`docs/test-evidence/sql/80-allocation-fiscal-payables.sql`).
   It must be rebuilt for exactly the key date the run uses, or the comparison silently checks a
@@ -214,7 +219,7 @@ For example:
     "load": {
       "controls": {
         "payables_ageing": {
-          "relation": "\"JOD_TESTREF\".\"EXP_PAYABLES_AGEING\"",
+          "relation": "\"JOD_TESTREF\".\"CTL_PAYABLES\"",
           "columns": {
             "company_code": "BUKRS",
             "basis": "BASIS",
@@ -266,7 +271,7 @@ and `stagePayablesAgeing`) is kept intact and refuses non-synthetic loads.
 synthetic RAW fixtures in an in-memory database (never live publication): posting before/after
 key date, clearing before/on/after key date, reversals before/after key date (including mutual
 links, chained/conflicting links refused, and a missing target excluding the visible leg),
-credit sign, partial payment residual, special G/L inclusion and
+credit sign, partial payment residual, special G/L exclusion from groups/coverage and its
 DataNote, every bucket boundary, multiple companies/currencies, duplicate item key, orphan item,
 missing/unsupported age basis, key date outside the load year, source control mismatch leaving
 the previously published version Active, staging refusals, and the run-now job wiring.
@@ -275,8 +280,8 @@ the previously published version Active, staging refusals, and the run-now job w
 
 - **Owner / Finance question:** record Finance batch 0.9's invoice-age basis. Until then
   `age_basis` stays required with no default and the measure refuses if it is absent. Confirm the
-  AP/AR reconstruction window, whether AR is in the first pack, and the special-G/L policy for
-  open payables ageing.
+  AP/AR reconstruction window and whether AR is in the first pack (owner decision 33 settles the
+  FBL1N special-G/L rule: standard SAP special G/L is shown separately, not in the payable).
 - **Source allow-list gap:** payment terms, baseline date, net due date (`ZFBDT`/`ZTERM`/`T052`)
   and payment block are not in RAW; due-date ageing, "overdue" and payment-blocked amount cannot
   be delivered until the owner approves widening the allow-list and evidence/reconciliation.

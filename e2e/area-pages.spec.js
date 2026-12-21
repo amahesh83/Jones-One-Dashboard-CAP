@@ -610,7 +610,7 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
   await expect(poChart.getByText(/Loaded 2026-04-01/)).toBeVisible();
   await expect(poChart.getByText(/As of/)).toHaveCount(0);
 
-  const poSort = poChart.getByLabel('Sort by');
+  const poSort = poChart.getByLabel('Sort supplier PO chart by');
   await expect(poSort).toHaveValue('po_count:desc');
   await expect(poSort.locator('option:checked')).toHaveText('PO count: highest first');
   await poSort.selectOption('vendor_code:asc');
@@ -635,8 +635,9 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
   const classButtons = byClass.locator('.area-bar-row');
   await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Creditor: 700.00 BHD. Open the Spend by supplier class report.');
   await expect(byClass.getByRole('button', { name: 'Creditor: 700.00 BHD. Open the Spend by supplier class report.' })).toBeVisible();
-  const classSort = byClass.getByLabel('Sort by');
+  const classSort = byClass.getByLabel('Sort supplier classes by');
   await expect(classSort).toHaveValue('amount:desc');
+  await expect(page.getByLabel('Sort by', { exact: true })).toHaveCount(0);
   await classSort.selectOption('amount:asc');
   await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Provisional other: 0.00 BHD. Open the Spend by supplier class report.');
   await expect(classButtons.nth(5)).toHaveAttribute('aria-label', 'Creditor: 700.00 BHD. Open the Spend by supplier class report.');

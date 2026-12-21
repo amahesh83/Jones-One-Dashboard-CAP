@@ -1882,12 +1882,12 @@ function SuppliersDashboard({ area, results, reports, hasScope, onNavigate, onRe
   const poCurrency = poRows.find((row) => row.currency)?.currency ?? '';
   const sortedPoRows = sortRecords(poRows, poSort, SUPPLIER_PO_SORT_TYPES, SUPPLIER_PO_SORT_TIES);
   const poControls = (
-    <SortByControl idPrefix="suppliers-po-chart" options={SUPPLIER_PO_SORT_OPTIONS}
-      value={poSort} onChange={setPoSort} />
+    <SortByControl idPrefix="suppliers-po-chart" label="Sort supplier PO chart by"
+      options={SUPPLIER_PO_SORT_OPTIONS} value={poSort} onChange={setPoSort} />
   );
   const classControls = (
-    <SortByControl idPrefix="suppliers-class-chart" options={SUPPLIER_CLASS_SORT_OPTIONS}
-      value={classSort} onChange={setClassSort} />
+    <SortByControl idPrefix="suppliers-class-chart" label="Sort supplier classes by"
+      options={SUPPLIER_CLASS_SORT_OPTIONS} value={classSort} onChange={setClassSort} />
   );
   return (
     <section className="area-suppliers" aria-label="Supplier activity">

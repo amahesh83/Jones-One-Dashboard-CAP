@@ -144,7 +144,7 @@ export const AREAS = [
     unavailable: [
       {
         title: 'Top three suppliers and concentration',
-        reason: 'Ranked supplier-spend and supplier-concentration measures are not published. The returned PO count rows are a capped sample ordered by company, vendor and currency, not a ranking, and order frequency is not spend.',
+        reason: 'Ranked supplier-spend and supplier-concentration measures are not published. The returned PO count rows are a capped sample of the top rows ranked by PO count descending (capped at 200); display sorting changes chart order only, and order frequency is not spend.',
       },
       {
         title: 'Supplier profile',

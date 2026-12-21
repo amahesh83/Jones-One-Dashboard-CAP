@@ -47,7 +47,7 @@ await put('BSID', { ...doc('C1', '1900000001', '2025'), BUZEI: '001', KUNNR: 'CU
 await put('BSAD', { ...doc('C2', '1900000001', '2025'), BUZEI: '001', KUNNR: 'CUST1', UMSKZ: '' }, { ...doc('C1', '1900000002', '2025'), BUZEI: '001', KUNNR: 'CUST3', UMSKZ: 'F' },
   { ...doc('C2', '1900000009', '2024'), BUZEI: '001', KUNNR: 'CUST4', UMSKZ: 'M' });
 const move = (mblnr, mjahr, zeile, extra = {}) => ({ MANDT: M, MBLNR: mblnr, MJAHR: mjahr, ZEILE: zeile, EBELN: '4500000001', EBELP: '00010', ZEKKN: '00',
-  BWART: '101', SHKZG: 'S', MENGE: '1.000', WAERS: 'EUR', DMBTR: '10.00', WRBTR: '10.00', SMBLN: '0000000000', SJAHR: '0000', SMBLP: '0000', ...extra });
+  BWART: '101', SHKZG: 'S', MENGE: '1.000', WAERS: 'EUR', DMBTR: '10.00', SMBLN: '0000000000', SJAHR: '0000', SMBLP: '0000', ...extra });
 await put('MSEG', move('4900000001', '2025', '0001'), move('4900000002', '2025', '0001', { EBELN: '4500000004', BWART: '102', SHKZG: 'H' }),
   move('4900000003', '2024', '0001'), move('4900000004', '2026', '0001'),
   move('4900000005', '2025', '0001'), move('4900000006', '2024', '0001'),
@@ -334,8 +334,35 @@ test('a source missing entity columns is refused before any rows are inserted', 
       { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
   }
   assert.equal(result.status, 'failed');
-  assert.equal(result.problem, 'T074T: KTEXT, LTEXT do not exist on the SAP source. Fix db/raw.cds before loading.');
+  assert.equal(result.problem, 'Column check failed - fix db/raw.cds before loading:\n  T074T: KTEXT, LTEXT');
   assert.equal((await read('T074T', result.load_id)).length, 0, 'the RAW table is empty');
+  assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
+});
+
+// Every bad table is reported in the one up-front refusal, and no table is loaded first.
+test('missing columns in two tables are reported together before any table loads', async () => {
+  await db.run('DROP TABLE SRC_T074T');
+  await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').filter((c) => c !== 'KTEXT' && c !== 'LTEXT').join(', ')})`);
+  await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F' });
+  await db.run('DROP TABLE SRC_TBSL');
+  await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').filter((c) => c !== 'KOART' && c !== 'XZAHL').join(', ')})`);
+  await put('TBSL', { MANDT: M, BSCHL: '31' });
+  let result;
+  try {
+    result = await loadFromSource(db, { source: 'qas-extract' });
+  } finally {
+    await db.run('DROP TABLE SRC_T074T');
+    await db.run(`CREATE TABLE SRC_T074T (${cols('T074T').join(', ')})`);
+    await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
+      { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
+      { MANDT: '100', SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Other client', LTEXT: 'Other client' });
+    await db.run('DROP TABLE SRC_TBSL');
+    await db.run(`CREATE TABLE SRC_TBSL (${cols('TBSL').join(', ')})`);
+    await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
+  }
+  assert.equal(result.status, 'failed');
+  assert.equal(result.problem, 'Column check failed - fix db/raw.cds before loading:\n  T074T: KTEXT, LTEXT\n  TBSL: KOART, XZAHL');
+  for (const table of rawTables) assert.equal((await read(table, result.load_id)).length, 0, `${table} is empty`);
   assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
 });
 
@@ -352,7 +379,7 @@ test('an empty source missing entity columns is refused naming every missing col
     await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
   }
   assert.equal(result.status, 'failed');
-  assert.equal(result.problem, 'TBSL: KOART, XZAHL do not exist on the SAP source. Fix db/raw.cds before loading.');
+  assert.equal(result.problem, 'Column check failed - fix db/raw.cds before loading:\n  TBSL: KOART, XZAHL');
   assert.equal((await read('TBSL', result.load_id)).length, 0, 'the RAW table is empty');
   assert.equal((await db.run(SELECT.from('jod.raw.Loads').where({ load_id: result.load_id }))).length, 0, 'no load is registered');
 });

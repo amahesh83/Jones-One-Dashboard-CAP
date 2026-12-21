@@ -41,18 +41,22 @@ export async function snapshotVersions(db: any, measure: unknown) {
   }));
 }
 
-export async function rollback(db: any, actor: string, measure: unknown): Promise<void> {
+export async function rollback(db: any, actor: string, measure: unknown, live: unknown, target: unknown): Promise<void> {
   const { SELECT } = (cds as any).ql;
   if (typeof measure !== 'string' || !NAME.test(measure)) return refuse(400, 'Name a measure, for example invoiced');
+  if (typeof live !== 'number' || !Number.isSafeInteger(live) || live < 1
+    || typeof target !== 'number' || !Number.isSafeInteger(target) || target < 1) {
+    return refuse(400, 'Confirm both the live version and the next rollback target', 'VersionPairRequired');
+  }
   const [active] = await db.run(SELECT.from('jod.mart.Active').where({ measure }));
   if (!active) return refuse(404, 'This measure has no published version', 'NotPublished');
   if (!(await targets(db, measure)).length) return refuse(409, 'There is no earlier version to go back to', 'NoPreviousVersion');
   let moved: { from: number; to: number };
   try {
-    moved = await rollbackOn(db, measure);
+    moved = await rollbackOn(db, measure, { live, target });
   } catch (error) {
     const message = (error as Error).message;
-    if (/changed meanwhile/.test(message)) return refuse(409, 'The live version changed meanwhile: look again', 'VersionChanged');
+    if (/changed meanwhile/.test(message)) return refuse(409, 'The confirmed snapshot versions changed: refresh and confirm again', 'VersionChanged');
     if (/No previous version/.test(message)) return refuse(409, 'There is no earlier version to go back to', 'NoPreviousVersion');
     throw error;
   }

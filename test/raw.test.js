@@ -54,3 +54,20 @@ test('RAW EKKO carries the purchasing group and creator ID columns', () => {
   assert.equal(elements.ERNAM.type, 'cds.String');
   assert.equal(elements.ERNAM.length, 12);
 });
+
+test('RAW EBAN and T024 carry the approved columns only', () => {
+  const eban = db.model.definitions['jod.raw.EBAN'].elements;
+  assert.deepEqual(Object.keys(eban).filter((c) => c !== 'load_id' && c !== 'source').sort(),
+    ['BANFN', 'BEDAT', 'BNFPO', 'EKGRP', 'ERDAT', 'LOEKZ', 'MANDT', 'MENGE', 'PREIS', 'WAERS']);
+  assert.equal(eban.BANFN.length, 10);
+  assert.equal(eban.BNFPO.length, 5);
+  assert.equal(eban.ERDAT.length, 8);
+  assert.equal(eban.PREIS.type, 'cds.Decimal');
+  assert.equal(eban.MENGE.type, 'cds.Decimal');
+  assert.equal('ERNAM' in eban, false);
+  assert.equal('AFNAM' in eban, false);
+  const t024 = db.model.definitions['jod.raw.T024'].elements;
+  assert.deepEqual(Object.keys(t024).filter((c) => c !== 'load_id' && c !== 'source').sort(), ['EKGRP', 'EKNAM', 'MANDT']);
+  assert.equal(t024.EKGRP.length, 3);
+  assert.equal(t024.EKNAM.length, 18);
+});

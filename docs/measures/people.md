@@ -8,9 +8,12 @@ Today the supported activity is per-company distinct PO header counts on the **d
 and EKKO-EKGRP (purchasing group) are now loaded into RAW. The admin setting `people.show_creator`
 defaults to false: while off, the creator ID is never returned by the People service or written to
 the published report, and classification counts may still be computed as today. When an admin
-enables it, the People groups show `creator_id`. PR activity, requisition/purchasing-group text
-and creator detail beyond that remain undelivered: `EBAN` (purchase requisitions) and `T024`
-(purchasing-group text) are still missing, and SAP's `EKKO` has no `ERDAT` creation-date column
+enables it, the People groups show `creator_id`. `EBAN` (purchase requisitions: all requisitions
+with `ERDAT` in the load year, client 300, fields `BANFN`, `BNFPO`, `ERDAT`, `EKGRP`, `PREIS`,
+`WAERS`, `BEDAT`, `LOEKZ`, `MENGE`; no `ERNAM`/`AFNAM`) and `T024` (purchasing-group text:
+`EKGRP`, `EKNAM`, whole client-filtered table) are now in the RAW model and load plan. PR activity
+and creator detail beyond the PO header remain undelivered: `EBAN-ERNAM`/`AFNAM` are not loaded,
+so the requisition path stays unavailable, and SAP's `EKKO` has no `ERDAT` creation-date column
 (`AEDAT` is last change, `EKKO-BEDAT` is the PO document date). The previous project's D7 privacy
 decision's formal documentation (purpose, retention, DPIA, jurisdictions) is still an owner step
 and is not done by this change; loading EKKO-ERNAM does not complete it.
@@ -41,13 +44,14 @@ export, 2026-12-21); the reference code leaves the creator field (ERNAM or AFNAM
 
 ## SAP source contract and availability
 
-The source-aware build reads `jod.raw.EKKO`/`EKPO` for the load. `EKKO-ERNAM` and `EKKO-EKGRP`
-are now in the RAW model and load plan; `EBAN` and `T024` are still not loaded. `EKKO` has no
-creation-date field: `EKKO-BEDAT` is the document date and `EKKO-AEDAT` is last change, never
-creation. When creator values are present the PO headers become creator rows on the document-date
-basis; classification counts run as today, while creator IDs are written only when the admin
-enables `people.show_creator` (default false). With the setting off no creator ID is stored in
-CORE or returned by the service.
+The source-aware build reads `jod.raw.EKKO`/`EKPO` for the load. `EKKO-ERNAM`, `EKKO-EKGRP`,
+`EBAN` and `T024` are now in the RAW model and load plan. `EBAN` loads all requisitions with
+`ERDAT` in the load year for client 300; `T024` loads the whole client-filtered configuration
+table. `EKKO` has no creation-date field: `EKKO-BEDAT` is the document date and `EKKO-AEDAT` is
+last change, never creation. When creator values are present the PO headers become creator rows
+on the document-date basis; classification counts run as today, while creator IDs are written
+only when the admin enables `people.show_creator` (default false). With the setting off no
+creator ID is stored in CORE or returned by the service.
 
 | Needed for | SAP table-field | Availability in this project's RAW | Approval needed |
 |---|---|---|---|
@@ -58,19 +62,20 @@ CORE or returned by the service.
 | PO currency and line value (future amounts) | `EKKO-WAERS`, `EKPO-NETWR`, `EKPO-EBELP` | Loaded | None |
 | Creator ID | `EKKO-ERNAM` | Loaded; hidden by default through `people.show_creator` (off). When on, shown as `creator_id` in People groups; classification counts stay as today. | Owner instructed loading; formal D7 privacy documentation (purpose, retention, DPIA, jurisdictions) remains an owner step. |
 | Purchasing group | `EKKO-EKGRP` | Loaded | Owner instructed loading |
-| Purchasing-group description | `T024` (`EKNAM`) | **Table not loaded** | Owner SAP allow-list addition |
-| Requisition document and item | `EBAN-BANFN`, `EBAN-BNFPO` | **Table `EBAN` not loaded** | Owner SAP allow-list addition |
-| Requisition creation date and creator | `EBAN-ERDAT`, `EBAN-ERNAM` (also `AFNAM` if approved) | **Table `EBAN` not loaded** | Owner SAP allow-list addition **and** D7/DPIA owner approval for personal fields |
-| Requisition value and currency | `EBAN-PREIS`, `EBAN-WAERS` | **Table `EBAN` not loaded** | Owner SAP allow-list addition |
-| Requisition-to-order link (independent PR reconciliation) | `EBAN-EBELN`, `EBAN-EBELP` | **Table `EBAN` not loaded** | Owner SAP allow-list addition |
+| Purchasing-group description | `T024` (`EKNAM`) | Loaded (`T024` whole table, client-filtered) | Owner confirmed SAP grant; metadata export 2026-12-21 |
+| Requisition document and item | `EBAN-BANFN`, `EBAN-BNFPO` | Loaded (all requisitions with `ERDAT` in the load year, client 300) | Owner confirmed SAP grant; metadata export 2026-12-21 |
+| Requisition creation date and creator | `EBAN-ERDAT`, `EBAN-ERNAM` (also `AFNAM` if approved) | `EBAN-ERDAT` loaded; `ERNAM`/`AFNAM` not loaded | Owner confirmed EBAN SAP grant; D7/DPIA owner approval for personal fields still required before `ERNAM`/`AFNAM` loading |
+| Requisition value and currency | `EBAN-PREIS`, `EBAN-WAERS` | Loaded (all requisitions with `ERDAT` in the load year, client 300) | Owner confirmed SAP grant; metadata export 2026-12-21 |
+| Requisition-to-order link (independent PR reconciliation) | `EBAN-EBELN`, `EBAN-EBELP` | Table loaded, but `EBELN`/`EBELP` are not in RAW | Owner model/allow-list addition if needed |
 
 `EKKO-ERDAT` does not exist in SAP EKKO. `EKKO-AEDAT` is the last-change date, not creation, and is
 never used as one; PO activity stays on the `EKKO-BEDAT` document date.
 
 ## Owner steps to unblock
 
-1. Owner adds `EBAN` and `T024` to the source allow-list / load plan (EKKO-ERNAM and EKKO-EKGRP
-   are already loaded on the owner's instruction; owner-only SAP access; TST, QAS or DEV client 300,
+1. Owner deploys the new `SRC_EBAN` and `SRC_T024` virtual tables and runs the normal bounded QAS
+   reload (the SAP-side grant for `EBAN` and `T024` is confirmed; EKKO-ERNAM and EKKO-EKGRP are
+   already loaded on the owner's instruction; owner-only SAP access; TST, QAS or DEV client 300,
    display/read only, bounded reads per `docs/sap-access.md` and `docs/field-evidence.md`; no PRD
    and no SAP writes).
 2. Owner/DPO records the formal D7 privacy documentation for `ERNAM`/`AFNAM` creator IDs: purpose,
@@ -79,7 +84,7 @@ never used as one; PO activity stays on the `EKKO-BEDAT` document date.
    EKKO-ERNAM; the People creator display is admin-controlled and off by default meanwhile.
 3. Owner runs the normal bounded QAS reload and rebuilds People: creator rows are classified when
    the identity inputs are supplied and `people.show_creator` is on; the requisition path stays
-   unavailable unless `EBAN` is loaded with `ERDAT`/`ERNAM`.
+   unavailable unless `EBAN` is loaded with `ERNAM` (not currently in RAW) and D7 approval.
 
 ## Reconciliation
 
@@ -92,10 +97,11 @@ counts distinct `EBELN` over eligible `TR_LINE_EXP` lines (`ACTIVE`/`DELETED`), 
 header rows, so the two populations can differ and the control is a cross-check, not an
 independent `EKKO` extract. No SAP reconciliation is claimed.
 
-There is no independent PR control yet because `EBAN` is not loaded. An independent PR control
-would need `EBAN` loaded (company, `BANFN`/`BNFPO`, an approved creation/posting date basis and
-scope flags), its own per-company requisition header count as source control, and a bounded
-reconciliation to the PR population; People could then stage PO and PR counts side by side.
+There is no independent PR control yet; `EBAN` is now loaded, but no per-company requisition
+control is built yet. An independent PR control would need `EBAN` loaded (company, `BANFN`/`BNFPO`,
+an approved creation/posting date basis and scope flags), its own per-company requisition header
+count as source control, and a bounded reconciliation to the PR population; People could then
+stage PO and PR counts side by side.
 
 ## Rules
 

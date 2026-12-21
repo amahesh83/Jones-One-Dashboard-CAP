@@ -6,10 +6,9 @@ export const CREATOR_CLASSIFICATION_UNAVAILABLE =
   'creator classification not available: no technical-creator list supplied';
 export const BUSINESS_FLOOR_LABEL =
   'business creator figure is a floor, not a total: creators the identity map does not name as a person are unclassified and are not counted here';
-// Source contract for real creator/classification activity. Today's RAW load has none of these:
-// EKKO has no creator fields, and EBAN/T024 are not loaded at all. The PO date basis is
-// EKKO-BEDAT (document date), already in RAW; EKKO has no creation date (AEDAT is last change),
-// so nothing here is labelled a creation date.
+// Source contract for real creator/classification activity. EKKO-ERNAM/EKGRP, EBAN (without
+// ERNAM/AFNAM) and T024 are now in RAW. The PO date basis is EKKO-BEDAT (document date); EKKO
+// has no creation date (AEDAT is last change), so nothing here is labelled a creation date.
 export const PEOPLE_REQUIRED_SOURCE_FIELDS = [
   'EKKO-ERNAM', 'EKKO-EKGRP', 'EBAN', 'T024',
 ] as const;

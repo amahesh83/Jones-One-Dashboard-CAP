@@ -140,8 +140,9 @@ export function byList(
 const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10).replaceAll('-', '');
 const dayMs = (iso: string): number => Date.UTC(+iso.slice(0, 4), +iso.slice(4, 6) - 1, +iso.slice(6, 8));
 
-/** Posting-date windows inside the year, plus one slice for each side, so together they cover every row of the base filter. */
-export function byWindows(col: string, base: (c: Ctx) => string) {
+/** Posting-date windows inside the year, plus one slice for each side, so together they cover every row of the base filter.
+ *  `sides` is off when the base filter already limits the column to the year (EBAN's ERDAT). */
+export function byWindows(col: string, base: (c: Ctx) => string, sides = true) {
   return async (c: Ctx): Promise<Slice[]> => {
     const first = dayMs(`${c.year}0101`);
     const last = dayMs(`${c.year}1231`);
@@ -155,9 +156,9 @@ export function byWindows(col: string, base: (c: Ctx) => string) {
     });
     // A canary reads the first 31 days of the year only (every kind of slice still runs, on a small part of the data).
     const end = c.company ? Math.min(last, first + 30 * 86_400_000) : last;
-    const out: Slice[] = c.company ? [] : [{ label: `${col} before ${c.year}`, where: `${base(c)} AND ${col} < '${c.year}0101'` }];
+    const out: Slice[] = sides && !c.company ? [{ label: `${col} before ${c.year}`, where: `${base(c)} AND ${col} < '${c.year}0101'` }] : [];
     for (let from = first; from <= end; from += c.windowDays * 86_400_000) out.push(window(from, Math.min(end, from + (c.windowDays - 1) * 86_400_000)));
-    if (!c.company) out.push({ label: `${col} after ${c.year}`, where: `${base(c)} AND ${col} > '${c.year}1231'` });
+    if (sides && !c.company) out.push({ label: `${col} after ${c.year}`, where: `${base(c)} AND ${col} > '${c.year}1231'` });
     return out;
   };
 }
@@ -173,6 +174,8 @@ export const PLANS: Plan[] = [
   { table: 'TCURF', slices: whole(mandt) },
   { table: 'TBSL', slices: whole(mandt) },
   { table: 'T074T', slices: whole(mandt) },
+  // Purchasing groups: configuration, about 70 rows in QAS; whole table filtered by client.
+  { table: 'T024', slices: whole(mandt) },
   { table: 'BKPF', slices: eachCompany(mandtYear) },
   { table: 'BSEG', needs: 'BKPF', slices: byKeys({ table: 'BKPF', where: (c) => `GJAHR = ${lit(c.year)}` }, [{ col: 'BUKRS' }, { col: 'BELNR', len: 6 }], mandtYear) },
   { table: 'RBKP', slices: eachCompany(mandtYear) },
@@ -203,6 +206,9 @@ export const PLANS: Plan[] = [
     },
     { table, slices: byList({ col: 'EBELN', sources: [{ table: 'EKKO', where: (c) => `NOT (${yearPos(c)})` }] }, mandt) },
   ]),
+  // All requisitions with ERDAT in the load year, client 300: bounded posting-date windows, no outside-year sides
+  // because the base filter already limits ERDAT to the year.
+  { table: 'EBAN', slices: byWindows('ERDAT', (c) => `${mandt(c)} AND ${dateRange('ERDAT', c)}`, false) },
   // Only suppliers that appear in the loaded year (names are admin-visible only).
   { table: 'LFA1', slices: byList({ col: 'LIFNR', sources: ['EKKO', 'RBKP', 'BSIK', 'BSAK'].map((table) => ({ table })) }, mandt) },
 ];

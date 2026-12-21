@@ -44,6 +44,18 @@ entity T074T : Loaded {
   KTEXT : String(20); LTEXT : String(50);
 }
 
+// Purchasing-group text.
+entity T024 : Loaded {
+  key MANDT : String(3); key EKGRP : String(3);
+  EKNAM : String(18);
+}
+
+// Purchase requisitions (no creator fields ERNAM/AFNAM).
+entity EBAN : Loaded {
+  key MANDT : String(3); key BANFN : String(10); key BNFPO : String(5);
+  ERDAT : String(8); EKGRP : String(3); PREIS : Amount; WAERS : String(5); BEDAT : String(8); LOEKZ : String(1); MENGE : Quantity;
+}
+
 entity LFA1 : Loaded {
   key MANDT : String(3); key LIFNR : String(10);
   NAME1 : String(35);

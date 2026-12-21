@@ -285,10 +285,12 @@ SAP or HANA.
 
 ### Source relations in the app's HDI container
 
-`SRC_` source relations exist for exactly the load plan's 22 tables: `BKPF`, `BSAD`, `BSAK`,
-`BSEG`, `BSID`, `BSIK`, `EKBE`, `EKET`, `EKKN`, `EKKO`, `EKPO`, `LFA1`, `RBCO`, `RBKP`, `RSEG`,
-`SAPPCE_TDPC01`, `SAPPCE_TDPC20`, `SAPPCE_TDPC21`, `T001`, `TBSL`, `TCURF`, `TCURX`.
-There is **no** `SRC_EBAN`, `SRC_T024`, `SRC_T052` or `SRC_LFC1`.
+The load plan now has 24 tables. At that check `SRC_` source relations existed for 22 of them:
+`BKPF`, `BSAD`, `BSAK`, `BSEG`, `BSID`, `BSIK`, `EKBE`, `EKET`, `EKKN`, `EKKO`, `EKPO`, `LFA1`,
+`RBCO`, `RBKP`, `RSEG`, `SAPPCE_TDPC01`, `SAPPCE_TDPC20`, `SAPPCE_TDPC21`, `T001`, `TBSL`,
+`TCURF`, `TCURX`; there was no `SRC_EBAN`, `SRC_T024`, `SRC_T052` or `SRC_LFC1`.
+The load plan now also includes `EBAN` and `T024`: virtual tables `SRC_EBAN` and `SRC_T024` are added
+and the owner confirmed the SAP-side grant exists for both (fields below).
 
 ### Tables and fields in the `JOD_PILOT` copy
 
@@ -298,7 +300,7 @@ against a named list; it does not hold `T024`, `T052` or `LFC1`).
 | Table | Fields seen (metadata) | Meaning for the measures |
 |---|---|---|
 | `BSIK`, `BSAK` | `ZFBDT`, `ZTERM`, `ZLSPR` | Due-date ageing, payment terms and payment-block fields exist in SAP and in the pilot copy, but are not in this project's RAW model |
-| `EBAN` | `BANFN`, `BNFPO`, `ERDAT`, `ERNAM`, `AFNAM`, `EKGRP`, `PREIS`, `WAERS`, `BEDAT`, `LOEKZ`, `MENGE` | Requisition source exists in the pilot copy; not in the HDI source |
+| `EBAN` | `BANFN`, `BNFPO`, `ERDAT`, `ERNAM`, `AFNAM`, `EKGRP`, `PREIS`, `WAERS`, `BEDAT`, `LOEKZ`, `MENGE` | Requisition source exists in the pilot copy; now in the HDI source via `SRC_EBAN` |
 | `EKKO` | `ERNAM`, `EKGRP`, `AEDAT`, `BEDAT`, `WAERS`, `LOEKZ` | **`EKKO` has no `ERDAT`**: there is no PO creation date. `AEDAT` is the last-change date; `BEDAT` is the document date |
 | `EKPO` | `AFNAM`, `BANFN`, `BNFPO`, `AEDAT`, `EREKZ`, `LOEKZ` | Requester/requisition references exist at item level |
 
@@ -309,6 +311,17 @@ against a named list; it does not hold `T024`, `T052` or `LFC1`).
 | `T052` (payment terms) | Exists; 27 entries (below the 200 display cap) |
 | `T024` (purchasing groups) | Exists; 70 entries (below the 200 display cap) |
 | `LFC1` (vendor balances) | Exists; the selection screen was accepted and named `BUKRS`/`LIFNR`. No rows were read |
+
+### EBAN and T024 loaded fields (TST 300 metadata export, 2026-12-21)
+
+`EBAN` (purchase requisitions) and `T024` (purchasing-group text) exist in the SAP source; the
+owner confirmed the SAP-side grant for both. Every loaded column below was verified from the
+2026-12-21 TST client 300 metadata export (metadata only; no business rows recorded).
+
+| Table | Loaded fields | Load scope |
+|---|---|---|
+| `EBAN` | `MANDT`, `BANFN`, `BNFPO`, `ERDAT`, `EKGRP`, `PREIS`, `WAERS`, `BEDAT`, `LOEKZ`, `MENGE` | All requisitions with `ERDAT` in the load year, client 300 (`ERNAM` and `AFNAM` are not loaded) |
+| `T024` | `MANDT`, `EKGRP`, `EKNAM` | Whole table filtered by client (purchasing-group configuration, about 70 rows in QAS) |
 
 ### Independent oracle in `JOD_TESTREF`
 

@@ -67,7 +67,7 @@ test('missing creator fields publish not_available coverage with distinct PO hea
   ]);
   for (const row of built.coverage) {
     assert.deepEqual([row.date_from, row.date_to], ['2025-01-01', '2025-01-31']);
-    for (const field of ['EKKO-ERNAM', 'EKKO-EKGRP', 'EBAN', 'T024', 'owner D7 approval']) {
+    for (const field of ['EKKO-ERNAM', 'EKKO-EKGRP', 'owner D7 approval']) {
       assert.ok(row.reason.includes(field), `reason names ${field}`);
     }
     assert.ok(row.reason.length <= 120, 'reason fits the CORE column');
@@ -213,7 +213,9 @@ test('source-aware staging refuses a company that has no CORE coverage row', asy
 
 test('the RAW model exposes the EKKO creator fields and missingSourceFields reports the remaining gaps', async () => {
   const db = await database();
-  assert.deepEqual([...availablePeopleSourceFields(db.model)].filter((field) => !field.startsWith('EBAN-')), ['EKKO-ERNAM', 'EKKO-EKGRP']);
+  assert.deepEqual([...availablePeopleSourceFields(db.model)].filter((field) => !field.startsWith('EBAN-')),
+    ['EKKO-ERNAM', 'EKKO-EKGRP', 'EBAN', 'T024']);
+  assert.deepEqual([...availablePeopleSourceFields(db.model)].filter((field) => field.startsWith('EBAN-')), ['EBAN-ERDAT']);
   assert.deepEqual(missingSourceFields(new Set()), [...PEOPLE_REQUIRED_SOURCE_FIELDS]);
   assert.deepEqual(missingSourceFields(PEOPLE_REQUIRED_SOURCE_FIELDS), []);
   // EKKO has no ERDAT column: BEDAT is its document date and the supported PO activity basis.

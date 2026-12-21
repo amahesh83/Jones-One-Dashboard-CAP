@@ -54,10 +54,12 @@ the synthetic contract tests. The source build:
     number preferring the same `GJAHR`. If the reversal posting date is `<= as_of`, the original
     item is excluded and the reversal document's own items are excluded too. If the reversal is
     after `as_of`, the original stays. When both headers carry the mutual link, the later document
-    is the reversal. If `STBLG` is set but the target header is not in the load (or is ambiguous),
-    the build records a `reversal_target_missing` DataNote count and does not guess: the reversal
-    document's own items stay in the position by their own dates, and the pair's limit is
-    documented below.
+    is the reversal. Chained or conflicting reversal links are refused with a clear error. If
+    `STBLG` is set but the target header is not in the load (or is ambiguous), the build records a
+    `reversal_target_missing` LIST DataNote and excludes the visible header's items from the open
+    balance (CLEARED), conservatively: the counterpart is not in the loaded single-year
+    population, so netting against an absent document would be a guess, and the required source
+    control still gates publication.
   - Special G/L items (`UMSKZ` nonblank) are kept in the as-of position, never silently dropped,
     and their count and signed document-currency amount are recorded in `jod.core.DataNotes`
     (`measure = payables-ageing`, `reason = special_gl_item`, `outcome = BUCKET`,
@@ -113,8 +115,12 @@ load's fiscal year and is always visible in the publication.
   nothing from later years and no older open items are loaded, so **opening balances from earlier
   years cannot be reconstructed** and a key date outside the loaded year is not supported.
 - A reversal's original document may be absent from the load (a later-year reversal of an earlier
-  original). The build records `reversal_target_missing` rather than guessing the pair; the
-  reversal document's own items remain by their own dates until a wider load window is approved.
+  original). The build records `reversal_target_missing` and excludes the visible leg's items
+  (CLEARED) rather than guessing the pair or leaving a lone negative payable; the required source
+  control still gates publication. A wider load window would be needed to reconstruct the pair.
+- `BKPF-STJAH` (fiscal year of the reversed document) is not in RAW. A reversal target is resolved
+  by company and document number, preferring the same `GJAHR`; cross-year targets cannot be fully
+  verified without `STJAH`.
 - Special G/L items are included in the balances pending Finance policy; `DataNotes` exposes
   their count and signed document-currency amount per company and currency.
 
@@ -131,7 +137,7 @@ load's fiscal year and is always visible in the publication.
 | Company/local currency | T001 | `WAERS` | Keyed by company `BUKRS`; missing/blank stops (`company_currency_missing`) | Available (TST 300 exists; QAS 25 company codes) | Present but malformed stops | None |
 | Currency decimals | TCURX | `CURRDEC` | `rawCurrencyPlaces`; missing row defaults to 2 only when the load's TCURX extract is complete | Available (TST/QAS recorded; keys 7–14 outside 0–6 ignored) | Incomplete extract stops (`reference_table_incomplete`) | None |
 | Special G/L indicator | BSIK, BSAK | `UMSKZ` | Nonblank items stay in the balance; count/signed amount recorded as `special_gl_item` BUCKET DataNote | Available (TST `A`, `F` recorded; meaning `A`/`F` known) | No approved special-G/L policy for open payables ageing | Finance policy approval needed |
-| Reversal reference | BKPF | `STBLG` | Matched to same company reversed document, preferring same `GJAHR`; reversal `BUDAT <= as_of` excludes original and reversal own items | Available (TST/QAS `RBKP`/`BKPF` existence; `BKPF-STBLG` recorded) | Target may be outside the load window (which older items are not loaded); ambiguous target is recorded, not guessed | Confirm reversal treatment/window with Finance |
+| Reversal reference | BKPF | `STBLG` | Matched to same company reversed document, preferring same `GJAHR`; reversal `BUDAT <= as_of` excludes original and reversal own items; missing/ambiguous target excludes the visible leg and records `reversal_target_missing` | Available (TST/QAS `RBKP`/`BKPF` existence; `BKPF-STBLG` recorded) | Target may be outside the load window (which older items are not loaded); missing/ambiguous target is recorded, not guessed; `BKPF-STJAH` is not in RAW, so cross-year targets cannot be fully verified | Confirm reversal treatment/window with Finance; owner approval for `STJAH` if cross-year verification is needed |
 | Payment terms | — | Not in RAW | — | **Not available (source allow-list gap)** | `ZTERM`/`T052` are not loaded | Owner approval to widen RAW allow-list and SAP evidence |
 | Baseline date | — | Not in RAW | — | **Not available (source allow-list gap)** | `ZFBDT` is not loaded | Owner approval to widen RAW allow-list and SAP evidence |
 | Net due date | — | Not in RAW | — | **Not available (source allow-list gap)** | Due-date ageing is unavailable; cannot be derived without terms/baseline | Owner approval to widen RAW allow-list, SAP evidence, Finance rule |
@@ -182,8 +188,11 @@ only, display/read only, never PRD, bounded selections.
 
 **Configure the control relation** under deployment setting
 `jod.load.controls.payables_ageing` as a `RelationMap`: map the relation (`relation`) and its
-columns to the required logical names `company_code`, `basis`, `currency`, `lines`, `total`. For
-example:
+columns to the required logical names `company_code`, `basis`, `currency`, `lines`, `total`.
+`JOD_TESTREF.EXP_PAYABLES_AGEING` has columns `BUKRS`, `BASIS`, `CCY`, `BUCKET`, `KIND`, `ITEMS`,
+`AMOUNT` (`docs/field-evidence.md`), so the control columns are `ITEMS` and `AMOUNT`; the owner
+must define how `BUCKET`/`KIND` rows aggregate to the app's per-company/basis/currency open count
+and signed balance before mapping them. For example:
 
 ```json
 {
@@ -196,7 +205,7 @@ example:
             "company_code": "BUKRS",
             "basis": "BASIS",
             "currency": "CCY",
-            "lines": "LINES",
+            "lines": "ITEMS",
             "total": "AMOUNT"
           }
         }
@@ -211,11 +220,11 @@ example:
 ```
 
 The relation must hold one or more rows per company/basis/currency to add (for example per
-vendor or per bucket); its `lines` is the source's open item count and its `total` is the signed
-open balance. If the relation carries a period column, optionally include `period` in `columns`;
-the existing control filter limits mapped period rows to the load year by default and does not
-return `period` for this control set. `lines` and `total` come from the source relation, never
-from RAW.
+vendor or per bucket); its mapped `lines` (`ITEMS`) is the source's open item count and its
+mapped `total` (`AMOUNT`) is the signed open balance. If the relation carries a period column,
+optionally include `period` in `columns`; the existing control filter limits mapped period rows
+to the load year by default and does not return `period` for this control set. `lines` and
+`total` come from the source relation, never from RAW.
 
 ## Reference and evidence
 
@@ -242,7 +251,8 @@ and `stagePayablesAgeing`) is kept intact and refuses non-synthetic loads.
 `test/payables-ageing-source.test.js` exercises the RAW build and source staging with small
 synthetic RAW fixtures in an in-memory database (never live publication): posting before/after
 key date, clearing before/on/after key date, reversals before/after key date (including mutual
-links and a missing target), credit sign, partial payment residual, special G/L inclusion and
+links, chained/conflicting links refused, and a missing target excluding the visible leg),
+credit sign, partial payment residual, special G/L inclusion and
 DataNote, every bucket boundary, multiple companies/currencies, duplicate item key, orphan item,
 missing/unsupported age basis, key date outside the load year, source control mismatch leaving
 the previously published version Active, staging refusals, and the run-now job wiring.

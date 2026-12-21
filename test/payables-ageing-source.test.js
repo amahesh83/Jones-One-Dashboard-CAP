@@ -159,17 +159,55 @@ test('a reversal posted by the key date excludes original and reversal items; a 
   assert.deepEqual(future.map((row) => row.items), [1]);
 });
 
-test('a missing reversal target is recorded as an exception count and not guessed', async () => {
+test('a missing reversal target excludes the visible leg and records an exception count', async () => {
   const db = await database();
   const load_id = await seedLoad(db, {
     headers: [{ BELNR: 'REVX', BUDAT: '20250515', STBLG: 'OUTSIDE' }],
     open: [{ BELNR: 'REVX', WRBTR: '7.00', DMBTR: '7.00' }],
   });
   const publication = await build(db, load_id);
-  assert.deepEqual(groupsOf(publication), [['S001', 'EUR', '31-60', '7.00', 1]]);
+  assert.deepEqual(publication.groups, []);
+  assert.deepEqual(JSON.stringify(publication).includes('REVX'), false);
+  assert.deepEqual(coverageOf(publication), [
+    ['DOCUMENT', 'S001', 'EUR', 1, 0, 1, 0, 0],
+    ['LOCAL', 'S001', 'EUR', 1, 0, 1, 0, 0],
+  ]);
   const notes = await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, reason: 'reversal_target_missing' }));
   assert.deepEqual(notes.map((row) => [row.company_code, row.table_name, row.field_name, row.outcome, row.items]),
     [['S001', 'BKPF', 'STBLG', 'LIST', 1]]);
+});
+
+test('chained or conflicting reversal links refuse before CORE writes', async () => {
+  const db = await database();
+  const chainLoad = await seedLoad(db, {
+    headers: [
+      { BELNR: 'ORIG', BUDAT: '20250110' },
+      { BELNR: 'REV1', BUDAT: '20250210', STBLG: 'ORIG' },
+      { BELNR: 'REV2', BUDAT: '20250310', STBLG: 'REV1' },
+    ],
+    open: [
+      { BELNR: 'ORIG', WRBTR: '10.00', DMBTR: '10.00' },
+      { BELNR: 'REV1', SHKZG: 'S', WRBTR: '10.00', DMBTR: '10.00' },
+      { BELNR: 'REV2', WRBTR: '10.00', DMBTR: '10.00' },
+    ],
+  });
+  await assert.rejects(build(db, chainLoad), /reversal links are chained or conflicting/);
+  assert.equal((await db.run(SELECT.from('jod.core.PayablesAgeGroups').where({ load_id: chainLoad }))).length, 0);
+
+  const conflictLoad = await seedLoad(db, {
+    headers: [
+      { BELNR: 'ORIG', BUDAT: '20250110' },
+      { BELNR: 'REV1', BUDAT: '20250210', STBLG: 'ORIG' },
+      { BELNR: 'REV2', BUDAT: '20250310', STBLG: 'ORIG' },
+    ],
+    open: [
+      { BELNR: 'ORIG', WRBTR: '10.00', DMBTR: '10.00' },
+      { BELNR: 'REV1', SHKZG: 'S', WRBTR: '10.00', DMBTR: '10.00' },
+      { BELNR: 'REV2', SHKZG: 'S', WRBTR: '10.00', DMBTR: '10.00' },
+    ],
+  });
+  await assert.rejects(build(db, conflictLoad), /reversal links are chained or conflicting/);
+  assert.equal((await db.run(SELECT.from('jod.core.PayablesAgeCoverage').where({ load_id: conflictLoad }))).length, 0);
 });
 
 test('credit items keep their negative sign in their own bucket', async () => {

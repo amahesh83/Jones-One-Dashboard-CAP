@@ -4,6 +4,35 @@ Date: 2026-12-21. Baseline: `main` at `a9ce9ae` (the reported baseline). No SAP 
 for this assessment; it reads this repository's source contracts, measure sheets, field evidence
 and the previous project's records.
 
+> **Superseded / current-state note (updated 22 Dec 2026, `main` at `7fa50ca`).** This assessment is
+> kept as history. Since it was written, both slices merged and later changes landed:
+>
+> - **Payables Ageing:** real RAW reconstruction, publisher and run-now job now exist
+>   (`srv/core-payables-ageing.ts` `buildPayablesAgeingFromLoad`, `srv/payables-ageing-publish.ts`
+>   `stagePayablesAgeingFromSource`, job `payables-ageing` in `load/run-now.ts`, control set
+>   `payables_ageing` in `load/controls.ts`, `jod.payables.age_basis` required with no default and
+>   optional `jod.payables.as_of`). Decisions 32 and 33 are recorded in `docs/decisions.md`;
+>   `docs/measures/payables-ageing.md` is the current sheet. Still open from §4: Finance step 0.9
+>   sign-off (`jod.payables.age_basis`, no default), an approved FBL1N control relation mapped under
+>   `jod.load.controls.payables_ageing`, SAP reconciliation/live publication evidence, due-date
+>   fields (not in RAW), older-year opening items (decision 19) and any export function.
+> - **People:** `EKKO-ERNAM`/`EKKO-EKGRP` and `EBAN`/`T024` are now in `db/raw.cds` and
+>   `load/plan.ts`; the `people` run-now job (`load/run-now.ts`) builds PO activity from RAW on the
+>   `EKKO.BEDAT` document date and stages against the PO-count control. `people.show_creator`
+>   defaults to false (`srv/admin-settings-registry.ts`); `PeopleService` hides/returns `creator_id`
+>   accordingly. The run-now job passes only companies and year bounds (no identity map or A65
+>   creator list), so `creatorSplit` still returns `not_available`: no creator classification or
+>   creator ID is stored/returned, and only the per-company distinct PO header count is published.
+>   `EBAN` still lacks `ERNAM`/`AFNAM`/`BUKRS`/`EBELN`/`EBELP` in RAW. D7 formal documentation/DPIA,
+>   an approved identity/A65 input path, an independent PR control and any export function remain
+>   open. `docs/measures/people.md` is the current sheet.
+> - Statements above that the jobs are "not registered" in `load/run-now.ts` or that Payables
+>   Ageing/People source builds "refuse a non-synthetic load" describe the superseded state; the
+>   synthetic contract paths (`buildPayablesAgeing`, `stagePeople`/`buildPeople`) still refuse
+>   non-synthetic loads as designed.
+> - Not changed by the update: SAP access is still owner-run, agent read-bounded only; no live
+>   publication, reconciliation or D7 approval is claimed.
+
 ## 1. Current state, reconfirmed
 
 | Report | Measure name | Service | Publication | Run-now job |

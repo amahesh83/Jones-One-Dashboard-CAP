@@ -1,16 +1,19 @@
 # People (B11)
 
-Status: **synthetic implementation; SAP source mapping unverified; not reconciled to SAP.**
-
-Status (real source): **supported PO header activity is published; creator display is admin-controlled.**
-Today the supported activity is per-company distinct PO header counts on the **document-date basis**
+Status: **synthetic contract (`parity/people`) plus real-source PO activity build, publisher and
+`people` run-now job in code; SAP source mapping unverified; not reconciled to SAP; no live
+publication evidenced; creator display is admin-controlled (`people.show_creator`, default false).**
+The supported activity is per-company distinct PO header counts on the **document-date basis**
 (`EKKO.BEDAT`, explicitly not a creation date). On the owner's instruction EKKO-ERNAM (creator ID)
-and EKKO-EKGRP (purchasing group) are now loaded into RAW. The admin setting `people.show_creator`
+and EKKO-EKGRP (purchasing group) are now loaded into RAW. The run-now job calls
+`buildPeopleFromLoad` with companies and year bounds only: no identity map or A65 creator list is
+supplied, so `creatorSplit` returns `not_available` and no creator ID is stored or returned; only
+the per-company distinct PO header count is published. The admin setting `people.show_creator`
 defaults to false: while off, the creator ID is never returned by the People service or written to
-the published report, and classification counts may still be computed as today. When an admin
-enables it, the People groups show `creator_id`. `EBAN` (purchase requisitions: all requisitions
-with `ERDAT` in the load year, client 300, fields `BANFN`, `BNFPO`, `ERDAT`, `EKGRP`, `PREIS`,
-`WAERS`, `BEDAT`, `LOEKZ`, `MENGE`; no `ERNAM`/`AFNAM`) and `T024` (purchasing-group text:
+the published report. When an approved identity input is supplied and an admin enables
+`people.show_creator`, the People groups show `creator_id`. `EBAN` (purchase requisitions: all
+requisitions with `ERDAT` in the load year, client 300, fields `BANFN`, `BNFPO`, `ERDAT`, `EKGRP`,
+`PREIS`, `WAERS`, `BEDAT`, `LOEKZ`, `MENGE`; no `ERNAM`/`AFNAM`) and `T024` (purchasing-group text:
 `EKGRP`, `EKNAM`, whole client-filtered table) are now in the RAW model and load plan. PR activity
 and creator detail beyond the PO header remain undelivered: `EBAN-ERNAM`/`AFNAM` are not loaded,
 so the requisition path stays unavailable, and SAP's `EKKO` has no `ERDAT` creation-date column
@@ -49,9 +52,10 @@ The source-aware build reads `jod.raw.EKKO`/`EKPO` for the load. `EKKO-ERNAM`, `
 `ERDAT` in the load year for client 300; `T024` loads the whole client-filtered configuration
 table. `EKKO` has no creation-date field: `EKKO-BEDAT` is the document date and `EKKO-AEDAT` is
 last change, never creation. When creator values are present the PO headers become creator rows
-on the document-date basis; classification counts run as today, while creator IDs are written
-only when the admin enables `people.show_creator` (default false). With the setting off no
-creator ID is stored in CORE or returned by the service.
+on the document-date basis; classification runs only when an identity map / creator list is
+supplied (the run-now job supplies neither today, so coverage stays `not_available`), while
+creator IDs are written only when the admin enables `people.show_creator` (default false). With
+the setting off no creator ID is stored in CORE or returned by the service.
 
 | Needed for | SAP table-field | Availability in this project's RAW | Approval needed |
 |---|---|---|---|
@@ -60,7 +64,7 @@ creator ID is stored in CORE or returned by the service.
 | Standard PO eligibility | `EKKO-BSTYP = 'F'` | Loaded | None (existing PO eligibility rule) |
 | Distinct PO header | `EKKO-EBELN` | Loaded | None |
 | PO currency and line value (future amounts) | `EKKO-WAERS`, `EKPO-NETWR`, `EKPO-EBELP` | Loaded | None |
-| Creator ID | `EKKO-ERNAM` | Loaded; hidden by default through `people.show_creator` (off). When on, shown as `creator_id` in People groups; classification counts stay as today. | Owner instructed loading; formal D7 privacy documentation (purpose, retention, DPIA, jurisdictions) remains an owner step. |
+| Creator ID | `EKKO-ERNAM` | Loaded; hidden by default through `people.show_creator` (off). When classification runs (an approved identity map / creator list is supplied) and the setting is on, shown as `creator_id` in People groups. | Owner instructed loading; formal D7 privacy documentation (purpose, retention, DPIA, jurisdictions) remains an owner step. |
 | Purchasing group | `EKKO-EKGRP` | Loaded | Owner instructed loading |
 | Purchasing-group description | `T024` (`EKNAM`) | Loaded (`T024` whole table, client-filtered) | Owner confirmed SAP grant; metadata export 2026-12-21 |
 | Requisition document and item | `EBAN-BANFN`, `EBAN-BNFPO` | Loaded (all requisitions with `ERDAT` in the load year, client 300) | Owner confirmed SAP grant; metadata export 2026-12-21 |
@@ -83,8 +87,9 @@ never used as one; PO activity stays on the `EKKO-BEDAT` document date.
    of the creator list/identity map. This is still an owner step and was not done by loading
    EKKO-ERNAM; the People creator display is admin-controlled and off by default meanwhile.
 3. Owner runs the normal bounded QAS reload and rebuilds People: creator rows are classified when
-   the identity inputs are supplied and `people.show_creator` is on; the requisition path stays
-   unavailable unless `EBAN` is loaded with `ERNAM` (not currently in RAW) and D7 approval.
+   the identity inputs are supplied, and `creator_id` is shown only when `people.show_creator` is
+   on; the requisition path stays unavailable unless `EBAN` is loaded with `ERNAM` (not currently
+   in RAW) and D7 approval.
 
 ## Reconciliation
 

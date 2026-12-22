@@ -1,10 +1,28 @@
 # Design note: the "one batch per company" publish gap
 
-**Status:** paper only, for Codex Backend. Nothing in `srv/`, `db/`, `load/`, `test/` or `app/` was changed.
+**Status:** paper-only design note written 14 Dec 2026; **update 22 Dec 2026 below** records what is now
+merged on `main` at `7fa50ca`. Nothing in `srv/`, `db/`, `load/`, `test/` or `app/` was changed by this
+note.
 **Written by:** Claude Code (Sonnet 5.5, effort high), 2026-12-14, against `main` at `45d6746`.
 **Why it exists:** the runbook work (PR #87) noticed that step 3.4 plans "one batch per company", but
 the publish design lets only one load be live per measure. This note says what that means, what to do
 about it, and which tests would prove the fix.
+
+## Update 22 Dec 2026 (main `7fa50ca`)
+
+- **R1 is implemented on `main`.** `publishMeasure` in `srv/publish.ts` refuses a version that drops a
+  live company or month group, names the groups only (never amounts) and leaves the live version
+  unchanged (`dropped`, `publishMeasure`). T1–T7 and T9 are now real tests in
+  `test/multi-company-publish.test.js`; T3 and T4 fail on the old code.
+- **The loader code now exists on `main`:** `load/loader.ts`, `load/plan.ts`, `load/run-now.ts`,
+  `load/task.ts`, `load/rebuild.ts`, `srv/run-service.*`, with `test/loader.test.js` and
+  `test/run-now.test.js`. **T8 is still `todo`** (`test/multi-company-publish.test.js:148-152`): the
+  integration test that one run writes one load for all companies and a company that did not report
+  blocks staging still has to be written.
+- **The proposed Option A decision line (section 7) is not in `docs/decisions.md` at `7fa50ca`.**
+  R2/R4 nightly behaviour and a production full-scope load are not evidenced. The rest of this note
+  keeps its 14 Dec evidence and wording (file/line references are to `45d6746`); read it as history
+  plus the still-open T8 and decision points.
 
 ## 1. The gap in one paragraph
 

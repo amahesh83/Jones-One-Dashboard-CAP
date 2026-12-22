@@ -2,6 +2,29 @@
 
 Status: **synthetic calculation, read-only OData service and Allocation dashboard report plus EKKN account-assignment mapping evidence (QAS client 300, 22 Dec 2026); owner accepted Option A for non-positive shares and EKKN unassigned lines; reference rounding and saved-scope grammar remain proposed, not approved for live use; no SAP amount reconciliation yet.**
 
+> **OPEN DECISION — rule vs code conflict on zero shares (flagged 22 Dec 2026, `main` at `7fa50ca`).**
+> `docs/decisions.md` records no owner/Finance decision on zero shares. The rule sections below state
+> the strict rule A4 refusal and keep the conditional zero-share Option B design "not approved, not
+> implemented". The current load path in `srv/core-allocation.ts` (commits `730d0d6` and `0edb676`,
+> present on `main`) nevertheless implements two narrow zero-share exceptions:
+>
+> - `zero_value_split`: a `DELETED` PO line with settled raw history, exactly one explicit zero share
+>   beside positive shares, no negative/blank weight, zero line amount in both `DOCUMENT` and `LOCAL`
+>   bases and zero consumed history is emitted with every account row allocated exactly zero (its
+>   currency's precision), with a `LIST` data-quality note.
+> - `zero_share_assignment`: an `ACTIVE` line with zero share(s) beside positive shares, no
+>   negative/blank weight and a positive total weight keeps the zero rows at zero and splits the full
+>   line amount over the positive shares with the existing half-even/largest-share rule, with a
+>   `LIST` data-quality note.
+>
+> All other non-positive splits still refuse with the aggregate diagnostic. `test/allocation.test.js`
+> exercises both exceptions (its comments call them owner-approved), but the decision is not recorded
+> on `main`. **Whether these exceptions are approved, replace rule A4, or should be reverted is an
+> open owner/Finance decision.** This sheet's definitions, rules and Option B sections are left
+> unchanged on purpose: the code must not be read as approved policy, and the rule text must not be
+> silently changed. `srv/measures/allocation.ts` still rejects non-positive shares in the pure
+> canonical `split` path.
+
 ## Definition
 
 Split selected planned PO-line amounts across their planned account lines once in proportion to positive shares. Each share is rounded to the currency precision using half-even; any difference is assigned to the largest share (first account line on a tie). The shares reconcile exactly to the signed PO-line amount, but an individual rounded share can have the opposite sign: the pinned reference gives `+0.01, -0.01, -0.01, -0.01, -0.01` for `-0.03 EUR` over five equal shares. This legacy behavior is proposed for synthetic parity and is not approved as the live-use sign rule. A line without account lines remains wholly unassigned. Scopes filter the already allocated shares and never restore or split the original line amount.

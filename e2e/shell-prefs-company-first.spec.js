@@ -4,20 +4,20 @@ import {
 } from '../app/dashboard/preferences.js';
 import { chooseScope, installAcceptanceRoutes } from './v3-fixtures.js';
 
-// Shell Numbers & Currency integration acceptance (Lane S2). Synthetic
-// fixtures and explicitly mocked myAccess tokens only: no SAP, no real users,
-// no business data. Proves the shell reads/applies scoped preferences,
-// Settings Save/Cancel/Reset update Home/Compare/Area without refetch, storage
-// events update mounted screens, and unscoped/partial tokens never write a
-// jod-number-format key or leak across users.
+// Shell Numbers & Currency integration acceptance. Synthetic fixtures and
+// mocked myAccess responses in the real delivered shape (roles, 32-hex
+// userKey, workspaceKey 'jones-one') only: no SAP, no real users, no business
+// data. Proves the shell reads/applies scoped preferences, Settings Save/
+// Cancel/Reset update Home/Compare/Area without refetch, storage events
+// update mounted screens, saved formats survive reload, and unscoped/partial
+// tokens never write a jod-number-format key or leak across users.
 test.describe.configure({ timeout: 180_000 });
 
-const ALICE = Object.freeze({
-  user: 'alice@example.test', workspace: 'jod-dev.example.test',
-});
-const BOB = Object.freeze({
-  user: 'bob@example.test', workspace: 'jod-dev.example.test',
-});
+const ALICE_HEX = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+const BOB_HEX = '0f1e2d3c4b5a69788796a5b4c3d2e1f0';
+const WORKSPACE = 'jones-one';
+const ALICE = Object.freeze({ user: ALICE_HEX, workspace: WORKSPACE });
+const BOB = Object.freeze({ user: BOB_HEX, workspace: WORKSPACE });
 const ALICE_KEY = numberPreferencesStorageKey(ALICE);
 const BOB_KEY = numberPreferencesStorageKey(BOB);
 
@@ -123,7 +123,7 @@ async function expectNoRequestsDuring(page, requests, action) {
 }
 
 test('partial or absent myAccess tokens stay unscoped, write no number-format key and still apply in-tab', async ({ page }) => {
-  // userKey without workspaceKey must not scope storage (#417 requires both).
+  // userKey without workspaceKey must not scope storage (both tokens required).
   const requests = trackOData(page);
   const state = await installRoutes(page, {
     access: accessResponder({ userKey: ALICE.user }),
@@ -361,4 +361,197 @@ test('changing myAccess tokens resets preferences for the new user, partial toke
   await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('EUR 160.00');
+});
+
+test('saved format survives reload for the same real userKey/workspaceKey and applies to Home and Settings', async ({ page }) => {
+  const requests = trackOData(page);
+  await installRoutes(page, {
+    access: accessResponder({ userKey: ALICE.user, workspaceKey: ALICE.workspace }),
+  });
+  expect(ALICE_KEY).toBe(`jod-number-format:v1:jones-one:${ALICE.user}`);
+  expect(ALICE_KEY).not.toMatch(/@|example|localhost/);
+
+  await openHomeWithScope(page);
+  await expect(trendPanel(page)).toContainText('EUR 160.00');
+  expect(await numberFormatStorage(page)).toEqual({});
+
+  const panel = await openSettings(page);
+  const card = numbersCard(panel);
+  const status = statusFor(card);
+  await card.getByRole('combobox', { name: 'Grouping', exact: true }).selectOption('point');
+  await card.getByRole('combobox', { name: 'Decimal places', exact: true }).selectOption('3');
+  await displayButton(card, 'Exact').click();
+  await card.getByRole('combobox', { name: 'Currency label', exact: true }).selectOption('iso-after');
+  await card.getByRole('combobox', { name: 'Percentage decimals', exact: true }).selectOption('1');
+  await negativeGroup(card).getByRole('button', { name: '-1,234.56', exact: true }).click();
+  await expectNoRequestsDuring(page, requests, async () => {
+    await card.getByRole('button', { name: 'Save number format', exact: true }).click();
+    await expect(status).toHaveText('Saved. Amounts, counts, percentages and tooltips across the app use this format.');
+  });
+  expect(await numberFormatStorage(page)).toEqual({
+    [ALICE_KEY]: JSON.stringify(POINT_3_AFTER_MINUS),
+  });
+
+  // Reload on Settings: the same signed-in user still sees the saved values.
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
+  const reloadedCard = numbersCard(page.getByRole('region', { name: 'Settings', exact: true }));
+  await expect(reloadedCard.getByRole('combobox', { name: 'Grouping', exact: true })).toHaveValue('point');
+  await expect(reloadedCard.getByRole('combobox', { name: 'Decimal places', exact: true })).toHaveValue('3');
+  await expect(displayButton(reloadedCard, 'Exact')).toHaveAttribute('aria-pressed', 'true');
+  await expect(reloadedCard.getByRole('combobox', { name: 'Currency label', exact: true })).toHaveValue('iso-after');
+  await expect(reloadedCard.getByRole('combobox', { name: 'Percentage decimals', exact: true })).toHaveValue('1');
+  await expect(reloadedCard.getByRole('group', { name: 'Negative amounts', exact: true })
+    .getByRole('button', { name: '-1,234.56', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  // Home applies the saved format, and keeps applying it after a reload on Home.
+  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await waitSettled(page);
+  await expect(trendPanel(page)).toContainText('160,000 EUR');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await waitSettled(page);
+  await expect(trendPanel(page)).toContainText('160,000 EUR');
+  const countAfterLoad = requests.length;
+  await page.waitForTimeout(300);
+  expect(requests.length, 'applying saved preferences needs no OData refetch').toBe(countAfterLoad);
+  expect(await numberFormatStorage(page)).toEqual({
+    [ALICE_KEY]: JSON.stringify(POINT_3_AFTER_MINUS),
+  });
+});
+
+test('a different userKey on the same device reloads only their own saved format', async ({ page }) => {
+  let tokens = { userKey: ALICE.user, workspaceKey: WORKSPACE };
+  await installRoutes(page, { access: accessResponder(() => tokens) });
+  await openHomeWithScope(page);
+  await expect(trendPanel(page)).toContainText('EUR 160.00');
+
+  // Alice saves point/3 through the real Settings controls.
+  const panel = await openSettings(page);
+  const aliceCard = numbersCard(panel);
+  await aliceCard.getByRole('combobox', { name: 'Grouping', exact: true }).selectOption('point');
+  await aliceCard.getByRole('combobox', { name: 'Decimal places', exact: true }).selectOption('3');
+  await displayButton(aliceCard, 'Exact').click();
+  await aliceCard.getByRole('combobox', { name: 'Currency label', exact: true }).selectOption('iso-after');
+  await aliceCard.getByRole('combobox', { name: 'Percentage decimals', exact: true }).selectOption('1');
+  await negativeGroup(aliceCard).getByRole('button', { name: '-1,234.56', exact: true }).click();
+  await aliceCard.getByRole('button', { name: 'Save number format', exact: true }).click();
+  await expect(statusFor(aliceCard)).toHaveText('Saved. Amounts, counts, percentages and tooltips across the app use this format.');
+  expect(await numberFormatStorage(page)).toEqual({
+    [ALICE_KEY]: JSON.stringify(POINT_3_AFTER_MINUS),
+  });
+
+  // A different person signs in on the same device/browser and reloads:
+  // Bob has no saved format yet and never sees Alice's.
+  tokens = { userKey: BOB.user, workspaceKey: WORKSPACE };
+  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await waitSettled(page);
+  await expect(trendPanel(page)).toContainText('EUR 160.00');
+  await expect(trendPanel(page)).not.toContainText('160,000 EUR');
+  expect(await numberFormatStorage(page)).toEqual({
+    [ALICE_KEY]: JSON.stringify(POINT_3_AFTER_MINUS),
+  });
+
+  const bobPanel = await openSettings(page);
+  const bobCard = numbersCard(bobPanel);
+  await expect(bobCard.getByRole('combobox', { name: 'Grouping', exact: true })).toHaveValue('comma');
+  await expect(bobCard.getByRole('combobox', { name: 'Decimal places', exact: true })).toHaveValue('2');
+  // Bob saves a different format; only Bob's key changes.
+  await bobCard.getByRole('combobox', { name: 'Grouping', exact: true }).selectOption('indian');
+  await bobCard.getByRole('combobox', { name: 'Decimal places', exact: true }).selectOption('0');
+  await displayButton(bobCard, 'Exact').click();
+  await bobCard.getByRole('combobox', { name: 'Currency label', exact: true }).selectOption('iso-after');
+  await bobCard.getByRole('combobox', { name: 'Percentage decimals', exact: true }).selectOption('3');
+  await negativeGroup(bobCard).getByRole('button', { name: '-1,234.56', exact: true }).click();
+  await bobCard.getByRole('button', { name: 'Save number format', exact: true }).click();
+  await expect(statusFor(bobCard)).toHaveText('Saved. Amounts, counts, percentages and tooltips across the app use this format.');
+  expect(Object.keys(await numberFormatStorage(page)).sort()).toEqual([ALICE_KEY, BOB_KEY].sort());
+  expect(await numberFormatStorage(page)).toEqual({
+    [ALICE_KEY]: JSON.stringify(POINT_3_AFTER_MINUS),
+    [BOB_KEY]: JSON.stringify(INDIAN_0_AFTER_MINUS),
+  });
+  for (const key of Object.keys(await numberFormatStorage(page))) {
+    expect(key).not.toMatch(/@|example|localhost/);
+  }
+
+  // Bob's format remains after reload and applies to Home.
+  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await waitSettled(page);
+  await expect(trendPanel(page)).toContainText('160 EUR');
+  await expect(trendPanel(page)).not.toContainText('160,000 EUR');
+
+  // Back to Alice: reload shows only Alice's original format, not Bob's.
+  tokens = { userKey: ALICE.user, workspaceKey: WORKSPACE };
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await waitSettled(page);
+  await expect(trendPanel(page)).toContainText('160,000 EUR');
+  await expect(trendPanel(page)).not.toContainText('160 EUR');
+  expect(await numberFormatStorage(page)).toEqual({
+    [ALICE_KEY]: JSON.stringify(POINT_3_AFTER_MINUS),
+    [BOB_KEY]: JSON.stringify(INDIAN_0_AFTER_MINUS),
+  });
+
+  const aliceSettings = numbersCard(await openSettings(page));
+  await expect(aliceSettings.getByRole('combobox', { name: 'Grouping', exact: true })).toHaveValue('point');
+  await expect(aliceSettings.getByRole('combobox', { name: 'Decimal places', exact: true })).toHaveValue('3');
+});
+
+test('missing, null or blank userKey or workspaceKey saves in-tab only, writes no key and reloads to defaults', async ({ page }) => {
+  const cases = [
+    { label: 'userKey null (no person)', body: { roles: ['DASH_Viewer'], userKey: null, workspaceKey: WORKSPACE } },
+    { label: 'userKey absent', body: { roles: ['DASH_Viewer'], workspaceKey: WORKSPACE } },
+    { label: 'userKey blank', body: { roles: ['DASH_Viewer'], userKey: '   ', workspaceKey: WORKSPACE } },
+    { label: 'workspaceKey null', body: { roles: ['DASH_Viewer'], userKey: ALICE.user, workspaceKey: null } },
+    { label: 'workspaceKey absent', body: { roles: ['DASH_Viewer'], userKey: ALICE.user } },
+    { label: 'workspaceKey blank', body: { roles: ['DASH_Viewer'], userKey: ALICE.user, workspaceKey: '' } },
+  ];
+  let current = cases[0].body;
+  await installRoutes(page, {
+    access: async (route) => route.fulfill({ json: current }),
+  });
+  await openHomeWithScope(page);
+
+  for (const entry of cases) {
+    current = entry.body;
+    await page.evaluate(() => { globalThis.location.hash = '#/settings/appearance'; });
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
+    const card = numbersCard(page.getByRole('region', { name: 'Settings', exact: true }));
+    const status = statusFor(card);
+    const grouping = card.getByRole('combobox', { name: 'Grouping', exact: true });
+    const decimals = card.getByRole('combobox', { name: 'Decimal places', exact: true });
+    await expect(grouping).toHaveValue('comma');
+    await expect(decimals).toHaveValue('2');
+
+    await grouping.selectOption('point');
+    await decimals.selectOption('3');
+    await card.getByRole('button', { name: 'Save number format', exact: true }).click();
+    await expect(status).toHaveText('Applied in this tab. Sign-in and workspace scope are needed before this device can store it.');
+    expect(await numberFormatStorage(page), entry.label).toEqual({});
+    // The format applies in the open tab even though nothing is stored.
+    await expect(card.locator('.settings-number-sample').filter({ hasText: 'Positive amount · AED' }).locator('output'))
+      .toHaveText('AED 4.307.094,840');
+    await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+    await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+    await waitSettled(page);
+    await expect(trendPanel(page)).toContainText('EUR 160,000');
+
+    // Reload on Home restores the displayed defaults and still stores no key.
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+    await waitSettled(page);
+    await expect(trendPanel(page)).toContainText('EUR 160.00');
+    expect(await numberFormatStorage(page), entry.label).toEqual({});
+    await page.evaluate(() => { globalThis.location.hash = '#/settings/appearance'; });
+    await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
+    const reloaded = numbersCard(page.getByRole('region', { name: 'Settings', exact: true }));
+    await expect(reloaded.getByRole('combobox', { name: 'Grouping', exact: true })).toHaveValue('comma');
+    await expect(reloaded.getByRole('combobox', { name: 'Decimal places', exact: true })).toHaveValue('2');
+  }
 });

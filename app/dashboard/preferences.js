@@ -124,11 +124,13 @@ export function applyPreferencesToDocument(doc, preferences) {
 //     untouched. When the versioned payload is missing, a valid legacy
 //     jod-amount-mode (compact/exact) seeds the display choice once; the
 //     legacy jod-chart-mode value is reported for callers and remains valid.
-//   * Integration follow-up (owned by the integration lane): main.jsx has not
-//     yet been wired to read/subscribe to these preferences or to pass
-//     numberPreferencesScope, and report screens keep their existing format
-//     paths until it is. The integration caller must supply the signed-in
-//     user and workspace tokens explicitly; no hostname fallback is used.
+//   * main.jsx wires this through shell-preferences.js: scopeFromAccessPayload
+//     reads the explicit myAccess userKey/workspaceKey, readShellNumberPreferences
+//     applies the scoped payload, the same-tab subscription and scoped storage
+//     event apply live updates without refetching, and Settings Save calls
+//     saveNumberPreferences(), which writes only the six validated fields and
+//     notifies every mounted subscriber. Standalone callers still supply the
+//     explicit user and workspace tokens; no hostname fallback is used.
 // No amounts, rows, names, keys, tokens or other business data are stored here.
 
 export const NUMBER_PREFERENCES_VERSION = 1;

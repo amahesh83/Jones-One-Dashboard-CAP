@@ -24,10 +24,10 @@ import {
 const SETTINGS_SOURCE = readFileSync(new URL('../app/dashboard/settings.jsx', import.meta.url), 'utf8');
 const MAIN_SOURCE = readFileSync(new URL('../app/dashboard/main.jsx', import.meta.url), 'utf8');
 
-const ALICE = Object.freeze({ user: 'alice@example.test', workspace: 'jod-dev.example.test' });
-const BOB = Object.freeze({ user: 'bob@example.test', workspace: 'jod-dev.example.test' });
+const ALICE = Object.freeze({ user: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', workspace: 'jones-one' });
+const BOB = Object.freeze({ user: '0f1e2d3c4b5a69788796a5b4c3d2e1f0', workspace: 'jones-one' });
 const ALICE_OTHER_WORKSPACE = Object.freeze({
-  user: 'alice@example.test', workspace: 'jod-other.example.test',
+  user: ALICE.user, workspace: 'jones-two',
 });
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -272,7 +272,9 @@ test('unscoped render falls back to defaults and main.jsx wires scoped preferenc
       version: NUMBER_PREFERENCES_VERSION, ...FULL_STORED,
     }),
   });
-  // The mounted app currently renders SettingsPage without user/workspace scope.
+  // Standalone SettingsPage without scope props stays unscoped and shows
+  // defaults; the mounted shell supplies the explicit myAccess scope and
+  // controlled applied preferences (asserted below).
   const unscoped = renderWithStorage(storage, {});
   assert.equal(selectedValue(unscoped, 'Grouping'), NUMBER_PREFERENCES_DEFAULTS.grouping);
   assert.equal(selectedValue(unscoped, 'Decimal places'), String(NUMBER_PREFERENCES_DEFAULTS.decimalPlaces));
@@ -286,7 +288,7 @@ test('unscoped render falls back to defaults and main.jsx wires scoped preferenc
   assert.match(SETTINGS_SOURCE, /workspaceKey/);
   assert.match(SETTINGS_SOURCE, /saveNumberPreferences\(browserStorage\(\)/);
   assert.match(SETTINGS_SOURCE, /shouldCancelNumberDraftOnEscape\(event, dirty\)/);
-  // ...and main.jsx now wires the integration: explicit myAccess scope tokens,
+  // ...and main.jsx wires the integration: explicit myAccess scope tokens,
   // scoped read, subscriber/storage listeners, controlled Settings props and
   // applied preferences passed to Home/Compare/Area/report pages without the
   // shell writing storage itself. Cross-screen/no-refetch behaviour is proven

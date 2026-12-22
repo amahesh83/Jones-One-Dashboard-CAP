@@ -197,11 +197,16 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
       throw new Error(`DPC ${field} exceeds currency precision`);
     }
   };
-  for (const row of result.groups) for (const field of diagnostics) validateAmount(row.currency, row.reconciliation[
-    field.startsWith('awaiting') ? 'awaiting_release' : 'retention_held'][field.endsWith('ledger') ? 'ledger'
-      : field.endsWith('control') ? 'control' : 'difference'], field);
-  // The adjusted view is exported beside the raw one: it must fit the currency too.
-  for (const row of result.adjusted_controls) for (const field of ['control', 'adjustment', 'adjusted_control', 'adjusted_difference'] as const) {
+  for (const row of result.groups) {
+    for (const field of diagnostics) validateAmount(row.currency, row.reconciliation[
+      field.startsWith('awaiting') ? 'awaiting_release' : 'retention_held'][field.endsWith('ledger') ? 'ledger'
+        : field.endsWith('control') ? 'control' : 'difference'], field);
+    for (const field of diagnostics) validateAmount(row.currency, row.gross_reconciliation[
+      field.startsWith('awaiting') ? 'awaiting_release' : 'retention_held'][field.endsWith('ledger') ? 'ledger'
+        : field.endsWith('control') ? 'control' : 'difference'], field);
+  }
+  // The adjusted views are exported beside the raw ones: they must fit the currency too.
+  for (const row of [...result.adjusted_controls, ...result.gross_adjusted_controls]) for (const field of ['control', 'adjustment', 'adjusted_control', 'adjusted_difference'] as const) {
     validateAmount(row.currency, row[field], field);
   }
   for (const row of [...result.groups, ...result.chains]) for (const field of AMOUNTS) {

@@ -126,7 +126,7 @@ test('FI controls stay separate by company within the same currency', () => {
     documents: [...inputs.documents, { BUKRS: 'C2', DPCNR: '50', DCPNR: '0000000050', DPNRB: '0001', DOC_STAT: '1', PSTNG_DATE: '2026-03-09' }],
     segments: [...inputs.segments,
       { BUKRS: 'C2', DPCNR: '50', DCPNR: '0000000050', DPNRB: '0001', DPNRS: '0001', DPCPT: '1', SHKZG: 'H', CURRENCY: 'EUR', AMT_DOCCUR_NET: '10.00' },
-      { BUKRS: 'C2', DPCNR: '50', DCPNR: '0000000050', DPNRB: '0001', DPNRS: '0002', DPCPT: 'G', SHKZG: 'H', SP_GL_IND: 'K', CURRENCY: 'EUR', AMT_DOCCUR_NET: '10.00' }],
+      { BUKRS: 'C2', DPCNR: '50', DCPNR: '0000000050', DPNRB: '0001', DPNRS: '0002', DPCPT: 'G', SHKZG: 'H', SP_GL_IND: 'K', CURRENCY: 'EUR', AMT_DOCCUR_NET: '10.00', AMT_DOCCUR_GROSS: '12.00' }],
   };
   const controls = [...inputs.controls, { BUKRS: 'C2', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '9.50' }];
   const result = calculate(expected.windows, controls, data);
@@ -214,7 +214,7 @@ test('a March status-5 posting retains its group and January Certified running t
     ],
     segments: [
       { BUKRS: 'C3', DPCNR: '60', DCPNR: 'JAN', DPNRB: '0001', DPNRS: '0001', DPCPT: '1', SHKZG: 'H', CURRENCY: 'EUR', AMT_DOCCUR_NET: '25.00' },
-      { BUKRS: 'C3', DPCNR: '60', DCPNR: 'JAN', DPNRB: '0001', DPNRS: '0002', DPCPT: 'G', SHKZG: 'H', SP_GL_IND: 'K', CURRENCY: 'EUR', AMT_DOCCUR_NET: '25.00' },
+      { BUKRS: 'C3', DPCNR: '60', DCPNR: 'JAN', DPNRB: '0001', DPNRS: '0002', DPCPT: 'G', SHKZG: 'H', SP_GL_IND: 'K', CURRENCY: 'EUR', AMT_DOCCUR_NET: '25.00', AMT_DOCCUR_GROSS: '30.00' },
       { BUKRS: 'C3', DPCNR: '60', DCPNR: 'MAR', DPNRB: '0001', DPNRS: '0001', DPCPT: 'X', SHKZG: 'H', CURRENCY: 'EUR', AMT_DOCCUR_NET: '1.00' },
     ],
   };

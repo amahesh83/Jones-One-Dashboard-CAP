@@ -20,8 +20,9 @@ The card explanation is exported as `DPC_CARD_TEXT` and parity-tested byte for b
 |---|---|---|
 | `BUKRS`, `DPCNR`, `DPCTP`, `KOART`, `EBELN`, `EBELP`, `LIFNR`, `WAERS` | `/SAPPCE/TDPC01` | Chain scope, identity, PO, vendor and chain currency |
 | `DCPNR`, `DPNRB`, `DPCDT`, `DOC_STAT`, `PSTNG_DATE`, `OBJ_KEY` | `/SAPPCE/TDPC20` | Document key, counting status, date and payment-document checks |
-| `DPNRS`, `DPCPT`, `SHKZG`, `SP_GL_IND`, `CURRENCY`, `AMT_DOCCUR_NET` | `/SAPPCE/TDPC21` | Segment key, measure type, sign, currency and exact amount |
-| `BUKRS`, `CURRENCY`, `POSTING_KEY`, `SP_GL_IND`, `SHKZG`, `AMT_DOCCUR_NET` | FI activity control rows; QAS aggregate evidence on in-scope vendor chains (IE01, FY2025 documents), per-item mapping unverified | Sum signed posting keys 39 and 29, K/J separate, by company and currency |
+| `DPNRS`, `DPCPT`, `SHKZG`, `SP_GL_IND`, `CURRENCY`, `AMT_DOCCUR_NET` | `/SAPPCE/TDPC21` | Segment key, measure type, sign, currency and exact **net** amount for all seven dashboard measures and chain rows |
+| `AMT_DOCCUR_GROSS` | `/SAPPCE/TDPC21` | **Gross** amount for the separate K/J gross reconciliation bridge only (awaiting release G/K, retention held F/J); never a dashboard measure and never substituted for net |
+| `BUKRS`, `CURRENCY`, `POSTING_KEY`, `SP_GL_IND`, `SHKZG`, `AMT_DOCCUR_NET` | FI activity control rows; QAS aggregate evidence on in-scope vendor chains (IE01, FY2025 documents), per-item mapping unverified | Sum signed posting keys 39 and 29, K/J separate, by company and currency. The control's amount is **gross** (signed `BSIK`/`BSAK.WRBTR`), carried in the control relation's existing `AMT_DOCCUR_NET` column |
 
 ## Rules
 
@@ -33,13 +34,23 @@ The card explanation is exported as `DPC_CARD_TEXT` and parity-tested byte for b
 | 4 | Check Certified = Awaiting release + Released per chain. Preserve an identity break as a flag and no amount. | `backend/dpc_rules.py:267-275, 463-489`; `datastore/dpc_serving.py:629-730` |
 | 5 | Compare the signed FI activity total for posting keys 39 and 29 (K to Awaiting release, J to Retention held, separate at the same company and currency) to the ledger. Posting key 29 is the opposite half of the same posting, not a documented reversal. Report exact `ledger − control`; an absent control is unavailable, never zero; mismatches do not change ledger amounts. | `backend/dpc_recon.py:1-35, 252-304`; `tests/test_dpc_recon.py:42-118`; owner decision 2026-12-21 (QAS IE01 FY2025 aggregate evidence) |
 
+## Two bases: net dashboard, gross bridge
+
+The two bases are separate and are never substituted for each other:
+
+- **Dashboard measures and chain rows** come from `AMT_DOCCUR_NET` (**net of VAT**). Certified, Awaiting release, Released, Payable, Retention held, Paid and Still to pay stay net in this release; the dashboard does not switch to gross.
+- **FI activity control** comes from signed `BSIK`/`BSAK.WRBTR` (**gross**) for posting keys 39 and 29, kept separate as K (awaiting release) and J (retention held), by company and currency. The control is independent of the DPC segments and is never derived from them.
+- The **real-load publication gate certifies the gross bridge only**: the K/J gross ledger from `AMT_DOCCUR_GROSS` is reconciled to the FI gross control, with the same listed-segment adjustment applied once on the gross basis. A gross difference refuses publication.
+- The persisted `reconciliation` fields remain the **net** ledger against the gross FI control and are kept as they are: a net difference there is a **basis difference**, not a gross verdict. When net is not reconciled but the gross bridge is, the run records an explicit named `uncertified` diagnostic (company and currency only, no amounts) and continues; it is not silently passed.
+- **Independent net certification is unproven**: there is no independent FI-side net/tax source in this slice, so the net dashboard measures are not independently certified.
+
 ## Sign and currency basis
 
-Amounts are exact decimal strings from `AMT_DOCCUR_NET`, VAT excluded. Credits (`SHKZG=H`) add and debits (`SHKZG=S`) subtract, except Paid is debit minus credit. FI activity control rows use the same credit-positive sign, and differences are exact ledger amount minus control amount. Posting keys 39 and 29 are signed and summed as two halves of the same posting. Groups are document currency, keyed by basis, company and currency; currencies are never added together. Local currency, reporting conversion and real SAP reconciliation are not implemented in this step.
+Dashboard measure amounts are exact decimal strings from `AMT_DOCCUR_NET`, VAT excluded. Credits (`SHKZG=H`) add and debits (`SHKZG=S`) subtract, except Paid is debit minus credit. FI activity control rows use the same credit-positive sign, and differences are exact ledger amount minus control amount; their amount is gross (`BSIK`/`BSAK.WRBTR`), as named above. Posting keys 39 and 29 are signed and summed as two halves of the same posting. Groups are document currency, keyed by basis, company and currency; currencies are never added together. Local currency, reporting conversion and real SAP reconciliation are not implemented in this step.
 
 ## FI activity control basis (39 + 29)
 
-The FI activity control is the signed total of posting keys **39 and 29**, at the existing company and currency grouping, with K and J kept separate (`K` -> awaiting_release, `J` -> retention_held). On SAP QAS evidence for in-scope vendor chains (IE01, FY2025 documents), the signed 39+29 segment totals equal the signed FI totals for **8 of 8** company/currency/K-or-J groups exactly, while 39 alone leaves differences. Posting key 29 is the opposite half of the same posting, not a documented reversal; there is **no per-item reversal link** asserted or stored. The closing balance at 31 December 2025 is separate and unproven: it needs a verified SAP opening balance, which is not available in this slice, so the report stays FY2025 activity.
+The FI activity control is the signed total of posting keys **39 and 29** from signed `BSIK`/`BSAK.WRBTR` (**gross**), at the existing company and currency grouping, with K and J kept separate (`K` -> awaiting_release, `J` -> retention_held). On SAP QAS evidence for in-scope vendor chains (IE01, FY2025 documents), the signed 39+29 segment totals equal the signed FI totals for **8 of 8** company/currency/K-or-J groups exactly, while 39 alone leaves differences. Posting key 29 is the opposite half of the same posting, not a documented reversal; there is **no per-item reversal link** asserted or stored. The closing balance at 31 December 2025 is separate and unproven: it needs a verified SAP opening balance, which is not available in this slice, so the report stays FY2025 activity.
 
 ## Parity cases
 

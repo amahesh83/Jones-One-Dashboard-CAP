@@ -9,7 +9,14 @@ import {
 import { AREAS, areaById, REPORT_QUESTIONS as AREA_REPORT_QUESTIONS } from './areas.js';
 import * as LibraryModule from './library.jsx';
 import { CompareCompaniesPage } from './compare-companies.jsx';
-import { applyPreferencesToDocument, preferenceFromStorageEvent, readPreferences, writePreference } from './preferences.js';
+import {
+  applyPreferencesToDocument, normalizeNumberPreferences, preferenceFromStorageEvent,
+  readPreferences, subscribeNumberPreferences, writePreference,
+} from './preferences.js';
+import {
+  acceptNumberPreferencesNotification, numberPreferencesFromStorageEventForScope,
+  readShellNumberPreferences, scopeFromAccessPayload, shellScopeKey,
+} from './shell-preferences.js';
 import { loadPinnedIds, savePinnedIds, togglePinnedId } from './favourites.js';
 import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
@@ -400,7 +407,7 @@ function App({ pages }) {
   // entry with the hub's error state and no page usable. The shell owns this
   // single fetch (loadAccess below) and shares its settled state with the
   // Settings Access section, so visiting Settings never refetches myAccess().
-  const [access, setAccess] = useState({ roles: null, name: null, error: null });
+  const [access, setAccess] = useState({ roles: null, name: null, scope: null, error: null });
   const [route, setRoute] = useState(() => {
     const parsed = parseHash(window.location.hash);
     return parsed.name === 'skip' ? { name: 'home' } : parsed;
@@ -422,6 +429,15 @@ function App({ pages }) {
   const [amountMode, setAmountMode] = useState(initialPreferences.amountMode);
   const [chartMode, setChartMode] = useState(initialPreferences.chartMode);
   const [density, setDensity] = useState(initialPreferences.density);
+  // Applied Numbers & Currency preferences. Explicit myAccess user/workspace
+  // tokens scope the stored payload; until/unless both tokens are present the
+  // applied value is the documented default and no key is ever written.
+  const accessScope = access.scope ?? null;
+  const accessScopeKey = shellScopeKey(accessScope);
+  const accessScopeRef = useRef(accessScope);
+  const [numberPreferences, setNumberPreferences] = useState(
+    () => readShellNumberPreferences(browserStorage(), null),
+  );
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -599,18 +615,21 @@ function App({ pages }) {
   // roles [] with the error object the Admin hub displays. It returns the
   // settled outcome so scope restoration validates against real access.
   const loadAccess = useCallback(async () => {
-    setAccess({ roles: null, name: null, error: null });
+    // Keep any already-settled scope while checking so a retry does not reset
+    // the display to unscoped defaults; a new identity replaces it on settle.
+    setAccess((previous) => ({ roles: null, name: null, scope: previous.scope, error: null }));
     try {
       const mine = await json('odata/v4/companies/myAccess()');
       // No trailing period: the hub alert adds its own sentence break.
       if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
-      setAccess({ roles: mine.roles, name: accessName(mine), error: null });
+      const scope = scopeFromAccessPayload(mine);
+      setAccess({ roles: mine.roles, name: accessName(mine), scope, error: null });
       return { ok: true, roles: mine.roles };
     } catch (failure) {
       const denied = failure.status === 401 || failure.status === 403 || failure.requiresSignIn === true;
       setAccess(denied
-        ? { roles: [], name: null, error: null }
-        : { roles: [], name: null, error: failure });
+        ? { roles: [], name: null, scope: null, error: null }
+        : { roles: [], name: null, scope: null, error: failure });
       return { ok: false, denied, failure };
     }
   }, []);
@@ -690,7 +709,7 @@ function App({ pages }) {
       // of leaving it in the perpetual checking state. The companies error
       // itself stays visible in the scope panel as before.
       setError(failure);
-      setAccess({ roles: [], error: null });
+      setAccess({ roles: [], name: null, scope: null, error: null });
     }
   }, [loadAccess, restoreSavedScope]);
 
@@ -780,6 +799,38 @@ function App({ pages }) {
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // Numbers & Currency scope: read the applied format for the explicit
+  // myAccess user/workspace tokens and reset it from that identity's storage
+  // whenever the tokens change, so one user's format never carries to another
+  // user, workspace or an unscoped session. No storage write happens here.
+  useEffect(() => {
+    accessScopeRef.current = accessScope;
+    setNumberPreferences(readShellNumberPreferences(browserStorage(), accessScope));
+  }, [accessScope]);
+
+  // Same-tab Save notifications from Settings (and cross-tab storage events
+  // for the exact scoped key) update the mounted app without refetching data.
+  // Notifications for another scope are ignored; listeners are cleaned up.
+  useEffect(() => {
+    const unsubscribe = subscribeNumberPreferences((next, meta) => {
+      const accepted = acceptNumberPreferencesNotification(next, meta, accessScopeRef.current);
+      if (accepted) setNumberPreferences(accepted);
+    });
+    const onNumberStorage = (event) => {
+      const next = numberPreferencesFromStorageEventForScope(event, accessScopeRef.current);
+      if (next) setNumberPreferences(next);
+    };
+    window.addEventListener('storage', onNumberStorage);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('storage', onNumberStorage);
+    };
+  }, []);
+
+  const updateNumberPreferences = useCallback((next) => {
+    setNumberPreferences(normalizeNumberPreferences(next));
   }, []);
 
   useEffect(() => {
@@ -1561,7 +1612,8 @@ function App({ pages }) {
             amountMode={amountMode}
             onAmountModeChange={setAmountMode}
             chartMode={chartMode}
-            onChartModeChange={setChartMode} />}
+            onChartModeChange={setChartMode}
+            numberPreferences={numberPreferences} />}
 
           {route.name === 'compare' && <CompareCompaniesPage view={view}
             onNavigate={navigateFromHome}
@@ -1570,7 +1622,8 @@ function App({ pages }) {
             onSelectCompany={selectCompanyScope}
             onBack={() => navigateTo({ name: 'home' }, true)}
             amountMode={amountMode}
-            onAmountModeChange={setAmountMode} />}
+            onAmountModeChange={setAmountMode}
+            numberPreferences={numberPreferences} />}
 
           {route.name === 'favourites' && (FavouritesPage
             ? <FavouritesPage pages={registered} onNavigate={navigateById}
@@ -1600,14 +1653,18 @@ function App({ pages }) {
           {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
             favouriteIds={pinnedIds} onToggleFavourite={togglePinned}
+            numberPreferences={numberPreferences}
             needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
-          {route.name === 'settings' && <SettingsPage section={route.section} theme={theme}
+          {route.name === 'settings' && <SettingsPage key={accessScopeKey} section={route.section} theme={theme}
             menuPosition={menuPosition} compactHeader={compactHeader} onTheme={setTheme}
             onMenuPosition={setMenuPosition} onCompactHeader={setCompactHeader}
             amountMode={amountMode} onAmountMode={setAmountMode}
             chartMode={chartMode} onChartMode={setChartMode}
             density={density} onDensity={setDensity}
+            numberPreferences={numberPreferences}
+            numberPreferencesScope={accessScope}
+            onNumberPreferencesChange={updateNumberPreferences}
             onOpenScope={openScopePopover}
             accessRoles={roles} accessLoading={gateLoading}
             accessError={access.error ? access.error.message : null}
@@ -1630,7 +1687,8 @@ function App({ pages }) {
               ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById}
                 routeTab={route.name === 'report' ? route.tab ?? null : null}
                 routeSlice={route.name === 'report' ? route.slice ?? null : null}
-                onRouteState={route.name === 'report' ? updateReportRoute : undefined} />
+                onRouteState={route.name === 'report' ? updateReportRoute : undefined}
+                numberPreferences={numberPreferences} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
                 <button type="button" className="button button-primary" onClick={openScopePopover}>Choose scope</button></div>}
           </div>}

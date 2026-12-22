@@ -29,15 +29,17 @@ G/L account is assigned when it has at least one of cost centre, WBS element, as
 (`ANLN1`), order (`AUFNR`) or network (`NPLNR`). A line with a G/L account but none of those
 objects is still accepted: its amount is conserved with blank assignment keys and it is counted
 and listed as the data-quality exception `unassigned_account_line` (counts only; never guessed,
-never dropped, never clamped). An account line with an asset main number (`ANLN1` nonblank and
-not all zeros) is valid even when no G/L account is present (owner-approved follow-up from DEV
+never dropped, never clamped). An account line with an account-assignment object that derives the
+G/L account is valid even when no G/L account is present: an asset main number (`ANLN1`) or a WBS
+element (`PS_PSP_PNR`), each nonblank and not all zeros (owner-approved follow-up from fresh DEV
 load `d2a85eeb`; SAP account assignment category `A` derives the G/L account from the asset
-master and `SAKTO` may be blank legitimately): the share is conserved with `gl_account` carried
-as `''` and the asset fields as usual. Every other account line with no G/L account (NOGL) stays
-refused exactly as before, naming the count (`Allocation: N account lines have no G/L account`,
-counts only), including a blank G/L account with only a cost centre, WBS element, order or
-network, or with an all-zero `ANLN1`. Evidence: `docs/field-evidence.md` section 4.12 (QAS
-client 300, 22 Dec 2026, metadata/aggregate counts only).
+master, and project/WBS account assignment derives it from the WBS master, so `SAKTO` may be
+blank legitimately). The share is conserved with `gl_account` carried as `''` and the asset/WBS
+fields as usual. Every other account line with no G/L account (NOGL) stays refused exactly as
+before, naming the count (`Allocation: N account lines have no G/L account`, counts only),
+including a blank G/L account with only a cost centre, order or network, with no assignment
+object, or with an all-zero `ANLN1` or `PS_PSP_PNR`. Evidence: `docs/field-evidence.md` section
+4.12 (QAS client 300 and fresh DEV client 300, 22 Dec 2026, metadata/aggregate counts only).
 
 ## Saved scope settings requiring owner/Finance confirmation
 

@@ -1,0 +1,107 @@
+// The read-only rules catalogue (issue #430): the approved IDs, what may be edited, who may read it, and that
+// nothing through it changes anything or names a person.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test, { after } from 'node:test';
+import cds from '@sap/cds';
+import { REGISTRY } from '../srv/admin-settings-registry.ts';
+import { CATALOGUE_DATA } from '../srv/rules/catalogue-data.ts';
+import { DEFINITIONS, parseDefinitions } from '../srv/rules/definitions.ts';
+import { addUser, startServer } from './server.js';
+
+const claim = { roles: ['DASH_Viewer', 'DASH_Admin'] };
+const ACTOR = 'zz-actor-7731';
+const { db, call, stop } = await startServer(
+  { [ACTOR]: claim, viewer: claim, analyst: claim, tech: claim, nobody: claim }, { access: 'table' });
+after(stop);
+await addUser(db, ACTOR, 'admin');
+await addUser(db, 'viewer', 'viewer');
+await addUser(db, 'analyst', 'analyst');
+await addUser(db, 'tech', 'technical');
+
+const list = async () => (await call(ACTOR, 'rules/catalogue()')).body.value;
+const idsOf = (rows) => rows.map((row) => row.id);
+
+test('it holds the 126 approved IDs, the seven existing settings among them', () => {
+  assert.equal(DEFINITIONS.length, 126);
+  assert.equal(new Set(idsOf(DEFINITIONS)).size, 126);
+  // The sorted IDs of the approved register, joined with line feeds. A changed ID set needs a new approval.
+  assert.equal(createHash('sha256').update(idsOf(DEFINITIONS).sort().join('\n')).digest('hex'),
+    'ec52646e312d5374a5e53f0d28f24503bf595ce200ec4002ef5248a6d22d87ef');
+  const counts = {};
+  for (const rule of DEFINITIONS) counts[rule.class] = (counts[rule.class] ?? 0) + 1;
+  assert.deepEqual(counts, { G: 62, C: 28, L: 27, U: 2, E: 7 });
+  assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.class === 'E')).sort(), REGISTRY.map((def) => def.name).sort());
+});
+
+test('only the four verified settings are editable, and the three unused ones say so', () => {
+  assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.editable)).sort(), [
+    'diagnostics.record_detail_roles', 'diagnostics.retention_days', 'people.show_creator', 'snapshots.rollback_steps']);
+  assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.consumer_status === 'no_active_consumer')).sort(), [
+    'committed.categories', 'committed.included_states', 'timing.overdue_tolerance_days']);
+  for (const [className, status] of [['G', 'gated'], ['C', 'not_implemented'], ['L', 'verified'], ['U', 'verified']]) {
+    for (const rule of DEFINITIONS.filter((each) => each.class === className)) {
+      assert.equal(rule.consumer_status, status, rule.id);
+      assert.equal(rule.editable, false, rule.id);
+    }
+  }
+});
+
+test('a row that does not fit the allow-list is refused', () => {
+  const good = CATALOGUE_DATA.find((row) => row.class === 'G');
+  assert.equal(parseDefinitions([good]).length, 1);
+  const without = { ...good };
+  delete without.steward;
+  const cases = [
+    null, 'reporting.timezone', [good], without,
+    { ...good, sql: 'SELECT 1' }, { ...good, editable: true }, { ...good, label: 5 }, { ...good, label: '' },
+    { ...good, summary: 'x'.repeat(201) }, { ...good, id: '__proto__' }, { ...good, id: 'constructor' },
+    { ...good, id: 'Reporting.Timezone' }, { ...good, class: 'X' }, { ...good, class: 'E' },
+    { ...good, disposition: 'approved' }, { ...good, disposition: 'toString' }, { ...good, steward: 'Nobody' },
+    { ...good, id: 'people.show_creator' },
+    JSON.parse(`{"__proto__":{},${JSON.stringify(good).slice(1)}`),
+  ];
+  for (const row of cases) assert.throws(() => parseDefinitions([row]), /Rules catalogue row 1/, JSON.stringify(row));
+  assert.throws(() => parseDefinitions([good, good]), /listed twice/);
+});
+
+test('an admin reads every rule with its contract fields, and existing settings with their values', async () => {
+  const rows = await list();
+  assert.deepEqual(idsOf(rows), idsOf(DEFINITIONS));
+  const fields = Object.keys(cds.model.definitions['RulesService.Descriptor'].elements).sort();
+  for (const row of rows) assert.deepEqual(Object.keys(row).filter((key) => !key.startsWith('@')).sort(), fields, row.id);
+  for (const def of REGISTRY) {
+    const row = rows.find((each) => each.id === def.name);
+    assert.equal(row.default_value, JSON.stringify(def.default), def.name);
+    assert.equal(row.current_value, JSON.stringify(def.default), def.name);
+    assert.equal(row.is_default, true, def.name);
+    assert.ok(row.effective_timing, def.name);
+  }
+  for (const row of rows.filter((each) => each.class !== 'E')) {
+    assert.equal(row.current_value, null, row.id);
+    assert.equal(row.default_value, null, row.id);
+  }
+});
+
+test('a changed setting shows its value now, without who changed it', async () => {
+  const set = await call(ACTOR, 'settings/set', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'diagnostics.retention_days', value: '45' }) });
+  assert.equal(set.status, 204);
+  const response = await call(ACTOR, 'rules/catalogue()');
+  const row = response.body.value.find((each) => each.id === 'diagnostics.retention_days');
+  assert.deepEqual([row.current_value, row.default_value, row.is_default], ['45', '30', false]);
+  assert.ok(!response.bytes.toString('utf8').includes(ACTOR), 'no user ID is sent');
+});
+
+test('nobody else may read it, and it has nothing that changes anything', async () => {
+  for (const user of ['viewer', 'analyst', 'tech', 'nobody']) {
+    assert.equal((await call(user, 'rules/catalogue()')).status, 403, user);
+  }
+  assert.equal((await call(null, 'rules/catalogue()')).status, 401);
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+    assert.notEqual(Math.floor((await call(ACTOR, 'rules/catalogue()', { method })).status / 100), 2, method);
+  }
+  const ours = Object.entries(cds.model.definitions).filter(([name]) => name.startsWith('RulesService.'));
+  assert.deepEqual(ours.map(([name, def]) => [name, def.kind]).sort(),
+    [['RulesService.Descriptor', 'type'], ['RulesService.catalogue', 'function']]);
+});

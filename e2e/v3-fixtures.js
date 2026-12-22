@@ -348,6 +348,105 @@ function invoiceSummary(state, args) {
   };
 }
 
+function allocationTotals(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = JSON.stringify([row.company_code, row.basis, row.currency]);
+    const current = groups.get(key) ?? {
+      company_code: row.company_code, basis: row.basis, currency: row.currency,
+      source_line_count: 0, allocated_share_count: 0, unassigned_line_count: 0,
+      source_amounts: [], allocated_amounts: [],
+    };
+    current.source_line_count += row.source_line_count;
+    current.allocated_share_count += row.allocated_share_count;
+    current.unassigned_line_count += row.unassigned_line_count;
+    current.source_amounts.push(row.source_total);
+    current.allocated_amounts.push(row.allocated_total);
+    groups.set(key, current);
+  }
+  return [...groups.values()]
+    .sort((a, b) => JSON.stringify([a.company_code, a.basis, a.currency])
+      .localeCompare(JSON.stringify([b.company_code, b.basis, b.currency])))
+    .map(({ source_amounts, allocated_amounts, ...group }) => ({
+      ...group,
+      source_total: exactTotal(source_amounts, group.currency),
+      allocated_total: exactTotal(allocated_amounts, group.currency),
+    }));
+}
+
+function allocationScope(state, args) {
+  const codes = selectedCodes(args.companies, state);
+  const authorised = new Set(state.companies.map((company) => company.code));
+  if (codes.some((code) => !authorised.has(code))) {
+    return { status: 403, body: { error: { code: 'Forbidden', message: 'Company scope is not permitted' } } };
+  }
+  const published = codes.filter((code) => !state.unpublished.includes(code));
+  const not_published = codes.filter((code) => state.unpublished.includes(code));
+  return { status: 200, published, not_published };
+}
+
+function allocationSummary(state, args) {
+  const scope = allocationScope(state, args);
+  if (scope.status !== 200) return scope;
+  const totals = allocationTotals(ALLOCATION_GROUPS.filter((row) => scope.published.includes(row.company_code)));
+  return {
+    status: 200,
+    body: {
+      readiness: totals.length ? 'ready' : 'no-data',
+      version: ALLOCATION_VERSION,
+      not_published: scope.not_published,
+      totals,
+    },
+  };
+}
+
+function allocationFilterOptions(state, args) {
+  const scope = allocationScope(state, args);
+  if (scope.status !== 200) return scope;
+  const rows = ALLOCATION_GROUPS.filter((row) => scope.published.includes(row.company_code));
+  const distinct = (field) => [...new Set(rows.map((row) => row[field]).filter(Boolean))].sort();
+  return {
+    status: 200,
+    body: {
+      version: ALLOCATION_VERSION,
+      companies: distinct('company_code'),
+      bases: distinct('basis'),
+      currencies: distinct('currency'),
+      categories: distinct('category'),
+    },
+  };
+}
+
+function allocationExport(args, entity, rows) {
+  const format = args.format ?? 'csv';
+  if (format !== 'csv' && format !== 'xlsx') throw new Error(`Unsupported export format: ${format}`);
+  const columns = ALLOCATION_EXPORT_COLUMNS[entity];
+  const exportedRows = rows.map((row) => Object.fromEntries(
+    columns.map(([name]) => [name, row[name] ?? '']),
+  ));
+  const sheet = {
+    columns,
+    rows: exportedRows,
+    about: [
+      ['product', 'Jones One Dashboard'],
+      ['view', `Allocation ${entity.toLowerCase()}`],
+      ['data_version', String(ALLOCATION_VERSION)],
+      ['exported_at', '2026-01-01T00:00:00.000Z'],
+      ['exported_by', 'synthetic-fixture'],
+      ['row_count', String(exportedRows.length)],
+      ['status', 'unaudited management information'],
+    ],
+  };
+  return {
+    format,
+    sheet,
+    bytes: format === 'xlsx' ? toXlsx(sheet) : toCsv(sheet),
+    contentType: format === 'xlsx'
+      ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      : 'text/csv; charset=utf-8',
+  };
+}
+
 function simpleSummary(state, args, totalsByCode) {
   const codes = selectedCodes(args.companies, state);
   const totals = [];
@@ -388,6 +487,71 @@ const PO_COUNT_VENDORS = [
   { version: 8, company_code: 'IE01', date_from: '2026-01-01', date_to: '2026-02-28', vendor_code: '0000900002', vendor_name: 'Synthetic Supplier 02', currency: 'EUR', po_count: 3 },
   { version: 8, company_code: 'AE01', date_from: '2026-01-01', date_to: '2026-02-28', vendor_code: '0000900003', vendor_name: 'Synthetic Supplier 03', currency: 'AED', po_count: 4 },
 ];
+
+// Synthetic Allocation publication: two planned PO lines for IE01 split once onto
+// two account lines in each basis, plus one AE01 line. Exact decimals only.
+const ALLOCATION_VERSION = 8;
+
+const ALLOCATION_COVERAGE = [
+  { version: ALLOCATION_VERSION, company_code: 'IE01', source_line_count: 2, account_row_count: 2 },
+  { version: ALLOCATION_VERSION, company_code: 'AE01', source_line_count: 1, account_row_count: 1 },
+];
+
+const ALLOCATION_GROUPS = [
+  {
+    version: ALLOCATION_VERSION, company_code: 'IE01', basis: 'DOCUMENT', currency: 'EUR', category: 'PO',
+    source_line_count: 2, allocated_share_count: 2, unassigned_line_count: 0,
+    source_total: '160.000000', allocated_total: '160.000000',
+  },
+  {
+    version: ALLOCATION_VERSION, company_code: 'IE01', basis: 'LOCAL', currency: 'EUR', category: 'PO',
+    source_line_count: 2, allocated_share_count: 2, unassigned_line_count: 0,
+    source_total: '160.000000', allocated_total: '160.000000',
+  },
+  {
+    version: ALLOCATION_VERSION, company_code: 'AE01', basis: 'DOCUMENT', currency: 'AED', category: 'PO',
+    source_line_count: 1, allocated_share_count: 1, unassigned_line_count: 0,
+    source_total: '200.000000', allocated_total: '200.000000',
+  },
+  {
+    version: ALLOCATION_VERSION, company_code: 'AE01', basis: 'LOCAL', currency: 'AED', category: 'PO',
+    source_line_count: 1, allocated_share_count: 1, unassigned_line_count: 0,
+    source_total: '200.000000', allocated_total: '200.000000',
+  },
+];
+
+function allocationLine(company_code, document_key, line_key, basis, currency, amount, extra = {}) {
+  return {
+    version: ALLOCATION_VERSION, company_code, document_key, line_key, basis, account_line: '001',
+    category: 'PO', currency, cost_center: 'CC1000', wbs_element: '', gl_account: '630000',
+    anln1: '', anln2: '', aufnr: '', nplnr: '', prctr: '', kokrs: '', kblnr: '', kblpos: '',
+    projn: '', kstrg: '', fipos: '', fistl: '', geber: '', grant_nbr: '', fkber: '', lstar: '',
+    vbeln: '', vbelp: '', prznr: '', amount, ...extra,
+  };
+}
+
+const ALLOCATION_LINES = [
+  allocationLine('IE01', '4500000010', '00010', 'DOCUMENT', 'EUR', '100.000000'),
+  allocationLine('IE01', '4500000011', '00020', 'DOCUMENT', 'EUR', '60.000000', { cost_center: 'CC2000' }),
+  allocationLine('IE01', '4500000010', '00010', 'LOCAL', 'EUR', '100.000000'),
+  allocationLine('IE01', '4500000011', '00020', 'LOCAL', 'EUR', '60.000000', { cost_center: 'CC2000' }),
+  allocationLine('AE01', '4500000020', '00010', 'DOCUMENT', 'AED', '200.000000'),
+  allocationLine('AE01', '4500000020', '00010', 'LOCAL', 'AED', '200.000000'),
+];
+
+const ALLOCATION_EXPORT_COLUMNS = {
+  Coverage: [['company_code', 'text'], ['source_line_count', 'amount'], ['account_row_count', 'amount']],
+  Groups: [['company_code', 'text'], ['basis', 'text'], ['currency', 'text'], ['category', 'text'],
+    ['source_line_count', 'amount'], ['allocated_share_count', 'amount'], ['unassigned_line_count', 'amount'],
+    ['source_total', 'amount'], ['allocated_total', 'amount']],
+  Lines: [['company_code', 'text'], ['document_key', 'text'], ['line_key', 'text'], ['basis', 'text'],
+    ['account_line', 'text'], ['category', 'text'], ['currency', 'text'], ['cost_center', 'text'],
+    ['wbs_element', 'text'], ['gl_account', 'text'], ['anln1', 'text'], ['anln2', 'text'], ['aufnr', 'text'],
+    ['nplnr', 'text'], ['prctr', 'text'], ['kokrs', 'text'], ['kblnr', 'text'], ['kblpos', 'text'],
+    ['projn', 'text'], ['kstrg', 'text'], ['fipos', 'text'], ['fistl', 'text'], ['geber', 'text'],
+    ['grant_nbr', 'text'], ['fkber', 'text'], ['lstar', 'text'], ['vbeln', 'text'], ['vbelp', 'text'],
+    ['prznr', 'text'], ['amount', 'amount']],
+};
 
 // Installs all OData route mocks on one Playwright page. Returns state and a
 // request log. Options: companies, roles, lines, unpublished, version,
@@ -681,6 +845,39 @@ export async function installAcceptanceRoutes(page, options = {}) {
     if (decoded.includes('/commitment-ageing/Coverage') || decoded.includes('/commitment-ageing/Groups')) {
       const table = decoded.endsWith('/Coverage') ? [{ version: 11, company_code: 'IE01', business_date: '2026-02-28', time_zone: 'Europe/London', metric_revision: 'v1', max_lookback_days: 365, categories: 'PO', included_states: 'ACTIVE', included_lines: 2, lines_outside_window: 0, lines_truncated: 0 }] : [];
       return json(route, { value: table });
+    }
+    if (decoded.includes('/allocation/summary(')) {
+      const result = allocationSummary(state, parseCallArgs(route.request().url()));
+      return json(route, result.body, result.status);
+    }
+    if (decoded.includes('/allocation/filterOptions(')) {
+      const result = allocationFilterOptions(state, parseCallArgs(route.request().url()));
+      return json(route, result.body, result.status);
+    }
+    if (decoded.endsWith('/allocation/Coverage') || decoded.endsWith('/allocation/Groups') || decoded.endsWith('/allocation/Lines')) {
+      const table = decoded.endsWith('/Coverage') ? ALLOCATION_COVERAGE
+        : decoded.endsWith('/Groups') ? ALLOCATION_GROUPS : ALLOCATION_LINES;
+      const body = listBody(url, table, ALLOCATION_VERSION);
+      if (!body) return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      return json(route, body);
+    }
+    if (/\/allocation\/export(?:Coverage|Groups|Lines)\(/.test(decoded)) {
+      const args = parseCallArgs(route.request().url());
+      if (args.expected_version && args.expected_version !== String(ALLOCATION_VERSION)) {
+        return odataError(route, 409, 'VersionChanged', 'The published snapshot changed since this view was loaded');
+      }
+      const scope = allocationScope(state, args);
+      if (scope.status !== 200) return json(route, scope.body, scope.status);
+      const entity = decoded.includes('exportCoverage') ? 'Coverage'
+        : decoded.includes('exportGroups') ? 'Groups' : 'Lines';
+      const table = entity === 'Coverage' ? ALLOCATION_COVERAGE
+        : entity === 'Groups' ? ALLOCATION_GROUPS : ALLOCATION_LINES;
+      const rows = table.filter((row) => scope.published.includes(row.company_code));
+      const exported = allocationExport(args, entity, rows);
+      return route.fulfill({
+        status: 200, contentType: exported.contentType, body: exported.bytes,
+        headers: { 'content-disposition': `attachment; filename="jod_allocation-${entity.toLowerCase()}_v${ALLOCATION_VERSION}.${exported.format}"` },
+      });
     }
     if (decoded.endsWith('/lifecycle/Statuses')) {
       const body = listBody(url, lifecycleRows, LIFECYCLE_VERSION);

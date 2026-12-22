@@ -395,7 +395,7 @@ test('PO Overview settled states distinguish ready, partial, failed and unpublis
   await expect(figure.locator('.po-overview-figure-state')).toHaveAttribute('data-service-state', 'failed');
   await expect(figure.locator('.po-overview-figure-facts')).toContainText('Failed');
   const countsCard = panel.getByRole('region', { name: 'PO count coverage' });
-  await expect(countsCard.getByRole('alert')).toContainText('unexpected response instead of JSON');
+  await expect(countsCard.getByRole('alert')).toContainText('the service could not be reached');
   await expect(countsCard).not.toContainText('Unexpected token');
   await expect(countsCard).not.toContainText('doctype');
   await failed.close();
@@ -617,8 +617,8 @@ test('Down Payment Chains distinguishes 424 unpublished, empty, real zero, 500 o
   await openReport(page, '#/report/down-payment-summary');
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
-  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
+  await expect(panel.getByText(/Missing publication is not an empty result and does not mean zero/)).toBeVisible();
+  await expect(panel.getByText(/Down Payment Chains has no active publication for this company scope/)).toBeVisible();
   await expect(panel.getByText(/shared with the Down Payment Chain List/)).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');
@@ -639,9 +639,14 @@ test('Down Payment Chains distinguishes 424 unpublished, empty, real zero, 500 o
   await openReport(page, '#/report/down-payment-summary');
   await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Down Payment Chains coverage table' })
-    .getByRole('row', { name: /S001 2026-01-01 2026-03-31 2026-01-01 2026-03-31 0 0 0/ })).toBeVisible();
-  await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' })
-    .getByRole('row', { name: /S001 EUR 0\.000000 0\.000000 0\.000000/ })).toBeVisible();
+    .getByRole('row', { name: /S001 2026-01-01 2026-03-31 2026-01-01 2026-03-31 Chains: 0; status Published zero; exact source 0 Documents: 0; status Published zero; exact source 0 Segments: 0; status Published zero; exact source 0/ })).toBeVisible();
+  const amounts = panel.getByRole('region', { name: 'Down Payment Chains amounts table' });
+  const zeroAmountsRow = amounts.locator('tbody tr').filter({ has: page.getByRole('rowheader', { name: 'S001', exact: true }) });
+  await expect(zeroAmountsRow).toHaveCount(1);
+  await expect(zeroAmountsRow).toContainText('Certified this period: EUR 0.00');
+  await expect(zeroAmountsRow).toContainText('Certified running total: EUR 0.00');
+  await expect(zeroAmountsRow).toContainText('Still to pay: EUR 0.00');
+  await expect(zeroAmountsRow).toContainText('exact source 0.000000');
   await expect(panel.getByText(/No group rows were returned/)).toHaveCount(0);
 
   mode = 'server';
@@ -677,8 +682,7 @@ test('Down Payment Chain List distinguishes 424 unpublished, empty, real zero, 5
   await openReport(page, '#/report/dpc-chain-list');
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
-  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
+  await expect(panel.getByText(/Service response: SourceNotPublished\./)).toBeVisible();
   await expect(panel.getByText(/shared with the Down Payment Chains summary/)).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');
@@ -699,7 +703,16 @@ test('Down Payment Chain List distinguishes 424 unpublished, empty, real zero, 5
   await page.goto('/');
   await openReport(page, '#/report/dpc-chain-list');
   await expect(panel.locator('.dpcl-version')).toHaveText('Data version 11 · first page bounded to 200 rows');
-  await expect(panel.getByRole('row', { name: /S001 EUR C100 4500001 10 V001 0\.000000 0\.000000/ })).toBeVisible();
+  const zeroChainRow = panel.getByRole('region', { name: 'Down Payment Chain List table' })
+    .getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'S001', exact: true }) });
+  await expect(zeroChainRow).toHaveCount(1);
+  await expect(zeroChainRow).toContainText('EUR');
+  await expect(zeroChainRow).toContainText('C100');
+  await expect(zeroChainRow).toContainText('4500001');
+  await expect(zeroChainRow).toContainText('V001');
+  await expect(zeroChainRow).toContainText('Certified this period: EUR 0.00');
+  await expect(zeroChainRow).toContainText('Certified running total: EUR 0.00');
+  await expect(zeroChainRow).toContainText('exact source 0.000000');
   await expect(panel.getByText(/No chain rows were returned/)).toHaveCount(0);
 
   mode = 'server';

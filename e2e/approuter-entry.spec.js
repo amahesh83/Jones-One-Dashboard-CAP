@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const resources = fileURLToPath(new URL('../approuter/resources/', import.meta.url));
+const appPort = Number(process.env.JOD_E2E_PORT || 4321);
 const demoAuthorization = `Basic ${Buffer.from('demo:').toString('base64')}`;
 const contentTypes = {
   'index.html': 'text/html; charset=utf-8',
@@ -23,10 +24,10 @@ const approuter = createServer(async (incoming, outgoing) => {
   if (pathname.startsWith('/odata/')) {
     const upstream = request({
       hostname: '127.0.0.1',
-      port: 4321,
+      port: appPort,
       path: incoming.url,
       method: incoming.method,
-      headers: { ...incoming.headers, host: 'localhost:4321' },
+      headers: { ...incoming.headers, host: `localhost:${appPort}` },
     }, (response) => {
       outgoing.writeHead(response.statusCode, response.headers);
       response.pipe(outgoing);
@@ -67,12 +68,14 @@ test.afterAll(async () => new Promise((resolve, reject) => {
   approuter.close((error) => error ? reject(error) : resolve());
 }));
 
+// Home uses the inline Report filters bar; the top-bar scope summary is hidden there.
 async function openScope(page) {
-  const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  const bar = page.getByRole('region', { name: 'Report filters' });
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await expect(dialog).toBeVisible();
+  return dialog;
 }
 
 test('protected App Router entry loads every tree report from approuter resources', async ({ page }) => {
@@ -85,17 +88,18 @@ test('protected App Router entry loads every tree report from approuter resource
   await mockMyAccess(page);
   await page.goto(origin);
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
   expect(page.url()).toBe(`${origin}/`);
 
-  await openScope(page);
-  const companies = page.getByRole('checkbox', { name: 'S001' });
+  const scopeDialog = await openScope(page);
+  const companies = scopeDialog.getByRole('checkbox', { name: /S001/ });
   await expect(companies).toBeVisible();
   await companies.check();
-  await page.getByRole('button', { name: 'Show' }).click();
+  await scopeDialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(scopeDialog).toHaveCount(0);
 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
-  for (const area of ['Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance']) {
+  for (const area of ['Procurement', 'Finance & Payables', 'Projects & Margins', 'Suppliers', 'Group finance']) {
     await page.getByRole('button', { name: `Expand ${area} reports` }).click();
   }
   const reports = reportsNav.locator('.report-link');
@@ -106,7 +110,7 @@ test('protected App Router entry loads every tree report from approuter resource
     await expect(page.getByRole('heading', { name: title, exact: true, level: 1 })).toBeVisible();
   }
 
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Information' }).click();
+  await page.getByRole('button', { name: 'Help and definitions' }).click();
   await expect(page.getByRole('heading', { name: 'Information', exact: true })).toBeVisible();
 
   // Non-tree pages are not in the rail by design: reference pages and the
@@ -144,7 +148,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   }));
   await mockMyAccess(page);
   await page.goto(origin);
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
   const suppliers = page.getByRole('article', { name: 'Suppliers' });
@@ -156,7 +160,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
   await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
   await expect(page.getByText(/PO counts alone do not provide it/)).toBeVisible();
-  await page.getByRole('button', { name: 'Back to Reports' }).click();
+  await page.getByRole('button', { name: 'Back to All reports' }).click();
   await expect(page.getByRole('region', { name: 'Reports library' })).toBeVisible();
   await page.getByRole('button', { name: /Search/ }).click();
   await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Vendors 360');
@@ -164,9 +168,12 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Administration' }).click();
   await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Snapshots', exact: true }).click();
-  await expect(page.getByText(/Rollback.*Unavailable until/)).toBeVisible();
-  await expect(page.getByText(/Not loaded yet.*no published-version rows/)).toBeVisible();
+  const snapshots = page.getByRole('region', { name: 'Snapshots history' });
+  await expect(snapshots.getByText(/Rollback:/)).toBeVisible();
+  await expect(snapshots.getByText(/Move a measure back one version/)).toBeVisible();
+  await expect(snapshots.getByRole('status')).toContainText('Not loaded yet');
+  await expect(snapshots.getByRole('status')).toContainText('no published-version rows');
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 });

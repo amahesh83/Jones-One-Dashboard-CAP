@@ -165,13 +165,16 @@ test('Projects & Margins: no real-data project margin claim without evidence; ex
   for (const report of ['Down Payment Chains', 'Down Payment Chain List']) {
     expect(text).toContain(report);
   }
-  const chains = page.getByRole('button', { name: 'Down Payment Chains', exact: true })
-    .or(page.getByRole('link', { name: 'Down Payment Chains', exact: true })).first();
-  await chains.click();
-  await expect(page.getByRole('heading', { name: 'Down Payment Chains', exact: true, level: 1 })).toBeVisible();
+  const reports = page.getByRole('region', { name: 'Projects & Margins reports' });
+  await expect(reports.getByRole('button', { name: /Open Down Payment Chains/ })).toBeVisible();
+  await expect(reports.getByRole('button', { name: /Open Down Payment Chain List/ })).toBeVisible();
+  const payments = page.getByRole('region', { name: 'Subcontract payments' });
+  await expect(payments.getByRole('button', { name: /View chains/ })).toBeVisible();
+  await reports.getByRole('button', { name: /Open Down Payment Chains/ }).click();
+  await expect(page.getByRole('heading', { name: /Down Payment Chains/, level: 1 })).toBeVisible();
 });
 
-test('Suppliers: ranked PO-count bars and a vendor profile scoped to the selected supplier identity', async ({ page }) => {
+test('Suppliers: ranked PO-count bars; profile is honestly unavailable and a bar opens the supported PO count report', async ({ page }) => {
   await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['IE01'] });
@@ -186,22 +189,29 @@ test('Suppliers: ranked PO-count bars and a vendor profile scoped to the selecte
   expect(text).toMatch(/PO count|POs?|orders/i);
   expect(text).not.toMatch(/spend rank/i);
 
+  // No supplier profile is fabricated: the approved state says what is missing.
+  const unavailable = page.getByRole('group', { name: 'Top three suppliers: Unavailable' });
+  await expect(unavailable).toBeVisible();
+  await expect(unavailable).toContainText(/supplier profile/i);
+  await expect(unavailable).toContainText(/authorised stable supplier identity/i);
+  await expect(unavailable).toContainText(/combined vendor service/i);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
   const vendor = page.getByRole('button', { name: /Synthetic Supplier 01|0000900001/ })
     .or(page.getByRole('link', { name: /Synthetic Supplier 01|0000900001/ })).first();
   await vendor.click();
-  const profile = page.getByRole('dialog').or(page.getByRole('region', { name: /Supplier profile|Synthetic Supplier 01/i })).first();
-  await expect(profile).toBeVisible();
-  const profileText = await profile.innerText();
-  expect(profileText).toMatch(/0000900001|Synthetic Supplier 01/);
-  expect(profileText).toMatch(/7|PO count|Purchase orders/i);
-  expect(profileText).toMatch(/invoice|order|commitment/i);
-  // Identity scope: no other supplier's code or name appears inside this profile.
-  expect(profileText).not.toContain('0000900002');
-  expect(profileText).not.toContain('Synthetic Supplier 02');
-  expect(profileText).not.toContain('0000900003');
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('#/report/supplier-po-counts');
+  await expect(page.getByRole('heading', { name: 'Suppliers by PO count', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const table = page.getByRole('region', { name: 'Supplier PO counts table' });
+  await expect(table.getByRole('row', { name: /0000900001.*Synthetic Supplier 01.*EUR.*Distinct ORDERED POs: 7/ })).toBeVisible();
+  // Scope stays on IE01: the AE01 supplier is not shown in this report.
+  const poReport = page.getByRole('region', { name: 'Suppliers by PO count' });
+  await expect(poReport).not.toContainText('0000900003');
+  await expect(poReport).not.toContainText('Synthetic Supplier 03');
 });
 
-test('Group finance: ISO selection drives one-currency chart/average; month opens matching Invoiced rows', async ({ page }) => {
+test('Group finance: ISO selection drives one-currency panels; fiscal period opens Fiscal Trend and monthly average is unavailable', async ({ page }) => {
   const state = await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['IE01', 'AE01'] });
@@ -209,30 +219,52 @@ test('Group finance: ISO selection drives one-currency chart/average; month open
   await expect(page.getByRole('heading', { name: 'Group finance', exact: true, level: 1 })).toBeVisible();
   await areaLoaded(page, /Loading (invoiced by currency|invoiced by company|fiscal trend)/i);
   let text = await mainText(page);
-  expect(text).toMatch(/Currency panel|Currencies|Currency/i);
-  expect(text).toMatch(/Invoiced by month|Monthly invoiced/i);
-  expect(text).toMatch(/Monthly average|average/i);
-  expect(text).toMatch(/Fiscal Trend/i);
+  expect(text).toMatch(/Currency/i);
+  expect(text).toMatch(/Invoiced by currency/i);
+  expect(text).toMatch(/Fiscal Trend by fiscal period/i);
+  expect(text).toMatch(/calendar-month invoiced totals and a contract-approved monthly average are not published/i);
+  expect(text).toMatch(/Group EUR unavailable/i);
 
-  // Switch to AED: the chart/average and all amounts shown stay in one currency.
-  const aed = page.getByRole('button', { name: /^AED$/ }).or(page.getByRole('tab', { name: /^AED$/ })).first();
+  // Currency chips narrow the monetary panels; amounts never mix ISO currencies.
+  const currency = page.getByRole('group', { name: 'Currency' });
+  const aed = currency.getByRole('button', { name: 'AED' });
+  const eur = currency.getByRole('button', { name: 'EUR' });
   await expect(aed).toBeVisible();
+  await expect(eur).toBeVisible();
+  const invoiced = page.getByRole('region', { name: 'Invoiced by currency' });
+
+  await eur.click();
+  await expect(eur).toHaveAttribute('aria-pressed', 'true');
+  await expect(invoiced).toContainText('EUR 100.00');
+  await expect(invoiced).toContainText('EUR 60.00');
+  await expect(invoiced).not.toContainText('AED 200.00');
+  await expect(invoiced).not.toContainText(/EUR\s*[+/]\s*AED|AED\s*[+/]\s*EUR/);
+
   await aed.click();
+  await expect(aed).toHaveAttribute('aria-pressed', 'true');
+  await expect(invoiced).toContainText('AED 200.00');
+  await expect(invoiced).toContainText(/Document basis/i);
+  await expect(invoiced).toContainText(/Local basis/i);
+  await expect(invoiced).not.toContainText('EUR 100.00');
+  await expect(invoiced).not.toContainText('EUR 60.00');
   text = await mainText(page);
-  expect(text).toContain('AED');
   expect(text).not.toMatch(/\b300(?:\.\d+)?\b/);
   expect(text).not.toMatch(/EUR\s*[+/]\s*AED|AED\s*[+/]\s*EUR/);
 
-  // Selecting a month opens Invoiced rows scoped to that month and shell company set.
-  const month = page.getByRole('button', { name: /January 2026|Jan 2026|2026-01/ })
-    .or(page.getByRole('link', { name: /January 2026|Jan 2026|2026-01/ })).first();
-  await month.click();
-  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('#/report/invoiced');
-  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
+  // Fiscal periods stay in the selected ISO and open the supported Fiscal Trend report.
+  const fiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
+  await expect(fiscal).toContainText('AE01');
+  await expect(fiscal).toContainText('AED 200.00');
+  await expect(fiscal).not.toContainText('IE01');
+  const period = fiscal.getByRole('button', { name: /2026 \/ 01: AED 200\.00\. Open the Fiscal Trend report\./ });
+  await expect(period).toBeVisible();
+  await period.click();
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('#/report/fiscal-trend');
+  await expect(page.getByRole('heading', { name: 'Fiscal Trend', exact: true, level: 1 })).toBeVisible();
+  await expect(page.locator('.scope-summary')).toContainText('IE01');
+  await expect(page.locator('.scope-summary')).toContainText('AE01');
   await expect.poll(() => state.requests.some((request) => {
     const url = decodeURIComponent(request.url);
-    const filter = new URL(request.url).searchParams.get('$filter') ?? '';
-    return url.includes('/invoiced/Lines') && filter.includes('posting_date ge 2026-01-01')
-      && filter.includes('posting_date le 2026-01-31') && url.includes('AE01');
+    return url.includes('/fiscal-periods/Periods') && url.includes('IE01') && url.includes('AE01');
   })).toBe(true);
 });

@@ -108,7 +108,10 @@ test('Access failure is an honest error with a retry that refetches', async ({ p
 
   const alert = panel.getByRole('alert');
   await expect(alert).toContainText('Your access could not be loaded');
-  await expect(alert).toContainText('Synthetic access refused');
+  // A 500 is classified by the shared request guard as a service error with
+  // generic sanitized wording; it never echoes the mocked response body.
+  await expect(alert).toContainText('The service is temporarily unavailable. Try again.');
+  await expect(alert).not.toContainText('Synthetic access refused');
   await expect(panel.getByRole('list', { name: 'Your dashboard roles' })).toHaveCount(0);
 
   await panel.getByRole('button', { name: 'Retry', exact: true }).click();

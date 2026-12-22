@@ -18,12 +18,13 @@ const ROUTES = [
   { id: 'po-counts', path: '#/report/po-counts', title: 'PO counts', exports: ['csv', 'xlsx'], question: 'How many orders and lines were placed?' },
   { id: 'po-overview', path: '#/report/po-overview', title: 'PO Overview', exports: ['csv', 'xlsx'], question: 'Where are orders getting stuck?' },
   { id: 'people', path: '#/report/people', title: 'People', exports: [], question: 'Who is creating the orders?' },
-  { id: 'down-payment-summary', path: '#/report/down-payment-summary', title: 'Down Payment Chains', exports: ['csv', 'xlsx'], question: 'How much certified work is still unpaid?' },
+  { id: 'down-payment-summary', path: '#/report/down-payment-summary', title: 'Down Payment Chains — FY2025 activity', exports: ['csv', 'xlsx'], question: 'How much certified work is still unpaid?' },
   { id: 'dpc-chain-list', path: '#/report/dpc-chain-list', title: 'Down Payment Chain List', exports: ['csv', 'xlsx'], question: 'Which contracts explain the balance?' },
   { id: 'supplier-classes', path: '#/report/supplier-classes', title: 'Spend by supplier class', exports: [], question: 'Which supplier groups account for spend?' },
   { id: 'supplier-po-counts', path: '#/report/supplier-po-counts', title: 'Suppliers by PO count', exports: ['csv', 'xlsx'], question: 'Which suppliers receive the most orders?' },
   { id: 'fiscal-trend', path: '#/report/fiscal-trend', title: 'Fiscal Trend', exports: ['csv', 'xlsx'], question: 'How did spend change through the year?' },
   { id: 'invoiced-by-company', path: '#/report/invoiced-by-company', title: 'Invoiced by company', exports: [], question: 'How much was invoiced in each company?' },
+  { id: 'allocation', path: '#/report/allocation', title: 'Allocation', exports: ['csv', 'xlsx'], question: 'Which account assignments receive each planned order?' },
   { id: 'information', path: '#/report/information', title: 'Information', exports: [], question: null },
 ];
 
@@ -41,7 +42,7 @@ test('every report and reference route opens by direct URL with its title and co
     const text = (await page.locator('#main-content').innerText()).replace(/\u00a0/g, ' ');
     expect(text, `${route.id} not an error/not-found screen`).not.toMatch(/Page not found|Something went wrong/i);
     if (route.question) expect.soft(text, `${route.id} decision question`).toContain(route.question);
-    // Export eligibility: actionable CSV/Excel controls appear only for the 12
+    // Export eligibility: actionable CSV/Excel controls appear only for the 14
     // export-capable reports. The Exports tab itself exists on ReportFrame pages
     // that explain why no export file is available (for example Payables Ageing).
     const exportTab = page.getByRole('tab', { name: 'Exports' });

@@ -31,8 +31,7 @@ export const ADMIN_HOME_CARDS = Object.freeze([
       'po', 'purchase order', 'purchase orders', 'order', 'orders',
       'ageing', 'aging', 'aged', 'fx', 'currency', 'currencies', 'exchange rate',
     ]),
-    note: 'Opens Admin Settings with the settings available today. The full report-rules catalogue is not available yet.',
-    action: Object.freeze({ label: 'Find a rule', href: '#/admin/admin-settings' }),
+    action: Object.freeze({ label: 'View Admin Settings', href: '#/admin/admin-settings' }),
     availability: 'available',
     availabilityLabel: 'Available',
   }),
@@ -220,6 +219,15 @@ function cardSearchText(card) {
   ].join(' ');
 }
 
+// Role-appropriate placeholder for the landing search. Admins take precedence
+// when a user holds both Admin and Technical roles.
+export function adminHomeSearchPlaceholder(roles) {
+  if (!Array.isArray(roles)) return '';
+  if (roles.includes('DASH_Admin')) return 'Try access, ageing or a rule name';
+  if (roles.includes('DASH_Technical')) return 'Try feeds or run history';
+  return '';
+}
+
 // Authorized cards in approved order. Unknown or missing roles see nothing.
 export function adminHomeCards(roles) {
   if (!Array.isArray(roles)) return [];
@@ -239,6 +247,7 @@ export function searchAdminHome(query, roles) {
       title: card.title,
       task: card.task,
       note: card.note ?? null,
+      // The search result keeps the card's own destination and action label.
       href: card.action?.href ?? null,
       actionLabel: card.action?.label ?? null,
       availability: card.availability,

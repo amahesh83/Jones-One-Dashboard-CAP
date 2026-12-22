@@ -29,19 +29,17 @@
 //     Implemented inside this slice: Spacing (jod-density) visibly compacts
 //     Preferences, All reports/My favourites and the Action centre as soon as
 //     it is chosen and after reload (library.jsx/needs.jsx read the same key).
-//     Shared integration still required for the rest:
-//       * Amounts: shell passes amountMode/onAmountMode (or reads
-//         jod-amount-mode) and report/chart components format figures compact
-//         vs exact from exact decimal strings (never JS Number; exact tooltip
-//         and table alternative). Until then this page states it is saved but
-//         not yet applied to report figures.
-//       * Charts: shell passes chartMode/onChartMode (or reads jod-chart-mode
-//         / data-chart-mode) and chart components choose line/bars where both
-//         are supported. Until then this page states it is saved but not yet
-//         applied to charts.
-//       * Spacing (other screens): shell passes density/onDensity (or toggles
-//         data-dense on <html> from jod-density at startup) so shared shell
-//         panels and report screens use the same compact spacing.
+//     main.jsx passes amountMode/onAmountMode, chartMode/onChartMode and
+//     density/onDensity so the shell and report screens apply these choices:
+//       * Amounts: report/chart components format figures compact vs exact
+//         from exact decimal strings (never JS Number; exact tooltip and
+//         table alternative).
+//       * Charts: chart components choose line or bars where both are
+//         supported.
+//       * Spacing: the shell sets data-dense on <html> from jod-density at
+//         startup so shared shell panels and report screens use the same
+//         compact spacing. Standalone callers that omit these props keep the
+//         "saved on this device; ... once the shared shell connects" wording.
 //     Restore display defaults resets theme, amounts, charts, spacing, header
 //     and menu to light/compact/line/relaxed/comfortable/Side.
 //   - onOpenScope(companyCode?): opens the shell scope UI. main.jsx passes
@@ -76,9 +74,11 @@
 //     (Escape inside a native select closes its list without cancelling);
 //     Reset shows defaults pending Save. Existing theme/menu/header/amount/
 //     chart/density preferences above stay unchanged.
-//     Integration follow-up (integration lane): wire main.jsx to read and
-//     subscribe to these preferences and pass numberPreferencesScope; that
-//     subscriber wiring is not part of this screen slice yet.
+//     main.jsx wires these props (maintained scope from myAccess userKey and
+//     workspaceKey, controlled applied preferences and subscriber updates) and
+//     passes the same applied preferences to Home, Compare, Area and report
+//     pages, so Save applies across the open app without refetching. Standalone
+//     callers may omit them; this card then reads and writes storage itself.
 //
 // The page owns the single <h1>Settings</h1>: the shell settings branch no
 // longer renders its own heading, and on settings routes the shell scope

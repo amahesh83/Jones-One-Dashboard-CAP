@@ -1,6 +1,7 @@
 // Shell integration for Numbers & Currency preferences: explicit myAccess
-// token extraction (#417), scoped read/notification/storage-event filtering
-// and main.jsx wiring. Pure helpers only; synthetic tokens and values.
+// token extraction (delivered userKey/workspaceKey), scoped read/notification/
+// storage-event filtering and main.jsx wiring. Pure helpers only; synthetic
+// tokens with the real shape: 32-hex user digest and workspace 'jones-one'.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -13,14 +14,12 @@ import {
   readShellNumberPreferences, scopeFromAccessPayload, shellScopeKey,
 } from '../app/dashboard/shell-preferences.js';
 
-const ALICE = Object.freeze({
-  user: 'alice@example.test', workspace: 'jod-dev.example.test',
-});
-const BOB = Object.freeze({
-  user: 'bob@example.test', workspace: 'jod-dev.example.test',
-});
+const ALICE_HEX = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+const BOB_HEX = '0f1e2d3c4b5a69788796a5b4c3d2e1f0';
+const ALICE = Object.freeze({ user: ALICE_HEX, workspace: 'jones-one' });
+const BOB = Object.freeze({ user: BOB_HEX, workspace: 'jones-one' });
 const ALICE_OTHER_WORKSPACE = Object.freeze({
-  user: 'alice@example.test', workspace: 'jod-other.example.test',
+  user: ALICE_HEX, workspace: 'jones-two',
 });
 const MAIN_SOURCE = readFileSync(new URL('../app/dashboard/main.jsx', import.meta.url), 'utf8');
 
@@ -44,21 +43,23 @@ function memoryStorage(initial = {}) {
 }
 
 test('scopeFromAccessPayload accepts only explicit user/workspace tokens from myAccess', () => {
-  // Preferred #417 request shape: top-level userKey and workspaceKey.
+  // Real myAccess response shape: top-level userKey and workspaceKey.
+  assert.match(ALICE.user, /^[0-9a-f]{32}$/);
+  assert.match(BOB.user, /^[0-9a-f]{32}$/);
   assert.deepEqual(
-    scopeFromAccessPayload({ roles: ['DASH_Viewer'], userKey: ' Alice@Example.Test ', workspaceKey: ' JOD-DEV.example.test ' }),
+    scopeFromAccessPayload({ roles: ['DASH_Viewer'], userKey: ` ${ALICE_HEX.toUpperCase()} `, workspaceKey: ' JONES-ONE ' }),
     ALICE,
   );
   // Documented nested host-profile alternative: user.key / workspace.key.
   assert.deepEqual(
-    scopeFromAccessPayload({ roles: [], user: { key: 'Bob@Example.Test' }, workspace: { key: 'JOD-DEV.example.test' } }),
+    scopeFromAccessPayload({ roles: [], user: { key: BOB.user }, workspace: { key: 'jones-one' } }),
     BOB,
   );
   // Top-level fields win over nested fields.
   assert.deepEqual(
     scopeFromAccessPayload({
       userKey: ALICE.user, workspaceKey: ALICE.workspace,
-      user: { key: 'other@example.test' }, workspace: { key: 'other.example.test' },
+      user: { key: BOB.user }, workspace: { key: 'jones-two' },
     }),
     ALICE,
   );
@@ -69,24 +70,35 @@ test('scopeFromAccessPayload accepts only explicit user/workspace tokens from my
     null, undefined, 'alice', 42, [], {},
     { roles: ['DASH_Admin'] },
     { roles: ['DASH_Viewer'], displayName: 'Alice Example', name: 'Alice', email: 'alice@example.test' },
-    { userKey: 'alice@example.test' },
-    { workspaceKey: 'jod-dev.example.test' },
-    { userKey: 'alice@example.test', workspaceKey: '' },
-    { userKey: '   ', workspaceKey: 'jod-dev.example.test' },
-    { userKey: 'alice@example.test', workspaceKey: 7 },
-    { userKey: 'u'.repeat(201), workspaceKey: 'jod-dev.example.test' },
-    { userKey: 'alice@example.test', workspaceKey: 'w'.repeat(201) },
-    { user: { key: '' }, workspace: { key: 'jod-dev.example.test' } },
-    { user: { key: 'alice@example.test' }, workspace: {} },
+    { userKey: null, workspaceKey: ALICE.workspace },
+    { userKey: ALICE.user, workspaceKey: null },
+    { userKey: ALICE.user },
+    { workspaceKey: ALICE.workspace },
+    { userKey: ALICE.user, workspaceKey: '' },
+    { userKey: '   ', workspaceKey: ALICE.workspace },
+    { userKey: ALICE.user, workspaceKey: 7 },
+    { userKey: 'u'.repeat(201), workspaceKey: ALICE.workspace },
+    { userKey: ALICE.user, workspaceKey: 'w'.repeat(201) },
+    { user: { key: '' }, workspace: { key: ALICE.workspace } },
+    { user: { key: ALICE.user }, workspace: {} },
   ]) {
     assert.equal(scopeFromAccessPayload(invalid), null, JSON.stringify(invalid));
   }
 });
 
+test('storage keys carry only the explicit workspace and user tokens', () => {
+  const key = numberPreferencesStorageKey(ALICE);
+  assert.equal(key, `jod-number-format:v1:jones-one:${ALICE.user}`);
+  assert.equal(key.includes('@'), false);
+  assert.equal(key.includes('example.test'), false);
+  assert.equal(key.includes('localhost'), false);
+  assert.notEqual(numberPreferencesStorageKey(ALICE), numberPreferencesStorageKey(ALICE_OTHER_WORKSPACE));
+});
+
 test('shellScopeKey is stable, canonical and distinct per user and workspace', () => {
   assert.equal(shellScopeKey(null), '');
   assert.equal(shellScopeKey({ user: 'alice' }), '');
-  assert.equal(shellScopeKey(ALICE), shellScopeKey({ userKey: ' ALICE@example.test ', workspaceKey: 'JOD-DEV.example.test' }));
+  assert.equal(shellScopeKey(ALICE), shellScopeKey({ userKey: ` ${ALICE_HEX.toUpperCase()} `, workspaceKey: ' JONES-ONE ' }));
   assert.notEqual(shellScopeKey(ALICE), shellScopeKey(BOB));
   assert.notEqual(shellScopeKey(ALICE), shellScopeKey(ALICE_OTHER_WORKSPACE));
 });

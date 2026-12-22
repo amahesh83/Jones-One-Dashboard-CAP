@@ -2,7 +2,7 @@
 // Pure card/search rules live in admin-home.js so they can be unit tested.
 import { useMemo, useRef, useState } from 'react';
 import {
-  adminHomeCards, normalizeAdminSearch, searchAdminHome, stepSearchIndex,
+  adminHomeCards, adminHomeSearchPlaceholder, normalizeAdminSearch, searchAdminHome, stepSearchIndex,
 } from './admin-home.js';
 import styles from './admin-home-styles.js';
 
@@ -13,6 +13,7 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
   const cards = useMemo(() => adminHomeCards(roles), [roles]);
   const searchActive = normalizeAdminSearch(query) !== '';
   const results = useMemo(() => searchAdminHome(query, roles), [query, roles]);
+  const placeholder = adminHomeSearchPlaceholder(roles);
 
   const clearSearch = () => {
     setQuery('');
@@ -75,8 +76,7 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
         <p className="muted">Manage the rules, data and access behind your reports. Choose a task below or search for what you want to change.</p>
       </header>
 
-      <section className="admin-home-search panel" aria-labelledby="admin-home-search-heading">
-        <h2 id="admin-home-search-heading">Quick find</h2>
+      <section className="admin-home-search panel" aria-label="Admin search">
         <label className="admin-home-search-label" htmlFor="admin-home-search-input">What would you like to change?</label>
         <div className="admin-home-search-row">
           <input
@@ -84,10 +84,9 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
             id="admin-home-search-input"
             type="search"
             value={query}
-            placeholder="What would you like to change?"
+            placeholder={placeholder}
             autoComplete="off"
             aria-controls={searchActive ? 'admin-home-search-results' : undefined}
-            aria-describedby="admin-home-search-help"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onInputKeyDown}
           />
@@ -95,7 +94,6 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
             <button type="button" className="btn admin-home-clear" onClick={clearSearch}>Clear</button>
           )}
         </div>
-        <p id="admin-home-search-help" className="muted admin-home-search-help">Search authorized administration cards, sections and common words.</p>
         <p className="admin-home-search-count" role="status" aria-live="polite">
           {searchActive ? `${results.length} ${results.length === 1 ? 'result' : 'results'}` : ''}
         </p>
@@ -155,11 +153,14 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
               >
                 <h3 id={`admin-home-card-title-${card.id}`}>{card.title}</h3>
                 <p className="admin-home-card-task">{card.task}</p>
-                <p className="admin-home-card-subsections">{card.subsections.join(' · ')}</p>
-                {card.note && <p className="admin-home-card-note">{card.note}</p>}
                 <span className="admin-home-card-action">
                   {card.action.label} <span aria-hidden="true">→</span>
                 </span>
+                <div className="admin-home-card-included">
+                  <p className="admin-home-card-included-title">What’s included</p>
+                  <p className="admin-home-card-subsections">{card.subsections.join(' · ')}</p>
+                  {card.note && <p className="admin-home-card-note">{card.note}</p>}
+                </div>
               </a>
             ) : (
               <article
@@ -173,11 +174,14 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
                   <span className="admin-home-badge">{card.availabilityLabel}</span>
                 </div>
                 <p className="admin-home-card-task">{card.task}</p>
-                <p className="admin-home-card-subsections">{card.subsections.join(' · ')}</p>
                 {card.note && <p className="admin-home-card-note">{card.note}</p>}
                 {card.unavailableDetail && (
                   <p className="admin-home-card-unavailable-note">{card.unavailableDetail}</p>
                 )}
+                <div className="admin-home-card-included">
+                  <p className="admin-home-card-included-title">What’s included</p>
+                  <p className="admin-home-card-subsections">{card.subsections.join(' · ')}</p>
+                </div>
               </article>
             )))}
           </div>

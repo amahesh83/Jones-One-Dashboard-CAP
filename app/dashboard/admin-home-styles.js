@@ -5,11 +5,11 @@ export default `
 .admin-home {
   container-type: inline-size;
   display: grid;
-  gap: 18px;
+  gap: 14px;
   min-width: 0;
   color: var(--ad-ink, #142340);
 }
-.admin-home-head { display: grid; gap: 6px; min-width: 0; }
+.admin-home-head { display: grid; gap: 4px; min-width: 0; }
 .admin-home-head p { margin: 0; max-width: 78ch; }
 .admin-home h1 { overflow-wrap: anywhere; }
 .admin-home h2 { overflow-wrap: anywhere; }
@@ -19,11 +19,10 @@ export default `
 
 .admin-home-search {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  padding: 21px 24px;
+  padding: 16px 20px;
 }
-.admin-home-search h2 { margin: 0; }
 .admin-home-search-label {
   color: var(--ad-ink, #142340);
   font-size: .9rem;
@@ -42,7 +41,6 @@ export default `
   min-width: 0;
   min-height: 44px;
 }
-.admin-home-search-help { margin: 0; }
 .admin-home-search-count {
   margin: 0;
   min-height: 1.45em;
@@ -50,6 +48,7 @@ export default `
   font-size: .82rem;
   font-weight: 600;
 }
+.admin-home-search-count:empty { min-height: 0; }
 
 .admin-home-results { min-width: 0; }
 .admin-home-result-list {
@@ -176,11 +175,25 @@ a.admin-home-card:hover {
   line-height: 1.5;
 }
 .admin-home-card-action {
-  margin-top: auto;
-  padding-top: 4px;
+  padding-top: 2px;
   color: var(--ad-blue, #295adc);
   font-size: .88rem;
   font-weight: 680;
+}
+.admin-home-card-included {
+  display: grid;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--ad-line, #e1e7f0);
+  min-width: 0;
+}
+.admin-home-card-included-title {
+  margin: 0;
+  color: var(--ad-sub, #556680);
+  font-size: .76rem;
+  font-weight: 700;
+  line-height: 1.4;
 }
 .admin-home-card.is-unavailable {
   border-style: dashed;

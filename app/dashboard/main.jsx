@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { json } from './api.js';
 import { installFetchGuard, subscribeAuthRequired } from './request-guard.js';
 import {
-  clearStoredScope, inspectStoredScope, validateStoredScope, writeStoredScope,
+  clearStoredScope, inspectStoredScope, scopeAccessError, validateStoredScope, writeStoredScope,
 } from './scope-storage.js';
 import { AREAS, areaById, REPORT_QUESTIONS as AREA_REPORT_QUESTIONS } from './areas.js';
 import * as LibraryModule from './library.jsx';
@@ -15,7 +15,7 @@ import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
 import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
-import { CompanyPicker, FilterBar, scopeDraftFromView } from './scope.jsx';
+import { CompanyPicker, FilterBar, nextScopeView, scopeDraftFromView } from './scope.jsx';
 import { canonicalCompanyCodes } from './contracts.js';
 import { entryFor, pageReadiness, readinessStatus } from './registry.js';
 import { SettingsPage } from './settings.jsx';
@@ -410,6 +410,8 @@ function App({ pages }) {
   const [sessionExpired, setSessionExpired] = useState(null);
   const [scopeRestoreNotice, setScopeRestoreNotice] = useState(null);
   const scopeTouchedRef = useRef(false);
+  const scopeDraftTouchedRef = useRef(false);
+  const scopePopoverOpenRef = useRef(false);
   const restoreCheckedRef = useRef(false);
   const [needsYou, setNeedsYou] = useState(null);
   const needsYouCacheRef = useRef(new Map());
@@ -616,9 +618,16 @@ function App({ pages }) {
   // Apply a session-scoped saved scope only after myCompanies() and myAccess()
   // have both settled. Auth expiry keeps the saved selection for reload and
   // sign-in; an invalid or revoked selection is cleared and withheld, never
-  // rewritten to All companies.
+  // rewritten to All companies. An open or explicitly edited top-bar draft is
+  // never replaced by this late restore; FilterBar keeps its own dialog draft.
   const restoreSavedScope = useCallback((rows, accessOutcome) => {
-    if (restoreCheckedRef.current || scopeTouchedRef.current) return;
+    if (restoreCheckedRef.current) return;
+    if (scopeTouchedRef.current) {
+      // An explicit apply already replaced any saved scope; never restore over it.
+      restoreCheckedRef.current = true;
+      return;
+    }
+    const keepDraft = () => scopeDraftTouchedRef.current || scopePopoverOpenRef.current;
     const storedState = inspectStoredScope(browserSessionStorage());
     if (!storedState.present) {
       restoreCheckedRef.current = true;
@@ -628,7 +637,7 @@ function App({ pages }) {
       clearStoredScope(browserSessionStorage());
       restoreCheckedRef.current = true;
       setView(null);
-      setScopeDraft(scopeDraftFromView(null));
+      if (!keepDraft()) setScopeDraft(scopeDraftFromView(null));
       setScopeRestoreNotice('Your saved scope is no longer valid. Choose a scope to continue.');
       return;
     }
@@ -642,6 +651,7 @@ function App({ pages }) {
       }
       clearStoredScope(browserSessionStorage());
       restoreCheckedRef.current = true;
+      if (!keepDraft()) setScopeDraft(scopeDraftFromView(null));
       setScopeRestoreNotice('Your saved scope could not be checked. Choose a scope to continue.');
       return;
     }
@@ -652,13 +662,13 @@ function App({ pages }) {
     restoreCheckedRef.current = true;
     if (result.ok) {
       setView(result.view);
-      setScopeDraft(scopeDraftFromView(result.view));
+      if (!keepDraft()) setScopeDraft(scopeDraftFromView(result.view));
       setScopeRestoreNotice(null);
       return;
     }
     clearStoredScope(browserSessionStorage());
     setView(null);
-    setScopeDraft(scopeDraftFromView(null));
+    if (!keepDraft()) setScopeDraft(scopeDraftFromView(null));
     setScopeRestoreNotice(result.reason === 'revoked'
       ? 'Your saved scope includes a company you no longer have access to. Choose a scope to continue.'
       : result.reason === 'access'
@@ -716,6 +726,25 @@ function App({ pages }) {
     loadCompanies();
   }, [loadCompanies]);
 
+  // Revalidate an applied scope whenever the authorised company list is
+  // refreshed (access change or retry). A revoked or inaccessible company
+  // clears the applied scope and stored selection; it never falls back to All.
+  useEffect(() => {
+    if (!view || !Array.isArray(companies)) return;
+    const reason = scopeAccessError(view, { authorizedCodes: companies.map((row) => row?.code) });
+    if (!reason) return;
+    clearStoredScope(browserSessionStorage());
+    setView(null);
+    scopeTouchedRef.current = false;
+    scopeDraftTouchedRef.current = false;
+    setScopeDraft(scopeDraftFromView(null));
+    setScopeRestoreNotice(reason === 'revoked' || reason === 'no-companies'
+      ? 'Your saved scope includes a company you no longer have access to. Choose a scope to continue.'
+      : 'Your saved scope is no longer valid. Choose a scope to continue.');
+  }, [view, companies]);
+
+  useEffect(() => { scopePopoverOpenRef.current = scopeOpen; }, [scopeOpen]);
+
   useEffect(() => {
     applyPreferencesToDocument(document, { theme, amountMode, chartMode, density });
   }, [theme, amountMode, chartMode, density]);
@@ -757,6 +786,8 @@ function App({ pages }) {
       setSearch('');
       setMenuOpen(false);
       setScopeOpen(false);
+      scopePopoverOpenRef.current = false;
+      scopeDraftTouchedRef.current = false;
       // Report pages that still own their star control write the same storage
       // key; reload the shared favourites on every route change so the rail,
       // area pages and My favourites agree immediately.
@@ -787,6 +818,7 @@ function App({ pages }) {
   useEffect(() => {
     if (!pendingCompanyScopeRef.current || !showScope) return;
     pendingCompanyScopeRef.current = null;
+    scopePopoverOpenRef.current = true;
     setScopeOpen(true);
   }, [route, showScope]);
 
@@ -869,7 +901,11 @@ function App({ pages }) {
       ?? scopePopoverRef.current?.querySelector('button:not([disabled])');
     firstControl?.focus();
     const onPointerDown = (event) => {
-      if (!scopeControlRef.current?.contains(event.target)) setScopeOpen(false);
+      if (!scopeControlRef.current?.contains(event.target)) {
+        setScopeOpen(false);
+        scopePopoverOpenRef.current = false;
+        scopeDraftTouchedRef.current = false;
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
@@ -940,6 +976,8 @@ function App({ pages }) {
           requestAnimationFrame(() => paletteOpenerRef.current?.focus());
         } else if (scopeOpen) {
           setScopeOpen(false);
+          scopePopoverOpenRef.current = false;
+          scopeDraftTouchedRef.current = false;
           requestAnimationFrame(() => scopeButtonRef.current?.focus());
         } else if (menuOpen) {
           setMenuOpen(false);
@@ -1040,14 +1078,29 @@ function App({ pages }) {
   // empty-state button and the palette action; the focus effect moves focus
   // into the popover. Applying or Esc closes it and returns focus to the
   // scope button.
-  const openScopePopover = () => setScopeOpen(true);
+  // Opening a scope draft always copies the applied view; an explicit edit is
+  // tracked separately so a late saved-scope restore can never replace it.
+  const openScopePopover = () => {
+    if (!scopeOpen) {
+      scopeDraftTouchedRef.current = false;
+      setScopeDraft(scopeDraftFromView(view));
+    }
+    scopePopoverOpenRef.current = true;
+    setScopeOpen(true);
+  };
+  const updateScopeDraft = (next) => {
+    scopeDraftTouchedRef.current = true;
+    setScopeDraft(next);
+  };
   const openCompanyInScope = (code) => {
     const companyCode = String(code ?? '').trim();
     if (!companyCode) return;
     setPaletteOpen(false);
     setSearch('');
-    setScopeDraft((previous) => ({ ...previous, all: false, chosen: [companyCode] }));
+    scopeDraftTouchedRef.current = true;
+    setScopeDraft({ ...scopeDraftFromView(view), all: false, chosen: [companyCode] });
     if (showScope) {
+      scopePopoverOpenRef.current = true;
       setScopeOpen(true);
       return;
     }
@@ -1057,17 +1110,26 @@ function App({ pages }) {
   const openFilterDialog = () => setFilterOpenSignal((value) => value + 1);
   const closeScopePopover = (returnFocus = false) => {
     setScopeOpen(false);
+    scopePopoverOpenRef.current = false;
+    scopeDraftTouchedRef.current = false;
     if (returnFocus) requestAnimationFrame(() => scopeButtonRef.current?.focus());
   };
   const applyScope = (next) => {
     const fromPopover = scopeOpen;
-    const normalized = {
-      companies: next.companies,
-      from: next.from ?? '',
-      to: next.to ?? '',
-      currency: next.currency === 'document' && filterMeta.context === 'report' ? 'document' : 'company',
-    };
+    const normalized = nextScopeView({
+      all: next?.companies === 'all',
+      chosen: next?.companies && next.companies !== 'all'
+        ? String(next.companies).split(',').map((code) => code.trim()).filter(Boolean)
+        : [],
+      from: next?.from ?? '',
+      to: next?.to ?? '',
+      currency: next?.currency,
+    }, { allowDocument: filterMeta.context === 'report', companies });
+    // A blocked, empty or revoked selection is never applied and never All.
+    if (!normalized) return;
     scopeTouchedRef.current = true;
+    scopeDraftTouchedRef.current = false;
+    scopePopoverOpenRef.current = false;
     setScopeRestoreNotice(null);
     setView(normalized);
     setScopeDraft(scopeDraftFromView(normalized));
@@ -1251,8 +1313,6 @@ function App({ pages }) {
       companies={companies}
       error={error}
       view={view}
-      draft={scopeDraft}
-      onDraftChange={setScopeDraft}
       onApply={applyScope}
       onRetry={error && !error.requiresSignIn ? loadCompanies : undefined}
       meta={filterMeta}
@@ -1400,7 +1460,7 @@ function App({ pages }) {
             {showScope && <div className="scope-control" ref={scopeControlRef}>
               {route.name !== 'home' && route.name !== 'compare' && (
                 <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
-                  aria-controls="scope-popover" onClick={() => setScopeOpen(!scopeOpen)}>
+                  aria-controls="scope-popover" onClick={() => (scopeOpen ? closeScopePopover() : openScopePopover())}>
                   <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
                 </button>
               )}
@@ -1411,7 +1471,7 @@ function App({ pages }) {
                 {error && <p role="alert" className="inline-error">{error.message}
                   {!error.requiresSignIn && <> <button type="button" className="text" onClick={loadCompanies}>Retry</button></>}</p>}
                 {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope}
-                  draft={scopeDraft} onDraftChange={setScopeDraft} meta={filterMeta} />
+                  draft={scopeDraft} onDraftChange={updateScopeDraft} meta={filterMeta} />
                   : !error && <p role="status" className="muted">Loading company codes…</p>}
               </div>}
             </div>}
@@ -1537,7 +1597,7 @@ function App({ pages }) {
             amountMode={amountMode} onAmountMode={setAmountMode}
             chartMode={chartMode} onChartMode={setChartMode}
             density={density} onDensity={setDensity}
-            onOpenScope={() => setScopeOpen(true)}
+            onOpenScope={openScopePopover}
             accessRoles={roles} accessLoading={gateLoading}
             accessError={access.error ? access.error.message : null}
             onRetryAccess={loadAccess} />}

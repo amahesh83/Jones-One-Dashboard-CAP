@@ -726,9 +726,19 @@ function App({ pages }) {
     loadCompanies();
   }, [loadCompanies]);
 
+  // The host/platform can announce an access change. Re-read the authorised
+  // company list so the applied scope is revalidated without closing or
+  // replacing an open draft; the server remains the access authority.
+  useEffect(() => {
+    const onAccessChanged = () => { loadCompanies(); };
+    window.addEventListener('jod:access-changed', onAccessChanged);
+    return () => window.removeEventListener('jod:access-changed', onAccessChanged);
+  }, [loadCompanies]);
+
   // Revalidate an applied scope whenever the authorised company list is
   // refreshed (access change or retry). A revoked or inaccessible company
   // clears the applied scope and stored selection; it never falls back to All.
+  // An open/edited popover draft and its focus are preserved.
   useEffect(() => {
     if (!view || !Array.isArray(companies)) return;
     const reason = scopeAccessError(view, { authorizedCodes: companies.map((row) => row?.code) });
@@ -736,8 +746,9 @@ function App({ pages }) {
     clearStoredScope(browserSessionStorage());
     setView(null);
     scopeTouchedRef.current = false;
-    scopeDraftTouchedRef.current = false;
-    setScopeDraft(scopeDraftFromView(null));
+    if (!scopeDraftTouchedRef.current && !scopePopoverOpenRef.current) {
+      setScopeDraft(scopeDraftFromView(null));
+    }
     setScopeRestoreNotice(reason === 'revoked' || reason === 'no-companies'
       ? 'Your saved scope includes a company you no longer have access to. Choose a scope to continue.'
       : 'Your saved scope is no longer valid. Choose a scope to continue.');

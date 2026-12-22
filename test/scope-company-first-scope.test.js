@@ -206,9 +206,11 @@ test('currency summary names multiple company currencies and never says Not appl
   const single = scope.currencySummary({ companies: 'S001', currency: 'company' }, home, COMPANIES);
   assert.equal(single.value, 'Company currency');
   assert.doesNotMatch(single.value, /Not applied/);
+  assert.equal(single.note, "Each company's own local currency; Group EUR is unavailable.");
 
   const multi = scope.currencySummary({ companies: 'S002,S001', currency: 'company' }, home, COMPANIES);
   assert.equal(multi.value, 'Company currencies · 2 currencies kept separate');
+  assert.equal(multi.note, 'Company currencies stay separate; Group EUR is unavailable.');
   assert.doesNotMatch(multi.value, /Not applied/);
 
   const all = scope.currencySummary({ companies: 'all', currency: 'company' }, home, COMPANIES);
@@ -261,6 +263,8 @@ test('FilterBar renders applied scope once, reporting and partial warning, and s
   assert.equal((html.match(/Review coverage/g) || []).length, 1);
   assert.doesNotMatch(html, /Not applied/);
   assert.doesNotMatch(html, /<h1/);
+  assert.match(html, /title="Company currencies stay separate; Group EUR is unavailable\."/);
+  assert.doesNotMatch(html, /title="[^"]*(?:no approved server-side conversion contract|amounts are never converted or combined)/);
 
   const report = render(h(scope.FilterBar, {
     companies: COMPANIES,
@@ -272,7 +276,24 @@ test('FilterBar renders applied scope once, reporting and partial warning, and s
   assert.match(report, /Group EUR unavailable: no approved server-side conversion contract\./);
   assert.doesNotMatch(report, /Currency is a view choice/);
   assert.match(report, /Company currency/);
+  assert.match(report, /title="Each company(?:&#x27;|')s own local currency; Group EUR is unavailable\."/);
+  assert.doesNotMatch(report, /title="[^"]*(?:no approved server-side conversion contract|amounts are never converted or combined)/);
   assert.doesNotMatch(report, /Not applied/);
+
+  // The controlled compatibility path still consumes draft-shaped state.
+  const controlledDraft = {
+    all: false, chosen: ['S001'], from: '', to: '', period: 'All dates', currency: 'company',
+  };
+  const controlled = render(h(scope.FilterBar, {
+    companies: COMPANIES,
+    error: null,
+    view: { companies: 'S001', from: '', to: '', currency: 'company' },
+    draft: controlledDraft,
+    onDraftChange: () => {},
+    onApply: () => {},
+    meta: { context: 'report', dateSemantics: 'posting-date', currencyModes: ['LOCAL'] },
+  }));
+  assert.match(controlled, /Report filters/);
 });
 
 test('scopeAccessError revalidates applied scope against the current authorised list', () => {
@@ -348,6 +369,8 @@ test('main shell separates draft touch from applied scope and keeps FilterBar dr
   assert.match(main, /if \(!keepDraft\(\)\) setScopeDraft\(scopeDraftFromView\(result\.view\)\)/);
   assert.match(main, /nextScopeView\(/);
   assert.match(main, /scopeAccessError\(view/);
+  assert.match(main, /jod:access-changed/);
+  assert.match(main, /if \(!scopeDraftTouchedRef\.current && !scopePopoverOpenRef\.current\) \{\s*setScopeDraft\(scopeDraftFromView\(null\)\);/);
   // FilterBar owns its dialog draft; the shell no longer pushes a shared draft.
   const filterBarUse = main.slice(main.indexOf('<FilterBar'), main.indexOf('/>', main.indexOf('<FilterBar')));
   assert.doesNotMatch(filterBarUse, /draft=/);
@@ -355,4 +378,7 @@ test('main shell separates draft touch from applied scope and keeps FilterBar dr
   const scope = read('app/dashboard/scope.jsx');
   assert.match(scope, /const \[dialogDraft, setDialogDraft\] = useState\(\(\) => scopeDraftFromView\(view\)\)/);
   assert.match(scope, /const \[dialogTouched, setDialogTouched\] = useState\(false\)/);
+  // Controlled apply hands a draft-shaped object (not a view summary) back.
+  assert.match(scope, /const nextDraft = scopeDraftFromView\(next\);/);
+  assert.match(scope, /if \(controlled\) onDraftChange\?\.\(nextDraft\);/);
 });

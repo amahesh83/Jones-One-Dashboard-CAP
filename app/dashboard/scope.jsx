@@ -9,7 +9,6 @@
 // offered inside individual reports; nothing is converted or summed here.
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import {
-  GROUP_EUR,
   canonicalCompanyCodes,
   companyMatches,
   countByCurrency,
@@ -155,62 +154,76 @@ function companyCurrencySummary(view, companies, { singleNote, multiNote }) {
   if (info && info.count > 1) {
     return {
       value: `Company currencies · ${info.count} currencies kept separate`,
-      note: `${multiNote} ${GROUP_EUR.reason}`,
+      note: multiNote,
     };
   }
-  return { value: 'Company currency', note: `${singleNote} ${GROUP_EUR.reason}` };
+  return { value: 'Company currency', note: singleNote };
 }
 
 // Plain reasons and summaries for the filter bar. Views must never present an
 // unsupported filter as applied, but a working company-currency selection is
 // never called "Not applied": multiple currencies are named and kept separate.
-// Group EUR is always unavailable (no approved server-side conversion).
+// The segment title carries only one concise explanation; the dialog keeps the
+// fuller accessible Group EUR explanation.
 export function currencySummary(view, meta, companies = null) {
   const mode = view?.currency === 'document' ? 'document' : 'company';
   const context = meta?.context ?? 'general';
   const modes = meta?.currencyModes ?? ['DOCUMENT', 'LOCAL'];
-  const groupReason = GROUP_EUR.reason;
   if (context === 'report') {
     if (modes.length === 0) {
-      return { value: 'Not applied — this report has no currency amounts', note: groupReason };
+      return {
+        value: 'Not applied — this report has no currency amounts',
+        note: 'Group EUR unavailable; this report has no currency amounts.',
+      };
     }
     if (mode === 'document') {
       return modes.includes('DOCUMENT')
         ? {
           value: 'Document currency',
-          note: `Document currency stays inside this report; currencies stay separate and no total is built across currencies. ${groupReason}`,
+          note: 'Document currency stays inside this report; currencies stay separate.',
         }
-        : { value: 'Not applied — document currency is not published for this report', note: groupReason };
+        : {
+          value: 'Not applied — document currency is not published for this report',
+          note: 'Group EUR unavailable; document currency is not published for this report.',
+        };
     }
     return modes.includes('LOCAL')
       ? companyCurrencySummary(view, companies, {
-        singleNote: "The selected company's own local currency, shown per company and currency; never relabelled as Group EUR.",
-        multiNote: 'Each selected company keeps its own local currency; nothing is pooled or converted.',
+        singleNote: "Each company's own local currency; Group EUR is unavailable.",
+        multiNote: 'Company currencies stay separate; Group EUR is unavailable.',
       })
-      : { value: 'Not applied — only document currency is published for this report', note: groupReason };
+      : {
+        value: 'Not applied — only document currency is published for this report',
+        note: 'Group EUR unavailable; only document currency is published for this report.',
+      };
   }
   if (context === 'home') {
     if (mode === 'document') {
       return {
         value: 'Not applied — Document currency is an option inside individual reports',
-        note: groupReason,
+        note: 'Document currency is an option inside individual reports.',
       };
     }
     if (!view?.companies) {
-      return { value: 'Not applied — no company selected', note: groupReason };
+      return {
+        value: 'Not applied — no company selected',
+        note: 'No company is selected; Group EUR is unavailable.',
+      };
     }
     // A working company-currency selection is never reported as Not applied:
     // single/one-ISO selections stay "Company currency"; distinct currencies
     // are named and kept separate.
     return companyCurrencySummary(view, companies, {
-      singleNote: "The selected company's own local currency, shown per company and currency; never relabelled as Group EUR.",
-      multiNote: 'Each selected company keeps its own local currency; nothing is pooled or converted.',
+      singleNote: "Each company's own local currency; Group EUR is unavailable.",
+      multiNote: 'Company currencies stay separate; Group EUR is unavailable.',
     });
   }
-  if (mode === 'document') return { value: 'Document currency', note: groupReason };
+  if (mode === 'document') {
+    return { value: 'Document currency', note: 'Document currency stays inside supported reports.' };
+  }
   return companyCurrencySummary(view, companies, {
-    singleNote: 'Each company keeps its own local currency; nothing is pooled or converted.',
-    multiNote: 'Each company keeps its own local currency; nothing is pooled or converted.',
+    singleNote: "Each company's own local currency; Group EUR is unavailable.",
+    multiNote: 'Company currencies stay separate; Group EUR is unavailable.',
   });
 }
 
@@ -700,10 +713,11 @@ export function FilterBar({
   }
 
   function handleApply(next) {
+    const nextDraft = scopeDraftFromView(next);
     setDialogOpen(false);
     setDialogTouched(false);
-    if (controlled) onDraftChange?.(next);
-    else setDialogDraft(scopeDraftFromView(next));
+    if (controlled) onDraftChange?.(nextDraft);
+    else setDialogDraft(nextDraft);
     onApply?.(next);
     requestAnimationFrame(() => openerRef.current?.focus());
   }

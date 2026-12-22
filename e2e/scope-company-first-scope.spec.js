@@ -138,6 +138,64 @@ test('revoked saved scope during delayed myCompanies fails closed and keeps an o
   expect(dataRequests.filter((url) => /companies=all\b|companies['=,]S002|companies=S002\b/.test(url))).toEqual([]);
 });
 
+test('revoking companies refresh fails closed without replacing an open edited popover draft', async ({ page }) => {
+  let companiesCalls = 0;
+  let revoke = false;
+  await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, async (route) => {
+    companiesCalls += 1;
+    await route.fulfill({ json: { value: revoke ? [COMPANIES[0]] : COMPANIES } });
+  });
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({
+    json: { roles: ['DASH_Viewer'] },
+  }));
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+
+  // Apply S002, then move to a route with the top-bar scope popover.
+  const { bar, dialog } = await openFilters(page);
+  await dialog.getByRole('checkbox', { name: /S002/ }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(segmentValue(bar, 0)).toHaveText('S002');
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
+  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
+
+  const scopeButton = page.locator('.scope-summary');
+  await expect(scopeButton).toContainText('S002');
+  await scopeButton.click();
+  const popover = page.getByRole('dialog', { name: 'Report scope' });
+  await expect(popover).toBeVisible();
+  const s002 = popover.getByRole('checkbox', { name: /S002/ });
+  const s001 = popover.getByRole('checkbox', { name: /S001/ });
+  await expect(s002).toBeChecked();
+  await s002.uncheck();
+  await s001.check();
+  await s001.focus();
+
+  // Announce an access change; the refreshed company list no longer contains
+  // S002. The applied view fails closed, but the open edited draft and focus
+  // survive (the popover is not closed or overwritten).
+  const callsBeforeRefresh = companiesCalls;
+  revoke = true;
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('jod:access-changed')));
+  await expect.poll(() => companiesCalls).toBeGreaterThan(callsBeforeRefresh);
+  const notice = page.locator('[data-scope-restore-error="true"]');
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('no longer have access');
+  expect(await page.evaluate(() => globalThis.sessionStorage.getItem('jod-scope-v1'))).toBeNull();
+  await expect(popover).toBeVisible();
+  await expect(popover.getByRole('checkbox', { name: /S001/ })).toBeChecked();
+  await expect(popover.getByRole('checkbox', { name: /S002/ })).toHaveCount(0);
+  await expect(popover.getByRole('checkbox', { name: /S001/ })).toBeFocused();
+
+  // Closing the surviving draft shows the fail-closed applied view.
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(scopeButton).toBeFocused();
+  await expect(scopeButton).toContainText('No scope selected');
+  await expect(page.getByText('Choose a scope to continue', { exact: true })).toBeVisible();
+});
+
 test('filter dialog blocks empty and invalid dates, discards on Escape and Cancel, and applies inclusive presets', async ({ page }) => {
   await mockCompaniesAccess(page);
   await page.goto('/');
@@ -237,6 +295,8 @@ test('applied summary keeps working company currencies separate and the currency
   await expect(segmentValue(bar, 1)).toHaveText('2025-01-01 to 2025-12-31 (inclusive)');
   await expect(segmentValue(bar, 2)).toHaveText('Company currencies · 2 currencies kept separate');
   await expect(bar).not.toContainText('Not applied');
+  await expect(bar.locator('.filter-segment-button').nth(2))
+    .toHaveAttribute('title', 'Company currencies stay separate; Group EUR is unavailable.');
   await expect(page.getByRole('region', { name: 'Report filters' })).toHaveCount(1);
 
   ({ bar, dialog } = await openFilters(page));

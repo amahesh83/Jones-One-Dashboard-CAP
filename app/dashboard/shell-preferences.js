@@ -9,9 +9,8 @@ import {
   numberPreferencesFromStorageEvent, readNumberPreferences,
 } from './preferences.js';
 
-// Approved explicit identity tokens from companies/myAccess() (platform issue
-// #417 requests userKey + workspaceKey from the server):
-//   { userKey, workspaceKey }                  preferred (#417 fields)
+// Approved explicit identity tokens from companies/myAccess():
+//   { userKey, workspaceKey }                  server response shape
 //   { user: { key }, workspace: { key } }      nested host-profile variant
 // Display names, roles, e-mail labels, hostname, origin and location are never
 // used as tokens. Without both non-blank tokens the scope is null (unscoped:

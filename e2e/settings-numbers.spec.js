@@ -7,13 +7,14 @@ import { expect, test } from '@playwright/test';
 //
 // Shell scope note: the mounted Numbers & Currency card is scoped only when
 // companies/myAccess() returns explicit user and workspace tokens. The mocks
-// below return roles only, so these tests exercise the unscoped path: Save
+// below return the real myAccess shape with no person (roles, userKey null,
+// workspaceKey 'jones-one'), so these tests exercise the unscoped path: Save
 // applies in the open tab only, writes no jod-number-format key and cannot
-// persist across reloads. Explicit-token scoping, cross-screen application
-// without refetch, storage events and cross-user isolation are proven in
-// e2e/shell-prefs-company-first.spec.js. Scoped rendering/payload/isolation/
-// corrupt fallback at component level are covered by
-// test/settings-numbers-ui.test.js.
+// persist across reloads. Explicit-token scoping, reload persistence,
+// cross-screen application without refetch, storage events and cross-user
+// isolation are proven in e2e/shell-prefs-company-first.spec.js. Scoped
+// rendering/payload/isolation/corrupt fallback at component level are covered
+// by test/settings-numbers-ui.test.js.
 
 const COMPANY_FIXTURE = [
   { code: 'S001', name: 'Synthetic One' },
@@ -29,7 +30,9 @@ async function mockSettingsRoutes(page) {
   await page.route(/\/odata\/v4\/companies\/myAccess\(\)$/, (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ roles: ['DASH_Viewer', 'DASH_Analyst'] }),
+    body: JSON.stringify({
+      roles: ['DASH_Viewer', 'DASH_Analyst'], userKey: null, workspaceKey: 'jones-one',
+    }),
   }));
 }
 

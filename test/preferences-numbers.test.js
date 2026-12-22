@@ -16,10 +16,10 @@ import {
 
 const SETTINGS_SOURCE = readFileSync(new URL('../app/dashboard/settings.jsx', import.meta.url), 'utf8');
 
-const ALICE = Object.freeze({ user: 'alice@example.test', workspace: 'jod-dev.example.test' });
-const BOB = Object.freeze({ user: 'bob@example.test', workspace: 'jod-dev.example.test' });
+const ALICE = Object.freeze({ user: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', workspace: 'jones-one' });
+const BOB = Object.freeze({ user: '0f1e2d3c4b5a69788796a5b4c3d2e1f0', workspace: 'jones-one' });
 const ALICE_OTHER_WORKSPACE = Object.freeze({
-  user: 'alice@example.test', workspace: 'jod-other.example.test',
+  user: ALICE.user, workspace: 'jones-two',
 });
 
 function memoryStorage(initial = {}) {
@@ -54,11 +54,12 @@ test('defaults and scope keys are explicit and require both user and workspace',
   });
   assert.deepEqual(normalizeNumberPreferences(undefined), NUMBER_PREFERENCES_DEFAULTS);
   const key = numberPreferencesStorageKey(ALICE);
-  assert.equal(key, 'jod-number-format:v1:jod-dev.example.test:alice%40example.test');
+  assert.equal(key, `jod-number-format:v1:jones-one:${ALICE.user}`);
+  assert.equal(key.includes('@'), false);
   assert.notEqual(key, numberPreferencesStorageKey(BOB));
   assert.notEqual(key, numberPreferencesStorageKey(ALICE_OTHER_WORKSPACE));
   assert.equal(
-    numberPreferencesStorageKey({ userKey: ' Alice@Example.Test ', workspaceKey: 'JOD-DEV.example.test' }),
+    numberPreferencesStorageKey({ userKey: ` ${ALICE.user.toUpperCase()} `, workspaceKey: ' JONES-ONE ' }),
     key,
   );
   assert.equal(numberPreferencesStorageKey(null), null);
@@ -189,7 +190,7 @@ test('two users and two workspaces on one device are isolated', () => {
   assert.deepEqual(readNumberPreferences(storage, ALICE), alicePrefs);
   assert.deepEqual(readNumberPreferences(storage, BOB), bobPrefs);
   assert.deepEqual(readNumberPreferences(storage, ALICE_OTHER_WORKSPACE), otherWorkspacePrefs);
-  assert.deepEqual(readNumberPreferences(storage, { ...ALICE, user: 'carol@example.test' }),
+  assert.deepEqual(readNumberPreferences(storage, { ...ALICE, user: 'c'.repeat(32) }),
     NUMBER_PREFERENCES_DEFAULTS);
 
   assert.equal(clearNumberPreferences(storage, ALICE), true);
@@ -256,7 +257,7 @@ test('save notifies mounted subscribers once and survives blocked storage or fai
   assert.deepEqual(events[0].prefs, FULL);
   assert.equal(events[0].meta.source, 'settings');
   assert.equal(events[0].meta.written, true);
-  assert.deepEqual(events[0].meta.scope, { user: 'alice@example.test', workspace: 'jod-dev.example.test' });
+  assert.deepEqual(events[0].meta.scope, ALICE);
 
   const blocked = { setItem() { throw new Error('blocked'); } };
   const blockedSaved = saveNumberPreferences(blocked, NUMBER_PREFERENCES_DEFAULTS, ALICE);

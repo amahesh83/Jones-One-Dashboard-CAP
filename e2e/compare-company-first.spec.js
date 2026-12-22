@@ -207,10 +207,12 @@ test('Compare opens with per-measure coverage chips, mixed-basis rows and never 
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth > globalThis.innerWidth + 1)).toBe(false);
 });
 
-test('Compare withholds same-currency ranking across different bases and names the basis per row', async ({ page }) => {
+test('Compare withholds same-currency ranking across different bases and table amount sorts stay within each basis', async ({ page }) => {
   const companies = [
     { code: 'EU02', name: 'Synthetic Euro Two', currency: 'EUR' },
     { code: 'EU03', name: 'Synthetic Euro Three', currency: 'EUR' },
+    { code: 'EU04', name: 'Synthetic Euro Four', currency: 'EUR' },
+    { code: 'EU05', name: 'Synthetic Euro Five', currency: 'EUR' },
   ];
   await mockCompare(page, {
     companies,
@@ -219,14 +221,15 @@ test('Compare withholds same-currency ranking across different bases and names t
       totals: [
         { company_code: 'EU02', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '100.00', lines: 1 },
         { company_code: 'EU03', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '200.00', lines: 1 },
+        { company_code: 'EU04', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '300.00', lines: 1 },
+        { company_code: 'EU05', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '50.00', lines: 1 },
       ],
     },
-    poCompanies: [
-      { version: 7, company_code: 'EU02', date_from: '2026-01-01', date_to: '2026-01-31', po_headers: 2, po_lines: 2 },
-      { version: 7, company_code: 'EU03', date_from: '2026-01-01', date_to: '2026-01-31', po_headers: 3, po_lines: 3 },
-    ],
+    poCompanies: companies.map((company, index) => ({
+      version: 7, company_code: company.code, date_from: '2026-01-01', date_to: '2026-01-31', po_headers: index + 2, po_lines: index + 2,
+    })),
   });
-  await applyHomeScope(page, { codes: ['EU02', 'EU03'] });
+  await applyHomeScope(page, { codes: ['EU02', 'EU03', 'EU04', 'EU05'] });
   await openCompare(page);
   const finance = page.getByRole('region', { name: 'Financials', exact: true });
   await expect(finance.locator('.jo-rank')).toHaveCount(0);
@@ -235,10 +238,57 @@ test('Compare withholds same-currency ranking across different bases and names t
   const table = finance.getByRole('region', { name: 'Company financials' });
   await expect(table.getByRole('row', { name: /EU02/ })).toContainText('EUR 100.00');
   await expect(table.getByRole('row', { name: /EU02/ })).toContainText('Local basis');
+  await expect(table.getByRole('row', { name: /EU04/ })).toContainText('EUR 300.00');
   await expect(table.getByRole('row', { name: /EU03/ })).toContainText('EUR 200.00');
   await expect(table.getByRole('row', { name: /EU03/ })).toContainText('Document basis');
+
+  const rowCodes = () => table.locator('tbody tr').evaluateAll((rows) => rows.map((row) => row.dataset.companyCode));
+  const sortButton = table.getByRole('button', { name: /^Invoiced · PO/ });
+  // Ascending: Local group first (EU02 100, EU04 300), then Document (EU05 50, EU03 200).
+  await sortButton.click();
+  expect(await rowCodes()).toEqual(['EU02', 'EU04', 'EU05', 'EU03']);
+  await expect(finance.locator('[data-sort-basis="mixed"]')).toBeVisible();
+  await expect(finance.locator('[data-sort-basis="mixed"]')).toContainText('not ranked or interleaved together');
+  // Descending: still grouped by basis (EU04, EU02 then EU03, EU05), never interleaved.
+  await sortButton.click();
+  expect(await rowCodes()).toEqual(['EU04', 'EU02', 'EU03', 'EU05']);
+  await expect(finance.locator('[data-sort-basis="mixed"]')).toBeVisible();
+
   // Mixed bases are not combined into an overall rate on Compare.
   await expect(page.locator('.compare-page').getByText('25.0%')).toHaveCount(0);
+});
+
+test('Compare table amount sort still orders rows within one basis with missing values last', async ({ page }) => {
+  const companies = [
+    { code: 'EU02', name: 'Synthetic Euro Two', currency: 'EUR' },
+    { code: 'EU03', name: 'Synthetic Euro Three', currency: 'EUR' },
+  ];
+  await mockCompare(page, {
+    companies,
+    summary: {
+      readiness: 'ready', version: 42, covered_from: '2026-01-01', covered_to: '2026-01-31', not_published: [],
+      totals: [
+        { company_code: 'EU02', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '100.00', lines: 1 },
+        { company_code: 'EU03', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '300.00', lines: 1 },
+      ],
+    },
+    poCompanies: [
+      { version: 8, company_code: 'EU02', date_from: '2026-01-01', date_to: '2026-01-31', po_headers: 1, po_lines: 1 },
+      { version: 8, company_code: 'EU03', date_from: '2026-01-01', date_to: '2026-01-31', po_headers: 2, po_lines: 2 },
+    ],
+  });
+  await applyHomeScope(page, { codes: ['EU02', 'EU03'] });
+  await openCompare(page);
+  const finance = page.getByRole('region', { name: 'Financials', exact: true });
+  const table = finance.getByRole('region', { name: 'Company financials' });
+  const rowCodes = () => table.locator('tbody tr').evaluateAll((rows) => rows.map((row) => row.dataset.companyCode));
+  const sortButton = table.getByRole('button', { name: /^Invoiced · PO/ });
+  await expect(finance.locator('[data-sort-basis="mixed"]')).toHaveCount(0);
+  await sortButton.click();
+  expect(await rowCodes()).toEqual(['EU02', 'EU03']);
+  await sortButton.click();
+  expect(await rowCodes()).toEqual(['EU03', 'EU02']);
+  await expect(finance.locator('[data-sort-basis="mixed"]')).toHaveCount(0);
 });
 
 test('Compare keeps ISO currencies separate and a late old-scope response never overwrites the new scope', async ({ page }) => {

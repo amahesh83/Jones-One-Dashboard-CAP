@@ -25,6 +25,8 @@ import {
   orderVolumeModel,
   performanceRows,
   poCountsCoverage,
+  sortCompanyTableRows,
+  tableSortMixesBases,
   topSupplier,
 } from '../app/dashboard/compare-model.js';
 
@@ -233,6 +235,42 @@ test('per-measure coverage chips report each measure on its own and never an ove
   assert.match(byKey.po.detail, /Published zero PO counts: IE01/);
   assert.equal(chips.chips.some((chip) => /^Complete$/i.test(chip.statusLabel)), false);
   assert.equal(chips.refreshRequired, false);
+});
+
+test('table amount sorts group by basis and never interleave mixed Local/Document rows, while same-basis sort still works', () => {
+  const mixed = [
+    { code: 'EU02', invoicedBasis: 'LOCAL', invoicedPoValue: '100.00' },
+    { code: 'EU03', invoicedBasis: 'DOCUMENT', invoicedPoValue: '200.00' },
+    { code: 'EU04', invoicedBasis: 'LOCAL', invoicedPoValue: '300.00' },
+    { code: 'EU05', invoicedBasis: 'DOCUMENT', invoicedPoValue: '50.00' },
+    { code: 'EU06', invoicedBasis: null, invoicedPoValue: null },
+  ];
+  assert.equal(tableSortMixesBases(mixed, 'invPo'), true);
+  assert.equal(tableSortMixesBases(mixed, 'name'), false);
+  // Descending sorts inside Local (EU04 300, EU02 100), then Document
+  // (EU03 200, EU05 50), then the row with no basis; bases stay contiguous.
+  const desc = sortCompanyTableRows(mixed, { key: 'invPo', dir: 'desc' });
+  assert.deepEqual(desc.map((row) => row.code), ['EU04', 'EU02', 'EU03', 'EU05', 'EU06']);
+  assert.deepEqual(desc.map((row) => row.invoicedBasis), ['LOCAL', 'LOCAL', 'DOCUMENT', 'DOCUMENT', null]);
+  // Ascending reverses within each group only; it never interleaves bases.
+  const asc = sortCompanyTableRows(mixed, { key: 'invPo', dir: 'asc' });
+  assert.deepEqual(asc.map((row) => row.code), ['EU02', 'EU04', 'EU05', 'EU03', 'EU06']);
+  assert.deepEqual(asc.map((row) => row.invoicedBasis), ['LOCAL', 'LOCAL', 'DOCUMENT', 'DOCUMENT', null]);
+  // Counts and names are not monetary basis columns, so their sort is unaffected.
+  assert.deepEqual(sortCompanyTableRows(mixed, { key: 'name', dir: 'asc' }).map((row) => row.code),
+    ['EU02', 'EU03', 'EU04', 'EU05', 'EU06']);
+
+  const sameBasis = [
+    { code: 'EU02', invoicedBasis: 'LOCAL', invoicedPoValue: '100.00' },
+    { code: 'EU03', invoicedBasis: 'LOCAL', invoicedPoValue: '300.00' },
+    { code: 'EU04', invoicedBasis: 'LOCAL', invoicedPoValue: null },
+    { code: 'EU05', invoicedBasis: 'LOCAL', invoicedPoValue: '200.00' },
+  ];
+  assert.equal(tableSortMixesBases(sameBasis, 'invPo'), false);
+  assert.deepEqual(sortCompanyTableRows(sameBasis, { key: 'invPo', dir: 'desc' }).map((row) => row.code),
+    ['EU03', 'EU05', 'EU02', 'EU04']);
+  assert.deepEqual(sortCompanyTableRows(sameBasis, { key: 'invPo', dir: 'asc' }).map((row) => row.code),
+    ['EU02', 'EU05', 'EU03', 'EU04']);
 });
 
 test('activityModel chooses the basis per company so DOCUMENT months are not dropped', () => {

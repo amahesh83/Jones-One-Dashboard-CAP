@@ -16,7 +16,7 @@ import {
   formatCountDisplay, formatMoneyResult, formatRateDisplay,
   invoiceCounts, isUnpublishedError, isVersionError, maxExactMagnitude, measureCoverage,
   noPoIndicator, originLabel, parseExact, publicationSourceLabel, ratioPercent, rowsForCompany,
-  scopeSummary, sliceHashForInvoiced, topSupplier,
+  scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, tableSortMixesBases, topSupplier,
 } from './compare-model.js';
 import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
 import {
@@ -447,49 +447,6 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
 }
 
 // --- Financials ------------------------------------------------------------
-function exactCompare(left, right) {
-  const a = parseExact(typeof left === 'string' ? left : null);
-  const b = parseExact(typeof right === 'string' ? right : null);
-  if (!a || !b) return 0;
-  const scale = Math.max(a.scale, b.scale);
-  const na = (a.negative ? -a.magnitude : a.magnitude) * 10n ** BigInt(scale - a.scale);
-  const nb = (b.negative ? -b.magnitude : b.magnitude) * 10n ** BigInt(scale - b.scale);
-  return na === nb ? 0 : na > nb ? 1 : -1;
-}
-
-function compareSortValue(left, right, key) {
-  if (key === 'name') return String(left ?? '').localeCompare(String(right ?? ''));
-  if (typeof left === 'bigint' && typeof right === 'bigint') return left === right ? 0 : left > right ? 1 : -1;
-  if (typeof left === 'string' && typeof right === 'string') return exactCompare(left, right);
-  return 0;
-}
-
-function sortCompanyRows(rows, sort) {
-  const pick = (row) => {
-    switch (sort.key) {
-      case 'po': return row.poCount;
-      case 'invPo': return row.invoicedPoValue;
-      case 'invNonPo': return row.invoicedNonPoValue;
-      case 'paid': return row.paidValue;
-      case 'committed': return row.committedValue;
-      case 'open': return row.openValue;
-      default: return row.name || row.code;
-    }
-  };
-  return [...rows].sort((left, right) => {
-    const a = pick(left);
-    const b = pick(right);
-    if (a === null || a === undefined) {
-      if (b === null || b === undefined) return left.code.localeCompare(right.code);
-      return 1;
-    }
-    if (b === null || b === undefined) return -1;
-    const compared = compareSortValue(a, b, sort.key);
-    if (compared !== 0) return sort.dir === 'asc' ? compared : -compared;
-    return left.code.localeCompare(right.code);
-  });
-}
-
 function figureText(figures) {
   if (!Array.isArray(figures) || figures.length === 0) return '—';
   return figures.map((figure) => figure.text).join(' · ');
@@ -521,7 +478,9 @@ export function CompanyAmountsTable({
   rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency', currency = null,
 }) {
   const [sort, setSort] = useState({ key: 'name', dir: 'asc' });
-  const sorted = sortable ? sortCompanyRows(rows, sort) : rows;
+  const list = Array.isArray(rows) ? rows : [];
+  const sorted = sortable ? sortCompanyTableRows(list, sort) : list;
+  const mixedSort = sortable && tableSortMixesBases(list, sort.key);
   const toggleSort = (key) => setSort((current) => ({
     key,
     dir: current.key === key && current.dir === 'asc' ? 'desc' : 'asc',
@@ -529,9 +488,11 @@ export function CompanyAmountsTable({
   const header = (key, label) => {
     if (!sortable) return <th scope="col" key={key}>{label}</th>;
     const active = sort.key === key;
+    const mixedForKey = tableSortMixesBases(list, key);
     return (
       <th scope="col" key={key} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-        <button type="button" className="jo-sortbtn" onClick={() => toggleSort(key)}>
+        <button type="button" className="jo-sortbtn" onClick={() => toggleSort(key)}
+          title={mixedForKey ? 'Sorts within each basis group; Local and Document amounts are not ranked or interleaved together.' : undefined}>
           {label} {active ? (sort.dir === 'asc' ? '▴' : '▾') : ''}
         </button>
       </th>
@@ -544,8 +505,9 @@ export function CompanyAmountsTable({
     event.currentTarget.scrollLeft += event.key === 'ArrowRight' ? step : -step;
   };
   return (
-    <div className="jo-table-wrap jo-space" role="region" aria-label={regionLabel} tabIndex="0" onKeyDown={scrollTable}>
-      <table className="jo-table jo-company-table" data-basis-labelled="true">
+    <>
+      <div className="jo-table-wrap jo-space" role="region" aria-label={regionLabel} tabIndex="0" onKeyDown={scrollTable}>
+        <table className="jo-table jo-company-table" data-basis-labelled="true">
         <caption className="visually-hidden">
           Company amounts in each company’s own code currency{currency ? `, showing ${currency} companies selected by the ISO currency chip` : ''}; no total row and no combined total across currencies. Each measure names its Local or Document basis; the coverage column checks only PO counts and Invoiced, never Paid, Committed or Open commitment.
         </caption>
@@ -567,7 +529,7 @@ export function CompanyAmountsTable({
               code: row.code, name: row.name, currency: row.currency, nameWithheld: row.nameWithheld,
             };
             return (
-              <tr key={row.code}>
+              <tr key={row.code} data-company-code={row.code}>
                 <th scope="row">
                   <IdentityButton company={company} onClick={() => onOpenCompany?.(company)}
                     label={`Open company details for ${row.code}`} />
@@ -595,8 +557,15 @@ export function CompanyAmountsTable({
             );
           })}
         </tbody>
-      </table>
-    </div>
+        </table>
+      </div>
+      {mixedSort && (
+        <p className="jo-note jo-space" role="note" data-sort-basis="mixed">
+          Sorting is applied within each basis group (Local, then Document); amounts on different bases are not ranked or
+          interleaved together.
+        </p>
+      )}
+    </>
   );
 }
 

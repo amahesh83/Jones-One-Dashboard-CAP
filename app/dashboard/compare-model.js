@@ -199,6 +199,93 @@ export function compareDescThenCode(leftValue, rightValue, leftCode, rightCode) 
   return String(leftCode ?? '').localeCompare(String(rightCode ?? ''));
 }
 
+// --- company comparison table sorting -------------------------------------
+
+// Columns whose value is a monetary amount on a Local or Document basis. A
+// single ISO group can still mix bases across companies; amount sorts must
+// never interleave or rank those rows together.
+export const TABLE_AMOUNT_BASIS_FIELDS = Object.freeze({
+  invPo: 'invoicedBasis',
+  invNonPo: 'invoicedBasis',
+  paid: 'paidBasis',
+  committed: 'committedBasis',
+  open: 'openBasis',
+});
+
+export function tableSortBasis(row, key) {
+  const field = TABLE_AMOUNT_BASIS_FIELDS[key];
+  if (!field) return null;
+  const basis = row?.[field];
+  return basis === 'LOCAL' || basis === 'DOCUMENT' ? basis : null;
+}
+
+export function tableSortMixesBases(rows, key) {
+  if (!Object.hasOwn(TABLE_AMOUNT_BASIS_FIELDS, key)) return false;
+  const bases = new Set((Array.isArray(rows) ? rows : []).map((row) => tableSortBasis(row, key)).filter(Boolean));
+  return bases.size > 1;
+}
+
+function compareTableSortValue(left, right, key) {
+  if (key === 'name') return String(left ?? '').localeCompare(String(right ?? ''));
+  if (typeof left === 'bigint' && typeof right === 'bigint') return left === right ? 0 : left > right ? 1 : -1;
+  if (typeof left === 'string' && typeof right === 'string') {
+    const a = parseExact(left);
+    const b = parseExact(right);
+    if (!a || !b) return 0;
+    const scale = Math.max(a.scale, b.scale);
+    const na = (a.negative ? -a.magnitude : a.magnitude) * 10n ** BigInt(scale - a.scale);
+    const nb = (b.negative ? -b.magnitude : b.magnitude) * 10n ** BigInt(scale - b.scale);
+    return na === nb ? 0 : na > nb ? 1 : -1;
+  }
+  return 0;
+}
+
+function tableSortValue(row, key) {
+  switch (key) {
+    case 'po': return row.poCount;
+    case 'invPo': return row.invoicedPoValue;
+    case 'invNonPo': return row.invoicedNonPoValue;
+    case 'paid': return row.paidValue;
+    case 'committed': return row.committedValue;
+    case 'open': return row.openValue;
+    default: return row.name || row.code;
+  }
+}
+
+// Sort a company table within one compatible basis. For a monetary column the
+// visible ISO group may contain Local and Document rows; those are grouped
+// (Local, then Document, then any with no basis) and sorted inside each group,
+// so rows from different bases are never interleaved or ranked together.
+// Same-basis rows sort by the exact value; missing values stay last and ties
+// stay stable by company code.
+export function sortCompanyTableRows(rows, sort) {
+  const list = Array.isArray(rows) ? rows.slice() : [];
+  const key = typeof sort?.key === 'string' && sort.key ? sort.key : 'name';
+  const dir = sort?.dir === 'desc' ? 'desc' : 'asc';
+  const sortSubset = (subset) => subset.slice().sort((left, right) => {
+    const a = tableSortValue(left, key);
+    const b = tableSortValue(right, key);
+    if (a === null || a === undefined) {
+      if (b === null || b === undefined) return String(left.code ?? '').localeCompare(String(right.code ?? ''));
+      return 1;
+    }
+    if (b === null || b === undefined) return -1;
+    const compared = compareTableSortValue(a, b, key);
+    if (compared !== 0) return dir === 'asc' ? compared : -compared;
+    return String(left.code ?? '').localeCompare(String(right.code ?? ''));
+  });
+  if (!tableSortMixesBases(list, key)) return sortSubset(list);
+  const groups = new Map();
+  for (const row of list) {
+    const groupKey = tableSortBasis(row, key) ?? '';
+    if (!groups.has(groupKey)) groups.set(groupKey, []);
+    groups.get(groupKey).push(row);
+  }
+  const rank = (basis) => (basis === 'LOCAL' ? 0 : basis === 'DOCUMENT' ? 1 : 2);
+  const orderedKeys = [...groups.keys()].sort((left, right) => rank(left) - rank(right) || left.localeCompare(right));
+  return orderedKeys.flatMap((groupKey) => sortSubset(groups.get(groupKey)));
+}
+
 // --- company identity and currency groups ----------------------------------
 
 function inferLocalCurrency(code, summaries, fiscalRows) {

@@ -10,7 +10,7 @@ import {
 } from './number-format.js';
 import { normalizeNumberPreferences } from './preferences.js';
 import {
-  activityModel, canonicalCodes, countOf, invoiceCounts, isUnpublishedError, isVersionError,
+  activityModel, canonicalCodes, countOf, isUnpublishedError, isVersionError,
 } from './compare-model.js';
 import { fiscalPeriodMonth, monthLabel, monthWithinRange } from './home-drill.js';
 
@@ -550,6 +550,62 @@ export function buildMonthCompanyCounts({ fiscalState, selectedCodes = null, bas
 
 // --- Invoice origin composition --------------------------------------------
 
+// Per-company invoice-origin line counts. Each company chooses LOCAL when it
+// has LOCAL rows for its own code currency (DOCUMENT otherwise), matching the
+// company table selection. A global basis choice would silently drop an
+// AE01-style DOCUMENT-only company when another company publishes LOCAL rows.
+function invoiceOriginCounts(data, companies = [], wanted = null) {
+  const list = Array.isArray(companies) ? companies.slice() : [];
+  if (list.length === 0) {
+    const codes = [...new Set((Array.isArray(data?.totals) ? data.totals : [])
+      .map((row) => row?.company_code)
+      .filter((code) => typeof code === 'string' && code))];
+    for (const code of codes) list.push({ code, currency: null });
+  }
+  const seen = new Set();
+  const selectedList = list.filter((company) => {
+    const code = company?.code;
+    if (!code || seen.has(code)) return false;
+    if (wanted && !wanted.has(code)) return false;
+    seen.add(code);
+    return true;
+  });
+  let po = 0n;
+  let nonPo = 0n;
+  let other = 0n;
+  let hasRows = false;
+  let anyRows = false;
+  let invalid = false;
+  let reason = '';
+  const bases = new Set();
+  for (const company of selectedList) {
+    const selected = summaryRowsForCompany(data, company);
+    if (selected.ambiguous) {
+      invalid = true;
+      reason = `Published invoice origin counts use more than one currency for ${company.code}; the invoice mix is not shown.`;
+      continue;
+    }
+    if (selected.rows.length === 0) continue;
+    hasRows = true;
+    if (selected.basis) bases.add(selected.basis);
+    for (const row of selected.rows) {
+      const lines = countOf(row.lines);
+      if (lines === null) {
+        invalid = true;
+        reason = 'Published invoice origin counts are incomplete; the invoice mix is not shown.';
+        continue;
+      }
+      anyRows = true;
+      if (row.origin === 'PO') po += lines;
+      else if (row.origin === 'NON_PO') nonPo += lines;
+      else other += lines;
+    }
+  }
+  const basisList = [...bases].sort();
+  const basis = basisList.length === 0 ? null : basisList.length === 1 ? basisList[0] : 'MIXED';
+  return { invalid, reason, hasRows, anyRows, po, nonPo, other, basis };
+}
+
 // Invoice mix ring model from the published Invoiced summary counts. The ring
 // is only offered when authorised origin counts exist and add to a positive
 // denominator; unresolved origins stay outside the share and are labelled.
@@ -573,28 +629,20 @@ export function buildInvoiceMixModel({ invoicedState, companies = [] } = {}) {
       missing: notPublished,
     };
   }
-  const counts = invoiceCounts(data);
-  if (counts.invalid || (!counts.basis && counts.hasRows)) {
+  const counts = invoiceOriginCounts(data, companies, wanted);
+  if (counts.invalid) {
     return {
       state: 'unsupported',
-      reason: 'Published invoice origin counts are incomplete; the invoice mix is not shown.',
+      reason: counts.reason || 'Published invoice origin counts are incomplete; the invoice mix is not shown.',
       missing: notPublished,
     };
   }
-  if (!counts.basis || counts.byCompany.size === 0 || data.readiness === 'no-data') {
+  if (!counts.basis || !counts.hasRows || data.readiness === 'no-data') {
     return { state: 'empty', reason: 'No invoice lines are published for this selection.', missing: notPublished };
   }
-  const entries = [...counts.byCompany.values()].filter((entry) => !wanted || wanted.has(entry.code));
-  if (entries.length === 0) {
+  const { po, nonPo, other } = counts;
+  if (!counts.anyRows) {
     return { state: 'empty', reason: 'No invoice lines are published for the selected companies.', missing: notPublished };
-  }
-  let po = 0n;
-  let nonPo = 0n;
-  let other = 0n;
-  for (const entry of entries) {
-    po += entry.po;
-    nonPo += entry.nonPo;
-    other += entry.other;
   }
   const resolved = po + nonPo;
   if (resolved === 0n) {
@@ -879,12 +927,6 @@ export function invoicedDrillHash({ company = '', month = '', basis = '', curren
   return serialized
     ? `#/report/invoiced/rows?slice=${encodeURIComponent(serialized)}`
     : '#/report/invoiced';
-}
-
-export function reportHash(report, company = '') {
-  if (report === 'committed') return '#/report/committed';
-  if (report === 'open-commitment' || report === 'openCommitment') return '#/report/open-commitment';
-  return invoicedDrillHash({ company });
 }
 
 export { monthLabel, monthWithinRange };

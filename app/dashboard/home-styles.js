@@ -381,4 +381,9 @@ export default `
   .home-cf-controls { gap: 8px; }
   .home-cf .cf-detail-trend .cf-plot { padding-left: 36px; }
 }
+@container (max-width: 850px) {
+  .home-cf .cf-company-table tr.cf-co { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .home-cf .cf-company-table tr.cf-co td { min-width: 0; }
+  .home-cf .cf-company-table tr.cf-co .cf-badge { white-space: normal; overflow-wrap: anywhere; }
+}
 `;

@@ -7,7 +7,7 @@ import {
   addExactDecimals, appliedSummary, buildAmountTrendModel, buildCompanyRows,
   buildCountTrendModel, buildInvoiceMixModel, buildMeasureCell, buildMonthCompanyCounts,
   chartFocus, companyCoverage, createFormatters, defaultHomeUiState, invoicedDrillHash,
-  monthSlots, reconcileHomeUiState, reportHash, resolveNumberPreferences,
+  monthSlots, reconcileHomeUiState, resolveNumberPreferences,
   shortMonthLabel, sourceFailureState, sumCountValues, summaryRowsForCompany,
 } from '../app/dashboard/home-company-first.js';
 
@@ -372,6 +372,27 @@ test('buildInvoiceMixModel offers a ring only when PO and No PO counts sum to a 
   assert.match(wrongPeriod.reason, /outside the published period/i);
 });
 
+test('buildInvoiceMixModel keeps an AE01 DOCUMENT-only company when another company publishes LOCAL rows', () => {
+  const data = summaryData([
+    measure({ company_code: 'S001', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '10.00', lines: 3 }),
+    measure({ company_code: 'S001', basis: 'DOCUMENT', currency: 'USD', origin: 'PO', total: '12.00', lines: 9 }),
+    measure({ company_code: 'AE01', basis: 'DOCUMENT', currency: 'AED', origin: 'NON_PO', total: '20.00', lines: 4 }),
+  ]);
+  const model = buildInvoiceMixModel({
+    invoicedState: readyState(data),
+    companies: [company('S001'), company('AE01', { currency: 'AED' })],
+  });
+  assert.equal(model.state, 'ready');
+  assert.equal(model.basis, 'MIXED');
+  assert.deepEqual(model.parts, [
+    { key: 'po', label: 'PO linked', value: '3' },
+    { key: 'nonpo', label: 'No PO', value: '4' },
+  ]);
+  assert.equal(model.denominator, '7');
+  assert.equal(model.counts.po, '3');
+  assert.equal(model.counts.nonPo, '4');
+});
+
 test('appliedSummary reports applied scope, currency count, reporting count and partial coverage truthfully', () => {
   const companies = [company('S001'), company('S002', { currency: 'AED' })];
   const loading = appliedSummary({
@@ -468,9 +489,6 @@ test('drill hashes carry only validated identifiers and never business names or 
     company: 'Synthetic Company Name', month: '2026-13', basis: 'OTHER', currency: 'not-iso',
   });
   assert.equal(unsafe, '#/report/invoiced');
-  assert.equal(reportHash('committed', 'S001'), '#/report/committed');
-  assert.equal(reportHash('open-commitment'), '#/report/open-commitment');
-  assert.equal(reportHash('invoiced', 'S001'), '#/report/invoiced/rows?slice=company%3DS001');
 });
 
 test('sourceFailureState maps loading, unpublished, version and generic errors', () => {

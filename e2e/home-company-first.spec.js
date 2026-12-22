@@ -319,8 +319,8 @@ test('company breakdown expands with keyboard, shows source truth/actions and re
   await expect(detail).toContainText('EUR 60.00');
   await expect(detail.getByRole('button', { name: /Focus chart on IE01/ })).toBeVisible();
   await expect(detail.getByRole('link', { name: /View report \(Invoiced\) for IE01/ })).toBeVisible();
-  await expect(detail.getByRole('link', { name: /Committed report/ })).toBeVisible();
-  await expect(detail.getByRole('link', { name: /Open Commitment report/ })).toBeVisible();
+  await expect(detail.getByRole('link', { name: /Committed report \(applied scope\)/ })).toBeVisible();
+  await expect(detail.getByRole('link', { name: /Open commitment report \(applied scope\)/ })).toBeVisible();
   await expect(detail.getByRole('region', { name: /Invoice trend for IE01/ })).toBeVisible();
 
   // Expand all / Collapse all acts on visible matching rows with explicit count.
@@ -406,7 +406,8 @@ test('expanded company drills to Committed and Open Commitment and Back restores
   const toggleAE = page.locator('#home-cf-row-AE01');
   await toggleAE.click();
   await expect(toggleAE).toHaveAttribute('aria-expanded', 'true');
-  const committedLink = page.getByRole('link', { name: /Committed report/ });
+  const committedLink = page.getByRole('link', { name: /Committed report \(applied scope\)/ });
+  await expect(committedLink).toHaveText(/applied scope/);
   await committedLink.click();
   await expect(page.getByRole('heading', { name: 'Committed', exact: true, level: 1 })).toBeVisible();
   expect(await page.evaluate(() => globalThis.location.hash)).toContain('#/report/committed');
@@ -416,7 +417,8 @@ test('expanded company drills to Committed and Open Commitment and Back restores
   await expect(page.locator('#home-cf-row-AE01')).toHaveAttribute('aria-expanded', 'true');
   await expect(appliedScope(page)).toContainText('2 companies selected · IE01, AE01');
 
-  const openLink = page.getByRole('link', { name: /Open Commitment report/ });
+  const openLink = page.getByRole('link', { name: /Open commitment report \(applied scope\)/ });
+  await expect(openLink).toHaveText(/applied scope/);
   await openLink.click();
   await expect(page.getByRole('heading', { name: 'Open Commitment', exact: true, level: 1 })).toBeVisible();
   expect(await page.evaluate(() => globalThis.location.hash)).toContain('#/report/open-commitment');

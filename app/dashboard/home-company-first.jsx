@@ -200,19 +200,19 @@ function renderCompanyDetail(row, helpers, formatters) {
             className="cf-link"
             href="#/report/committed"
             data-home-company-report-kind="committed"
-            aria-label={`Open Committed report for the applied scope at ${code}${name ? ` ${name}` : ''}`}
+            aria-label={`Committed report (applied scope) for ${code}${name ? ` ${name}` : ''}`}
             onClick={reportClick('committed')}
           >
-            Committed report
+            Committed report (applied scope)
           </a>
           <a
             className="cf-link"
             href="#/report/open-commitment"
             data-home-company-report-kind="open-commitment"
-            aria-label={`Open Open Commitment report for the applied scope at ${code}${name ? ` ${name}` : ''}`}
+            aria-label={`Open commitment report (applied scope) for ${code}${name ? ` ${name}` : ''}`}
             onClick={reportClick('open-commitment')}
           >
-            Open commitment report
+            Open commitment report (applied scope)
           </a>
         </div>
       </div>
@@ -438,7 +438,10 @@ export function CompanyFirstHome({
     [states.invoiced, companies],
   );
   const mixModel = useMemo(() => {
-    const basisText = mixRaw.basis === 'LOCAL' ? 'Local basis' : mixRaw.basis === 'DOCUMENT' ? 'Document basis' : '';
+    const basisText = mixRaw.basis === 'LOCAL' ? 'Local basis'
+      : mixRaw.basis === 'DOCUMENT' ? 'Document basis'
+        : mixRaw.basis === 'MIXED' ? 'Local or document basis per company'
+          : '';
     const versionText = mixRaw.version !== undefined && mixRaw.version !== null ? `Invoiced version ${mixRaw.version}` : '';
     const coverage = [basisText, versionText].filter(Boolean).join(' · ');
     const base = {

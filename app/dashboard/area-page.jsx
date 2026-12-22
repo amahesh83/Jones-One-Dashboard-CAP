@@ -22,7 +22,7 @@ import { sortRecords } from './sort-utils.js';
 import { upcoming } from './upcoming.jsx';
 import { CompanyFirstSurface, CompanyHierarchy } from './company-first/index.js';
 import {
-  allocationCoverageRows, allocationPanelState, allocationSummaryRows, areaPartialNotice,
+  allocationCoverageRows, allocationSummaryRows, areaPartialNotice,
   collectAreaCurrencies, createAreaFormat, currencyCountLabel, parseCompanyCodes,
   procurementCompanyRows, procurementTableState, reportedCompanyCount,
 } from './area-company-first.js';
@@ -1270,6 +1270,9 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
           extraNote={ageingMeta?.asOf ? `Business-date snapshot ${ageingMeta.asOf} · published 91+ bucket from PO document date, not a missed delivery date.` : 'Published 91+ bucket from PO document date, not a missed delivery date.'} />
       </section>
 
+      {/* The Currency column identifies each company's ISO; amounts still keep
+          the shared formatter's ISO prefix so every cell remains self-describing
+          in mixed-currency tables and in copied/screen-reader text. */}
       <CompanyHierarchy
         mode="procurement"
         title="Purchase commitments"

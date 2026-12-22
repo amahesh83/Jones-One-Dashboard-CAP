@@ -23,7 +23,7 @@ async function buildLargeGroup() {
   const extra = Array.from({ length: EXTRA_KEYS }, (_, index) => ({
     load_id, source: 'synthetic', MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001',
     DPNRS: String(100 + index).padStart(4, '0'), DPCPT: 'G', SHKZG: index % 2 === 0 ? 'H' : 'S',
-    SP_GL_IND: 'K', CURRENCY: 'EUR', AMT_DOCCUR_NET: '0.01',
+    SP_GL_IND: 'K', CURRENCY: 'EUR', AMT_DOCCUR_NET: '0.01', AMT_DOCCUR_GROSS: '0.02',
   }));
   await db.run(cds.ql.INSERT.into('jod.raw.SAPPCE_TDPC21').entries(extra));
   const source_counts = [{ ...baseCounts, segment_rows: 16 + extra.length }];

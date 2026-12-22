@@ -105,7 +105,8 @@ export type DpcChainAmount = {
 };
 export type DpcGroup = { basis: 'DOCUMENT'; company: string; currency: string; certified_period: string; certified_running_total: string;
   awaiting_release: string; released: string; payable: string; retention_held: string; paid: string; still_to_pay: string; contributing_row_keys: string[];
-  reconciliation: { verdict: 'reconciled' | 'mismatch' | 'not_available'; awaiting_release: DpcControlCheck; retention_held: DpcControlCheck } };
+  reconciliation: { verdict: 'reconciled' | 'mismatch' | 'not_available'; awaiting_release: DpcControlCheck; retention_held: DpcControlCheck };
+  gross_reconciliation: { verdict: 'reconciled' | 'mismatch' | 'not_available'; awaiting_release: DpcControlCheck; retention_held: DpcControlCheck } };
 export type DpcControlCheck = { ledger: string; control: string | null; difference: string | null; verdict: 'reconciled' | 'mismatch' | 'not_available' };
 
 function required(row: Row, field: string): string {
@@ -127,14 +128,15 @@ function isoDay(value: string): string {
 }
 function add(target: Amounts, key: keyof Amounts, value: Decimal): void { target[key] = addDecimal(target[key], value); }
 function fmt(value: Decimal): string { return toFixedDecimal(value, value.scale); }
-function signed(row: Row): Decimal {
-  const amount = parseDecimal(required(row, 'AMT_DOCCUR_NET'));
+function signedField(row: Row, field: 'AMT_DOCCUR_NET' | 'AMT_DOCCUR_GROSS'): Decimal {
+  const amount = parseDecimal(required(row, field));
   const key = row.SHKZG?.trim() ?? '';
   if (key === 'H') return amount;
   if (key === 'S') return subtractDecimal(ZERO, amount);
   // Blank included: a broken extract is an unknown code, never a silent zero (§9 DQ-13).
   throw new DpcUnknownCodeError('SHKZG', key, row);
 }
+function signed(row: Row): Decimal { return signedField(row, 'AMT_DOCCUR_NET'); }
 function windowContains(date: string, window: Window): boolean {
   const from = isoDay(window.from); const through = isoDay(window.through);
   if (from > through) throw new Error('Down-payment window start is after its end');
@@ -152,11 +154,14 @@ function indexDocuments(documents: Row[]): Map<string, Row> {
   return index;
 }
 
-type Counted = { row_key: string; company: string; currency: string; measure: keyof Amounts; amount: string; day: string };
+type GrossAmounts = { awaiting_release: Decimal; retention_held: Decimal };
+type Counted = { row_key: string; company: string; currency: string; measure: keyof Amounts; amount: string;
+  gross_amount?: string; day: string };
 type Run = {
-  amounts: Map<string, Amounts>; keys: Map<string, Set<string>>; flags: Map<string, Set<string>>; breaks: Set<string>;
+  amounts: Map<string, Amounts>; gross: Map<string, GrossAmounts>; keys: Map<string, Set<string>>; flags: Map<string, Set<string>>; breaks: Set<string>;
   counted: Map<string, Counted[]>; skipped: { company: string; row_key: string; reason: string; code?: string }[];
 };
+function zeroGross(): GrossAmounts { return { awaiting_release: ZERO, retention_held: ZERO }; }
 function deriveRun(chains: Chain[], documents: Row[], segments: Row[], window: Window): Run {
   const chainIndex = new Map<string, Chain>();
   for (const chain of chains) {
@@ -164,7 +169,8 @@ function deriveRun(chains: Chain[], documents: Row[], segments: Row[], window: W
     chainIndex.set(`${chain.BUKRS}/${chain.DPCNR}`, chain);
   }
   const docIndex = indexDocuments(documents);
-  const buckets = new Map<string, Amounts>(); const keys = new Map<string, Set<string>>(); const flags = new Map<string, Set<string>>();
+  const buckets = new Map<string, Amounts>(); const grossBuckets = new Map<string, GrossAmounts>();
+  const keys = new Map<string, Set<string>>(); const flags = new Map<string, Set<string>>();
   const counted = new Map<string, Counted[]>();
   const skipped: Run['skipped'] = [];
   for (const row of segments) {
@@ -187,8 +193,16 @@ function deriveRun(chains: Chain[], documents: Row[], segments: Row[], window: W
     const bucket = buckets.get(bucketKey)!;
     const amount = signed(row); const delta = measure === 'paid' ? subtractDecimal(ZERO, amount) : amount;
     add(bucket, measure, delta); keys.get(bucketKey)!.add(key);
+    let grossDelta: Decimal | undefined;
+    if (measure === 'awaiting_release' || measure === 'retention_held') {
+      grossDelta = signedField(row, 'AMT_DOCCUR_GROSS');
+      if (!grossBuckets.has(bucketKey)) grossBuckets.set(bucketKey, zeroGross());
+      const grossBucket = grossBuckets.get(bucketKey)!;
+      grossBucket[measure] = addDecimal(grossBucket[measure], grossDelta);
+    }
     const events = counted.get(bucketKey) ?? [];
-    events.push({ row_key: key, company, currency, measure, amount: fmt(delta), day: date });
+    events.push({ row_key: key, company, currency, measure, amount: fmt(delta),
+      ...(grossDelta === undefined ? {} : { gross_amount: fmt(grossDelta) }), day: date });
     counted.set(bucketKey, events);
     if (measure === 'certified' && compareDecimal(delta, ZERO) < 0) flags.get(bucketKey)!.add('certificate debit line (a reversal); netted, never dropped');
     if (currency !== chain.WAERS) flags.get(bucketKey)!.add('segment currency differs from the chain currency; kept in its own currency');
@@ -202,7 +216,7 @@ function deriveRun(chains: Chain[], documents: Row[], segments: Row[], window: W
         reason: `DPC: ${key} certified ${fmt(value.certified)} is not awaiting release ${fmt(value.awaiting_release)} plus released ${fmt(released)}`, code: 'identity-1' });
     }
   }
-  return { amounts: buckets, keys, flags, breaks, counted, skipped };
+  return { amounts: buckets, gross: grossBuckets, keys, flags, breaks, counted, skipped };
 }
 
 function measures(amounts: Amounts, running?: Decimal): Record<string, string> {
@@ -248,6 +262,13 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
   const fiAdjustments: DpcFiAdjustment[] = identityRows
     .filter((row) => row.period_run && (row.measure === 'awaiting_release' || row.measure === 'retention_held'))
     .map((row) => ({ company: row.company, currency: row.currency, account: row.measure as 'awaiting_release' | 'retention_held', amount: row.amount }));
+  const grossFiAdjustments: DpcFiAdjustment[] = identityRows
+    .filter((row) => row.period_run && (row.measure === 'awaiting_release' || row.measure === 'retention_held'))
+    .map((row) => {
+      if (row.gross_amount === undefined) throw new Error(`Down-payment row missing AMT_DOCCUR_GROSS: ${row.row_key}`);
+      return { company: row.company, currency: row.currency, account: row.measure as 'awaiting_release' | 'retention_held',
+        amount: row.gross_amount };
+    });
   const docIndex = indexDocuments(documents);
   const selectedGroups = new Set<string>();
   for (const row of segments) {
@@ -301,6 +322,9 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
   const adjustmentFor = (company: string, currency: string, account: 'awaiting_release' | 'retention_held'): Decimal =>
     fiAdjustments.filter((row) => row.company === company && row.currency === currency && row.account === account)
       .reduce((sum, row) => addDecimal(sum, parseDecimal(row.amount)), ZERO);
+  const grossAdjustmentFor = (company: string, currency: string, account: 'awaiting_release' | 'retention_held'): Decimal =>
+    grossFiAdjustments.filter((row) => row.company === company && row.currency === currency && row.account === account)
+      .reduce((sum, row) => addDecimal(sum, parseDecimal(row.amount)), ZERO);
   const adjustedControls: DpcAdjustedControl[] = [];
   const adjustedLine = (company: string, currency: string, account: 'awaiting_release' | 'retention_held',
     ledger: Decimal, control: Decimal | undefined): DpcAdjustedControl => {
@@ -311,24 +335,49 @@ export function calculateDownPaymentChains(chains: Chain[], documents: Row[], se
     adjustedControls.push(row);
     return row;
   };
+  const grossAdjustedControls: DpcAdjustedControl[] = [];
+  const grossAdjustedLine = (company: string, currency: string, account: 'awaiting_release' | 'retention_held',
+    ledger: Decimal, control: Decimal | undefined): DpcAdjustedControl => {
+    const adjustment = grossAdjustmentFor(company, currency, account);
+    const check = reconciliationLine(ledger, control === undefined ? undefined : subtractDecimal(control, adjustment));
+    const row = { company, currency, account, ledger: check.ledger, control: control === undefined ? null : fmt(control),
+      adjustment: fmt(adjustment), adjusted_control: check.control, adjusted_difference: check.difference, verdict: check.verdict };
+    grossAdjustedControls.push(row);
+    return row;
+  };
+  const grossLedgerFor = (groupRows: DpcChainAmount[], account: 'awaiting_release' | 'retention_held'): Decimal =>
+    groupRows.reduce((total, row) => {
+      const key = `${row.company}/${row.currency}/${row.chain}`;
+      if (period.breaks.has(key)) return total;
+      return addDecimal(total, period.gross.get(key)?.[account] ?? ZERO);
+    }, ZERO);
   const groups: DpcGroup[] = groupKeys.map((groupKey) => {
     const [company, currency] = groupKey.split('/'); const groupRows = chainResults.filter((row) => row.company === company && row.currency === currency);
     const sum = (field: keyof DpcChainAmount) => groupRows.reduce((total, row) => addDecimal(total, parseDecimal(row[field] as string)), ZERO);
     const rowKeys = [...new Set(groupRows.flatMap((row) => row.contributing_row_keys))].sort();
     const ledgerAwaiting = sum('awaiting_release'); const ledgerRetention = sum('retention_held');
+    const grossAwaiting = grossLedgerFor(groupRows, 'awaiting_release'); const grossRetention = grossLedgerFor(groupRows, 'retention_held');
     const awaitingControl = reconciliationLine(ledgerAwaiting, controls.get(`${company}/${currency}/awaiting_release`));
     const retentionControl = reconciliationLine(ledgerRetention, controls.get(`${company}/${currency}/retention_held`));
+    const grossAwaitingControl = reconciliationLine(grossAwaiting, controls.get(`${company}/${currency}/awaiting_release`));
+    const grossRetentionControl = reconciliationLine(grossRetention, controls.get(`${company}/${currency}/retention_held`));
     const awaitingAdjusted = adjustedLine(company, currency, 'awaiting_release', ledgerAwaiting, controls.get(`${company}/${currency}/awaiting_release`));
     const retentionAdjusted = adjustedLine(company, currency, 'retention_held', ledgerRetention, controls.get(`${company}/${currency}/retention_held`));
+    const grossAwaitingAdjusted = grossAdjustedLine(company, currency, 'awaiting_release', grossAwaiting, controls.get(`${company}/${currency}/awaiting_release`));
+    const grossRetentionAdjusted = grossAdjustedLine(company, currency, 'retention_held', grossRetention, controls.get(`${company}/${currency}/retention_held`));
     const verdict = [awaitingAdjusted.verdict, retentionAdjusted.verdict].includes('mismatch') ? 'mismatch'
       : [awaitingAdjusted.verdict, retentionAdjusted.verdict].includes('not_available') ? 'not_available' : 'reconciled';
+    const grossVerdict = [grossAwaitingAdjusted.verdict, grossRetentionAdjusted.verdict].includes('mismatch') ? 'mismatch'
+      : [grossAwaitingAdjusted.verdict, grossRetentionAdjusted.verdict].includes('not_available') ? 'not_available' : 'reconciled';
     return { basis: 'DOCUMENT' as const, company, currency, certified_period: fmt(sum('certified_period')), certified_running_total: fmt(sum('certified_running_total')),
       awaiting_release: fmt(ledgerAwaiting), released: fmt(sum('released')), payable: fmt(sum('payable')), retention_held: fmt(ledgerRetention),
       paid: fmt(sum('paid')), still_to_pay: fmt(sum('still_to_pay')), contributing_row_keys: rowKeys,
-      reconciliation: { verdict, awaiting_release: awaitingControl, retention_held: retentionControl } };
+      reconciliation: { verdict, awaiting_release: awaitingControl, retention_held: retentionControl },
+      gross_reconciliation: { verdict: grossVerdict, awaiting_release: grossAwaitingControl, retention_held: grossRetentionControl } };
   });
   return { groups, chains: chainResults, skipped: [...period.skipped, ...cumulative.skipped],
-    identity_rows: identityRows, fi_adjustments: fiAdjustments, adjusted_controls: adjustedControls, card_text: DPC_CARD_TEXT };
+    identity_rows: identityRows, fi_adjustments: fiAdjustments, gross_fi_adjustments: grossFiAdjustments,
+    adjusted_controls: adjustedControls, gross_adjusted_controls: grossAdjustedControls, card_text: DPC_CARD_TEXT };
 }
 
 /**

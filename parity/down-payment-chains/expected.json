@@ -21,6 +21,11 @@
         "awaiting_release": { "ledger": "40.00", "control": "39.75", "difference": "0.25", "verdict": "mismatch" },
         "retention_held": { "ledger": "5.00", "control": "5.50", "difference": "-0.50", "verdict": "mismatch" }
       },
+      "gross_reconciliation": {
+        "verdict": "mismatch",
+        "awaiting_release": { "ledger": "48.00", "control": "39.75", "difference": "8.25", "verdict": "mismatch" },
+        "retention_held": { "ledger": "6.00", "control": "5.50", "difference": "0.50", "verdict": "mismatch" }
+      },
       "contributing_row_keys": [
         "C1/10/0000000001/0001/0001", "C1/10/0000000001/0001/0002", "C1/10/0000000002/0001/0001",
         "C1/10/0000000002/0001/0002", "C1/10/0000000002/0001/0003", "C1/10/0000000003/0001/0001",
@@ -41,6 +46,11 @@
       "paid": "0",
       "still_to_pay": "0",
       "reconciliation": {
+        "verdict": "not_available",
+        "awaiting_release": { "ledger": "0.00", "control": null, "difference": null, "verdict": "not_available" },
+        "retention_held": { "ledger": "0", "control": null, "difference": null, "verdict": "not_available" }
+      },
+      "gross_reconciliation": {
         "verdict": "not_available",
         "awaiting_release": { "ledger": "0.00", "control": null, "difference": null, "verdict": "not_available" },
         "retention_held": { "ledger": "0", "control": null, "difference": null, "verdict": "not_available" }

@@ -4,7 +4,8 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { JOBS } from '../load/run-now.ts';
-import { buildDpc } from '../srv/core-dpc.ts';
+import { sink } from '../load/events.ts';
+import { buildDpc, canonicalDpcSegment } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { calculateDownPaymentChains, DPC_CARD_TEXT } from '../srv/measures/downPaymentChains.ts';
@@ -115,6 +116,28 @@ test('DPC RAW amounts are shifted by TCURX before exact calculation', async (t) 
   const result = await buildDpc(db, load_id, { windows, source_counts, fi_controls: [] });
   assert.equal(result.groups[0].currency, 'JPY');
   assert.equal(result.groups[0].certified_period, '200000');
+});
+
+test('DPC canonicalizes gross with the same TCURX shift as net and keeps a missing gross missing', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  const [bhd] = await db.run(cds.ql.SELECT.from('jod.raw.TCURX').where({ load_id, CURRKEY: 'BHD' }));
+  assert.equal(Number(bhd.CURRDEC), 3, 'BHD is the existing three-decimal test currency');
+  const [segment] = await db.run(cds.ql.SELECT.from('jod.raw.SAPPCE_TDPC21').where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001', DPNRS: '0002',
+  }));
+  assert.equal(segment.AMT_DOCCUR_GROSS, '1234.56');
+  const context = (field) => ({ company_code: 'S003', table_name: 'SAPPCE_TDPC21', field_name: field,
+    document: '0000000001', item: '0002' });
+  const canonical = canonicalDpcSegment(segment, Number(bhd.CURRDEC), context);
+  assert.equal(canonical.AMT_DOCCUR_NET, '100.000');
+  assert.equal(canonical.AMT_DOCCUR_GROSS, '123.456');
+
+  const [certified] = await db.run(cds.ql.SELECT.from('jod.raw.SAPPCE_TDPC21').where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001', DPNRS: '0001',
+  }));
+  const missing = canonicalDpcSegment(certified, Number(bhd.CURRDEC), (field) => ({ ...context(field), item: '0001' }));
+  assert.equal(missing.AMT_DOCCUR_GROSS, null, 'missing gross stays missing, never 0');
 });
 
 test('DPC keeps parked NULL amounts excluded and still refuses selected NULL amounts', async (t) => {
@@ -246,13 +269,14 @@ test('DPC staging rejects altered persisted measures', async (t) => {
 const dpcJob = JOBS.find((job) => job.measure === 'down-payment-chains');
 const jobCtx = (db, load_id) => ({ db, load_id, year: '2025', client: '300' });
 const jobControls = (counts, fi) => ({ read: async (name) => (name === 'dpc_counts' ? counts : name === 'dpc_fi' ? fi : []) });
-// FI totals that reconcile with the synthetic scenario (awaiting 0.00 after H/S signing, retention 100.00).
+// Gross FI totals that reconcile with the synthetic scenario's gross bridge (awaiting 0.00 after H/S signing,
+// retention 61.73 + 61.73 = 123.46). The net dashboard ledger is 100.00, a basis difference, not a gross verdict.
 const reconciledFi = [
   { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '0.75' },
   { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'S', AMT_DOCCUR_NET: '0.75' },
-  { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '100.00' },
+  { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '123.46' },
 ];
-const wrongFi = reconciledFi.map((row) => (row.SP_GL_IND === 'J' ? { ...row, AMT_DOCCUR_NET: '101.00' } : row));
+const wrongFi = reconciledFi.map((row) => (row.SP_GL_IND === 'J' ? { ...row, AMT_DOCCUR_NET: '123.47' } : row));
 // S004 is a masters company (load/synthetic/masters/T001.csv) with no down-payment rows in the scenario.
 const zeroCountsS004 = { company_code: 'S004', chain_rows: 0, document_rows: 0, segment_rows: 0 };
 const zeroFiS004 = { BUKRS: 'S004', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '0.00' };
@@ -291,7 +315,9 @@ test('independently verified zero (explicit counts row plus explicit FI zero row
     [['S003', 2, 8, 16], ['S004', 0, 0, 0]], 'the verified zero is in coverage as an explicit row');
   const [group] = await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id }));
   assert.equal(group.company_code, 'S003');
-  assert.equal(group.reconciliation_verdict, 'reconciled', 'correct FI reconciles; the zero company invents no group');
+  // The net dashboard ledger (100.00) differs from the gross FI control (123.46): persisted net reconciliation stays
+  // mismatch; staging checked is the gross bridge certifying publication.
+  assert.equal(group.reconciliation_verdict, 'mismatch', 'the net basis difference remains visible; the zero company invents no group');
 
   const missing = await loadSynthetic(db, 'down-payments');
   await assert.rejects(dpcJob.run(db, missing, jobControls([...source_counts, zeroCountsS004], reconciledFi), jobCtx(db, missing)),
@@ -315,7 +341,7 @@ test('false FI match (totals present but wrong) refuses on a non-synthetic load 
   for (const table of rawTables) await db.run(cds.ql.UPDATE(table).set({ source: 'qas-extract' }).where({ load_id: realLoad }));
   await db.run(cds.ql.UPDATE('jod.raw.Loads').set({ source: 'qas-extract' }).where({ load_id: realLoad }));
   await assert.rejects(dpcJob.run(db, realLoad, jobControls(source_counts, wrongFi), jobCtx(db, realLoad)),
-    /DPC FI totals differ for: S003\/EUR/);
+    /DPC gross FI totals differ for: S003\/EUR\/retention_held \(J\)/);
 });
 
 test('all-listed shape stages, and a zero-company-only shape is a named unavailable refusal, not a silent empty publish', async (t) => {
@@ -390,7 +416,7 @@ test('real-source DPC refuses a group whose K (awaiting release) control is miss
 test('real-source DPC accepts an explicit zero K control but refuses the same fixture without K rows', async (t) => {
   const db = await database(t);
   const explicitZeroK = { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '0.00' };
-  const retentionOnly = { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '100.00' };
+  const retentionOnly = { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '123.46' };
   const passLoad = await loadSynthetic(db, 'down-payments');
   await realSource(db, passLoad);
   const staged = await dpcJob.run(db, passLoad, jobControls(source_counts, [explicitZeroK, retentionOnly]), jobCtx(db, passLoad));
@@ -398,7 +424,8 @@ test('real-source DPC accepts an explicit zero K control but refuses the same fi
   const [group] = await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id: passLoad }));
   assert.equal(Number(group.awaiting_control), 0);
   assert.equal(group.awaiting_verdict, 'reconciled');
-  assert.equal(group.retention_verdict, 'reconciled');
+  // Net retention (100.00) against gross FI (123.46) is a basis difference; the gross bridge certifies the stage.
+  assert.equal(group.retention_verdict, 'mismatch');
 
   const absentLoad = await loadSynthetic(db, 'down-payments');
   await realSource(db, absentLoad);
@@ -441,15 +468,16 @@ const activityWindows = {
   period: { from: '2025-01-01', through: '2025-12-31' },
   running_total: { from: '2025-01-01', through: '2025-12-31' },
 };
-function activityInputs({ company = 'C1', currency = 'EUR', certified = '105.00', awaiting = '100.00', retention = '5.00' } = {}) {
+function activityInputs({ company = 'C1', currency = 'EUR', certified = '105.00', awaiting = '100.00', retention = '5.00',
+  grossAwaiting, grossRetention } = {}) {
   const base = { BUKRS: company, DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001' };
   return {
     chains: [{ BUKRS: company, DPCNR: '10', KOART: 'K', DPCTP: 'SUBC', EBELN: '8000000010', EBELP: '00010', LIFNR: '0000000010', WAERS: currency }],
     documents: [{ ...base, DOC_STAT: '1', PSTNG_DATE: '2025-06-15' }],
     segments: [
       { ...base, DPNRS: '0001', DPCPT: '1', SHKZG: 'H', CURRENCY: currency, AMT_DOCCUR_NET: certified },
-      { ...base, DPNRS: '0002', DPCPT: 'G', SHKZG: 'H', SP_GL_IND: 'K', CURRENCY: currency, AMT_DOCCUR_NET: awaiting },
-      { ...base, DPNRS: '0003', DPCPT: 'F', SHKZG: 'H', SP_GL_IND: 'J', CURRENCY: currency, AMT_DOCCUR_NET: retention },
+      { ...base, DPNRS: '0002', DPCPT: 'G', SHKZG: 'H', SP_GL_IND: 'K', CURRENCY: currency, AMT_DOCCUR_NET: awaiting, AMT_DOCCUR_GROSS: grossAwaiting ?? awaiting },
+      { ...base, DPNRS: '0003', DPCPT: 'F', SHKZG: 'H', SP_GL_IND: 'J', CURRENCY: currency, AMT_DOCCUR_NET: retention, AMT_DOCCUR_GROSS: grossRetention ?? retention },
     ],
   };
 }
@@ -602,7 +630,7 @@ test('explicit zero K and J FI rows reconcile a zero-retention group; an absent 
     // Keep the chain identity (certified 1000 = awaiting 0 + released 1000) with payable 1000 and retention 0.
     await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '1000.00' })
       .where({ load_id: id, MANDT: '300', BUKRS: 'S003', DPCPT: 'B', SHKZG: 'H' }));
-    await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '0.00' })
+    await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '0.00', AMT_DOCCUR_GROSS: '0.00' })
       .where({ load_id: id, MANDT: '300', BUKRS: 'S003', DPCPT: 'F', SP_GL_IND: 'J', SHKZG: 'H' }));
     await realSource(db, id);
     return id;
@@ -632,4 +660,163 @@ test('a T001 zero company is accepted with the two explicit zero grains the corr
   const coverage = await db.run(cds.ql.SELECT.from('jod.core.DpcCoverage').where({ load_id }));
   assert.deepEqual(coverage.map((row) => [row.company_code, Number(row.segment_rows)]).sort(),
     [['S003', 16], ['S004', 0]]);
+});
+
+// --- Separate gross K/J bridge against the independent FI gross control (signed BSIK/BSAK.WBRTR) ---
+test('net differs from gross with exact gross FI parity: measures stay net, gross reconciles while net reports mismatch', () => {
+  const data = activityInputs({ certified: '105.00', awaiting: '100.00', retention: '5.00', grossAwaiting: '125.00', grossRetention: '6.25' });
+  const controls = [
+    fiRow('C1', 'EUR', '39', 'K', 'H', '150.00'),
+    fiRow('C1', 'EUR', '29', 'K', 'S', '25.00'),
+    fiRow('C1', 'EUR', '39', 'J', 'H', '6.25'),
+  ];
+  const result = calculateDownPaymentChains(data.chains, data.documents, data.segments, activityWindows, controls);
+  const [group] = result.groups;
+  assert.equal(group.awaiting_release, '100.00', 'the dashboard measure stays net');
+  assert.equal(group.retention_held, '5.00', 'the dashboard measure stays net');
+  assert.equal(group.reconciliation.verdict, 'mismatch', 'net ledger against gross FI control stays the net basis difference');
+  assert.deepEqual(group.reconciliation.awaiting_release,
+    { ledger: '100.00', control: '125.00', difference: '-25.00', verdict: 'mismatch' });
+  assert.deepEqual(group.gross_reconciliation, {
+    verdict: 'reconciled',
+    awaiting_release: { ledger: '125.00', control: '125.00', difference: '0.00', verdict: 'reconciled' },
+    retention_held: { ledger: '6.25', control: '6.25', difference: '0.00', verdict: 'reconciled' },
+  });
+  assert.deepEqual(result.gross_adjusted_controls.map((row) => [row.account, row.ledger, row.adjusted_control, row.verdict]), [
+    ['awaiting_release', '125.00', '125.00', 'reconciled'], ['retention_held', '6.25', '6.25', 'reconciled'],
+  ]);
+});
+
+test('real-source DPC with exact gross FI parity publishes when net differs, logging an uncertified net diagnostic without amounts', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await realSource(db, load_id);
+  const lines = [];
+  const was = sink.write;
+  sink.write = (line) => lines.push(JSON.parse(line));
+  let staged;
+  try {
+    staged = await dpcJob.run(db, load_id, jobControls(source_counts, reconciledFi), { ...jobCtx(db, load_id), run_id: 'run-dpc-net' });
+  } finally { sink.write = was; }
+  assert.deepEqual(staged, { version: 1, status: 'checked', problem: '' });
+  await publishDpc(db, staged.version);
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1);
+  const [group] = await db.run(cds.ql.SELECT.from('jod.core.DpcGroups').where({ load_id }));
+  assert.equal(group.reconciliation_verdict, 'mismatch', 'the net basis difference stays visible');
+  assert.equal(String(group.retention_ledger), '100.000000');
+  assert.equal(String(group.retention_control), '123.460000', 'the control is the independent gross FI control');
+
+  const diagnostic = lines.find((line) => line.jod_event === 'run.dpc_net_uncertified');
+  assert.ok(diagnostic, 'a named non-blocking net diagnostic is logged');
+  assert.equal(diagnostic.run_id, 'run-dpc-net');
+  assert.equal(diagnostic.measure, 'down-payment-chains');
+  assert.deepEqual(diagnostic.groups, ['S003/EUR'], 'company/currency only');
+  assert.equal(diagnostic.status, 'uncertified');
+  assert.doesNotMatch(JSON.stringify(diagnostic), /100\.00|123\.46|100\.000000|123\.460000/, 'no amounts in the diagnostic');
+});
+
+test('real-source DPC refuses a gross difference of one minor unit and leaves the active version alone', async (t) => {
+  const db = await database(t);
+  const good = await loadSynthetic(db, 'down-payments');
+  await realSource(db, good);
+  const published = await dpcJob.run(db, good, jobControls(source_counts, reconciledFi), jobCtx(db, good));
+  await publishDpc(db, published.version);
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1);
+
+  const offByOne = await loadSynthetic(db, 'down-payments');
+  await realSource(db, offByOne);
+  const fiOff = reconciledFi.map((row) => (row.SP_GL_IND === 'J' ? { ...row, AMT_DOCCUR_NET: '123.45' } : row));
+  await assert.rejects(dpcJob.run(db, offByOne, jobControls(source_counts, fiOff), jobCtx(db, offByOne)),
+    /DPC gross FI totals differ for: S003\/EUR\/retention_held \(J\)/);
+  assert.equal((await versionsFor(db, offByOne)).length, 0, 'nothing is staged for the refused load');
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1, 'the active version did not move');
+});
+
+test('real-source DPC refuses an identity-break adjusted gross mismatch when raw gross lines reconcile, and leaves the active version alone', async (t) => {
+  const db = await database(t);
+  const good = await loadSynthetic(db, 'down-payments');
+  await realSource(db, good);
+  const published = await dpcJob.run(db, good, jobControls(source_counts, reconciledFi), jobCtx(db, good));
+  await publishDpc(db, published.version);
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1);
+
+  const bad = await loadSynthetic(db, 'down-payments');
+  // Chain 11 stays healthy with zero gross for its K and J segments, so the raw gross ledger is zero for both accounts.
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_GROSS: '0.00' }).where({
+    load_id: bad, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DPCPT: 'G', SP_GL_IND: 'K',
+  }));
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_GROSS: '0.00' }).where({
+    load_id: bad, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DPCPT: 'F', SP_GL_IND: 'J',
+  }));
+  // Break chain 10 (certified 900 != awaiting 0 + released 1000): it is zeroed and its J gross 61.73 is listed.
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '900.00' }).where({
+    load_id: bad, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001', DPNRS: '0001',
+  }));
+  await realSource(db, bad);
+  const zeroK = { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '0.00' };
+  const zeroJ = { ...zeroK, SP_GL_IND: 'J' };
+  await assert.rejects(dpcJob.run(db, bad, jobControls(source_counts, [zeroK, zeroJ]), jobCtx(db, bad)),
+    /DPC gross FI totals differ for: S003\/EUR\/retention_held \(J\)/);
+  assert.equal((await versionsFor(db, bad)).length, 0, 'nothing is staged for the refused load');
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1, 'the active version did not move');
+});
+
+test('a missing gross on an eligible K or J segment is an error, never zero', () => {
+  for (const measureCode of ['G', 'F']) {
+    const data = activityInputs();
+    const segments = data.segments.map((row) => (row.DPCPT === measureCode ? { ...row, AMT_DOCCUR_GROSS: undefined } : row));
+    assert.throws(() => calculateDownPaymentChains(data.chains, data.documents, segments, activityWindows, []),
+      /AMT_DOCCUR_GROSS/, measureCode);
+  }
+});
+
+test('a listed K and J segment of an identity-broken chain adjusts the gross control exactly once and matching gross publishes', async (t) => {
+  // Direct basis: certified 104 != awaiting 100 + released 5 breaks the chain; both K and J gross are listed.
+  const data = activityInputs({ certified: '104.00', awaiting: '100.00', retention: '5.00', grossAwaiting: '120.00', grossRetention: '6.00' });
+  const controls = [fiRow('C1', 'EUR', '39', 'K', 'H', '120.00'), fiRow('C1', 'EUR', '39', 'J', 'H', '6.00')];
+  const result = calculateDownPaymentChains(data.chains, data.documents, data.segments, activityWindows, controls);
+  const [brokenGroup] = result.groups;
+  assert.equal(brokenGroup.reconciliation.verdict, 'mismatch');
+  assert.deepEqual(result.gross_fi_adjustments, [
+    { company: 'C1', currency: 'EUR', account: 'awaiting_release', amount: '120.00' },
+    { company: 'C1', currency: 'EUR', account: 'retention_held', amount: '6.00' },
+  ]);
+  assert.deepEqual(result.gross_adjusted_controls.map((row) => [row.account, row.ledger, row.control, row.adjustment, row.adjusted_control, row.adjusted_difference, row.verdict]), [
+    ['awaiting_release', '0', '120.00', '120.00', '0.00', '0.00', 'reconciled'],
+    ['retention_held', '0', '6.00', '6.00', '0.00', '0.00', 'reconciled'],
+  ], 'gross control is reduced once by the listed gross segment, never twice');
+  assert.equal(brokenGroup.gross_reconciliation.verdict, 'reconciled');
+
+  // End to end on a real-labelled load: break chain 10 (certified still 1000, awaiting becomes 1000 because the
+  // credit 1000 K segment is removed from its pair), so its listed K gross 1234.56 and J gross 61.73 adjust the
+  // FI controls exactly once and the matching gross bridge publishes.
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '0.00', AMT_DOCCUR_GROSS: '0.00' }).where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000002', DPNRB: '0001', DPNRS: '0001',
+  }));
+  await realSource(db, load_id);
+  const grossFi = [
+    { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '1234.56' },
+    { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'J', SHKZG: 'H', AMT_DOCCUR_NET: '123.46' },
+  ];
+  const staged = await dpcJob.run(db, load_id, jobControls(source_counts, grossFi), jobCtx(db, load_id));
+  assert.deepEqual(staged, { version: 1, status: 'checked', problem: '' });
+  await publishDpc(db, staged.version);
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1);
+});
+
+test('a group with only the 39 half or only the 29 half of the FI control is a gross mismatch, never silently absent', () => {
+  const data = activityInputs({ certified: '105.00', awaiting: '100.00', retention: '5.00', grossAwaiting: '120.00', grossRetention: '6.00' });
+  const only39 = [fiRow('C1', 'EUR', '39', 'K', 'H', '150.00'), fiRow('C1', 'EUR', '39', 'J', 'H', '6.00')];
+  const [half39] = activityGroups(data, only39);
+  assert.deepEqual(half39.gross_reconciliation.awaiting_release,
+    { ledger: '120.00', control: '150.00', difference: '-30.00', verdict: 'mismatch' });
+  assert.equal(half39.gross_reconciliation.verdict, 'mismatch');
+
+  const only29 = [fiRow('C1', 'EUR', '29', 'K', 'S', '50.00'), fiRow('C1', 'EUR', '39', 'J', 'H', '6.00')];
+  const [half29] = activityGroups(data, only29);
+  assert.deepEqual(half29.gross_reconciliation.awaiting_release,
+    { ledger: '120.00', control: '-50.00', difference: '170.00', verdict: 'mismatch' });
+  assert.equal(half29.gross_reconciliation.verdict, 'mismatch');
 });

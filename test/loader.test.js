@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { discardLoad, loadFromSource, relationFor } from '../load/loader.ts';
+import { discardLoad, findResumable, loadFromSource, planSignature, relationFor } from '../load/loader.ts';
 import { byWindows, lit, PLANS } from '../load/plan.ts';
 import { hanaCase, hanaCaseOn } from './hana-case.js';
 
@@ -60,7 +61,8 @@ await put('MSEG', move('4900000001', '2025', '0001'), move('4900000002', '2025',
   { ...move('4900000001', '2025', '0001'), MANDT: '100' });
 const chain = (bukrs, dpcnr, date) => ({ MANDT: M, BUKRS: bukrs, DPCNR: dpcnr, DCPNR: '1', DPNRB: '1', PSTNG_DATE: date });
 await put('SAPPCE_TDPC20', chain('C1', 'D1', '20250601'), chain('C1', 'D2', '20241201'));
-await put('SAPPCE_TDPC21', { MANDT: M, BUKRS: 'C1', DPCNR: 'D1', DCPNR: '1', DPNRB: '1', DPNRS: '1' }, { MANDT: M, BUKRS: 'C1', DPCNR: 'D2', DCPNR: '1', DPNRB: '1', DPNRS: '1' });
+await put('SAPPCE_TDPC21', { MANDT: M, BUKRS: 'C1', DPCNR: 'D1', DCPNR: '1', DPNRB: '1', DPNRS: '1', AMT_DOCCUR_GROSS: '123.45' },
+  { MANDT: M, BUKRS: 'C1', DPCNR: 'D2', DCPNR: '1', DPNRB: '1', DPNRS: '1' });
 await put('SAPPCE_TDPC01', { MANDT: M, BUKRS: 'C1', DPCNR: 'D1' }, { MANDT: M, BUKRS: 'C1', DPCNR: 'D2' });
 // POs: A (dated 2025), B (older, invoiced in 2025), C (older, only 2024 history), D (2025, other company), E (2023, shares A's number prefix).
 const po = (n, bukrs, bedat, lifnr) => ({ MANDT: M, EBELN: n, BUKRS: bukrs, BEDAT: bedat, LIFNR: lifnr });
@@ -113,6 +115,9 @@ test('loads only the year and client, every table, with source and provenance', 
   assert.deepEqual(await keys('SAPPCE_TDPC20', id, 'DPCNR'), ['D1']);
   assert.deepEqual(await keys('SAPPCE_TDPC21', id, 'DPCNR'), ['D1']);
   assert.deepEqual(await keys('SAPPCE_TDPC01', id, 'DPCNR'), ['D1']);
+  const [segment] = await read('SAPPCE_TDPC21', id);
+  assert.equal(segment.AMT_DOCCUR_GROSS, '123.45', 'the loader projects the TDPC21 gross column');
+  assert.equal(segment.AMT_DOCCUR_NET, null, 'a missing net stays missing, never 0');
   for (const table of rawTables) assert.ok((await read(table, id)).every((r) => r.source === 'qas-extract'), table);
 });
 
@@ -471,6 +476,22 @@ test('a canary for a company that is not in T001 fails, and a bad company code i
   assert.equal(unknown.status, 'failed');
   assert.match(unknown.problem, /Canary company ZZ is not in T001/);
   await assert.rejects(loadFromSource(db, { source: 'qas-extract', canaryCompany: "C1' OR '1'='1" }), /canary names one company code/);
+});
+
+test('a load header with the old planner signature is not resumable', async () => {
+  let slices = 0;
+  const cut = await loadFromSource(db, { source: 'qas-extract', shouldStop: () => ++slices > 2 });
+  assert.equal(cut.status, 'failed');
+  const where = { year: '2025', client: '300', source: 'qas-extract' };
+  assert.equal(await findResumable(db, where), cut.load_id, 'current signature is resumable');
+  const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id: cut.load_id }));
+  assert.equal(header.plan, planSignature(PLANS));
+  const oldPlan = createHash('sha256').update(`planner 2: ${PLANS.map((p) => p.table).join(',')}`).digest('hex').slice(0, 16);
+  assert.notEqual(oldPlan, header.plan, 'the planner version bump changed the signature');
+  await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ plan: oldPlan }).where({ load_id: cut.load_id }));
+  assert.equal(await findResumable(db, where), null, 'a net-only planner 2 header is not resumed as gross-capable');
+  await discardLoad(db, cut.load_id);
+  await db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ state: 'discarded' }).where({ load_id: cut.load_id }));
 });
 
 test('a canary cut off part-way is never resumable and its rows are removed at start-up', async () => {

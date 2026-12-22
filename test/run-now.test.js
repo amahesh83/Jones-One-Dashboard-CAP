@@ -511,8 +511,8 @@ test('Down-payment chains: the source row counts and FI totals are read from out
     const db = await fresh(null, 'down-payments');
     await addRelation(db, 'EXP_DPC_N', ['BUKRS', 'CH', 'DOC', 'SEG'], [['S003', chains, 8, 16]]);
     await addRelation(db, 'EXP_DPC_FI', ['BUKRS', 'CCY', 'PK', 'SPGL', 'DC', 'AMOUNT'], [
-      // FI totals that agree with the scenario's chains: nothing awaiting release, 100.00 retention held
-      ['S003', 'EUR', '39', 'K', 'H', 0.75], ['S003', 'EUR', '39', 'K', 'S', 0.75], ['S003', 'EUR', '39', 'J', 'H', 100]]);
+      // Gross FI totals that agree with the scenario's gross bridge: nothing awaiting release, 123.46 retention held
+      ['S003', 'EUR', '39', 'K', 'H', 0.75], ['S003', 'EUR', '39', 'K', 'S', 0.75], ['S003', 'EUR', '39', 'J', 'H', 123.46]]);
     return { db, controls: configuredControls({
       dpc_counts: { relation: 'EXP_DPC_N', columns: { company_code: 'BUKRS', chain_rows: 'CH', document_rows: 'DOC', segment_rows: 'SEG' } },
       dpc_fi: { relation: 'EXP_DPC_FI', columns: { BUKRS: 'BUKRS', CURRENCY: 'CCY', POSTING_KEY: 'PK', SP_GL_IND: 'SPGL', SHKZG: 'DC', AMT_DOCCUR_NET: 'AMOUNT' } } }) };
@@ -552,7 +552,7 @@ test('Down-payment chains: the source row counts and FI totals are read from out
   await off.db.run("UPDATE EXP_DPC_FI SET AMOUNT = AMOUNT + 1 WHERE SPGL = 'J'");
   const differs = await run(off);
   assert.equal(differs.measures[0].status, 'build-failed');
-  assert.match(differs.measures[0].problem, /DPC FI totals differ for: S003\/EUR/);
+  assert.match(differs.measures[0].problem, /DPC gross FI totals differ for: S003\/EUR\/retention_held \(J\)/);
   assert.equal(await activeVersion(off.db, 'down-payment-chains'), null);
 
   const none = await fresh(null, 'down-payments');

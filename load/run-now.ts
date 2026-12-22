@@ -230,11 +230,22 @@ export const JOBS: Job[] = [
       // A real load also refuses a group with no control for K or J (not a verified zero) and FI money outside every group,
       // before staging, so no version is staged and the active one cannot move.
       const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));
-      const differing = calculated.groups.filter((g) => g.reconciliation.verdict === 'mismatch').map((g) => `${g.company}/${g.currency}`);
+      // The publication gate certifies the gross bridge only. The dashboard measures stay net; a net difference
+      // against the gross FI control is a basis difference, recorded as an uncertified diagnostic, never a refusal.
+      const grossDiffering = calculated.gross_adjusted_controls
+        .filter((row) => row.verdict === 'mismatch')
+        .map((row) => `${row.company}/${row.currency}/${row.account} (${row.account === 'awaiting_release' ? 'K' : 'J'})`);
+      const netUncertified = calculated.groups.filter((g) => g.reconciliation.verdict !== 'reconciled'
+        && g.gross_reconciliation.verdict === 'reconciled');
+      if (netUncertified.length) {
+        logEvent('run.dpc_net_uncertified', { run_id: c.run_id, measure: 'down-payment-chains',
+          groups: netUncertified.map((g) => `${g.company}/${g.currency}`), basis: 'net', status: 'uncertified',
+          reason: 'net basis differs from gross FI control; independent net certification is unproven without an independent FI-side net/tax source' }, 'warn');
+      }
       const gaps = fiControlGaps(calculated.groups, fi_controls);
       if (load?.source !== 'synthetic') {
         const problems: string[] = [];
-        if (differing.length) problems.push(`DPC FI totals differ for: ${differing.join(', ')}`);
+        if (grossDiffering.length) problems.push(`DPC gross FI totals differ for: ${grossDiffering.join(', ')}`);
         if (gaps.missing.length) problems.push(`No FI control for down-payment chains: ${gaps.missing.join(', ')}`);
         if (gaps.unmatched.length) problems.push(`FI control has money with no down-payment group: ${gaps.unmatched.join(', ')}`);
         if (problems.length) throw new Error(problems.join('; '));

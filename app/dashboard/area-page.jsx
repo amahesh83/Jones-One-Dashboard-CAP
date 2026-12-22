@@ -9,7 +9,7 @@
 // is `—` with a reason, never zero. The only arithmetic is bar/segment width scaling from exact
 // decimal magnitudes with BigInt (presentation only). Every panel keeps its own data version,
 // coverage and error state; there is no shared cross-service snapshot and no Group EUR.
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { dated, text } from './api.js';
 import { areaById, REPORT_QUESTIONS } from './areas.js';
 import { failureMessageFor, safeServiceMessage } from './service-state.js';
@@ -20,6 +20,12 @@ import { serializeSlice } from './report-slice.js';
 import SortByControl from './sort-control.jsx';
 import { sortRecords } from './sort-utils.js';
 import { upcoming } from './upcoming.jsx';
+import { CompanyFirstSurface, CompanyHierarchy } from './company-first/index.js';
+import {
+  allocationCoverageRows, allocationSummaryRows, areaPartialNotice,
+  collectAreaCurrencies, createAreaFormat, currencyCountLabel, parseCompanyCodes,
+  procurementCompanyRows, procurementTableState, reportedCompanyCount,
+} from './area-company-first.js';
 import styles from './area-page-styles.js';
 
 const PAGE_TOP = 200;
@@ -29,8 +35,49 @@ const FAVOURITES_KEY = 'jod-favourite-reports';
 const DATE_IGNORING_CALLS = new Set([
   'open-commitment-summary', 'po-counts-companies', 'po-counts-vendors',
   'timing-coverage', 'dpc-groups', 'fiscal-periods', 'ageing-buckets',
-  'commitment-ageing', 'incomplete-origin',
+  'commitment-ageing', 'incomplete-origin', 'allocation-summary', 'allocation-coverage',
 ]);
+
+// The shared exact formatter for one mounted area page. The shell may pass
+// validated Numbers & Currency preferences; standalone callers and tests get
+// NUMBER_FORMAT_DEFAULTS. Money is never converted through Number here.
+const AreaFormatContext = createContext(null);
+const DEFAULT_AREA_FORMAT = createAreaFormat();
+
+function useAreaFormat() {
+  return useContext(AreaFormatContext) || DEFAULT_AREA_FORMAT;
+}
+
+// Renders an exact money value in the shared display style while keeping the
+// unrounded source string and ISO available on focus/hover and to assistive
+// technology. Missing or invalid values stay a dash, never zero.
+function Money({ value, iso, basis, mixed = true }) {
+  const format = useAreaFormat();
+  const result = format.amountResult(value, { iso, basis, mixed });
+  if (!result.ok) {
+    return <span className="area-missing" title={result.reason ?? undefined}>—</span>;
+  }
+  return (
+    <span className="area-money" title={result.fullText} aria-label={result.accessibleText}>{result.text}</span>
+  );
+}
+
+function CountValue({ value, title }) {
+  const format = useAreaFormat();
+  const result = format.countResult(value);
+  if (!result.ok) return <span className="area-missing">—</span>;
+  return <span className="area-count" title={title ?? result.fullText}>{result.text}</span>;
+}
+
+// Plain text form used where an amount is embedded in a label or aria name.
+function amountLabel(format, value, iso, basis) {
+  const result = format.amountResult(value, { iso, basis, mixed: true });
+  return result.ok ? result.text : '—';
+}
+
+function countLabel(format, value) {
+  return format.countText(value);
+}
 
 // --- small inline stroke icons (real vector paths, no icon font or emoji) -------------------
 
@@ -226,6 +273,24 @@ const FETCHERS = {
     await readRows(`odata/v4/fiscal-periods/Periods?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,fiscal_year,fiscal_period,basis,currency,origin,total,lines&$orderby=company_code,fiscal_year,fiscal_period,basis,currency,origin&$top=${PAGE_TOP}&$skip=0`, signal),
     'First 200 returned rows only',
   ),
+  'allocation-summary': async (view, signal) => {
+    const data = await readJson(`odata/v4/allocation/summary(companies=${text(view.companies)})`, signal);
+    return {
+      data,
+      meta: {
+        version: data?.version ?? null,
+        coveredFrom: null,
+        coveredTo: null,
+        notPublished: Array.isArray(data?.not_published) ? data.not_published : [],
+        readiness: data?.readiness ?? null,
+        note: 'Allocation totals stay separate by company, basis and currency; no cross-currency total is combined',
+      },
+    };
+  },
+  'allocation-coverage': async (view, signal) => entityPayload(
+    await readRows(`odata/v4/allocation/Coverage?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,source_line_count,account_row_count&$orderby=company_code&$top=${PAGE_TOP}&$skip=0`, signal),
+    'Allocation coverage counts by company · first 200 returned rows only',
+  ),
   'ageing-buckets': async (view, signal) => {
     const companies = encodeURIComponent(view.companies);
     const coverage = await readRows(
@@ -353,21 +418,31 @@ function basisOmittedNote(payload, descriptor) {
     : '';
 }
 
-function itemsForDescriptor(descriptor, payload) {
+function itemsForDescriptor(descriptor, payload, format = DEFAULT_AREA_FORMAT) {
   if (!payload) return [];
+  const item = (label, raw, currency) => {
+    const result = format.amountResult(raw, { iso: currency, mixed: true });
+    return {
+      label,
+      value: result.ok ? result.text : '—',
+      exact: result.ok ? result.fullText : null,
+      accessible: result.ok ? result.accessibleText : 'No value returned',
+      currency: '',
+      iso: currency ?? '',
+    };
+  };
   if (descriptor.kind === 'summary') {
     const field = descriptor.field ?? 'total';
-    return summaryRowsFor(payload, descriptor).map((row) => ({
-      label: joinLabel(row.company_code, row.basis ? basisLabel(row.basis) : null,
+    return summaryRowsFor(payload, descriptor).map((row) => item(
+      joinLabel(row.company_code, row.basis ? basisLabel(row.basis) : null,
         row.origin ? originLabel(row.origin) : null, row.currency),
-      value: valueText(row[field]),
-      currency: row.currency ?? '',
-    }));
+      row[field], row.currency,
+    ));
   }
   if (descriptor.kind === 'entity') {
     const rows = Array.isArray(payload.rows) ? payload.rows : [];
-    return rows.map((row) => ({
-      label: joinLabel(
+    return rows.map((row) => item(
+      joinLabel(
         row.company_code,
         row.basis ? basisLabel(row.basis) : null,
         row.origin ? originLabel(row.origin) : null,
@@ -376,32 +451,35 @@ function itemsForDescriptor(descriptor, payload) {
           ? `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`
           : null,
       ),
-      value: valueText(row[descriptor.field]),
-      currency: row.currency ?? '',
-    }));
+      row[descriptor.field], row.currency,
+    ));
   }
   if (descriptor.kind === 'supplierSpend') {
     const groups = Array.isArray(payload.data?.groups) ? payload.data.groups : [];
-    return groups.map((group) => ({
-      label: joinLabel(group.company_code, basisLabel(group.basis), group.currency),
-      value: valueText(group.invoiced),
-      currency: group.currency ?? '',
-    }));
+    return groups.map((group) => item(
+      joinLabel(group.company_code, basisLabel(group.basis), group.currency),
+      group.invoiced, group.currency,
+    ));
   }
   return [];
 }
 
-function barsForChart(descriptor, payload, chartOptions = {}) {
+function barsForChart(descriptor, payload, chartOptions = {}, format = DEFAULT_AREA_FORMAT) {
   if (!payload) return { bars: [], unit: '', extraNote: '' };
   if (descriptor.kind === 'summaryCurrency') {
     let rows = summaryRowsFor(payload, descriptor);
     const currency = descriptor.currency || rows[0]?.currency || '';
     if (descriptor.currency) rows = rows.filter((row) => row.currency === descriptor.currency);
-    const bars = rows.filter((row) => !row.currency || row.currency === currency).map((row) => ({
-      label: joinLabel(row.company_code, row.origin ? originLabel(row.origin) : null),
-      value: valueText(row[descriptor.field ?? 'total']),
-      currency: row.currency ?? '',
-    }));
+    const bars = rows.filter((row) => !row.currency || row.currency === currency).map((row) => {
+      const result = format.amountResult(row[descriptor.field ?? 'total'], { iso: row.currency ?? currency, mixed: true });
+      return {
+        label: joinLabel(row.company_code, row.origin ? originLabel(row.origin) : null),
+        rawValue: valueText(row[descriptor.field ?? 'total']),
+        value: result.ok ? result.text : '—',
+        accessible: result.ok ? result.accessibleText : 'No value returned',
+        currency: '',
+      };
+    });
     const notes = [];
     const allRows = summaryRowsFor(payload, descriptor);
     if (!descriptor.currency && allRows.some((row) => row.currency !== currency)) {
@@ -423,14 +501,32 @@ function barsForChart(descriptor, payload, chartOptions = {}) {
     const shown = currency ? rows.filter((row) => row.currency === currency) : rows;
     const countChart = descriptor.valueKind === 'count';
     const poCount = descriptor.field === 'po_count';
-    const bars = shown.map((row) => ({
-      label: poCount && row.vendor_code
-        ? joinLabel(row.company_code, row.vendor_code)
-        : row.company_code,
-      value: valueText(row[descriptor.field]),
-      valueUnit: countChart && poCount ? 'POs' : '',
-      currency: countChart ? '' : (row.currency ?? ''),
-    }));
+    const bars = shown.map((row) => {
+      if (countChart) {
+        const result = format.countResult(row[descriptor.field]);
+        return {
+          label: poCount && row.vendor_code
+            ? joinLabel(row.company_code, row.vendor_code)
+            : row.company_code,
+          rawValue: valueText(row[descriptor.field]),
+          value: result.ok ? result.text : '—',
+          accessible: result.ok ? result.accessibleText : 'No value returned',
+          valueUnit: poCount ? 'POs' : '',
+          currency: '',
+        };
+      }
+      const result = format.amountResult(row[descriptor.field], { iso: row.currency ?? currency, mixed: true });
+      return {
+        label: poCount && row.vendor_code
+          ? joinLabel(row.company_code, row.vendor_code)
+          : row.company_code,
+        rawValue: valueText(row[descriptor.field]),
+        value: result.ok ? result.text : '—',
+        accessible: result.ok ? result.accessibleText : 'No value returned',
+        valueUnit: '',
+        currency: '',
+      };
+    });
     const unit = countChart
       ? (poCount ? 'PO count (not spend)' : 'Count')
       : `Amount in ${currency}`;
@@ -440,6 +536,9 @@ function barsForChart(descriptor, payload, chartOptions = {}) {
     }
     if (poCount && sourceRows.some((row) => row.vendor_code)) {
       notes.push('Top returned supplier groups ranked by PO count descending (service top rows), capped at the first 200 returned rows; chart order follows the selected sort. Purchase order counts are not spend; other currencies are in the report if multiple.');
+    }
+    if (countChart && !sourceRows.some((row) => row.vendor_code)) {
+      notes.push('Date-free PO count by company from the service publication (no monthly PO history is published); service coverage dates are in the table and report.');
     }
     return { bars, unit, extraNote: notes.join(' ') };
   }
@@ -454,11 +553,19 @@ function barsForChart(descriptor, payload, chartOptions = {}) {
     const ordered = chartOptions?.classSort
       ? sortRecords(entries, chartOptions.classSort, { amount: 'decimal', bucket: 'text' }, ['bucket'])
       : entries;
-    const bars = ordered.map((entry) => ({
-      label: entry.label,
-      value: entry.amount === null || entry.amount === undefined ? '—' : valueText(entry.amount),
-      currency: group.currency ?? '',
-    }));
+    const bars = ordered.map((entry) => {
+      if (entry.amount === null || entry.amount === undefined) {
+        return { label: entry.label, rawValue: '—', value: '—', accessible: 'No value returned', currency: '' };
+      }
+      const result = format.amountResult(entry.amount, { iso: group.currency, mixed: true });
+      return {
+        label: entry.label,
+        rawValue: valueText(entry.amount),
+        value: result.ok ? result.text : '—',
+        accessible: result.ok ? result.accessibleText : 'No value returned',
+        currency: '',
+      };
+    });
     return {
       bars,
       unit: `${group.company_code} · ${basisLabel(group.basis)} · amount in ${group.currency}`,
@@ -468,11 +575,16 @@ function barsForChart(descriptor, payload, chartOptions = {}) {
   if (descriptor.kind === 'supplierCompany') {
     const groups = Array.isArray(payload.data?.groups) ? payload.data.groups : [];
     const currency = groups[0]?.currency ?? '';
-    const bars = groups.filter((group) => group.currency === currency).map((group) => ({
-      label: joinLabel(group.company_code, basisLabel(group.basis)),
-      value: valueText(group.invoiced),
-      currency: group.currency ?? '',
-    }));
+    const bars = groups.filter((group) => group.currency === currency).map((group) => {
+      const result = format.amountResult(group.invoiced, { iso: group.currency ?? currency, mixed: true });
+      return {
+        label: joinLabel(group.company_code, basisLabel(group.basis)),
+        rawValue: valueText(group.invoiced),
+        value: result.ok ? result.text : '—',
+        accessible: result.ok ? result.accessibleText : 'No value returned',
+        currency: '',
+      };
+    });
     return { bars, unit: `Amount in ${currency}`, extraNote: groups.some((group) => group.currency !== currency) ? 'Only the first currency is charted here; the other currencies are in the report.' : '' };
   }
   if (descriptor.kind === 'fiscalPeriods') {
@@ -481,11 +593,16 @@ function barsForChart(descriptor, payload, chartOptions = {}) {
     if (!first) return { bars: [], unit: '', extraNote: '' };
     const sameGroup = (row) => row.company_code === first.company_code && row.basis === first.basis
       && row.currency === first.currency && row.origin === first.origin;
-    const bars = rows.filter(sameGroup).map((row) => ({
-      label: `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`,
-      value: valueText(row.total),
-      currency: row.currency ?? '',
-    }));
+    const bars = rows.filter(sameGroup).map((row) => {
+      const result = format.amountResult(row.total, { iso: row.currency ?? first.currency, mixed: true });
+      return {
+        label: `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`,
+        rawValue: valueText(row.total),
+        value: result.ok ? result.text : '—',
+        accessible: result.ok ? result.accessibleText : 'No value returned',
+        currency: '',
+      };
+    });
     return {
       bars,
       unit: `${first.company_code} · ${basisLabel(first.basis)} · ${first.origin ? originLabel(first.origin) : ''} · amount in ${first.currency}`,
@@ -509,14 +626,20 @@ function exactMagnitude(amount, scale) {
   return match[1] === '-' ? -magnitude : magnitude;
 }
 
+const rawBarValue = (bar) => (bar?.rawValue !== undefined ? bar.rawValue : bar?.value);
+
 function barWidths(bars) {
   let scale = 0;
   for (const bar of bars) {
-    if (!isExactAmount(bar.value)) continue;
-    const fraction = String(bar.value).split('.')[1]?.length ?? 0;
+    const raw = rawBarValue(bar);
+    if (!isExactAmount(raw)) continue;
+    const fraction = String(raw).split('.')[1]?.length ?? 0;
     if (fraction > scale) scale = fraction;
   }
-  const magnitudes = bars.map((bar) => (isExactAmount(bar.value) ? exactMagnitude(bar.value, scale) : 0n));
+  const magnitudes = bars.map((bar) => {
+    const raw = rawBarValue(bar);
+    return isExactAmount(raw) ? exactMagnitude(raw, scale) : 0n;
+  });
   let largest = 0n;
   for (const value of magnitudes) {
     const magnitude = value < 0n ? -value : value;
@@ -637,9 +760,10 @@ function HowCalculated({ descriptor }) {
 }
 
 function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry, bare = false }) {
-  const items = result?.status === 'ready' ? itemsForDescriptor(descriptor, result.payload) : [];
+  const format = useAreaFormat();
+  const items = result?.status === 'ready' ? itemsForDescriptor(descriptor, result.payload, format) : [];
   const state = panelState({ hasScope, result, count: items.length });
-  const exact = items.map((item) => `${item.label}: ${item.value}${item.currency ? ` ${item.currency}` : ''}`).join(' · ');
+  const exact = items.map((item) => `${item.label}: ${item.accessible}`).join(' · ');
   return (
     <section className={`area-panel area-figure${bare ? ' area-figure-bare' : ''}`} aria-label={`${descriptor.label} headline`}>
       <span className="area-figure-label">{descriptor.label}</span>
@@ -647,9 +771,9 @@ function HeadlinePanel({ descriptor, result, hasScope, reportTitle, onNavigate, 
         <>
           <div className="area-figure-values">
             {items.map((item) => (
-              <div className="area-figure-item" key={`${item.label}|${item.value}`} title={exact}>
+              <div className="area-figure-item" key={`${item.label}|${item.value}`} title={item.exact || exact}>
                 <span className="area-figure-amount">
-                  <span>{item.value}</span>
+                  <span aria-label={item.accessible}>{item.value}</span>
                   {item.currency && <span className="area-figure-unit">{item.currency}</span>}
                 </span>
                 <span className="area-figure-item-label">{item.label}</span>
@@ -677,8 +801,9 @@ function ChartPanel({
   descriptor, result, hasScope, reportTitle, onNavigate, onRetry, headingLevel,
   controls = null, chartOptions = undefined,
 }) {
+  const format = useAreaFormat();
   const { bars, unit, extraNote } = result?.status === 'ready'
-    ? barsForChart(descriptor, result.payload, chartOptions)
+    ? barsForChart(descriptor, result.payload, chartOptions, format)
     : { bars: [], unit: '', extraNote: '' };
   const state = panelState({ hasScope, result, count: bars.length });
   const widths = state === 'ready' ? barWidths(bars) : [];
@@ -694,10 +819,11 @@ function ChartPanel({
           {bars.map((bar, index) => (
             <button type="button" className="area-bar-row" key={`${bar.label}|${bar.value}|${index}`}
               onClick={() => onNavigate(descriptor.reportId)}
-              aria-label={`${bar.label}: ${barValue(bar)}. Open the ${reportTitle} report.`}>
+              title={bar.accessible || undefined}
+              aria-label={`${bar.label}: ${bar.accessible || barValue(bar)}${bar.valueUnit ? ` ${bar.valueUnit}` : ''}. Open the ${reportTitle} report.`}>
               <span className="area-bar-label">{bar.label}</span>
               <span className="area-bar-track" aria-hidden="true">
-                <span className={`area-bar-fill${isNegativeAmount(bar.value) ? ' negative' : ''}`}
+                <span className={`area-bar-fill${isNegativeAmount(rawBarValue(bar)) ? ' negative' : ''}`}
                   style={{ width: `${widths[index]}%` }} />
               </span>
               <span className="area-bar-value">{' '}{barValue(bar)}</span>
@@ -793,7 +919,11 @@ function SupportingPanel({ descriptor, result, hasScope, reportTitle, onNavigate
                 {metrics.map((metric) => (
                   <div key={metric.field} data-field={metric.field}>
                     <dt>{metric.label}</dt>
-                    <dd>{valueText(row[metric.field])}</dd>
+                    <dd>
+                      {metric.kind === 'amount'
+                        ? <Money value={row[metric.field]} iso={row.currency} />
+                        : <CountValue value={row[metric.field]} />}
+                    </dd>
                   </div>
                 ))}
               </dl>
@@ -824,9 +954,9 @@ function scrollTableWithKeyboard(event) {
 }
 
 function ageBasisText(value) {
-  return value === null || value === undefined || value === ''
-    ? 'Finance basis decision pending'
-    : String(value);
+  if (value === null || value === undefined || value === '') return 'Finance basis decision pending';
+  if (value === 'posting_date') return 'Invoice age · posting_date';
+  return String(value);
 }
 
 function AgeingBucketsPanel({ descriptor, result, hasScope, reportTitle, onNavigate, onRetry }) {
@@ -843,7 +973,7 @@ function AgeingBucketsPanel({ descriptor, result, hasScope, reportTitle, onNavig
       </div>
       {state === 'ready' ? (
         <>
-          <p className="area-ageing-note">Open amount for each company, basis, currency and age bucket as returned, with the published age basis and as-of date shown verbatim. Buckets, bases and currencies are kept separate; no combined total is calculated.</p>
+          <p className="area-ageing-note">Invoice age — open since posting date. Open supplier invoice age buckets by company, basis, currency and age basis as returned, with the published as-of date shown verbatim. Posting-date ageing only; payment-term ageing is not available. Normal vendor items form the payable; standard SAP special G/L items are shown separately and are never treated as Jones down-payment chains (decisions 32 and 33). Buckets, bases and currencies are kept separate; no combined total is calculated.</p>
           <div className="area-table-wrap" role="region" aria-label="Invoice age bucket rows" tabIndex={0}
             onKeyDown={scrollTableWithKeyboard}>
             <table className="area-table area-ageing-table">
@@ -862,10 +992,10 @@ function AgeingBucketsPanel({ descriptor, result, hasScope, reportTitle, onNavig
                     <td>{valueText(row.basis)}</td>
                     <td>{valueText(row.currency)}</td>
                     <td>{valueText(row.bucket)}</td>
-                    <td className="amount">{valueText(row.total_text)}</td>
+                    <td className="amount"><Money value={row.total_text} iso={row.currency} /></td>
                     <td>{ageBasisText(row.age_basis)}</td>
                     <td>{valueText(row.as_of)}</td>
-                    <td className="amount">{valueText(row.line_count)}</td>
+                    <td className="amount"><CountValue value={row.line_count} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -1022,7 +1152,7 @@ function coverageRow(read, result, hasScope) {
 function CoveragePanel({ area, title, results, hasScope }) {
   const reads = Array.isArray(area.reads) ? area.reads : [];
   return (
-    <section className="area-panel area-coverage" aria-label={`${title} coverage`}>
+    <section id="area-coverage" className="area-panel area-coverage" aria-label={`${title} coverage`} tabIndex={-1}>
       <div className="area-panel-head"><h2>Coverage</h2></div>
       <p className="area-panel-desc">Each source keeps its own version, coverage window and publication state; there is no shared cross-service snapshot.</p>
       <ul className="area-coverage-list">
@@ -1037,7 +1167,7 @@ function CoveragePanel({ area, title, results, hasScope }) {
           );
         })}
       </ul>
-      <p className="area-footnote">Company code currency · Group EUR unavailable · read only and subject to reconciliation.</p>
+      <p className="area-footnote">Company code currency · read only and subject to reconciliation.</p>
     </section>
   );
 }
@@ -1045,6 +1175,7 @@ function CoveragePanel({ area, title, results, hasScope }) {
 // --- area dashboards -----------------------------------------------------------------------
 
 function ProcurementDashboard({ area, results, hasScope, view, reports, onNavigate, onRetry }) {
+  const format = useAreaFormat();
   const [selectedGroup, setSelectedGroup] = useState(null);
   const openerRef = useRef(null);
   const titleFor = (id, fallback) => reports.find((report) => report.id === id)?.title ?? fallback;
@@ -1056,9 +1187,9 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
 
   const countRows = counts?.status === 'ready' ? counts.payload.rows : [];
   const countItems = countRows.map((row) => ({
-    value: valueText(row.po_headers),
+    value: countLabel(format, row.po_headers),
     unit: 'orders',
-    label: joinLabel(row.company_code, `${valueText(row.po_lines)} lines`,
+    label: joinLabel(row.company_code, `${countLabel(format, row.po_lines)} lines`,
       row.date_from && row.date_to ? `coverage ${row.date_from} to ${row.date_to}` : null),
   }));
   const countState = panelState({ hasScope, result: counts, count: countItems.length });
@@ -1067,15 +1198,23 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
   const ageingMeta = ageing?.status === 'ready' ? ageing.payload.meta : null;
   const over90Rows = ageingRows.filter((row) => {
     const match = /^(\d+)\+$/.exec(String(row.bucket ?? ''));
-    return match ? Number(match[1]) > 90 : false;
+    return match ? BigInt(match[1]) > 90n : false;
   });
   const over90Items = over90Rows.map((row) => ({
-    value: valueText(row.lines),
+    value: countLabel(format, row.lines),
     unit: 'lines',
     label: joinLabel(row.company_code, basisLabel(row.basis), row.currency, row.bucket,
-      `open ${valueText(row.open_commitment)} ${row.currency ?? ''}`.trim()),
+      `open ${amountLabel(format, row.open_commitment, row.currency)}`),
   }));
   const over90State = panelState({ hasScope, result: ageing, count: over90Items.length });
+
+  const selectedCompanies = parseCompanyCodes(view?.companies).codes;
+  const companyRows = procurementCompanyRows({
+    poCounts: counts, committed: commitment, openCommitment: openCommit, selectedCompanies,
+  });
+  const companyTableState = procurementTableState({
+    hasScope, poCounts: counts, committed: commitment, openCommitment: openCommit, rows: companyRows,
+  });
 
   const descriptors = {
     committed: { label: 'Committed', reportId: 'committed', call: 'committed-summary', kind: 'summary', definitionId: 'committed' },
@@ -1130,6 +1269,26 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
           reportTitle={titleFor('commitment-ageing', 'Commitment Ageing')} onNavigate={onNavigate} onRetry={onRetry}
           extraNote={ageingMeta?.asOf ? `Business-date snapshot ${ageingMeta.asOf} · published 91+ bucket from PO document date, not a missed delivery date.` : 'Published 91+ bucket from PO document date, not a missed delivery date.'} />
       </section>
+
+      {/* The Currency column identifies each company's ISO; amounts still keep
+          the shared formatter's ISO prefix so every cell remains self-describing
+          in mixed-currency tables and in copied/screen-reader text. */}
+      <CompanyHierarchy
+        mode="procurement"
+        title="Purchase commitments"
+        subtitle="PO counts use their own publication coverage dates; Committed applies the dashboard dates; Open commitment is a separate snapshot. Amounts stay in company currency."
+        periodLabel={view?.from && view?.to ? `${view.from} to ${view.to}` : 'Service coverage dates shown per read'}
+        rows={companyRows}
+        state={companyTableState}
+        reason={companyTableState === 'error' ? 'The procurement summary reads could not be loaded. Retry or open the report.' : companyTableState === 'unpublished' ? 'No procurement publication is available for this selection.' : undefined}
+        hint="No cross-currency total or ranking; each company keeps its own ISO currency."
+        source={{ id: 'po-counts/Companies · committed/summary · open-commitment/summary' }}
+        onRetry={onRetry}
+        formatValue={format.formatValue}
+        formatExact={format.formatExact}
+        onDrill={(payload) => onNavigate(payload?.reportId ?? 'po-counts')}
+        footnote="PO counts, Committed and Open commitment keep their own service versions and dates. Open commitment is an as-of snapshot and is never added to Committed. No cross-currency total or ranking; each company keeps its own ISO currency."
+      />
 
       <div className="area-charts">
         <UnavailablePanel item={{ title: monthly?.title ?? 'Monthly PO activity', reason: monthly?.reason ?? 'No monthly purchase-order series is published.' }} />
@@ -1187,8 +1346,8 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
                         <td>{valueText(row.currency)}</td>
                         <td>{valueText(row.category)}</td>
                         <td>{valueText(row.bucket)}</td>
-                        <td className="amount">{valueText(row.open_commitment)}</td>
-                        <td className="amount">{valueText(row.lines)}</td>
+                        <td className="amount"><Money value={row.open_commitment} iso={row.currency} /></td>
+                        <td className="amount"><CountValue value={row.lines} /></td>
                         <td>
                           {canOpen ? (
                             <button type="button" className="area-link-btn"
@@ -1295,8 +1454,8 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
           <div><dt>Currency</dt><dd>{valueText(row.currency)}</dd></div>
           <div><dt>Category</dt><dd>{valueText(row.category)}</dd></div>
           <div><dt>Age bucket</dt><dd>{valueText(row.bucket)}</dd></div>
-          <div><dt>Open commitment</dt><dd>{valueText(data?.open_commitment ?? row.open_commitment)} {valueText(data?.currency ?? row.currency)}</dd></div>
-          <div><dt>Lines in group</dt><dd>{valueText(data?.lines ?? row.lines)}</dd></div>
+          <div><dt>Open commitment</dt><dd><Money value={data?.open_commitment ?? row.open_commitment} iso={data?.currency ?? row.currency} /></dd></div>
+          <div><dt>Lines in group</dt><dd><CountValue value={data?.lines ?? row.lines} /></dd></div>
           <div><dt>As of</dt><dd>{valueText(data?.as_of)}</dd></div>
           <div><dt>Version</dt><dd>{valueText(data?.version ?? group.version)}</dd></div>
         </dl>
@@ -1347,10 +1506,10 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
                         <td>{valueText(line.document_key)}</td>
                         <td>{valueText(line.line_key)}</td>
                         <td>{valueText(line.document_date)}</td>
-                        <td className="amount">{valueText(line.age_days)}</td>
-                        <td className="amount">{valueText(line.open_document)}</td>
+                        <td className="amount"><CountValue value={line.age_days} /></td>
+                        <td className="amount"><Money value={line.open_document} iso={line.currency_document} /></td>
                         <td>{valueText(line.currency_document)}</td>
-                        <td className="amount">{valueText(line.open_local)}</td>
+                        <td className="amount"><Money value={line.open_local} iso={line.currency_local} /></td>
                         <td>{valueText(line.currency_local)}</td>
                       </tr>
                     ))}
@@ -1402,6 +1561,7 @@ const originClass = (origin) => {
 const originDot = (origin) => (origin === 'PO' ? 'var(--ap-c1)' : origin === 'NON_PO' ? 'var(--ap-c2)' : 'var(--ap-c4)');
 
 function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate, onRetry }) {
+  const format = useAreaFormat();
   const resultFor = (call) => results[call];
   const titleFor = (id, fallback) => reports.find((report) => report.id === id)?.title ?? fallback;
   const invoiced = resultFor('invoiced-summary');
@@ -1428,7 +1588,7 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
           <div className="area-panel-head">
             <div>
               <h2>Invoice origin</h2>
-              <p className="area-panel-sub">All selected companies · origins and exact amounts as returned · select an origin to open the supported Invoiced rows slice.</p>
+              <p className="area-panel-sub">Invoiced · invoice posting date · dashboard dates applied · all selected companies · origins and exact amounts as returned · select an origin to open the supported Invoiced rows slice.</p>
             </div>
             <button type="button" className="area-link-btn" onClick={() => onNavigate('invoiced')}
               aria-label={`Open report — the ${titleFor('invoiced', 'Invoiced')} report`}>
@@ -1449,8 +1609,8 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
                               <button type="button" key={`${row.origin}|${index}`}
                                 className={`area-origin-segment ${originClass(row.origin)}`}
                                 style={{ width: `${widths[index]}%` }}
-                                title={`${originTitle(row.origin)}: ${valueText(row.total)} ${valueText(row.currency)} · ${valueText(row.lines)} lines`}
-                                aria-label={`Open Invoiced rows for ${originTitle(row.origin)} (${valueText(row.total)} ${valueText(row.currency)}, ${valueText(row.lines)} lines)`}
+                                title={`${originTitle(row.origin)}: ${amountLabel(format, row.total, row.currency)} · ${countLabel(format, row.lines)} lines`}
+                                aria-label={`Open Invoiced rows for ${originTitle(row.origin)} (${amountLabel(format, row.total, row.currency)}, ${countLabel(format, row.lines)} lines)`}
                                 onClick={() => openSlice('invoiced', {
                                   company: group.company_code, basis: group.basis, currency: group.currency, origin: row.origin,
                                 })} />
@@ -1461,12 +1621,13 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
                       <div className="area-legend">
                         {group.rows.map((row, index) => (
                           <button type="button" className="area-legend-row" key={`${row.origin}|${index}`}
+                            title={format.amountExact(row.total, { iso: row.currency, mixed: true })}
                             onClick={() => openSlice('invoiced', {
                               company: group.company_code, basis: group.basis, currency: group.currency, origin: row.origin,
                             })}>
                             <span className="area-dot" style={{ background: originDot(row.origin) }} aria-hidden="true" />
-                            <span><strong>{originTitle(row.origin)}</strong> · {valueText(row.total)} {valueText(row.currency)}</span>
-                            <b>{valueText(row.lines)} lines</b>
+                            <span><strong>{originTitle(row.origin)}</strong> · {amountLabel(format, row.total, row.currency)}</span>
+                            <b>{countLabel(format, row.lines)} lines</b>
                             <small>{joinLabel(group.company_code, basisLabel(group.basis), group.currency)}</small>
                             <span className="area-sr">Open the Invoiced report rows for this origin.</span>
                           </button>
@@ -1497,9 +1658,9 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
                       <p className="area-state">No unresolved origin groups were returned for this scope.</p>
                     )
                   ) : (
-                    <StatePanel state={unresolvedState} label="Origin unresolved" error={unresolved?.error} meta={unresolved?.payload?.meta} onRetry={onRetry} />
+                    <StatePanel state={unresolvedState} label="Unresolved origins" error={unresolved?.error} meta={unresolved?.payload?.meta} onRetry={onRetry} />
                   )}
-                  <p className="area-ageing-note">Unresolved origins come from published incomplete-origin groups where a required origin is absent; no amount is shown as zero and no percentage is derived in the browser. No separate unresolved-origin report route is published; review these groups in the Action centre.</p>
+                  <p className="area-ageing-note">Unresolved origins come from published incomplete-origin groups where a required origin is absent; no amount is shown as zero and no percentage is derived in the browser. Incomplete-origin evidence is reviewed in the Action centre; no separate unresolved-origin report route is published.</p>
             </div>
           </div>
           {originState === 'ready' && <p className="area-footnote">{panelFootnote(invoicedDescriptor, invoiced.payload)}</p>}
@@ -1510,12 +1671,15 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
           <div className="area-panel-head">
             <div>
               <h2>Payment controls</h2>
-              <p className="area-panel-sub">Ageing and timing are as-of snapshots; Paid uses published payment events.</p>
+              <p className="area-panel-sub">Paid uses the published payment event month; ageing and timing are as-of snapshots with their own returned dates.</p>
             </div>
           </div>
           <div className="area-stat-list">
             <div className="area-stat-row">
-              <span className="area-stat-label"><strong>Ageing balances</strong><br />Open supplier invoices by posting-date age bucket</span>
+              <span className="area-stat-label"><strong>Outstanding payable balance</strong><br />Not available as one combined balance. Open supplier invoices are published by posting-date age bucket in Payables Ageing; no invoice minus payment liability is inferred here.</span>
+            </div>
+            <div className="area-stat-row">
+              <span className="area-stat-label"><strong>Ageing balances</strong><br />Invoice age · open since posting date — open supplier invoices by posting-date age bucket (as-of snapshot)</span>
               <button type="button" className="area-link-btn" onClick={() => onNavigate('payables-ageing')}
                 aria-label={`Open report — the ${titleFor('payables-ageing', 'Payables Ageing')} report`}>
                 Open report <AreaIcon name="right" />
@@ -1560,6 +1724,7 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
 }
 
 function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRetry, onOpenRows }) {
+  const format = useAreaFormat();
   const [pickCompany, setPickCompany] = useState('');
   const [mode, setMode] = useState('bars');
   const rows = result?.status === 'ready' ? result.payload.rows : [];
@@ -1706,12 +1871,14 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
                   return <span className="area-trend-gap" key={`gap-${slot.period}`}>Period {String(slot.period).padStart(2, '0')}: no published period (gap, not zero).</span>;
                 }
                 const label = labelOf(slot.row);
+                const trendAmount = amountLabel(format, slot.row.total, slot.row.currency);
                 return (
                   <button type="button" className="area-trend-label" key={`${label}`}
+                    title={format.amountExact(slot.row.total, { iso: slot.row.currency, mixed: true })}
                     onClick={() => onNavigate('fiscal-trend')}
-                    aria-label={`${label}: ${valueText(slot.row.total)} ${valueText(slot.row.currency)}. Open the ${reportTitle} report.`}>
+                    aria-label={`${label}: ${format.amountAccessible(slot.row.total, { iso: slot.row.currency, mixed: true })}. Open the ${reportTitle} report.`}>
                     <span>{label}</span>{' '}
-                    <span>{valueText(slot.row.total)} {valueText(slot.row.currency)}</span>
+                    <span>{trendAmount}</span>
                   </button>
                 );
               })}
@@ -1726,9 +1893,9 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
                   {[...regularRows, ...specialRows].map((row) => (
                     <tr key={`${row.fiscal_year}|${row.fiscal_period}`}>
                       <th scope="row">{labelOf(row)}{Number(row.fiscal_period) >= 13 ? ' (special period, no calendar date)' : ''}</th>
-                      <td className="amount">{valueText(row.total)}</td>
+                      <td className="amount"><Money value={row.total} iso={row.currency} /></td>
                       <td>{valueText(row.currency)}</td>
-                      <td className="amount">{valueText(row.lines)}</td>
+                      <td className="amount"><CountValue value={row.lines} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -1791,7 +1958,7 @@ function ProjectsDashboard({ area, results, reports, hasScope, onNavigate, onRet
         <div className="area-panel-head">
           <div>
             <h2>Subcontract payments</h2>
-            <p className="area-panel-sub">{REPORT_DEFINITIONS['down-payment-summary']} Paid is posted money, shown separately from chain requests. No FI totals are shown.</p>
+            <p className="area-panel-sub">FY2025 activity coverage · {REPORT_DEFINITIONS['down-payment-summary']} Paid is posted money, shown separately from chain requests. No FI totals are shown and no project margin or forecast is drawn.</p>
           </div>
           <button type="button" className="area-link-btn" onClick={() => onNavigate('dpc-chain-list')}
             aria-label={`View chains — the ${titleFor('dpc-chain-list', 'Down Payment Chain List')} report`}>
@@ -1809,9 +1976,11 @@ function ProjectsDashboard({ area, results, reports, hasScope, onNavigate, onRet
             reportTitle={titleFor('down-payment-summary', 'Down Payment Chains')} onNavigate={onNavigate} onRetry={onRetry} />
         </div>
         {coverageRows.length > 0 && (
+          <>
+          <h3 className="area-subhead">FY2025 activity coverage</h3>
           <div className="area-table-wrap" role="region" aria-label="Down payment chains coverage" tabIndex={0} onKeyDown={scrollTableWithKeyboard}>
             <table className="area-table">
-              <caption className="area-sr">Down Payment Chains source coverage: period and running-total windows by company</caption>
+              <caption className="area-sr">Down Payment Chains FY2025 activity source coverage: period and running-total windows by company</caption>
               <thead>
                 <tr>
                   <th scope="col">Company</th><th scope="col">Period from</th><th scope="col">Period through</th>
@@ -1825,14 +1994,15 @@ function ProjectsDashboard({ area, results, reports, hasScope, onNavigate, onRet
                     <th scope="row">{valueText(row.company_code)}</th>
                     <td>{valueText(row.period_from)}</td><td>{valueText(row.period_through)}</td>
                     <td>{valueText(row.running_from)}</td><td>{valueText(row.running_through)}</td>
-                    <td className="amount">{valueText(row.chain_rows)}</td>
-                    <td className="amount">{valueText(row.document_rows)}</td>
-                    <td className="amount">{valueText(row.segment_rows)}</td>
+                    <td className="amount"><CountValue value={row.chain_rows} /></td>
+                    <td className="amount"><CountValue value={row.document_rows} /></td>
+                    <td className="amount"><CountValue value={row.segment_rows} /></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          </>
         )}
         <div className="area-charts-grid two">
           <ChartPanel descriptor={descriptors.certifiedChart} result={result} hasScope={hasScope}
@@ -1931,13 +2101,14 @@ function FiscalColumns({ slots, widths, onNavigate, reportTitle }) {
           <button type="button"
             className={`area-column${slot.negative ? ' negative' : ''}${slot.unknown ? ' area-column-unknown' : ''}`}
             key={slot.key}
+            title={slot.exact || undefined}
             onClick={() => onNavigate('fiscal-trend')}
-            aria-label={`${slot.label}: ${slot.value} ${slot.currency}. Open the ${reportTitle} report.`}>
+            aria-label={`${slot.label}: ${slot.accessible || slot.value}. Open the ${reportTitle} report.`}>
             <span className="area-column-plot" aria-hidden="true">
               {!slot.unknown && !slot.zero && <i style={{ height: `${Math.max(2, widths[index])}%` }} />}
             </span>
             <span className="area-column-label">{slot.label}</span>{' '}
-            <span className="area-column-value">{slot.value} {slot.currency}</span>
+            <span className="area-column-value">{slot.value}</span>
           </button>
         )
       ))}
@@ -1945,7 +2116,100 @@ function FiscalColumns({ slots, widths, onNavigate, reportTitle }) {
   );
 }
 
+function LiveAllocationPanel({ summaryResult, coverageResult, reportTitle, hasScope, onNavigate, onRetry }) {
+  const totals = allocationSummaryRows(summaryResult);
+  const coverage = allocationCoverageRows(coverageResult);
+  const summaryState = panelState({ hasScope, result: summaryResult, count: totals.length });
+  const coverageState = panelState({ hasScope, result: coverageResult, count: coverage.length });
+  const summaryMeta = summaryResult?.status === 'ready' ? summaryResult.payload?.meta : null;
+  const coverageMeta = coverageResult?.status === 'ready' ? coverageResult.payload?.meta : null;
+  return (
+    <section className="area-panel area-allocation" aria-label="Live Allocation">
+      <div className="area-panel-head">
+        <div>
+          <h2>Live Allocation</h2>
+          <p className="area-panel-sub">Planned amounts shared across purchase order account assignments exactly once. Synthetic calculation, not reconciled to SAP; saved account scope documents are not applied by the service. Totals stay separate by company, basis and currency; no cross-currency total is combined.</p>
+        </div>
+        <button type="button" className="area-link-btn" onClick={() => onNavigate('allocation')}
+          aria-label={`Open report — the ${reportTitle} report`}>
+          Open report <AreaIcon name="right" />
+        </button>
+      </div>
+      <div className="area-allocation-block">
+        <h3>Summary totals by company, basis and currency</h3>
+        {summaryState === 'ready' ? (
+          <>
+            <div className="area-table-wrap" role="region" aria-label="Allocation summary totals" tabIndex={0} onKeyDown={scrollTableWithKeyboard}>
+              <table className="area-table">
+                <caption className="area-sr">Allocation summary totals by company, basis and currency as returned</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Company</th><th scope="col">Basis</th><th scope="col">Currency</th>
+                    <th scope="col">Source lines</th><th scope="col">Allocated shares</th>
+                    <th scope="col">Unassigned lines</th><th scope="col">Source total</th>
+                    <th scope="col">Allocated total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {totals.map((row) => (
+                    <tr key={`${row.company_code}|${row.basis}|${row.currency}`}>
+                      <th scope="row">{valueText(row.company_code)}</th>
+                      <td>{valueText(row.basis)}</td>
+                      <td>{valueText(row.currency)}</td>
+                      <td className="amount"><CountValue value={row.source_line_count} /></td>
+                      <td className="amount"><CountValue value={row.allocated_share_count} /></td>
+                      <td className="amount"><CountValue value={row.unassigned_line_count} /></td>
+                      <td className="amount"><Money value={row.source_total} iso={row.currency} /></td>
+                      <td className="amount"><Money value={row.allocated_total} iso={row.currency} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="area-footnote">{footnoteText(summaryMeta, 'Loaded', 'Service: allocation/summary')}</p>
+          </>
+        ) : (
+          <StatePanel state={summaryState} label="Allocation summary totals" error={summaryResult?.error}
+            meta={summaryResult?.payload?.meta} onRetry={onRetry} />
+        )}
+      </div>
+      <div className="area-allocation-block">
+        <h3>Coverage by company</h3>
+        {coverageState === 'ready' ? (
+          <>
+            <div className="area-table-wrap" role="region" aria-label="Allocation coverage" tabIndex={0} onKeyDown={scrollTableWithKeyboard}>
+              <table className="area-table">
+                <caption className="area-sr">Allocation coverage by company with source line and account row counts</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Company</th><th scope="col">Source lines</th><th scope="col">Account rows</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {coverage.map((row) => (
+                    <tr key={row.company_code}>
+                      <th scope="row">{valueText(row.company_code)}</th>
+                      <td className="amount"><CountValue value={row.source_line_count} /></td>
+                      <td className="amount"><CountValue value={row.account_row_count} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="area-footnote">{footnoteText(coverageMeta, 'Loaded', 'Service: allocation/Coverage')}</p>
+          </>
+        ) : (
+          <StatePanel state={coverageState} label="Allocation coverage" error={coverageResult?.error}
+            meta={coverageResult?.payload?.meta} onRetry={onRetry} />
+        )}
+      </div>
+      <HowCalculated descriptor={{ definitionId: 'allocation' }} />
+    </section>
+  );
+}
+
 function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, onRetry }) {
+  const format = useAreaFormat();
   const resultFor = (call) => results[call];
   const titleFor = (id, fallback) => reports.find((report) => report.id === id)?.title ?? fallback;
   const invoiced = resultFor('invoiced-summary');
@@ -1989,8 +2253,11 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
       fiscalSlots.push(row ? {
         key: String(period),
         label: `${row.fiscal_year} / ${String(period).padStart(2, '0')}`,
-        value: valueText(row.total),
-        currency: row.currency ?? '',
+        value: amountLabel(format, row.total, row.currency),
+        accessible: format.amountAccessible(row.total, { iso: row.currency, mixed: true }),
+        exact: format.amountExact(row.total, { iso: row.currency, mixed: true }),
+        rawValue: valueText(row.total),
+        currency: '',
         negative: isNegativeAmount(row.total),
         zero: isZeroAmount(row.total),
         unknown: !isExactAmount(row.total),
@@ -2000,13 +2267,12 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
       });
     }
   }
-  const fiscalWidths = barWidths(fiscalSlots.map((slot) => ({ value: slot.gap || slot.unknown ? '0' : slot.value })));
+  const fiscalWidths = barWidths(fiscalSlots.map((slot) => ({ value: slot.gap || slot.unknown ? '0' : slot.rawValue })));
   const fiscalHasNegative = fiscalSlots.some((slot) => slot.negative);
   const fiscalCurrencies = [...new Set(fiscalRows.map((row) => row.currency).filter(Boolean))];
 
   const groupEur = area.unavailable?.find((item) => item.id === 'consolidated-group-eur');
   const monthly = area.unavailable?.find((item) => item.id === 'monthly-invoiced-average');
-  const allocation = area.unavailable?.find((item) => item.id === 'allocation');
 
   return (
     <>
@@ -2042,8 +2308,8 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
                   <ul className="area-stat-list">
                     {currencyRows.filter((row) => row.basis === basis).map((row) => (
                       <li className="area-stat-row" key={`${row.company_code}|${row.origin}|${row.basis}|${row.currency}`}>
-                        <span className="area-stat-label">{joinLabel(row.company_code, row.origin ? originLabel(row.origin) : null, `${valueText(row.lines)} lines`)}</span>
-                        <span className="area-stat-value">{valueText(row.total)} {valueText(row.currency)}</span>
+                        <span className="area-stat-label">{joinLabel(row.company_code, row.origin ? originLabel(row.origin) : null, `${countLabel(format, row.lines)} lines`)}</span>
+                        <span className="area-stat-value"><Money value={row.total} iso={row.currency} /></span>
                       </li>
                     ))}
                   </ul>
@@ -2097,7 +2363,7 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
                       {fiscalSpecial.map((row) => (
                         <li className="area-stat-row" key={`${row.fiscal_year}|${row.fiscal_period}`}>
                           <span className="area-stat-label">{`${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')} (special period)`}</span>
-                          <span className="area-stat-value">{valueText(row.total)} {valueText(row.currency)} · {valueText(row.lines)} lines</span>
+                          <span className="area-stat-value"><Money value={row.total} iso={row.currency} /> · {countLabel(format, row.lines)} lines</span>
                         </li>
                       ))}
                     </ul>
@@ -2114,9 +2380,9 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
                       {[...fiscalRegular, ...fiscalSpecial].map((row) => (
                         <tr key={`${row.fiscal_year}|${row.fiscal_period}`}>
                           <th scope="row">{`${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`}{Number(row.fiscal_period) >= 13 ? ' (special)' : ''}</th>
-                          <td className="amount">{valueText(row.total)}</td>
+                          <td className="amount"><Money value={row.total} iso={row.currency} /></td>
                           <td>{valueText(row.currency)}</td>
-                          <td className="amount">{valueText(row.lines)}</td>
+                          <td className="amount"><CountValue value={row.lines} /></td>
                         </tr>
                       ))}
                     </tbody>
@@ -2158,26 +2424,54 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
             )}
           </section>
           {groupEur && <UnavailablePanel item={groupEur} />}
-          {allocation && <UnavailablePanel item={allocation} />}
         </div>
       </div>
+
+      <LiveAllocationPanel
+        summaryResult={resultFor('allocation-summary')}
+        coverageResult={resultFor('allocation-coverage')}
+        reportTitle={titleFor('allocation', 'Allocation')}
+        hasScope={hasScope}
+        onNavigate={onNavigate}
+        onRetry={onRetry}
+      />
     </>
   );
 }
 
 // --- page shell ----------------------------------------------------------------------------
 
-function ScopeBand({ area, view, hasScope }) {
+const AREA_REPORTING_MEASURE = Object.freeze({
+  procurement: 'PO counts',
+  payables: 'Invoiced summary',
+  projects: 'Down-payment-chain groups',
+  suppliers: 'Supplier spend and PO counts',
+  'group-finance': 'Invoiced summary and fiscal periods',
+});
+
+function ScopeBand({ area, view, hasScope, results }) {
+  const parsed = parseCompanyCodes(view?.companies);
   const companies = view?.companies === 'all'
     ? 'All accessible companies'
-    : String(view?.companies ?? '').split(',').filter(Boolean).join(', ');
-  const dates = view?.from && view?.to ? `${view.from} to ${view.to}` : 'Not applied (service coverage shown per panel)';
+    : parsed.codes.join(', ');
+  const dates = view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates (service coverage shown per panel)';
+  const currencies = collectAreaCurrencies(results);
+  const primaryCalls = (area.reads ?? []).map((read) => read.call);
+  const reported = reportedCompanyCount(results, primaryCalls);
+  const totalCompanies = parsed.all ? null : parsed.codes.length;
+  const reporting = reported > 0
+    ? (totalCompanies ? `${reported} of ${totalCompanies} companies` : `${reported} ${reported === 1 ? 'company' : 'companies'}`)
+    : 'No returned rows yet';
   return (
-    <div className="area-scope-band" role="note" aria-label="Scope and date basis">
+    <div className="area-scope-band" role="note" aria-label="Applied scope and date basis">
       <span><strong>Scope:</strong> {hasScope ? companies : 'None selected'}</span>
       <span><strong>Dashboard dates:</strong> {dates}</span>
+      <span className="area-applied-meta">
+        <strong>Company currency:</strong> {currencyCountLabel(currencies)}
+        {' · '}<strong>Reporting:</strong> {reporting} · {AREA_REPORTING_MEASURE[area.id] ?? 'area sources'}
+      </span>
       <span className="area-scope-meta"><strong>Date basis:</strong> {area.dateBasis}</span>
-      <span className="area-scope-eur"><strong>Group EUR unavailable</strong> · Company code currency only; no approved conversion contract.</span>
+      <span className="area-scope-eur"><strong>Group EUR unavailable</strong> · Company currency only; no approved conversion contract.</span>
     </div>
   );
 }
@@ -2216,7 +2510,7 @@ function ignoresDashboardDates(area) {
 
 export function AreaPage({
   areaId, view, reports = [], comingLater = [], onNavigate, needsYou,
-  favouriteIds, onToggleFavourite,
+  favouriteIds, onToggleFavourite, numberPreferences,
 }) {
   const area = areaById.get(areaId);
   const [results, setResults] = useState({});
@@ -2224,6 +2518,7 @@ export function AreaPage({
   const hasScope = Boolean(view?.companies);
   const scopeKey = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
   const retry = () => setReload((value) => value + 1);
+  const format = useMemo(() => createAreaFormat(numberPreferences), [numberPreferences]);
   // Area drill-downs open reports through the shell's page-id route so report
   // headings receive keyboard focus like report links in the library.
   const go = (id) => { if (id && onNavigate) onNavigate(id, { focusReportHeading: true }); };
@@ -2264,6 +2559,7 @@ export function AreaPage({
 
   const title = area.title ?? area.name;
   const dateNote = hasScope && ignoresDashboardDates(area);
+  const partial = hasScope && areaPartialNotice(results);
   const dashboardProps = { area, results, hasScope, view, reports, onNavigate: go, onRetry: retry };
   let dashboard = null;
   if (area.id === 'procurement') dashboard = <ProcurementDashboard {...dashboardProps} />;
@@ -2275,27 +2571,43 @@ export function AreaPage({
   return (
     <div className="area-page">
       <style>{styles}</style>
-      <div className="page-head area-head">
-        <div>
-          <h1>{title}</h1>
-          <p className="area-question">{area.question}</p>
-          <p className="area-sub">{area.blurb}</p>
-        </div>
-      </div>
-      <ScopeBand area={area} view={view} hasScope={hasScope} />
-      {!hasScope && (
-        <div role="status" className="area-scope-notice">
-          <strong>Choose a scope to continue.</strong> Use the scope control at the top of the page, then return — figures are only loaded for a chosen scope.
-        </div>
-      )}
-      {dateNote && (
-        <p className="area-page-note">Dashboard dates are not applied to some panels on this page; those panels show the service coverage or publication dates returned.</p>
-      )}
-      {hasScope && dashboard}
-      <NeedsYouPanel needsYou={needsYou} onNavigate={go} />
-      <ReportsPanel area={area} title={title} reports={reports} comingLater={comingLater} onNavigate={go}
-        favouriteIds={favouriteIds} onToggleFavourite={onToggleFavourite} />
-      <CoveragePanel area={area} title={title} results={results} hasScope={hasScope} />
+      <AreaFormatContext.Provider value={format}>
+        <CompanyFirstSurface ariaLabel={title} className="area-cf">
+          <div className="page-head area-head">
+            <div>
+              <h1>{title}</h1>
+              <p className="area-question">{area.question}</p>
+              <p className="area-sub">{area.blurb}</p>
+            </div>
+          </div>
+          <ScopeBand area={area} view={view} hasScope={hasScope} results={results} />
+          {!hasScope && (
+            <div role="status" className="area-scope-notice">
+              <strong>Choose a scope to continue.</strong> Use the scope control at the top of the page, then return — figures are only loaded for a chosen scope.
+            </div>
+          )}
+          {partial && (
+            <div className="area-partial-warning" role="status">
+              <strong>Partial data.</strong> Some selected companies or dates have partial coverage for this area.{' '}
+              <button type="button" className="area-text-link" onClick={() => {
+                const target = document.getElementById('area-coverage');
+                if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
+                if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+              }}>
+                Review coverage
+              </button>
+            </div>
+          )}
+          {dateNote && (
+            <p className="area-page-note">Dashboard dates are not applied to some panels on this page; those panels show the service coverage or publication dates returned.</p>
+          )}
+          {hasScope && dashboard}
+          <NeedsYouPanel needsYou={needsYou} onNavigate={go} />
+          <ReportsPanel area={area} title={title} reports={reports} comingLater={comingLater} onNavigate={go}
+            favouriteIds={favouriteIds} onToggleFavourite={onToggleFavourite} />
+          <CoveragePanel area={area} title={title} results={results} hasScope={hasScope} />
+        </CompanyFirstSurface>
+      </AreaFormatContext.Provider>
     </div>
   );
 }

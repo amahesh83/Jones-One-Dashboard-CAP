@@ -328,4 +328,24 @@ a.area-bar-row { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   .area-page *, .area-page *::before, .area-page *::after { animation: none !important; transition: none !important; }
 }
+/* Company First surface inside the existing shell: no double canvas padding,
+   no second page background, and the same vertical rhythm as the area screen. */
+.area-page > .jo-cf.area-cf { background: transparent; min-width: 0; }
+.area-page .jo-cf.area-cf .cf-canvas {
+  width: 100%; padding: 0; margin: 0; display: grid; gap: 18px; min-width: 0;
+}
+.area-page .jo-cf.area-cf .cf-panel { min-width: 0; }
+.area-page .jo-cf.area-cf .cf-badge { white-space: normal; }
+.area-applied-meta { color: var(--ap-sub); }
+.area-partial-warning {
+  padding: 9px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--ap-amber) 32%, var(--ap-line));
+  background: color-mix(in srgb, var(--ap-amber) 8%, var(--ap-paper)); color: var(--ap-ink);
+  font-size: .82rem; line-height: 1.5;
+}
+.area-partial-warning .area-text-link { color: var(--ap-blue); font-weight: 650; }
+.area-subhead { margin: 14px 0 8px; font-size: .9rem; font-weight: 650; color: var(--ap-ink); }
+.area-allocation-block + .area-allocation-block { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--ap-line); }
+.area-allocation-block h3 { margin: 0 0 8px; font-size: .9rem; font-weight: 650; color: var(--ap-ink); }
+.area-money, .area-count { font-variant-numeric: tabular-nums; }
+.area-missing { color: var(--ap-sub); }
 `;

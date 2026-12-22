@@ -122,6 +122,17 @@ const payablesAgeingGroups = {
       age_basis: 'posting_date', as_of: '2026-03-31', total_text: '-20.00', line_count: 1 },
   ],
 };
+const allocationSummary = {
+  readiness: 'ready', version: 5, not_published: [],
+  totals: [{
+    company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD',
+    source_line_count: 5, allocated_share_count: 7, unassigned_line_count: 1,
+    source_total: '2.000', allocated_total: '2.000',
+  }],
+};
+const allocationCoverage = {
+  value: [{ version: 5, company_code: 'S001', source_line_count: 5, account_row_count: 9 }],
+};
 
 async function routes(page, overrides = {}) {
   const record = {};
@@ -153,6 +164,8 @@ async function routes(page, overrides = {}) {
   await page.route('**/odata/v4/down-payment-chains/Groups**', json('dpcGroups', 'dpcGroupsUrl', dpcGroups));
   await page.route('**/odata/v4/payables-ageing/Coverage**', json('ageingBucketCoverage', 'ageingCoverageUrl', payablesAgeingCoverage));
   await page.route('**/odata/v4/payables-ageing/Groups**', json('ageingBuckets', 'ageingGroupsUrl', payablesAgeingGroups));
+  await page.route('**/odata/v4/allocation/summary**', json('allocationSummary', 'allocationSummaryUrl', allocationSummary));
+  await page.route('**/odata/v4/allocation/Coverage**', json('allocationCoverage', 'allocationCoverageUrl', allocationCoverage));
   await page.route('**/odata/v4/invoiced/Lines**', async (route) => route.fulfill({ json: { value: [] } }));
   return record;
 }
@@ -203,8 +216,30 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
   await expect(cards.getByRole('article', { name: 'Still open' })).toContainText('Open-order counts are not published');
   await expect(cards.getByRole('article', { name: 'Overdue orders' })).toContainText('No published overdue-order count');
   await expect(cards.getByRole('article', { name: 'Over 90 days' })).toContainText('2 lines');
-  await expect(cards.getByRole('article', { name: 'Over 90 days' })).toContainText('95.00 BHD');
+  await expect(cards.getByRole('article', { name: 'Over 90 days' })).toContainText('BHD 95.00');
   await expect(cards.getByRole('article', { name: 'Over 90 days' })).toContainText('Business-date snapshot 2026-12-10');
+
+  // Company First Procurement reference table: Company, Currency, PO count, Committed, Open commitment and Coverage.
+  await expect(page.getByRole('heading', { level: 2, name: 'Purchase commitments' })).toBeVisible();
+  const commitments = page.getByRole('region', { name: 'Purchase commitments table' });
+  await expect(commitments.getByRole('columnheader', { name: /^Company$/ })).toBeVisible();
+  await expect(commitments.getByRole('columnheader', { name: /^Currency$/ })).toBeVisible();
+  await expect(commitments.getByRole('columnheader', { name: /PO count/ })).toBeVisible();
+  await expect(commitments.getByRole('columnheader', { name: /Committed/ })).toBeVisible();
+  await expect(commitments.getByRole('columnheader', { name: /Open commitment/ })).toBeVisible();
+  await expect(commitments.getByRole('columnheader', { name: /^Coverage$/ })).toBeVisible();
+  const commitmentRow = commitments.getByRole('row', { name: /S001/ });
+  await expect(commitmentRow).toContainText('BHD');
+  await expect(commitmentRow).toContainText('7');
+  await expect(commitmentRow).toContainText('BHD 900.00');
+  await expect(commitmentRow).toContainText('BHD 300.00');
+  await expect(commitmentRow).toContainText('Reported · 2026-03-01 to 2026-03-31');
+  await expect(commitmentRow.getByRole('button', { name: /Expand details for S001/ })).toHaveAttribute('aria-expanded', 'false');
+  await commitmentRow.getByRole('button', { name: /Expand details for S001/ }).click();
+  await expect(commitments.getByRole('button', { name: /Collapse details for S001/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(commitments.getByRole('region', { name: /Details for S001/ })).toContainText('PO counts coverage 2026-03-01 to 2026-03-31');
+  await expect(commitments.getByRole('region', { name: /Details for S001/ })).toContainText('PO lines');
+  await expect(page.getByText(/No cross-currency total or ranking/)).toBeVisible();
 
   await expect(page.getByRole('group', { name: 'Monthly PO activity: Unavailable' })).toContainText('No monthly purchase-order series is published');
   await expect(page.getByRole('group', { name: 'PO status mix: Unavailable' })).toContainText('Mutually exclusive Closed, Open on track and Overdue');
@@ -230,7 +265,7 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
   const ageing = page.getByRole('region', { name: 'Open commitments by age' });
   await expect(ageing.getByText(/an old PO is not inherently overdue/i)).toBeVisible();
   await expect(ageing.getByText(/91–180 and 181\+ paths are not published/i)).toBeVisible();
-  await expect(ageing.getByRole('row', { name: /S001 DOCUMENT BHD PO 91\+ 95\.00 2/ })).toBeVisible();
+  await expect(ageing.getByRole('row', { name: /S001 DOCUMENT BHD PO 91\+ BHD 95\.00 2/ })).toBeVisible();
   await ageing.getByRole('button', { name: 'View lines for S001 DOCUMENT BHD PO 91+' }).click();
   await expect(page.locator('dialog.area-drawer')).toBeVisible();
   await expect(page.locator('dialog.area-drawer')).toContainText('4500000010');
@@ -278,11 +313,11 @@ test('Finance & Payables dashboard: origin panel, payment controls, PO trend, ag
 
   const origin = page.getByRole('region', { name: 'Invoice origin' });
   await expect(origin.getByRole('group', { name: 'Invoice origin proportion for S001 · Document · BHD' })).toBeVisible();
-  await expect(origin.getByRole('button', { name: /With a PO · 1200\.00 BHD/ })).toBeVisible();
-  await expect(origin.getByRole('button', { name: /Without a PO · 250\.00 BHD/ })).toBeVisible();
+  await expect(origin.getByRole('button', { name: /With a PO · BHD 1,200\.00/ })).toBeVisible();
+  await expect(origin.getByRole('button', { name: /Without a PO · BHD 250\.00/ })).toBeVisible();
   // Document basis default states the omitted Local row rather than silently dropping it.
   await expect(origin.getByText(/Local-basis rows are omitted/)).toBeVisible();
-  await expect(origin.getByText('1450.00', { exact: true })).toHaveCount(0);
+  await expect(origin.getByText('1,450.00', { exact: true })).toHaveCount(0);
   await expect(origin.getByText('225.50', { exact: true })).toHaveCount(0);
   await expect(origin.getByText('No unresolved origin groups were returned for this scope.')).toBeVisible();
   await expect(origin.getByText('Data version 21')).toBeVisible();
@@ -292,7 +327,7 @@ test('Finance & Payables dashboard: origin panel, payment controls, PO trend, ag
   await expect(origin.getByRole('button', { name: /Open report — the Invoiced report/ })).toBeVisible();
 
   // Selecting an origin opens the supported Invoiced rows slice (no browser aggregation).
-  await origin.getByRole('button', { name: /Without a PO · 250\.00 BHD/ }).first().click();
+  await origin.getByRole('button', { name: /Without a PO · BHD 250\.00/ }).first().click();
   await expect(page).toHaveURL(/#\/report\/invoiced\/rows\?slice=/);
   expect(decodeURIComponent(page.url())).toContain('origin=NON_PO');
   await page.goBack();
@@ -313,19 +348,19 @@ test('Finance & Payables dashboard: origin panel, payment controls, PO trend, ag
   await expect(trend.getByRole('button', { name: 'Bars' })).toHaveAttribute('aria-pressed', 'true');
   await trend.getByRole('button', { name: 'Line' }).click();
   await expect(trend.getByRole('button', { name: 'Line' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(trend.getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
-  await expect(trend.getByRole('button', { name: '2026 / 02: 200.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(trend.getByRole('button', { name: '2026 / 01: BHD 1,000.00. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(trend.getByRole('button', { name: '2026 / 02: BHD 200.00. Open the Fiscal Trend report.' })).toBeVisible();
   await expect(trend.getByRole('button', { name: /View invoice rows/ })).toBeVisible();
   await expect(trend.getByText(/View invoice rows opens the Invoiced report under the dashboard posting-date range 2026-01-01 to 2026-03-31/)).toBeVisible();
-  await trend.getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' }).click();
+  await trend.getByRole('button', { name: '2026 / 01: BHD 1,000.00. Open the Fiscal Trend report.' }).click();
   await expect(page).toHaveURL(/#\/report\/fiscal-trend/);
   await page.goBack();
   await expect(page.getByRole('heading', { level: 1, name: 'Finance & Payables' })).toBeVisible();
 
   const ageing = page.getByRole('region', { name: 'Invoice ageing by bucket' });
-  await expect(ageing.getByRole('row', { name: 'S001 DOCUMENT BHD 0-30 150.00 posting_date 2026-03-31 2' })).toBeVisible();
-  await expect(ageing.getByRole('row', { name: 'S001 DOCUMENT BHD 31-60 75.50 posting_date 2026-03-31 1' })).toBeVisible();
-  await expect(ageing.getByRole('row', { name: 'S001 LOCAL JPY 91+ -20.00 posting_date 2026-03-31 1' })).toBeVisible();
+  await expect(ageing.getByRole('row', { name: 'S001 DOCUMENT BHD 0-30 BHD 150.00 Invoice age · posting_date 2026-03-31 2' })).toBeVisible();
+  await expect(ageing.getByRole('row', { name: 'S001 DOCUMENT BHD 31-60 BHD 75.50 Invoice age · posting_date 2026-03-31 1' })).toBeVisible();
+  await expect(ageing.getByRole('row', { name: 'S001 LOCAL JPY 91+ JPY (20.00) Invoice age · posting_date 2026-03-31 1' })).toBeVisible();
   await expect(ageing.getByText(/no combined total is calculated/i)).toBeVisible();
   await expect(ageing.getByText(/due|overdue/i)).toHaveCount(0);
   await expect(ageing.getByText('225.50')).toHaveCount(0);
@@ -382,8 +417,8 @@ test('Finance & Payables unresolved origin comes from incomplete-origin independ
   await expect(origin).toContainText('No invoice share is published for an unresolved group.');
   await expect(origin.getByRole('button', { name: /Review unresolved origins in Action centre/ })).toBeVisible();
   // The published origins still show; unresolved is not given a fabricated amount or share.
-  await expect(origin.getByRole('button', { name: /With a PO · 1200\.00 BHD/ })).toBeVisible();
-  await expect(origin.getByText('1450.00')).toHaveCount(0);
+  await expect(origin.getByRole('button', { name: /With a PO · BHD 1,200\.00/ })).toBeVisible();
+  await expect(origin.getByText('1,450.00')).toHaveCount(0);
 
   // Incomplete-origin unavailable leaves the origin panel usable and states it honestly.
   await page.unroute('**/odata/v4/incomplete-origin/Coverage**');
@@ -395,7 +430,7 @@ test('Finance & Payables unresolved origin comes from incomplete-origin independ
   await chooseScope(page);
   const reloaded = page.getByRole('region', { name: 'Invoice origin' });
   await expect(reloaded.getByText('— Not published yet.').first()).toBeVisible();
-  await expect(reloaded.getByRole('button', { name: /With a PO · 1200\.00 BHD/ })).toBeVisible();
+  await expect(reloaded.getByRole('button', { name: /With a PO · BHD 1,200\.00/ })).toBeVisible();
 });
 
 test('Finance & Payables keeps honest empty, date-range, not-published and version states per panel', async ({ page }) => {
@@ -430,7 +465,7 @@ test('Finance & Payables keeps honest empty, date-range, not-published and versi
   const unpublished = page.getByRole('region', { name: 'Invoice origin' });
   await expect(unpublished.getByText('— Not published yet.').first()).toBeVisible();
   await expect(unpublished.getByText(/Open the report, or try another scope/)).toBeVisible();
-  await expect(unpublished.getByText('1200.00')).toHaveCount(0);
+  await expect(unpublished.getByText('1,200.00')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Paid headline' }).getByText('400.00')).toBeVisible();
 
   // Paid unavailable stays inside its own panel.
@@ -447,7 +482,7 @@ test('Finance & Payables keeps honest empty, date-range, not-published and versi
   await page.reload();
   await chooseScope(page);
   await expect(page.getByRole('region', { name: 'Paid headline' }).getByText('— Not published yet.')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Invoice origin' }).getByRole('button', { name: /With a PO · 1200\.00 BHD/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Invoice origin' }).getByRole('button', { name: /With a PO · BHD 1,200\.00/ })).toBeVisible();
 });
 
 test('Finance & Payables ageing panel shows empty, unpublished and version-change states independently', async ({ page }) => {
@@ -473,7 +508,7 @@ test('Finance & Payables ageing panel shows empty, unpublished and version-chang
   await expect(summary.getByText('— Not published yet.')).toBeVisible();
   await expect(summary.getByText(/Missing publication is not an empty result and does not mean zero/)).toBeVisible();
   await expect(summary.locator('table')).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Invoice origin' }).getByRole('button', { name: /With a PO · 1200\.00 BHD/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Invoice origin' }).getByRole('button', { name: /With a PO · BHD 1,200\.00/ })).toBeVisible();
 
   const record = await routes(page, {
     ageingBuckets: (route) => route.fulfill({
@@ -493,7 +528,7 @@ test('Finance & Payables ageing panel shows empty, unpublished and version-chang
     return route.fulfill({ json: payablesAgeingGroups });
   });
   await conflict.getByRole('button', { name: 'Refresh' }).click();
-  await expect(conflict.getByRole('row', { name: 'S001 DOCUMENT BHD 0-30 150.00 posting_date 2026-03-31 2' })).toBeVisible();
+  await expect(conflict.getByRole('row', { name: 'S001 DOCUMENT BHD 0-30 BHD 150.00 Invoice age · posting_date 2026-03-31 2' })).toBeVisible();
   await expect(conflict.locator('.area-footnote')).toContainText('buckets are partial when more exist');
   expect(record.ageingGroupsUrl).toContain('expected_version=41');
 });
@@ -526,17 +561,17 @@ test('Projects & Margins keeps margin unavailable while subcontract chain figure
   await expect(certified.locator('details.area-how').getByText(/certified running total shown separately/)).toBeVisible();
 
   const running = payments.getByRole('region', { name: 'Certified running total (separate from period measures) headline' });
-  await expect(running.getByText('1500.00')).toBeVisible();
+  await expect(running.getByText('1,500.00')).toBeVisible();
   await running.locator('details.area-how summary').click();
   await expect(running.getByText(/never added to Certified this period/)).toBeVisible();
   await expect(payments.getByRole('region', { name: 'Still to pay headline' }).getByText('600.00')).toBeVisible();
   await expect(payments.getByRole('region', { name: 'Retention held headline' }).getByText('25.00')).toBeVisible();
   await expect(payments.getByRole('region', { name: 'Certified this period by company' })
-    .getByRole('button', { name: 'S001: 500.00 BHD. Open the Down Payment Chains report.' })).toBeVisible();
+    .getByRole('button', { name: /^S001: BHD 500\.00\. Open the Down Payment Chains/ })).toBeVisible();
   await expect(payments.getByRole('region', { name: 'Still to pay by company' })
-    .getByRole('button', { name: 'S001: 600.00 BHD. Open the Down Payment Chains report.' })).toBeVisible();
+    .getByRole('button', { name: /^S001: BHD 600\.00\. Open the Down Payment Chains/ })).toBeVisible();
   await expect(payments.getByRole('region', { name: 'Paid by company (posted money)' })
-    .getByRole('button', { name: 'S001: 400.00 BHD. Open the Down Payment Chains report.' })).toBeVisible();
+    .getByRole('button', { name: /^S001: BHD 400\.00\. Open the Down Payment Chains/ })).toBeVisible();
   const coverage = payments.getByRole('region', { name: 'Down payment chains coverage' });
   await expect(coverage).toContainText('2026-03-01');
   await expect(coverage).toContainText('2026-01-01');
@@ -549,7 +584,7 @@ test('Projects & Margins keeps margin unavailable while subcontract chain figure
   await expect(page.getByRole('heading', { level: 1, name: 'Projects & Margins' })).toBeVisible();
 
   const reports = page.getByRole('region', { name: 'Projects & Margins reports' });
-  await expect(reports.getByRole('button', { name: 'Open Down Payment Chains report' })).toBeVisible();
+  await expect(reports.getByRole('button', { name: /Open Down Payment Chains/ })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Down Payment Chain List report' })).toBeVisible();
   await reports.locator('details.area-coming-later summary').click();
   await expect(reports.getByRole('button', { name: 'Open upcoming destination — Project and WBS costs' })).toBeVisible();
@@ -625,7 +660,7 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
   await expect(top.locator('.area-card-big, .big')).toHaveCount(0);
 
   const spend = page.getByRole('region', { name: 'Invoiced by supplier class headline' });
-  await expect(spend.getByText('1200.00')).toBeVisible();
+  await expect(spend.getByText('1,200.00')).toBeVisible();
   await expect(spend.getByText(/Data version 21/)).toBeVisible();
   const spendHow = spend.locator('details.area-how');
   await spendHow.locator('summary').click();
@@ -633,17 +668,17 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
 
   const byClass = page.getByRole('region', { name: 'Spend by supplier class' });
   const classButtons = byClass.locator('.area-bar-row');
-  await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Creditor: 700.00 BHD. Open the Spend by supplier class report.');
-  await expect(byClass.getByRole('button', { name: 'Creditor: 700.00 BHD. Open the Spend by supplier class report.' })).toBeVisible();
+  await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Creditor: BHD 700.00. Open the Spend by supplier class report.');
+  await expect(byClass.getByRole('button', { name: 'Creditor: BHD 700.00. Open the Spend by supplier class report.' })).toBeVisible();
   const classSort = byClass.getByLabel('Sort supplier classes by');
   await expect(classSort).toHaveValue('amount:desc');
   await expect(page.getByLabel('Sort by', { exact: true })).toHaveCount(0);
   await classSort.selectOption('amount:asc');
-  await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Provisional other: 0.00 BHD. Open the Spend by supplier class report.');
-  await expect(classButtons.nth(5)).toHaveAttribute('aria-label', 'Creditor: 700.00 BHD. Open the Spend by supplier class report.');
+  await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Provisional other: BHD 0.00. Open the Spend by supplier class report.');
+  await expect(classButtons.nth(5)).toHaveAttribute('aria-label', 'Creditor: BHD 700.00. Open the Spend by supplier class report.');
   await classSort.selectOption('bucket:asc');
-  await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Creditor: 700.00 BHD. Open the Spend by supplier class report.');
-  await expect(classButtons.nth(1)).toHaveAttribute('aria-label', 'Intercompany: 150.00 BHD. Open the Spend by supplier class report.');
+  await expect(classButtons.nth(0)).toHaveAttribute('aria-label', 'Creditor: BHD 700.00. Open the Spend by supplier class report.');
+  await expect(classButtons.nth(1)).toHaveAttribute('aria-label', 'Intercompany: BHD 150.00. Open the Spend by supplier class report.');
   await classSort.selectOption('amount:desc');
   await expect(byClass.getByText('How this is calculated')).toBeVisible();
   await expect(spend.getByRole('button', { name: /Open report — the Spend by supplier class report/ })).toBeVisible();
@@ -706,10 +741,10 @@ test('Group finance shows currency chips, separated basis charts, fiscal trend, 
   const chips = currency.getByRole('group', { name: 'Currency' });
   await expect(chips.getByRole('button', { name: 'BHD' })).toHaveAttribute('aria-pressed', 'true');
   await expect(currency).toContainText('Document basis · BHD');
-  await expect(currency).toContainText('1200.00 BHD');
-  await expect(currency).toContainText('250.00 BHD');
+  await expect(currency).toContainText('BHD 1,200.00');
+  await expect(currency).toContainText('BHD 250.00');
   await expect(currency).toContainText('S001 · PO · 2 lines');
-  await expect(currency.getByText('1450.00')).toHaveCount(0);
+  await expect(currency.getByText('1,450.00')).toHaveCount(0);
   await expect(currency.getByText('Data version 21')).toBeVisible();
   const how = currency.locator('details.area-how');
   await how.locator('summary').click();
@@ -719,33 +754,34 @@ test('Group finance shows currency chips, separated basis charts, fiscal trend, 
   await chips.getByRole('button', { name: 'JPY' }).click();
   await expect(chips.getByRole('button', { name: 'JPY' })).toHaveAttribute('aria-pressed', 'true');
   await expect(currency).toContainText('Local basis · JPY');
-  await expect(currency).toContainText('-125.2500 JPY');
-  await expect(currency.getByText('1200.00 BHD')).toHaveCount(0);
+  await expect(currency).toContainText('JPY (125.25)');
+  await expect(currency.locator('.area-money[title="JPY (125.2500)"]')).toHaveCount(1);
+  await expect(currency.getByText('BHD 1,200.00')).toHaveCount(0);
   await expect(page.locator('.scope-summary')).toContainText('S001');
   await chips.getByRole('button', { name: 'BHD' }).click();
 
   const documentChart = page.getByRole('region', { name: 'Invoiced by company · Document', exact: true });
   await expect(documentChart.getByText(/Document basis · amount in BHD/)).toBeVisible();
   await expect(documentChart.getByText(/Service: invoiced\/summary/)).toBeVisible();
-  await expect(documentChart.getByRole('button', { name: 'S001 · PO: 1200.00 BHD. Open the Invoiced by company report.' })).toBeVisible();
-  await expect(documentChart.getByRole('button', { name: 'S001 · No PO: 250.00 BHD. Open the Invoiced by company report.' })).toBeVisible();
+  await expect(documentChart.getByRole('button', { name: 'S001 · PO: BHD 1,200.00. Open the Invoiced by company report.' })).toBeVisible();
+  await expect(documentChart.getByRole('button', { name: 'S001 · No PO: BHD 250.00. Open the Invoiced by company report.' })).toBeVisible();
   const localChart = page.getByRole('region', { name: 'Invoiced by company · Local', exact: true });
   await expect(localChart.getByText('— No matching rows.')).toBeVisible();
   await chips.getByRole('button', { name: 'JPY' }).click();
-  await expect(localChart.getByRole('button', { name: 'S001 · No PO: -125.2500 JPY. Open the Invoiced by company report.' })).toBeVisible();
+  await expect(localChart.getByRole('button', { name: 'S001 · No PO: JPY (125.25). Open the Invoiced by company report.' })).toBeVisible();
   await chips.getByRole('button', { name: 'BHD' }).click();
 
   const fiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
   await expect(fiscal.getByText(/periods 1–12 follow the company fiscal calendar/)).toBeVisible();
-  await expect(fiscal.getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
-  await expect(fiscal.getByRole('button', { name: '2026 / 02: 200.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(fiscal.getByRole('button', { name: '2026 / 01: BHD 1,000.00. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(fiscal.getByRole('button', { name: '2026 / 02: BHD 200.00. Open the Fiscal Trend report.' })).toBeVisible();
   await expect(fiscal.getByText(/Service: fiscal-periods\/Periods/)).toBeVisible();
   await expect(fiscal.getByText(/Data version 7/)).toBeVisible();
   await expect(fiscal.getByText('How this is calculated')).toBeVisible();
   await fiscal.locator('details.area-how summary').click();
   await expect(fiscal.locator('details.area-how').getByText(/never added to Invoiced by company figures/)).toBeVisible();
-  await expect(page.getByText('1450.00', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('2200.00', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('1,450.00', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('2,200.00', { exact: true })).toHaveCount(0);
 
   const fiscalLinks = page.getByRole('region', { name: 'Fiscal trends by currency' });
   await expect(fiscalLinks.getByRole('button', { name: 'Open report for BHD — the Fiscal Trend report' })).toBeVisible();
@@ -759,22 +795,65 @@ test('Group finance shows currency chips, separated basis charts, fiscal trend, 
   await expect(eur).toContainText('no approved server-side conversion contract');
   await expect(eur).toContainText('decision 10');
   await expect(eur).toContainText('No local-currency amount is shown under an EUR label');
-  await expect(eur.getByText('1200.00')).toHaveCount(0);
+  await expect(eur.getByText('1,200.00')).toHaveCount(0);
   await expect(eur.getByText(/EUR\s*-?\d/)).toHaveCount(0);
 
   await expect(page.getByRole('group', { name: 'Allocation: Upcoming' })).toHaveCount(0);
+
+  // Live Allocation reads the real AllocationService summary and Coverage; no synthetic consolidation.
+  const allocation = page.getByRole('region', { name: 'Live Allocation' });
+  await expect(allocation.getByRole('heading', { name: 'Live Allocation' })).toBeVisible();
+  await expect(allocation).toContainText('Synthetic calculation, not reconciled to SAP');
+  await expect(allocation.getByRole('region', { name: 'Allocation summary totals' })).toContainText('BHD 2.00');
+  await expect(allocation).toContainText('Data version 5');
+  await expect(allocation).toContainText('Service: allocation/summary');
+  await expect(allocation.getByRole('region', { name: 'Allocation coverage' })).toContainText('S001');
+  await expect(allocation).toContainText('Service: allocation/Coverage');
+  await expect(allocation.getByRole('region', { name: 'Allocation coverage' })).toContainText('9');
+  await expect(allocation.getByRole('button', { name: 'Open report — the Allocation report' })).toBeVisible();
+  expect(record.allocationSummaryUrl).toContain("companies='S001'");
+  expect(record.allocationCoverageUrl).toContain('companies=S001');
+  expect(record.allocationCoverageUrl).toContain('top=200');
 
   const reports = page.getByRole('region', { name: 'Group finance reports' });
   await expect(reports.getByRole('button', { name: 'Open Invoiced by company report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Fiscal Trend report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Allocation report' })).toBeVisible();
-  await documentChart.getByRole('button', { name: 'S001 · PO: 1200.00 BHD. Open the Invoiced by company report.' }).click();
+  await documentChart.getByRole('button', { name: 'S001 · PO: BHD 1,200.00. Open the Invoiced by company report.' }).click();
   await expect(page).toHaveURL(/#\/report\/invoiced-by-company/);
   await expect(page.locator('.scope-summary')).toContainText('S001');
 
   expect(record.invoicedUrl).toContain("companies='S001'");
   expect(record.periodsUrl).toContain('companies=S001');
   expect(record.periodsUrl).toContain('top=200');
+});
+
+test('Group finance Live Allocation keeps summary and coverage states independent', async ({ page }) => {
+  await routes(page, {
+    allocationSummary: null,
+    allocationCoverage: { value: [] },
+  });
+  await openArea(page, 'group-finance');
+  let allocation = page.getByRole('region', { name: 'Live Allocation' });
+  await expect(allocation).toContainText('— Not published yet.');
+  await expect(allocation).toContainText('— No matching rows.');
+  await expect(allocation).not.toContainText('BHD 2.00');
+
+  await page.unroute('**/odata/v4/allocation/summary**');
+  await page.route('**/odata/v4/allocation/summary**', async (route) => route.fulfill({
+    json: { readiness: 'no-data', version: 5, not_published: [], totals: [] },
+  }));
+  await page.unroute('**/odata/v4/allocation/Coverage**');
+  await page.route('**/odata/v4/allocation/Coverage**', async (route) => route.fulfill({
+    status: 424, contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Allocation coverage has not been published' } }),
+  }));
+  await page.reload();
+  await chooseScope(page);
+  allocation = page.getByRole('region', { name: 'Live Allocation' });
+  await expect(allocation).toContainText('— No matching rows.');
+  await expect(allocation).toContainText('— Not published yet.');
+  await expect(allocation.getByRole('button', { name: 'Open report — the Allocation report' })).toBeVisible();
 });
 
 test('Group finance keeps no-rows, narrow date, unpublished and fiscal states independent', async ({ page }) => {
@@ -786,7 +865,7 @@ test('Group finance keeps no-rows, narrow date, unpublished and fiscal states in
   await expect(currency.getByText('— No matching rows.')).toBeVisible();
   await expect(currency.getByText(/No rows were returned for this selection/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'Fiscal Trend by fiscal period' })
-    .getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+    .getByRole('button', { name: '2026 / 01: BHD 1,000.00. Open the Fiscal Trend report.' })).toBeVisible();
 
   await page.unroute('**/odata/v4/fiscal-periods/Periods**');
   await page.route('**/odata/v4/fiscal-periods/Periods**', async (route) => route.fulfill({ json: { value: [] } }));
@@ -795,7 +874,7 @@ test('Group finance keeps no-rows, narrow date, unpublished and fiscal states in
   await page.reload();
   await chooseScope(page);
   currency = page.getByRole('region', { name: 'Invoiced by currency' });
-  await expect(currency).toContainText('1200.00 BHD');
+  await expect(currency).toContainText('BHD 1,200.00');
   const fiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
   await expect(fiscal.getByText('— No matching rows.')).toBeVisible();
   await expect(fiscal.getByText(/No rows were returned for this selection/)).toBeVisible();
@@ -823,7 +902,7 @@ test('Group finance keeps no-rows, narrow date, unpublished and fiscal states in
   await expect(unpublished.getByText('— Not published yet.')).toBeVisible();
   await expect(unpublished.getByText(/Open the report, or try another scope/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'Fiscal Trend by fiscal period' })
-    .getByRole('button', { name: '2026 / 01: 1000.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+    .getByRole('button', { name: '2026 / 01: BHD 1,000.00. Open the Fiscal Trend report.' })).toBeVisible();
 
   await page.unroute('**/odata/v4/fiscal-periods/Periods**');
   await page.route('**/odata/v4/fiscal-periods/Periods**', async (route) => route.fulfill({
@@ -837,7 +916,7 @@ test('Group finance keeps no-rows, narrow date, unpublished and fiscal states in
   const unpublishedFiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
   await expect(unpublishedFiscal.getByText('— Not published yet.')).toBeVisible();
   await expect(unpublishedFiscal.getByText(/Open the report, or try another scope/)).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Invoiced by currency' })).toContainText('1200.00 BHD');
+  await expect(page.getByRole('region', { name: 'Invoiced by currency' })).toContainText('BHD 1,200.00');
 });
 
 test('Group finance shows a missing fiscal period as a gap and special periods separately', async ({ page }) => {
@@ -852,8 +931,8 @@ test('Group finance shows a missing fiscal period as a gap and special periods s
   });
   await openArea(page, 'group-finance');
   const fiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
-  await expect(fiscal.getByRole('button', { name: '2026 / 01: 100.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
-  await expect(fiscal.getByRole('button', { name: '2026 / 03: 300.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(fiscal.getByRole('button', { name: '2026 / 01: BHD 100.00. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(fiscal.getByRole('button', { name: '2026 / 03: BHD 300.00. Open the Fiscal Trend report.' })).toBeVisible();
   await expect(fiscal.locator('.area-column-gap')).toContainText('Period 02: no published period (gap, not zero).');
   await expect(fiscal.getByRole('button', { name: /2026 \/ 03/ })).toHaveCount(1);
   await expect(fiscal.getByRole('button', { name: /2026 \/ 02/ })).toHaveCount(0);
@@ -960,7 +1039,7 @@ test('unresolved origin remains available when the Invoiced summary is not publi
   await expect(origin.getByText('Origin unresolved')).toBeVisible();
   await expect(origin.getByText(/missing required origin: No PO/)).toBeVisible();
   await expect(origin.getByRole('button', { name: /Review unresolved origins in Action centre/ })).toBeVisible();
-  await expect(origin.getByText('1200.00')).toHaveCount(0);
+  await expect(origin.getByText('1,200.00')).toHaveCount(0);
 });
 
 test('coverage badges reflect wrong-period and no-data readiness instead of Ready', async ({ page }) => {
@@ -997,7 +1076,7 @@ test('negative fiscal-period totals stay signed and marked in the PO trend and F
   });
   await openArea(page, 'payables');
   const trend = page.getByRole('region', { name: 'PO invoice trend' });
-  await expect(trend.getByRole('button', { name: '2026 / 02: -200.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(trend.getByRole('button', { name: '2026 / 02: BHD (200.00). Open the Fiscal Trend report.' })).toBeVisible();
   await expect(trend.locator('svg rect.negative')).toHaveCount(1);
   await expect(trend.locator('svg rect.negative')).toHaveAttribute('data-period', '02');
   await expect(trend.getByText(/Negative period totals are drawn in amber below the zero line/)).toBeVisible();
@@ -1007,9 +1086,9 @@ test('negative fiscal-period totals stay signed and marked in the PO trend and F
   await page.evaluate(() => { globalThis.location.hash = '#/area/group-finance'; });
   await expect(page.getByRole('heading', { level: 1, name: 'Group finance' })).toBeVisible();
   const fiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
-  await expect(fiscal.getByRole('button', { name: '2026 / 02: -200.00 BHD. Open the Fiscal Trend report.' })).toBeVisible();
+  await expect(fiscal.getByRole('button', { name: '2026 / 02: BHD (200.00). Open the Fiscal Trend report.' })).toBeVisible();
   await expect(fiscal.locator('.area-column.negative')).toHaveCount(1);
-  await expect(fiscal.locator('.area-column.negative')).toContainText('-200.00 BHD');
+  await expect(fiscal.locator('.area-column.negative')).toContainText('BHD (200.00)');
   await expect(fiscal.getByText(/Negative period totals are marked amber with their signed exact value/)).toBeVisible();
 });
 
@@ -1033,22 +1112,22 @@ test('multi-company and all-company scopes keep company rows separate with no co
   await dialog.getByRole('button', { name: 'Show' }).click();
   await expect(page.locator('.scope-summary')).toContainText('S001');
   const currency = page.getByRole('region', { name: 'Invoiced by currency' });
-  await expect(currency).toContainText('1200.00 BHD');
-  await expect(currency).toContainText('300.00 BHD');
-  await expect(currency.getByText('1500.00')).toHaveCount(0);
+  await expect(currency).toContainText('BHD 1,200.00');
+  await expect(currency).toContainText('BHD 300.00');
+  await expect(currency.getByText('1,500.00')).toHaveCount(0);
   const docChart = page.getByRole('region', { name: 'Invoiced by company · Document', exact: true });
-  await expect(docChart.getByRole('button', { name: /S001 · PO: 1200\.00 BHD/ })).toBeVisible();
-  await expect(docChart.getByRole('button', { name: /S002 · PO: 300\.00 BHD/ })).toBeVisible();
-  await expect(docChart.getByText('1500.00')).toHaveCount(0);
+  await expect(docChart.getByRole('button', { name: /S001 · PO: BHD 1,200\.00/ })).toBeVisible();
+  await expect(docChart.getByRole('button', { name: /S002 · PO: BHD 300\.00/ })).toBeVisible();
+  await expect(docChart.getByText('1,500.00')).toHaveCount(0);
 
   await openScope(page);
   const allDialog = page.getByRole('dialog', { name: 'Report scope' });
   await allDialog.getByRole('checkbox', { name: 'All companies I can access' }).check();
   await allDialog.getByRole('button', { name: 'Show' }).click();
   await expect(page.locator('.area-scope-band')).toContainText('All accessible companies');
-  await expect(docChart.getByRole('button', { name: /S001 · PO: 1200\.00 BHD/ })).toBeVisible();
-  await expect(docChart.getByRole('button', { name: /S002 · PO: 300\.00 BHD/ })).toBeVisible();
-  await expect(docChart.getByText('1500.00')).toHaveCount(0);
+  await expect(docChart.getByRole('button', { name: /S001 · PO: BHD 1,200\.00/ })).toBeVisible();
+  await expect(docChart.getByRole('button', { name: /S002 · PO: BHD 300\.00/ })).toBeVisible();
+  await expect(docChart.getByText('1,500.00')).toHaveCount(0);
 });
 
 test('all five area dashboards fit 1440/390/320 without overflow and pass axe', async ({ page }) => {

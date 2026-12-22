@@ -29,4 +29,8 @@ button.po-counts-chart-slice:hover { text-decoration: underline; }
 button.po-counts-chart-slice:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; border-radius: 4px; }
 .po-counts-chart-status { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
 @media (max-width: 480px) { .po-counts-chart-grid { grid-template-columns: 1fr; } }
+
+/* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */
+.po-counts-page .report-rows-table-wrap, .po-counts-page .people-table-wrap, .po-counts-page .po-overview-table-wrap { position: relative; }
+.po-counts-page { min-width: 0; max-width: 100%; }
 `;

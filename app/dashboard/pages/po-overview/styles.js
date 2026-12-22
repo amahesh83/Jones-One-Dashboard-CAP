@@ -130,4 +130,14 @@ button.po-count-chart-slice:focus-visible { outline: 3px solid color-mix(in srgb
 .po-overview-export-menu-body { position: absolute; right: 0; z-index: 6; display: grid; gap: 8px; width: min(420px, 86vw); max-height: min(420px, 70vh); overflow: auto; margin-top: 6px; padding: 12px; text-align: left; }
 .po-overview-export-menu-row { display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--text-muted-strong); font-size: 11px; }
 .po-overview-export-menu-row > span { color: var(--text); font-weight: 650; }
+
+/* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */
+.po-overview-page .report-rows-table-wrap, .po-overview-page .people-table-wrap, .po-overview-page .po-overview-table-wrap { position: relative; }
+.po-overview-page .po-overview-table-wrap { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+.po-overview-page { min-width: 0; max-width: 100%; position: relative; overflow-x: clip; }
+.po-overview-page .po-frontdoor-values .big { min-width: 0; max-width: 100%; }
+.po-overview-page .po-frontdoor-values .report-number,
+.po-overview-page .po-frontdoor-values .report-number-visible { max-width: 100%; min-width: 0; }
+.po-overview-page .po-frontdoor-values .report-number-visible { align-items: flex-start; }
+.po-overview-page .po-frontdoor-values .report-number-display { white-space: normal; overflow-wrap: anywhere; }
 `;

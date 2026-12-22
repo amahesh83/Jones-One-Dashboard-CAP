@@ -2,7 +2,9 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { parseSlice, routeTabFromValue, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
+import { panelStateForFailure, scopedRouteCompany } from '../po-overview/procurement-cf.js';
 import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
@@ -27,9 +29,9 @@ const LINES_COLUMNS = [
   { key: 'document_key', label: 'Document key' },
   { key: 'line_key', label: 'Line key' },
   { key: 'category', label: 'Category' },
-  { key: 'amount_document', label: 'Document amount', amount: true },
+  { key: 'amount_document', label: 'Document amount', amount: true, typed: { role: 'amount', isoField: 'currency_document', companyField: 'company_code', basis: 'DOCUMENT', datesField: 'document_date' } },
   { key: 'currency_document', label: 'Document currency' },
-  { key: 'amount_local', label: 'Local amount', amount: true },
+  { key: 'amount_local', label: 'Local amount', amount: true, typed: { role: 'amount', isoField: 'currency_local', companyField: 'company_code', basis: 'LOCAL', datesField: 'document_date' } },
   { key: 'currency_local', label: 'Local currency' },
 ];
 // Server-side sort allow-list: Lines fields only, with the stable key as tie-break.
@@ -142,18 +144,54 @@ function Exports({ view, period, version, generationRef, onError }) {
   </div>;
 }
 
-function Page({ view }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [probe, setProbe] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
-  const [slice, setSlice] = useState(null);
+  const routeParsed = parseSlice(routeSlice ?? '');
+  const initialCompany = scopedRouteCompany(routeParsed.company, view.companies);
+  const [tab, setTab] = useState(() => routeTabFromValue(routeTab));
+  const [slice, setSlice] = useState(() => (initialCompany ? {
+    company_code: initialCompany,
+    companies: view.companies,
+    label: `Company ${initialCompany}`,
+  } : null));
   const [rowFilters, setRowFilters] = useState({});
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, LINES_SORT));
   const generationRef = useRef(0);
   const period = documentDateScope(view);
-  const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
+  const effectiveSlice = slice && slice.companies === view.companies
+    && scopedRouteCompany(slice.company_code, view.companies) === slice.company_code
+    ? slice
+    : null;
   const filterFields = rowsFilterFields(probe, view, effectiveSlice);
+
+  useEffect(() => {
+    const nextTab = routeTabFromValue(routeTab);
+    const next = parseSlice(routeSlice ?? '');
+    const allowed = scopedRouteCompany(next.company, view.companies);
+    setTab(nextTab);
+    if (next.company && !allowed) {
+      onRouteState?.({ tab: routeTabToHashPart(nextTab), slice: null });
+    }
+    setSlice((current) => {
+      if (!allowed) return current === null ? current : null;
+      if (current?.company_code === allowed && current.companies === view.companies) return current;
+      return { company_code: allowed, companies: view.companies, label: `Company ${allowed}` };
+    });
+  }, [routeTab, routeSlice, view.companies]);
+
+  function updateRoute(nextTab, nextSlice) {
+    onRouteState?.({
+      tab: routeTabToHashPart(nextTab),
+      slice: serializeSlice(nextSlice?.company_code ? { company: nextSlice.company_code } : {}) || null,
+    });
+  }
+
+  function changeTab(next) {
+    setTab(next);
+    updateRoute(next, effectiveSlice);
+  }
 
   useEffect(() => {
     generationRef.current += 1;
@@ -189,26 +227,31 @@ function Page({ view }) {
     setRowFilters({});
     setError(null);
     setProbe(null);
+    onRouteState?.({ tab: routeTabToHashPart(tab), slice: null });
     setReload((value) => value + 1);
   }
 
   function applyCompanySlice(companyCode) {
     if (probe?.version === null || probe?.version === undefined) return;
-    setSlice({
-      company_code: companyCode,
+    const allowed = scopedRouteCompany(companyCode, view.companies);
+    if (!allowed) return;
+    const next = {
+      company_code: allowed,
       companies: view.companies,
-      label: `Company ${companyCode}`,
-    });
+      label: `Company ${allowed}`,
+    };
+    setSlice(next);
     setTab('rows');
+    updateRoute('rows', next);
   }
 
   function onSliceChange(next) {
     setSlice(next);
+    updateRoute(tab, next);
   }
 
   const applyFilters = (next) => setRowFilters(sanitizeFilters(next, filterFields));
 
-  const versionChanged = isVersionConflict(error);
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const appliedDates = period?.invalid ? 'Invalid range'
     : period ? `${period.from} to ${period.to} inclusive`
@@ -216,17 +259,31 @@ function Page({ view }) {
   const companyOptions = view.companies === 'all'
     ? (probe?.companies ?? [])
     : view.companies.split(',');
-  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error ? <p role="alert" className="committed-error">
-    {versionChanged ? 'The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld. '
-      : `Committed rows could not be loaded or exported: ${error.message}. `}
-    {versionChanged && <button type="button" onClick={reloadReport}>Refresh report</button>}
-  </p> : !probe ? <p role="status" className="committed-status">Loading Committed rows…</p> : null;
+  const failurePanel = error
+    ? panelStateForFailure(error, {
+      subject: 'Committed rows',
+      versionMessage: 'The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld.',
+      fallback: `Committed rows could not be loaded or exported: ${error.message}.`,
+      retryLabel: 'Refresh report',
+    })
+    : null;
+  const status = failurePanel ? (
+    <ReportStatePanel
+      state={failurePanel.state}
+      title={failurePanel.title}
+      reason={failurePanel.reason}
+      onRetry={failurePanel.retryLabel ? reloadReport : undefined}
+      retryLabel={failurePanel.retryLabel}
+      skeleton="panel"
+    />
+  ) : !probe ? <ReportStatePanel state="loading" skeleton="table" /> : null;
   const scopeBar = (
     <section className="committed-intro" aria-label="Applied scope">
       <p className="committed-synthetic">Synthetic calculation · Finance approval pending · not reconciled to SAP</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <p>Applied document-date scope: <strong>{appliedDates}</strong></p>
-      {probe && <p className="committed-version">{probe.version === null ? 'No Committed row version was returned for this empty scope.' : `Data version ${probe.version}`}</p>}
+      <p>PO document-date basis only: both boundary dates are inclusive on the PO document date. No posting date, creation date or other date adjustment is substituted.</p>
+      {probe && <p className="committed-version">{probe.version === null ? 'Data version unavailable for this empty scope.' : `Data version ${probe.version}`}</p>}
     </section>
   );
   const basePredicates = [];
@@ -237,9 +294,11 @@ function Page({ view }) {
     basePredicates.push(`company_code eq ${odataLiteral(effectiveSlice.company_code)}`);
   }
   const noRowsStatus = (
-    <p role="status" className="committed-status">
-      No Committed rows were returned for this scope. This does not establish a zero committed amount.
-    </p>
+    <ReportStatePanel
+      state="empty"
+      title="No Committed row version was returned for this empty scope."
+      reason="No Committed rows were returned for this scope. This does not establish a zero committed amount."
+    />
   );
   const renderRows = (paged) => {
     if (!probe || probe.version === null) return null;
@@ -271,7 +330,7 @@ function Page({ view }) {
         loadingMessage="Loading Committed rows…"
         errorMessage="Committed rows could not be loaded"
         onRefresh={reloadReport}
-        onShowAllRows={paged ? undefined : () => setTab('rows')}
+        onShowAllRows={paged ? undefined : () => changeTab('rows')}
       />
     );
   };
@@ -279,7 +338,7 @@ function Page({ view }) {
     <>
       {status}
       {probe && (probe.version === null ? noRowsStatus : <>
-        <p className="committed-table-hint">Preview of the first page of rows from the server; the Rows tab shows every page.</p>
+        <p className="committed-table-hint">Preview of the first page of rows from the server; the Rows tab shows every page. Eligible signed lines include returns (negative) and scheduling agreements; document and company local currency columns are shown separately and never added together.</p>
         {renderRows(false)}
       </>)}
     </>
@@ -319,7 +378,7 @@ function Page({ view }) {
         </span>
       )}
       tab={tab}
-      onTabChange={setTab}
+      onTabChange={changeTab}
       slice={effectiveSlice}
       onSliceChange={onSliceChange}
       sliceLabel={effectiveSlice?.label}

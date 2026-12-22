@@ -4,6 +4,13 @@ import { switchTheme } from './theme-readiness.js';
 
 const VERSION = 7;
 const amount = '-12345678901234567890.123456';
+// Shared exact renderer exposes the formatted figure plus the exact source in
+// each cell's accessible name; rows are matched on the underlying tokens.
+const rowPattern = (...parts) => {
+  const escape = (part) => String(part).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`${parts.map(escape).join('.*')}$`);
+};
+const signedBhdRow = rowPattern('S001', '2026-01-01', '4500000010', '00010', 'PO', amount, 'BHD', '-410.000000', 'JOD');
 const committedRow = (index = 0, more = {}) => {
   const samples = [
     ['2026-01-01', '4500000010', '00010', 'PO', amount, 'BHD', '-410.000000', 'JOD'],
@@ -109,8 +116,8 @@ test('Committed shows exact signed rows by inclusive PO document date and versio
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText('Applied document-date scope: 2026-01-01 to 2026-01-31 inclusive')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
-  await expect(panel.getByRole('row', { name: `S001 2026-01-01 4500000010 00010 PO ${amount} BHD -410.000000 JOD` })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: signedBhdRow })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /4500000012/ })).toHaveCount(0);
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
   await expect(panel.getByText(/No combined total is shown here/i)).toBeVisible();
@@ -195,7 +202,7 @@ test('empty Committed rows stay unknown while an observed zero row remains visib
   expect(mock.requests.filter(({ path, query }) => path.endsWith('/Lines') && query.get('$count') === 'true')).toHaveLength(0);
   await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
-  await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible(); expect(mock.requests.filter(({ path }) => path.endsWith('/Lines')).at(-1).query.get('companies')).toBe('S002');
 });
 
@@ -244,11 +251,11 @@ test('a delayed export conflict from an old company scope cannot clear the new s
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
   await page.getByRole('tab', { name: 'Overview' }).click();
-  await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   const lateResponse = page.waitForResponse((response) => response.url().includes('/exportLines('));
   mock.pendingExport.release(); expect((await lateResponse).status()).toBe(409);
   await expect(panel.getByRole('alert')).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   await page.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toBeVisible();
 });
@@ -288,7 +295,7 @@ test('changing company scope aborts a pending Committed page request', async ({ 
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect.poll(() => page.evaluate(() => globalThis.abortedCommittedPages)).toEqual(['50']);
   await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   expect(mock.requests.filter(({ path }) => path.endsWith('/Lines')).at(-1).query.get('companies')).toBe('S002'); mock.nextPage.release();
 });
 
@@ -304,12 +311,12 @@ test('a company chip slice re-queries Lines on the server and clearing it restor
   expect(sliceUrl.searchParams.get('expected_version')).toBe('7');
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S002 2026-01-31 4500000011 00020 PO 0.000000 BHD 0.000000 JOD' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /4500000010/ })).toHaveCount(0);
   const linesBeforeClear = mock.requests.filter(({ path }) => path.endsWith('/Lines')).length;
   await page.getByRole('button', { name: 'Clear slice filter' }).click();
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: `S001 2026-01-01 4500000010 00010 PO ${amount} BHD -410.000000 JOD` })).toBeVisible();
+  await expect(panel.getByRole('row', { name: signedBhdRow })).toBeVisible();
   const linesAfterClear = mock.requests.filter(({ path }) => path.endsWith('/Lines'));
   expect(linesAfterClear).toHaveLength(linesBeforeClear + 1);
   expect(linesAfterClear.at(-1).query.get('$filter')).toBe('document_date ge 2026-01-01 and document_date le 2026-01-31');
@@ -468,4 +475,30 @@ test('a late old sort response cannot overwrite the new sort', async ({ page }) 
   releaseOld(); await oldHandlerFinished;
   await expect(rowsRegion.getByText('OLD-LATE-ROW')).toHaveCount(0);
   await expect(rowsRegion.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
+});
+test('an out-of-scope route company slice is ignored and Committed requests stay inside the applied scope', async ({ page }) => {
+  const mock = await mockCommitted(page);
+  await openCommitted(page, { companies: ['S001'], dates: false });
+  const panel = page.getByRole('region', { name: 'Committed report' });
+  await expect(panel.getByText('Data version 7')).toBeVisible();
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByRole('row', { name: /4500000010/ })).toBeVisible();
+
+  await page.evaluate(() => { globalThis.location.hash = '#/report/committed/rows?slice=company%3DS002'; });
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).not.toContain('S002');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
+  await expect(page.locator('.report-frame-slice-chip')).toHaveCount(0);
+  await expect.poll(() => mock.requests.filter(({ path, query }) => path.endsWith('/Lines')
+    && (query.get('$filter') ?? '').includes("company_code eq 'S002'")).length).toBe(0);
+  for (const { query } of mock.requests.filter(({ path }) => path.endsWith('/Lines'))) {
+    expect(query.get('companies')).toBe('S001');
+  }
+
+  const inScope = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === "company_code eq 'S001'");
+  await page.evaluate(() => { globalThis.location.hash = '#/report/committed/rows?slice=company%3DS001'; });
+  const inScopeUrl = new URL((await inScope).url());
+  expect(inScopeUrl.searchParams.get('companies')).toBe('S001');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
+  await expect(panel.locator('.report-frame-slice-chip')).toContainText('Company S001');
 });

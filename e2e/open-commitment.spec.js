@@ -135,9 +135,9 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
   await expect(panel.getByText(/No date dimension/)).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT AHQ 200.000000 1' })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*PO.*LOCAL.*JPY.*12500\.000000.*10$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*AHQ.*200\.000000.*1$/ })).toHaveCount(0);
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'View full rows table' })).toBeVisible();
@@ -151,10 +151,10 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await expect(chart.getByText(/Showing up to six complete company, basis and currency series/)).toBeVisible();
   await expect(chart.getByText(/The final loaded series is omitted while more Groups may exist/)).toBeVisible();
   await expect(chart.getByText(/Additional complete loaded series are omitted from this compact preview/)).toBeVisible();
-  await expect(chart.getByRole('button', { name: 'Filter rows: S001, DOCUMENT basis, BHD, PO category, open commitment 90.125000 BHD, 9 lines. Filter rows by this company, basis, currency and category.' })).toBeVisible();
-  await expect(chart.getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, PO category, open commitment 12500[.]000000 JPY, 10 lines/ })).toBeVisible();
-  await expect(chart.getByText('90.125000 BHD')).toBeVisible();
-  await expect(chart.getByText('12500.000000 JPY')).toBeVisible();
+  await expect(chart.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, category PO, open commitment BHD 90\.13.*;.*exact source 90\.125000, 9 lines\. Filter rows by this company, basis, currency and category\./ })).toBeVisible();
+  await expect(chart.getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, category PO, open commitment JPY 12,500\.00;.*exact source 12500\.000000, 10 lines/ })).toBeVisible();
+  await expect(chart.getByText('BHD 90.13', { exact: true })).toBeVisible();
+  await expect(chart.getByText('JPY 12,500.00', { exact: true })).toBeVisible();
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
   for (const width of [390, 320]) {
@@ -218,7 +218,7 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
     await rowsRegion.getByRole('button', { name: 'Next page' }).click();
     await nextPage;
   }
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT AHQ 200.000000 1' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*AHQ.*200\.000000.*1$/ })).toBeVisible();
   const pages = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$skip') === '200');
   expect(pages).toHaveLength(1);
   expect(pages[0].search.get('$top')).toBe('50');
@@ -289,11 +289,11 @@ test('a version change during paging or export withholds prior Open Commitment g
   await rows.getByRole('button', { name: 'Next page' }).click();
   await expect(panel.getByRole('alert')).toContainText('The data has changed since this view was loaded. Refresh to load the latest version.');
   await expect(panel.locator('tbody tr')).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(panel.getByText('Data version 8')).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
 
   await page.unroute(/\/odata\/v4\/open-commitment\//);
   await mockOpenCommitment(page, { groups: createGroups(1), failExportOnce: true });
@@ -310,13 +310,13 @@ test('a chart bar slice re-queries Groups on the server and clearing it restores
   const panel = page.getByRole('region', { name: 'Open Commitment report' });
   await expect(panel.getByText('Data version 8')).toBeVisible();
   const sliceResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && response.url().includes('$filter='));
-  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, PO category/ }).click();
+  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, category PO/ }).click();
   const sliceUrl = new URL((await sliceResponse).url());
   expect(sliceUrl.searchParams.get('$filter')).toBe("company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'BHD' and category eq 'PO'");
   expect(sliceUrl.searchParams.get('expected_version')).toBe('8');
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /LOCAL JPY/ })).toHaveCount(0);
   const groupsBeforeClear = requests.filter(({ path }) => path.endsWith('/Groups')).length;
   const cleared = page.waitForResponse((response) => {
@@ -327,8 +327,8 @@ test('a chart bar slice re-queries Groups on the server and clearing it restores
   const clearedUrl = new URL((await cleared).url());
   expect(clearedUrl.searchParams.get('expected_version')).toBe('8');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*PO.*LOCAL.*JPY.*12500\.000000.*10$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
   expect(requests.filter(({ path }) => path.endsWith('/Groups'))).toHaveLength(groupsBeforeClear + 1);
 });
 
@@ -338,25 +338,25 @@ test('switching directly to a second Open Commitment chart slice clears the firs
   const panel = page.getByRole('region', { name: 'Open Commitment report' });
   await expect(panel.getByText('Data version 8')).toBeVisible();
   const firstResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && response.url().includes('$filter=') && response.url().includes('BHD'));
-  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, PO category/ }).click();
+  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, category PO/ }).click();
   await firstResponse;
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
   await page.getByRole('tab', { name: 'Overview' }).click();
-  await expect(panel.getByRole('region', { name: 'Open commitment chart' }).getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, PO category/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Open commitment chart' }).getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, category PO/ })).toBeVisible();
   const secondResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && response.url().includes('$filter=') && response.url().includes('JPY'));
-  await panel.getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, PO category/ }).click();
+  await panel.getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, category PO/ }).click();
   await requests.sliceGate.started;
   const sliceRequests = requests.filter(({ path }) => path.endsWith('/Groups'));
   expect(sliceRequests.at(-1).search.get('$filter')).toContain("currency eq 'JPY'");
   await expect(page.locator('.report-frame-slice-chip')).toContainText('S001 · LOCAL · JPY · PO');
   await expect(panel.getByText('Loading filtered groups…')).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toHaveCount(0);
   await expect(panel.locator('tbody tr')).toHaveCount(0);
   requests.sliceGate.release();
   const secondUrl = new URL((await secondResponse).url());
   expect(secondUrl.searchParams.get('$filter')).toBe("company_code eq 'S001' and basis eq 'LOCAL' and currency eq 'JPY' and category eq 'PO'");
   expect(secondUrl.searchParams.get('expected_version')).toBe('8');
-  await expect(panel.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*PO.*LOCAL.*JPY.*12500\.000000.*10$/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /90[.]125000/ })).toHaveCount(0);
 });
 
@@ -366,7 +366,7 @@ test('Rows sorts Groups on the server with aria-sort and a stable tie-break', as
   const panel = page.getByRole('region', { name: 'Open Commitment report' });
   await page.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(rows.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
   await expect(rows.getByRole('columnheader', { name: 'Open commitment' })).toHaveAttribute('aria-sort', 'descending');
   await expect(rows.getByRole('columnheader', { name: 'Lines' })).toHaveAttribute('aria-sort', 'none');
   await expect(rows.getByText(/Sorted by Open commitment, descending; ties by Company, Basis, Currency, Category\./)).toBeVisible();
@@ -405,7 +405,7 @@ test('Rows quick chips filter Groups on the server, apply and clear explicitly, 
   const panel = page.getByRole('region', { name: 'Open Commitment report' });
   await page.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(rows.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
   await expect(rows.getByText(/No free-text search: the service has no text-search contract for these rows/)).toBeVisible();
   await expect(rows.getByRole('searchbox')).toHaveCount(0);
   await expect(rows.getByRole('textbox')).toHaveCount(0);
@@ -439,7 +439,7 @@ test('Rows quick chips filter Groups on the server, apply and clear explicitly, 
   await cleared;
   await expect(rows.getByText(/Applied filters: none\./)).toBeVisible();
   await expect(panel.locator('.report-frame-slice-chip')).toHaveCount(0);
-  await expect(rows.getByRole('row', { name: 'S001 PO LOCAL JPY 12500.000000 10' })).toBeVisible();
+  await expect(rows.getByRole('row', { name: /S001.*PO.*LOCAL.*JPY.*12500\.000000.*10$/ })).toBeVisible();
 
   await rows.getByRole('group', { name: 'Basis filter' }).getByRole('button', { name: 'Local', exact: true }).click();
   await rows.getByRole('group', { name: 'Currency filter' }).getByRole('button', { name: 'BHD', exact: true }).click();
@@ -461,9 +461,60 @@ test('Rows request errors stay per request and Retry recovers', async ({ page })
   const rows = panel.getByRole('region', { name: 'Rows' });
   const alert = rows.getByRole('alert');
   await expect(alert).toContainText('Open Commitment groups could not be loaded: Service temporarily unavailable.');
-  await expect(rows.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toHaveCount(0);
+  await expect(rows.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toHaveCount(0);
   await alert.getByRole('button', { name: 'Retry rows' }).click();
-  await expect(rows.getByRole('row', { name: 'S001 PO DOCUMENT BHD 90.125000 9' })).toBeVisible();
+  await expect(rows.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
   await expect(rows.getByRole('alert')).toHaveCount(0);
   await expect(rows.getByText('Showing 1–1 of 1 rows')).toBeVisible();
+});
+test('Open Commitment chart keeps missing, denied, partial, invalid and error states distinct and never appends an empty exact source', async ({ page }) => {
+  const groups = [
+    { version: 8, company_code: 'S001', category: 'VALID', basis: 'DOCUMENT', currency: 'EUR', open_commitment: '90.125000', line_count: 9 },
+    { version: 8, company_code: 'S001', category: 'MISSING', basis: 'DOCUMENT', currency: 'EUR', open_commitment: null, line_count: 1 },
+    { version: 8, company_code: 'S001', category: 'DENIED', basis: 'DOCUMENT', currency: 'EUR', open_commitment: '5.000000', line_count: 1, state: 'denied' },
+    { version: 8, company_code: 'S001', category: 'PARTIAL', basis: 'DOCUMENT', currency: 'EUR', open_commitment: '10.000000', line_count: 2, open_commitment_state: 'partial', open_commitment_reason: 'December pending' },
+    { version: 8, company_code: 'S001', category: 'INVALID', basis: 'DOCUMENT', currency: 'EUR', open_commitment: 'not-a-decimal', line_count: 1 },
+    { version: 8, company_code: 'S001', category: 'ERROR', basis: 'DOCUMENT', currency: 'EUR', open_commitment: '2.000000', line_count: 1, state: 'error', open_commitment_reason: 'Service unavailable' },
+  ];
+  await mockOpenCommitment(page, { groups });
+  await openReport(page);
+  const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  const chart = panel.getByRole('region', { name: 'Open commitment chart' });
+  await expect(chart.getByRole('figure')).toHaveCount(1);
+  await expect(chart.getByText('EUR 90.13', { exact: true })).toBeVisible();
+  await expect(chart.getByText('No value', { exact: true })).toBeVisible();
+  await expect(chart.getByText('Access denied', { exact: true })).toBeVisible();
+  await expect(chart.locator('.open-commitment-chart-amount .report-number-state-note').filter({ hasText: 'Partial data: December pending' })).toBeVisible();
+  await expect(chart.getByText('Invalid value', { exact: true })).toBeVisible();
+  await expect(chart.getByText('Could not load', { exact: true })).toBeVisible();
+  await expect(chart.getByText('Not available')).toHaveCount(0);
+  const chartText = await chart.innerText();
+  expect(chartText).not.toMatch(/exact source (null|undefined)/i);
+
+  const buttons = await chart.locator('.open-commitment-chart-bar-button').evaluateAll((nodes) => nodes.map((node) => ({
+    name: node.getAttribute('aria-label') ?? '',
+    title: node.getAttribute('title'),
+  })));
+  expect(buttons).toHaveLength(6);
+  for (const button of buttons) {
+    expect(button.name).not.toMatch(/exact source (null|undefined)/i);
+    expect(button.title ?? '').not.toMatch(/exact source (null|undefined)/i);
+  }
+  const denied = buttons.find((button) => button.name.startsWith('Access denied'));
+  expect(denied).toBeTruthy();
+  expect(denied.name).not.toContain('S001');
+  expect(denied.name).not.toContain('EUR');
+  expect(denied.title).toBeNull();
+  const missing = buttons.find((button) => button.name.includes('category MISSING'));
+  expect(missing.name).toContain('No value was returned for this figure');
+  expect(missing.title ?? '').not.toContain('exact source');
+  const valid = buttons.find((button) => button.name.includes('category VALID'));
+  expect(valid.name).toContain('exact source 90.125000');
+  expect(valid.title).toContain('exact source 90.125000');
+  await page.addScriptTag({ content: axe.source });
+  const violations = await panel.evaluate(async (element) => {
+    const result = await element.ownerDocument.defaultView.axe.run(element);
+    return result.violations.map(({ id, impact, nodes }) => ({ id, impact, targets: nodes.map((node) => node.target) }));
+  });
+  expect(violations).toEqual([]);
 });

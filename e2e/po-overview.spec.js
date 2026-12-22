@@ -137,7 +137,9 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   // The front door leads with ordered value and remaining PO value, before technical coverage counts.
   await expect(panel.getByRole('region', { name: 'Ordered value', exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Remaining PO value', exact: true })).toBeVisible();
-  await expect(panel.getByText('9007199254740993.125000 EUR', { exact: true })).toBeVisible();
+  await expect(panel.locator('[aria-label="PO Overview answer"]').getByText('EUR 9,007,199,254,740,993.13', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Settled services (n / 4)')).toBeVisible();
+  await expect(panel.getByText(/Companies covered:/)).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Ordered value', exact: true }).getByRole('link', { name: 'Open the Committed report' })).toHaveAttribute('href', '#/report/committed');
   await expect(panel.getByRole('region', { name: 'Receipt activity', exact: true }).getByRole('link', { name: 'Open the Received report' })).toHaveAttribute('href', '#/report/received');
   await expect(panel.getByRole('heading', { name: 'Age of open POs', exact: true })).toBeVisible();
@@ -163,23 +165,23 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText('2 commitment groups currently loaded; not a total.')).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/Coverage: 1 company row currently loaded.*Groups: 3 age groups currently loaded/)).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Lifecycle statuses' }).getByText('2 status groups currently loaded; not a total.')).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001 2026-01-01 2026-03-31 2 5/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*2026-01-01.*2026-03-31.*exact source 2.*exact source 5/ })).toBeVisible();
   const countsChart = panel.getByRole('figure', { name: /PO Counts company comparison/ });
   await expect(countsChart).toContainText('Applied company scope: S001 · service version 7');
   await expect(countsChart).toContainText('Dashboard dates are not applied');
   await expect(countsChart.getByText('2 documents', { exact: true })).toBeVisible();
   await expect(countsChart.getByText('5 lines', { exact: true })).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Distinct eligible PO documents' })).toBeVisible();
-  await expect(panel.getByRole('cell', { name: '9007199254740993.125000', exact: true })).toBeVisible();
-  await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByRole('cell', { name: '0.000000', exact: true })).toBeVisible();
-  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByRole('cell', { name: '0.000000', exact: true })).toBeVisible();
-  await expect(panel.getByRole('cell', { name: '12345678901234567890.123456', exact: true })).toBeVisible();
-  await expect(panel.getByRole('cell', { name: '-12.340000', exact: true })).toBeVisible();
-  await expect(panel.getByRole('cell', { name: '0.000000000', exact: true })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: /9007199254740993\.125000/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByRole('cell', { name: /0\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByRole('cell', { name: /0\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: /12345678901234567890\.123456/ })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: /-12\.340000/ })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: /0\.000000000/ })).toBeVisible();
   await expect(panel.getByText('PARTIALLY_DELIVERED')).toBeVisible();
   await expect(panel.getByText('REVERSED')).toBeVisible();
-  await expect(panel.getByRole('row', { name: /PAYMENT Origin: NON_PO PAYMENT REVERSED EUR 1 invoice/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /PO_LINE Category: PO DELIVERY PARTIALLY_DELIVERED EUR 2 lines/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /PAYMENT.*Origin: NON_PO.*PAYMENT.*REVERSED.*EUR.*1 invoice/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /PO_LINE.*Category: PO.*DELIVERY.*PARTIALLY_DELIVERED.*EUR.*2 lines/ })).toBeVisible();
   await expect(panel.getByText('Europe/London')).toBeVisible();
   await expect(panel.getByText('open-ageing-v1')).toBeVisible();
   await expect(panel.getByText('Hidden synthetic company')).toHaveCount(0);
@@ -201,6 +203,20 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   expect(overviewReads.find((read) => read.key === 'ageCoverage').query.get('expected_version')).toBeNull();
   expect(overviewReads.find((read) => read.key === 'ageGroups').query.get('expected_version')).toBe('12');
   expect(overviewReads.find((read) => read.key === 'lifecycle').query.get('expected_version')).toBeNull();
+
+  const ageingRegion = panel.getByRole('region', { name: 'Age of open POs' });
+  const expandGroup = ageingRegion.getByRole('button', { name: 'Expand group S001 DOCUMENT EUR PO 0-30' });
+  await expandGroup.focus();
+  await page.keyboard.press('Enter');
+  const groupFacts = ageingRegion.locator('.po-overview-age-facts p').first();
+  await expect(groupFacts).toContainText('EUR 12,345,678,901,234,567,890.12');
+  await expect(groupFacts).toContainText('2 lines');
+  await expect(groupFacts).not.toContainText('12345678901234567890.123456 EUR');
+  await expect(groupFacts.locator('.report-number').first()).toHaveAttribute('title', /exact source 2/);
+  await expect(groupFacts.locator('.report-number').last()).toHaveAttribute('title', /exact source 12345678901234567890\.123456/);
+  await expect(ageingRegion.getByRole('button', { name: 'Collapse group S001 DOCUMENT EUR PO 0-30' })).toHaveAttribute('aria-expanded', 'true');
+  await ageingRegion.getByRole('button', { name: 'Collapse group S001 DOCUMENT EUR PO 0-30' }).focus();
+  await page.keyboard.press('Enter');
 
   await page.addScriptTag({ content: axe.source });
   const violations = async () => panel.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
@@ -239,8 +255,8 @@ test('PO Counts chart keeps zero distinct from a small positive value and matche
   const lines = chart.getByRole('region', { name: 'Eligible PO lines chart' });
   await expect(documents.getByText('1 document', { exact: true })).toBeVisible();
   await expect(lines.getByText('0 lines', { exact: true })).toBeVisible();
-  await expect(card.getByRole('row', { name: /S001 2026-01-01 2026-03-31 2000000 0/ })).toBeVisible();
-  await expect(card.getByRole('row', { name: /S002 2026-01-01 2026-03-31 1 20000000/ })).toBeVisible();
+  await expect(card.getByRole('row', { name: /S001.*2026-01-01.*2026-03-31.*2,000,000.*exact source 0$/ })).toBeVisible();
+  await expect(card.getByRole('row', { name: /S002.*2026-01-01.*2026-03-31.*exact source 1.*exact source 20000000$/ })).toBeVisible();
   const smallPositive = documents.locator('li').filter({ hasText: 'S002' }).locator('.po-count-chart-track span');
   expect(await smallPositive.evaluate((el) => globalThis.getComputedStyle(el).minWidth)).toBe('1px');
   const zero = lines.locator('li').filter({ hasText: 'S001' }).locator('.po-count-chart-track span');
@@ -390,7 +406,7 @@ test('service sections expose loading and retryable error states independently',
   const countsCard = panel.getByRole('region', { name: 'PO count coverage' });
   const lifecycleCard = panel.getByRole('region', { name: 'Lifecycle statuses' });
   await pending.started;
-  await expect(countsCard.getByRole('status')).toContainText('Loading po count coverage');
+  await expect(countsCard.locator('.report-state-panel[data-state="loading"]')).toBeVisible();
   await expect(lifecycleCard.getByRole('alert')).toContainText('Synthetic service failure');
   await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText('Service version 11')).toBeVisible();
   pending.release(); await expect(countsCard.getByText(/^Service version 7 · first page/)).toBeVisible();
@@ -488,7 +504,7 @@ test('changing company scope aborts a pending request and shows only the new sco
   const commitmentCard = panel.getByRole('region', { name: 'Open Commitment' });
   await expect(commitmentCard.getByText('Service version 11')).toBeVisible();
   await commitmentCard.locator('summary').click();
-  await expect(commitmentCard.getByRole('region', { name: 'Open Commitment groups by company and currency' }).getByRole('row', { name: /S002 NB DOCUMENT JPY -12.340000 2/ })).toBeVisible();
+  await expect(commitmentCard.getByRole('region', { name: 'Open Commitment groups by company and currency' }).getByRole('row', { name: /S002.*NB.*DOCUMENT.*JPY.*-12\.340000.*2$/ })).toBeVisible();
   await expect.poll(() => page.evaluate(() => globalThis.poOverviewAborted.length)).toBe(1);
   expect(mock.reads.some((read) => read.key === 'commitment' && read.company === 'S001')).toBe(true);
   expect(mock.reads.some((read) => read.key === 'commitment' && read.company === 'S002')).toBe(true);
@@ -527,7 +543,7 @@ test('tabs keep exports separate and a company slice filters every service on th
   for (const [cardName, version] of [['PO count coverage', 7], ['Open Commitment', 11], ['Age of open POs', 12], ['Lifecycle statuses', 17]]) {
     await expect(panel.getByRole('region', { name: cardName }).getByText(new RegExp(`^Service version ${version}`))).toBeVisible();
   }
-  await expect(panel.getByRole('cell', { name: '9007199254740993.125000', exact: true })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: /9007199254740993\.125000/ })).toBeVisible();
 
   const clearedResponse = page.waitForResponse((response) => {
     try {
@@ -648,8 +664,8 @@ test('ageing group journey: View those POs opens the detail route and Back resto
   const lines = detail.getByRole('region', { name: 'Ageing line list' });
   await expect(lines.getByRole('cell', { name: '4500000099', exact: true })).toBeVisible();
   await expect(lines.getByRole('cell', { name: '00010', exact: true })).toBeVisible();
-  await expect(lines.getByRole('cell', { name: '-12.340000', exact: true })).toBeVisible();
-  await expect(lines.getByRole('cell', { name: '-10.120000', exact: true })).toBeVisible();
+  await expect(lines.getByRole('cell', { name: /-12\.340000/ })).toBeVisible();
+  await expect(lines.getByRole('cell', { name: /-10\.120000/ })).toBeVisible();
 
   const saved = await page.evaluate(() => {
     const storage = globalThis.sessionStorage;
@@ -874,7 +890,7 @@ test('a 409 on ageing detail keeps the last-good lines and shows the refresh mes
   await detail.getByRole('button', { name: 'Refresh lines' }).click();
   await expect(detail.getByRole('alert')).toContainText('A newer snapshot is available - refresh');
   await expect(lines.getByRole('cell', { name: '4500000099', exact: true })).toBeVisible();
-  await expect(lines.getByRole('cell', { name: '-12.340000', exact: true })).toBeVisible();
+  await expect(lines.getByRole('cell', { name: /-12\.340000/ })).toBeVisible();
   await expect(detail.getByRole('heading', { name: /Ageing lines for S001 · DOCUMENT · EUR · PO · 31-60/ })).toBeVisible();
   expect(detailCalls).toBe(2);
 });

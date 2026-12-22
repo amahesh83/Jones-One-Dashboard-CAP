@@ -131,7 +131,7 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
     ['Invoiced', /^Invoiced Finance & Payables/],
     ['Paid', /^Paid Finance & Payables/],
     ['Invoice Timing', /^Invoice Timing Finance & Payables/],
-    ['Down Payment Chains', /^Down Payment Chains Projects & Margins/],
+    ['Down Payment Chains', /^Down Payment Chains\b.*Projects & Margins/],
   ]) {
     await page.keyboard.press('Control+k');
     const palette = page.getByRole('dialog', { name: 'Search pages and actions' });

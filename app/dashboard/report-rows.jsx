@@ -5,7 +5,33 @@
 //
 // The table never filters or sorts rows in the browser. Each query is its own
 // request; a changed scope, filter, sort or page aborts the old request and a
-// late response is ignored, so stale rows can never show against new state.
+// late response is ignored (sequence-guarded), so an older failure or success
+// can never overwrite newer settled rows. Retry re-runs the same scoped URL.
+//
+// Public API locked for per-report pages (Phase 2 Company First):
+//   columns: [{ key, label, amount?, render?(row) }] keeps legacy rendering
+//     and `amount` right-alignment/class untouched by default.
+//     A column opts in to exact typed number rendering with
+//       typed: true | { role, valueField, isoField, iso, basis, basisField,
+//         companyField, company, stateField, state, datesField,
+//         effectiveDates, mixed, label }
+//     using resolveTypedColumn from report-values.js (number-format.js exact
+//     formatter). Typed cells keep the exact source in title/aria-label, show
+//     partial/stale limitation + effective dates, and never render missing,
+//     blank, invalid, loading or withheld states as zero.
+//   numberPreferences: optional number-format.js preferences for typed columns;
+//     falls back to ReportNumberProvider context and NUMBER_FORMAT_DEFAULTS.
+//   rowKey, sortSpec ({ allowed, tieBreakers, defaultField, defaultDirection,
+//     fieldTypes, labels }), sort/onSortChange (controlled) or defaultSort,
+//     filterFields, filters/onApplyFilters/onClearFilters, paged, blocked,
+//     blockedMessage, emptyMessage, loadingMessage, errorMessage, onRefresh,
+//     onOpenRow, drillLabel, drillAriaLabel, drillIdentifier, onShowAllRows,
+//     pageSizes, defaultPageSize, loadedSearch, searchPlaceholder.
+//   Keyboard/focus: headers expose aria-sort; drill buttons open the row and
+//     are the focus invoker restored when the drawer closes (a pointer row
+//     click focuses that row's drill button before opening). Loading reserves
+//     table row height with a skeleton; loaded-rows search is labelled as
+//     searching only the current page.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   DEFAULT_PAGE_SIZE,
@@ -25,6 +51,8 @@ import {
   sortOptionsFor,
   toggleSort,
 } from './report-rows.js';
+import { REPORT_NUMBER_STYLES, useReportNumberPreferences } from './report-values.jsx';
+import { resolveTypedColumn } from './report-values.js';
 
 const ROWS_STYLES = `
 .report-rows-summary, .report-rows-note, .report-rows-count { color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; margin: 4px 0; }
@@ -68,6 +96,12 @@ const ROWS_STYLES = `
 .report-rows .report-rows-table-wrap.report-rows-scroll-x thead th { top: auto; }
 .report-rows .report-rows-table-wrap thead th:first-child { left: 0; z-index: 3; }
 .report-rows .report-rows-table-wrap tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid); }
+.report-rows-loading-skeleton { display: grid; gap: 8px; margin: 10px 0; min-height: 112px; }
+.report-rows-loading-skeleton span { display: block; height: 28px; border-radius: 6px; background: var(--panel2, var(--mist, #edf2f8)); }
+.report-rows-exact, .report-rows-limitation { display: block; margin-top: 2px; font-size: 10px; line-height: 1.35; font-weight: 400; color: var(--text-muted-strong, var(--muted)); white-space: normal; }
+.report-rows-state { color: var(--text-muted-strong, var(--muted)); font-weight: 500; }
+.report-rows td[data-state="error"], .report-rows td[data-state="denied"] { color: var(--bad, var(--danger, #b42318)); }
+${REPORT_NUMBER_STYLES}
 @media (max-width: 680px) {
   .report-rows .report-rows-table-wrap { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
   .report-rows .report-rows-table-wrap thead th { top: auto; }
@@ -132,7 +166,10 @@ export function ReportRows({
   drillLabel,
   drillAriaLabel,
   drillIdentifier,
+  numberPreferences,
 }) {
+  const contextPreferences = useReportNumberPreferences();
+  const activePreferences = numberPreferences ?? contextPreferences;
   const searchId = `rows-search-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const sortId = `rows-sort-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const controlledFilters = filters !== undefined;
@@ -333,6 +370,32 @@ export function ReportRows({
     .filter(({ row }) => !matchedSet || matchedSet.has(row));
   const showDrill = Boolean(drillLabel && onOpenRow);
 
+  function openRowFromPointer(event, row) {
+    const drill = event.currentTarget.querySelector?.('.report-rows-drill');
+    if (drill && typeof drill.focus === 'function') drill.focus();
+    onOpenRow?.(row);
+  }
+
+  function renderCell(row, column, typed) {
+    if (!typed) return column.render ? column.render(row) : row[column.key];
+    if (typed.ok) {
+      const showExact = typed.compactApplied || typed.residualNonZero || typed.roundedToZero;
+      return (
+        <>
+          {typed.display}
+          {showExact && <span className="report-rows-exact">exact {typed.sourceValue}</span>}
+          {(typed.state === 'partial' || typed.state === 'stale') && (
+            <span className="report-rows-limitation">
+              {typed.state === 'partial' ? 'Partial data' : 'Stale data'}: {typed.limitation}
+              {' · '}{typed.effectiveDates || 'effective dates not supplied'}
+            </span>
+          )}
+        </>
+      );
+    }
+    return <span className="report-rows-state">{typed.stateWord}</span>;
+  }
+
   return (
     <section className="report-rows" aria-label={ariaLabel}>
       <style>{ROWS_STYLES}</style>
@@ -457,14 +520,23 @@ export function ReportRows({
               {indexedRows.map(({ row, index }) => (
                 <tr
                   key={rowKey ? rowKey(row, index) : index}
-                  onClick={onOpenRow ? () => onOpenRow(row) : undefined}
+                  onClick={onOpenRow ? (event) => openRowFromPointer(event, row) : undefined}
                   data-drillable={onOpenRow ? 'true' : undefined}
                 >
-                  {columns.map((column) => (
-                    <td key={column.key} className={column.amount ? 'amount' : undefined}>
-                      {column.render ? column.render(row) : row[column.key]}
-                    </td>
-                  ))}
+                  {columns.map((column) => {
+                    const typed = resolveTypedColumn(row, column, activePreferences);
+                    return (
+                      <td
+                        key={column.key}
+                        className={column.amount ? 'amount' : undefined}
+                        aria-label={typed?.ariaLabel || undefined}
+                        title={typed?.title || undefined}
+                        data-state={typed?.state}
+                      >
+                        {renderCell(row, column, typed)}
+                      </td>
+                    );
+                  })}
                   {showDrill && (
                     <td className="report-rows-drill-cell">
                       <button
@@ -485,7 +557,14 @@ export function ReportRows({
           </table>
         </div>
       )}
-      {!blocked && active.status === 'loading' && <p role="status">{loadingMessage}</p>}
+      {!blocked && active.status === 'loading' && (
+        <>
+          <p role="status">{loadingMessage}</p>
+          <div className="report-rows-loading-skeleton" aria-hidden="true">
+            <span /><span /><span />
+          </div>
+        </>
+      )}
       {!blocked && active.status === 'error' && (
         <p role="alert" className="report-rows-error">
           {errorText}{' '}

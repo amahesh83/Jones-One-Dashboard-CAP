@@ -401,13 +401,12 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
 
-  // Bare #/admin opens the first permitted admin page by order (Data Feeds,
-  // order 90). The hub renders no heading of its own beside the page's h1,
-  // and the breadcrumb is Jones One / Admin / Data Feeds.
+  // Bare #/admin opens the Admin home landing inside the admin shell. The
+  // landing owns the only h1, and the breadcrumb is Administration / Admin home.
   await page.evaluate(() => { globalThis.location.hash = '#/admin'; });
-  await expect(page.getByRole('heading', { name: 'Data Feeds', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Admin home', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-  await expect(page.getByRole('link', { name: 'Admin' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Administration', exact: true })).toBeVisible();
 
   // Route ids are kind-checked: a report id under #/admin and an admin id
   // under #/report are both not found.
@@ -446,6 +445,17 @@ test('admin gate: technical sees Admin with Data Feeds only', async ({ page }) =
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
   await expect(page).toHaveURL(/#\/admin$/);
+  await expect(page.getByRole('heading', { name: 'Admin home', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(page.locator('[data-admin-card]')).toHaveCount(1);
+  await expect(page.locator('[data-admin-card="data-coverage"]')).toBeVisible();
+  for (const title of ['Report rules', 'People & access', 'Changes to review', 'History & recovery', 'Display & defaults']) {
+    await expect(page.getByRole('heading', { name: title, exact: true })).toHaveCount(0);
+  }
+  await expect(page.getByRole('heading', { name: 'Coming later' })).toHaveCount(0);
+
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
+  await expect(page).toHaveURL(/#\/admin\/data-feeds$/);
   await expect(page.getByRole('heading', { name: 'Data Feeds', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 
@@ -467,22 +477,32 @@ test('admin gate: admin sees all four sections and the Coming later list', async
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
   await expect(page).toHaveURL(/#\/admin$/);
+  await expect(page.getByRole('heading', { name: 'Admin home', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 
-  const sections = page.getByRole('navigation', { name: 'Admin sections' });
-  for (const title of ['Data Feeds', 'Snapshots', 'Admin Settings', 'Users & Access']) {
-    await expect(sections.getByRole('button', { name: title, exact: true })).toBeVisible();
+  // The landing shows all six cards and the Coming later list for admins.
+  for (const title of ['Report rules', 'Data & coverage', 'People & access', 'Changes to review', 'History & recovery', 'Display & defaults']) {
+    await expect(page.getByRole('heading', { name: title, exact: true, level: 3 })).toBeVisible();
   }
-  await expect(sections.getByRole('heading', { name: 'Coming later' })).toBeVisible();
-  await sections.getByRole('button', { name: 'Alerts and runbook', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Coming later' })).toBeVisible();
+  await page.getByRole('button', { name: 'Alerts and runbook', exact: true }).click();
   await expect(page).toHaveURL(/#\/upcoming\/upcoming-alerts$/);
   await expect(page.getByRole('heading', { name: 'Alerts and runbook', exact: true })).toBeVisible();
   await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
 
   await page.goBack();
-  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Snapshots', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Admin home', exact: true, level: 1 })).toBeVisible();
+  // Existing admin pages keep the horizontal Admin sections navigation.
+  await page.getByRole('link', { name: /History & recovery/ }).click();
   await expect(page).toHaveURL(/#\/admin\/snapshots$/);
   await expect(page.getByRole('heading', { name: 'Snapshots', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  const sections = page.getByRole('navigation', { name: 'Admin sections' });
+  for (const title of ['Data Feeds', 'Snapshots', 'Admin Settings', 'Users & Access']) {
+    await expect(sections.getByRole('button', { name: title, exact: true })).toBeVisible();
+  }
+  await expect(sections.getByRole('heading', { name: 'Coming later' })).toBeVisible();
+  await sections.getByRole('button', { name: 'Snapshots', exact: true }).click();
 
   // The legacy admin settings link resolves to the canonical route.
   await page.route(/\/odata\/v4\/settings\/list\(\)$/, (route) => route.fulfill({

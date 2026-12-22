@@ -24,7 +24,8 @@ async function openSnapshots(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
-  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Snapshots', exact: true }).click();
+  await page.getByRole('link', { name: /History & recovery/ }).click();
+  await expect(page.getByRole('heading', { name: 'Snapshots', exact: true, level: 1 })).toBeVisible();
   return page.getByRole('region', { name: 'Snapshots history' });
 }
 

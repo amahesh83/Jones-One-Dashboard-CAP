@@ -51,6 +51,7 @@ async function open(page, roles = ADMIN_ROLES) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
   await page.getByRole('tab', { name: 'Run & publish' }).click();
   await expect(page.getByRole('tab', { name: 'Run & publish' })).toHaveAttribute('aria-selected', 'true');
 }
@@ -296,6 +297,7 @@ test('the run panel opens with no company scope chosen, so the very first run ca
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
   await page.getByRole('tab', { name: 'Run & publish' }).click();
   const panel = page.getByRole('region', { name: 'Run now and progress' });
   await expect(panel.getByText('No run has been started yet.')).toBeVisible();

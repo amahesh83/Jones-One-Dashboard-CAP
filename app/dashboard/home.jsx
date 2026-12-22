@@ -17,7 +17,7 @@ import {
 } from './home-layout.js';
 import {
   buildCompanies, currencyGroups, explicitCodes, initialCurrency, isUnpublishedError, isVersionError,
-  performanceRows, publicationGaps, supplierNarrowSuggestion,
+  performanceRows, publicationGaps, supplierNarrowSuggestion, supplierRankUrl,
 } from './compare-model.js';
 import {
   BusinessActivityPanel, FinancialsPanel, IndicatorCards, NeedsAttentionPanel,
@@ -304,9 +304,7 @@ function useHomeOverviewData(view) {
     if (!hasScope) return undefined;
     const controller = new globalThis.AbortController();
     setPoVendors({ loading: true, data: null, error: null });
-    const url = `${HOME_PO_COUNTS}Vendors?companies=${encodeURIComponent(companiesList)}`
-      + `&$orderby=company_code,vendor_code,currency&$top=${HOME_ENTITY_PAGE}&$skip=0`;
-    homeReadEntity(url, controller.signal)
+    homeReadEntity(supplierRankUrl(HOME_PO_COUNTS, companiesList, HOME_ENTITY_PAGE), controller.signal)
       .then((data) => { if (!controller.signal.aborted) setPoVendors({ loading: false, data, error: null }); })
       .catch((error) => { if (!controller.signal.aborted) setPoVendors({ loading: false, data: null, error }); });
     return () => controller.abort();

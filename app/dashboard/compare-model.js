@@ -8,6 +8,7 @@
 // server-returned integer fields; percentages are BigInt ratios over the same
 // published population and are never averages of other percentages.
 import { parseDecimal } from './home-chart.js';
+import { sortRecords } from './sort-utils.js';
 import {
   fiscalPeriodMonth,
   monthLabel,
@@ -653,9 +654,30 @@ export function publicationGaps(states = {}) {
   };
 }
 
+// Server-side order for the bounded supplier PO-count read. The service ranks the whole
+// published population by PO count before LIMIT, with stable company/vendor/currency ties,
+// so the first returned row is the true top supplier group for the scope, never the top of
+// an alphabetical sample (05 F: IE01 873 vs 2,115).
+export const SUPPLIER_RANK_ORDER = 'po_count desc,company_code,vendor_code,currency';
+const SUPPLIER_RANK_TYPES = { po_count: 'integer', company_code: 'text', vendor_code: 'text', currency: 'text' };
+const SUPPLIER_RANK_TIES = ['company_code', 'vendor_code', 'currency'];
+
+export function supplierRankUrl(servicePath, companies, page = 200) {
+  if (typeof servicePath !== 'string' || !/\/$/.test(servicePath)) {
+    throw new TypeError('Expected a service path ending in /');
+  }
+  if (typeof companies !== 'string' || companies === '') {
+    throw new TypeError('A company scope is required for supplier PO counts');
+  }
+  return `${servicePath}Vendors?companies=${encodeURIComponent(companies)}`
+    + `&$orderby=${encodeURIComponent(SUPPLIER_RANK_ORDER)}&$top=${page}&$skip=0`;
+}
+
 // Top supplier by PO count from po-counts/Vendors, role-safe: the service
 // withholds vendor_name for roles that may not see names. A single returned
-// vendor/company/currency row is shown, never joined across companies.
+// vendor/company/currency row is shown, never joined across companies. The
+// caller reads the server-ranked top rows so the winner is over the full
+// published population; ties use the same numeric-aware order as the report.
 export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }) {
   if (!vendorState || vendorState.loading || !poCompaniesState || poCompaniesState.loading) {
     return { state: 'loading', reason: 'Checking supplier PO counts…' };
@@ -669,17 +691,12 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
   const vendors = Array.isArray(vendorState.data?.rows) ? vendorState.data.rows : [];
   if (vendors.length === 0) return { state: 'no-activity', reason: 'No supplier PO counts in the published selection.' };
   const wanted = selectedCodesList && selectedCodesList.length ? new Set(selectedCodesList) : null;
-  const candidates = vendors
-    .filter((row) => row && typeof row.company_code === 'string'
+  const candidates = sortRecords(
+    vendors.filter((row) => row && typeof row.company_code === 'string'
       && (!wanted || wanted.has(row.company_code))
-      && countOf(row.po_count) !== null && countOf(row.po_count) > 0n)
-    .sort((left, right) => {
-      const a = countOf(left.po_count);
-      const b = countOf(right.po_count);
-      if (a !== b) return a > b ? -1 : 1;
-      return `${left.company_code}|${left.vendor_code}|${left.currency}`
-        .localeCompare(`${right.company_code}|${right.vendor_code}|${right.currency}`);
-    });
+      && countOf(row.po_count) !== null && countOf(row.po_count) > 0n),
+    { field: 'po_count', direction: 'desc' }, SUPPLIER_RANK_TYPES, SUPPLIER_RANK_TIES,
+  );
   if (candidates.length === 0) return { state: 'no-activity', reason: 'No supplier PO counts in the published selection.' };
   const top = candidates[0];
   const poCount = countOf(top.po_count);

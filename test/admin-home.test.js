@@ -6,6 +6,7 @@ import { entryFor } from '../app/dashboard/registry.js';
 import {
   ADMIN_HOME_CARDS,
   adminHomeCards,
+  adminHomeSearchPlaceholder,
   normalizeAdminSearch,
   searchAdminHome,
   stepSearchIndex,
@@ -29,16 +30,43 @@ test('the six approved cards are in order with one task and one real action or h
   for (const card of ADMIN_HOME_CARDS) {
     assert.ok(card.task.length > 10, `${card.id}: task copy`);
     assert.ok(card.subsections.length > 0, `${card.id}: subsections`);
-    assert.ok(card.note.length > 10, `${card.id}: honest note`);
     assert.ok(['available', 'unavailable'].includes(card.availability), `${card.id}: availability`);
     if (card.availability === 'unavailable') {
       assert.equal(card.action, null, `${card.id}: no dead link/button`);
+      assert.ok(card.note.length > 10, `${card.id}: honest note`);
       assert.ok(card.unavailableDetail.length > 10, `${card.id}: unavailable reason`);
     } else {
       assert.ok(card.action, `${card.id}: action`);
       assert.match(card.action.href, /^#\//, `${card.id}: hash href`);
       assert.ok(card.action.label.length > 0, `${card.id}: action label`);
+      if (card.note !== undefined) assert.ok(card.note.length > 10, `${card.id}: honest note`);
     }
+  }
+});
+
+test('Report rules points to Admin Settings until the rules catalogue exists', () => {
+  const card = ADMIN_HOME_CARDS.find((entry) => entry.id === 'report-rules');
+  assert.equal(card.title, 'Report rules');
+  assert.equal(card.action.label, 'View Admin Settings');
+  assert.equal(card.action.href, '#/admin/admin-settings');
+  assert.equal(card.note, undefined, 'no obsolete catalogue-not-available note');
+  for (const query of ['rules', 'report rules', 'settings', 'ageing']) {
+    const result = searchAdminHome(query, ADMIN).find((entry) => entry.id === 'report-rules');
+    assert.ok(result, `${query}: Report rules result`);
+    assert.equal(result.href, '#/admin/admin-settings', `${query}: destination`);
+    assert.equal(result.actionLabel, 'View Admin Settings', `${query}: action label`);
+    assert.equal(result.note, null, `${query}: no obsolete note`);
+  }
+});
+
+test('search placeholder is role-appropriate and never leaks to unauthorized roles', () => {
+  assert.equal(adminHomeSearchPlaceholder(ADMIN), 'Try access, ageing or a rule name');
+  assert.equal(adminHomeSearchPlaceholder(TECHNICAL), 'Try feeds or run history');
+  assert.equal(adminHomeSearchPlaceholder(['DASH_Admin']), 'Try access, ageing or a rule name');
+  assert.equal(adminHomeSearchPlaceholder(['DASH_Technical']), 'Try feeds or run history');
+  assert.equal(adminHomeSearchPlaceholder(['DASH_Admin', 'DASH_Technical']), 'Try access, ageing or a rule name');
+  for (const roles of [VIEWER, ['DASH_Analyst'], [], null, undefined, 'DASH_Admin']) {
+    assert.equal(adminHomeSearchPlaceholder(roles), '', JSON.stringify(roles));
   }
 });
 

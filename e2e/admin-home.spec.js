@@ -60,6 +60,12 @@ test('Admin role sees the Admin home landing: breadcrumb, heading, six cards in 
 
   // Six cards in the approved order, each with a heading and one task.
   await expect(page.getByRole('heading', { name: 'Manage your workspace', exact: true })).toBeVisible();
+  // Search is one visible question: no redundant Quick find heading or helper.
+  await expect(searchInput(page)).toBeVisible();
+  await expect(searchInput(page)).toHaveAttribute('placeholder', 'Try access, ageing or a rule name');
+  await expect(page.getByRole('heading', { name: 'Quick find', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Search authorized administration cards, sections and common words.')).toHaveCount(0);
+  await expect(page.locator('#admin-home-search-help')).toHaveCount(0);
   const order = await page.locator('[data-admin-card]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-admin-card')));
   expect(order).toEqual(['report-rules', 'data-coverage', 'people-access', 'changes-review', 'history-recovery', 'display-defaults']);
   for (const title of CARD_TITLES) {
@@ -76,12 +82,31 @@ test('Admin role sees the Admin home landing: breadcrumb, heading, six cards in 
     await expect(link).toHaveRole('link');
     await expect(link).toHaveAttribute('href', href);
   }
+  // Report rules keeps its title but labels the current Admin Settings action,
+  // with no obsolete catalogue note, and the included inventory sits after it.
+  const reportRules = card(page, 'report-rules');
+  await expect(reportRules).toContainText('Report rules');
+  await expect(reportRules.locator('.admin-home-card-action')).toContainText('View Admin Settings');
+  await expect(reportRules).not.toContainText('catalogue');
+  await expect(reportRules).not.toContainText('Find a rule');
+  const reportOrder = await reportRules.evaluate((element) => {
+    const action = element.querySelector('.admin-home-card-action');
+    const included = element.querySelector('.admin-home-card-included');
+    return {
+      actionBeforeIncluded: Boolean(action && included && (action.compareDocumentPosition(included) & globalThis.Node.DOCUMENT_POSITION_FOLLOWING)),
+      includedTitle: included?.querySelector('.admin-home-card-included-title')?.textContent ?? '',
+    };
+  });
+  expect(reportOrder.actionBeforeIncluded).toBe(true);
+  expect(reportOrder.includedTitle).toBe('What’s included');
   // Unavailable card has an explanation and no dead link or button.
   const unavailable = card(page, 'changes-review');
   await expect(unavailable).toContainText('Not available yet');
   await expect(unavailable).toContainText('No review or approval workflow exists yet');
   await expect(unavailable.getByRole('link')).toHaveCount(0);
   await expect(unavailable.getByRole('button')).toHaveCount(0);
+  await expect(unavailable.locator('.admin-home-card-included-title')).toHaveText('What’s included');
+  await expect(unavailable.locator('.admin-home-card-included')).toContainText('My drafts');
 
   // Existing "Coming later" list is preserved for admins.
   await expect(page.getByRole('heading', { name: 'Coming later', exact: true })).toBeVisible();
@@ -127,7 +152,11 @@ test('search updates live, uses approved synonyms and clears with keyboard or bu
   await expect(resultCount(page)).toHaveText('1 result');
   await expect(page.locator('.admin-home-cards')).toHaveCount(0);
   await expect(page.locator('#admin-home-search-results a[data-admin-result]')).toHaveCount(1);
-  await expect(page.getByRole('link', { name: /Report rules/ })).toBeVisible();
+  const reportResult = page.locator('#admin-home-search-results a[data-admin-result="report-rules"]');
+  await expect(reportResult).toBeVisible();
+  await expect(reportResult).toContainText('Report rules');
+  await expect(reportResult).toContainText('View Admin Settings');
+  await expect(reportResult).toHaveAttribute('href', '#/admin/admin-settings');
 
   for (const [query, title] of [
     ['vendor', 'Report rules'],
@@ -201,6 +230,18 @@ test('keyboard arrows and Enter open a result, Escape clears, and unavailable re
   await expect(page).toHaveURL(/#\/admin\/admin-settings$/);
   await expect(page.getByRole('heading', { name: 'Admin Settings', exact: true, level: 1 })).toBeVisible();
 
+  // The Report rules search result follows the same label and destination as its card.
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Admin home', exact: true, level: 1 })).toBeVisible();
+  const reportSearch = searchInput(page);
+  await reportSearch.fill('rules');
+  const reportLink = page.locator('#admin-home-search-results a[data-admin-result="report-rules"]');
+  await expect(reportLink).toContainText('View Admin Settings');
+  await expect(reportLink).toHaveAttribute('href', '#/admin/admin-settings');
+  await reportLink.click();
+  await expect(page).toHaveURL(/#\/admin\/admin-settings$/);
+  await expect(page.getByRole('heading', { name: 'Admin Settings', exact: true, level: 1 })).toBeVisible();
+
   // Unavailable section appears as honest information with no dead control.
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Admin home', exact: true, level: 1 })).toBeVisible();
@@ -222,6 +263,11 @@ test('Technical role sees only Data & coverage and never Admin-only card names o
   await mockAdminRoutes(page, { roles: TECHNICAL_ROLES });
   await openAdminHome(page);
 
+  // The visible label stays the same; the placeholder is role-appropriate.
+  const input = searchInput(page);
+  await expect(input).toHaveAttribute('placeholder', 'Try feeds or run history');
+  await expect(page.getByRole('heading', { name: 'Quick find', exact: true })).toHaveCount(0);
+  await expect(page.locator('#admin-home-search-help')).toHaveCount(0);
   await expect(card(page, 'data-coverage')).toBeVisible();
   await expect(page.locator('[data-admin-card]')).toHaveCount(1);
   for (const title of ['Report rules', 'People & access', 'Changes to review', 'History & recovery', 'Display & defaults']) {
@@ -231,7 +277,6 @@ test('Technical role sees only Data & coverage and never Admin-only card names o
   await expect(page.getByText('Coming later')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Alerts and runbook', exact: true })).toHaveCount(0);
 
-  const input = searchInput(page);
   for (const query of ['snapshots', 'drafts', 'preferences', 'users', 'report rules']) {
     await input.fill(query);
     await expect(resultCount(page)).toHaveText('0 results');
@@ -311,10 +356,14 @@ test('landing grid is 3 columns on desktop, 2 on tablet and 1 at 320px, with 44p
     expect(heights.every((value) => value >= 44), `${width}px card targets`).toBe(true);
   }
 
-  // Search controls and result links also meet the 44px target at 320px.
+  // Search controls and result links also meet the 44px target at 320px, and
+  // the first card's primary action is reachable without scrolling past the fold.
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto('/#/admin');
   await expect(page.getByRole('heading', { name: 'Admin home', exact: true, level: 1 })).toBeVisible();
+  const firstActionBox = await card(page, 'report-rules').locator('.admin-home-card-action').boundingBox();
+  expect(firstActionBox.y).toBeGreaterThanOrEqual(0);
+  expect(firstActionBox.y + firstActionBox.height).toBeLessThanOrEqual(844);
   const inputBox = await searchInput(page).boundingBox();
   expect(inputBox.height).toBeGreaterThanOrEqual(44);
   await searchInput(page).fill('payable');

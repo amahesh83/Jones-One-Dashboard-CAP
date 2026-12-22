@@ -1,9 +1,11 @@
 // Unit tests for the pure Overview and Compare companies model helpers.
 // Synthetic values only. Money stays exact strings; counts and ratios use BigInt.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   THRESHOLDS,
+  SUPPLIER_RANK_ORDER,
   activityModel,
   buildActivityDrill,
   buildCompanies,
@@ -25,6 +27,7 @@ import {
   rowsForCompany,
   scopeSummary,
   supplierNarrowSuggestion,
+  supplierRankUrl,
   topSupplier,
 } from '../app/dashboard/compare-model.js';
 
@@ -376,6 +379,45 @@ test('top supplier uses a role-safe label and never joins supplier identity acro
     selectedCodesList: null,
   });
   assert.equal(unavailable.state, 'unavailable');
+});
+
+test('supplier PO count reads rank the full published population before the 200-row bound', () => {
+  const url = supplierRankUrl('odata/v4/po-counts/', 'IE01,AE01', 200);
+  assert.equal(SUPPLIER_RANK_ORDER, 'po_count desc,company_code,vendor_code,currency');
+  assert.match(decodeURIComponent(url), /\$orderby=po_count desc,company_code,vendor_code,currency/);
+  assert.match(url, /[?&]\$top=200(&|$)/);
+  assert.match(url, /companies=IE01%2CAE01/);
+  assert.throws(() => supplierRankUrl('odata/v4/po-counts/', ''), /company scope is required/);
+  assert.throws(() => supplierRankUrl('odata/v4/po-counts', 'IE01'), /service path/);
+});
+
+test('Home and Compare supplier reads use the server-ranked query, never the alphabetical first 200', () => {
+  const home = readFileSync(new URL('../app/dashboard/home.jsx', import.meta.url), 'utf8');
+  const compare = readFileSync(new URL('../app/dashboard/compare-data.js', import.meta.url), 'utf8');
+  assert.match(home, /supplierRankUrl\(HOME_PO_COUNTS,\s*companiesList,\s*HOME_ENTITY_PAGE\)/);
+  assert.match(compare, /supplierRankUrl\(PO_COUNTS,\s*companiesList,\s*ENTITY_PAGE\)/);
+  assert.doesNotMatch(home, /\$orderby=company_code,vendor_code,currency/);
+  assert.doesNotMatch(compare, /\$orderby=company_code,vendor_code,currency/);
+});
+
+test('top supplier tie order matches the supplier PO counts report (numeric-aware ties)', () => {
+  const vendorState = {
+    loading: false,
+    error: null,
+    data: { version: 8, rows: [
+      { company_code: 'IE01', vendor_code: '10', vendor_name: null, currency: 'EUR', po_count: 5 },
+      { company_code: 'IE01', vendor_code: '9', vendor_name: null, currency: 'EUR', po_count: 5 },
+    ] },
+  };
+  const poCompaniesState = {
+    loading: false,
+    error: null,
+    data: { rows: [{ company_code: 'IE01', po_headers: 10, date_from: '2026-01-01', date_to: '2026-02-28' }] },
+  };
+  const top = topSupplier({ vendorState, poCompaniesState, selectedCodesList: null });
+  assert.equal(top.state, 'ready');
+  // sort-utils compares text numerically, so vendor 9 sorts before vendor 10 exactly as the report does.
+  assert.equal(top.vendorCode, '9');
 });
 
 test('publication gaps use the service not_published lists without disclosing restricted entities', () => {

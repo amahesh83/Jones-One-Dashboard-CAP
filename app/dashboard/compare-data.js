@@ -10,7 +10,7 @@
 // scope response is aborted and discarded.
 import { useEffect, useRef, useState } from 'react';
 import { dated, text } from './api.js';
-import { isUnpublishedError, isVersionError } from './compare-model.js';
+import { isUnpublishedError, isVersionError, supplierRankUrl } from './compare-model.js';
 import { sanitizeServiceError } from './service-state.js';
 
 const INVOICED = 'odata/v4/invoiced/';
@@ -209,9 +209,7 @@ export function useOverviewData(view) {
     if (!hasScope) return undefined;
     const controller = new globalThis.AbortController();
     setPoVendors({ loading: true, data: null, error: null });
-    const url = `${PO_COUNTS}Vendors?companies=${encodeURIComponent(companiesList)}`
-      + `&$orderby=company_code,vendor_code,currency&$top=${ENTITY_PAGE}&$skip=0`;
-    readEntity(url, controller.signal)
+    readEntity(supplierRankUrl(PO_COUNTS, companiesList, ENTITY_PAGE), controller.signal)
       .then((data) => { if (!controller.signal.aborted) setPoVendors({ loading: false, data, error: null }); })
       .catch((error) => { if (!controller.signal.aborted) setPoVendors({ loading: false, data: null, error }); });
     return () => controller.abort();

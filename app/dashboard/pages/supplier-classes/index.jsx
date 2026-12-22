@@ -451,7 +451,10 @@ function Page({ view, routeTab = null, onRouteState }) {
     setSelected(groupKey(first));
   }
 
-  const effectiveDates = postingDates(view, summary);
+  // The supplierSpend read uses the panel's effective windowRange (global range
+  // intersected with any local narrowing), so accessible dates must match it.
+  // The summary coverage is only a fallback when the request has no dates.
+  const effectiveDates = postingDates(windowRange, summary);
   const summarySource = {
     id: 'InvoicedService',
     version: summary?.version,
@@ -461,7 +464,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   // Shared state panels, shown at the top of whichever tab is active so a
   // loading, unpublished, partial, truncated, version-changed, denied or error
   // state stays distinct. Values render only for ready/partial data.
-  const denied = error && (error.status === 403 || classifySupplierSpendError(error).kind === 'access-denied');
+  const denied = error && classifySupplierSpendError(error).status === 403;
   const statusBlock = (
     <>
       {loading && <ReportStatePanel state="loading" skeleton="panel" />}

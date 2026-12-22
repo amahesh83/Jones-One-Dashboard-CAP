@@ -317,7 +317,7 @@ function AppliedScope({ view, data }) {
       <p className="supplier-po-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
       <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
       <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
-      <p>Order status: ORDERED only. Highest eligible group first on the full returned population before paging; ties are stable by company, vendor code and currency. Counts are never spend or share claims without a validated denominator.</p>
+      <p>Order status: ORDERED only. The service returns the full returned population highest PO count first before paging; the table defaults to that order, and the sort control changes display order only. Ties are stable by company, vendor code and currency. Counts are never spend or share claims without a validated denominator.</p>
       {data && (
         <p className="supplier-po-version">
           {data.version === null

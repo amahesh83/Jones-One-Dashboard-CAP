@@ -52,6 +52,13 @@ test('supplier class amounts stay currency-specific, signed, grouped and never c
   assert.equal(classLabel('UNCLASSIFIED'), 'Unclassified');
   assert.equal(classLabel('UNKNOWN_KEY'), 'UNKNOWN_KEY');
   assert.equal(postingDates({ from: '2026-03-01', to: '2026-03-31' }, null), '2026-03-01 to 2026-03-31');
+  assert.equal(
+    postingDates(
+      { from: '2026-03-10', to: '2026-03-20', narrowed: true },
+      { covered_from: '2026-03-01', covered_to: '2026-03-31' },
+    ),
+    '2026-03-10 to 2026-03-20',
+  );
   assert.equal(postingDates({}, { covered_from: '2025-01-01', covered_to: '2025-12-31' }), '2025-01-01 to 2025-12-31');
   assert.equal(postingDates({}, {}), undefined);
 });
@@ -81,7 +88,8 @@ test('supplier pages use the shared typed renderer and state panels without loca
   assert.match(classes, /state="truncated"[\s\S]*Narrow the supported posting-date range/);
   assert.match(classes, /supplier-class request pinned to this version/);
   const counts = readPage('supplier-po-counts', 'index.jsx');
-  assert.match(counts, /Highest eligible group first on the full returned population before paging/);
+  assert.match(counts, /The service returns the full returned population highest PO count first before paging/);
+  assert.match(counts, /the sort control changes display order only/);
   assert.match(counts, /Order status: ORDERED only/);
   assert.match(counts, /Counts are never spend or share claims/);
 });

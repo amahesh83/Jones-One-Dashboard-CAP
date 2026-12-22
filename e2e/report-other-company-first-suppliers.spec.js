@@ -98,10 +98,16 @@ test('supplier class date narrowing is local, keeps the full scope visible and R
   await expect(panel.getByText(/Posting date . 2025-12-01 to 2025-12-31 inclusive/)).toBeVisible();
   await expect.poll(() => record.supplierUrls.at(-1)).toContain('date_from=2025-12-10');
   await expect.poll(() => record.supplierUrls.at(-1)).toContain('date_to=2025-12-20');
+  await expect(table.getByRole('row', {
+    name: /^S001 DOCUMENT BHD Creditor .*Creditor: BHD \(125\.25\).*effective 2025-12-10 to 2025-12-20.*exact source -125\.2500/,
+  })).toBeVisible();
   await panel.getByRole('button', { name: 'Restore full range' }).click();
   await expect.poll(() => record.supplierUrls.at(-1)).toContain('date_from=2025-12-01');
   await expect.poll(() => record.supplierUrls.at(-1)).toContain('date_to=2025-12-31');
   await expect(panel.getByText(/Supplier classes show/)).toHaveCount(0);
+  await expect(table.getByRole('row', {
+    name: /^S001 DOCUMENT BHD Creditor .*Creditor: BHD \(125\.25\).*effective 2025-12-01 to 2025-12-31.*exact source -125\.2500/,
+  })).toBeVisible();
 });
 
 test('supplier PO count ranks full-population highest groups first with stable ties before paging and no spend claim', async ({ page }) => {
@@ -115,7 +121,8 @@ test('supplier PO count ranks full-population highest groups first with stable t
   await expect(firstRows.nth(0)).toContainText('V001');
   await expect(firstRows.nth(1)).toContainText('V009');
   await expect(firstRows.nth(2)).toContainText('V121');
-  await expect(panel.getByText(/Highest eligible group first on the full returned population before paging/)).toBeVisible();
+  await expect(panel.getByText(/The service returns the full returned population highest PO count first before paging/)).toBeVisible();
+  await expect(panel.getByText(/the sort control changes display order only/)).toBeVisible();
   await expect(panel.getByText(/Counts are never spend or share claims/)).toBeVisible();
   await expect(table.getByRole('row', { name: /^S001 V001 EUR 2025-12-01 – 2025-12-31 Distinct ORDERED POs: 50; status Published; exact source 50/ })).toBeVisible();
   await panel.getByLabel('Search loaded rows').fill('V011');

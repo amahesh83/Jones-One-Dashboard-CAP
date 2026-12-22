@@ -49,9 +49,13 @@ export function supplierIdentifier(value) {
   return resolveReportValue(value === undefined ? null : value, { role: 'identifier' });
 }
 
-/** Effective posting-date phrase for typed amount accessible text. */
-export function postingDates(view, summary) {
-  if (view?.from && view?.to) return `${view.from} to ${view.to}`;
+/**
+ * Effective posting-date phrase for typed amount accessible text. Pass the
+ * effective window (from/to, after any panel narrowing); the summary coverage
+ * is used only when the window has no dates.
+ */
+export function postingDates(windowRange, summary) {
+  if (windowRange?.from && windowRange?.to) return `${windowRange.from} to ${windowRange.to}`;
   if (summary?.covered_from && summary?.covered_to) return `${summary.covered_from} to ${summary.covered_to}`;
   return undefined;
 }

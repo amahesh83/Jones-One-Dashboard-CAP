@@ -107,7 +107,9 @@ const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocume
 test('Coverage and results use one scoped version and export without dashboard dates', async ({ page }) => {
   const mock = await mockTiming(page, { holdCoverage: true }); await openTiming(page);
   const panel = page.getByRole('region', { name: 'Invoice Timing report' });
-  await mock.initialCoverage.started; await expect(panel.getByRole('status')).toContainText('Loading Invoice Timing publication');
+  await mock.initialCoverage.started;
+  await expect(panel.locator('.report-state-panel[data-state="loading"]')).toBeVisible();
+  await expect(panel.getByRole('status')).toContainText('Loading');
   mock.initialCoverage.release();
   await expect(panel.getByText('Synthetic publication · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/dashboard date range \(2026-01-01 to 2026-01-31\) is not applied/)).toBeVisible();
@@ -120,9 +122,9 @@ test('Coverage and results use one scoped version and export without dashboard d
   await expect(panel.getByText('As of', { exact: true })).toBeVisible();
   await expect(panel.getByText(/Data version 11; coverage: S001 loaded at 2026-12-12T15:45:00\.000Z; S002 loaded at 2026-12-12T15:45:00\.000Z\./)).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Data loaded at' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-12-12T15:45:00.000Z 8 5 3' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001 invoice-timing-v1 .* available 3 2 3 0\.0 2 -5 -1/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S002 invoice-timing-v1 .* no_data 0 3 1 Not available 0 Not available Not available/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 2026-12-12T15:45:00\.000Z Source invoices: 8; .* status Published; exact source 8 Date-pair rows: 5; .* status Published; exact source 5 Ambiguous multi-receipt invoices: 3; .* status Published; exact source 3/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001 invoice-timing-v1 .* available Measured: 3; .* exact source 3 Unknown: 2; .* exact source 2 Ambiguous multi-receipt invoices: 3; .* exact source 3 Median days: 0\.0; .* status Published zero; exact source 0\.0 Negative exceptions: 2; .* exact source 2 Earliest exception \(days\): -5; .* exact source -5 Latest exception \(days\): -1; .* exact source -1/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002 invoice-timing-v1 .* no_data Measured: 0; .* status Published zero; exact source 0 Unknown: 3; .* exact source 3 Ambiguous multi-receipt invoices: 1; .* exact source 1 Median days: No activity is recorded in this selection\. This is not zero\. Negative exceptions: 0; .* status Published zero; exact source 0 Earliest exception \(days\): No activity is recorded in this selection\. This is not zero\. Latest exception \(days\): No activity is recorded in this selection\. This is not zero\./ })).toBeVisible();
   await expect(panel.getByText('null', { exact: true })).toHaveCount(0);
   await expect(panel.getByText('Synthetic name must stay hidden')).toHaveCount(0);
   const lists = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
@@ -186,12 +188,13 @@ test('empty unversioned results remain unknown while no_data and zero remain dis
 test('409 while loading pinned results or exporting withholds the prior snapshot and refreshes', async ({ page }) => {
   const mock = await mockTiming(page, { failEntity: 'Groups', failExport: true, bumpVersion: true });
   await openTiming(page); const panel = page.getByRole('region', { name: 'Invoice Timing report' });
-  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
-  await expect(panel.getByRole('table')).toHaveCount(0); await panel.getByRole('button', { name: 'Refresh report' }).click();
+  const stale = panel.locator('.report-state-panel[data-state="stale"]');
+  await expect(stale).toContainText('Previous values and export actions are withheld');
+  await expect(panel.getByRole('table')).toHaveCount(0); await stale.getByRole('button', { name: 'Refresh report' }).click();
   await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Invoice Timing groups' }).getByRole('button', { name: 'CSV' }).click();
-  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await expect(panel.locator('.report-state-panel[data-state="stale"]')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Invoice Timing/ })).toHaveCount(0);
   const pinned = mock.requests.filter(({ path }) => path.endsWith('/Groups'));
   expect(pinned[0].query.get('expected_version')).toBe('11');
@@ -204,9 +207,10 @@ test('409 on an explicit later page withholds both datasets and asks for refresh
   const panel = page.getByRole('region', { name: 'Invoice Timing report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('button', { name: 'More results' }).click();
-  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  const stale = panel.locator('.report-state-panel[data-state="stale"]');
+  await expect(stale).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Invoice Timing/ })).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
+  await stale.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
 });
 
 test('a late export failure cannot replace a version-conflict refresh state', async ({ page }) => {
@@ -217,7 +221,7 @@ test('a late export failure cannot replace a version-conflict refresh state', as
   await panel.getByRole('group', { name: 'Export Invoice Timing groups' }).getByRole('button', { name: 'CSV' }).click();
   await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible(); const late = page.waitForResponse((response) => response.url().includes('/exportCoverage('));
   mock.pending.release(); expect((await late).status()).toBe(503);
-  await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
+  await expect(panel.locator('.report-state-panel[data-state="stale"]')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible(); await expect(panel.getByRole('table')).toHaveCount(0);
 });
 
@@ -256,7 +260,7 @@ test('Invoice Timing tabs, company slice on the server and row drawer', async ({
   await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
 
   // A company slice button re-queries Coverage and results on the server with $filter.
-  const sliceButton = panel.getByRole('button', { name: 'Filter rows: company S001, source invoices 8, date-pair rows 5, ambiguous multi-receipt invoices 3' });
+  const sliceButton = panel.getByRole('button', { name: /^S001 8 source invoices — Filter rows: company S001, source invoices 8, date-pair rows 5, ambiguous multi-receipt invoices 3\. Source invoices: 8; company S001; effective 2026-12-12T15:45:00\.000Z; status Published; exact source 8\./ });
   await expect(sliceButton).toBeVisible();
   await sliceButton.focus();
   await expect(sliceButton).toBeFocused();
@@ -269,7 +273,7 @@ test('Invoice Timing tabs, company slice on the server and row drawer', async ({
   expect(new URL((await slicedGroupsResponse).url()).searchParams.get('$filter')).toContain("company_code eq 'S001'");
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-12-12T15:45:00.000Z 8 5 3' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 2026-12-12T15:45:00\.000Z Source invoices: 8; .* exact source 8 Date-pair rows: 5; .* exact source 5 Ambiguous multi-receipt invoices: 3; .* exact source 3/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S002/ })).toHaveCount(0);
 
   // Keyboard: a row button opens the drawer; Esc closes it and returns focus.
@@ -299,8 +303,8 @@ test('Invoice Timing tabs, company slice on the server and row drawer', async ({
   await panel.getByRole('button', { name: 'Clear slice filter' }).click();
   await clearedResponse;
   await expect(panel.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
-  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row', { name: 'S002 2026-12-12T15:45:00.000Z 4 3 1' })).toBeVisible();
-  await expect(panel.getByRole('region', { name: 'Invoice Timing results table' }).getByRole('row', { name: /S002 invoice-timing-v1 .* no_data 0 3 1 Not available 0 Not available Not available/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row', { name: /^S002 2026-12-12T15:45:00\.000Z Source invoices: 4; .* exact source 4 Date-pair rows: 3; .* exact source 3 Ambiguous multi-receipt invoices: 1; .* exact source 1/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Invoice Timing results table' }).getByRole('row', { name: /S002 invoice-timing-v1 .* no_data Measured: 0; .* status Published zero; exact source 0 Unknown: 3; .* exact source 3 Ambiguous multi-receipt invoices: 1; .* exact source 1 Median days: No activity is recorded in this selection\. This is not zero\. Negative exceptions: 0; .* status Published zero; exact source 0 Earliest exception \(days\): No activity is recorded in this selection\. This is not zero\. Latest exception \(days\): No activity is recorded in this selection\. This is not zero\./ })).toBeVisible();
 
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('group', { name: 'Export Invoice Timing coverage' }).getByRole('button', { name: 'CSV' })).toBeVisible();
@@ -314,7 +318,7 @@ test('Invoice Timing load-more under a company slice keeps $filter and pinning f
   const groups = Array.from({ length: 201 }, (_, i) => groupRow('S001', { measured: i }));
   const mock = await mockTiming(page, { coverage, groups }); await openTiming(page, { companies: [], dates: false });
   const panel = page.getByRole('region', { name: 'Invoice Timing report' });
-  const sliceButton = panel.getByRole('button', { name: 'Filter rows: company S001, source invoices 0, date-pair rows 5, ambiguous multi-receipt invoices 3' });
+  const sliceButton = panel.getByRole('button', { name: /^S001 0 source invoices — Filter rows: company S001, source invoices 0, date-pair rows 5, ambiguous multi-receipt invoices 3\. Source invoices: 0; company S001; effective 2026-12-12T15:45:00\.000Z; status Published zero; exact source 0\./ });
   await expect(sliceButton).toBeVisible();
   const sliced = (entity) => page.waitForResponse((response) => response.url().includes(`/odata/v4/invoice-timing/${entity}?`)
     && new URL(response.url()).searchParams.get('$filter')?.includes("company_code eq 'S001'")
@@ -339,8 +343,8 @@ test('Invoice Timing load-more under a company slice keeps $filter and pinning f
   await moreCoverage; await moreGroups;
   await expect(panel.getByRole('button', { name: 'More coverage' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'More results' })).toHaveCount(0);
-  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row', { name: 'S001 2026-12-12T15:45:00.000Z 200 5 3' })).toBeVisible();
-  await expect(panel.getByRole('region', { name: 'Invoice Timing results table' }).getByRole('row', { name: /S001 invoice-timing-v1 .* available 200 2 3 0\.0 2 -5 -1/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row', { name: /^S001 2026-12-12T15:45:00\.000Z Source invoices: 200; .* exact source 200 Date-pair rows: 5; .* exact source 5 Ambiguous multi-receipt invoices: 3; .* exact source 3/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Invoice Timing results table' }).getByRole('row', { name: /S001 invoice-timing-v1 .* available Measured: 200; .* exact source 200 Unknown: 2; .* exact source 2 Ambiguous multi-receipt invoices: 3; .* exact source 3 Median days: 0\.0; .* status Published zero; exact source 0\.0 Negative exceptions: 2; .* exact source 2 Earliest exception \(days\): -5; .* exact source -5 Latest exception \(days\): -1; .* exact source -1/ })).toBeVisible();
   const pages = mock.requests.filter(({ path, query }) => (path.endsWith('/Coverage') || path.endsWith('/Groups')) && query.get('$skip') === '200');
   expect(pages).toHaveLength(2);
   expect(pages.map(({ path }) => path.endsWith('/Coverage'))).toEqual([true, false]);
@@ -390,7 +394,7 @@ test('visible sort controls default to highest counts and use allow-listed $orde
   await groupsSelect.selectOption('median_days:asc');
   await medianSort;
   await expect.poll(() => companyOrder(resultsTable)).toEqual(['S001', 'S002']);
-  await expect(resultsTable.getByRole('row', { name: /S002 .* Not available/ })).toBeVisible();
+  await expect(resultsTable.getByRole('row', { name: /S002 .*Median days: No value was returned for this figure\. This is not zero\./ })).toBeVisible();
   const medianRead = mock.requests.filter(({ path }) => path.endsWith('/Groups')).at(-1);
   expect(medianRead.query.get('$skip')).toBe('0');
   expect(medianRead.query.get('expected_version')).toBe('11');

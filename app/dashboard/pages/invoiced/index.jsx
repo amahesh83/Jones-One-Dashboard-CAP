@@ -2,8 +2,10 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { ExportDialog } from '../../export-dialog.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
-import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { normalizeSort, odataLiteral, parseCount, sanitizeFilters } from '../../report-rows.js';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { resolveReportValue } from '../../report-values.js';
+import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 // The Invoiced page inside ReportFrame: the summary card (scope bar, published
 // totals, company bars, supplier classes), the rows (first page on Overview,
 // the full paged table on Rows) and the exports on their own tab.
@@ -30,18 +32,22 @@ import {
   classifySupplierSpendError, normalizeDate, supplierSpendUrl, supplierWindow, supplierWindowError,
 } from '../../supplier-spend-window.js';
 import styles from './styles.js';
+import {
+  basisLabel,
+  cardEffectiveDates,
+  cardValueState,
+  lineColumnsForBasis,
+  linesSortFor,
+  monthLabel,
+  originLabel,
+  readinessInfo,
+  summaryErrorInfo,
+  unresolvedOrigins,
+} from './view.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const INVOICED_NOTES = notesFor('invoiced');
 const PINS_KEY = 'jod-pinned-reports';
-
-const MESSAGES = {
-  'wrong-period': (card) => `No data for these dates. The data covers ${card.covered_from} to ${card.covered_to}.`,
-  'no-data': () => 'No invoices in this selection.',
-};
-
-const basisLabel = (basis) => (basis === 'LOCAL' ? 'Local' : 'Document');
-const originLabel = (origin) => (origin === 'PO' ? 'PO' : origin === 'NON_PO' ? 'No PO' : String(origin ?? 'Unknown'));
 
 const SUPPLIER_CLASSES = [
   ['CREDITOR', 'Creditor'],
@@ -51,17 +57,6 @@ const SUPPLIER_CLASSES = [
   ['PROVISIONAL_OTHER', 'Provisional other'],
   ['UNCLASSIFIED', 'Unclassified'],
 ];
-
-const MONTH_NAMES = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
-
-function monthLabel(month) {
-  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month ?? '');
-  if (!match) return month ?? '';
-  return `${MONTH_NAMES[Number(match[2]) - 1]} ${match[1]}`;
-}
 
 function readPinned(id) {
   try {
@@ -139,8 +134,7 @@ function useInvoicedLineCount() {
       if (response.ok) {
         response.clone().json().then((body) => {
           if (!alive || id !== seq) return;
-          const total = Number(body?.['@odata.count']);
-          setCount(Number.isInteger(total) && total >= 0 ? total : null);
+          setCount(parseCount(body?.['@odata.count']));
         }).catch(() => { if (alive && id === seq) setCount(null); });
       } else if (alive && id === seq) {
         setCount(null);
@@ -259,26 +253,54 @@ function barWidth(value, max) {
   return Number((magnitude * 5000n) / max) / 100;
 }
 
-function SupplierClassGroup({ group, onSlice }) {
-  const amounts = SUPPLIER_CLASSES.map(([key]) => group.buckets.find((entry) => entry.bucket === key)?.amount ?? '0');
+function SupplierClassGroup({ group, onSlice, dates, valueState = 'ready' }) {
+  const preferences = useReportNumberPreferences();
+  const valueStateProp = valueState === 'partial' ? 'partial' : undefined;
+  const values = SUPPLIER_CLASSES.map(([key, label]) => {
+    const raw = group.buckets.find((entry) => entry.bucket === key)?.amount;
+    return {
+      key,
+      label,
+      raw: raw === undefined ? null : raw,
+      result: resolveReportValue(raw === undefined ? null : raw, {
+        role: 'amount',
+        iso: group.currency,
+        basis: group.basis,
+        company: group.company_code,
+        effectiveDates: dates,
+        state: valueStateProp,
+        label,
+        preferences,
+      }),
+    };
+  });
+  const amounts = values.map(({ raw }) => raw ?? '0');
   const scale = Math.max(0, ...amounts.map((amount) => String(amount).split('.')[1]?.length ?? 0));
   const magnitudes = amounts.map((amount) => exactMagnitude(amount, scale));
   const max = magnitudes.reduce((largest, value) => {
     const magnitude = value < 0n ? -value : value;
     return magnitude > largest ? magnitude : largest;
   }, 0n);
+  const totalResult = resolveReportValue(group.invoiced, {
+    role: 'amount',
+    iso: group.currency,
+    basis: group.basis,
+    company: group.company_code,
+    effectiveDates: dates,
+    state: valueStateProp,
+    label: 'Invoiced in this group',
+    preferences,
+  });
 
   return (
     <article className="supplier-class-group">
       <h3>{group.company_code} <span aria-hidden="true">·</span> {basisLabel(group.basis)} · {group.currency}</h3>
       <div className="supplier-class-chart" role="group"
         aria-label={`Supplier class amounts for ${group.company_code}, ${basisLabel(group.basis)} basis, ${group.currency}. Activate a bar to filter rows by this company and currency.`}>
-        {SUPPLIER_CLASSES.map(([key, label], index) => {
-          const amount = amounts[index];
+        {values.map(({ key, label, result }, index) => {
           const value = magnitudes[index];
-          // The accessible name starts with the visible label and amount; the
-          // space in the label span below keeps the button text separated too.
-          const ariaLabel = `${label} ${amount} ${group.currency}, supplier class, ${group.company_code}, ${basisLabel(group.basis)} basis. Filter rows by this company and currency.`;
+          const display = result.ok ? result.display : result.stateWord;
+          const ariaLabel = `${label} ${display}, supplier class, ${group.company_code}, ${basisLabel(group.basis)} basis. ${result.ok ? result.ariaLabel : `${result.stateWord}.`} Filter rows by this company and currency.`;
           return (
             <button
               type="button"
@@ -300,7 +322,7 @@ function SupplierClassGroup({ group, onSlice }) {
                 <span className={`supplier-class-fill${value < 0n ? ' negative' : ''}`}
                   style={{ width: `${barWidth(value, max)}%` }} />
               </span>
-              <span className="supplier-class-chart-value">{amount}</span>
+              <span className="supplier-class-chart-value"><ReportNumber result={result} /></span>
             </button>
           );
         })}
@@ -311,17 +333,17 @@ function SupplierClassGroup({ group, onSlice }) {
         </caption>
         <thead><tr><th>Supplier class</th><th>Amount ({group.currency})</th></tr></thead>
         <tbody>
-          {SUPPLIER_CLASSES.map(([key, label], index) => (
-            <tr key={key}><th scope="row">{label}</th><td className="amount">{amounts[index]}</td></tr>
+          {values.map(({ key, label, result }) => (
+            <tr key={key}><th scope="row">{label}</th><td className="amount"><ReportNumber result={result} /></td></tr>
           ))}
         </tbody>
       </table>
-      <p className="supplier-class-total">Invoiced in this group: <strong>{group.invoiced}</strong> {group.currency}</p>
+      <p className="supplier-class-total">Invoiced in this group: <strong><ReportNumber result={totalResult} /></strong></p>
     </article>
   );
 }
 
-function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, localRange, onLocalRangeChange }) {
+function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, localRange, onLocalRangeChange, valueState = 'ready' }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -437,27 +459,45 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
         idPrefix="invoiced-supplier"
         unchangedText="Invoiced totals, rows, exports and the dashboard scope still cover the full selected range."
       />
-      {errorInfo?.kind === 'unpublished' ? <UnpublishedStatus /> : errorInfo?.kind === 'version-changed' ? (
-        <p role="alert" className="supplier-class-error">
-          The data version changed before this breakdown loaded.{' '}
-          <button type="button" onClick={onRefresh}>Refresh report</button>
-        </p>
+      {errorInfo?.kind === 'unpublished' ? (
+        <ReportStatePanel state="unpublished" title="Not published for this selection" hint="Supplier-class breakdown is not published for this scope; Invoiced totals and rows are unchanged." />
+      ) : errorInfo?.kind === 'version-changed' ? (
+        <ReportStatePanel state="stale" title="Stale data" reason="The data version changed before this breakdown loaded; Invoiced totals and rows stay on the shown version.">
+          <button type="button" className="btn ghost sm" onClick={onRefresh}>Refresh report</button>
+        </ReportStatePanel>
       ) : tooManyRows ? (
-        <p role="alert" className="supplier-class-error">
-          The supplier-class breakdown exceeds the server&apos;s 100,000-row limit for these dates. Invoiced totals and rows are unchanged.{' '}
-          {activeLocal ? 'Narrow the supplier-class dates further to load this breakdown.' : 'Narrow the supplier-class dates to load this breakdown.'}
-        </p>
+        <ReportStatePanel
+          state="truncated"
+          title="Supplier-class breakdown truncated"
+          reason="The supplier-class breakdown exceeds the server's 100,000-row limit for these dates. Invoiced totals and rows are unchanged."
+          nextStep={activeLocal ? 'Narrow the supplier-class dates further to load this breakdown.' : 'Narrow the supplier-class dates to load this breakdown.'}
+          hint="Only the supplier-class panel is affected; the dashboard scope is not changed."
+        />
       ) : errorInfo ? (
-        <p role="alert" className="supplier-class-error">
-          Supplier classes could not be loaded: {errorInfo.message}. Change the scope and choose Show again, or refresh the page.
-        </p>
+        <ReportStatePanel
+          state="error"
+          title="Could not load"
+          reason={`Supplier classes could not be loaded: ${errorInfo.message}. Change the scope and choose Show again, or refresh the page.`}
+          onRetry={onRefresh}
+          retryLabel="Refresh"
+        />
       ) : null}
-      {loading && !result && !error && <p role="status" className="supplier-class-status">Loading supplier classes…</p>}
-      {!loading && result && groups.length === 0 && <p role="status" className="supplier-class-status">
-        {allGroups.length > 0 ? 'No supplier class amounts in this basis.' : 'No supplier class amounts in this scope.'}
-      </p>}
+      {loading && !result && !error && <ReportStatePanel state="loading" skeleton="panel" />}
+      {!loading && result && groups.length === 0 && (
+        <ReportStatePanel
+          state="empty"
+          title="No matching data"
+          reason={allGroups.length > 0 ? 'No supplier class amounts in this basis.' : 'No supplier class amounts in this scope.'}
+        />
+      )}
       {groups.map((group) => (
-        <SupplierClassGroup key={`${group.company_code}|${group.basis}|${group.currency}`} group={group} onSlice={onSlice} />
+        <SupplierClassGroup
+          key={`${group.company_code}|${group.basis}|${group.currency}`}
+          group={group}
+          onSlice={onSlice}
+          dates={windowRange.from && windowRange.to ? `${windowRange.from} to ${windowRange.to}` : undefined}
+          valueState={valueState}
+        />
       ))}
       {result?.not_published?.length > 0 && <p role="note" className="supplier-class-status">Not published for: {result.not_published.join(', ')}.</p>}
     </section>
@@ -484,16 +524,38 @@ function scrollTableWithKeyboard(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function CompanyBars({ totals, slice, onSlice }) {
+function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', partialReason }) {
+  const preferences = useReportNumberPreferences();
   if (!totals.length) {
     return (
       <section className="company-bars report-chart" aria-label="Invoiced by company">
         <h2>Invoiced by company</h2>
-        <p role="status" className="muted">No invoiced totals in this selection. Clear the basis filter or change the scope.</p>
+        <ReportStatePanel state="empty" title="No matching data" reason="No invoiced totals in this selection. Clear the basis filter or change the scope." />
       </section>
     );
   }
+  const stateProp = valueState === 'partial' ? 'partial' : undefined;
+  const valueFor = (item) => resolveReportValue(item.total, {
+    role: 'amount',
+    iso: item.currency,
+    basis: item.basis,
+    company: item.company_code,
+    effectiveDates: dates,
+    state: stateProp,
+    reason: partialReason,
+    label: `Invoiced ${originLabel(item.origin)}`,
+    preferences,
+  });
+  const countFor = (item) => resolveReportValue(String(item.lines ?? ''), {
+    role: 'count',
+    company: item.company_code,
+    effectiveDates: dates,
+    state: stateProp,
+    label: 'Lines',
+    preferences,
+  });
   const groups = Map.groupBy(totals, (item) => `${item.basis}|${item.currency}`);
+  const unresolved = unresolvedOrigins(totals);
 
   return (
     <section className="company-bars report-chart" aria-label="Invoiced by company">
@@ -518,7 +580,11 @@ function CompanyBars({ totals, slice, onSlice }) {
               <h3>{basisLabel(basis)} · {currency}</h3>
               {items.map((item, index) => {
                 const value = magnitudes[index];
-                const ariaLabel = `${item.company_code} · ${originLabel(item.origin)} ${item.total} ${item.currency}, ${basisLabel(item.basis)} basis, ${originLabel(item.origin)} source, ${item.lines} lines`;
+                const result = valueFor(item);
+                const count = countFor(item);
+                const display = result.ok ? result.display : result.stateWord;
+                const linesText = count.ok ? count.display : count.stateWord;
+                const ariaLabel = `${item.company_code} · ${originLabel(item.origin)} ${display}, ${basisLabel(item.basis)} basis, ${originLabel(item.origin)} source, ${linesText} lines. ${result.ok ? result.ariaLabel : `${result.stateWord}.`}${count.ok ? ` ${count.ariaLabel}.` : ''}`;
                 return (
                   <button
                     type="button"
@@ -548,22 +614,32 @@ function CompanyBars({ totals, slice, onSlice }) {
           );
         })}
       </div>
+      {unresolved.length > 0 && (
+        <p role="note" className="invoiced-unresolved-note">
+          Unresolved origins: {unresolved.length} total group{unresolved.length === 1 ? '' : 's'} have an origin other than PO or No PO.
+          They are shown separately as Unresolved origin and are never added to PO or No PO.
+        </p>
+      )}
       <p className="company-bars-table-hint">On narrow screens, scroll the exact totals table horizontally to read every amount.</p>
       <div className="company-bars-table-wrap" role="region" aria-label="Exact company totals table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
         <table className="company-bars-table">
           <caption className="visually-hidden">Exact Invoiced amounts and line counts by company, basis, currency and source</caption>
           <thead><tr><th>Company</th><th>Basis</th><th>Currency</th><th>Source</th><th>Total</th><th>Lines</th></tr></thead>
           <tbody>
-            {totals.map((item) => (
-              <tr key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin}`}>
-                <td>{item.company_code}</td>
-                <td>{basisLabel(item.basis)}</td>
-                <td>{item.currency}</td>
-                <td>{originLabel(item.origin)}</td>
-                <td className="amount">{item.total}</td>
-                <td className="amount">{item.lines}</td>
-              </tr>
-            ))}
+            {totals.map((item) => {
+              const result = valueFor(item);
+              const count = countFor(item);
+              return (
+                <tr key={`${item.company_code}|${item.basis}|${item.currency}|${item.origin}`}>
+                  <td>{item.company_code}</td>
+                  <td>{basisLabel(item.basis)}</td>
+                  <td>{item.currency}</td>
+                  <td>{originLabel(item.origin)}</td>
+                  <td className="amount"><ReportNumber result={result} /></td>
+                  <td className="amount"><ReportNumber result={count} /></td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -571,22 +647,7 @@ function CompanyBars({ totals, slice, onSlice }) {
   );
 }
 
-function Readiness({ card, view }) {
-  return (
-    <>
-      {card.not_published.length > 0 && <p role="note">Not published: {card.not_published.join(', ')}.</p>}
-      {card.readiness === 'partial' && (
-        <p role="status" className="partial">
-          Partial: the data covers {card.covered_from} to {card.covered_to}, and you asked for {view.from} to {view.to}.
-          The totals below are for the covered dates only.
-        </p>
-      )}
-      {MESSAGES[card.readiness] && <p role="status">{MESSAGES[card.readiness](card)}</p>}
-    </>
-  );
-}
-
-function AppliedScope({ view, card, activeBasis }) {
+function AppliedScope({ view, activeBasis }) {
   const companies = companyScopeText(view.companies);
   const dates = view.from && view.to ? `${view.from} to ${view.to} (inclusive)` : 'All posting dates';
   const currencyBasis = activeBasis === 'DOCUMENT'
@@ -600,54 +661,11 @@ function AppliedScope({ view, card, activeBasis }) {
       <p><strong>Applied invoice posting-date range:</strong> {dates}</p>
       <p className="invoiced-scope-basis">The date range applies to invoice posting date.</p>
       <p><strong>Currency basis:</strong> {currencyBasis}</p>
-      <p><strong>Data version:</strong> {card ? card.version : '—'}</p>
-      <p><strong>Data covers:</strong> {card ? `${card.covered_from} to ${card.covered_to}` : '—'}</p>
-      <p className="invoiced-scope-group">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
     </section>
   );
 }
 
-const LINES_COLUMNS = [
-  { key: 'company_code', label: 'Company' },
-  { key: 'posting_date', label: 'Posted' },
-  { key: 'document_key', label: 'Document' },
-  { key: 'line_key', label: 'Line' },
-  { key: 'net_document', label: 'Amount', amount: true },
-  { key: 'currency_document', label: 'Currency' },
-  { key: 'net_local', label: 'Local amount', amount: true },
-  { key: 'currency_local', label: 'Local' },
-];
-
-// A Document or Local currency view shows only that basis's amount and
-// currency columns; with no basis selected both bases stay separate columns.
-function linesColumnsForBasis(basis) {
-  if (basis === 'DOCUMENT') {
-    return LINES_COLUMNS.filter(({ key }) => key !== 'net_local' && key !== 'currency_local');
-  }
-  if (basis === 'LOCAL') {
-    return LINES_COLUMNS.filter(({ key }) => key !== 'net_document' && key !== 'currency_document');
-  }
-  return LINES_COLUMNS;
-}
-
-// Server-side sort allow-list: only Lines fields, with the stable key as tie-break.
-function linesSortFor(columns) {
-  return {
-    allowed: columns.map(({ key }) => key),
-    tieBreakers: ['company_code', 'posting_date', 'document_key', 'line_key'],
-    defaultField: 'posting_date',
-    defaultDirection: 'desc',
-    fieldTypes: {
-      posting_date: 'date',
-      net_document: 'amount',
-      net_local: 'amount',
-      document_key: 'text',
-      line_key: 'text',
-    },
-    labels: Object.fromEntries(columns.map(({ key, label }) => [key, label])),
-  };
-}
-const LINES_SORT = linesSortFor(LINES_COLUMNS);
+const LINES_SORT = linesSortFor(lineColumnsForBasis(null));
 
 const LINES_FILTER_HINT = 'Basis chooses which currency column the Currency filter matches: '
   + 'Document basis matches currency_document, Local basis matches currency_local. '
@@ -698,15 +716,43 @@ function linesFilterFields(view, card, slice, activeBasis = null) {
   ];
 }
 
-function RowDrawer({ row, onClose, basis = null }) {
-  const amount = (value, currency) => (value === undefined || value === null || !currency ? '—' : `${value} ${currency}`);
+function RowDrawer({ row, onClose, basis = null, valueState = 'ready', partialReason }) {
+  const preferences = useReportNumberPreferences();
+  const stateProp = valueState === 'partial' ? 'partial' : undefined;
+  const amount = (value, currency, amountBasis, label) => (currency
+    ? (
+      <ReportNumber
+        value={value ?? null}
+        role="amount"
+        iso={currency}
+        basis={amountBasis}
+        company={row.company_code}
+        effectiveDates={row.posting_date}
+        state={stateProp}
+        reason={partialReason}
+        label={label}
+        preferences={preferences}
+      />
+    )
+    : (
+      <ReportNumber
+        value={value ?? null}
+        role="amount"
+        state={value === undefined || value === null ? 'null' : 'unsupported'}
+        reason={value === undefined || value === null ? undefined : 'Currency was not returned for this line.'}
+        basis={amountBasis}
+        company={row.company_code}
+        label={label}
+        preferences={preferences}
+      />
+    ));
   const amountFacts = basis === 'DOCUMENT'
-    ? [['Net document', amount(row.net_document, row.currency_document)]]
+    ? [['Net document', amount(row.net_document, row.currency_document, 'DOCUMENT', 'Net document')]]
     : basis === 'LOCAL'
-      ? [['Net local', amount(row.net_local, row.currency_local)]]
+      ? [['Net local', amount(row.net_local, row.currency_local, 'LOCAL', 'Net local')]]
       : [
-        ['Net document', amount(row.net_document, row.currency_document)],
-        ['Net local', amount(row.net_local, row.currency_local)],
+        ['Net document', amount(row.net_document, row.currency_document, 'DOCUMENT', 'Net document')],
+        ['Net local', amount(row.net_local, row.currency_local, 'LOCAL', 'Net local')],
       ];
   const facts = [
     ['Company', row.company_code ?? '—'],
@@ -808,6 +854,7 @@ function Export({
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const preferences = useReportNumberPreferences();
   const [card, setCard] = useState(null);
   const [error, setError] = useState(null);
   const [run, setRun] = useState(0);
@@ -831,7 +878,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   // basis; a slice basis chosen on the report takes precedence. With Company
   // currency (the default view) both returned bases stay separate, as before.
   const activeBasis = slice?.basis ?? (view.currency === 'document' ? 'DOCUMENT' : null);
-  const activeColumns = linesColumnsForBasis(activeBasis);
+  const valueState = cardValueState(card);
+  const readiness = readinessInfo(card, view);
+  const activeColumns = lineColumnsForBasis(activeBasis, valueState);
   const activeSortSpec = linesSortFor(activeColumns);
   const filterFields = linesFilterFields(view, card, slice, activeBasis);
   // The route values last applied locally or received from the shell; this
@@ -954,22 +1003,21 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     : activeBasis === 'LOCAL' ? 'company'
       : (view.currency === 'document' ? 'document' : 'company');
   const visibleTotals = card ? (activeBasis ? card.totals.filter((item) => item.basis === activeBasis) : card.totals) : [];
-  const changed = error?.code === 'VersionChanged';
-  // One status block, rendered at the top of the active panel only, so its
-  // worded state (loading, not published, version changed, error) is distinct
-  // and each carries a way to recover.
-  const status = error?.code === 'SourceNotPublished' ? (
-    <>
-      <UnpublishedStatus />
-      <p>Choose a different company scope or posting dates, then choose Show again.</p>
-    </>
-  ) : error ? (
-    <p role="alert">
-      {changed ? 'The data has changed since this view was loaded. Refresh to load the latest version. ' : `${error.message} `}
-      <button type="button" onClick={load}>Refresh</button>
-    </p>
+  const errorInfo = summaryErrorInfo(error);
+  // One shared state panel, rendered at the top of the active panel only:
+  // loading reserves space; unpublished, stale, denied and error stay distinct.
+  const status = errorInfo ? (
+    <ReportStatePanel
+      {...errorInfo}
+      onRetry={errorInfo.state === 'error' ? load : undefined}
+      retryLabel="Refresh"
+    >
+      {errorInfo.state === 'stale' && (
+        <button type="button" className="btn ghost sm" onClick={load}>Refresh</button>
+      )}
+    </ReportStatePanel>
   ) : !card ? (
-    <p role="status">Loading invoiced data… If this does not finish, change the scope and choose Show again.</p>
+    <ReportStatePanel state="loading" skeleton="panel" />
   ) : null;
 
   const totalsShown = Boolean(card && card.totals.length > 0);
@@ -1071,11 +1119,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     ready: 'ready', partial: 'partial', 'no-data': 'no-activity', 'wrong-period': 'outside-period',
   };
   let serviceState;
-  if (error?.code === 'SourceNotPublished' || error?.status === 424) serviceState = 'unpublished';
-  else if (error?.code === 'VersionChanged' || error?.status === 409) serviceState = 'version-changed';
-  else if (error) serviceState = 'error';
+  if (errorInfo?.state === 'unpublished') serviceState = 'unpublished';
+  else if (errorInfo?.state === 'stale') serviceState = 'version-changed';
+  else if (errorInfo?.state === 'denied') serviceState = 'access-denied';
+  else if (errorInfo) serviceState = 'error';
   else if (!card) serviceState = 'loading';
-  else serviceState = stateMap[card.readiness] ?? 'unknown';
+  else serviceState = valueState === 'partial' ? 'partial' : (stateMap[card.readiness] ?? 'unknown');
 
   const selectedCodes = view.companies === 'all' ? null : String(view.companies).split(',').filter(Boolean);
   const totalCompanies = view.companies === 'all' ? accessibleTotal : (selectedCodes?.length ?? null);
@@ -1144,31 +1193,53 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       : `Published data covers ${card.covered_from} to ${card.covered_to}.`)
     : '';
 
+  const figureDates = cardEffectiveDates(card, view);
+  const figureState = valueState === 'partial' ? 'partial' : undefined;
+  const figureLimitation = readiness?.state === 'partial' ? readiness.reason : undefined;
+  const groupCountResult = resolveReportValue(String(visibleTotals.length), {
+    role: 'count', label: 'Published total groups', preferences,
+  });
+  const groupCountText = groupCountResult.ok ? groupCountResult.display : groupCountResult.stateWord;
   const figure = card ? (
     <div className="invoiced-figure">
       <p className="eyebrow">Invoiced totals</p>
       {visibleTotals.length === 1 ? (
         <>
-          <p className="invoiced-figure-big">{visibleTotals[0].total} <span>{visibleTotals[0].currency}</span></p>
-          <p className="muted">{visibleTotals[0].company_code} · {basisLabel(visibleTotals[0].basis)} · {originLabel(visibleTotals[0].origin)} · {visibleTotals[0].lines} lines</p>
+          <p className="invoiced-figure-big">
+            <ReportNumber
+              value={visibleTotals[0].total}
+              role="amount"
+              iso={visibleTotals[0].currency}
+              basis={visibleTotals[0].basis}
+              company={visibleTotals[0].company_code}
+              effectiveDates={figureDates}
+              state={figureState}
+              reason={figureLimitation}
+              label="Invoiced total"
+              focusable
+            />
+          </p>
+          <p className="muted">
+            {visibleTotals[0].company_code} · {basisLabel(visibleTotals[0].basis)} · {originLabel(visibleTotals[0].origin)} ·{' '}
+            <ReportNumber value={String(visibleTotals[0].lines ?? '')} role="count" label="Lines" /> lines
+          </p>
         </>
       ) : visibleTotals.length > 1 ? (
         <>
-          <p className="invoiced-figure-big">{visibleTotals.length} <span>published total groups</span></p>
+          <p className="invoiced-figure-big">{groupCountText} <span>published total groups</span></p>
           <p className="muted">Exact amounts stay separate by company, basis, currency and origin; no combined total is calculated.</p>
         </>
       ) : (
-        <>
-          <p className="invoiced-figure-big">—</p>
-          <p className="muted">No invoiced totals for this basis in the current selection.</p>
-        </>
+        <ReportStatePanel state="empty" title="No matching data" reason="No invoiced totals for this basis in the current selection." />
       )}
       <p className="muted">Group EUR unavailable; currencies are never converted or combined.</p>
     </div>
   ) : null;
 
+  const lineCountResult = resolveReportValue(String(linesCount ?? ''), { role: 'count', label: 'Invoice lines', preferences });
+  const lineCountText = lineCountResult.ok ? lineCountResult.display : lineCountResult.stateWord;
   const resultCount = bounds.noOverlap ? '0 invoice lines (month outside the posting-date range)'
-    : linesCount !== null ? `${linesCount} invoice line${linesCount === 1 ? '' : 's'} in this selection`
+    : linesCount !== null ? `${lineCountText} invoice line${linesCount === 1 ? '' : 's'} in this selection`
       : !card ? null
         : card.readiness === 'no-data' ? 'No invoice lines in this selection.'
           : card.readiness === 'wrong-period' ? 'No invoice lines for the selected dates.'
@@ -1182,9 +1253,11 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const overview = (
     <>
       {status}
-      {card && <Readiness card={card} view={view} />}
+      {card && readiness && <ReportStatePanel {...readiness} />}
       {totalsShown && renderRows(false)}
-      {card && !totalsShown && outsideMessage && <p role="status">{outsideMessage}</p>}
+      {card && !totalsShown && outsideMessage && (
+        <ReportStatePanel state="no-match" title="No match" reason={outsideMessage} />
+      )}
       {card && (
         <SupplierClasses
           view={view}
@@ -1194,6 +1267,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           onSlice={applySlice}
           localRange={supplierRange}
           onLocalRangeChange={setSupplierRange}
+          valueState={valueState}
         />
       )}
     </>
@@ -1203,8 +1277,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       {status}
       {totalsShown ? renderRows(true) : card ? (
         outsideMessage
-          ? <p role="status">{outsideMessage}</p>
-          : <p role="status">No invoice lines in this selection. Clear the slice, or change the scope and choose Show again.</p>
+          ? <ReportStatePanel state="no-match" title="No match" reason={outsideMessage} />
+          : <ReportStatePanel state="empty" title="No matching data" reason="No invoice lines in this selection. Clear the slice, or change the scope and choose Show again." />
       ) : null}
     </>
   );
@@ -1225,13 +1299,21 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           rowCount={exportRowCount}
         />
       ) : card ? (
-        <p role="status">Exports are available when invoiced totals are shown for this scope. Change the scope and choose Show again.</p>
+        <ReportStatePanel state="unsupported" title="Export not available" reason="Exports are available when invoiced totals are shown for this scope. Change the scope and choose Show again." />
       ) : null}
     </>
   );
 
   const calculation = card ? [
     ...calculationLines(INVOICED_NOTES),
+    {
+      label: 'Origins',
+      text: 'PO and No PO stay separate; an origin outside PO or No PO is shown as Unresolved origin and is never added to PO or No PO.',
+    },
+    {
+      label: 'Currency',
+      text: 'Document and local currencies are kept separate. Group EUR is unavailable because there is no approved server-side conversion contract; amounts are never converted or combined in the browser.',
+    },
     { label: 'Data version', text: `Data version ${card.version}, covering ${card.covered_from} to ${card.covered_to}.` },
   ] : undefined;
   const periodControl = (
@@ -1274,7 +1356,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         question="Which invoices came through without a PO?"
         explanation="Includes PO, non-PO and unresolved origins; PO and No PO stay separate. Document and local currencies are kept separate and never converted or combined. Choosing Document currency in filters limits totals, chart, supplier classes and row columns to the Document basis; exports still contain both bases."
         coverage={coverage}
-        scopeBar={<AppliedScope view={view} card={card} activeBasis={activeBasis} />}
+        scopeBar={<AppliedScope view={view} activeBasis={activeBasis} />}
         tab={tab}
         onTabChange={changeTab}
         slice={frameSlice}
@@ -1283,7 +1365,16 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         sliceLabel={frameSlice?.label}
         onClearFilters={slice ? clearAllFilters : undefined}
         filterBar={filterBar}
-        chart={card ? <CompanyBars totals={visibleTotals} slice={slice} onSlice={applySlice} /> : undefined}
+        chart={card ? (
+          <CompanyBars
+            totals={visibleTotals}
+            slice={slice}
+            onSlice={applySlice}
+            dates={figureDates}
+            valueState={valueState}
+            partialReason={figureLimitation}
+          />
+        ) : undefined}
         figure={figure}
         resultCount={resultCount}
         exportAction={exportAction}
@@ -1291,7 +1382,15 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}
-        drawer={selectedRow ? <RowDrawer row={selectedRow} onClose={() => setSelectedRow(null)} basis={activeBasis} /> : null}
+        drawer={selectedRow ? (
+          <RowDrawer
+            row={selectedRow}
+            onClose={() => setSelectedRow(null)}
+            basis={activeBasis}
+            valueState={valueState}
+            partialReason={figureLimitation}
+          />
+        ) : null}
         onCloseDrawer={() => setSelectedRow(null)}
         drawerLabel="Invoice line details"
         footNote={card

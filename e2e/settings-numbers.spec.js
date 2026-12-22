@@ -5,14 +5,15 @@ import { expect, test } from '@playwright/test';
 // selector/grouping/precision expectations mirror the approved examples in
 // 03-REPORTS-AND-NUMBERS.md and are exercised through the real Settings card.
 //
-// Pending integration dependency (recorded honestly, not faked): main.jsx does
-// not yet pass numberPreferencesScope/userKey/workspaceKey or subscribe screens
-// to saved number preferences. The mounted card therefore runs unscoped: Save
-// applies in the open tab only, writes no jod-number-format key and cannot be
-// tested for cross-screen or cross-user browser persistence here. Scoped
-// rendering/payload/isolation/corrupt fallback are covered by
-// test/settings-numbers-ui.test.js. When main.jsx is wired, update the
-// pending-wiring test below and add cross-screen apply-without-refetch checks.
+// Shell scope note: the mounted Numbers & Currency card is scoped only when
+// companies/myAccess() returns explicit user and workspace tokens. The mocks
+// below return roles only, so these tests exercise the unscoped path: Save
+// applies in the open tab only, writes no jod-number-format key and cannot
+// persist across reloads. Explicit-token scoping, cross-screen application
+// without refetch, storage events and cross-user isolation are proven in
+// e2e/shell-prefs-company-first.spec.js. Scoped rendering/payload/isolation/
+// corrupt fallback at component level are covered by
+// test/settings-numbers-ui.test.js.
 
 const COMPANY_FIXTURE = [
   { code: 'S001', name: 'Synthetic One' },
@@ -316,11 +317,12 @@ test('Precision, display, currency label, percentage decimals and negative style
   await expect(positive).toHaveText('AED 4,307,094.84');
 });
 
-// Documented pending wiring assertion: main.jsx does not yet pass the signed-in
-// user/workspace scope to SettingsPage, so Save must honestly say it is in-tab
-// only, store no preference or business data, and not refetch. Update this
-// test once Lane B wires numberPreferencesScope/cross-screen subscribers.
-test('Save reports in-tab only while main.jsx scope wiring is pending, writes no data and refetches nothing', async ({ page }) => {
+// Unscoped shell assertion: companies/myAccess() returns roles only here, so
+// the shell lacks the explicit user/workspace tokens and Save must honestly
+// say it is in-tab only, store no preference or business data, and not refetch.
+// Cross-screen application with explicit tokens lives in
+// e2e/shell-prefs-company-first.spec.js.
+test('Save reports in-tab only without myAccess scope tokens, writes no data and refetches nothing', async ({ page }) => {
   await mockSettingsRoutes(page);
   const requests = [];
   page.on('request', (request) => {
@@ -367,7 +369,7 @@ test('Save reports in-tab only while main.jsx scope wiring is pending, writes no
     expect(serialized, `storage must not contain ${forbidden}`).not.toContain(forbidden);
   }
 
-  // Reload shows the defaults because the mounted build has no scope wiring yet.
+  // Reload shows the defaults because this mocked myAccess has no scope tokens.
   const reloaded = await openSettings(page);
   const reloadedCard = numbersCard(reloaded);
   await expect(reloadedCard.getByRole('combobox', { name: 'Grouping', exact: true })).toHaveValue('comma');
@@ -515,10 +517,11 @@ test('Saving Numbers & Currency leaves theme, menu, header, chart, spacing and a
 });
 
 test('Unscoped mount ignores an unreachable corrupt scoped key, shows defaults and leaves the payload untouched', async ({ page }) => {
-  // main.jsx does not pass a user/workspace scope yet, so this mounted card
-  // never reads the scoped key: a corrupt payload cannot leak, crash or be
-  // overwritten here, and defaults stay visible. The real scoped corrupt
-  // fallback is asserted in test/settings-numbers-ui.test.js.
+  // myAccess returns roles only here, so the mounted card has no user/workspace
+  // scope and never reads the scoped key: a corrupt payload cannot leak, crash
+  // or be overwritten here, and defaults stay visible. The real scoped corrupt
+  // fallback is asserted in test/settings-numbers-ui.test.js and
+  // e2e/shell-prefs-company-first.spec.js.
   await mockSettingsRoutes(page);
   const key = 'jod-number-format:v1:jod-dev.example.test:alice%40example.test';
   await page.addInitScript((storageKey) => {

@@ -3,8 +3,8 @@
 // from versioned per-user/workspace storage, corrupt/wrong-version/blocked
 // fallback, isolation on one device and the no-business-data payload contract.
 // Synthetic values only. The browser spec e2e/settings-numbers.spec.js covers
-// the mounted app interactions; this file also records the pending main.jsx
-// numberPreferences/scope wiring as an explicit assertion.
+// the mounted app interactions; this file also records the main.jsx
+// numberPreferences/scope wiring seam.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import Module from 'node:module';
@@ -266,7 +266,7 @@ test('scoped stored preferences render into the Numbers & Currency controls and 
   assert.equal(statusText(html), '');
 });
 
-test('unscoped render falls back to defaults and main.jsx scope wiring is a documented pending dependency', () => {
+test('unscoped render falls back to defaults and main.jsx wires scoped preferences', () => {
   const storage = memoryStorage({
     [numberPreferencesStorageKey(ALICE)]: JSON.stringify({
       version: NUMBER_PREFERENCES_VERSION, ...FULL_STORED,
@@ -286,11 +286,19 @@ test('unscoped render falls back to defaults and main.jsx scope wiring is a docu
   assert.match(SETTINGS_SOURCE, /workspaceKey/);
   assert.match(SETTINGS_SOURCE, /saveNumberPreferences\(browserStorage\(\)/);
   assert.match(SETTINGS_SOURCE, /shouldCancelNumberDraftOnEscape\(event, dirty\)/);
-  // ...and this assertion documents the known integration dependency: main.jsx
-  // does not yet pass numberPreferences/scope or subscribe to saved changes.
-  // When Lane B wires main.jsx, update this assertion and the browser spec's
-  // pending-wiring test to prove cross-screen application without refetch.
-  assert.doesNotMatch(MAIN_SOURCE, /numberPreferences|numberPreferencesScope|userKey|workspaceKey/);
+  // ...and main.jsx now wires the integration: explicit myAccess scope tokens,
+  // scoped read, subscriber/storage listeners, controlled Settings props and
+  // applied preferences passed to Home/Compare/Area/report pages without the
+  // shell writing storage itself. Cross-screen/no-refetch behaviour is proven
+  // in e2e/shell-prefs-company-first.spec.js.
+  assert.match(MAIN_SOURCE, /scopeFromAccessPayload\(mine\)/);
+  assert.match(MAIN_SOURCE, /readShellNumberPreferences\(browserStorage\(\), accessScope\)/);
+  assert.match(MAIN_SOURCE, /subscribeNumberPreferences\(/);
+  assert.match(MAIN_SOURCE, /numberPreferencesFromStorageEventForScope\(/);
+  assert.match(MAIN_SOURCE, /numberPreferencesScope=\{accessScope\}/);
+  assert.match(MAIN_SOURCE, /numberPreferences=\{numberPreferences\}/);
+  assert.doesNotMatch(MAIN_SOURCE, /writeNumberPreferences|saveNumberPreferences/);
+  assert.doesNotMatch(MAIN_SOURCE, /jod-number-format/);
 });
 
 test('two users and two workspaces on one device render their own scoped format without leaking', () => {

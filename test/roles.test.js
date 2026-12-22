@@ -74,6 +74,7 @@ const ROUTES = [
   ['the paid export', "paid/exportLines(companies='S001',date_from='2026-02',date_to='2026-02',format='csv',expected_version=1)?$format=json", 'viewer'],
   ['the company picker', 'companies/myCompanies()', 'viewer'],
   ['the audit trail', 'audit/Events', 'admin'],
+  ['the rules catalogue', 'rules/catalogue()', 'admin'],
   ['the list of users', 'access-admin/Users', 'admin'], // the two actions are tried in access-admin.test.js
   ['the list of company access', 'access-admin/Companies', 'admin'],
   // Record-level diagnostics (F8): the service floor is DASH_Viewer, but the runtime D5 setting

@@ -232,6 +232,35 @@ test('Invoiced dialog downloads genuine version-pinned CSV/XLSX and records sess
   await expect(afterReload.locator('.downloads-list')).toHaveCount(0);
 });
 
+test('a 403 export refusal shows a clear permission message and is not retried automatically', async ({ page }) => {
+  const requests = [];
+  let downloads = 0;
+  await page.route(/\/odata\/v4\/invoiced\/exportLines\(/, async (route) => {
+    requests.push(decodeURIComponent(route.request().url()));
+    await route.fulfill({
+      status: 403,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'Forbidden', message: 'You are not permitted to export this scope' } }),
+    });
+  });
+  page.on('download', () => { downloads += 1; });
+  await openInvoicedWithAllCompanies(page);
+  const dialog = page.getByRole('dialog', { name: 'Export Invoiced' });
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Download CSV' }).click();
+  await expect(dialog).toHaveCount(0);
+  const denied = page.locator('.report-state-panel[data-state="denied"]').first();
+  await expect(denied).toBeVisible();
+  await expect(denied).toContainText('Access denied');
+  await expect(denied).toContainText(/do not have permission|do not have access/i);
+  await page.waitForTimeout(400);
+  expect(requests, 'a 403 export is not retried automatically').toHaveLength(1);
+  expect(requests[0]).toContain("format='csv'");
+  expect(downloads, 'a refused export produces no file').toBe(0);
+  await expect(page.locator('.report-state-panel[data-state="stale"]')).toHaveCount(0);
+});
+
 test('Invoiced export dialog shows 409/422/403 errors honestly, pins expected_version and cancels in-flight requests', async ({ page }) => {
   let mode = '';
   let releaseHang = null;

@@ -1,134 +1,97 @@
-// Pure helpers and local read-only metadata for the Admin Settings page.
+// Pure helpers and UI-only metadata for the Admin Settings page.
 //
 // Everything here is plain JavaScript with no server imports and no I/O so it
 // can be unit-tested in Node and bundled by the screen build unchanged.
 //
-// NOTE: the metadata below documents the seven settings registered at this
-// revision and their verified consumers (C2V). It is a temporary local,
-// read-only map: the server catalogue endpoint tracked in issue #430 will
-// later replace it. Until then, keep these statements aligned with the server
-// registry and the consumer code in srv/ and load/. Never claim an effect that
-// is not proven in those files.
+// Server truth comes from settings/list() (#438) and the read-only rules
+// catalogue (#439). Local metadata holds only input hints, examples, option
+// labels and search terms; it never decides editability, consumer status or
+// effective timing. Missing, malformed or contradictory server eligibility
+// fails closed to read-only.
 
-// Exact owner-approved wording for the three quarantined E-1/E-2 settings.
+// Exact owner-approved wording for settings with no active report consumer.
 export const QUARANTINE_NOTICE = 'This setting is not currently applied to reports.';
-export const QUARANTINE_REASON = 'Kept for compatibility. Changing it would not change any report.';
 
-// E-1/E-2: registered and stored for compatibility, but no runtime report
-// consumer reads them. The UI must not offer save/reset controls for these.
-export const QUARANTINED_SETTINGS = Object.freeze([
-  'committed.categories',
-  'committed.included_states',
-  'timing.overdue_tolerance_days',
+// The screen ships typed editors and validation for these four settings.
+// Server eligibility alone is not enough: an unknown or mistyped setting must
+// stay read-only until the UI knows how to validate it.
+export const KNOWN_EDITABLE_SETTINGS = Object.freeze([
+  'people.show_creator',
+  'diagnostics.record_detail_roles',
+  'diagnostics.retention_days',
+  'snapshots.rollback_steps',
 ]);
+const KNOWN_EDITABLE = new Set(KNOWN_EDITABLE_SETTINGS);
 
-const QUARANTINED = new Set(QUARANTINED_SETTINGS);
+// Human-readable names for enumerated values shown on screen. Exact values
+// are kept in the collapsed Technical reference section.
+const OPTION_LABELS = Object.freeze({
+  'committed.categories': Object.freeze({
+    PO: 'Purchase orders',
+    SCHEDULING_AGREEMENT: 'Scheduling agreements',
+  }),
+  'committed.included_states': Object.freeze({
+    ACTIVE: 'Active',
+    BLOCKED: 'Blocked',
+    UNRELEASED: 'Not yet released',
+  }),
+  'diagnostics.record_detail_roles': Object.freeze({
+    viewer: 'Viewer',
+    analyst: 'Analyst',
+    technical: 'Technical',
+    admin: 'Admin',
+  }),
+});
 
-// Local C2V metadata for the current seven keys. Status and timing are plain
-// English and match the verified consumers on main 4fc386d (see pack 16,
-// 04-Experience.md, 11-Catalogue-disposition.csv and plan section 4.3).
-export const SETTING_META = Object.freeze({
+// UI-only metadata. Server fields supply label, help, values, eligibility,
+// consumer status and effective timing; these hints and examples only help
+// the user enter a valid value.
+export const UI_META = Object.freeze({
   'people.show_creator': Object.freeze({
-    editable: true,
-    statusLabel: 'Editable',
-    statusDetail: 'Editable setting with verified consumers.',
-    timingShort: 'Off hides creator IDs on the next read; on needs a new People publication and privacy approval.',
-    timing: 'Turning this off hides creator IDs on the next People read, even for versions already published. Turning it on only shows creator IDs after a new People publication is built and published; existing publications keep hiding them.',
-    consumer: 'People build/publication (srv/core-people.ts, creatorGroupsFor) and every People service read (srv/people-service.ts, before and after READ Groups).',
-    defaultText: 'Default is No (false), stored as one global override in jod.settings.Values. There is no per-company override yet.',
     privacyNote: 'Privacy D7/DPIA approval remains mandatory before real creator or requester details are shown. This setting only controls display of existing authorized data; it does not grant access.',
-    examples: ['No (service default): creator IDs stay hidden; classification counts remain available.', 'Yes: creator IDs appear for groups only after a new People publication; D7/DPIA approval is still required.'],
-    rangeHint: 'Choose Yes or No. The service stores true or false.',
+    examples: ['No (service default): creator IDs stay hidden; classification counts remain available.'],
+    rangeHint: 'Off hides IDs on the next read. On requires privacy approval and a new publication.',
     searchTerms: 'people creator privacy d7 dpia',
   }),
   'diagnostics.record_detail_roles': Object.freeze({
-    editable: true,
-    statusLabel: 'Editable',
-    statusDetail: 'Editable setting with a verified per-request consumer.',
-    timingShort: 'Applies on the next diagnostic request; the server checks this on every request.',
-    timing: 'Applies on the next diagnostic request. The diagnostics service reads this setting on every request, so a changed role list is checked immediately for summary, detail, CSV, run log and exception reports.',
-    consumer: 'srv/admin-diagnostics.ts (AdminDiagnosticsService handlers) calls settingValue(db, "diagnostics.record_detail_roles") on each request to gate diagnostic capabilities.',
-    defaultText: 'Default is ["technical", "admin"], stored as one global override in jod.settings.Values. The admin role includes super admins, who must also hold the admin role.',
     privacyNote: null,
-    examples: ['["technical", "admin"] (service default): technical and admin roles may see record-level problems and download the run log.', 'Adding viewer allows viewers to see document-level run problems; removing a role denies it on the next request.'],
-    rangeHint: 'Choose one or more roles. At least one role is required; saved in the fixed order viewer, analyst, technical, admin.',
+    examples: ['Adding viewer allows viewers to see document-level run problems; removing a role denies it on the next request.'],
+    rangeHint: 'Choose one or more roles. At least one role is required.',
     searchTerms: 'diagnostics roles permissions run log record detail csv exception',
   }),
   'diagnostics.retention_days': Object.freeze({
-    editable: true,
-    statusLabel: 'Editable',
-    statusDetail: 'Editable setting with a verified retention-sweep consumer.',
-    timingShort: 'Applies on the next retention sweep; the sweeper re-reads this setting each sweep.',
-    timing: 'Applies on the next retention sweep. The retention sweeper re-reads this setting on every sweep and removes run problems and run logs older than this many days. Settings history is not deleted by this sweep.',
-    consumer: 'srv/diagnostics-retention.ts (cleanupDiagnostics and startRetentionSweeper) reads settingValue(db, "diagnostics.retention_days") on each sweep.',
-    defaultText: 'Default is 30 days, stored as one global override in jod.settings.Values. Operations retention policy and legal hold remain a separate operations decision.',
     privacyNote: null,
-    examples: ['30 (service default): run problems and run logs older than 30 days are removed by the next sweep if unreferenced.', '365: keeps the longest allowed period; the next sweep removes only older unreferenced records.'],
-    rangeHint: 'Enter a whole number of days from 1 to 365 inclusive (whole numbers only).',
+    examples: ['30 (service default): the next sweep removes run problems and run logs older than 30 days.'],
+    rangeHint: null,
     searchTerms: 'diagnostics retention cleanup clean-up sweep logs days',
   }),
   'snapshots.rollback_steps': Object.freeze({
-    editable: true,
-    statusLabel: 'Editable',
-    statusDetail: 'Editable setting with a verified snapshot-overview consumer.',
-    timingShort: 'Applies to the next snapshot overview and rollback choices; versions are never deleted.',
-    timing: 'Applies to the next snapshot overview and rollback choices. The snapshot overview limits the rollback chain shown to this many earlier versions, offered one at a time. Published versions are never deleted, and this setting never triggers a rollback. It is separate from future business-rule policy rollback.',
-    consumer: 'srv/admin-snapshots.ts (snapshotOverview) slices the rollback chain by settingValue(db, "snapshots.rollback_steps"); srv/publish.ts (rollbackChain) supplies the chain. The rollback action uses a validated target.',
-    defaultText: 'Default is 2 previous versions, stored as one global override in jod.settings.Values.',
     privacyNote: null,
-    examples: ['2 (service default): the overview offers up to two earlier versions, one at a time.', '5: offers up to five earlier versions; no published version is deleted and no rollback runs automatically.'],
-    rangeHint: 'Enter a whole number of versions from 1 to 5 inclusive (whole numbers only).',
+    examples: ['2 (service default): the overview offers up to two earlier versions, one at a time.'],
+    rangeHint: null,
     searchTerms: 'snapshots rollback versions history restore publish',
   }),
   'committed.categories': Object.freeze({
-    editable: false,
-    statusLabel: 'Read-only · not applied to reports',
-    statusDetail: 'Read-only: no active runtime consumer.',
-    timingShort: 'Not applied to any report. Stored for compatibility only.',
-    timing: QUARANTINE_NOTICE,
-    consumer: 'No active runtime consumer. Committed, Open Commitment, Commitment Ageing, PO counts, Lifecycle and Allocation builds use hardcoded categories ["PO"] (srv/core-committed.ts, srv/core-open-commitment.ts, openLedgerInput).',
-    defaultText: 'Stored default is ["PO"], kept for compatibility. The stored row is not read by any report build or measure.',
     privacyNote: null,
-    examples: ['Stored value stays preserved. Changing it would not change any report.'],
+    examples: [],
     rangeHint: null,
     searchTerms: 'committed categories order types po scheduling agreement quarantine read-only',
   }),
   'committed.included_states': Object.freeze({
-    editable: false,
-    statusLabel: 'Read-only · not applied to reports',
-    statusDetail: 'Read-only: no active runtime consumer.',
-    timingShort: 'Not applied to any report. Stored for compatibility only.',
-    timing: QUARANTINE_NOTICE,
-    consumer: 'No active runtime consumer. Committed and Open Commitment builds use hardcoded line states ["ACTIVE"] (srv/core-committed.ts, srv/core-open-commitment.ts, openLedgerInput).',
-    defaultText: 'Stored default is ["ACTIVE"], kept for compatibility. The stored row is not read by any report build or measure.',
     privacyNote: null,
-    examples: ['Stored value stays preserved. Changing it would not change any report.'],
+    examples: [],
     rangeHint: null,
     searchTerms: 'committed states active blocked unreleased order lines quarantine read-only',
   }),
   'timing.overdue_tolerance_days': Object.freeze({
-    editable: false,
-    statusLabel: 'Read-only · not applied to reports',
-    statusDetail: 'Read-only: no active runtime consumer.',
-    timingShort: 'Not applied to any report. Stored for compatibility only.',
-    timing: QUARANTINE_NOTICE,
-    consumer: 'No active runtime consumer. The isOverdue helper has no caller in services or load jobs; the timing report measures invoice lag, not overdue, and AP ageing is not overdue. Never connect this setting to those reports.',
-    defaultText: 'Stored default is 3, kept for compatibility. The stored row is not read by any report build or measure.',
     privacyNote: null,
-    examples: ['Stored value stays preserved. Changing it would not change any report.'],
+    examples: [],
     rangeHint: null,
     searchTerms: 'delivery timing overdue tolerance days quarantine read-only',
   }),
 });
 
-const UNKNOWN_META = Object.freeze({
-  editable: true,
-  statusLabel: 'Editable',
-  statusDetail: 'Setting not described in the local metadata map; it is shown with the generic JSON editor.',
-  timingShort: 'Effect and timing are not described yet; follow the service definition and consumer.',
-  timing: 'No local explanation is available for this setting. Its current, default and last-change values come from the settings service; validation and saving stay on the service.',
-  consumer: 'Consumer not listed in the local read-only metadata map. The service remains the source of truth.',
-  defaultText: 'Default value is shown exactly as returned by the settings service.',
+const UNKNOWN_UI_META = Object.freeze({
   privacyNote: null,
   examples: [],
   rangeHint: null,
@@ -136,10 +99,10 @@ const UNKNOWN_META = Object.freeze({
 });
 
 // The control shape for the definitions in srv/admin-settings-registry.ts at
-// this revision. Labels, help, current values, defaults and groups always come
-// from the settings service; an unknown future setting falls back to a JSON
-// text editor. Numeric ranges are read from the runtime help text when it
-// states them, else from this fallback. The option sets below mirror
+// this revision. Labels, help, current values, defaults and groups come from
+// the settings service; an unknown future setting falls back to a JSON text
+// editor. Numeric ranges are read from the runtime help text when it states
+// them, else from this fallback. The option sets below mirror
 // srv/admin-settings-registry.ts; the server still validates every value.
 export const EDITOR_CONFIG = Object.freeze({
   'timing.overdue_tolerance_days': Object.freeze({
@@ -185,13 +148,17 @@ export function editorIdFor(settingOrName) {
   return `admin-setting-value-${hex}`;
 }
 
-export function isQuarantined(name) {
-  return typeof name === 'string' && QUARANTINED.has(name);
+export function isKnownEditable(name) {
+  return typeof name === 'string' && KNOWN_EDITABLE.has(name);
 }
 
 export function metaFor(settingOrName) {
   const name = typeof settingOrName === 'string' ? settingOrName : settingOrName?.name;
-  return (typeof name === 'string' && SETTING_META[name]) || UNKNOWN_META;
+  return (typeof name === 'string' && UI_META[name]) || UNKNOWN_UI_META;
+}
+
+export function optionLabel(name, option) {
+  return OPTION_LABELS[name]?.[option] ?? String(option ?? '');
 }
 
 export function display(value) {
@@ -345,12 +312,63 @@ export function editorRows(value) {
   try { return Array.isArray(JSON.parse(value)) ? 3 : 1; } catch { return 2; }
 }
 
+function textField(value) {
+  return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+
+// Readable display for one stored value. Exact JSON text stays in Technical
+// reference; the main card shows No/Yes, readable names and units.
+export function readableSettingValue(setting, rawValue = setting?.value) {
+  if (rawValue === null || rawValue === undefined || rawValue === '') return 'Not available';
+  const name = typeof setting === 'string' ? setting : setting?.name;
+  const config = EDITOR_CONFIG[name];
+  if (config?.kind === 'boolean') {
+    const parsed = parseBoolean(rawValue);
+    return parsed === undefined ? display(rawValue) : parsed ? 'Yes' : 'No';
+  }
+  if (config?.kind === 'number') {
+    const parsed = typeof rawValue === 'number' ? rawValue : parseJson(rawValue);
+    if (typeof parsed === 'number' && Number.isFinite(parsed)) return `${parsed} ${config.unit}`;
+    return display(rawValue);
+  }
+  if (config?.kind === 'list') {
+    const list = parseList(rawValue);
+    if (list.length) return list.map((item) => optionLabel(name, item)).join(', ');
+    if (rawValue !== '') return display(rawValue);
+  }
+  return display(rawValue);
+}
+
+export function formatDateTime(value) {
+  if (value === null || value === undefined || value === '') return 'Not available';
+  const date = value instanceof Date ? value : new Date(String(value));
+  if (Number.isNaN(date.getTime())) return 'Not available';
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'UTC',
+      timeZoneName: 'short',
+    }).format(date);
+  } catch {
+    return 'Not available';
+  }
+}
+
 export function lastChange(setting) {
   if (!setting) return 'Not available';
   if (setting.is_default === true) return 'Not available';
-  const parts = [setting.changed_by, setting.changed_at]
-    .filter((value) => value !== null && value !== undefined && value !== '')
-    .map(String);
+  const parts = [];
+  if (setting.changed_by !== null && setting.changed_by !== undefined && setting.changed_by !== '') {
+    parts.push(String(setting.changed_by));
+  }
+  if (setting.changed_at !== null && setting.changed_at !== undefined && setting.changed_at !== '') {
+    parts.push(formatDateTime(setting.changed_at));
+  }
   return parts.length ? parts.join(' · ') : 'Not available';
 }
 
@@ -360,8 +378,166 @@ export function settingState(isDefault) {
   return 'Not available';
 }
 
-// Searchable text for one setting: label, name, help, group and optional
-// search terms from the local metadata. Missing fields never throw.
+export function isUnused(setting) {
+  return Boolean(setting && typeof setting === 'object' && setting.consumer_status === 'no_active_consumer');
+}
+
+// Backwards-compatible alias for callers that still use the quarantine name.
+export function isQuarantined(setting) {
+  return isUnused(setting);
+}
+
+export function statusLabel(setting) {
+  if (setting?.editable === true) return 'Editable';
+  if (isUnused(setting)) return 'Not used';
+  return 'Read-only';
+}
+
+export function consumerStatusText(status) {
+  if (status === 'verified') return 'Verified consumer (server-reported)';
+  if (status === 'no_active_consumer') return 'No active consumer (server-reported)';
+  if (status === 'not_implemented') return 'Not implemented (server-reported)';
+  if (status === 'gated') return 'Gated (server-reported)';
+  return 'Consumer status is not available';
+}
+
+export function isSettingNotEditable(error) {
+  if (!error) return false;
+  const status = error.status ?? error.statusCode;
+  const code = error.code ?? error.error?.code;
+  const message = typeof error.message === 'string' ? error.message.trim() : '';
+  return status === 409 && (code === 'SettingNotEditable' || message === QUARANTINE_NOTICE);
+}
+
+function indexCatalogue(rows) {
+  const byName = new Map();
+  const duplicates = new Set();
+  let malformed = false;
+  if (!Array.isArray(rows)) return { byName, duplicates, malformed: true };
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.id !== 'string' || row.id.trim() === '') {
+      malformed = true;
+      continue;
+    }
+    if (byName.has(row.id)) duplicates.add(row.id);
+    else byName.set(row.id, row);
+  }
+  return { byName, duplicates, malformed };
+}
+
+// Merge settings/list() rows with rules/catalogue() rows by exact setting name.
+// Eligibility fails closed: editable requires server editable === true, a
+// verified consumer, a known typed editor, and agreement with the catalogue
+// when it is available. Contradictory, malformed or missing eligibility is
+// read-only.
+export function mergeSettings(rows, catalogueRows, options = {}) {
+  const { catalogueLoaded = false, catalogueError = null } = options;
+  const list = Array.isArray(rows) ? rows : [];
+  const counts = new Map();
+  for (const row of list) {
+    if (row && typeof row === 'object' && typeof row.name === 'string') {
+      counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
+    }
+  }
+  const index = catalogueLoaded ? indexCatalogue(catalogueRows) : null;
+  const merged = [];
+  for (const row of list) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    const name = typeof row.name === 'string' ? row.name : '';
+    const duplicateName = name !== '' && (counts.get(name) ?? 0) > 1;
+    const cat = index?.byName.get(name) ?? null;
+    const catDuplicate = Boolean(index?.duplicates.has(name));
+    const listEditableField = typeof row.editable === 'boolean' ? row.editable : null;
+    const listStatus = textField(row.consumer_status);
+    const listEligible = !duplicateName
+      && listEditableField === true
+      && listStatus === 'verified'
+      && isKnownEditable(name);
+
+    let editable = listEligible;
+    let contradiction = false;
+    let catalogueState = catalogueLoaded ? 'missing' : (catalogueError ? 'error' : 'unavailable');
+    let catMissing = false;
+
+    if (catalogueLoaded) {
+      if (!cat) {
+        catMissing = true;
+        contradiction = listEligible || duplicateName || catDuplicate;
+        editable = false;
+      } else {
+        const catEditable = typeof cat.editable === 'boolean' ? cat.editable : null;
+        const catStatus = textField(cat.consumer_status);
+        const catClassOk = cat.class === undefined || cat.class === 'E';
+        const mismatch = duplicateName
+          || catDuplicate
+          || listEditableField === null
+          || listStatus === null
+          || catEditable === null
+          || catStatus === null
+          || !catClassOk
+          || catEditable !== listEditableField
+          || catStatus !== listStatus;
+        contradiction = mismatch && (listEligible || catEditable === true || listEditableField === true || catStatus === 'verified');
+        const catEligible = catEditable === true && catStatus === 'verified';
+        editable = listEligible && catEligible && !mismatch;
+        catalogueState = mismatch ? 'contradiction' : 'ok';
+      }
+    } else {
+      editable = listEligible && !duplicateName;
+    }
+
+    const effectiveTiming = cat ? textField(cat.effective_timing) : null;
+    const help = (cat ? textField(cat.help) : null) ?? textField(row.help);
+    const consumerSummary = cat ? textField(cat.consumer_summary) : null;
+    const consumerFiles = cat ? textField(cat.consumer_files) : null;
+    const consumerSymbols = cat ? textField(cat.consumer_symbols) : null;
+    const value = row.value !== undefined && row.value !== null
+      ? row.value
+      : (cat && cat.current_value !== undefined ? cat.current_value : null);
+    const defaultValue = row.default_value !== undefined && row.default_value !== null
+      ? row.default_value
+      : (cat && cat.default_value !== undefined ? cat.default_value : null);
+    const isDefault = typeof row.is_default === 'boolean'
+      ? row.is_default
+      : (cat && typeof cat.is_default === 'boolean' ? cat.is_default : undefined);
+    const consumerStatus = listStatus ?? (cat ? textField(cat.consumer_status) : null);
+
+    const mergedRow = {
+      ...row,
+      name,
+      group: row.group,
+      label: row.label,
+      help,
+      value,
+      default_value: defaultValue,
+      is_default: isDefault,
+      changed_by: row.changed_by ?? null,
+      changed_at: row.changed_at ?? null,
+      editable,
+      consumer_status: consumerStatus,
+      effective_timing: effectiveTiming,
+      consumer_summary: consumerSummary,
+      consumer_files: consumerFiles,
+      consumer_symbols: consumerSymbols,
+      catalogue_state: catalogueState,
+      catalogue_missing: catMissing,
+      eligibility_contradiction: contradiction,
+      server_editable: listEditableField,
+      read_only_note: null,
+    };
+    if (!editable) {
+      if (isUnused(mergedRow)) mergedRow.read_only_note = null;
+      else if (contradiction) mergedRow.read_only_note = 'Server eligibility details are missing or inconsistent, so this setting is read-only.';
+      else if (catMissing || catDuplicate) mergedRow.read_only_note = 'The rules catalogue has no usable entry for this setting, so it is read-only.';
+      else mergedRow.read_only_note = 'This setting is read-only.';
+    }
+    merged.push(mergedRow);
+  }
+  return merged;
+}
+
+// Searchable text for one setting: label, name, help, group, server catalogue
+// search text and optional UI search terms. Missing fields never throw.
 export function settingSearchText(setting) {
   const meta = metaFor(setting);
   return [
@@ -369,6 +545,7 @@ export function settingSearchText(setting) {
     setting?.name,
     setting?.help,
     setting?.group,
+    setting?.search_text,
     meta.searchTerms,
   ].filter((part) => part !== null && part !== undefined && part !== '')
     .map((part) => String(part).toLowerCase())

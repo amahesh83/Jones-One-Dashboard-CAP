@@ -4,7 +4,7 @@ export default `
 .admin-settings-page .btn { min-height: 44px; }
 .admin-settings-page input:not([type='checkbox']):not([type='radio']),
 .admin-settings-page textarea { min-height: 44px; }
-.admin-settings-page :is(button, input, textarea, a):focus-visible {
+.admin-settings-page :is(button, input, textarea, a, summary):focus-visible {
   outline: 3px solid var(--focus, #5993fa);
   outline-offset: 2px;
 }
@@ -56,7 +56,8 @@ export default `
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.admin-setting-c2v.is-quarantined {
+.admin-setting-c2v.is-quarantined,
+.admin-setting-c2v.is-readonly {
   border-color: color-mix(in srgb, var(--ad-amber, #b35210) 38%, var(--ad-paper, #ffffff));
   color: var(--ad-amber, #b35210);
 }
@@ -84,7 +85,42 @@ export default `
 .admin-setting-quarantine-title { margin: 0; color: var(--ad-ink, #142340); font-size: .95rem; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
 .admin-setting-quarantine-reason { margin: 0; color: var(--ad-ink, #142340); font-size: .86rem; line-height: 1.5; overflow-wrap: anywhere; }
 .admin-setting-quarantine-note { margin: 0; color: var(--ad-sub, #556680); font-size: .8rem; line-height: 1.5; overflow-wrap: anywhere; }
+.admin-setting-quarantine.is-readonly {
+  border-color: color-mix(in srgb, var(--ad-sub, #556680) 35%, var(--ad-line, #e1e7f0));
+  border-left-color: var(--ad-sub, #556680);
+  background: var(--ad-mist, #f0f4fb);
+}
 .admin-setting-readonly-meta { margin: 0; color: var(--ad-sub, #556680); font-size: .8rem; line-height: 1.5; overflow-wrap: anywhere; }
+.admin-setting-technical { min-width: 0; }
+.admin-setting-technical > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 2px;
+  color: var(--ad-blue, #295adc);
+  font-size: .82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.admin-setting-technical-list {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ad-line, #e1e7f0);
+  border-radius: 9px;
+  background: var(--ad-bg, #f4f6fa);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.admin-setting-technical-list div { min-width: 0; }
+.admin-setting-technical-list dt { color: var(--ad-sub, #556680); font-size: .74rem; font-weight: 650; }
+.admin-setting-technical-list dd { margin: 2px 0 0; font-size: .8rem; line-height: 1.45; overflow-wrap: anywhere; }
+.admin-setting-technical-list code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .76rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .admin-setting-field { display: grid; gap: 6px; min-width: 0; }
 .admin-setting-field > label { color: var(--ad-sub, #556680); font-size: .8rem; font-weight: 600; }
 .admin-setting-number-row { display: flex; align-items: center; gap: 8px; min-width: 0; }

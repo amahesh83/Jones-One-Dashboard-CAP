@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styles from './styles.js';
 import rulesStyles from './rules/rules-styles.js';
 import Catalogue from './rules/Catalogue.jsx';
-import { display, editorIdFor } from './rules/rules-client.js';
+import {
+  display, editorIdFor, isSettingNotEditable, mergeSettings, QUARANTINE_NOTICE,
+} from './rules/rules-client.js';
 import { actionWithCsrf } from '../../api.js';
 
 const SETTINGS_URL = 'odata/v4/settings/list()';
+const CATALOGUE_URL = 'odata/v4/rules/catalogue()';
 const SETTINGS_SERVICE_URL = 'odata/v4/settings/';
 
 function useSettings() {
@@ -50,9 +53,57 @@ function useSettings() {
   return { ...state, refresh };
 }
 
+// The read-only rules catalogue is DASH_Admin only. This page is only mounted
+// inside the Admin gate for DASH_Admin, so non-admin roles never reach it.
+function useRuleCatalogue() {
+  const [state, setState] = useState({ loading: true, rows: null, error: null });
+  const mounted = useRef(false);
+  const generation = useRef(0);
+  const controller = useRef(null);
+  const refresh = useCallback(async () => {
+    if (!mounted.current) return null;
+    controller.current?.abort();
+    const nextController = new AbortController();
+    controller.current = nextController;
+    const currentGeneration = ++generation.current;
+    setState((current) => ({ loading: true, rows: current.rows, error: null }));
+    try {
+      const response = await fetch(CATALOGUE_URL, { signal: nextController.signal });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const error = new Error(body.error?.message ?? `Request failed (${response.status})`);
+        error.status = response.status;
+        throw error;
+      }
+      const result = await response.json();
+      if (!Array.isArray(result.value)) throw new Error('The service returned an invalid rules catalogue.');
+      if (mounted.current && generation.current === currentGeneration && !nextController.signal.aborted) {
+        setState({ loading: false, rows: result.value, error: null });
+      }
+      return result.value;
+    } catch (error) {
+      if (!mounted.current || generation.current !== currentGeneration || nextController.signal.aborted) return null;
+      setState((current) => ({ loading: false, rows: current.rows, error }));
+      throw error;
+    }
+  }, []);
+  useEffect(() => {
+    mounted.current = true;
+    refresh().catch(() => {});
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      controller.current?.abort();
+    };
+  }, [refresh]);
+  return { ...state, refresh };
+}
+
 function Page() {
   const settings = useSettings();
+  const catalogue = useRuleCatalogue();
   const [actionNotice, setActionNotice] = useState(null);
+  const [actionRefusal, setActionRefusal] = useState(null);
   const refreshButton = useRef(null);
   const focusSetting = useRef(null);
   useEffect(() => {
@@ -62,15 +113,40 @@ function Page() {
       globalThis.document.getElementById(id)?.focus();
     }
   }, [settings.loading, settings.rows]);
+  const mergedRows = useMemo(() => mergeSettings(settings.rows, catalogue.rows, {
+    catalogueLoaded: Array.isArray(catalogue.rows) && !catalogue.error,
+    catalogueError: catalogue.error,
+  }), [settings.rows, catalogue.rows, catalogue.error]);
+
   const refreshSettings = async () => {
     try {
       const rows = await settings.refresh();
       if (rows) setActionNotice(null);
     } catch {}
   };
+  const refreshCatalogue = async () => {
+    try {
+      await catalogue.refresh();
+    } catch {}
+  };
   const performAction = async (action, setting, payload) => {
     setActionNotice(null);
-    await actionWithCsrf(SETTINGS_SERVICE_URL, `odata/v4/settings/${action}`, payload);
+    setActionRefusal(null);
+    try {
+      await actionWithCsrf(SETTINGS_SERVICE_URL, `odata/v4/settings/${action}`, payload);
+    } catch (error) {
+      if (isSettingNotEditable(error)) {
+        const message = typeof error.message === 'string' && error.message.trim()
+          ? error.message.trim() : QUARANTINE_NOTICE;
+        focusSetting.current = null;
+        setActionRefusal(message);
+        try {
+          await settings.refresh();
+        } catch {}
+        return { settingNotEditable: true, message };
+      }
+      throw error;
+    }
     focusSetting.current = setting.name;
     refreshButton.current?.focus();
     try {
@@ -83,9 +159,11 @@ function Page() {
       focusSetting.current = null;
       setActionNotice(`${display(setting.label)} was updated, but settings could not be refreshed: ${error.message}`);
     }
+    return null;
   };
   const setSetting = (setting, value) => performAction('set', setting, { name: setting.name, value });
   const resetSetting = (setting) => performAction('reset', setting, { name: setting.name });
+  const loading = settings.loading || (settings.rows !== null && catalogue.loading);
   return (
     <>
       <style>{styles}</style>
@@ -100,19 +178,23 @@ function Page() {
         </header>
         <section className="panel admin-settings-intro" aria-label="Admin settings notes">
           <p>This catalogue is global. Dashboard company and posting-date selections do not filter these settings.</p>
-          <p>Current and default values are shown exactly as returned by the service. “Using default” and “Changed” reflect the service’s default flag. The latest change shows the actor and time returned by the service when available. Changes and resets are validated and recorded by the service.</p>
-          <p>Each setting shows whether it is editable and what reads it. Settings marked read-only are not applied to reports and have no save or reset controls here. Open “How this applies” for the consumer and effective timing.</p>
+          <p>Values are shown in plain language; exact service values are in Technical reference. “Using default” and “Changed” reflect the settings service default flag. The latest change shows the actor and time returned by the service when available. Changes and resets are validated and recorded by the service.</p>
+          <p>Settings marked Not used are not applied to reports and have no save or reset controls here. Open “How this applies” for server consumer details and effective timing.</p>
         </section>
 
         <div className="admin-settings-toolbar">
           <h2>Calculation and access rules</h2>
           <button ref={refreshButton} type="button" className="btn" onClick={refreshSettings}>Refresh settings</button>
         </div>
-        {settings.loading && <p role="status" className="admin-settings-status">Loading settings…</p>}
+        {loading && <p role="status" className="admin-settings-status">Loading settings…</p>}
         {settings.error && <p role="alert" className="admin-settings-error">
           {settings.rows !== null ? 'Settings could not be refreshed. Showing the last successfully loaded values. ' : 'Settings could not be loaded. '}
           {settings.error.message}.{' '}
           <button type="button" className="btn" onClick={refreshSettings}>Retry</button>
+        </p>}
+        {catalogue.error && <p role="alert" className="admin-settings-error admin-settings-catalogue-error">
+          Rule details could not be loaded, so effective timing and consumer details may be unavailable. {catalogue.error.message}.{' '}
+          <button type="button" className="btn" onClick={refreshCatalogue}>Retry rule details</button>
         </p>}
         {actionNotice && (
           <div className="admin-settings-notice" role="status">
@@ -120,8 +202,14 @@ function Page() {
             <button type="button" className="btn" onClick={() => setActionNotice(null)}>Clear message</button>
           </div>
         )}
-        {settings.rows !== null && (
-          <Catalogue rows={settings.rows} onSet={setSetting} onReset={resetSetting} />
+        {actionRefusal && (
+          <div className="admin-settings-refusal" role="alert">
+            <span>{actionRefusal}</span>
+            <button type="button" className="btn" onClick={() => setActionRefusal(null)}>Clear message</button>
+          </div>
+        )}
+        {settings.rows !== null && !catalogue.loading && (
+          <Catalogue rows={mergedRows} onSet={setSetting} onReset={resetSetting} />
         )}
       </section>
     </>

@@ -413,10 +413,16 @@ test('a NOGL account line is still refused, naming the count and writing nothing
   assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id })), []);
   assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes').where({ load_id, measure: 'allocation' })), []);
   const measure = input.lines[0];
-  for (const asset of ['', '000000000000']) {
-    assert.throws(() => allocatePlanned([{ ...measure, shares: measure.shares.map((share, index) => ({
-      ...share, gl_account: index === 0 ? '' : share.gl_account, cost_center: '', wbs_element: '', anln1: asset,
-    })) }], input.options), /invalid account line/);
+  for (const fields of [
+    { cost_center: '', wbs_element: '', anln1: '', aufnr: '', nplnr: '' },
+    { cost_center: '', wbs_element: '', anln1: '000000000000', aufnr: '', nplnr: '' },
+    { cost_center: '', wbs_element: '000000000000', anln1: '', aufnr: '', nplnr: '' },
+    { cost_center: '', wbs_element: '', anln1: '', aufnr: '40000001', nplnr: '' },
+    { cost_center: 'CC10', wbs_element: '', anln1: '', aufnr: '', nplnr: '' },
+    { cost_center: '', wbs_element: '', anln1: '', aufnr: '', nplnr: '50000001' },
+  ]) {
+    assert.throws(() => allocatePlanned([{ ...measure, shares: measure.shares.map((share, index) => (
+      index === 0 ? { ...share, gl_account: '', ...fields } : share)) }], input.options), /invalid account line/);
   }
 });
 
@@ -448,11 +454,42 @@ test('an asset account line with blank SAKTO is accepted, conserved and carries 
   assert.equal(allocated.reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0), 10);
 });
 
-test('blank SAKTO without an asset stays refused: no object, order only and all-zero ANLN1', async (t) => {
+test('a WBS account line with blank SAKTO is accepted, conserved and carries the WBS fields', async (t) => {
+  const { db, load_id } = await purchasingEkkn(t, { set: { KOSTL: '', PS_PSP_PNR: 'P-300-01',
+    ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', SAKTO: '' }, zekkn: '01' });
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+  const rows = built.lines.filter((r) => r.document_key === '4500000001' && r.line_key === '00010' && r.account_line === '01');
+  assert.deepEqual(rows.map((r) => [r.basis, r.amount]), [['DOCUMENT', '33.375'], ['LOCAL', '334']]);
+  for (const row of rows) {
+    assert.deepEqual([row.cost_center, row.wbs_element, row.gl_account, row.anln1, row.anln2, row.aufnr, row.nplnr],
+      ['', 'P-300-01', '', '', '', '', '']);
+  }
+  for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
+  const [stored] = await db.run(cds.ql.SELECT.from('jod.core.AllocationLines')
+    .where({ load_id, document_key: '4500000001', line_key: '00010', basis: 'DOCUMENT', account_line: '01' }));
+  assert.deepEqual([stored.wbs_element, stored.gl_account, stored.anln1], ['P-300-01', '', '']);
+  assert.equal((await stageAllocation(db, load_id, built)).status, 'checked');
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id, measure: 'allocation', reason: 'unassigned_account_line' })), []);
+  // The measure-level rule admits the same WBS line without a G/L account, conserving the amount.
+  const measure = input.lines[0];
+  const allocated = allocatePlanned([{ ...measure, shares: measure.shares.map((share, index) => ({
+    ...share, ...(index === 0 ? { gl_account: '', cost_center: '', wbs_element: 'P-300-01', anln1: '' } : {}),
+  })) }], input.options);
+  const first = allocated.find((r) => r.account_line === '001');
+  assert.deepEqual([first.gl_account, first.wbs_element, first.anln1, first.amount], ['', 'P-300-01', '', '0.04']);
+  assert.equal(allocated.reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0), 10);
+});
+
+test('blank SAKTO without an asset or WBS stays refused: no object, order, cost centre, network and all-zero keys', async (t) => {
   for (const [label, fields] of [
-    ['no object', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '00000000', SAKTO: '' }],
-    ['order only', { ANLN1: '', ANLN2: '', AUFNR: '40000001', NPLNR: '', KOSTL: '', PS_PSP_PNR: '00000000', SAKTO: '' }],
-    ['all-zero ANLN1', { ANLN1: '000000000000', ANLN2: '0000', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '00000000', SAKTO: '' }],
+    ['no object', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '', SAKTO: '' }],
+    ['order only', { ANLN1: '', ANLN2: '', AUFNR: '40000001', NPLNR: '', KOSTL: '', PS_PSP_PNR: '', SAKTO: '' }],
+    ['cost centre only', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOSTL: 'CC100', PS_PSP_PNR: '', SAKTO: '' }],
+    ['network only', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '50000001', KOSTL: '', PS_PSP_PNR: '', SAKTO: '' }],
+    ['all-zero ANLN1', { ANLN1: '000000000000', ANLN2: '0000', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '', SAKTO: '' }],
+    ['all-zero WBS', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '000000000000', SAKTO: '' }],
   ]) {
     const { db, load_id } = await purchasingEkkn(t, { set: fields, zekkn: '01' });
     const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
@@ -811,6 +848,35 @@ test('an active IE01-shape line with percentage weights 0/0 allocates all value 
     ['DOCUMENT', 'BHD', 1, 2, '50.000000000', '50.000000000'],
     ['LOCAL', 'JPY', 1, 2, '500.000000000', '500.000000000'],
   ]);
+});
+
+test('a zero-share active line admits a blank-GL WBS row at the canonical gate and carries the WBS', async (t) => {
+  const { db, load_id } = await zeroShareDeletedLoad(t, async (db, load_id) => {
+    await onlyPurchasingLine(db, load_id, '4500000002');
+    await db.run(cds.ql.UPDATE('jod.raw.EKPO').set({ LOEKZ: null })
+      .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010' }));
+    await db.run(cds.ql.UPDATE('jod.raw.EKKN').set({ MENGE: '0.000', VPROZ: '0.0', NETWR: '0.00',
+      KOSTL: '', PS_PSP_PNR: 'P-300-01', SAKTO: '' })
+      .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010', ZEKKN: '01' }));
+    await db.run(cds.ql.UPDATE('jod.raw.EKKN').set({ MENGE: '1.000', VPROZ: '0.0', NETWR: '500.00' })
+      .where({ load_id, MANDT: '300', EBELN: '4500000002', EBELP: '00010', ZEKKN: '02' }));
+    await db.run(cds.ql.UPDATE('jod.raw.EKBE').set({ ZEKKN: '02' })
+      .where({ load_id, EBELN: '4500000002', EBELP: '00010' }));
+  });
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+  const rows = built.lines.filter((r) => r.document_key === '4500000002' && r.line_key === '00010');
+  const zero = rows.find((r) => r.account_line === '01' && r.basis === 'DOCUMENT');
+  assert.ok(zero);
+  assert.deepEqual([zero.amount, zero.cost_center, zero.wbs_element, zero.gl_account], ['0.000', '', 'P-300-01', '']);
+  const amounts = (basis) => rows.filter((r) => r.basis === basis).sort((a, b) => a.account_line.localeCompare(b.account_line))
+    .map((r) => [r.account_line, r.amount]);
+  assert.deepEqual(amounts('DOCUMENT'), [['01', '0.000'], ['02', '50.000']]);
+  assert.deepEqual(amounts('LOCAL'), [['01', '0'], ['02', '500']]);
+  for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
+  const [stored] = await db.run(cds.ql.SELECT.from('jod.core.AllocationLines')
+    .where({ load_id, document_key: '4500000002', line_key: '00010', basis: 'DOCUMENT', account_line: '01' }));
+  assert.deepEqual([stored.wbs_element, stored.gl_account], ['P-300-01', '']);
 });
 
 test('a deleted line with a nonzero invoice posting on its zero-share row still refuses', async (t) => {

@@ -47,6 +47,10 @@ test('assignment-object rules match the published unassigned_account_line except
     account_line: '001', gl_account: '630000', cost_center: '', wbs_element: '',
     anln1: '', aufnr: '', nplnr: '',
   }), true);
+  assert.equal(isUnassignedAccountLine({
+    account_line: '001', gl_account: '', cost_center: '', wbs_element: '',
+    anln1: '', aufnr: '', nplnr: '',
+  }), true, 'no G/L account and no assignment object is the same unassigned exception');
   assert.equal(isUnassignedAccountLine({ account_line: '001', gl_account: '630000', cost_center: 'CC10' }), false);
   assert.equal(isUnassignedAccountLine({ account_line: '', gl_account: '', cost_center: '' }), false,
     'a line with no account line is not an account-line exception');

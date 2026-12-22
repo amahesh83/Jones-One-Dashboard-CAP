@@ -59,12 +59,23 @@ export function hasWbsElement(source: Partial<Record<'wbs_element', unknown>>): 
 }
 
 /**
- * Whether a line with a blank G/L account is accepted: its account-assignment object must be an
- * asset main number (ANLN1) or a WBS element (PS_PSP_PNR), each nonblank and not all zeros. Other
- * assignment objects (cost centre, order, network) and no object still require a G/L account.
+ * Whether a line with a blank G/L account is accepted: it has no assignment object (conserved as
+ * an unassigned share, listed as a data-quality exception), or its account-assignment object is an
+ * asset main number (ANLN1) or a WBS element (PS_PSP_PNR), each nonblank and not all zeros, which
+ * derive the G/L account from the master. Other assignment objects (cost centre, order, network)
+ * still require a G/L account.
  */
-export function acceptsBlankGlAccount(source: Partial<Record<'anln1' | 'wbs_element', unknown>>): boolean {
-  return hasAssetMainNumber(source) || hasWbsElement(source);
+export function acceptsBlankGlAccount(source: Partial<Record<'cost_center' | 'wbs_element' | 'anln1' | 'aufnr' | 'nplnr', unknown>>): boolean {
+  return !hasAccountAssignment(source) || hasAssetMainNumber(source) || hasWbsElement(source);
+}
+
+/**
+ * Whether a blank G/L account line is still refused: it names an assignment object (cost centre,
+ * WBS, asset, order or network) but not an asset main number or WBS element, so nothing derives
+ * its G/L account. A line with no object is instead accepted as a conserved unassigned share.
+ */
+export function refusesBlankGlAccount(source: Partial<Record<'cost_center' | 'wbs_element' | 'anln1' | 'aufnr' | 'nplnr', unknown>>): boolean {
+  return hasAccountAssignment(source) && !acceptsBlankGlAccount(source);
 }
 
 export interface AllocationShare extends AccountAssignment {
@@ -113,7 +124,7 @@ export function allocatePlanned(lines: PlannedLine[], options: AllocationOptions
       line_key: line.line_key, basis: line.basis, currency: line.currency, account_line: '', cost_center: '',
       wbs_element: '', gl_account: '', ...accountAssignment(), amount: toFixedDecimal(amount, places) }); continue; }
     const ordered = [...line.shares].sort((a,b) => cmpText(a.account_line,b.account_line));
-    if (ordered.some(s => !s.account_line || (!s.gl_account && !acceptsBlankGlAccount(s))) || new Set(ordered.map(s => s.account_line)).size !== ordered.length) fail('invalid account line');
+    if (ordered.some(s => !s.account_line || (!s.gl_account && refusesBlankGlAccount(s))) || new Set(ordered.map(s => s.account_line)).size !== ordered.length) fail('invalid account line');
     const distribution = ordered[0]!.distribution;
     if (!distributions.includes(distribution) || ordered.some(s => s.distribution !== distribution)) fail('account split distribution required and consistent');
     const shares = ordered.map(s => parseDecimal(s.share));

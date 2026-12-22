@@ -50,10 +50,11 @@ export function hasAssignmentObject(row) {
   return ASSIGNMENT_OBJECT_FIELDS.some((field) => typeof row?.[field] === 'string' && row[field].trim() !== '');
 }
 
-// A G/L account share with no account-assignment object among cost centre, WBS, asset, order or
-// network: the unassigned_account_line exception, conserved with blank assignment keys.
+// An account line share with no account-assignment object among cost centre, WBS, asset, order or
+// network, with or without a G/L account: the unassigned_account_line exception, conserved with
+// blank assignment keys.
 export function isUnassignedAccountLine(row) {
-  return Boolean(row && !blank(row, 'account_line') && !blank(row, 'gl_account') && !hasAssignmentObject(row));
+  return Boolean(row && !blank(row, 'account_line') && !hasAssignmentObject(row));
 }
 
 export function isWhollyUnassignedLine(row) {
@@ -119,7 +120,7 @@ export function dataQualityNotes({ groups = [], lines = [], linesIncomplete = fa
         scope: found.scope,
         count: found.unassigned,
         title: 'Unassigned account line',
-        detail: `${found.unassigned} loaded share row${found.unassigned === 1 ? '' : 's'} ${found.unassigned === 1 ? 'has' : 'have'} a G/L account and no cost centre, WBS element, asset, order or network. The amount stays conserved in its published row; no amount is guessed or moved.${loadedSuffix}`,
+        detail: `${found.unassigned} loaded share row${found.unassigned === 1 ? '' : 's'} ${found.unassigned === 1 ? 'has' : 'have'} no cost centre, WBS element, asset, order or network. The amount stays conserved in its published row; no amount is guessed or moved.${loadedSuffix}`,
       });
     }
     if (found.zero > 0) {

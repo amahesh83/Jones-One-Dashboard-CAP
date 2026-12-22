@@ -24,22 +24,24 @@ Tooltip: “Planned amounts shared across purchase order account assignments exa
 
 Live `EKKN` assignment fields are loaded as SAP text and carried with each allocated share:
 `ANLN1`, `ANLN2`, `AUFNR`, `NPLNR`, `PRCTR`, `KOKRS`, `KBLNR`, `KBLPOS`, `PROJN`, `KSTRG`, `FIPOS`,
-`FISTL`, `GEBER`, `GRANT_NBR`, `FKBER`, `LSTAR`, `VBELN`, `VBELP`, `PRZNR`. An account line with a
-G/L account is assigned when it has at least one of cost centre, WBS element, asset main number
-(`ANLN1`), order (`AUFNR`) or network (`NPLNR`). A line with a G/L account but none of those
-objects is still accepted: its amount is conserved with blank assignment keys and it is counted
-and listed as the data-quality exception `unassigned_account_line` (counts only; never guessed,
-never dropped, never clamped). An account line with an account-assignment object that derives the
-G/L account is valid even when no G/L account is present: an asset main number (`ANLN1`) or a WBS
-element (`PS_PSP_PNR`), each nonblank and not all zeros (owner-approved follow-up from fresh DEV
-load `d2a85eeb`; SAP account assignment category `A` derives the G/L account from the asset
-master, and project/WBS account assignment derives it from the WBS master, so `SAKTO` may be
-blank legitimately). The share is conserved with `gl_account` carried as `''` and the asset/WBS
-fields as usual. Every other account line with no G/L account (NOGL) stays refused exactly as
-before, naming the count (`Allocation: N account lines have no G/L account`, counts only),
-including a blank G/L account with only a cost centre, order or network, with no assignment
-object, or with an all-zero `ANLN1` or `PS_PSP_PNR`. Evidence: `docs/field-evidence.md` section
-4.12 (QAS client 300 and fresh DEV client 300, 22 Dec 2026, metadata/aggregate counts only).
+`FISTL`, `GEBER`, `GRANT_NBR`, `FKBER`, `LSTAR`, `VBELN`, `VBELP`, `PRZNR`. An account line is
+assigned when it has at least one of cost centre, WBS element, asset main number (`ANLN1`),
+order (`AUFNR`) or network (`NPLNR`). An account line with no assignment object is still
+accepted, whether or not it has a G/L account: its amount is conserved with blank assignment
+keys and it is counted and listed as the data-quality exception `unassigned_account_line`
+(counts and account line only, no amount or PO key; never guessed, never dropped, never
+clamped). An account line with an account-assignment object that derives the G/L account is
+valid even when no G/L account is present: an asset main number (`ANLN1`) or a WBS element
+(`PS_PSP_PNR`), each nonblank and not all zeros (owner-approved follow-up from fresh DEV load
+`d2a85eeb`; SAP account assignment category `A` derives the G/L account from the asset master,
+and project/WBS account assignment derives it from the WBS master, so `SAKTO` may be blank
+legitimately). The share is conserved with `gl_account` carried as `''` and the asset/WBS fields
+as usual. Every other account line with no G/L account (NOGL) stays refused exactly as before:
+a blank `SAKTO` with only a cost centre, order or network. An all-zero `ANLN1` or `PS_PSP_PNR`
+without another object counts as no assignment object and falls to the conserved unassigned
+exception. The refusal names only the count (`Allocation: N account lines have no G/L account`,
+counts only). Evidence: `docs/field-evidence.md` section 4.12 (QAS client 300 and fresh DEV
+client 300, 22 Dec 2026, metadata/aggregate counts only).
 
 ## Saved scope settings requiring owner/Finance confirmation
 
@@ -80,7 +82,7 @@ diagnostic refuses a zero weight before the pure measure is called.
 | Z4 Carry and rounding | The embedded line's signed amount `A` at currency precision `p` is split half-even per positive share: `round_half_even(A * w / W, p)` where `W` is the positive total weight. A zero share contributes exactly `0` at `p` decimals. The residue `R = A - sum(parts)` is added to the largest raw share (first `account_line` on a tie), which is positive, so a zero share never receives residue. Sum of emitted share amounts equals signed `A` exactly. |
 | Z5 No workaround | Full value is carried by the positive shares; no normalization, equal split, dropped row or move to Unassigned. Line and group `source_total` equal `allocated_total`. |
 | Z6 Visibility | Every account line of the split is emitted once in `account_line` order, including the zero-share row, with its `account_line`, cost centre/WBS, G/L account and category. Its amount is zero text at `p` decimals (`0.000` BHD, `0` JPY). It counts in `account_row_count` and `allocated_share_count`, not `unassigned_line_count`. Saved scopes match it like any row: a matching scope returns the zero-amount row, it is never silently hidden. |
-| Z7 Unchanged refusals | Blank chosen weight stays the named `blank_amount_text` problem on EKKN; malformed stays `malformed_value`; account lines lacking a G/L account (NOGL), inconsistent distributions, duplicate lines/accounts and control-count/source-total mismatches refuse as before. A G/L line with no assignment object is conserved blank and listed as `unassigned_account_line` (owner decision 22 Dec), never refused. |
+| Z7 Unchanged refusals | Blank chosen weight stays the named `blank_amount_text` problem on EKKN; malformed stays `malformed_value`; a NOGL line with only a cost centre, order or network, inconsistent distributions, duplicate lines/accounts and control-count/source-total mismatches refuse as before. An account line with no assignment object (with or without a G/L account) is conserved blank and listed as `unassigned_account_line` (owner decision 22 Dec), never refused. |
 
 Edge cases: **all-zero shares** refuse (Z2; no equal split); **mixed zero+positive** admits only the zero
 rows with evidence, zero carries zero and positives carry all of `A` (for example QUANTITY `0`, `33.375`,

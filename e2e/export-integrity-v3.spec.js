@@ -103,7 +103,7 @@ test('downloads are real files, history is session-only and stores no business v
   await expect(sections).toHaveCount(2);
   const withExports = sections.nth(0);
   const onScreenOnly = sections.nth(1);
-  for (const title of ['Invoiced', 'Paid', 'Received', 'Down Payment Chains', 'PO counts', 'Down Payment Chain List']) {
+  for (const title of ['Invoiced', 'Paid', 'Received', 'Down Payment Chains', 'PO counts', 'Down Payment Chain List', 'Allocation']) {
     await expect(shortcut(withExports, title), `${title}: reports with exports`).toBeVisible();
   }
   for (const title of ['People', 'Payables Ageing', 'Spend by supplier class', 'Invoiced by company']) {
@@ -114,7 +114,7 @@ test('downloads are real files, history is session-only and stores no business v
   const withExportTitles = await titlesOf(withExports);
   const onScreenTitles = await titlesOf(onScreenOnly);
   expect(withExportTitles.filter((title) => onScreenTitles.includes(title))).toEqual([]);
-  expect(withExportTitles.length + onScreenTitles.length).toBe(17);
+  expect(withExportTitles.length + onScreenTitles.length).toBe(18);
 
   // Requesting downloads writes nothing to browser storage; only the session list changes.
   const storageAfter = await page.evaluate(() => ({

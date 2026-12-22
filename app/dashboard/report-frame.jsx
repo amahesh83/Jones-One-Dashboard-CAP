@@ -77,6 +77,7 @@
 // as its <h1>, and the eyebrow and definition below are never headings. A
 // report passes `title` here only when it owns the page heading itself.
 import { useEffect, useId, useRef, useState } from 'react';
+import { resolveTabTarget } from './focus-trap.js';
 import {
   GROUP_EUR_NOTE,
   barWidthPercent,
@@ -243,9 +244,10 @@ ${REPORT_NUMBER_STYLES}
 `;
 
 // Shared modal focus management: moves focus into the dialog on open, keeps
-// Tab inside it, closes on Escape, and returns focus to the opener on close.
-// The close callback is read through a ref so inline callbacks do not retrigger
-// the effect or steal focus on every render.
+// Tab inside it (including when the container itself holds initial focus),
+// closes on Escape, and returns focus to the opener on close. The close
+// callback is read through a ref so inline callbacks do not retrigger the
+// effect or steal focus on every render.
 function useModalFocus(open, dialogRef, onCloseRef) {
   const wasOpen = useRef(false);
   const openerRef = useRef(null);
@@ -262,24 +264,20 @@ function useModalFocus(open, dialogRef, onCloseRef) {
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event) => {
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         onCloseRef.current?.();
         return;
       }
       if (event.key !== 'Tab') return;
-      const controls = [...(dialogRef.current?.querySelectorAll('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])') || [])];
-      const first = controls[0];
-      const last = controls.at(-1);
-      if (!first || !last) {
-        event.preventDefault();
-        return;
-      }
-      if (!dialogRef.current?.contains(document.activeElement)
-        || (event.shiftKey && document.activeElement === first)
-        || (!event.shiftKey && document.activeElement === last)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const action = resolveTabTarget(dialog, document.activeElement, event.shiftKey);
+      if (!action?.preventDefault) return;
+      event.preventDefault();
+      if (action.target && action.target !== document.activeElement) {
+        action.target.focus?.();
       }
     };
     document.addEventListener('keydown', onKeyDown);

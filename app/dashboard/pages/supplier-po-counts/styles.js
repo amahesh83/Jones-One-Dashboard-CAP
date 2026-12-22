@@ -37,7 +37,7 @@ export default `
 .supplier-po-fill { position: absolute; top: 2px; bottom: 2px; left: 0; border-radius: 99px; background: var(--accent); }
 .supplier-po-bar-value { overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
 .supplier-po-table-hint { margin: 0 0 7px; color: var(--muted); font-size: 9px; line-height: 1.4; }
-.supplier-po-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
+.supplier-po-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; contain: paint; position: relative; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel); }
 .supplier-po-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .supplier-po-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }
 .supplier-po-table th, .supplier-po-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
@@ -60,4 +60,5 @@ export default `
   .supplier-po-headline { gap: var(--s3); }
 }
 @media (max-width: 1100px) { .supplier-po-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
+.supplier-po-table-wrap.report-frame-table-scroll-x { contain: paint; position: relative; overflow-x: auto; overscroll-behavior-inline: contain; }
 `;

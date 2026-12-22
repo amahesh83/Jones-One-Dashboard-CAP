@@ -518,4 +518,3 @@ test('Open Commitment chart keeps missing, denied, partial, invalid and error st
   });
   expect(violations).toEqual([]);
 });
-

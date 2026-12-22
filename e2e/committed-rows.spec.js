@@ -502,4 +502,3 @@ test('an out-of-scope route company slice is ignored and Committed requests stay
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
   await expect(panel.locator('.report-frame-slice-chip')).toContainText('Company S001');
 });
-

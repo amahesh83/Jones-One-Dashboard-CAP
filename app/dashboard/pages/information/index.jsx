@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react';
+import { NUMBER_FORMAT_DEFAULTS } from '../../number-format.js';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
 import styles from './styles.js';
+
+// Reference worked examples are literal numbers at the source precision, so
+// they use the shared exact formatter with original precision kept on screen.
+const EXACT_EXAMPLE_PREFERENCES = Object.freeze({
+  ...NUMBER_FORMAT_DEFAULTS,
+  decimalPlaces: 'original',
+});
 
 const SERVICES = [
   { key: 'measures', url: 'odata/v4/information/measures()', title: 'Measure definitions' },
@@ -46,9 +56,18 @@ function ServiceSection({ service, children, empty }) {
   return (
     <section className="information-section panel" aria-labelledby={`information-${service.key}`}>
       <h2 id={`information-${service.key}`}>{service.title}</h2>
-      {result.loading && <p role="status">Loading {service.title.toLocaleLowerCase()}…</p>}
-      {result.error && <p className="information-error" role="alert">{service.title} could not be loaded: {result.error.message}. <button type="button" onClick={result.retry}>Retry</button></p>}
-      {!result.loading && !result.error && service.key !== 'currency' && result.value.length === 0 && <p role="status">{empty}</p>}
+      {result.loading && <ReportStatePanel state="loading" skeleton="panel" />}
+      {result.error && (
+        <ReportStatePanel
+          state="error"
+          reason={`${service.title} could not be loaded: ${result.error.message}.`}
+          onRetry={result.retry}
+          retryLabel="Retry"
+        />
+      )}
+      {!result.loading && !result.error && service.key !== 'currency' && result.value.length === 0 && (
+        <ReportStatePanel state="empty" reason={empty} />
+      )}
       {!result.loading && !result.error && (service.key === 'currency' || result.value.length > 0) && children(result.value)}
     </section>
   );
@@ -91,9 +110,18 @@ function MeasuresSection({ empty }) {
   return (
     <section className="information-section panel" aria-labelledby={`information-${service.key}`}>
       <h2 id={`information-${service.key}`}>{service.title}</h2>
-      {result.loading && <p role="status">Loading {service.title.toLocaleLowerCase()}…</p>}
-      {result.error && <p className="information-error" role="alert">{service.title} could not be loaded: {result.error.message}. <button type="button" onClick={result.retry}>Retry</button></p>}
-      {!result.loading && !result.error && rows.length === 0 && <p role="status">{empty}</p>}
+      {result.loading && <ReportStatePanel state="loading" skeleton="panel" />}
+      {result.error && (
+        <ReportStatePanel
+          state="error"
+          reason={`${service.title} could not be loaded: ${result.error.message}.`}
+          onRetry={result.retry}
+          retryLabel="Retry"
+        />
+      )}
+      {!result.loading && !result.error && rows.length === 0 && (
+        <ReportStatePanel state="empty" reason={empty} />
+      )}
       {!result.loading && !result.error && rows.length > 0 && <>
         <div className="information-index">
           <div className="information-search">
@@ -123,14 +151,17 @@ function ExampleList({ rows }) {
         <table><caption>Input lines returned by the Information service</caption><thead><tr>
           <th scope="col">Document</th><th scope="col">Date</th><th scope="col">What</th><th scope="col">Origin</th><th scope="col">Amount</th><th scope="col">Currency</th>
         </tr></thead><tbody>{example.lines.map((line, index) => <tr key={`${line.document}-${index}`}>
-          <th scope="row">{line.document}</th><td>{line.date}</td><td>{line.what}</td><td>{line.origin}</td><td>{line.amount}</td><td>{line.currency}</td>
+          <th scope="row">{line.document}</th><td>{line.date}</td><td>{line.what}</td><td>{line.origin}</td>
+          <td><ReportNumber value={line.amount} role="amount" iso={line.currency} preferences={EXACT_EXAMPLE_PREFERENCES} label="Input amount" /></td>
+          <td>{line.currency}</td>
         </tr>)}</tbody></table>
       </div>
       <div className="information-table-wrap" role="region" aria-label={`${example.title} supplied results`} tabIndex="0" onKeyDown={scrollTable}>
         <table><caption>Supplied results, shown without front-end recalculation</caption><thead><tr>
           <th scope="col">Result</th><th scope="col">Basis</th><th scope="col">Origin</th><th scope="col">Currency</th><th scope="col">Exact result</th>
         </tr></thead><tbody>{example.results.map((result, index) => <tr key={`${result.label}-${index}`}>
-          <th scope="row">{result.label}</th><td>{result.basis}</td><td>{result.origin}</td><td>{result.currency}</td><td>{result.total}</td>
+          <th scope="row">{result.label}</th><td>{result.basis}</td><td>{result.origin}</td><td>{result.currency}</td>
+          <td><ReportNumber value={result.total} role="amount" iso={result.currency} basis={result.basis} preferences={EXACT_EXAMPLE_PREFERENCES} label="Exact result" /></td>
         </tr>)}</tbody></table>
       </div>
       <p className="information-example-note">{example.note}</p>
@@ -151,9 +182,10 @@ function Page() {
     <style>{styles}</style>
     <section className="information-page" aria-label="Information reference">
       <p className="information-eyebrow">Reference</p>
+      <h2 className="information-question">How is each figure defined and counted?</h2>
       <p className="information-intro">Measure definitions, worked examples and the currency policy — how every figure is counted.</p>
       <p className="information-scope">This page is global. Dashboard company and date selections do not apply.</p>
-      <p className="information-synthetic">Reference information · measure status is not SAP or Finance certification</p>
+      <p className="information-synthetic">Reference information · measure statuses come from the generated measure catalogue (docs/measures) and are not SAP or Finance certification</p>
       <ServiceSection service={SERVICES[2]} empty="">
         {(policy) => <CurrencyPolicy policy={policy} />}
       </ServiceSection>

@@ -1,7 +1,8 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { serializeSlice } from '../../report-slice.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
 // Invoiced by company (Group finance): per-company invoiced totals from the
 // published summary only. Amounts arrive as exact decimal text and are shown
 // verbatim, one basis and currency at a time; PO and No PO rows stay separate
@@ -13,6 +14,7 @@ import { useEffect, useState } from 'react';
 import { dated, json, text } from '../../api.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, sortRows, sortValue } from '../../custom-sort.js';
+import { companyAmount, companyCount, groupByCompany } from './present.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
@@ -182,7 +184,7 @@ function scrollTable(event) {
   event.currentTarget.scrollLeft += (event.key === 'ArrowRight' ? 1 : -1) * Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function CompanyBars({ combo, chosenKey, onChoose }) {
+function CompanyBars({ combo, chosenKey, onChoose, effectiveDates }) {
   let scale = 0;
   for (const item of combo.rows) {
     const places = String(item.total).split('.')[1]?.length ?? 0;
@@ -199,17 +201,23 @@ function CompanyBars({ combo, chosenKey, onChoose }) {
       {combo.rows.map((item, index) => {
         const magnitude = magnitudes[index];
         const key = keyOf(item);
-        const label = `${item.company_code} · ${originLabel(item.origin)} ${item.total} ${item.currency}, ${originLabel(item.origin)} source, ${basisLabel(item.basis)} basis, ${item.currency}, exact amount ${item.total} ${item.currency}, ${item.lines} lines`;
+        const resolved = companyAmount(item.total, {
+          iso: item.currency, basis: item.basis, company: item.company_code,
+          effectiveDates, label: `${originLabel(item.origin)} invoiced`,
+        });
+        const display = resolved.ok ? resolved.display : resolved.stateWord;
+        const lineCount = companyCount(item.lines, { label: 'Lines' });
+        const label = `${item.company_code} · ${originLabel(item.origin)} ${display}, ${originLabel(item.origin)} source, ${basisLabel(item.basis)} basis, ${item.currency}, ${resolved.ariaLabel}, ${lineCount.ok ? lineCount.accessibleText : lineCount.ariaLabel} lines`;
         return (
           <button type="button" key={key} className={`${PREFIX}-bar`} data-origin={item.origin}
-            aria-pressed={chosenKey === key} aria-label={label} title={`Exact amount: ${item.total} ${item.currency}`}
+            aria-pressed={chosenKey === key} aria-label={label} title={resolved.ok ? resolved.title : resolved.ariaLabel}
             onClick={() => onChoose(key)}>
             <span className={`${PREFIX}-bar-label`}>{item.company_code} · {originLabel(item.origin)}{' '}</span>
             <span className={`${PREFIX}-bar-track`} aria-hidden="true">
               <span className={`${PREFIX}-bar-fill${magnitude < 0n ? ' negative' : ''}`}
                 style={{ width: `${widthPercent(magnitude, largest)}%` }} />
             </span>
-            <span className={`${PREFIX}-bar-value amount`}>{item.total} {item.currency}</span>
+            <span className={`${PREFIX}-bar-value amount`}>{display}</span>
           </button>
         );
       })}
@@ -217,7 +225,8 @@ function CompanyBars({ combo, chosenKey, onChoose }) {
   );
 }
 
-function ExactTable({ rows, caption }) {
+function ExactTable({ rows, caption, effectiveDates }) {
+  const groups = groupByCompany(rows);
   return (
     <>
       <p className={`${PREFIX}-table-hint`}>On narrow screens, scroll the exact totals table horizontally to read every amount.</p>
@@ -228,16 +237,29 @@ function ExactTable({ rows, caption }) {
             <th scope="col">Company</th><th scope="col">Basis</th><th scope="col">Currency</th>
             <th scope="col">Source</th><th scope="col">Exact amount</th><th scope="col">Lines</th>
           </tr></thead>
-          <tbody>{rows.map((item) => (
-            <tr key={keyOf(item)}>
-              <td>{item.company_code}</td>
-              <td>{basisLabel(item.basis)}</td>
-              <td>{item.currency}</td>
-              <td>{originLabel(item.origin)}</td>
-              <td className="amount">{item.total}</td>
-              <td className="amount">{item.lines}</td>
-            </tr>
-          ))}</tbody>
+          {groups.map((group, index) => (
+            <tbody key={`${group.company_code}-${index}`} data-company={group.company_code}>
+              <tr className={`${PREFIX}-company-parent`}>
+                <th scope="rowgroup" colSpan={6}>
+                  <span>{group.company_code}</span>
+                  <span className={`${PREFIX}-company-children-note`}> · basis, currency and origin children only; no mixed or cross-currency total</span>
+                </th>
+              </tr>
+              {group.rows.map((item) => (
+                <tr key={keyOf(item)}>
+                  <td>{item.company_code}</td>
+                  <td>{basisLabel(item.basis)}</td>
+                  <td>{item.currency}</td>
+                  <td>{originLabel(item.origin)}</td>
+                  <td className="amount"><ReportNumber result={companyAmount(item.total, {
+                    iso: item.currency, basis: item.basis, company: item.company_code,
+                    effectiveDates, label: `${originLabel(item.origin)} invoiced`,
+                  })} /></td>
+                  <td className="amount"><ReportNumber result={companyCount(item.lines, { label: 'Lines' })} /></td>
+                </tr>
+              ))}
+            </tbody>
+          ))}
         </table>
       </div>
     </>
@@ -334,32 +356,54 @@ function Page({ view, routeTab = null, onRouteState }) {
   const version = data?.version === null || data?.version === undefined ? 'unknown' : data.version;
   const showEurNote = allTotals.length > 0 && (currencies.length > 1 || currencies.includes('EUR'));
 
+  const effectiveDates = view.from && view.to
+    ? `${view.from} to ${view.to}`
+    : (data?.covered_from && data?.covered_to ? `${data.covered_from} to ${data.covered_to}` : undefined);
+  const sourceFacts = {
+    id: 'InvoicedService',
+    version: data?.version,
+    dateBasis: 'Invoice posting date',
+    coverage: covered !== 'unavailable' ? covered : undefined,
+  };
+  const denied = error && (error.status === 403 || error.code === 'AccessDenied');
   const stateBlock = (
     <>
-      {error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && (
-        <p role="alert" className={`${PREFIX}-error`}>
-          {`Invoiced by company could not be loaded: ${error.message}. `}
-          <button type="button" onClick={refresh}>Refresh report</button>
-        </p>
-      )}
-      {!data && !error && <p role="status" className={`${PREFIX}-status`}>Loading invoiced by company…</p>}
+      {error?.code === 'SourceNotPublished' || error?.status === 424 ? <ReportStatePanel state="unpublished" />
+        : denied ? <ReportStatePanel state="denied" />
+          : error ? (
+            <ReportStatePanel
+              state="error"
+              reason={`Invoiced by company could not be loaded: ${error.message}.`}
+              source={sourceFacts}
+              onRetry={refresh}
+              retryLabel="Refresh report"
+            />
+          ) : null}
+      {!data && !error && <ReportStatePanel state="loading" skeleton="panel" />}
       {data && (
         <>
           {data.not_published?.length > 0 && (
             <p role="note" className={`${PREFIX}-hint`}>Not published for: {data.not_published.join(', ')}.</p>
           )}
           {data.readiness === 'partial' && (
-            <p role="status" className={`${PREFIX}-partial`}>
-              Partial: the data covers {covered}, and you asked for {view.from && view.to ? `${view.from} to ${view.to}` : 'all posting dates'}.
-              The totals below are for the covered dates only.
-            </p>
+            <ReportStatePanel
+              state="partial"
+              reason={`Partial: the data covers ${covered}, and you asked for ${view.from && view.to ? `${view.from} to ${view.to}` : 'all posting dates'}. The totals below are for the covered dates only.`}
+              source={sourceFacts}
+            />
           )}
           {data.readiness === 'wrong-period' && (
-            <p role="status">No data for these dates. The data covers {covered}.</p>
+            <ReportStatePanel state="empty" reason={`No data for these dates. The data covers ${covered}.`} source={sourceFacts} />
           )}
-          {data.readiness === 'no-data' && <p role="status">No invoices in this selection.</p>}
+          {data.readiness === 'no-data' && (
+            <ReportStatePanel state="no-activity" reason="No invoices in this selection." source={sourceFacts} />
+          )}
           {allTotals.length === 0 && data.readiness !== 'wrong-period' && data.readiness !== 'no-data' && (
-            <p role="status">No invoiced totals were returned for this selection. Amounts are unknown, not zero.</p>
+            <ReportStatePanel
+              state="no-activity"
+              reason="No invoiced totals were returned for this selection. Amounts are unknown, not zero."
+              source={sourceFacts}
+            />
           )}
         </>
       )}
@@ -372,16 +416,24 @@ function Page({ view, routeTab = null, onRouteState }) {
       {!data && !error && null}
       {data && combo && (
         <>
-          {chosen && (
-            <p role="status" className={`${PREFIX}-detail`}>
-              Selected bar: {chosen.company_code} · {originLabel(chosen.origin)} · {basisLabel(chosen.basis)} basis · {chosen.currency}
-              {' '}— exact amount {chosen.total} {chosen.currency} · {chosen.lines} lines (as returned).{' '}
-              <a href={invoiceLinkFor(chosen).href}>
-                {invoiceLinkFor(chosen).full ? 'Open these company, source and currency lines in Invoiced' : 'Open Invoiced for line detail (some filters do not carry)'}
-              </a>
-            </p>
-          )}
-          <ExactTable rows={combo.rows}
+          {chosen && (() => {
+            const chosenValue = companyAmount(chosen.total, {
+              iso: chosen.currency, basis: chosen.basis, company: chosen.company_code,
+              effectiveDates, label: `${originLabel(chosen.origin)} invoiced`,
+            });
+            const chosenLines = companyCount(chosen.lines, { label: 'Lines' });
+            const chosenLinesText = chosenLines.ok ? chosenLines.display : chosenLines.stateWord;
+            return (
+              <p role="status" className={`${PREFIX}-detail`}>
+                Selected bar: {chosen.company_code} · {originLabel(chosen.origin)} · {basisLabel(chosen.basis)} basis · {chosen.currency}
+                {' '}— {chosenValue.ok ? chosenValue.display : chosenValue.stateWord} (exact source {chosenValue.ok ? chosenValue.sourceValue : '—'} {chosen.currency}) · {chosenLinesText} lines (as returned).{' '}
+                <a href={invoiceLinkFor(chosen).href}>
+                  {invoiceLinkFor(chosen).full ? 'Open these company, source and currency lines in Invoiced' : 'Open Invoiced for line detail (some filters do not carry)'}
+                </a>
+              </p>
+            );
+          })()}
+          <ExactTable rows={combo.rows} effectiveDates={effectiveDates}
             caption="Exact invoiced amounts and line counts by company, basis, currency and source, for the selected basis and currency" />
           {showEurNote && (
             <p role="note" className={`${PREFIX}-eur-note`}>
@@ -409,7 +461,7 @@ function Page({ view, routeTab = null, onRouteState }) {
               : `Showing ${allTotals.length} summary row(s) from the published summary.`}
           </p>
           {totals.length > 0 && (
-            <ExactTable rows={totals}
+            <ExactTable rows={totals} effectiveDates={effectiveDates}
               caption="Exact invoiced amounts and line counts by company, basis, currency and source, for every returned basis and currency" />
           )}
         </>
@@ -587,7 +639,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         onBasisChange={combo ? changeBasis : undefined}
         currencyModes={combo ? ['DOCUMENT', 'LOCAL'] : undefined}
         question="How much was invoiced in each company?"
-        explanation="Company-level invoiced totals from the published summary, with PO, No PO and any other returned origins kept separate. Document and local bases and each currency stay separate; no company or cross-currency total is calculated here."
+        explanation="Company parent rows with basis, currency and origin children from the published Invoiced summary at the same version; parent rows may repeat when a global amount sort interleaves companies. PO and No PO origins stay separate, local and document currencies never duplicate each other, and no mixed or cross-currency total is calculated. Opening the Invoiced line detail carries the slice and keeps filtering when returning."
         coverage={coverageInfo}
         scopeBar={<AppliedScope view={view} data={data} />}
         tab={tab}
@@ -604,7 +656,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         chart={data && combo ? (
           <section className={`${PREFIX}-chart panel`} aria-label="Invoiced by company chart">
             <h2>Basis and currency totals</h2>
-            <CompanyBars combo={combo} chosenKey={chosenKey} onChoose={setChosenKey} />
+            <CompanyBars combo={combo} chosenKey={chosenKey} onChoose={setChosenKey} effectiveDates={effectiveDates} />
           </section>
         ) : undefined}
         figure={figure}

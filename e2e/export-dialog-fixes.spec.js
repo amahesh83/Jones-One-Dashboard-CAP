@@ -267,7 +267,7 @@ test('Invoiced export dialog shows 409/422/403 errors honestly, pins expected_ve
   for (const [nextMode, alertPattern] of [
     ['409', /data has changed|version changed|refresh/i],
     ['422', /too many rows|narrow/i],
-    ['403', /not permitted|forbidden/i],
+    ['403', /access denied|not permitted|forbidden/i],
   ]) {
     mode = nextMode;
     downloaded = false;
@@ -276,9 +276,9 @@ test('Invoiced export dialog shows 409/422/403 errors honestly, pins expected_ve
     const version = /Data version (\d+)/i.exec(await dialog.innerText())?.[1];
     expect(version).toBeTruthy();
     await dialog.getByRole('button', { name: 'Download CSV' }).click();
-    const alert = page.getByRole('alert');
-    await expect(alert).toBeVisible();
-    await expect(alert).toContainText(alertPattern);
+    const statePanel = page.locator('.report-state-panel').first();
+    await expect(statePanel).toBeVisible();
+    await expect(statePanel).toContainText(alertPattern);
     await expect(dialog).toHaveCount(0);
     await page.waitForTimeout(150);
     expect(downloaded, `${nextMode} must not produce a file`).toBe(false);
@@ -299,6 +299,6 @@ test('Invoiced export dialog shows 409/422/403 errors honestly, pins expected_ve
   releaseHang?.();
   await page.waitForTimeout(200);
   expect(downloaded).toBe(false);
-  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('.report-state-panel[data-state="error"], .report-state-panel[data-state="denied"], .report-state-panel[data-state="stale"]')).toHaveCount(0);
   await expect(tabExportCsv).toBeFocused();
 });

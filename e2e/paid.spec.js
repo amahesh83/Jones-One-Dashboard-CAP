@@ -38,6 +38,26 @@ function paidRow(index = 0) {
   };
 }
 
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Exact accessible row name for the typed amount column: the identifier cells
+// stay verbatim and the amount carries its explicit currency, basis, company,
+// effective event month, display status and exact source value.
+function paidRowName({
+  month = '2026-01', entryClass = 'VENDOR_PAYMENT', basis = 'DOCUMENT', currency = 'BHD',
+  sourceYear = '2026', paymentKey = '1500000001', lineKey = '001', eventKey = '5100000001',
+  display = 'BHD 110.00', source = '110.000000', status = 'Published',
+} = {}) {
+  return new RegExp(
+    `^S001 ${escapeRegExp(month)} ${escapeRegExp(entryClass)} ${escapeRegExp(basis)} ${escapeRegExp(currency)} `
+    + `${escapeRegExp(sourceYear)} ${escapeRegExp(paymentKey)} ${escapeRegExp(lineKey)} ${escapeRegExp(eventKey)} `
+    + `Amount: ${escapeRegExp(display)}; currency ${escapeRegExp(currency)}; company S001; basis ${escapeRegExp(basis)}; `
+    + `effective ${escapeRegExp(month)}; status ${escapeRegExp(status)}; exact source ${escapeRegExp(source)}`,
+  );
+}
+
 function createPaidRows(count) {
   return Array.from({ length: count }, (_, index) => paidRow(index));
 }
@@ -163,12 +183,12 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   await expect(panel.getByText('Data version 9.', { exact: true })).toBeVisible();
   await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-01 NON_CASH_21 DOCUMENT BHD 2026 1500000002 002 5100000002 0.000000' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-02 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000003 003 5100000003 -110.000000' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-02 DOWN_PAYMENT DOCUMENT BHD 2026 1500000004 004 5100000004 44.000000' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT LOCAL JPY 2026 1500000006 006 5100000006 1100.000000' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000201 201 5100000201 200.000000' })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: paidRowName() })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName({ entryClass: 'NON_CASH_21', paymentKey: '1500000002', lineKey: '002', eventKey: '5100000002', display: 'BHD 0.00', source: '0.000000', status: 'Published zero' }) })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName({ month: '2026-02', paymentKey: '1500000003', lineKey: '003', eventKey: '5100000003', display: 'BHD (110.00)', source: '-110.000000' }) })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName({ month: '2026-02', entryClass: 'DOWN_PAYMENT', paymentKey: '1500000004', lineKey: '004', eventKey: '5100000004', display: 'BHD 44.00', source: '44.000000' }) })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName({ basis: 'LOCAL', currency: 'JPY', paymentKey: '1500000006', lineKey: '006', eventKey: '5100000006', display: 'JPY 1,100.00', source: '1100.000000' }) })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName({ paymentKey: '1500000201', lineKey: '201', eventKey: '5100000201', display: 'BHD 200.00', source: '200.000000' }) })).toHaveCount(0);
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
   await expect(panel.getByText(/PAID_NET/)).toHaveCount(0);
 
@@ -195,7 +215,7 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   await rows.getByRole('button', { name: 'Next page' }).click();
   await expect(rows.getByText('Showing 101–200 of 201 rows')).toBeVisible();
   await rows.getByRole('button', { name: 'Next page' }).click();
-  await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000201 201 5100000201 200.000000' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName({ paymentKey: '1500000201', lineKey: '201', eventKey: '5100000201', display: 'BHD 200.00', source: '200.000000' }) })).toBeVisible();
   const skip200 = requests.filter(({ path, search }) => path.endsWith('/Lines') && search.get('$skip') === '200');
   expect(skip200).toHaveLength(1);
   expect(skip200[0].search.get('$top')).toBe('100');
@@ -297,7 +317,10 @@ test('Paid withholds stale rows and exports after a version conflict', async ({ 
   await mockPaid(page, { rows: createPaidRows(1), failExportOnce: true });
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('button', { name: 'Export CSV' }).click();
-  await expect(panel.getByRole('alert')).toContainText('Previous rows are withheld');
+  const stale = panel.locator('.report-state-panel[data-state="stale"]');
+  await expect(stale).toBeVisible();
+  await expect(stale).toContainText('Previous rows are withheld pending refresh');
+  await expect(stale.getByRole('button', { name: 'Refresh report' })).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
 });
@@ -363,7 +386,7 @@ test('Paid tabs, server slice and row drawer', async ({ page }) => {
 
   // Keyboard: a row button opens the drawer; Esc closes it and returns focus.
   // The open drawer passes axe in both themes, with its facts heading at h3.
-  const rowButton = panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })
+  const rowButton = panel.getByRole('row', { name: paidRowName() })
     .getByRole('button', { name: 'View details for payment 1500000001 line 001', exact: true });
   await rowButton.click();
   const dialog = page.getByRole('dialog', { name: 'Paid line details' });
@@ -412,7 +435,7 @@ test('Paid load-more under a slice keeps the slice $filter and pinned version', 
   await rows.getByRole('button', { name: 'Apply filters' }).click();
   await slicedResponse;
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
-  const lastRow = 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000205 205 5100000205 204.000000';
+  const lastRow = paidRowName({ paymentKey: '1500000205', lineKey: '205', eventKey: '5100000205', display: 'BHD 204.00', source: '204.000000' });
   await expect(panel.getByRole('row', { name: lastRow })).toHaveCount(0);
 
   const resizeResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
@@ -567,14 +590,14 @@ test('Paid Rows request errors are shown in the table and Retry recovers', async
   });
   await openPaid(page);
   const panel = page.getByRole('region', { name: 'Paid report' });
-  await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName() })).toBeVisible();
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
   const alert = rows.getByRole('alert');
   await expect(alert).toContainText('Paid rows could not be loaded: Service temporarily unavailable.');
   await expect(rows.locator('tbody tr')).toHaveCount(0);
   await alert.getByRole('button', { name: 'Retry rows' }).click();
-  await expect(rows.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
+  await expect(rows.getByRole('row', { name: paidRowName() })).toBeVisible();
   await expect(rows.getByRole('alert')).toHaveCount(0);
   await expect(rows.getByText('Showing 1–2 of 2 rows')).toBeVisible();
 });
@@ -635,7 +658,7 @@ test('a late Lines response from the previous sort cannot overwrite the new sort
   await expect.poll(() => page.evaluate(() => globalThis.paidAbortedOrders.length)).toBeGreaterThan(0);
   releaseHeld();
   await expect(panel.getByText('9999999999')).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: 'S001 2026-01 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 110.000000' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName() })).toBeVisible();
 });
 
 test('Paid target report shell: back link, question, date semantics, coverage, chart drill, loaded search and Continue exploring', async ({ page }) => {

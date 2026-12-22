@@ -2,6 +2,7 @@ export default `
 .information-page { min-width: 0; color: var(--text); }
 .information-page > p { max-width: 900px; color: var(--text-muted-strong); font-size: 13px; line-height: 1.55; }
 .information-page .information-eyebrow { margin-bottom: 5px; color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .1em; }
+.information-page .information-question { margin: 0 0 6px; font-size: 1.14rem; letter-spacing: -.025em; }
 .information-page .information-intro { margin-top: 0; font-size: 14px; }
 .information-page .information-synthetic { color: var(--text); font-weight: 650; }
 .information-index { position: sticky; top: 72px; z-index: 3; margin-bottom: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
@@ -30,7 +31,7 @@ export default `
 .information-asof dt { color: var(--text-muted-strong); font-size: 11px; }
 .information-asof dd { margin: 2px 0 0; font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .information-example .information-synthetic { color: var(--text); font-weight: 650; }
-.information-table-wrap { max-width: 100%; min-width: 0; margin: 10px 0; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.information-table-wrap { max-width: 100%; min-width: 0; margin: 10px 0; overflow-x: auto; contain: paint; position: relative; border: 1px solid var(--line); border-radius: 8px; }
 .information-table-wrap:focus-visible, .information-error button:focus-visible, .information-search input:focus-visible, .information-index-list button:focus-visible, .information-example summary:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; }
 .information-table-wrap table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 12px; }
 .information-table-wrap caption { padding: 7px 9px; color: var(--text-muted-strong); text-align: left; }

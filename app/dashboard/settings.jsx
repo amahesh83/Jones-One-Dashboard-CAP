@@ -57,6 +57,23 @@
 //     accessError is its failure message or null, and onRetryAccess refetches
 //     through the shell. This page must not fetch myAccess() itself: the
 //     shell already called it once at startup.
+//   - Numbers & Currency (Appearance -> Numbers & Currency card):
+//       numberPreferencesScope: { user, workspace } (or userKey/workspaceKey
+//         props) identifies the signed-in user and workspace. Both are needed
+//         to persist under jod-number-format:v1:<workspace>:<user>; without
+//         them Save applies in the tab only and never stores a shared key.
+//       numberPreferences: optional applied preferences object (controlled).
+//         When omitted the component reads the scoped versioned payload
+//         (migrating legacy jod-amount-mode once) and keeps its own applied
+//         state. Fields: grouping, decimalPlaces, display, currencyDisplay,
+//         negativeStyle, percentDigits.
+//       onNumberPreferencesChange(next): called after Save with the validated
+//         preferences. Save also writes storage (when scoped) and calls
+//         notifyNumberPreferencesChanged so subscribed screens update without
+//         refetching; other tabs receive the normal storage event.
+//     Draft preview changes immediately; Cancel/Escape restores applied;
+//     Reset shows defaults pending Save. Existing theme/menu/header/amount/
+//     chart/density preferences above stay unchanged.
 //
 // The page owns the single <h1>Settings</h1>: the shell settings branch no
 // longer renders its own heading, and on settings routes the shell scope
@@ -69,6 +86,12 @@ import {
   PINNED_REPORTS_KEY, REPORT_QUESTIONS, loadPinnedIds, notifyPinnedReportsChanged,
   savePinnedIds, subscribePinnedReports, togglePinnedId,
 } from './library.jsx';
+import { DECIMAL_PLACE_OPTIONS, numberFormatPreview } from './number-format.js';
+import {
+  NUMBER_PREFERENCES_DEFAULTS, inspectNumberPreferences, normalizeNumberPreferences,
+  normalizeNumberScope, numberPreferencesFromStorageEvent, saveNumberPreferences,
+  subscribeNumberPreferences,
+} from './preferences.js';
 import styles from './settings-styles.js';
 
 const SECTIONS = [
@@ -410,6 +433,220 @@ function NotificationsSection() {
   </section>;
 }
 
+// --- Numbers & Currency (Preferences -> Appearance) -------------------------
+
+function resolveNumberPreferenceScope(scope, userKey, workspaceKey) {
+  let host = 'local';
+  try {
+    if (typeof window !== 'undefined' && window.location?.hostname) host = window.location.hostname;
+  } catch {
+    // Keep the local workspace token when the host cannot be read.
+  }
+  const explicit = scope && typeof scope === 'object' ? scope : {};
+  return normalizeNumberScope({
+    user: explicit.user ?? explicit.userKey ?? userKey,
+    workspace: explicit.workspace ?? explicit.workspaceKey ?? workspaceKey ?? host,
+  });
+}
+
+function NumbersCurrencyCard({
+  appliedProp, scopeProp, userKey, workspaceKey, onChange,
+}) {
+  const scope = resolveNumberPreferenceScope(scopeProp, userKey, workspaceKey);
+  const scopeKey = scope ? `${scope.user}|${scope.workspace}` : '';
+  const controlled = appliedProp !== undefined;
+  const [initial] = useState(() => (controlled
+    ? {
+      status: 'controlled',
+      preferences: normalizeNumberPreferences(appliedProp),
+      reason: null,
+    }
+    : inspectNumberPreferences(browserStorage(), scope)));
+  const [internalApplied, setInternalApplied] = useState(() => initial.preferences);
+  const applied = controlled ? normalizeNumberPreferences(appliedProp) : internalApplied;
+  const [draft, setDraft] = useState(() => normalizeNumberPreferences(applied));
+  const [dirty, setDirty] = useState(false);
+  const [status, setStatus] = useState(() => (
+    initial.status === 'corrupt' || initial.status === 'blocked' ? initial.reason : ''
+  ));
+  const appliedSignature = JSON.stringify(applied);
+
+  // A changed user or workspace reloads that identity's saved format and
+  // discards any draft from the previous scope (never leaks across users).
+  useEffect(() => {
+    if (controlled) return;
+    const next = inspectNumberPreferences(browserStorage(), scope);
+    setInternalApplied(next.preferences);
+    setDraft(next.preferences);
+    setDirty(false);
+    setStatus(next.status === 'corrupt' || next.status === 'blocked' ? next.reason : '');
+    // scoped identity is represented by scopeKey
+  }, [scopeKey, controlled]);
+
+  // Applied changes from another mounted screen or tab update the preview
+  // only until the person starts editing this draft.
+  useEffect(() => {
+    if (dirty) return;
+    setDraft(normalizeNumberPreferences(applied));
+  }, [appliedSignature, dirty]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeNumberPreferences((next) => {
+      if (!controlled) setInternalApplied(next);
+    });
+    const onStorage = (event) => {
+      const next = numberPreferencesFromStorageEvent(event.key, event.newValue, scope);
+      if (next && !controlled) setInternalApplied(next);
+    };
+    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+    return () => {
+      unsubscribe();
+      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+    };
+  }, [scopeKey, controlled]);
+
+  const updateField = (field, value) => {
+    setDraft((previous) => normalizeNumberPreferences({ ...previous, [field]: value }));
+    setDirty(true);
+    setStatus('Preview updated. Choose Save number format to apply it.');
+  };
+
+  const cancel = () => {
+    setDraft(normalizeNumberPreferences(applied));
+    setDirty(false);
+    setStatus('Changes discarded. The last saved format is restored.');
+  };
+
+  const reset = () => {
+    setDraft(normalizeNumberPreferences(NUMBER_PREFERENCES_DEFAULTS));
+    setDirty(true);
+    setStatus('Defaults are shown in the preview. Choose Save number format to apply them.');
+  };
+
+  const save = () => {
+    const next = normalizeNumberPreferences(draft);
+    const saved = saveNumberPreferences(browserStorage(), next, scope);
+    if (!controlled) setInternalApplied(saved.preferences);
+    if (typeof onChange === 'function') onChange(saved.preferences);
+    setDraft(saved.preferences);
+    setDirty(false);
+    setStatus(saved.written
+      ? 'Saved. Amounts, counts, percentages and tooltips across the app use this format.'
+      : saved.reason === 'unscoped'
+        ? 'Applied in this tab. Sign-in and workspace scope are needed before this device can store it.'
+        : 'Applied in this tab. Preferences storage is blocked, so this device will not remember it.');
+  };
+
+  const onKeyDown = (event) => {
+    if (event.key !== 'Escape' || !dirty) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  };
+
+  const preview = numberFormatPreview(draft);
+  const samples = preview.samples;
+  const note = preview.note;
+  return <section className="card settings-card settings-numbers-card"
+    aria-labelledby="settings-numbers-heading" onKeyDown={onKeyDown}>
+    <h2 id="settings-numbers-heading">Numbers &amp; Currency</h2>
+    <p className="settings-note">Applied to amounts, counts, percentages and tooltips across the app.
+      Changes preview immediately; Save applies the draft across the open app without reloading.
+      Display rounding is decimal half away from zero; exact source values stay available in
+      tooltips, screen readers, details and exports.</p>
+    <div className="settings-options">
+      <label><span><strong>Grouping</strong><small>Thousands and decimal separators. Off leaves digits
+        ungrouped. IDs, fiscal years and company keys are never grouped.</small></span>
+        <select aria-label="Grouping" value={draft.grouping}
+          onChange={(event) => updateField('grouping', event.target.value)}>
+          <option value="comma">Comma · 1,234,567.89</option>
+          <option value="point">Point · 1.234.567,89</option>
+          <option value="space">Space · 1 234 567,89</option>
+          <option value="indian">Indian · 12,34,567.89</option>
+          <option value="none">Off · 1234567.89</option>
+        </select></label>
+      <label><span><strong>Decimal places</strong><small>0, 1, 2, 3, 4 or 6 decimals for amounts.
+        Original precision keeps each source value; currency precision uses BHD 3 and JPY 0 on demand.</small></span>
+        <select aria-label="Decimal places" value={String(draft.decimalPlaces)}
+          onChange={(event) => updateField('decimalPlaces', event.target.value)}>
+          {DECIMAL_PLACE_OPTIONS.map((places) => (
+            <option key={places} value={String(places)}>{places}</option>
+          ))}
+          <option value="original">Original precision</option>
+          <option value="currency">Currency precision</option>
+        </select></label>
+      <div className="settings-option-row">
+        <span><strong>Display</strong><small>Exact shows the full figure. Compact uses K, M or B and keeps
+          the exact text for focus and screen readers. Automatic uses Compact from 1,000,000.</small></span>
+        <SegmentedControl label="Display" value={draft.display} onChange={(value) => updateField('display', value)}
+          options={[
+            { value: 'exact', label: 'Exact' },
+            { value: 'compact', label: 'Compact' },
+            { value: 'automatic', label: 'Automatic' },
+          ]} />
+      </div>
+      <label><span><strong>Currency label</strong><small>ISO before or after the amount. Symbol only for
+        unambiguous currencies; mixed-currency views keep the ISO code visible.</small></span>
+        <select aria-label="Currency label" value={draft.currencyDisplay}
+          onChange={(event) => updateField('currencyDisplay', event.target.value)}>
+          <option value="iso-before">ISO before · AED 1,234.50</option>
+          <option value="iso-after">ISO after · 1,234.50 AED</option>
+          <option value="symbol">Symbol · €1,234.50</option>
+        </select></label>
+      <label><span><strong>Percentage decimals</strong><small>Display digits for ratios, percentages and
+        percentage points (pp stays distinct from %).</small></span>
+        <select aria-label="Percentage decimals" value={String(draft.percentDigits)}
+          onChange={(event) => updateField('percentDigits', event.target.value)}>
+          {[0, 1, 2, 3].map((digits) => (
+            <option key={digits} value={String(digits)}>{digits}</option>
+          ))}
+        </select></label>
+      <div className="settings-option-row">
+        <span><strong>Negative amounts</strong><small>Accounting wraps amounts in parentheses; Minus uses a
+          leading minus sign. Percentages and percentage points keep a minus sign.</small></span>
+        <SegmentedControl label="Negative amounts" value={draft.negativeStyle}
+          onChange={(value) => updateField('negativeStyle', value)}
+          options={[
+            { value: 'accounting', label: '(1,234.56)' },
+            { value: 'minus', label: '-1,234.56' },
+          ]} />
+      </div>
+    </div>
+    <section className="settings-numbers-preview" aria-labelledby="settings-numbers-preview-heading">
+      <div className="settings-numbers-preview-head">
+        <h3 id="settings-numbers-preview-heading">Preview</h3>
+        <small>{note}</small>
+      </div>
+      <dl className="settings-number-samples">
+        {samples.map((sample) => (
+          <div className="settings-number-sample" key={sample.key}>
+            <dt>{sample.label}<small>{sample.source}</small></dt>
+            <dd>
+              {sample.result.ok ? (
+                <>
+                  <output className="settings-number-value"
+                    aria-label={`${sample.label}: ${sample.result.accessibleText}`}>
+                    {sample.result.text}
+                  </output>
+                  {sample.result.residualNonZero || sample.result.compactApplied
+                    ? <small className="settings-number-exact">Exact: {sample.result.exactText}</small>
+                    : null}
+                </>
+              ) : <span className="settings-number-invalid">{sample.result.reason}</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+    <div className="settings-appearance-foot settings-numbers-foot">
+      <button type="button" className="settings-numbers-save" onClick={save}>Save number format</button>
+      <button type="button" className="settings-order-restore" onClick={cancel}>Cancel</button>
+      <button type="button" className="settings-order-restore" onClick={reset}>Reset to defaults</button>
+      <p role="status" className="settings-status settings-restore-status">{status}</p>
+    </div>
+  </section>;
+}
+
 export function SettingsPage({
   section = null,
   theme = 'light',
@@ -429,6 +666,11 @@ export function SettingsPage({
   onChartMode,
   density: densityProp,
   onDensity,
+  numberPreferences,
+  numberPreferencesScope,
+  onNumberPreferencesChange,
+  userKey,
+  workspaceKey,
 }) {
   const active = SECTIONS.some((item) => item.id === section) ? section : 'appearance';
   const [amountMode, setAmountMode] = usePreference(
@@ -522,6 +764,9 @@ export function SettingsPage({
               onAmountMode={setAmountMode} onChartMode={setChartMode} onDensity={setDensity}
               amountModeWired={amountModeWired} chartModeWired={chartModeWired}
               onRestoreDefaults={restoreDefaults} restoreStatus={restoreStatus} />
+            <NumbersCurrencyCard appliedProp={numberPreferences}
+              scopeProp={numberPreferencesScope} userKey={userKey} workspaceKey={workspaceKey}
+              onChange={onNumberPreferencesChange} />
             <HomeLayoutCard />
             <PinnedReportsCard pinnedIds={pinnedIds} onUnpin={unpin} />
           </div>}

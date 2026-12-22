@@ -5,10 +5,25 @@ import { knownSource } from './load-source.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
 import { ledgerDataNotes, persistLedgerProblems } from './po-reconciliation.ts';
-import { allocatePlanned, type AllocatedShare, type AllocationOptions, type PlannedLine } from './measures/allocation.ts';
+import { accountAssignment, allocatePlanned, hasAccountAssignment, ACCOUNT_ASSIGNMENT_FIELDS, type AccountAssignment, type AllocatedShare, type AllocationOptions, type AllocationShare, type PlannedLine } from './measures/allocation.ts';
 import { addTo } from './group.ts';
 import { blankAccountKey, sapBlank } from './source-values.ts';
 import { parseRawAmount } from './problem-values.ts';
+
+/** EKKN-SAP column names to the carried account-assignment keys (owner decision 22 Dec 2026, widen EKKN). */
+const EKKN_ASSIGNMENT_COLUMNS: Array<[string, keyof AccountAssignment]> = [
+  ['ANLN1', 'anln1'], ['ANLN2', 'anln2'], ['AUFNR', 'aufnr'], ['NPLNR', 'nplnr'], ['PRCTR', 'prctr'],
+  ['KOKRS', 'kokrs'], ['KBLNR', 'kblnr'], ['KBLPOS', 'kblpos'], ['PROJN', 'projn'], ['KSTRG', 'kstrg'],
+  ['FIPOS', 'fipos'], ['FISTL', 'fistl'], ['GEBER', 'geber'], ['GRANT_NBR', 'grant_nbr'], ['FKBER', 'fkber'],
+  ['LSTAR', 'lstar'], ['VBELN', 'vbeln'], ['VBELP', 'vbelp'], ['PRZNR', 'prznr'],
+];
+
+/** An account share's carried fields: blank all assignment keys when no assignment object is present. */
+function shareFields(share: AllocationShare): Pick<AllocatedShare, 'cost_center' | 'wbs_element' | 'gl_account'> & AccountAssignment {
+  const assigned = hasAccountAssignment(share);
+  return { cost_center: assigned ? share.cost_center : '', wbs_element: assigned ? share.wbs_element : '',
+    gl_account: share.gl_account, ...(assigned ? accountAssignment(share) : accountAssignment()) };
+}
 
 export const MAX_ALLOCATION_ROWS = 100_000;
 /** PO numbers per block of account-line reads. */
@@ -62,14 +77,15 @@ function validateControls(lines: AllocationSourceLine[], accounts: AllocationAcc
     if (typeof account.company_code !== 'string' || typeof account.document_key !== 'string' ||
       typeof account.line_key !== 'string' || typeof account.account_line !== 'string' ||
       typeof account.distribution !== 'string' || typeof account.share !== 'string' ||
-      typeof account.cost_center !== 'string' || typeof account.wbs_element !== 'string' || typeof account.gl_account !== 'string') {
+      typeof account.cost_center !== 'string' || typeof account.wbs_element !== 'string' || typeof account.gl_account !== 'string' ||
+      ACCOUNT_ASSIGNMENT_FIELDS.some((field) => account[field] != null && typeof account[field] !== 'string')) {
       throw new Error('Invalid canonical allocation account row');
     }
     const key = baseKey(account);
     if (!companyLines.get(account.company_code)?.has(key)) throw new Error('Allocation account row has no selected PO line');
     const found = accountsByLine.get(key) ?? [];
     found.push({ account_line: account.account_line, distribution: account.distribution, share: account.share,
-      cost_center: account.cost_center, wbs_element: account.wbs_element, gl_account: account.gl_account });
+      ...shareFields(account) });
     accountsByLine.set(key, found);
     companyAccounts.set(account.company_code, (companyAccounts.get(account.company_code) ?? 0) + 1);
   }
@@ -170,7 +186,7 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
     const key = baseKey(account);
     const found = accountsByLine.get(key) ?? [];
     found.push({ account_line: account.account_line, distribution: account.distribution, share: account.share,
-      cost_center: account.cost_center, wbs_element: account.wbs_element, gl_account: account.gl_account });
+      ...shareFields(account) });
     accountsByLine.set(key, found);
   }
   const planned: PlannedLine[] = lines.map((line) => ({ ...line, shares: accountsByLine.get(baseKey(line)) ?? [] }));
@@ -187,7 +203,7 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
   const zeroShareLines = planned.filter((line) => zeroShareKeys.has(baseKey(line)) && !zeroValueKeys.has(baseKey(line)));
   const orderedAccountShares = (line: PlannedLine): AccountShares => {
     const ordered = [...line.shares].sort((a, b) => a.account_line.localeCompare(b.account_line));
-    if (!ordered.length || ordered.some((share) => !share.account_line || !share.gl_account || !(share.cost_center || share.wbs_element)) ||
+    if (!ordered.length || ordered.some((share) => !share.account_line || !share.gl_account) ||
       new Set(ordered.map((share) => share.account_line)).size !== ordered.length ||
       new Set(ordered.map((share) => share.distribution)).size !== 1) {
       throw new Error('Invalid canonical allocation account row');
@@ -202,8 +218,7 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
     return orderedAccountShares(line).map((share) => ({
       company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
       basis: line.basis, currency: line.currency, account_line: share.account_line,
-      cost_center: share.cost_center, wbs_element: share.wbs_element, gl_account: share.gl_account,
-      amount: toFixedDecimal(parseDecimal('0'), places),
+      ...shareFields(share), amount: toFixedDecimal(parseDecimal('0'), places),
     }));
   });
   const zeroShareAllocated: AllocatedShare[] = zeroShareLines.flatMap((line) => {
@@ -217,8 +232,7 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
       else zeroRows.push({
         company_code: line.company_code, document_key: line.document_key, line_key: line.line_key,
         basis: line.basis, currency: line.currency, account_line: share.account_line,
-        cost_center: share.cost_center, wbs_element: share.wbs_element, gl_account: share.gl_account,
-        amount: toFixedDecimal(parseDecimal('0'), places),
+        ...shareFields(share), amount: toFixedDecimal(parseDecimal('0'), places),
       });
     }
     if (!positiveShares.length || !zeroRows.length) throw new Error('Invalid canonical allocation account row');
@@ -290,7 +304,8 @@ export async function buildAllocationFromLoad(
   const documents = [...new Set(selected.map((line) => line.document_key))].sort();
   for (let at = 0; at < documents.length; at += ACCOUNT_BLOCK) {
     const rows = await db.run(SELECT.from('jod.raw.EKKN')
-      .columns('EBELN', 'EBELP', 'ZEKKN', 'MENGE', 'VPROZ', 'NETWR', 'KOSTL', 'PS_PSP_PNR', 'SAKTO')
+      .columns('EBELN', 'EBELP', 'ZEKKN', 'MENGE', 'VPROZ', 'NETWR', 'KOSTL', 'PS_PSP_PNR', 'SAKTO',
+        ...EKKN_ASSIGNMENT_COLUMNS.map(([column]) => column))
       .where({ load_id, MANDT: load.client, EBELN: { in: documents.slice(at, at + ACCOUNT_BLOCK) } }));
     for (const row of rows) {
       const key = `${row.EBELN}\0${row.EBELP}`;
@@ -299,10 +314,16 @@ export async function buildAllocationFromLoad(
     }
   }
   const accounts: AllocationAccountRow[] = [];
-  let unusable = 0;
+  let missingGl = 0;
   // An unused account field is blank or, for the numeric WBS key, all zeros ('00000000'); both mean "not set".
   // The rule lives in srv/source-values.ts (`blankAccountKey`, DQ-10) so every build shares it.
   const blank = blankAccountKey;
+  // The widened EKKN assignment keys are plain text: trim and blank only null/empty/all-spaces. All-zero is
+  // a real value here (for example the asset subnumber ANLN2 '0000'), never blanked as an account key.
+  const textKey = (value: unknown): string => {
+    const text = String(value ?? '').trim();
+    return sapBlank(text) ? '' : text;
+  };
   const zero = parseDecimal('0');
   const selectedByLine = new Map(selected.map((line) => [`${line.document_key}\0${line.line_key}`, line]));
   const lineAmounts = new Map<string, { DOCUMENT: Decimal; LOCAL: Decimal }>();
@@ -314,6 +335,7 @@ export async function buildAllocationFromLoad(
   }
   const zeroValueExceptions: LedgerExclusion[] = [];
   const zeroShareExceptions: LedgerExclusion[] = [];
+  const unassignedExceptions: LedgerExclusion[] = [];
   // Aggregate-only diagnostics for a non-positive chosen weight (handover P5; rule A4 is unchanged):
   // per company and distribution, the affected PO-line count, the account-row counts by weight sign
   // (positive/zero/negative/blank), the summed chosen weight's sign, and whether every affected
@@ -408,9 +430,30 @@ export async function buildAllocationFromLoad(
     for (const [index, row] of rows.entries()) {
       let share = '1';
       if (distribution !== 'SINGLE') share = toFixedDecimal(parsedShares[index]!, parsedShares[index]!.scale);
-      const account = { company_code: companyOf.get(key)!, document_key, line_key, account_line: String(row.ZEKKN), distribution: distribution as AccountShares[number]['distribution'],
-        share, cost_center: blank(row.KOSTL), wbs_element: blank(row.PS_PSP_PNR), gl_account: blank(row.SAKTO) };
-      if (!account.gl_account || !(account.cost_center || account.wbs_element)) unusable += 1;
+      const assignment = accountAssignment(Object.fromEntries(EKKN_ASSIGNMENT_COLUMNS.map(([column, field]) => [field, textKey(row[column])])));
+      const assignmentObject = { cost_center: blank(row.KOSTL), wbs_element: blank(row.PS_PSP_PNR), ...assignment };
+      const assigned = hasAccountAssignment(assignmentObject);
+      const account: AllocationAccountRow = {
+        company_code: companyOf.get(key)!, document_key, line_key, account_line: String(row.ZEKKN),
+        distribution: distribution as AccountShares[number]['distribution'], share,
+        gl_account: blank(row.SAKTO),
+        cost_center: assigned ? assignmentObject.cost_center : '',
+        wbs_element: assigned ? assignmentObject.wbs_element : '',
+        ...(assigned ? assignment : accountAssignment()),
+      };
+      if (!account.gl_account) {
+        missingGl += 1;
+      } else if (!assigned) {
+        // A G/L account with no account-assignment object anywhere is conserved as an unassigned share:
+        // blank assignment keys, its proportion of the line still allocated, and a listed exception.
+        const ledgerLine = selectedByLine.get(key);
+        unassignedExceptions.push({
+          company_code: companyOf.get(key)!, document_key, line_key, account_line: account.account_line,
+          reason: 'unassigned_account_line',
+          ...(ledgerLine?.document_date ? { period: ledgerLine.document_date.slice(0, 7) } : {}),
+          ...(ledgerLine ? { category: ledgerLine.document_category, state: ledgerLine.item_state, return_item: ledgerLine.return_item } : {}),
+        });
+      }
       accounts.push(account);
     }
   }
@@ -424,7 +467,7 @@ export async function buildAllocationFromLoad(
       });
     throw new Error(`Allocation: ${groups.join('; ')}`);
   }
-  if (unusable) throw new Error(`Allocation: ${unusable} account lines have no G/L account or neither cost centre nor WBS element (other account assignment types are not loaded)`);
+  if (missingGl) throw new Error(`Allocation: ${missingGl} account lines have no G/L account`);
 
   // Source controls: the Committed totals with the months added (lines with nothing selected are left out), and the account rows.
   // Listed PO lines are not reconciled here: their account assignment (EKKN rows) is not read, since only valued lines
@@ -456,5 +499,5 @@ export async function buildAllocationFromLoad(
   if (differ.length) throw new Error(`Allocation: lines with account assignment differ from the source for: ${differ.join(', ')}`);
   const options: AllocationOptions = { rounding: 'HALF_EVEN', currency_decimals: base.currency_decimals };
   return writeAllocation(db, load_id, lines, accounts, options, controls,
-    [...excluded, ...zeroValueExceptions, ...zeroShareExceptions], run_id, orphanRecords);
+    [...excluded, ...zeroValueExceptions, ...zeroShareExceptions, ...unassignedExceptions], run_id, orphanRecords);
 }

@@ -109,6 +109,7 @@ const LEDGER_CODE: Record<string, string> = {
   'negative net': 'negative_net',
   'zero_value_split': 'zero_value_split',
   'zero_share_assignment': 'zero_share_assignment',
+  'unassigned_account_line': 'unassigned_account_line',
 };
 const LEDGER_TABLE: Record<string, [string, string]> = {
   'blank PO currency': ['EKKO', 'WAERS'],
@@ -119,6 +120,7 @@ const LEDGER_TABLE: Record<string, [string, string]> = {
   'negative net': ['EKPO', 'NETWR'],
   'zero_value_split': ['EKKN', 'MENGE'],
   'zero_share_assignment': ['EKKN', 'MENGE'],
+  'unassigned_account_line': ['EKKN', 'SAKTO'],
 };
 export const ledgerProblemCode = (reason: string): string => LEDGER_CODE[reason] ?? 'unclassified_fallback';
 
@@ -136,7 +138,8 @@ export function ledgerRecords(exclusions: LedgerExclusion[], orphanRecords: Prob
     return {
       code: ledgerProblemCode(row.reason),
       company_code: row.company_code, table_name, field_name,
-      document: row.document_key, item: row.line_key, value: row.reason,
+      document: row.document_key, item: row.account_line ? `${row.line_key}-${row.account_line}` : row.line_key,
+      value: row.reason,
       ...(amount ? { amount_document: amount.net, currency_document: amount.currency } : {}),
     };
   });

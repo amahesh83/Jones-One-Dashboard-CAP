@@ -13,8 +13,11 @@ function rowsMatch(actual: any[], expected: any[], numbers: string[] = [], amoun
   const left = normalize(actual);
   const right = normalize(expected);
   if (left.length !== right.length) return false;
-  return left.every((row, index) => Object.keys(row).every((key) => amounts.includes(key)
-    ? sameAmount(String(row[key]), String(right[index][key])) : row[key] === right[index][key]));
+  return left.every((row, index) => {
+    const other = right[index] ?? {};
+    return [...new Set([...Object.keys(row), ...Object.keys(other)])].every((key) => amounts.includes(key)
+      ? sameAmount(String(row[key]), String(other[key])) : row[key] === other[key]);
+  });
 }
 
 function totals(rows: any[]): ControlTotal[] {

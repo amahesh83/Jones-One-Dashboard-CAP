@@ -778,22 +778,36 @@ test('Allocation splits the Committed amounts over the account lines and is chec
   // A deleted line is split at what was consumed (20.000), not its net (50.000); a line with no account line stays whole and unassigned.
   assert.deepEqual(rows.filter((r) => r.document_key === '4500000002' && r.basis === 'DOCUMENT').map((r) => [r.account_line, Number(r.amount)]), [['', 20]]);
 
-  // The WBS key is numeric: SAP may hand an unused one over as '00000000'. That counts as not set, in both directions: a cost-centre line
-  // is still fine, and a line with neither a cost centre nor a WBS element (an order or asset line) is refused.
+  // The WBS key is numeric: SAP may hand an unused one over as '00000000'. That counts as not set, in both directions:
+  // a cost-centre line is still fine, and a G/L account line with no assignment object is conserved as unassigned.
   const zeros = await withFactor();
   await zeros.run("UPDATE SRC_EKKN SET PS_PSP_PNR = '00000000' WHERE PS_PSP_PNR = ''");
   const zeroed = await run(zeros, await set(zeros, figures));
   assert.deepEqual(zeroed.measures.map((m) => [m.status, m.problem]), [['published', '']]);
   const kept = await zeros.run(SELECT.from('jod.core.AllocationLines').where({ load_id: zeroed.load_id, document_key: '4500000006' }));
   assert.ok(kept.length > 0 && kept.every((r) => r.wbs_element === '' || r.wbs_element === 'P-200-01'), 'a zero WBS is stored as empty');
-  const orderLine = await withFactor();
-  await orderLine.run("UPDATE SRC_EKKN SET KOSTL = '', PS_PSP_PNR = '00000000' WHERE EBELN = '4500000008' AND ZEKKN = '01'");
-  const refusedOrder = await run(orderLine, await set(orderLine, figures));
-  assert.equal(refusedOrder.measures[0].status, 'build-failed');
-  assert.match(refusedOrder.measures[0].problem, /neither cost centre nor WBS element/);
-  const blankOrder = await withFactor();
-  await blankOrder.run("UPDATE SRC_EKKN SET KOSTL = '', PS_PSP_PNR = '' WHERE EBELN = '4500000008' AND ZEKKN = '01'");
-  assert.match((await run(blankOrder, await set(blankOrder, figures))).measures[0].problem, /neither cost centre nor WBS element/);
+  // A G/L account with no account-assignment object (no cost centre, WBS, asset, order or network) is accepted:
+  // its share keeps the amount, has blank assignment keys, and is listed as unassigned_account_line.
+  const glOnly = await withFactor();
+  await glOnly.run("UPDATE SRC_EKKN SET KOSTL = '', PS_PSP_PNR = '00000000' WHERE EBELN = '4500000008' AND ZEKKN = '01'");
+  const glOnlyResult = await run(glOnly, await set(glOnly, figures));
+  assert.deepEqual(glOnlyResult.measures.map((m) => [m.status, m.problem]), [['published', '']]);
+  const unassigned = await glOnly.run(SELECT.from('jod.core.AllocationLines')
+    .where({ load_id: glOnlyResult.load_id, document_key: '4500000008', account_line: '01', basis: 'DOCUMENT' }));
+  assert.equal(unassigned.length, 1);
+  assert.deepEqual([unassigned[0].cost_center, unassigned[0].wbs_element, unassigned[0].gl_account,
+    unassigned[0].anln1, unassigned[0].aufnr, unassigned[0].nplnr, Number(unassigned[0].amount)], ['', '', '610000', '', '', '', 15]);
+  const unassignedNotes = await glOnly.run(SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id: glOnlyResult.load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
+  assert.deepEqual(unassignedNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
+    [['S001', 'unassigned_account_line', 1]]);
+  // A row with no G/L account still refuses exactly as before, naming the count.
+  const noGl = await withFactor();
+  await noGl.run("UPDATE SRC_EKKN SET SAKTO = '' WHERE EBELN = '4500000008' AND ZEKKN = '01'");
+  const refusedNoGl = await run(noGl, await set(noGl, figures));
+  assert.equal(refusedNoGl.measures[0].status, 'build-failed');
+  assert.match(refusedNoGl.measures[0].problem, /Allocation: 1 account lines have no G\/L account/);
+  assert.equal(await activeVersion(noGl, 'allocation'), null);
 
   // One account row more in the source, or one line more with accounts, keeps the version off; so does a Committed total that differs.
   const refuse = async (changed, pattern) => {

@@ -140,9 +140,15 @@ entity EKBE : Loaded {
   BPMNG : Quantity; MENGE : Quantity;
 }
 
+// Account-assignment fields (SAP EKKN): asset, order, network, project and CO keys. Loaded because
+// QAS/DEV assignment categories include asset, order, network and project; carried, never guessed.
 entity EKKN : Loaded {
   key MANDT : String(3); key EBELN : String(10); key EBELP : String(5); key ZEKKN : String(2);
   MENGE : Quantity; VPROZ : Decimal(3, 1); NETWR : Amount; KOSTL : String(10); PS_PSP_PNR : String(24); SAKTO : String(10);
+  ANLN1 : String(12); ANLN2 : String(4); AUFNR : String(12); NPLNR : String(12); PRCTR : String(10); KOKRS : String(4);
+  KBLNR : String(10); KBLPOS : String(3); PROJN : String(24); KSTRG : String(12); FIPOS : String(14); FISTL : String(16);
+  GEBER : String(10); GRANT_NBR : String(20); FKBER : String(16); LSTAR : String(6); VBELN : String(10);
+  VBELP : String(6); PRZNR : String(12);
 }
 
 entity EKET : Loaded {

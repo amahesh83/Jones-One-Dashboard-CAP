@@ -100,7 +100,9 @@ test('synthetic canonical allocation stores exact shares and publishes company/b
   };
   const options = { ...input.options, currency_decimals: { ...input.options.currency_decimals, XYZ: 9 } };
   const precisionRow = { company_code: 'C001', document_key: 'PRECISION', line_key: '01', basis: 'DOCUMENT',
-    currency: 'XYZ', account_line: '', cost_center: '', wbs_element: '', gl_account: '', amount: '0.123456789', category: 'PO' };
+    currency: 'XYZ', account_line: '', cost_center: '', wbs_element: '', gl_account: '', anln1: '', anln2: '', aufnr: '',
+    nplnr: '', prctr: '', kokrs: '', kblnr: '', kblpos: '', projn: '', kstrg: '', fipos: '', fistl: '', geber: '',
+    grant_nbr: '', fkber: '', lstar: '', vbeln: '', vbelp: '', prznr: '', amount: '0.123456789', category: 'PO' };
   const built = await buildAllocation(db, load_id, sourceLines, accountRows, options, controls);
   assert.deepEqual(built.lines, [...expected.allocated.map((row) => ({ ...row, category: 'PO' })), precisionRow]);
   assert.deepEqual(built.coverage.map(({ company_code, source_line_count, account_row_count }) =>
@@ -309,6 +311,82 @@ test('a normal positive split still allocates exactly and conserves every line (
   assert.deepEqual(of('4500000001', '00010', 'LOCAL'), [['01', '334'], ['02', '333'], ['03', '333']]);
   // Every selected line's allocated shares sum back to the line amount, both bases.
   for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
+});
+
+test('asset, order and network account lines stay allocated and carry their assignment keys', async (t) => {
+  for (const [label, extra, expectedFields] of [
+    ['asset', { ANLN1: '100000000001', ANLN2: '0000' }, { anln1: '100000000001', anln2: '0000' }],
+    ['order', { AUFNR: '40000001' }, { aufnr: '40000001' }],
+    ['network', { NPLNR: '50000001' }, { nplnr: '50000001' }],
+  ]) {
+    const { db, load_id } = await purchasingEkkn(t, { set: { KOSTL: '', PS_PSP_PNR: '00000000', ...extra }, zekkn: '01' });
+    const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+    const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+    const row = built.lines.find((r) => r.document_key === '4500000001' && r.line_key === '00010'
+      && r.account_line === '01' && r.basis === 'DOCUMENT');
+    assert.ok(row, label);
+    assert.equal(row.amount, '33.375', label);
+    assert.deepEqual([row.cost_center, row.wbs_element, row.gl_account], ['', '', '600000'], label);
+    assert.deepEqual(Object.fromEntries(Object.keys(expectedFields).map((field) => [field, row[field]])), expectedFields, label);
+    const [stored] = await db.run(cds.ql.SELECT.from('jod.core.AllocationLines')
+      .where({ load_id, document_key: '4500000001', line_key: '00010', basis: 'DOCUMENT', account_line: '01' }));
+    assert.deepEqual(Object.fromEntries(Object.keys(expectedFields).map((field) => [field, stored[field]])), expectedFields, label);
+    assert.equal((await stageAllocation(db, load_id, built)).status, 'checked', label);
+    const unassigned = await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+      .where({ load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
+    assert.deepEqual(unassigned, [], `${label} has an assignment object, so it is not listed as unassigned`);
+    for (const group of built.groups) assert.equal(group.source_total, group.allocated_total, label);
+  }
+});
+
+test('a GL-only account line with no assignment object is conserved blank and listed as unassigned_account_line', async (t) => {
+  // The row carries GL 600000 and non-object CO keys (KOKRS/PRCTR) only: those keys are carried blanked,
+  // never guessed as an assignment object.
+  const { db, load_id } = await purchasingEkkn(t, { set: { KOSTL: '', PS_PSP_PNR: '00000000',
+    ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOKRS: '1000', PRCTR: 'P100' }, zekkn: '01' });
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  const run_id = '00000000-0000-4000-8000-000000000011';
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts, run_id);
+  const rows = built.lines.filter((r) => r.document_key === '4500000001' && r.line_key === '00010' && r.account_line === '01');
+  assert.deepEqual(rows.map((r) => [r.basis, r.amount]), [['DOCUMENT', '33.375'], ['LOCAL', '334']]);
+  for (const row of rows) {
+    assert.deepEqual([row.cost_center, row.wbs_element, row.gl_account, row.anln1, row.anln2, row.aufnr, row.nplnr,
+      row.prctr, row.kokrs, row.kblnr, row.kblpos, row.projn, row.kstrg, row.fipos, row.fistl, row.geber,
+      row.grant_nbr, row.fkber, row.lstar, row.vbeln, row.vbelp, row.prznr],
+    ['', '', '600000', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+  }
+  // Conservation unchanged: every group reconciles and the other rows stay allocated as before.
+  for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
+  assert.deepEqual(built.lines.filter((r) => r.document_key === '4500000001' && r.line_key === '00010' && r.basis === 'DOCUMENT')
+    .sort((a, b) => a.account_line.localeCompare(b.account_line)).map((r) => [r.account_line, r.amount]),
+  [['01', '33.375'], ['02', '33.375'], ['03', '33.375']]);
+  // Counts only: LedgerNotes and DataNotes count the account line under its own code, not a fallback.
+  const ledgerNotes = await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
+  assert.deepEqual(ledgerNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
+    [['S001', 'unassigned_account_line', 1]]);
+  const dataNotes = await db.run(cds.ql.SELECT.from('jod.core.DataNotes')
+    .where({ load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
+  assert.deepEqual(dataNotes.map((n) => [n.company_code, n.table_name, n.field_name, n.outcome, Number(n.items), n.amount_document]),
+    [['S001', 'EKKN', 'SAKTO', 'LIST', 1, null]]);
+  const problems = await db.run(cds.ql.SELECT.from('jod.load.RunProblems')
+    .where({ run_id, measure: 'allocation', code: 'unassigned_account_line' }));
+  assert.deepEqual(problems.map((p) => [p.company_code, p.table_name, p.field_name, p.document, p.item, p.outcome]),
+    [['S001', 'EKKN', 'SAKTO', '4500000001', '00010-01', 'LIST']]);
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.DataNotes')
+    .where({ load_id, measure: 'allocation', reason: 'unclassified_fallback' })), []);
+});
+
+test('a NOGL account line is still refused, naming the count and writing nothing', async (t) => {
+  const { db, load_id } = await purchasingEkkn(t, { set: { SAKTO: '' }, zekkn: '01' });
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+  assert.equal(error.message, 'Allocation: 1 account lines have no G/L account');
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id })), []);
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes').where({ load_id, measure: 'allocation' })), []);
+  const measure = input.lines[0];
+  assert.throws(() => allocatePlanned([{ ...measure, shares: measure.shares.map((share, index) => ({
+    ...share, gl_account: index === 0 ? '' : share.gl_account, cost_center: '', wbs_element: '', anln1: '100000000001',
+  })) }], input.options), /invalid account line/);
 });
 
 // --- Deleted line with one explicit zero share and proven zero raw history (owner-approved narrow exception) ---

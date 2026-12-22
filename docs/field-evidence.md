@@ -252,6 +252,37 @@ corrected the `FAGLFLEXA` client field to `RCLNT`.
   reconciled behavior ([B5 rule](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L413-L480),
   [B12 scope rule](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/metric-definitions.md#L517-L536),
   [B5/B12 decisions](https://github.com/amahesh83/Jones-Procurement-Dashboard/blob/0446c82/docs/decisions/register.md#L214-L221)).
+  The later QAS client 300 observation below records the `EKKN` account-assignment fields and
+  categories; allocation amounts and split behavior remain unreconciled to SAP.
+
+#### EKKN account-assignment fields (QAS client 300, 2026-12-22)
+
+Read-only `DB02`/`SE16` observation on QAS client 300, 22 Dec 2026: metadata and aggregate counts
+only; no business row, document key or amount was recorded. `T163K`/`T163I` account-assignment
+categories observed: `A` Asset, `F` Order, `K` Cost center, `N` Network, `P` Project,
+`Q` Proj. make-to-order, `W` "Cost center copy", plus others. A fresh DEV client 300 load
+`bb8b702f` held 140 `EKKN` rows with `SAKTO` blank or (`KOSTL` blank and `PS_PSP_PNR` blank or
+`00000000`): 132 with a G/L account (HASGL) and 8 without (NOGL). `KNTTP` among those rows: `A`
+55 (with `ANLN1`/`ANLN2`, `PRCTR`, `KOKRS` populated), `W` 67 (only `KOKRS`), `P` 14 (only 1 with
+`NPLNR`/`PRCTR`), `Q` 4 (none populated). `EKPO` carries no assignment object. These prove the
+fields exist and the assignment categories occur; they do not prove allocation amounts or
+reconcile the measure to SAP.
+
+| Table-field | System, client | Proves | Evidence |
+|---|---|---|---|
+| `EKKN-ANLN1`, `EKKN-ANLN2` | QAS 300 | exists; asset main/subnumber populated on category A | QAS client 300 read-only metadata `SYS.TABLE_COLUMNS`/SE16, 2026-12-22; aggregate counts only |
+| `EKKN-AUFNR` | QAS 300 | exists; order account-assignment field | same |
+| `EKKN-NPLNR` | QAS 300 | exists; network account-assignment field | same |
+| `EKKN-PRCTR`, `EKKN-KOKRS` | QAS 300 | exists; partner profit centre and controlling area, populated on some categories | same |
+| `EKKN-KBLNR`, `EKKN-KBLPOS` | QAS 300 | exists; commitment document and item fields | same |
+| `EKKN-PROJN`, `EKKN-KSTRG`, `EKKN-PRZNR` | QAS 300 | exists; project, cost object and WBS/network hierarchy keys | same |
+| `EKKN-FIPOS`, `EKKN-FISTL`, `EKKN-GEBER`, `EKKN-GRANT_NBR`, `EKKN-FKBER` | QAS 300 | exists; funds commitment, funds centre, fund, grant and functional area fields | same |
+| `EKKN-LSTAR`, `EKKN-VBELN`, `EKKN-VBELP` | QAS 300 | exists; activity type, sales document and item fields | same |
+| `T163K`/`T163I` categories `A`, `F`, `K`, `N`, `P`, `Q`, `W` (plus others) | QAS 300 | meaning of the observed account-assignment category codes | same |
+
+`SAKTO` blank (NOGL) rows stay refused by the allocation build; rows with `SAKTO` and none of
+cost centre, WBS, asset, order or network are conserved as unassigned shares and listed as
+`unassigned_account_line`.
 
 ## Cloud Foundry CLI v8 task output shapes (2026-12-17)
 

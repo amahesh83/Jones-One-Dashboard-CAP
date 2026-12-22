@@ -43,6 +43,12 @@ export function periodCount(value, { label } = {}) {
   });
 }
 
+/** Accessible line-count phrase; missing/invalid counts are never invented. */
+export function periodLinesLabel(value) {
+  const result = periodCount(value, { label: 'Lines' });
+  return result.ok ? `${result.display} lines` : 'lines not available';
+}
+
 /** True when the fiscal period has an explicit special-period key (13–16). */
 export function isSpecialPeriodNumber(value) {
   const number = Number(value);

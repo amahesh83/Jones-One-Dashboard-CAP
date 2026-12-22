@@ -158,6 +158,8 @@ test('fiscal year and amount-basis filters stay within the same company scope an
   expect(applied.searchParams.get('expected_version')).toBe('7');
   expect(applied.searchParams.get('$filter')).toContain("fiscal_year eq '2026'");
   expect(applied.searchParams.get('$filter')).toContain("basis eq 'DOCUMENT'");
+  await expect(panel.getByText(/Fiscal year 2026 columns per company, basis, currency and origin/)).toBeVisible();
+  await expect(panel.getByText(/FY2025\/monthly/)).toHaveCount(0);
   await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[0]) })).toHaveCount(0);
   await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[1]) })).toBeVisible();
   await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[3]) })).toHaveCount(0);

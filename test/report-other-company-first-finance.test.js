@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  FISCAL_VARIANT_LABEL, isSpecialPeriodNumber, periodAmount, periodCount, periodLabelOf,
+  FISCAL_VARIANT_LABEL, isSpecialPeriodNumber, periodAmount, periodCount, periodLabelOf, periodLinesLabel,
 } from '../app/dashboard/pages/fiscal-trend/present.js';
 import {
   companyAmount, companyCount, groupByCompany,
@@ -48,6 +48,11 @@ test('fiscal period values use explicit currency, basis, company and period meta
   assert.equal(periodCount(3, { label: 'Lines' }).display, '3');
   assert.equal(periodCount('100100').display, '100,100');
   assert.equal(periodCount('1.5').ok, false);
+  assert.equal(periodLinesLabel(3), '3 lines');
+  assert.equal(periodLinesLabel(null), 'lines not available');
+  assert.equal(periodLinesLabel(undefined), 'lines not available');
+  assert.equal(periodLinesLabel('1.5'), 'lines not available');
+  assert.ok(!periodLinesLabel(null).includes('null'));
   assert.equal(isSpecialPeriodNumber(13), true);
   assert.equal(isSpecialPeriodNumber(12), false);
   assert.match(FISCAL_VARIANT_LABEL, /K4/);

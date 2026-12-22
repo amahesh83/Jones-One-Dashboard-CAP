@@ -7,7 +7,7 @@ import { ReportNumber } from '../../report-values.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { json, text } from '../../api.js';
 import {
-  FISCAL_VARIANT_LABEL, periodAmount, periodCount, periodLabelOf,
+  FISCAL_VARIANT_LABEL, periodAmount, periodCount, periodLinesLabel,
 } from './present.js';
 import styles from './styles.js';
 
@@ -281,7 +281,7 @@ function SeriesChart({ group }) {
     const height = width === 0 ? 0 : Math.max(2, width);
     return (
       <div className="fiscal-trend-column" key={key} role="img"
-        aria-label={`${periodTitle(row)}: ${resolved.ariaLabel}; ${periodCount(row.lines, { label: 'Lines' }).display} lines`}
+        aria-label={`${periodTitle(row)}: ${resolved.ariaLabel}; ${periodLinesLabel(row.lines)}`}
         title={`${periodLabel(row)}: ${resolved.ok ? resolved.title : resolved.ariaLabel}`}>
         <span className="fiscal-trend-column-plot" aria-hidden="true">
           <span className={`fiscal-trend-column-fill${negative ? ' negative' : ''}`}
@@ -624,6 +624,13 @@ function Page({ view, routeTab = null, onRouteState }) {
     ? <button type="button" className="btn primary sm" onClick={() => changeTab('exports')}>Export</button>
     : data ? <span className="tag">Export unavailable</span> : null;
   const periodLabel = filters.year ? `Fiscal year ${filters.year}` : 'All fiscal years';
+  const returnedYears = [...new Set((data?.rows ?? []).map((row) => row.fiscal_year).filter(Boolean))].sort();
+  const explanationYear = filters.year
+    ? `Fiscal year ${filters.year}`
+    : returnedYears.length > 0
+      ? `Returned fiscal years ${returnedYears.join(', ')}`
+      : 'Returned fiscal periods';
+  const explanation = `${explanationYear} columns per company, basis, currency and origin from the published fiscal-period rows, labelled with the K4 fiscal variant. Numbered periods follow the K4 calendar mapping, special periods 13–16 are kept separate without dates, and missing periods remain gaps. Returned periods only; no proration, invented quarters or joined mismatched fiscal calendars, and no combined total.`;
 
   const calculation = [
     ...calculationLines(FISCAL_TREND_NOTES),
@@ -660,7 +667,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         onOpenCompanyPicker={openScopePicker}
         periodLabel={periodLabel}
         question="How did spend change through the year?"
-        explanation="FY2025/monthly columns per company, basis, currency and origin from the published fiscal-period rows, labelled with the K4 fiscal variant. Numbered periods follow the K4 calendar mapping, special periods 13–16 are kept separate without dates, and missing periods remain gaps. Returned periods only; no proration, invented quarters or joined mismatched fiscal calendars, and no combined total."
+        explanation={explanation}
         coverage={coverageInfo}
         scopeBar={<AppliedScope view={view} data={data} />}
         tab={tab}

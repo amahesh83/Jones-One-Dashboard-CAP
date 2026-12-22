@@ -421,10 +421,12 @@ function Page({ view, routeTab = null, onRouteState }) {
               iso: chosen.currency, basis: chosen.basis, company: chosen.company_code,
               effectiveDates, label: `${originLabel(chosen.origin)} invoiced`,
             });
+            const chosenLines = companyCount(chosen.lines, { label: 'Lines' });
+            const chosenLinesText = chosenLines.ok ? chosenLines.display : chosenLines.stateWord;
             return (
               <p role="status" className={`${PREFIX}-detail`}>
                 Selected bar: {chosen.company_code} · {originLabel(chosen.origin)} · {basisLabel(chosen.basis)} basis · {chosen.currency}
-                {' '}— {chosenValue.ok ? chosenValue.display : chosenValue.stateWord} (exact source {chosenValue.ok ? chosenValue.sourceValue : '—'} {chosen.currency}) · {chosen.lines} lines (as returned).{' '}
+                {' '}— {chosenValue.ok ? chosenValue.display : chosenValue.stateWord} (exact source {chosenValue.ok ? chosenValue.sourceValue : '—'} {chosen.currency}) · {chosenLinesText} lines (as returned).{' '}
                 <a href={invoiceLinkFor(chosen).href}>
                   {invoiceLinkFor(chosen).full ? 'Open these company, source and currency lines in Invoiced' : 'Open Invoiced for line detail (some filters do not carry)'}
                 </a>
@@ -637,7 +639,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         onBasisChange={combo ? changeBasis : undefined}
         currencyModes={combo ? ['DOCUMENT', 'LOCAL'] : undefined}
         question="How much was invoiced in each company?"
-        explanation="One company parent with basis, currency and origin children from the published Invoiced summary at the same version; PO and No PO origins stay separate, local and document currencies never duplicate each other, and no mixed or cross-currency total is calculated. Opening the Invoiced line detail carries the slice and keeps filtering when returning."
+        explanation="Company parent rows with basis, currency and origin children from the published Invoiced summary at the same version; parent rows may repeat when a global amount sort interleaves companies. PO and No PO origins stay separate, local and document currencies never duplicate each other, and no mixed or cross-currency total is calculated. Opening the Invoiced line detail carries the slice and keeps filtering when returning."
         coverage={coverageInfo}
         scopeBar={<AppliedScope view={view} data={data} />}
         tab={tab}

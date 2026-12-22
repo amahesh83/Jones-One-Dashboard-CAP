@@ -204,6 +204,20 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   expect(overviewReads.find((read) => read.key === 'ageGroups').query.get('expected_version')).toBe('12');
   expect(overviewReads.find((read) => read.key === 'lifecycle').query.get('expected_version')).toBeNull();
 
+  const ageingRegion = panel.getByRole('region', { name: 'Age of open POs' });
+  const expandGroup = ageingRegion.getByRole('button', { name: 'Expand group S001 DOCUMENT EUR PO 0-30' });
+  await expandGroup.focus();
+  await page.keyboard.press('Enter');
+  const groupFacts = ageingRegion.locator('.po-overview-age-facts p').first();
+  await expect(groupFacts).toContainText('EUR 12,345,678,901,234,567,890.12');
+  await expect(groupFacts).toContainText('2 lines');
+  await expect(groupFacts).not.toContainText('12345678901234567890.123456 EUR');
+  await expect(groupFacts.locator('.report-number').first()).toHaveAttribute('title', /exact source 2/);
+  await expect(groupFacts.locator('.report-number').last()).toHaveAttribute('title', /exact source 12345678901234567890\.123456/);
+  await expect(ageingRegion.getByRole('button', { name: 'Collapse group S001 DOCUMENT EUR PO 0-30' })).toHaveAttribute('aria-expanded', 'true');
+  await ageingRegion.getByRole('button', { name: 'Collapse group S001 DOCUMENT EUR PO 0-30' }).focus();
+  await page.keyboard.press('Enter');
+
   await page.addScriptTag({ content: axe.source });
   const violations = async () => panel.evaluate(async (el) => (await axe.run(el)).violations.map(({ id }) => id));
   for (const theme of ['light', 'dark']) {

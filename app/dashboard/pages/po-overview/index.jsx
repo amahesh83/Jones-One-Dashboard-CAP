@@ -676,7 +676,13 @@ function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, on
             {expanded && <tr className="po-overview-age-facts-row">
               <td colSpan={AGE_COLUMN_COUNT} id={factsId}>
                 <div className="po-overview-age-facts">
-                  <p><strong>Group facts:</strong> {valueText(row.lines)} {String(row.lines) === '1' ? 'line' : 'lines'} in age bucket {valueText(row.bucket)}; open commitment {valueText(row.open_commitment)} {valueText(row.currency)} on {valueText(row.basis)} basis.</p>
+                  <p>
+                    <strong>Group facts:</strong>{' '}
+                    <ReportNumber value={row.lines === null || row.lines === undefined ? null : String(row.lines)} role="count" company={row.company_code} label="Lines" />
+                    {' '}{String(row.lines) === '1' ? 'line' : 'lines'} in age bucket {valueText(row.bucket)}; open commitment{' '}
+                    <ReportNumber value={row.open_commitment === null || row.open_commitment === undefined ? null : String(row.open_commitment)} role="amount" iso={row.currency} company={row.company_code} basis={row.basis} label="Open commitment" />
+                    {' '}on {valueText(row.basis)} basis.
+                  </p>
                   <p>Detail shows the matching published line list for this company. PO item text, supplier, quantities and invoice/receipt history are not published in this mart, and the per-company line list is capped.</p>
                 </div>
               </td>

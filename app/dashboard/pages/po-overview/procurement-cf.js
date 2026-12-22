@@ -237,13 +237,6 @@ export function exactDisplay(value, options = {}) {
   return resolved.ok ? resolved : null;
 }
 
-// Accessible name fragment carrying the exact source and state for chart bars
-// built from exact strings (the bar itself stays an HTML button, not a span).
-export function exactLabel(value, options = {}) {
-  const resolved = exactDisplay(value, options);
-  return resolved ? resolved.ariaLabel : null;
-}
-
 // Display count text for non-table summaries (counts are integers, never
 // grouped as identifiers). A missing count returns "Not available", a
 // published zero returns "0".
@@ -287,9 +280,13 @@ export function moneyText(value, iso, extra = {}) {
   return resolved.ok ? resolved.display : resolved.stateWord;
 }
 
-// Map rows into typed-column cell state for rows that were returned with a
-// page-level partial/stale condition. Unknown values stay untouched so the
-// shared renderer reports null/blank/invalid instead of zero.
-export function rowStateFor(state) {
-  return state === 'partial' || state === 'stale' ? state : 'ready';
+// Validate a route `company=` slice against the applied company scope. An
+// explicit scope only accepts a company already selected there (never widen or
+// show a misleading chip for a stale/out-of-scope code); an all-authorised
+// scope accepts the pattern-valid code and the service rechecks access.
+export function scopedRouteCompany(company, companies) {
+  if (typeof company !== 'string' || !/^[A-Z0-9]{1,4}$/.test(company)) return null;
+  if (companies === 'all') return company;
+  const selected = String(companies ?? '').split(',').map((value) => value.trim()).filter(Boolean);
+  return selected.includes(company) ? company : null;
 }

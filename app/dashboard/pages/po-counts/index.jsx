@@ -3,7 +3,7 @@ import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 import { parseSlice, routeTabFromValue, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
-import { panelStateForFailure, typedCount } from '../po-overview/procurement-cf.js';
+import { panelStateForFailure, scopedRouteCompany, typedCount } from '../po-overview/procurement-cf.js';
 // The PO counts page inside ReportFrame: a company chart and the shared
 // report rows tables for Companies and Vendors on Overview, the same shared
 // tables with server paging on Rows, and the exports on their own tab. The
@@ -307,9 +307,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
   const routeParsed = parseSlice(routeSlice ?? '');
+  const initialCompany = scopedRouteCompany(routeParsed.company, view.companies);
   const [tab, setTab] = useState(() => routeTabFromValue(routeTab));
-  const [slice, setSlice] = useState(() => (routeParsed.company
-    ? { company_code: routeParsed.company, label: `Company ${routeParsed.company}` }
+  const [slice, setSlice] = useState(() => (initialCompany
+    ? { company_code: initialCompany, label: `Company ${initialCompany}` }
     : null));
   const [companySort, setCompanySort] = useState(() => normalizeSort(null, COMPANY_SORT));
   const [vendorSort, setVendorSort] = useState(() => normalizeSort(null, VENDOR_SORT));
@@ -318,13 +319,17 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   useEffect(() => {
     const nextTab = routeTabFromValue(routeTab);
     const next = parseSlice(routeSlice ?? '');
+    const allowed = scopedRouteCompany(next.company, view.companies);
     setTab(nextTab);
+    if (next.company && !allowed) {
+      onRouteState?.({ tab: routeTabToHashPart(nextTab), slice: null });
+    }
     setSlice((current) => {
-      if (!next.company) return current === null ? current : null;
-      if (current?.company_code === next.company) return current;
-      return { company_code: next.company, label: `Company ${next.company}` };
+      if (!allowed) return current === null ? current : null;
+      if (current?.company_code === allowed) return current;
+      return { company_code: allowed, label: `Company ${allowed}` };
     });
-  }, [routeTab, routeSlice]);
+  }, [routeTab, routeSlice, view.companies]);
 
   function updateRoute(nextTab, nextSlice) {
     onRouteState?.({
@@ -365,9 +370,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   }
 
   function applySlice(next) {
-    setSlice(next);
+    const allowed = scopedRouteCompany(next?.company_code, view.companies);
+    if (!allowed) return;
+    const safe = { ...next, company_code: allowed, label: `Company ${allowed}` };
+    setSlice(safe);
     setTab('rows');
-    updateRoute('rows', next);
+    updateRoute('rows', safe);
   }
 
   function onSliceChange(next) {

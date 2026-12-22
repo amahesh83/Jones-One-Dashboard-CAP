@@ -4,7 +4,7 @@ import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { parseSlice, routeTabFromValue, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
-import { panelStateForFailure } from '../po-overview/procurement-cf.js';
+import { panelStateForFailure, scopedRouteCompany } from '../po-overview/procurement-cf.js';
 import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
@@ -149,27 +149,35 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
   const routeParsed = parseSlice(routeSlice ?? '');
+  const initialCompany = scopedRouteCompany(routeParsed.company, view.companies);
   const [tab, setTab] = useState(() => routeTabFromValue(routeTab));
-  const [slice, setSlice] = useState(() => (routeParsed.company ? {
-    company_code: routeParsed.company,
+  const [slice, setSlice] = useState(() => (initialCompany ? {
+    company_code: initialCompany,
     companies: view.companies,
-    label: `Company ${routeParsed.company}`,
+    label: `Company ${initialCompany}`,
   } : null));
   const [rowFilters, setRowFilters] = useState({});
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, LINES_SORT));
   const generationRef = useRef(0);
   const period = documentDateScope(view);
-  const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
+  const effectiveSlice = slice && slice.companies === view.companies
+    && scopedRouteCompany(slice.company_code, view.companies) === slice.company_code
+    ? slice
+    : null;
   const filterFields = rowsFilterFields(probe, view, effectiveSlice);
 
   useEffect(() => {
     const nextTab = routeTabFromValue(routeTab);
     const next = parseSlice(routeSlice ?? '');
+    const allowed = scopedRouteCompany(next.company, view.companies);
     setTab(nextTab);
+    if (next.company && !allowed) {
+      onRouteState?.({ tab: routeTabToHashPart(nextTab), slice: null });
+    }
     setSlice((current) => {
-      if (!next.company) return current === null ? current : null;
-      if (current?.company_code === next.company && current.companies === view.companies) return current;
-      return { company_code: next.company, companies: view.companies, label: `Company ${next.company}` };
+      if (!allowed) return current === null ? current : null;
+      if (current?.company_code === allowed && current.companies === view.companies) return current;
+      return { company_code: allowed, companies: view.companies, label: `Company ${allowed}` };
     });
   }, [routeTab, routeSlice, view.companies]);
 
@@ -225,10 +233,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
 
   function applyCompanySlice(companyCode) {
     if (probe?.version === null || probe?.version === undefined) return;
+    const allowed = scopedRouteCompany(companyCode, view.companies);
+    if (!allowed) return;
     const next = {
-      company_code: companyCode,
+      company_code: allowed,
       companies: view.companies,
-      label: `Company ${companyCode}`,
+      label: `Company ${allowed}`,
     };
     setSlice(next);
     setTab('rows');

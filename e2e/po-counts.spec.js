@@ -329,3 +329,33 @@ test('PO counts rows pages on the server with the real @odata.count total', asyn
   expect(requests.some(({ path, search }) => path.endsWith('/Vendors')
     && search.get('$count') === 'true' && search.get('$skip') === '50')).toBe(true);
 });
+test('an out-of-scope route company slice is ignored and never leaks into PO counts requests', async ({ page }) => {
+  const requests = await mockPoCounts(page);
+  await openPoCounts(page);
+  const panel = page.getByRole('region', { name: 'Purchase order counts' });
+  await expect(panel.getByText('Data version 7')).toBeVisible();
+
+  const rowsRead = page.waitForResponse((response) => response.url().includes('/odata/v4/po-counts/Companies?')
+    && new URL(response.url()).searchParams.get('$count') === 'true');
+  await page.evaluate(() => { globalThis.location.hash = '#/report/po-counts/rows?slice=company%3DS002'; });
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).not.toContain('S002');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
+  await expect(page.locator('.report-frame-slice-chip')).toHaveCount(0);
+  const rowsUrl = new URL((await rowsRead).url());
+  expect(rowsUrl.searchParams.get('companies')).toBe('S001');
+  expect(rowsUrl.searchParams.get('$filter') ?? '').not.toContain('S002');
+  const outOfScope = requests.filter(({ search }) => (search.get('$filter') ?? '').includes('S002'));
+  expect(outOfScope).toHaveLength(0);
+
+  // An in-scope company still works as a slice and keeps the applied company scope.
+  const inScopeResponse = page.waitForResponse((response) => {
+    if (!response.url().includes('/odata/v4/po-counts/Companies?')) return false;
+    const search = new URL(response.url()).searchParams;
+    return search.get('$filter') === "company_code eq 'S001'" && search.get('expected_version') === '7';
+  });
+  await page.evaluate(() => { globalThis.location.hash = '#/report/po-counts/rows?slice=company%3DS001'; });
+  const inScopeUrl = new URL((await inScopeResponse).url());
+  expect(inScopeUrl.searchParams.get('companies')).toBe('S001');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
+  await expect(panel.locator('.report-frame-slice-chip')).toContainText('Company S001');
+});

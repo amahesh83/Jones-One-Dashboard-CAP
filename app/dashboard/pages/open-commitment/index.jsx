@@ -4,7 +4,7 @@ import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
-import { exactDisplay, panelStateForFailure, typedCount } from '../po-overview/procurement-cf.js';
+import { panelStateForFailure, typedCount, typedMoney } from '../po-overview/procurement-cf.js';
 import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
@@ -184,25 +184,34 @@ function CompanyChart({ groups, more, version, onSlice }) {
     {!preview.length && <p role="status">No complete series is shown yet. Load more Groups to determine the final series boundary.</p>}
     <div className="open-commitment-chart-series-list">
       {preview.map((series) => {
-        const values = series.rows.map((row) => parseAmountUnits(row.open_commitment));
-        if (values.some((value) => value === null)) {
-          return <p key={series.key} role="status">Chart unavailable for one series because a returned amount is not an exact decimal string.</p>;
-        }
-        const maximum = values.reduce((largest, value) => absolute(value) > largest ? absolute(value) : largest, 0n);
+        const parsedValues = series.rows.map((row) => parseAmountUnits(row.open_commitment));
+        const validValues = parsedValues.filter((value) => value !== null);
+        const maximum = validValues.reduce((largest, value) => absolute(value) > largest ? absolute(value) : largest, 0n);
         const label = [series.company_code, series.basis, series.currency].join(' · ');
         return <figure className="open-commitment-chart-series" key={series.key}>
           <figcaption>{label}</figcaption>
           <ul>{series.rows.map((row, index) => {
-            const units = values[index];
-            const shownAmount = exactDisplay(row.open_commitment, {
+            const units = parsedValues[index];
+            // Typed shared value keeps zero, missing, blank, invalid, denied,
+            // partial, stale and error states distinct instead of a generic
+            // "Not available"; optional withdrawal metadata is read when present.
+            const money = typedMoney(row.open_commitment, {
               iso: row.currency,
               company: series.company_code,
               basis: series.basis,
+              state: row.open_commitment_state ?? row.state,
+              reason: row.open_commitment_reason ?? row.reason,
             });
             const shownLines = typedCount(row.line_count);
-            const amountText = shownAmount ? `${shownAmount.display} (exact ${shownAmount.sourceValue})` : (shownAmount?.stateWord ?? 'Not available');
             const lineText = shownLines.ok ? shownLines.display : shownLines.stateWord;
-            const ariaLabel = `Filter rows: ${series.company_code}, ${series.basis} basis, ${series.currency}, category ${row.category}, open commitment ${shownAmount ? shownAmount.ariaLabel : 'No value'}, ${lineText} lines. Filter rows by this company, basis, currency and category.`;
+            const denied = money.state === 'denied';
+            const exactSource = money.ok && money.sourceValue !== null && money.sourceValue !== undefined && money.sourceValue !== ''
+              ? ` · exact source ${money.sourceValue}`
+              : '';
+            const ariaLabel = denied
+              ? money.ariaLabel
+              : `Filter rows: ${series.company_code}, ${series.basis} basis, ${series.currency}, category ${row.category}, open commitment ${money.ariaLabel}, ${lineText} lines. Filter rows by this company, basis, currency and category.`;
+            const barTitle = denied ? undefined : `${ariaLabel}${exactSource}`;
             return (
               <li className="open-commitment-chart-row" key={row.category}>
                 <span className="open-commitment-chart-category">{row.category}</span>
@@ -210,7 +219,7 @@ function CompanyChart({ groups, more, version, onSlice }) {
                   type="button"
                   className="open-commitment-chart-bar-button"
                   aria-label={ariaLabel}
-                  title={`${ariaLabel} · exact source ${row.open_commitment}`}
+                  title={barTitle}
                   onClick={() => onSlice({
                     company_code: series.company_code,
                     basis: series.basis,
@@ -220,13 +229,15 @@ function CompanyChart({ groups, more, version, onSlice }) {
                   })}
                 >
                   <span className="open-commitment-chart-track" aria-hidden="true">
-                    <span
-                      className={`open-commitment-chart-bar${units < 0n ? ' negative' : ''}`}
-                      style={{ width: percentWidth(units, maximum), minWidth: units === 0n ? '0px' : '1px' }}
-                    />
+                    {units !== null && (
+                      <span
+                        className={`open-commitment-chart-bar${units < 0n ? ' negative' : ''}`}
+                        style={{ width: percentWidth(units, maximum), minWidth: units === 0n ? '0px' : '1px' }}
+                      />
+                    )}
                   </span>
                 </button>
-                <span className="open-commitment-chart-amount" title={`exact source ${row.open_commitment}`}>{shownAmount ? shownAmount.display : 'Not available'}</span>
+                <span className="open-commitment-chart-amount"><ReportNumber result={money} /></span>
               </li>
             );
           })}</ul>

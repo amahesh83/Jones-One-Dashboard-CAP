@@ -476,3 +476,30 @@ test('a late old sort response cannot overwrite the new sort', async ({ page }) 
   await expect(rowsRegion.getByText('OLD-LATE-ROW')).toHaveCount(0);
   await expect(rowsRegion.getByRole('cell', { name: 'NEW-ROW' })).toBeVisible();
 });
+test('an out-of-scope route company slice is ignored and Committed requests stay inside the applied scope', async ({ page }) => {
+  const mock = await mockCommitted(page);
+  await openCommitted(page, { companies: ['S001'], dates: false });
+  const panel = page.getByRole('region', { name: 'Committed report' });
+  await expect(panel.getByText('Data version 7')).toBeVisible();
+  await page.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByRole('row', { name: /4500000010/ })).toBeVisible();
+
+  await page.evaluate(() => { globalThis.location.hash = '#/report/committed/rows?slice=company%3DS002'; });
+  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).not.toContain('S002');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
+  await expect(page.locator('.report-frame-slice-chip')).toHaveCount(0);
+  await expect.poll(() => mock.requests.filter(({ path, query }) => path.endsWith('/Lines')
+    && (query.get('$filter') ?? '').includes("company_code eq 'S002'")).length).toBe(0);
+  for (const { query } of mock.requests.filter(({ path }) => path.endsWith('/Lines'))) {
+    expect(query.get('companies')).toBe('S001');
+  }
+
+  const inScope = page.waitForResponse((response) => response.url().includes('/odata/v4/committed/Lines?')
+    && new URL(response.url()).searchParams.get('$filter') === "company_code eq 'S001'");
+  await page.evaluate(() => { globalThis.location.hash = '#/report/committed/rows?slice=company%3DS001'; });
+  const inScopeUrl = new URL((await inScope).url());
+  expect(inScopeUrl.searchParams.get('companies')).toBe('S001');
+  await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
+  await expect(panel.locator('.report-frame-slice-chip')).toContainText('Company S001');
+});
+

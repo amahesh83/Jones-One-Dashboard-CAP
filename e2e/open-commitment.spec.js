@@ -153,8 +153,8 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   await expect(chart.getByText(/Additional complete loaded series are omitted from this compact preview/)).toBeVisible();
   await expect(chart.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, category PO, open commitment BHD 90\.13.*;.*exact source 90\.125000, 9 lines\. Filter rows by this company, basis, currency and category\./ })).toBeVisible();
   await expect(chart.getByRole('button', { name: /Filter rows: S001, LOCAL basis, JPY, category PO, open commitment JPY 12,500\.00;.*exact source 12500\.000000, 10 lines/ })).toBeVisible();
-  await expect(chart.getByText(/BHD 90\.13/)).toBeVisible();
-  await expect(chart.getByText(/JPY 12,500\.00/)).toBeVisible();
+  await expect(chart.getByText('BHD 90.13', { exact: true })).toBeVisible();
+  await expect(chart.getByText('JPY 12,500.00', { exact: true })).toBeVisible();
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
   for (const width of [390, 320]) {
@@ -467,3 +467,55 @@ test('Rows request errors stay per request and Retry recovers', async ({ page })
   await expect(rows.getByRole('alert')).toHaveCount(0);
   await expect(rows.getByText('Showing 1–1 of 1 rows')).toBeVisible();
 });
+test('Open Commitment chart keeps missing, denied, partial, invalid and error states distinct and never appends an empty exact source', async ({ page }) => {
+  const groups = [
+    { version: 8, company_code: 'S001', category: 'VALID', basis: 'DOCUMENT', currency: 'EUR', open_commitment: '90.125000', line_count: 9 },
+    { version: 8, company_code: 'S001', category: 'MISSING', basis: 'DOCUMENT', currency: 'EUR', open_commitment: null, line_count: 1 },
+    { version: 8, company_code: 'S001', category: 'DENIED', basis: 'DOCUMENT', currency: 'EUR', open_commitment: '5.000000', line_count: 1, state: 'denied' },
+    { version: 8, company_code: 'S001', category: 'PARTIAL', basis: 'DOCUMENT', currency: 'EUR', open_commitment: '10.000000', line_count: 2, open_commitment_state: 'partial', open_commitment_reason: 'December pending' },
+    { version: 8, company_code: 'S001', category: 'INVALID', basis: 'DOCUMENT', currency: 'EUR', open_commitment: 'not-a-decimal', line_count: 1 },
+    { version: 8, company_code: 'S001', category: 'ERROR', basis: 'DOCUMENT', currency: 'EUR', open_commitment: '2.000000', line_count: 1, state: 'error', open_commitment_reason: 'Service unavailable' },
+  ];
+  await mockOpenCommitment(page, { groups });
+  await openReport(page);
+  const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  const chart = panel.getByRole('region', { name: 'Open commitment chart' });
+  await expect(chart.getByRole('figure')).toHaveCount(1);
+  await expect(chart.getByText('EUR 90.13', { exact: true })).toBeVisible();
+  await expect(chart.getByText('No value', { exact: true })).toBeVisible();
+  await expect(chart.getByText('Access denied', { exact: true })).toBeVisible();
+  await expect(chart.locator('.open-commitment-chart-amount .report-number-state-note').filter({ hasText: 'Partial data: December pending' })).toBeVisible();
+  await expect(chart.getByText('Invalid value', { exact: true })).toBeVisible();
+  await expect(chart.getByText('Could not load', { exact: true })).toBeVisible();
+  await expect(chart.getByText('Not available')).toHaveCount(0);
+  const chartText = await chart.innerText();
+  expect(chartText).not.toMatch(/exact source (null|undefined)/i);
+
+  const buttons = await chart.locator('.open-commitment-chart-bar-button').evaluateAll((nodes) => nodes.map((node) => ({
+    name: node.getAttribute('aria-label') ?? '',
+    title: node.getAttribute('title'),
+  })));
+  expect(buttons).toHaveLength(6);
+  for (const button of buttons) {
+    expect(button.name).not.toMatch(/exact source (null|undefined)/i);
+    expect(button.title ?? '').not.toMatch(/exact source (null|undefined)/i);
+  }
+  const denied = buttons.find((button) => button.name.startsWith('Access denied'));
+  expect(denied).toBeTruthy();
+  expect(denied.name).not.toContain('S001');
+  expect(denied.name).not.toContain('EUR');
+  expect(denied.title).toBeNull();
+  const missing = buttons.find((button) => button.name.includes('category MISSING'));
+  expect(missing.name).toContain('No value was returned for this figure');
+  expect(missing.title ?? '').not.toContain('exact source');
+  const valid = buttons.find((button) => button.name.includes('category VALID'));
+  expect(valid.name).toContain('exact source 90.125000');
+  expect(valid.title).toContain('exact source 90.125000');
+  await page.addScriptTag({ content: axe.source });
+  const violations = await panel.evaluate(async (element) => {
+    const result = await element.ownerDocument.defaultView.axe.run(element);
+    return result.violations.map(({ id, impact, nodes }) => ({ id, impact, targets: nodes.map((node) => node.target) }));
+  });
+  expect(violations).toEqual([]);
+});
+

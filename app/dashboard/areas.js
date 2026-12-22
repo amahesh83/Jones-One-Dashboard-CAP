@@ -167,6 +167,8 @@ export const AREAS = [
     reads: [
       { call: 'invoiced-summary', label: 'Invoiced summary (invoiced/summary)' },
       { call: 'fiscal-periods', label: 'Fiscal periods (fiscal-periods/Periods)' },
+      { call: 'allocation-summary', label: 'Allocation summary (allocation/summary)' },
+      { call: 'allocation-coverage', label: 'Allocation coverage (allocation/Coverage)' },
     ],
     unavailable: [
       {

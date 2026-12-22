@@ -9,6 +9,11 @@ const fixtureRows = [
   { version: 7, company_code: 'S001', fiscal_year: '2026', fiscal_period: 3, basis: 'DOCUMENT', currency: 'BHD', origin: 'NON_PO', total: '25.000', lines: 1 },
 ];
 
+const escapeRe = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const fiscalRowName = (row) => new RegExp(`^${escapeRe(row.company_code)} ${escapeRe(row.fiscal_year)} `
+  + `${escapeRe(row.fiscal_period)} ${escapeRe(row.basis)} ${escapeRe(row.currency)} ${escapeRe(row.origin)} `
+  + `.*exact source ${escapeRe(row.total)} .*Lines: ${escapeRe(row.lines)};`);
+
 async function openScope(page) {
   const scopeButton = page.locator('.scope-summary');
   const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
@@ -115,8 +120,7 @@ test('Fiscal Trend charts exact published rows at separate company, basis, curre
   const table = panel.getByRole('table');
   await expect(table.getByRole('row')).toHaveCount(fixtureRows.length + 1);
   for (const row of fixtureRows) {
-    const cells = [row.company_code, row.fiscal_year, String(row.fiscal_period), row.basis, row.currency, row.origin, row.total, String(row.lines)];
-    await expect(table.getByRole('row', { name: cells.join(' ') })).toBeVisible();
+    await expect(table.getByRole('row', { name: fiscalRowName(row) })).toBeVisible();
   }
   expect(requests[0].searchParams.get('companies')).toBe('S001');
   expect(requests[0].searchParams.get('$orderby')).toBe('company_code,fiscal_year,fiscal_period,basis,currency,origin');
@@ -154,9 +158,11 @@ test('fiscal year and amount-basis filters stay within the same company scope an
   expect(applied.searchParams.get('expected_version')).toBe('7');
   expect(applied.searchParams.get('$filter')).toContain("fiscal_year eq '2026'");
   expect(applied.searchParams.get('$filter')).toContain("basis eq 'DOCUMENT'");
-  await expect(panel.getByRole('row', { name: 'S001 2025 13 DOCUMENT BHD NON_PO 50.000 1' })).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: 'S001 2026 1 DOCUMENT BHD NON_PO -50.000 3' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026 1 LOCAL JPY PO 300.000 2' })).toHaveCount(0);
+  await expect(panel.getByText(/Fiscal year 2026 columns per company, basis, currency and origin/)).toBeVisible();
+  await expect(panel.getByText(/FY2025\/monthly/)).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[0]) })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[1]) })).toBeVisible();
+  await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[3]) })).toHaveCount(0);
 
   const cleared = page.waitForResponse((item) => {
     if (!item.url().includes('/odata/v4/fiscal-periods/Periods?')) return false;
@@ -167,7 +173,7 @@ test('fiscal year and amount-basis filters stay within the same company scope an
   await cleared;
   await expect(panel.getByLabel('Fiscal year')).toHaveValue('');
   await expect(panel.getByLabel('Amount basis')).toHaveValue('ALL');
-  await expect(panel.getByRole('row', { name: 'S001 2025 13 DOCUMENT BHD NON_PO 50.000 1' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[0]) })).toBeVisible();
   expect(requests.at(-1).searchParams.has('$filter')).toBe(false);
   expect(requests.at(-1).searchParams.get('expected_version')).toBe('7');
 });
@@ -247,7 +253,7 @@ test('Fiscal Trend stays inside a narrow viewport and keeps exact amounts in a k
   expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.width);
   await table.focus();
   await expect(table).toBeFocused();
-  await expect(panel.getByRole('row', { name: 'S001 2026 1 DOCUMENT BHD NON_PO -50.000 3' })).toContainText('-50.000');
+  await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[1]) })).toContainText('-50.000');
   const before = await table.evaluate((element) => element.scrollLeft);
   await table.press('ArrowRight');
   expect(await table.evaluate((element) => element.scrollLeft)).toBeGreaterThan(before);
@@ -273,7 +279,7 @@ test('Rows tab keeps the table and Exports requests exportPeriods at the display
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('table').getByRole('row')).toHaveCount(fixtureRows.length + 1);
-  await expect(panel.getByRole('row', { name: 'S001 2026 1 DOCUMENT BHD NON_PO -50.000 3' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[1]) })).toBeVisible();
 
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByText('Exports cover the current applied company scope and data version 7.')).toBeVisible();
@@ -345,12 +351,12 @@ test('Fiscal Trend target report shell: back link, question, K4 special periods,
   await panel.getByRole('button', { name: 'Remove Basis filter' }).click();
   await removed;
   await expect(panel.getByLabel('Amount basis')).toHaveValue('ALL');
-  await expect(panel.getByRole('row', { name: 'S001 2026 1 LOCAL JPY PO 300.000 2' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: fiscalRowName(fixtureRows[3]) })).toBeVisible();
 
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
   await rows.getByLabel('Search loaded rows').fill('LOCAL');
-  await expect(rows.getByRole('row', { name: 'S001 2026 1 LOCAL JPY PO 300.000 2' })).toBeVisible();
+  await expect(rows.getByRole('row', { name: fiscalRowName(fixtureRows[3]) })).toBeVisible();
   await expect(rows.getByRole('row', { name: /DOCUMENT/ })).toHaveCount(0);
 
   await panel.getByRole('tab', { name: 'Overview' }).click();

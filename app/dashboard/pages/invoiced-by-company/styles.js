@@ -25,7 +25,7 @@ export default `
 .invoiced-by-company-bar-value { min-width: 0; overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
 .invoiced-by-company-detail { margin: 0 0 12px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--panel2); color: var(--text); font-size: 11px; line-height: 1.5; }
 .invoiced-by-company-table-hint { display: none; margin: 0 0 7px; color: var(--muted); font-size: 9px; line-height: 1.4; }
-.invoiced-by-company-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; }
+.invoiced-by-company-table-wrap { max-width: 100%; min-width: 0; overflow-x: visible; contain: paint; position: relative; }
 .invoiced-by-company-table-wrap:focus-visible { outline: 3px solid var(--accent2); outline-offset: 2px; }
 .invoiced-by-company-table { width: 100%; min-width: 620px; border-collapse: collapse; font-size: 11px; }
 .invoiced-by-company-table th, .invoiced-by-company-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
@@ -50,4 +50,7 @@ export default `
   .invoiced-by-company-scope { align-items: flex-start; flex-direction: column; gap: 4px; padding: 10px 12px; }
 }
 @media (max-width: 1100px) { .invoiced-by-company-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
+.invoiced-by-company-table-wrap.report-frame-table-scroll-x { contain: paint; position: relative; overflow-x: auto; overscroll-behavior-inline: contain; }
+.invoiced-by-company-company-parent th { padding: 8px 10px; border-top: 1px solid var(--line); background: var(--surface-soft, var(--panel2)); color: var(--text); font-weight: 700; text-align: left; font-size: 11px; }
+.invoiced-by-company-company-children-note { color: var(--text-muted-strong, var(--muted)); font-weight: 500; font-size: 10px; }
 `;

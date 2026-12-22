@@ -25,7 +25,8 @@ async function mockInformation(page, overrides = {}) {
 
 async function openInformation(page) {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Information' }).click();
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('button', { name: 'Help and definitions' }).click();
   return page.getByRole('region', { name: 'Information reference' });
 }
 
@@ -56,9 +57,9 @@ test('Information is global, uses only the three service responses, and preserve
   await expect(panel.locator('.information-measure')).toHaveCount(2);
   await panel.locator('.information-example summary').click();
   await expect(panel.getByText('Invented company X901 · synthetic example')).toBeVisible();
-  await expect(panel.getByRole('cell', { name: '-20.125', exact: true })).toBeVisible();
-  await expect(panel.getByRole('cell', { name: '80.000', exact: true })).toBeVisible();
-  await expect(panel.getByRole('cell', { name: '800', exact: true })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: /Input amount: BHD \(20\.125\).*exact source -20\.125/ })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: /Exact result: BHD 80\.000;.*exact source 80\.000/ })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: /Exact result: JPY 800;.*exact source 800/ })).toBeVisible();
   await expect(panel.getByText('Document and local currencies are shown side by side and never added across currencies.')).toBeVisible();
   await expect(panel.getByText('A EUR view is planned and remains switched off.')).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
@@ -74,7 +75,7 @@ test('Information is global, uses only the three service responses, and preserve
   await expect(dialog.getByRole('button', { name: /Choose report scope/ })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: /Information/ })).toHaveCount(1);
   await page.keyboard.press('Escape');
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Reports' }).click();
+  await page.getByRole('link', { name: 'All reports' }).click();
   // Wait for the navigation itself to settle: the hashchange handler closes
   // the palette, so reopening it before the Reports library renders races
   // that pending handler and the dialog is torn down mid-fill/click.
@@ -103,7 +104,7 @@ test('loading, empty and endpoint error states stay clear without invented publi
     currencyPolicy: async (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic service unavailable' } }) }),
   });
   const panel = await openInformation(page);
-  await expect(panel.getByText('Loading measure definitions…')).toBeVisible();
+  await expect(panel.locator('.report-state-panel[data-state="loading"]').first()).toBeVisible();
   release();
   await expect(panel.getByText(/No measure definitions were returned/)).toBeVisible();
   await expect(panel.getByText(/No worked examples were returned/)).toBeVisible();

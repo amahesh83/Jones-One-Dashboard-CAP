@@ -4,10 +4,10 @@ import axe from 'axe-core';
 const basisLabel = (basis) => (basis === 'LOCAL' ? 'Local' : 'Document');
 const originLabel = (origin) => (origin === 'PO' ? 'PO' : 'No PO');
 const chipLabel = (basis, currency) => `${basisLabel(basis)} · ${currency}: Show ${basisLabel(basis)} basis in ${currency}`;
-const barLabel = (item) => `${item.company_code} · ${originLabel(item.origin)} ${item.total} ${item.currency}, `
-  + `${originLabel(item.origin)} source, ${basisLabel(item.basis)} basis, ${item.currency}, `
-  + `exact amount ${item.total} ${item.currency}, ${item.lines} lines`;
 const escapeRegExp = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const summaryRow = (item) => new RegExp(`^${escapeRegExp(item.company_code)} ${escapeRegExp(basisLabel(item.basis))} `
+  + `${escapeRegExp(item.currency)} ${escapeRegExp(originLabel(item.origin))} `
+  + `.*exact source ${escapeRegExp(item.total)} .*Lines: ${escapeRegExp(item.lines)};`);
 const exactDecimal = (value) => {
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(value));
   const fraction = (match?.[3] ?? '').replace(/0+$/, '');
@@ -134,19 +134,20 @@ for (const theme of ['light', 'dark']) {
     const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
     await expect(bars.getByRole('button')).toHaveCount(active.length);
     for (const [index, item] of active.entries()) {
-      const label = barLabel(item);
       const bar = bars.getByRole('button').nth(index);
-      await expect(bar).toHaveAttribute('aria-label', label);
-      await expect(bar).toHaveAttribute('title', `Exact amount: ${item.total} ${item.currency}`);
-      await expect(bar).toContainText(item.total);
+      await expect(bar).toHaveAttribute('aria-label', new RegExp(
+        `^${escapeRegExp(item.company_code)} · ${escapeRegExp(originLabel(item.origin))} .*exact source ${escapeRegExp(item.total)}.*${escapeRegExp(item.lines)} lines`,
+      ));
+      await expect(bar).toHaveAttribute('title', new RegExp(`exact source ${escapeRegExp(item.total)}`));
+      await expect(bar).toContainText(item.currency);
     }
 
     const table = panel.getByRole('table');
-    await expect(table.getByRole('row')).toHaveCount(active.length + 1);
+    const parentCount = active.reduce((count, item, index) => count
+      + (index === 0 || active[index - 1].company_code !== item.company_code ? 1 : 0), 0);
+    await expect(table.getByRole('row')).toHaveCount(active.length + parentCount + 1);
     for (const item of active) {
-      const cells = [item.company_code, basisLabel(item.basis), item.currency,
-        originLabel(item.origin), item.total, String(item.lines)];
-      await expect(table.getByRole('row', { name: cells.join(' ') })).toBeVisible();
+      await expect(table.getByRole('row', { name: summaryRow(item) })).toBeVisible();
     }
     if (combos.length > 1) {
       const other = summary.totals.find(
@@ -200,9 +201,10 @@ test('currency chips isolate each basis and currency, with no combined total', a
   }
   await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Document · BHD');
   await expect(bars.getByRole('button')).toHaveCount(3);
-  await expect(table.getByRole('row')).toHaveCount(4);
-  await expect(table.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' })).toBeVisible();
-  await expect(table.getByRole('row', { name: 'S001 Document BHD No PO 9007199254740993.126 1' })).toBeVisible();
+  await expect(table.getByRole('row')).toHaveCount(7);
+  await expect(table.getByRole('row', { name: summaryRow(totals[0]) })).toBeVisible();
+  await expect(table.getByRole('row', { name: summaryRow(totals[2]) })).toBeVisible();
+  await expect(table.getByRole('row', { name: /^S001 · basis, currency and origin children only; no mixed or cross-currency total$/ })).toHaveCount(2);
   await expect(table.getByRole('row', { name: /JPY/ })).toHaveCount(0);
   await expect(table.getByRole('row', { name: /EUR/ })).toHaveCount(0);
   await expect(panel.getByText(/EUR group view: Coming later/)).toBeVisible();
@@ -222,7 +224,7 @@ test('currency chips isolate each basis and currency, with no combined total', a
 
   // A bar is a keyboard-reachable button naming its exact amount; activating
   // it shows that bar's exact service values and nothing computed.
-  const negativeBar = bars.getByRole('button', { name: /exact amount -9007199254740993\.125 BHD/ });
+  const negativeBar = bars.getByRole('button', { name: /exact source -9007199254740993\.125/ });
   await negativeBar.focus();
   await expect(negativeBar).toBeFocused();
   await negativeBar.press('Enter');
@@ -235,12 +237,12 @@ test('currency chips isolate each basis and currency, with no combined total', a
   await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Document · JPY');
   await expect(bars.getByRole('button')).toHaveCount(1);
   await expect(detail).toHaveCount(0);
-  await expect(table.getByRole('row', { name: 'S001 Document JPY No PO 100 1' })).toBeVisible();
+  await expect(table.getByRole('row', { name: summaryRow(totals[1]) })).toBeVisible();
   await expect(table.getByRole('row', { name: /BHD/ })).toHaveCount(0);
 
   await chips.getByRole('button', { name: chipLabel('LOCAL', 'EUR') }).click();
   await expect(bars.getByRole('button')).toHaveCount(1);
-  await expect(table.getByRole('row', { name: 'S001 Local EUR PO 55.50 3' })).toBeVisible();
+  await expect(table.getByRole('row', { name: summaryRow(totals[3]) })).toBeVisible();
   await expect(table.getByRole('row', { name: /JPY/ })).toHaveCount(0);
 
   // Keyboard selection returns to the first (Document BHD) set.
@@ -249,7 +251,7 @@ test('currency chips isolate each basis and currency, with no combined total', a
   await bhdChip.press('Enter');
   await expect(bars.getByRole('button')).toHaveCount(3);
 
-  const exactRow = table.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' });
+  const exactRow = table.getByRole('row', { name: summaryRow(totals[0]) });
   const tableViewport = panel.getByRole('region', { name: 'Exact company totals table' });
   const scrollHint = panel.getByText('On narrow screens, scroll the exact totals table horizontally to read every amount.');
   await expect(scrollHint).toBeHidden();
@@ -307,8 +309,8 @@ test('partial coverage and not_published companies are stated beside the returne
   )).toBeVisible();
   const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
   await expect(bars.getByRole('button')).toHaveCount(2);
-  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document EUR PO 42.50 2' })).toBeVisible();
-  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document EUR No PO 7.25 1' })).toBeVisible();
+  await expect(panel.getByRole('table').getByRole('row', { name: summaryRow({ company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '42.50', lines: 2 }) })).toBeVisible();
+  await expect(panel.getByRole('table').getByRole('row', { name: summaryRow({ company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'NON_PO', total: '7.25', lines: 1 }) })).toBeVisible();
 });
 
 for (const [readiness, message] of [
@@ -396,7 +398,7 @@ test('a generic failure shows an alert with Refresh report and retrying loads th
   await alert.getByRole('button', { name: 'Refresh report' }).click();
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await expect(panel.locator('.invoiced-by-company-bar')).toHaveCount(1);
-  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document EUR PO 42.50 2' })).toBeVisible();
+  await expect(panel.getByRole('table').getByRole('row', { name: summaryRow({ company_code: 'S001', basis: 'DOCUMENT', currency: 'EUR', origin: 'PO', total: '42.50', lines: 2 }) })).toBeVisible();
   expect(attempts).toBe(2);
 });
 
@@ -423,11 +425,9 @@ test('Rows tab shows the full summary totals table with a visible row count and 
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByText('Showing 3 summary row(s) from the published summary.')).toBeVisible();
   const table = panel.getByRole('region', { name: 'Rows' }).getByRole('table');
-  await expect(table.getByRole('row')).toHaveCount(totals.length + 1);
+  await expect(table.getByRole('row')).toHaveCount(totals.length + 2);
   for (const item of totals) {
-    const cells = [item.company_code, basisLabel(item.basis), item.currency,
-      originLabel(item.origin), item.total, String(item.lines)];
-    await expect(table.getByRole('row', { name: cells.join(' ') })).toBeVisible();
+    await expect(table.getByRole('row', { name: summaryRow(item) })).toBeVisible();
   }
   await expect.poll(() => invoicedRequests.length).toBe(1);
   expect(invoicedRequests[0]).toContain('/odata/v4/invoiced/summary(');
@@ -454,7 +454,7 @@ test('default amount sort is exact highest-first and the visible sort control sw
   await expect(select).toBeVisible();
   await expect(select).toHaveValue('total:desc');
   const table = panel.getByRole('table');
-  const rowOrder = () => table.locator('tbody tr').evaluateAll((rows) => rows.map((row) => `${row.children[0].textContent}|${row.children[3].textContent}`));
+  const rowOrder = () => table.locator('tbody tr:not(.invoiced-by-company-company-parent)').evaluateAll((rows) => rows.map((row) => `${row.children[0].textContent}|${row.children[3].textContent}`));
   await expect.poll(rowOrder).toEqual(['S001|PO', 'S002|PO', 'S001|No PO', 'S002|No PO']);
   const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
   await expect(bars.locator('.invoiced-by-company-bar-label')).toHaveText([
@@ -535,16 +535,16 @@ test('Invoiced by company target report shell: back link, question, date semanti
   await basis.getByRole('button', { name: 'Company' }).click();
   await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Local · EUR');
-  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Local EUR PO 300.000000 1' })).toBeVisible();
+  await expect(panel.getByRole('table').getByRole('row', { name: summaryRow(totals[2]) })).toBeVisible();
   await basis.getByRole('button', { name: 'Document' }).click();
   await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Document · BHD');
 
   const search = panel.getByLabel('Search loaded rows');
   await search.fill('Local');
-  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Local EUR PO 300.000000 1' })).toBeVisible();
+  await expect(panel.getByRole('table').getByRole('row', { name: summaryRow(totals[2]) })).toBeVisible();
   await expect(panel.getByRole('table').getByRole('row', { name: /Document/ })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Clear', exact: true }).click();
-  await expect(panel.getByRole('table').getByRole('row', { name: 'S001 Document BHD PO 1200.000000 2' })).toBeVisible();
+  await expect(panel.getByRole('table').getByRole('row', { name: summaryRow(totals[0]) })).toBeVisible();
 
   const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
   await bars.getByRole('button').first().click();

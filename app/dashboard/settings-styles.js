@@ -56,6 +56,28 @@ export default `
 /* Compact spacing preference (jod-density / data-density). Colour tokens are untouched. */
 .settings-dense .settings-stack { gap: 12px; }
 .settings-dense .settings-options label, .settings-dense .settings-option-row { min-height: 52px; }
+.settings-dense .settings-number-sample { padding: 6px 0; }
+
+/* Numbers & Currency card: scoped tokens only, both themes follow styles.css. */
+.settings-numbers-preview { margin-top: var(--s3); padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft); min-width: 0; }
+.settings-numbers-preview-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; margin-bottom: 8px; }
+.settings-numbers-preview-head h3 { margin: 0; font-size: 13px; }
+.settings-numbers-preview-head small { color: var(--text-muted-strong); font-size: 11px; line-height: 1.45; }
+.settings-number-samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; margin: 0; }
+.settings-number-sample { display: grid; gap: 3px; min-width: 0; padding: 8px 0; border-top: 1px solid var(--border); }
+.settings-number-sample dt { color: var(--text); font-size: 12px; font-weight: 600; }
+.settings-number-sample dt small { display: block; color: var(--muted); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
+.settings-number-sample dd { display: grid; gap: 2px; min-width: 0; margin: 0; }
+.settings-number-value { color: var(--text); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums lining-nums; overflow-wrap: anywhere; }
+.settings-number-exact { color: var(--text-muted-strong); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.settings-number-invalid { color: var(--error-text); font-size: 12px; }
+.settings-numbers-foot { margin-top: var(--s3); }
+.settings-numbers-save { min-height: 36px; padding: 0 13px; border: 1px solid transparent; border-radius: 9px; background: var(--action); color: var(--action-text); cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
+.settings-numbers-save:hover { background: var(--action-hover); }
+.settings-numbers-save:focus-visible, .settings-numbers-card select:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--focus, var(--accent)) 55%, transparent);
+  outline-offset: 2px;
+}
 .settings-dense .settings-order-item { min-height: 40px; }
 .settings-dense .settings-order-button, .settings-dense .settings-pin-button { width: 34px; height: 34px; }
 .settings-dense .settings-pinned-item { grid-template-columns: minmax(0, 1fr) 34px; }
@@ -91,6 +113,9 @@ export default `
   .settings-options select { width: 100%; }
   .settings-seg { max-width: 100%; }
   .settings-company-row { align-items: flex-start; flex-direction: column; gap: var(--s1); }
+  .settings-numbers-preview { padding: 12px; }
+  .settings-numbers-foot { align-items: stretch; }
+  .settings-numbers-save { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .settings-page * { transition: none !important; }

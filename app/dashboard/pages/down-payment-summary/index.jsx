@@ -1,6 +1,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedState } from '../../report-unpublished.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
 import {
   classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
   safeServiceMessage,
@@ -9,6 +10,11 @@ import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
+import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
+import {
+  COVERAGE_COUNTS, DPC_ACTIVITY_LABEL, DPC_NOT_CLOSING, DIAGNOSTIC_AMOUNTS, MEASURES,
+  coverageDatesFor, dpcAmount, dpcCount,
+} from './present.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
@@ -175,8 +181,28 @@ function isVersionConflict(failure) {
   return isVersionChangedFailure(failure);
 }
 
-function valueText(value) {
-  return value === null ? 'Not available' : value === undefined ? 'Not returned' : String(value);
+// Dates and identifiers stay verbatim text; every amount and count goes
+// through the shared typed exact renderer.
+function TextValue({ value }) {
+  if (value === null || value === undefined) return <span className="dpc-missing">No value</span>;
+  return <>{String(value)}</>;
+}
+
+function IdValue({ value }) {
+  if (value === null || value === undefined || String(value).trim() === '') {
+    return <span className="dpc-missing">No value</span>;
+  }
+  return <>{String(value)}</>;
+}
+
+function AmountValue({ value, iso, company, effectiveDates, label }) {
+  const result = dpcAmount(value, { iso, company, effectiveDates, label });
+  return <ReportNumber result={result} />;
+}
+
+function CountValue({ value, label }) {
+  const result = dpcCount(value, { label });
+  return <ReportNumber result={result} />;
 }
 
 function scrollTableWithKeyboard(event) {
@@ -192,39 +218,52 @@ function TableWrap({ label, children }) {
 }
 
 function CoverageTable({ rows }) {
-  if (!rows.length) return <p role="status" className="dpc-status">No coverage rows were returned for this company scope; no period or running-total window is available.</p>;
+  if (!rows.length) {
+    return <ReportStatePanel state="no-activity" reason="No coverage rows were returned for this company scope; no period or running-total window is available." />;
+  }
   return <TableWrap label="Down Payment Chains coverage table">
     <table className="dpc-table">
       <caption className="visually-hidden">Down Payment Chains source coverage and returned period and running-total windows</caption>
       <thead><tr><th scope="col">Company</th><th scope="col">Period from</th><th scope="col">Period through</th>
-        <th scope="col">Running from</th><th scope="col">Running through</th><th scope="col">Chains</th>
-        <th scope="col">Documents</th><th scope="col">Segments</th></tr></thead>
+        <th scope="col">Running from</th><th scope="col">Running through</th>
+        {COVERAGE_COUNTS.map(([, label]) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
       <tbody>{rows.map((row) => <tr key={row.company_code}>
-        <th scope="row">{row.company_code}</th><td>{row.period_from}</td><td>{row.period_through}</td>
-        <td>{row.running_from}</td><td>{row.running_through}</td><td className="dpc-number">{valueText(row.chain_rows)}</td>
-        <td className="dpc-number">{valueText(row.document_rows)}</td><td className="dpc-number">{valueText(row.segment_rows)}</td>
+        <th scope="row"><IdValue value={row.company_code} /></th>
+        <td><TextValue value={row.period_from} /></td><td><TextValue value={row.period_through} /></td>
+        <td><TextValue value={row.running_from} /></td><td><TextValue value={row.running_through} /></td>
+        {COVERAGE_COUNTS.map(([key, label]) => <td className="dpc-number" key={key}>
+          <CountValue value={row[key]} label={label} />
+        </td>)}
       </tr>)}</tbody>
     </table>
   </TableWrap>;
 }
 
-function AmountTable({ rows }) {
-  if (!rows.length) return <p role="status" className="dpc-status">No group rows were returned for this company scope; an absent group does not establish a zero amount.</p>;
-  const measures = ['certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay'];
-  const labels = ['Certified this period', 'Certified running total', 'Awaiting release', 'Released', 'Payable', 'Retention held', 'Paid', 'Still to pay'];
+function AmountTable({ rows, coverageRows }) {
+  if (!rows.length) {
+    return <ReportStatePanel state="no-activity" reason="No group rows were returned for this company scope; an absent group does not establish a zero amount." />;
+  }
   return <TableWrap label="Down Payment Chains amounts table">
     <table className="dpc-table">
       <caption className="visually-hidden">Exact returned period measures and separate Certified running total by company and currency</caption>
-      <thead><tr><th scope="col">Company</th><th scope="col">Currency</th>{labels.map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-      <tbody>{rows.map((row) => <tr key={`${row.company_code}|${row.currency}`}>
-        <th scope="row">{row.company_code}</th><td>{row.currency}</td>{measures.map((measure) =>
-          <td className="dpc-number" key={measure}>{valueText(row[measure])}</td>)}
-      </tr>)}</tbody>
+      <thead><tr><th scope="col">Company</th><th scope="col">Currency</th>
+        {MEASURES.map(([key, label]) => <th scope="col" key={key} className={key === 'certified_running_total' ? 'dpc-running-head' : undefined}>{label}</th>)}</tr></thead>
+      <tbody>{rows.map((row) => {
+        const dates = coverageDatesFor(coverageRows, row.company_code);
+        return <tr key={`${row.company_code}|${row.currency}`}>
+          <th scope="row"><IdValue value={row.company_code} /></th>
+          <td><IdValue value={row.currency} /></td>
+          {MEASURES.map(([key, label]) => <td className={`dpc-number${key === 'certified_running_total' ? ' dpc-running-cell' : ''}`} key={key}>
+            <AmountValue value={row[key]} iso={row.currency} company={row.company_code}
+              effectiveDates={dates} label={label} />
+          </td>)}
+        </tr>;
+      })}</tbody>
     </table>
   </TableWrap>;
 }
 
-function DiagnosticsTable({ rows }) {
+function DiagnosticsTable({ rows, coverageRows }) {
   if (!rows.length) return null;
   return <TableWrap label="Down Payment Chains reconciliation diagnostics table">
     <table className="dpc-table">
@@ -233,14 +272,24 @@ function DiagnosticsTable({ rows }) {
         <th scope="col">Awaiting ledger</th><th scope="col">Awaiting control</th><th scope="col">Awaiting difference</th>
         <th scope="col">Awaiting verdict</th><th scope="col">Retention ledger</th><th scope="col">Retention control</th>
         <th scope="col">Retention difference</th><th scope="col">Retention verdict</th><th scope="col">Contributing row keys</th></tr></thead>
-      <tbody>{rows.map((row) => <tr key={`${row.company_code}|${row.currency}`}>
-        <th scope="row">{row.company_code}</th><td>{row.currency}</td><td>{valueText(row.reconciliation_verdict)}</td>
-        <td className="dpc-number">{valueText(row.awaiting_ledger)}</td><td className="dpc-number">{valueText(row.awaiting_control)}</td>
-        <td className="dpc-number">{valueText(row.awaiting_difference)}</td><td>{valueText(row.awaiting_verdict)}</td>
-        <td className="dpc-number">{valueText(row.retention_ledger)}</td><td className="dpc-number">{valueText(row.retention_control)}</td>
-        <td className="dpc-number">{valueText(row.retention_difference)}</td><td>{valueText(row.retention_verdict)}</td>
-        <td><details><summary>Show row keys</summary><code>{valueText(row.contributing_row_keys)}</code></details></td>
-      </tr>)}</tbody>
+      <tbody>{rows.map((row) => {
+        const dates = coverageDatesFor(coverageRows, row.company_code);
+        const diagnostic = Object.fromEntries(DIAGNOSTIC_AMOUNTS.map(([key]) => [key, row[key]]));
+        return <tr key={`${row.company_code}|${row.currency}`}>
+          <th scope="row"><IdValue value={row.company_code} /></th>
+          <td><IdValue value={row.currency} /></td>
+          <td><TextValue value={row.reconciliation_verdict} /></td>
+          <td className="dpc-number"><AmountValue value={diagnostic.awaiting_ledger} iso={row.currency} company={row.company_code} effectiveDates={dates} label="Awaiting ledger" /></td>
+          <td className="dpc-number"><AmountValue value={diagnostic.awaiting_control} iso={row.currency} company={row.company_code} effectiveDates={dates} label="Awaiting control" /></td>
+          <td className="dpc-number"><AmountValue value={diagnostic.awaiting_difference} iso={row.currency} company={row.company_code} effectiveDates={dates} label="Awaiting difference" /></td>
+          <td><TextValue value={row.awaiting_verdict} /></td>
+          <td className="dpc-number"><AmountValue value={diagnostic.retention_ledger} iso={row.currency} company={row.company_code} effectiveDates={dates} label="Retention ledger" /></td>
+          <td className="dpc-number"><AmountValue value={diagnostic.retention_control} iso={row.currency} company={row.company_code} effectiveDates={dates} label="Retention control" /></td>
+          <td className="dpc-number"><AmountValue value={diagnostic.retention_difference} iso={row.currency} company={row.company_code} effectiveDates={dates} label="Retention difference" /></td>
+          <td><TextValue value={row.retention_verdict} /></td>
+          <td><details><summary>Show row keys</summary><code><TextValue value={row.contributing_row_keys} /></code></details></td>
+        </tr>;
+      })}</tbody>
     </table>
   </TableWrap>;
 }
@@ -265,7 +314,7 @@ function hasSliceIdentity(row) {
   return !blank(row.company_code) && !blank(row.currency);
 }
 
-function CertifiedChart({ groups, slice, onSlice }) {
+function CertifiedChart({ groups, coverageRows, slice, onSlice }) {
   const scale = Math.max(0, ...groups.map((row) => String(row.certified_period ?? '').split('.')[1]?.length ?? 0));
   const magnitudes = groups.map((row) => exactMagnitude(row.certified_period, scale));
   const max = magnitudes.reduce((largest, value) => {
@@ -285,12 +334,18 @@ function CertifiedChart({ groups, slice, onSlice }) {
       <div className="dpc-chart-bars" role="group" aria-label="Certified this period bars by company and currency">
         {groups.map((row, index) => {
           const canSlice = hasSliceIdentity(row);
-          // Accessible name starts with the exact visible bar label and value
-          // (label-content-name-mismatch); context and the slice action follow.
-          // The trailing space in the label span keeps label and value separate
-          // words in the visible text, as in invoiced-by-company.
-          const barLabel = `${row.company_code ?? ''} · ${row.currency ?? ''}`;
-          const ariaLabel = `${barLabel} ${valueText(row.certified_period)}, Certified this period.${canSlice ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
+          const resolved = dpcAmount(row.certified_period, {
+            iso: row.currency,
+            company: row.company_code,
+            effectiveDates: coverageDatesFor(coverageRows, row.company_code),
+            label: 'Certified this period',
+          });
+          const visible = resolved.ok ? resolved.display : resolved.stateWord;
+          // Accessible name starts with the visible bar label and value
+          // (label-content-name-mismatch); the full company, currency, basis,
+          // dates, status and exact source follow, then the slice action.
+          const barLabel = `${row.company_code ?? '—'} · ${visible}`;
+          const ariaLabel = `${barLabel}, Certified this period. ${resolved.ariaLabel}.${canSlice ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
           return (
             <button
               type="button"
@@ -301,11 +356,11 @@ function CertifiedChart({ groups, slice, onSlice }) {
               title={ariaLabel}
               onClick={() => { if (canSlice) onSlice({ company_code: row.company_code, currency: row.currency, label: `${row.company_code} · ${row.currency}` }); }}
             >
-              <span>{row.company_code} · {row.currency}{' '}</span>
+              <span>{row.company_code} · </span>
               <span className="dpc-chart-track" aria-hidden="true">
                 <span className={`dpc-chart-fill${magnitudes[index] !== null && magnitudes[index] < 0n ? ' negative' : ''}`} style={{ width: `${width(magnitudes[index])}%` }} />
               </span>
-              <span className="dpc-chart-value">{valueText(row.certified_period)}</span>
+              <span className="dpc-chart-value">{visible}</span>
             </button>
           );
         })}
@@ -336,14 +391,25 @@ function rowMatchesSearch(row, needle) {
   return Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(needle));
 }
 
-function Page({ view, routeTab = null, onRouteState }) {
+function groupSliceFromRoute(routeSlice) {
+  const parsed = parseSlice(typeof routeSlice === 'string' ? routeSlice : '');
+  if (!parsed.company || !parsed.currency) return null;
+  return { company_code: parsed.company, currency: parsed.currency, label: `${parsed.company} · ${parsed.currency}` };
+}
+
+function groupSliceToRoute(slice) {
+  if (!slice || !slice.company_code || !slice.currency) return null;
+  return serializeSlice({ company: slice.company_code, currency: slice.currency }) || null;
+}
+
+function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [errorScope, setErrorScope] = useState('load');
   const [loading, setLoading] = useState(null);
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
-  const [slice, setSlice] = useState(null);
+  const [slice, setSliceState] = useState(() => groupSliceFromRoute(routeSlice));
   const [search, setSearch] = useState('');
   const [coverageSortChoice, setCoverageSortChoice] = useState(() => sortValue(COVERAGE_DEFAULT_SORT.field, COVERAGE_DEFAULT_SORT.direction));
   const [groupSortChoice, setGroupSortChoice] = useState(() => sortValue(GROUP_DEFAULT_SORT.field, GROUP_DEFAULT_SORT.direction));
@@ -361,10 +427,19 @@ function Page({ view, routeTab = null, onRouteState }) {
     setTab(next ?? 'overview');
   }, [routeTab]);
 
+  useEffect(() => {
+    setSliceState(groupSliceFromRoute(routeSlice));
+  }, [routeSlice]);
+
+  function applySlice(next, nextTab = tab) {
+    setSliceState(next);
+    onRouteState?.({ tab: routeTabToHashPart(nextTab), slice: groupSliceToRoute(next) });
+  }
+
   function changeTab(next) {
     const normalized = routeTabOf(next);
     setTab(normalized ?? 'overview');
-    onRouteState?.({ tab: normalized, slice: null });
+    onRouteState?.({ tab: normalized, slice: groupSliceToRoute(slice) });
   }
 
   useEffect(() => {
@@ -443,33 +518,68 @@ function Page({ view, routeTab = null, onRouteState }) {
   const shownGroups = sortedGroups.filter((row) => rowMatchesSearch(row, needle));
   const searchActive = needle !== '';
 
-  // One status block, rendered at the top of the active panel only (as in
-  // Invoiced), so its worded state — checking, not published, version changed,
-  // failed/export error — stays distinct and each carries a way to recover.
-  const status = unpublished ? (
-    <UnpublishedState
-      service="Down Payment Chains"
-      companies={companies}
-      error={error}
-      detail="Down Payment Chains has no active publication for this company scope. This publication status is shared with the Down Payment Chain List. Missing publication (including a held or failed build) is not an empty result and does not mean zero."
-    >
-      {errorScope !== 'load' && <button type="button" onClick={refresh}>Refresh summary</button>}
-    </UnpublishedState>
-  ) : error ? <p role="alert" className="dpc-error">
-    {versionChanged ? 'The publication version changed while this summary was loading, paging, or exporting. Previous values and export actions are withheld. '
-      : errorScope === 'export'
-        ? `Down Payment Chains summary export failed: ${safeServiceMessage(error, 'the export failed')}. Current values remain displayed. `
-        : `${failureMessageFor(error, 'Down Payment Chains summary')} `}
-    {failureKind !== 'access-denied' && failureKind !== 'sign-in' && (
-      <button type="button" onClick={refresh}>{versionChanged ? 'Refresh summary' : 'Retry summary'}</button>
-    )}
-  </p> : !data ? <p role="status" className="dpc-status">Checking Down Payment Chains summary…</p> : null;
+  // One shared state panel, rendered at the top of the active panel only, so
+  // loading, not published, version changed, denied, export/page failure stay
+  // distinct and each carries a way to recover. Unavailable states show no
+  // values; loaded rows stay visible only for paging/export failures.
+  const exportedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
+  const sourceFacts = {
+    id: 'DownPaymentChainsService',
+    version: data?.version ?? undefined,
+    dateBasis: DPC_ACTIVITY_LABEL,
+    coverage: data && data.coverage.length
+      ? `${data.coverage[0]?.period_from ?? '?'} to ${data.coverage[0]?.period_through ?? '?'}`
+      : undefined,
+  };
+  const denied = failureKind === 'access-denied' || failureKind === 'sign-in';
+  let status = null;
+  if (unpublished) {
+    status = (
+      <>
+        <ReportStatePanel
+          state="unpublished"
+          title="Not published for this selection"
+          reason="Not published for this selection. Missing publication is not an empty result and does not mean zero. Down Payment Chains has no active publication for this company scope. This publication status is shared with the Down Payment Chain List."
+          source={{ id: sourceFacts.id }}
+        />
+        {errorScope !== 'load' && <button type="button" onClick={refresh}>Refresh summary</button>}
+      </>
+    );
+  } else if (error) {
+    if (denied) {
+      status = <ReportStatePanel state="denied" />;
+    } else {
+      const reason = versionChanged
+        ? 'The publication version changed while this summary was loading, paging, or exporting. Previous values and export actions are withheld.'
+        : errorScope === 'export'
+          ? `Down Payment Chains summary export failed: ${safeServiceMessage(error, 'the export failed')}. Current values remain displayed.`
+          : failureMessageFor(error, 'Down Payment Chains summary');
+      status = (
+        <ReportStatePanel
+          state="error"
+          title={versionChanged ? 'The publication version changed' : undefined}
+          reason={reason}
+          source={sourceFacts}
+          onRetry={refresh}
+          retryLabel={versionChanged ? 'Refresh summary' : 'Retry summary'}
+        />
+      );
+    }
+  } else if (!data) {
+    status = <ReportStatePanel state="loading" skeleton="panel" />;
+  }
 
   const overview = (
     <>
       {status}
       {data && <>
         {versionLine}
+        {data.version === null && (
+          <ReportStatePanel
+            state="partial"
+            reason="Row version missing for this empty scope; publication state and versioned exports are unknown."
+          />
+        )}
         {tableHint}
         <section className="dpc-section" aria-labelledby="dpc-coverage-heading">
           <div className="dpc-heading"><h2 id="dpc-coverage-heading">Coverage</h2></div>
@@ -492,9 +602,9 @@ function Page({ view, routeTab = null, onRouteState }) {
             options={GROUP_SORT_OPTIONS}
           />
           <h3 className="dpc-subheading">Period measures and Certified running total</h3>
-          <AmountTable rows={shownGroups.slice(0, PAGE_SIZE)} />
+          <AmountTable rows={shownGroups.slice(0, PAGE_SIZE)} coverageRows={data.coverage} />
           {shownGroups.length > 0 && <><h3 className="dpc-subheading">Reconciliation diagnostics</h3><p className="dpc-hint">Unavailable controls and differences remain unavailable; they are not zero. Verdicts and contributing source keys are returned diagnostics.</p>
-            <DiagnosticsTable rows={shownGroups.slice(0, PAGE_SIZE)} /></>}
+            <DiagnosticsTable rows={shownGroups.slice(0, PAGE_SIZE)} coverageRows={data.coverage} /></>}
         </section>
       </>}
     </>
@@ -504,6 +614,12 @@ function Page({ view, routeTab = null, onRouteState }) {
       {status}
       {data && <>
         {versionLine}
+        {data.version === null && (
+          <ReportStatePanel
+            state="partial"
+            reason="Row version missing for this empty scope; publication state and versioned exports are unknown."
+          />
+        )}
         {tableHint}
         <section className="dpc-section" aria-labelledby="dpc-coverage-heading">
           <div className="dpc-heading"><h2 id="dpc-coverage-heading">Coverage</h2>
@@ -532,11 +648,11 @@ function Page({ view, routeTab = null, onRouteState }) {
             options={GROUP_SORT_OPTIONS}
           />
           <h3 className="dpc-subheading">Period measures and Certified running total</h3>
-          <AmountTable rows={shownGroups} />
+          <AmountTable rows={shownGroups} coverageRows={data.coverage} />
           {shownGroups.length > 0 && <><h3 className="dpc-subheading">Reconciliation diagnostics</h3><p className="dpc-hint">Unavailable controls and differences remain unavailable; they are not zero. Verdicts and contributing source keys are returned diagnostics.</p>
-            <DiagnosticsTable rows={shownGroups} /></>}
+            <DiagnosticsTable rows={shownGroups} coverageRows={data.coverage} /></>}
         </section>
-        {loading && <p role="status" className="dpc-status">Loading more {loading.toLowerCase()} rows…</p>}
+        {loading && <ReportStatePanel state="loading" skeleton="row" />}
       </>}
     </>
   );
@@ -546,7 +662,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       {data && data.version !== null ? <>
         <p className="dpc-hint">Exports cover the full company scope. A Rows slice does not change the export.</p>
         <Exports companies={view.companies} version={data.version} generation={generationRef.current} onError={handleError} />
-      </> : data ? <p role="status" className="dpc-status">Exports are available when a row version was returned for this scope. Without a row version, publication status and versioned exports are unknown.</p> : null}
+      </> : data ? <ReportStatePanel state="unsupported" reason="Exports are available when a row version was returned for this scope. Without a row version, publication status and versioned exports are unknown." /> : null}
     </>
   );
 
@@ -585,19 +701,32 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   const figure = data ? (
     <div className="dpc-figure">
-      <p className="eyebrow">Certified this period</p>
-      {data.groups.length === 1 ? (
+      <p className="eyebrow">FY2025 activity · Certified this period</p>
+      {data.groups.length === 1 ? (() => {
+        const only = data.groups[0];
+        const dates = coverageDatesFor(data.coverage, only.company_code);
+        return (
+          <>
+            <p className="dpc-figure-big">
+              <AmountValue value={only.certified_period} iso={only.currency} company={only.company_code}
+                effectiveDates={dates} label="Certified this period" />
+            </p>
+            <p className="muted">
+              {only.company_code} · Certified running total (separate; never added to the period measures):{' '}
+              <AmountValue value={only.certified_running_total} iso={only.currency} company={only.company_code}
+                effectiveDates={dates} label="Certified running total" />
+            </p>
+          </>
+        );
+      })() : (
         <>
-          <p className="dpc-figure-big">{valueText(data.groups[0].certified_period)} <span>{data.groups[0].currency}</span></p>
-          <p className="muted">{data.groups[0].company_code} · Certified running total {valueText(data.groups[0].certified_running_total)} {data.groups[0].currency}</p>
-        </>
-      ) : (
-        <>
-          <p className="dpc-figure-big">{data.groups.length}</p>
+          <p className="dpc-figure-big">
+            <CountValue value={String(data.groups.length)} label="Published company/currency groups" />
+          </p>
           <p className="muted">published company/currency group{data.groups.length === 1 ? '' : 's'} returned. No combined total is calculated.</p>
         </>
       )}
-      <p className="muted">Certified this period and Certified running total are separate; amounts stay separate by company and currency. Group EUR unavailable.</p>
+      <p className="muted">FY2025 activity (1 January to 31 December 2025), not a balance at 31 December 2025. Certified this period and Certified running total are separate; amounts stay separate by company and currency. Group EUR unavailable.</p>
     </div>
   ) : null;
 
@@ -630,6 +759,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         definition={DOWN_PAYMENT_SUMMARY_NOTES.definition}
         calculation={calculation}
         definitionDetails={[
+          { label: 'Activity window', text: `${DPC_ACTIVITY_LABEL}; ${DPC_NOT_CLOSING}. A closing balance needs a verified SAP opening balance and is out of scope for this report.` },
           { label: 'Coverage windows', text: 'Coverage returns period_from to period_through and running_from to running_through per company; the snapshot version pins Coverage, Groups and exports.' },
           { label: 'Currency basis', text: 'Document currency only, separate per company and currency. No basis column and no Group EUR.' },
           { label: 'Synthetic status', text: 'Synthetic summary · source mapping unverified · not reconciled or certified to SAP' },
@@ -643,11 +773,12 @@ function Page({ view, routeTab = null, onRouteState }) {
         periodLabel="Dates not applied"
         currencyModes={['DOCUMENT']}
         question="How much certified work is still unpaid?"
-        explanation="Portfolio totals by company and document currency: certified this period, awaiting release, released, payable, retention held, paid and still to pay, with the Certified running total reported separately. Dates are not taken from the dashboard; the coverage windows and publication version are shown."
+        explanation="FY2025 down payment chain activity (1 January to 31 December 2025), not a closing balance: seven signed period measures by company and document currency (certified this period, awaiting release, released, payable, retention held, paid, still to pay), with the Certified running total reported separately and never added. Dates are not taken from the dashboard; the coverage windows and publication version are shown."
         coverage={coverageInfo}
         scopeBar={(
           <section className="dpc-intro scopeband panel" aria-label="Applied scope">
             <p className="dpc-synthetic">Synthetic summary · source mapping unverified · not reconciled or certified to SAP</p>
+            <p>FY2025 activity: 1 January to 31 December 2025. This is activity in that window, not a balance at 31 December 2025 and not a forecast.</p>
             <p>Dashboard dates ({dates}) are not applied. Coverage shows the returned period and Certified running-total windows.</p>
             <p>Certified this period and Certified running total are separate; the running total is not added to the seven period measures. Amounts stay separate by company and currency.</p>
             <p>Applied company scope: <strong>{companies}</strong></p>
@@ -657,7 +788,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         tab={tab}
         onTabChange={changeTab}
         slice={slice}
-        onSliceChange={(next) => setSlice(next)}
+        onSliceChange={(next) => applySlice(next)}
         sliceLabel={slice?.label}
         search={{
           label: 'Search loaded rows',
@@ -666,9 +797,9 @@ function Page({ view, routeTab = null, onRouteState }) {
           placeholder: 'Search loaded coverage and group rows',
           hint: 'Searches only the coverage and group rows already loaded on this page; the service has no free-text search contract.',
         }}
-        onClearFilters={(searchActive || slice) ? () => { setSearch(''); setSlice(null); } : undefined}
+        onClearFilters={(searchActive || slice) ? () => { setSearch(''); applySlice(null); } : undefined}
         chart={data && data.groups.length > 0
-          ? <CertifiedChart groups={shownGroups.slice(0, PAGE_SIZE)} slice={slice} onSlice={(next) => { setSlice(next); changeTab('rows'); }} />
+          ? <CertifiedChart groups={shownGroups.slice(0, PAGE_SIZE)} coverageRows={data.coverage} slice={slice} onSlice={(next) => { setTab('rows'); applySlice(next, 'rows'); }} />
           : undefined}
         figure={figure}
         resultCount={resultCount}

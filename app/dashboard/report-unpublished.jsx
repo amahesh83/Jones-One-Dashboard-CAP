@@ -3,6 +3,10 @@
 // scope; this is not an empty result, not a served zero and not a code fault.
 // Existing reports and tests that still use report-status.jsx keep their own
 // wording; the Phase 1 screen fixes use this block.
+//
+// Public props: service, companies (optional applied company label), error,
+// detail, evidence, children (actions only). It renders no values or rows and
+// no server HTML; children are React action controls supplied by the page.
 import { unpublishedEvidence } from './service-state.js';
 
 const STYLES = `

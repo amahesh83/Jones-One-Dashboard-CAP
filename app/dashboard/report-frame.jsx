@@ -30,6 +30,9 @@
 //                                            chart + explanatory figure side by
 //                                            side, result count and Export right
 //   explore                                  Continue exploring links/buttons
+//                                            (an item with no safe #/ or / href
+//                                            and no handler renders as plain
+//                                            non-interactive text)
 //   drawerFooter / onOpenFullPage / drawerFullPageLabel
 //                                            drawer actions and full-page detail
 //   fullPageDetail                           { ariaLabel, title, meta, backLabel,
@@ -37,6 +40,20 @@
 //                                            supported full-page detail and
 //                                            restores scroll and trigger focus
 //                                            on Back
+//   numberPreferences                        optional typed-number preferences
+//                                            (validated by number-format.js);
+//                                            defaults NUMBER_FORMAT_DEFAULTS and
+//                                            is provided to nested ReportRows and
+//                                            ReportNumber through context
+//   tabs                                     optional allowlisted subset of
+//                                            REPORT_TABS ([{ id, label }], [id,
+//                                            label] or id strings). Default:
+//                                            Overview, Rows, Exports. An included
+//                                            tab with no supplied panel renders an
+//                                            honest Unsupported ReportStatePanel,
+//                                            never a blank/false view; a tab left
+//                                            out is not shown. Unsupported ids are
+//                                            ignored.
 //
 // Export helpers: REPORT_TABS, ReportFrame, ReportSegmented, ReportChart.
 //
@@ -45,6 +62,15 @@
 // drill-down slice so the router binds them to `#/report/<id>/rows?slice=...`.
 // The frame clears a slice by calling `onSliceChange(null)`; re-querying is the
 // report's job. Never adds Group EUR: currency stays per company/document.
+//
+// Deep-link interface request (outside this lane: main.jsx/router.js/pages):
+// main.jsx already passes routeTab, routeSlice and onRouteState to every page
+// and router.js parses /rows, /exports and ?slice=. ReportFrame cannot read
+// the router itself; a page binds by passing controlled `tab` from
+// routeTabFromValue(routeTab), `defaultTab`, `slice`, and in onTabChange /
+// onSliceChange calling onRouteState({ tab: routeTabToHashPart(nextTab),
+// slice: serializeSlice(next) || null }) (helpers in report-slice.js). Pages
+// that do not pass those route props keep local tab/slice state unchanged.
 //
 // `title`, when passed, is rendered as the page's single <h1>. Reports mounted
 // under the shell pass no title by design: the shell renders the report title
@@ -59,8 +85,9 @@ import {
   serviceStateFor,
   shareWidthPercent,
 } from './report-notes.js';
-import { CoverageList } from './report-status.jsx';
-import { captureDetailReturn, planDetailRestore } from './report-slice.js';
+import { CoverageList, ReportStatePanel } from './report-status.jsx';
+import { captureDetailReturn, planDetailRestore, safeReportHref } from './report-slice.js';
+import { REPORT_NUMBER_STYLES, ReportNumberProvider } from './report-values.jsx';
 
 export const REPORT_TABS = [
   ['overview', 'Overview'],
@@ -162,8 +189,10 @@ button.report-chart-column:hover, button.report-chart-column.active { background
 /* Column headers stay with the page's one vertical scroll inside the table
    region. Table wrappers are desktop-visible so vertical sticky works; a
    wrapper that genuinely overflows (at any width) gets horizontal scrolling. */
+.report-frame { min-width: 0; max-width: 100%; container-type: inline-size; container-name: report-frame; }
 .report-frame table thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); }
 .report-frame [class$="-table-wrap"].report-frame-table-scroll-x { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
+${REPORT_NUMBER_STYLES}
 @media (max-width: 825px) {
   .report-frame-chart-pair { grid-template-columns: 1fr; }
   .report-frame-intro { flex-direction: column; align-items: stretch; }
@@ -173,6 +202,43 @@ button.report-chart-column:hover, button.report-chart-column.active { background
 @media (max-width: 630px) {
   .report-frame-chart-pair { grid-template-columns: 1fr; }
   .report-frame-intro { padding: 14px; }
+}
+@container report-frame (max-width: 1120px) {
+  .report-frame-chart-pair { gap: 12px; }
+  .report-frame-figure { padding: 16px; }
+}
+@container report-frame (max-width: 850px) {
+  .report-frame-chart-pair { grid-template-columns: 1fr; }
+  .report-frame-intro { flex-direction: column; align-items: stretch; padding: 14px; }
+  .report-frame-title-row { flex-direction: column; }
+  .report-frame-controls { justify-content: flex-start; }
+  .report-frame-chart-bar { grid-template-columns: minmax(0, 1fr) minmax(44px, 1.4fr) minmax(64px, auto); }
+}
+@container report-frame (max-width: 590px) {
+  .report-frame-head-top { flex-wrap: wrap; }
+  .report-frame-title-row h1, .report-frame-detail-head h1 { font-size: 26px; line-height: 1.2; overflow-wrap: anywhere; }
+  .report-frame-controls { width: 100%; justify-content: flex-start; }
+  .report-frame-controls > * { max-width: 100%; }
+  .report-frame-tabs { flex-wrap: wrap; }
+  .report-frame-results-head { align-items: flex-start; }
+  .report-frame-export { margin-left: 0; justify-content: flex-start; }
+  .report-frame-explore-links { flex-direction: column; align-items: stretch; }
+  .report-frame-explore-item { width: 100%; }
+  .report-frame-drawer-foot, .report-frame-dialog-foot { justify-content: flex-start; }
+  .report-frame-dialog { width: min(520px, 96vw); max-height: 94dvh; }
+  .report-frame-chips { align-items: flex-start; }
+  .report-frame-search, .report-frame-search input { max-width: 100%; }
+}
+@container report-frame (max-width: 380px) {
+  .report-frame-intro, .report-frame-explore, .report-frame-figure { padding: 12px; }
+  .report-frame-chart-bar { grid-template-columns: minmax(0, 1fr) minmax(32px, 1fr) minmax(56px, auto); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .report-frame, .report-frame *, .report-frame *::before, .report-frame *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
 }
 `;
 
@@ -188,7 +254,7 @@ function useModalFocus(open, dialogRef, onCloseRef) {
       openerRef.current = document.activeElement;
       dialogRef.current?.focus();
     } else if (!open && wasOpen.current) {
-      openerRef.current?.focus?.();
+      if (openerRef.current?.isConnected !== false) openerRef.current?.focus?.();
       openerRef.current = null;
     }
     wasOpen.current = open;
@@ -434,6 +500,7 @@ export function ReportChart({
               key={item.key ?? index}
               className={`rank insightBar report-chart-bar${item.selected ? ' active' : ''}`}
               aria-label={itemLabel(item)}
+              role="img"
             >
               {content}
             </div>
@@ -519,10 +586,27 @@ export function ReportFrame({
   onOpenFullPage,
   drawerFullPageLabel = 'Open full page',
   fullPageDetail,
+  numberPreferences,
+  tabs,
 }) {
   const base = useId().replace(/[^a-zA-Z0-9]/g, '');
   const [internalTab, setInternalTab] = useState(defaultTab);
-  const activeTab = tab ?? internalTab;
+  const tabProp = tab ?? internalTab;
+  const requestedTabs = Array.isArray(tabs) && tabs.length > 0 ? tabs : REPORT_TABS;
+  const tabList = [];
+  const seenTabs = new Set();
+  for (const entry of requestedTabs) {
+    const rawId = Array.isArray(entry) ? entry[0] : (typeof entry === 'string' ? entry : entry?.id ?? entry?.key);
+    const known = REPORT_TABS.find(([id]) => id === rawId);
+    if (!known || seenTabs.has(known[0])) continue;
+    const suppliedLabel = Array.isArray(entry)
+      ? entry[1]
+      : (entry && typeof entry === 'object' && typeof entry.label === 'string' ? entry.label : '');
+    seenTabs.add(known[0]);
+    tabList.push([known[0], suppliedLabel || known[1]]);
+  }
+  const availableTabs = tabList.length > 0 ? tabList : REPORT_TABS;
+  const activeTab = availableTabs.some(([id]) => id === tabProp) ? tabProp : availableTabs[0][0];
   const panels = { overview, rows, exports };
   const titleForLabels = title || reportTitle || ariaLabel || 'Report';
 
@@ -546,7 +630,7 @@ export function ReportFrame({
   }
 
   function onTabKeyDown(event) {
-    const ids = REPORT_TABS.map(([id]) => id);
+    const ids = availableTabs.map(([id]) => id);
     const index = ids.indexOf(activeTab);
     let nextIndex = null;
     if (event.key === 'ArrowRight') nextIndex = (index + 1) % ids.length;
@@ -779,6 +863,7 @@ export function ReportFrame({
   )) : null;
 
   return (
+    <ReportNumberProvider preferences={numberPreferences}>
     <>
     <section
       ref={frameRef}
@@ -885,7 +970,7 @@ export function ReportFrame({
       )}
       {headline && <div className="headline-band report-frame-headline">{headline}</div>}
       <div className="tabs report-frame-tabs" role="tablist" aria-label="Report views" onKeyDown={onTabKeyDown}>
-        {REPORT_TABS.map(([id, label]) => (
+        {availableTabs.map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -963,32 +1048,47 @@ export function ReportFrame({
           )}
         </div>
       )}
-      {REPORT_TABS.filter(([id]) => id === activeTab).map(([id]) => (
-        <div
-          key={id}
-          role="tabpanel"
-          id={`${base}-panel-${id}`}
-          aria-labelledby={`${base}-tab-${id}`}
-        >
-          {id === 'overview' && analytics && (
-            <div className="report-frame-analytics">
-              {(chart || figure) && (
-                <div className="report-frame-chart-pair">
-                  {chart}
-                  {figure && <div className="report-frame-figure panel">{figure}</div>}
-                </div>
+      {availableTabs.filter(([id]) => id === activeTab).map(([id]) => {
+        const panel = panels[id];
+        const panelSupplied = id === 'overview'
+          ? Boolean(panel || analytics)
+          : panel !== undefined && panel !== null && panel !== false;
+        return (
+          <div
+            key={id}
+            role="tabpanel"
+            id={`${base}-panel-${id}`}
+            aria-labelledby={`${base}-tab-${id}`}
+          >
+            {id === 'overview' && analytics && (
+              <div className="report-frame-analytics">
+                {(chart || figure) && (
+                  <div className="report-frame-chart-pair">
+                    {chart}
+                    {figure && <div className="report-frame-figure panel">{figure}</div>}
+                  </div>
+                )}
+                {(resultCount || exportAction) && (
+                  <div className="report-frame-results-head">
+                    <div className="report-frame-result-count">{resultCount}</div>
+                    {exportAction && <div className="report-frame-export">{exportAction}</div>}
+                  </div>
+                )}
+              </div>
+            )}
+            {panelSupplied
+              ? panel
+              : (
+                <ReportStatePanel
+                  state="unsupported"
+                  title={`${REPORT_TABS.find(([tabId]) => tabId === id)?.[1] ?? id} not available`}
+                  reason={`This report does not supply a ${String(id)} view.`}
+                  alternative="Use another report from Continue exploring or the report library."
+                />
               )}
-              {(resultCount || exportAction) && (
-                <div className="report-frame-results-head">
-                  <div className="report-frame-result-count">{resultCount}</div>
-                  {exportAction && <div className="report-frame-export">{exportAction}</div>}
-                </div>
-              )}
-            </div>
-          )}
-          {panels[id]}
-        </div>
-      ))}
+          </div>
+        );
+      })}
       {exploreItems && exploreItems.length > 0 && (
         <section className="panel report-frame-explore" aria-label="Continue exploring">
           <h2>Continue exploring</h2>
@@ -1002,17 +1102,28 @@ export function ReportFrame({
                   {description && <small>{description}</small>}
                 </>
               );
-              if (item.href) {
+              const safeHref = safeReportHref(item.href);
+              const handler = typeof item.onSelect === 'function' ? item.onSelect : (typeof item.onClick === 'function' ? item.onClick : null);
+              if (safeHref) {
                 return (
-                  <a className="btn report-frame-explore-item" key={item.key ?? index} href={item.href} onClick={item.onSelect}>
+                  <a className="btn report-frame-explore-item" key={item.key ?? index} href={safeHref} onClick={handler ?? undefined}>
                     {content}
                   </a>
                 );
               }
+              if (handler) {
+                return (
+                  <button type="button" className="btn report-frame-explore-item" key={item.key ?? index} onClick={handler}>
+                    {content}
+                  </button>
+                );
+              }
+              // No destination and no handler: plain non-interactive text, never
+              // a focusable control that does nothing.
               return (
-                <button type="button" className="btn report-frame-explore-item" key={item.key ?? index} onClick={item.onSelect ?? item.onClick}>
+                <span className="btn report-frame-explore-item" key={item.key ?? index}>
                   {content}
-                </button>
+                </span>
               );
             })}
           </div>
@@ -1188,5 +1299,6 @@ export function ReportFrame({
       </section>
     )}
     </>
+    </ReportNumberProvider>
   );
 }

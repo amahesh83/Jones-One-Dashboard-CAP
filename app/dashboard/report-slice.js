@@ -221,6 +221,62 @@ export function carrySlice(source, supportedKeys) {
   return { slice: toPlainObject(internal), dropped };
 }
 
+/**
+ * Report tab helpers for page <-> router binding (interface request to the
+ * pages/main.jsx ownership). router.js treats no suffix as overview and only
+ * `/rows` and `/exports` as tab suffixes:
+ *   routeTabFromValue(routeTab) -> 'overview' | 'rows' | 'exports'
+ *   routeTabToHashPart(tab)     -> null | 'rows' | 'exports'
+ * A page passes the first to ReportFrame's controlled `tab` prop and the second
+ * inside onRouteState({ tab, slice }) when the user changes tabs.
+ */
+export function routeTabFromValue(value) {
+  return value === 'rows' || value === 'exports' ? value : 'overview';
+}
+
+export function routeTabToHashPart(value) {
+  return value === 'rows' || value === 'exports' ? value : null;
+}
+
+function hasUnsafeHrefChar(href) {
+  for (let index = 0; index < href.length; index += 1) {
+    const code = href.charCodeAt(index);
+    if (code <= 0x20 || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
+/**
+ * Allow only safe in-app destinations for shell-generated links: hash routes
+ * (`#/...`) and single-slash relative paths (`/report/...`). Rejects
+ * protocol-relative (`//host`), backslash variants (`/\host`), absolute or
+ * off-origin URLs (`https://...`), `javascript:`, `data:` and any value with
+ * whitespace, control characters or backslashes. The caller trims text first;
+ * invalid destinations render as non-interactive text, never an anchor.
+ */
+export function safeReportHref(value) {
+  if (typeof value !== 'string') return null;
+  const href = value.trim();
+  if (!href || hasUnsafeHrefChar(href)) return null;
+  if (href.startsWith('#/')) return href;
+  if (href.startsWith('/') && !href.startsWith('//')) return href;
+  return null;
+}
+
+/**
+ * Disclose what a destination report cannot carry from a source slice before
+ * navigation instead of offering an inert or silently broader slice link.
+ * Returns { slice, dropped, notice }; notice is empty when everything carries.
+ */
+export function sliceDifferenceNotice(source, supportedKeys) {
+  const { slice, dropped } = carrySlice(source, supportedKeys);
+  const labels = dropped.map((key) => SLICE_LABELS[key] ?? key);
+  const notice = labels.length === 0
+    ? ''
+    : `Not carried to this report: ${labels.join(', ')}. The destination shows a wider selection.`;
+  return { slice, dropped, notice };
+}
+
 // Opaque server-validated identity for a supported full-page detail target.
 // Same URL-safe alphabet as ageGroup: 1 to 512 characters, never a free-text
 // query fragment or an internal identifier invented in the browser.

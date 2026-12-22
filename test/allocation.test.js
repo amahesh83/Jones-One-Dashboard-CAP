@@ -413,9 +413,53 @@ test('a NOGL account line is still refused, naming the count and writing nothing
   assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id })), []);
   assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes').where({ load_id, measure: 'allocation' })), []);
   const measure = input.lines[0];
-  assert.throws(() => allocatePlanned([{ ...measure, shares: measure.shares.map((share, index) => ({
-    ...share, gl_account: index === 0 ? '' : share.gl_account, cost_center: '', wbs_element: '', anln1: '100000000001',
-  })) }], input.options), /invalid account line/);
+  for (const asset of ['', '000000000000']) {
+    assert.throws(() => allocatePlanned([{ ...measure, shares: measure.shares.map((share, index) => ({
+      ...share, gl_account: index === 0 ? '' : share.gl_account, cost_center: '', wbs_element: '', anln1: asset,
+    })) }], input.options), /invalid account line/);
+  }
+});
+
+test('an asset account line with blank SAKTO is accepted, conserved and carries the asset fields', async (t) => {
+  const { db, load_id } = await purchasingEkkn(t, { set: { KOSTL: '', PS_PSP_PNR: '00000000',
+    ANLN1: '100000000001', ANLN2: '0000', AUFNR: '', NPLNR: '', SAKTO: '' }, zekkn: '01' });
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+  const rows = built.lines.filter((r) => r.document_key === '4500000001' && r.line_key === '00010' && r.account_line === '01');
+  assert.deepEqual(rows.map((r) => [r.basis, r.amount]), [['DOCUMENT', '33.375'], ['LOCAL', '334']]);
+  for (const row of rows) {
+    assert.deepEqual([row.cost_center, row.wbs_element, row.gl_account, row.anln1, row.anln2, row.aufnr, row.nplnr],
+      ['', '', '', '100000000001', '0000', '', '']);
+  }
+  for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
+  const [stored] = await db.run(cds.ql.SELECT.from('jod.core.AllocationLines')
+    .where({ load_id, document_key: '4500000001', line_key: '00010', basis: 'DOCUMENT', account_line: '01' }));
+  assert.deepEqual([stored.gl_account, stored.anln1, stored.anln2], ['', '100000000001', '0000']);
+  assert.equal((await stageAllocation(db, load_id, built)).status, 'checked');
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id, measure: 'allocation', reason: 'unassigned_account_line' })), []);
+  // The measure-level rule admits the same asset line without a G/L account, conserving the amount.
+  const measure = input.lines[0];
+  const allocated = allocatePlanned([{ ...measure, shares: measure.shares.map((share, index) => ({
+    ...share, ...(index === 0 ? { gl_account: '', cost_center: '', wbs_element: '', anln1: '100000000001', anln2: '0000' } : {}),
+  })) }], input.options);
+  const first = allocated.find((r) => r.account_line === '001');
+  assert.deepEqual([first.gl_account, first.anln1, first.anln2, first.amount], ['', '100000000001', '0000', '0.04']);
+  assert.equal(allocated.reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0), 10);
+});
+
+test('blank SAKTO without an asset stays refused: no object, order only and all-zero ANLN1', async (t) => {
+  for (const [label, fields] of [
+    ['no object', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '00000000', SAKTO: '' }],
+    ['order only', { ANLN1: '', ANLN2: '', AUFNR: '40000001', NPLNR: '', KOSTL: '', PS_PSP_PNR: '00000000', SAKTO: '' }],
+    ['all-zero ANLN1', { ANLN1: '000000000000', ANLN2: '0000', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '00000000', SAKTO: '' }],
+  ]) {
+    const { db, load_id } = await purchasingEkkn(t, { set: fields, zekkn: '01' });
+    const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+    assert.equal(error.message, 'Allocation: 1 account lines have no G/L account', label);
+    assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id })), [], label);
+    assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes').where({ load_id, measure: 'allocation' })), [], label);
+  }
 });
 
 // --- Deleted line with one explicit zero share and proven zero raw history (owner-approved narrow exception) ---

@@ -283,9 +283,11 @@ metadata): `ANLN1` 12, `ANLN2` 4, `AUFNR` 12, `NPLNR` 12, `PRCTR` 10, `KOKRS` 4,
 | `EKKN-LSTAR` String(6), `EKKN-VBELN` String(10), `EKKN-VBELP` String(6) | QAS 300 | exists; activity type, sales document and item fields | same |
 | `T163K`/`T163I` categories `A`, `F`, `K`, `N`, `P`, `Q`, `W` (plus others) | QAS 300 | meaning of the observed account-assignment category codes | same |
 
-`SAKTO` blank (NOGL) rows stay refused by the allocation build; rows with `SAKTO` and none of
-cost centre, WBS, asset, order or network are conserved as unassigned shares and listed as
-`unassigned_account_line`.
+`SAKTO` blank (NOGL) rows stay refused by the allocation build, except asset lines (`ANLN1`
+nonblank and not all zeros; SAP account assignment category `A` derives the G/L account from
+the asset master, so blank `SAKTO` is legitimate), which are accepted with a blank `gl_account`
+and carried asset fields; rows with `SAKTO` and none of cost centre, WBS, asset, order or
+network are conserved as unassigned shares and listed as `unassigned_account_line`.
 
 ## Cloud Foundry CLI v8 task output shapes (2026-12-17)
 

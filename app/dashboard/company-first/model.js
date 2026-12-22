@@ -41,6 +41,63 @@ export function defaultFormatValue(value) {
   return value === null || value === undefined ? '' : String(value);
 }
 
+// Normalise a formatter result. Formatters may return display text directly or
+// a structured result { text, isoIncluded } so callers can avoid adding an ISO
+// code twice.
+export function formatterResult(result) {
+  if (result && typeof result === 'object') {
+    const raw = result.text ?? result.display ?? result.value ?? '';
+    return {
+      text: raw === null || raw === undefined ? '' : String(raw),
+      isoIncluded: typeof result.isoIncluded === 'boolean' ? result.isoIncluded : undefined,
+    };
+  }
+  return {
+    text: result === null || result === undefined ? '' : String(result),
+    isoIncluded: undefined,
+  };
+}
+
+// True only when `iso` appears as its own code token in display text; a
+// substring such as "EURO" or another currency does not count as shown.
+export function isoTokenShown(text, iso) {
+  const code = typeof iso === 'string' ? iso.trim().toUpperCase() : '';
+  if (!code || typeof text !== 'string' || !text) return false;
+  const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^A-Z0-9])${escaped}(?![A-Z0-9])`).test(text.toUpperCase());
+}
+
+// Resolve one formatted value and whether ISO is already present. `display`
+// always contains the ISO at most once; `isoIncluded` tells aria builders
+// whether the formatter text itself already showed it. Explicit isoIncluded
+// metadata (from the formatter result or caller) is honoured first.
+export function formatterIso(result, iso, { isoIncluded } = {}) {
+  const parsed = formatterResult(result);
+  const code = typeof iso === 'string' ? iso.trim().toUpperCase() : '';
+  if (!code) {
+    return { text: parsed.text, display: parsed.text, iso: '', isoIncluded: false };
+  }
+  const flag = parsed.isoIncluded ?? isoIncluded;
+  const included = flag === true ? true : isoTokenShown(parsed.text, code);
+  return {
+    text: parsed.text,
+    iso: code,
+    isoIncluded: included,
+    display: included ? parsed.text : (parsed.text ? `${parsed.text} ${code}` : code),
+  };
+}
+
+export function formattedWithIso(result, iso, options = {}) {
+  return formatterIso(result, iso, options).display;
+}
+
+// Roving tabindex helper: one chart point is a tab stop; arrows/Home/End move
+// focus and selection among the remaining points.
+export function rovingTabIndex(key, activeKey) {
+  if (activeKey === null || activeKey === undefined) return -1;
+  return String(key) === String(activeKey) ? 0 : -1;
+}
+
 // --- Exact decimal helpers (BigInt only) ------------------------------------
 
 export function decimalAtScale(value, scale) {
@@ -455,19 +512,19 @@ export function cellPresentation(cell, formatValue = defaultFormatValue, { measu
     spoken: '',
   };
   if (info.state === 'ready' || info.state === 'partial' || info.state === 'stale') {
-    const display = format(info.value, { kind: info.kind, iso: info.iso, state: info.state, measure });
+    const display = formatterResult(format(info.value, { kind: info.kind, iso: info.iso, state: info.state, measure })).text;
     const zero = isZeroDecimal(info.value);
     const badge = info.state === 'partial' ? 'Partial' : info.state === 'stale' ? 'Stale' : '';
     return {
       ...base,
       isZero: zero,
       badge,
-      display: display === null || display === undefined ? '' : String(display),
+      display,
       spoken: amountAriaLabel({
         measure,
         exactValue: info.value,
         iso: info.iso,
-        display: typeof display === 'string' ? display : String(info.value),
+        display,
         status: info.state,
         dates: info.source?.coverage,
         hint: info.hint,

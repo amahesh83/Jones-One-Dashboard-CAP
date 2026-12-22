@@ -214,16 +214,18 @@ export const EXAMPLE_KPI_CELL = Object.freeze({
 export const EXAMPLE_KPI_PROPS = Object.freeze({
   title: 'Invoiced (synthetic)',
   measure: 'Invoiced',
-  company: { code: 'SY02', name: 'Synthetic Beta Ltd' },
+  company: { code: 'SY02', permittedName: 'Synthetic Beta Ltd' },
   effectiveDates: '2025-01-01 to 2025-11-30',
   cell: EXAMPLE_KPI_CELL,
 });
 
+// Each panel's `data` is the plain presentation-props object passed to the
+// allowlisted renderer by PanelRenderer. This is synthetic demo/test config.
 export const EXAMPLE_PANELS = Object.freeze([
-  { schema: 1, id: 'cf-example-trend', kind: 'trend', sourceId: 'synthetic-invoiced', data: EXAMPLE_TREND_MODEL },
-  { schema: 1, id: 'cf-example-composition', kind: 'composition', sourceId: 'synthetic-invoiced', data: EXAMPLE_COMPOSITION_MODEL },
-  { schema: 1, id: 'cf-example-ageing', kind: 'ageing', sourceId: 'synthetic-open-commitment', data: EXAMPLE_AGEING_MODEL },
-  { schema: 1, id: 'cf-example-comparison', kind: 'comparison', sourceId: 'synthetic-po-counts', data: EXAMPLE_COMPARISON_MODEL },
+  { schema: 1, id: 'cf-example-trend', kind: 'trend', sourceId: 'synthetic-invoiced', data: { model: EXAMPLE_TREND_MODEL } },
+  { schema: 1, id: 'cf-example-composition', kind: 'composition', sourceId: 'synthetic-invoiced', data: { model: EXAMPLE_COMPOSITION_MODEL } },
+  { schema: 1, id: 'cf-example-ageing', kind: 'ageing', sourceId: 'synthetic-open-commitment', data: { model: EXAMPLE_AGEING_MODEL } },
+  { schema: 1, id: 'cf-example-comparison', kind: 'comparison', sourceId: 'synthetic-po-counts', data: { model: EXAMPLE_COMPARISON_MODEL } },
   {
     schema: 1,
     id: 'cf-example-table',

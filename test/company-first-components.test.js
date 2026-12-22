@@ -26,6 +26,9 @@ import {
   draftValid,
   expansionIds,
   filterCompanies,
+  formattedWithIso,
+  formatterIso,
+  formatterResult,
   lineSegments,
   matchesCompany,
   normalizeCell,
@@ -34,6 +37,7 @@ import {
   permittedCompanyName,
   reportingSummaryLabel,
   ringSegments,
+  rovingTabIndex,
   scopeSummaryLabel,
   seriesBars,
   showXLabel,
@@ -52,6 +56,7 @@ import {
   EXAMPLE_FILTER_APPLIED,
   EXAMPLE_FILTER_DRAFT,
   EXAMPLE_KPI_CELL,
+  EXAMPLE_KPI_PROPS,
   EXAMPLE_PANELS,
   EXAMPLE_TREND_MODEL,
 } from '../app/dashboard/company-first/example-fixture.js';
@@ -448,11 +453,12 @@ function loadPrimitivesForRender() {
     import { StatePanel, KpiWidget, FinancialTable, FilterBar } from './app/dashboard/company-first/primitives.jsx';
     import { TrendChart, CompositionChart, AgeingChart, ComparisonChart } from './app/dashboard/company-first/charts.jsx';
     import { CompanyHierarchy } from './app/dashboard/company-first/company-table.jsx';
-    import { PanelRenderer } from './app/dashboard/company-first/renderers.jsx';
+    import { PanelRenderer, resolvePanelRenderer, panelGate, readPanelData, PANEL_RENDERERS } from './app/dashboard/company-first/renderers.jsx';
     import * as fixtures from './app/dashboard/company-first/example-fixture.js';
     export {
       createElement, renderToStaticMarkup, StatePanel, KpiWidget, FinancialTable, FilterBar,
-      TrendChart, CompositionChart, AgeingChart, ComparisonChart, CompanyHierarchy, PanelRenderer, fixtures,
+      TrendChart, CompositionChart, AgeingChart, ComparisonChart, CompanyHierarchy, PanelRenderer,
+      resolvePanelRenderer, panelGate, readPanelData, PANEL_RENDERERS, fixtures,
     };
   `;
   const built = buildSync({
@@ -556,6 +562,19 @@ test('KpiWidget renders loading, formatted zero, partial and withheld-name state
   }));
   assert.doesNotMatch(unvetted, /Unvetted Secret/);
   assert.match(unvetted, /AA01/);
+
+  // ISO from an injected formatter is not appended a second time in title/aria.
+  const isoFormatter = (value, meta) => `${meta.iso} ${value}`;
+  const isoKpi = render(h(primitives.KpiWidget, {
+    title: 'Invoiced',
+    cell: { state: 'ready', value: '1.00', iso: 'EUR', kind: 'money' },
+    company: { code: 'AA01', permittedName: 'Permitted Alpha' },
+    formatValue: isoFormatter,
+    formatExact: isoFormatter,
+  }));
+  assert.match(isoKpi, /EUR 1\.00/);
+  assert.doesNotMatch(isoKpi, /EUR 1\.00 EUR/);
+  assert.doesNotMatch(isoKpi, /EUR EUR/);
 });
 
 test('FinancialTable renders loading, ready, partial, error and denied states', () => {
@@ -698,6 +717,16 @@ test('synthetic example fixtures are internally consistent and clearly demo-only
     assert.equal(permittedCompanyName(row), row.permittedName);
     assert.equal(authorisedFlagClass(row), row.flagClass ?? '');
   }
+  // KPI fixture carries only a permitted name, never an unvetted `name`.
+  assert.equal(EXAMPLE_KPI_PROPS.company.permittedName, 'Synthetic Beta Ltd');
+  assert.equal(permittedCompanyName(EXAMPLE_KPI_PROPS.company), 'Synthetic Beta Ltd');
+  assert.equal(Object.prototype.hasOwnProperty.call(EXAMPLE_KPI_PROPS.company, 'name'), false);
+  // Every example panel's data is a plain presentation-props object.
+  for (const panel of EXAMPLE_PANELS) {
+    assert.equal(typeof panel.data, 'object');
+    assert.notEqual(panel.data, null);
+    assert.equal(Array.isArray(panel.data), false);
+  }
 });
 
 test('charts render synthetic fixtures and guard unsupported slices and mixed ISOs', () => {
@@ -833,4 +862,208 @@ test('PanelRenderer rejects unknown schema, denied access and unsupported slices
     panel: { schema: 1, kind: 'trend', supported: false, reason: 'Synthetic unsupported slice' },
   }));
   assert.match(unsupported, /Synthetic unsupported slice/);
+});
+
+test('resolvePanelRenderer and panelGate share every rejection and valid resolution', () => {
+  const rejections = [
+    [null, 'unsupported'],
+    ['not-an-object', 'unsupported'],
+    [{}, 'unsupported'],
+    [{ schema: 2, kind: 'trend' }, 'unsupported'],
+    [{ schema: 1, kind: 'trend', access: false }, 'denied'],
+    [{ schema: 1, kind: 'trend', denied: true }, 'denied'],
+    [{ schema: 1, kind: 'unknown' }, 'unsupported'],
+    [{ schema: 1, kind: 'toString' }, 'unsupported'],
+    [{ schema: 1, kind: 'trend', compatible: false }, 'unsupported'],
+    [{ schema: 1, kind: 'trend', sliceSupported: false }, 'unsupported'],
+    [{ schema: 1, kind: 'trend', supported: false }, 'unsupported'],
+  ];
+  for (const [panel, expectedState] of rejections) {
+    assert.equal(primitives.resolvePanelRenderer(panel), null);
+    const gate = primitives.panelGate(panel);
+    assert.equal(gate.ok, false);
+    assert.equal(gate.state, expectedState);
+    const html = render(h(primitives.PanelRenderer, { panel }));
+    assert.match(html, expectedState === 'denied' ? /Access denied/ : /Not supported|Unknown panel schema/);
+  }
+  const valid = [
+    ['table', primitives.CompanyHierarchy],
+    ['trend', primitives.TrendChart],
+    ['composition', primitives.CompositionChart],
+    ['ageing', primitives.AgeingChart],
+    ['comparison', primitives.ComparisonChart],
+    ['kpi', primitives.KpiWidget],
+  ];
+  for (const [kind, component] of valid) {
+    const panel = { schema: 1, kind };
+    assert.equal(primitives.resolvePanelRenderer(panel), component);
+    assert.equal(primitives.panelGate(panel).ok, true);
+    assert.equal(primitives.PANEL_RENDERERS[kind], component);
+  }
+  assert.equal(primitives.panelGate({ schema: 1, kind: 'trend', supported: false, reason: 'Exact reason' }).reason, 'Exact reason');
+  assert.equal(primitives.panelGate({ schema: 1, kind: 'trend', compatible: false, reason: 'Exact compat' }).reason, 'Exact compat');
+});
+
+test('PanelRenderer passes panel.data as props and renders every example panel', () => {
+  const expectations = {
+    'cf-example-trend': [/Invoice trend/, /View exact chart data/, /cf-point/],
+    'cf-example-composition': [/Invoice mix/, /Denominator: 6,430 synthetic invoice lines/, /PO linked/],
+    'cf-example-ageing': [/Commitment ageing/, /Unknown bucket/, /View ageing data/],
+    'cf-example-comparison': [/Synthetic Beta Ltd/, /View comparison data/],
+    'cf-example-table': [/Company breakdown/, /Synthetic Alpha Ltd/, /<table/, /Coverage/],
+    'cf-example-kpi': [/Invoiced \(synthetic\)/, /6513502\.44/, /Partial data/, /Synthetic Beta Ltd/],
+  };
+  for (const panel of fixtures.EXAMPLE_PANELS) {
+    const html = render(h(primitives.PanelRenderer, { panel }));
+    for (const pattern of expectations[panel.id]) {
+      assert.match(html, pattern, `${panel.id} should render its panel.data through ${panel.kind}`);
+    }
+  }
+  // Explicit props override panel.data without mutating frozen config.
+  const trendPanel = fixtures.EXAMPLE_PANELS.find((panel) => panel.kind === 'trend');
+  const overridden = render(h(primitives.PanelRenderer, { panel: trendPanel, formatValue: fmt, formatExact: fmt }));
+  assert.match(overridden, /FMT\(/);
+  assert.equal(trendPanel.data.model.title, 'Invoice trend');
+
+  // Invalid or non-plain data is rejected visibly, never eval'd or spread.
+  for (const badData of ['https://example.invalid', [], 42, new Map()]) {
+    const invalid = render(h(primitives.PanelRenderer, {
+      panel: { schema: 1, kind: 'trend', data: badData },
+    }));
+    assert.match(invalid, /Panel data is not a valid presentation object/);
+  }
+  assert.deepEqual(primitives.readPanelData({ schema: 1, kind: 'trend' }), {});
+  assert.deepEqual(primitives.readPanelData({ schema: 1, kind: 'trend', data: { model: {} } }), { model: {} });
+  assert.equal(primitives.readPanelData({ schema: 1, kind: 'trend', data: 'text' }), null);
+  assert.equal(primitives.readPanelData({ schema: 1, kind: 'trend', data: { constructor: 'x' } }), null);
+});
+
+test('formatterIso avoids duplicate ISO codes, handles structured results and mixed contexts', () => {
+  assert.equal(formattedWithIso('4,307,094.84', 'EUR'), '4,307,094.84 EUR');
+  assert.equal(formattedWithIso('EUR 4,307,094.84', 'EUR'), 'EUR 4,307,094.84');
+  assert.equal(formattedWithIso('4,307,094.84 EUR', 'eur'), '4,307,094.84 EUR');
+  assert.equal(formattedWithIso({ text: '€4,307,094.84', isoIncluded: true }, 'EUR'), '€4,307,094.84');
+  assert.equal(formattedWithIso({ text: '4,307,094.84', isoIncluded: false }, 'EUR'), '4,307,094.84 EUR');
+  assert.equal(formattedWithIso('4,307,094.84', 'EUR', { isoIncluded: true }), '4,307,094.84');
+  assert.equal(formattedWithIso('4,307,094.84', 'EUR', { isoIncluded: false }), '4,307,094.84 EUR');
+  assert.equal(formattedWithIso('EURO 4,307,094.84', 'EUR'), 'EURO 4,307,094.84 EUR');
+  assert.equal(formattedWithIso('USD 4,307,094.84', 'EUR'), 'USD 4,307,094.84 EUR');
+  assert.equal(formattedWithIso('4,307,094.84', ''), '4,307,094.84');
+  assert.equal(formattedWithIso('', 'EUR'), 'EUR');
+  const shown = formatterIso('EUR 10.00', 'eur');
+  assert.equal(shown.isoIncluded, true);
+  assert.equal(shown.display, 'EUR 10.00');
+  const raw = formatterIso('10.00', 'EUR');
+  assert.equal(raw.isoIncluded, false);
+  assert.equal(raw.iso, 'EUR');
+  assert.equal(raw.display, '10.00 EUR');
+  assert.deepEqual(formatterResult({ text: '10.00', isoIncluded: true }), { text: '10.00', isoIncluded: true });
+  assert.deepEqual(formatterResult('10.00'), { text: '10.00', isoIncluded: undefined });
+  assert.equal(rovingTabIndex('a', 'a'), 0);
+  assert.equal(rovingTabIndex('b', 'a'), -1);
+  assert.equal(rovingTabIndex('a', null), -1);
+});
+
+test('TrendChart uses one roving point tab stop and avoids duplicate ISO in single-period text', () => {
+  const pointTags = (html) => html.match(/<button[^>]*data-cf-point="true"[^>]*>/g) || [];
+  const line = render(h(primitives.TrendChart, { model: fixtures.EXAMPLE_TREND_MODEL }));
+  const linePoints = pointTags(line);
+  assert.ok(linePoints.length > 1);
+  assert.equal(linePoints.filter((tag) => /tabindex="0"/.test(tag)).length, 1);
+  assert.equal(linePoints.filter((tag) => /tabindex="-1"/.test(tag)).length, linePoints.length - 1);
+
+  const selected = render(h(primitives.TrendChart, {
+    model: fixtures.EXAMPLE_TREND_MODEL,
+    selectedKey: '2025-07',
+  }));
+  const selectedPoints = pointTags(selected);
+  const tabStop = selectedPoints.filter((tag) => /tabindex="0"/.test(tag));
+  assert.equal(tabStop.length, 1);
+  assert.match(tabStop[0], /aria-pressed="true"/);
+  assert.equal(selectedPoints.filter((tag) => /tabindex="-1"/.test(tag)).length, selectedPoints.length - 1);
+
+  const bars = render(h(primitives.TrendChart, {
+    model: { ...fixtures.EXAMPLE_TREND_MODEL, mode: 'bars' },
+  }));
+  const barPoints = pointTags(bars);
+  assert.ok(barPoints.length > 1);
+  assert.equal(barPoints.filter((tag) => /tabindex="0"/.test(tag)).length, 1);
+  assert.equal(barPoints.filter((tag) => /tabindex="-1"/.test(tag)).length, barPoints.length - 1);
+
+  const singleModel = {
+    state: 'ready',
+    meta: { metric: 'Invoiced', unit: 'EUR', population: 'Synthetic', period: 'Jan 2025', coverage: 'Single period' },
+    rows: [{ key: 'jan', label: 'Jan', value: '12.50', iso: 'EUR' }],
+  };
+  const isoFormatter = (value, meta) => `${meta.iso} ${value}`;
+  const isoRendered = render(h(primitives.TrendChart, {
+    model: singleModel,
+    formatExact: isoFormatter,
+    formatValue: fmt,
+  }));
+  assert.match(isoRendered, /EUR 12\.50/);
+  assert.doesNotMatch(isoRendered, /EUR 12\.50 EUR/);
+  const rawRendered = render(h(primitives.TrendChart, {
+    model: singleModel,
+    formatExact: (value) => `EX(${value})`,
+    formatValue: fmt,
+  }));
+  assert.match(rawRendered, /EX\(12\.50\) EUR/);
+  assert.doesNotMatch(rawRendered, /EX\(12\.50\) EUR EUR/);
+});
+
+test('CompanyHierarchy formats detail ISO once and supports trendRenderer/detailRenderer', () => {
+  const baseRow = fixtures.EXAMPLE_COMPANY_ROWS[0];
+  const withDetail = {
+    ...baseRow,
+    detail: { ...baseRow.detail, trendModel: fixtures.EXAMPLE_TREND_MODEL },
+  };
+  const isoFormatter = (value, meta) => `${meta.iso} ${value}`;
+  const isoHtml = render(h(primitives.CompanyHierarchy, {
+    rows: [withDetail],
+    expanded: new Set(['SY01']),
+    formatValue: isoFormatter,
+    formatExact: isoFormatter,
+  }));
+  assert.match(isoHtml, /EUR 4307094\.84/);
+  assert.doesNotMatch(isoHtml, /EUR 4307094\.84 EUR/);
+  assert.match(isoHtml, /EUR 3300000\.00/);
+  assert.doesNotMatch(isoHtml, /EUR 3300000\.00 EUR/);
+
+  const rawHtml = render(h(primitives.CompanyHierarchy, {
+    rows: [withDetail],
+    expanded: new Set(['SY01']),
+    formatValue: (value) => `V(${value})`,
+    formatExact: (value) => `EX(${value})`,
+  }));
+  assert.match(rawHtml, /EX\(4307094\.84\) EUR/);
+  assert.match(rawHtml, /EX\(3300000\.00\) EUR/);
+  assert.doesNotMatch(rawHtml, /EUR EUR/);
+
+  // Supplied trendRenderer embeds a compact TrendChart in the detail.
+  const withTrend = render(h(primitives.CompanyHierarchy, {
+    rows: [withDetail],
+    expanded: new Set(['SY01']),
+    trendRenderer: (model) => h(primitives.TrendChart, { model, formatValue: fmt, formatExact: fmt }),
+  }));
+  assert.match(withTrend, /cf-detail-trend/);
+  assert.match(withTrend, /aria-label="Trend for SY01 Synthetic Alpha Ltd"/);
+  assert.match(withTrend, /View exact chart data/);
+
+  // Default without renderer stays the supplied KPI summary, no invented trend.
+  const noTrend = render(h(primitives.CompanyHierarchy, {
+    rows: [withDetail],
+    expanded: new Set(['SY01']),
+  }));
+  assert.doesNotMatch(noTrend, /cf-detail-trend/);
+  assert.match(noTrend, /Invoiced in EUR/);
+
+  // detailRenderer replaces the default detail and receives helpers.
+  const custom = render(h(primitives.CompanyHierarchy, {
+    rows: [baseRow],
+    expanded: new Set(['SY01']),
+    detailRenderer: (row, helpers) => h('p', { 'data-cf': 'custom-detail' }, `Custom ${row.code} ${typeof helpers.trendRenderer}`),
+  }));
+  assert.match(custom, /data-cf="custom-detail"/);
+  assert.match(custom, /Custom SY01 undefined/);
 });

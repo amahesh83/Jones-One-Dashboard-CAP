@@ -59,8 +59,6 @@ server first. `PanelRenderer` rejects `schema !== 1`, `access === false` /
 primitives. Never pass unvalidated server HTML; all text is rendered as React
 text (no `dangerouslySetInnerHTML`).
 
-### Money and formatting
-
 ### Flags and unvetted names
 
 The `.cf-flag-*` swatch rules in `styles.js` are additive presentation only.
@@ -72,6 +70,8 @@ unvetted `row.name`; `nameWithheld: true` or `permittedName: null` yields an
 empty name. Tests in `test/company-first-components.test.js` prove no name or
 flag appears without that authorised metadata.
 
+### Money and formatting
+
 Money and counts arrive as exact decimal strings (`"4307094.84"`, `"0.00"`,
 `"727"`). The library never parses money with `Number`, never sums rows, never
 converts currencies and never creates a multi-currency total. Formatting is
@@ -81,6 +81,14 @@ injected:
   formatter here). `meta` includes `{ kind, iso, state, measure }`.
 - `formatExact(decimal, meta)` — exact accessible/table/tooltip text; defaults
   to `formatValue`, which defaults to the verbatim source string.
+- A formatter may return display text or a structured result
+  `{ text, isoIncluded }`. When detail/table/chart code adds an ISO code it
+  uses `formatterIso` / `formattedWithIso` (or an explicit `isoIncluded` prop):
+  the helper checks for an existing ISO token, so `"EUR 1.00"` or
+  `"1.00 EUR"` is never shown as `"EUR 1.00 EUR"`, while `"1.00"` becomes
+  `"1.00 EUR"`. Mixed-context text such as `"EURO 1.00"` or `"USD 1.00"` is
+  not mistaken for an already shown EUR code. Tests cover ISO on/off and mixed
+  context at both helper and rendered-component level.
 
 For screen reader names and expandable breakdowns the components use the raw
 exact decimal string plus ISO, effective dates and state. A `0` / `"0.00"`
@@ -105,7 +113,7 @@ turned into a dash; `empty`, `unpublished`, `denied`, `unsupported`, `error`,
   cells: { invoiced, paid, committed, openCommitment, poCount, coverage },
   detail: { periodLabel, effectivePeriods, status, breakdown: [{ label, value, iso }],
             kpis: [{ label, value, iso, kind }], trend: { label, value, iso },
-            limitation, note, message },
+            trendModel: TrendChartModel, limitation, note, message },
   drill: { /* identifiers only; never raw business values or names in URLs */ } }
 ```
 
@@ -145,6 +153,16 @@ restores prior expansions.
   Supply `detailRenderer(row, helpers)` to replace the default detail. Rows
   with no detail show the supplied message or "No publication for CODE. No
   amount has been assumed" when unpublished.
+- For an approved company trend inside the detail, supply the owner's
+  `TrendChart` model as `row.detail.trendModel` and a `trendRenderer(model,
+  context)` prop (for example a compact wrapper around `TrendChart`). The
+  default detail renders it in a labelled `cf-detail-trend` region; `context`
+  carries `{ row, code, name, periodLabel, formatValue, formatExact }`, and
+  `detailRenderer` helpers include `trendRenderer` too. Without
+  `trendRenderer`, the default stays the supplied `trend` KPI summary: this
+  library never fabricates a monthly series or trend from annual totals, and
+  an unvalidated client-generated trend would be dishonest. Both `trendRenderer`
+  and `detailRenderer` are covered by render tests.
 - No footer totals of any kind. `footnote` and `onCurrencyNotes` are optional
   text/action from the caller.
 - Controlled/uncontrolled: `expanded` + `onToggle`/`onToggleAll`, `query` +
@@ -159,14 +177,16 @@ rows: [{ key, label, value, iso?, status?, country?, company? }], kind: 'money'|
 iso, company, summary?: { value, label?, unit?, iso?, kind?, change? }, mode?, note }`
 
 - Line/Bars toggle (`mode` + `onModeChange`, or internal) without touching any
-  filter props or selection. `selectedKey` + `onSelect` (or internal); arrow
-  keys, Home/End, Enter/Space and pointer select a period. `onReset` runs on
-  Reset, otherwise `onSelect(null)` clears the selection.
-- Single period renders a dot plus the exact value line. Null/invalid values
-  are gaps: the line breaks, no interpolation, no bar; genuine zero is a point
-  at the baseline; negatives render signed and visually distinct (shape/colour +
-  sign in labels/table). Exact value/ISO/status/company/country are in the
-  tooltip, selected-point detail, aria labels and accessible table.
+  filter props or selection. `selectedKey` + `onSelect` (or internal); points
+  use a roving tabindex (one point is a tab stop, arrows/Home/End move focus
+  and selection among points; Enter/Space select; pointer works too). `onReset`
+  runs on Reset, otherwise `onSelect(null)` clears the selection.
+- Single period renders a dot plus the exact value line (ISO added at most
+  once through `formatterIso`). Null/invalid values are gaps: the line breaks,
+  no interpolation, no bar; genuine zero is a point at the baseline; negatives
+  render signed and visually distinct (shape/colour + sign in labels/table).
+  Exact value/ISO/status/company/country are in the tooltip, selected-point
+  detail, aria labels and accessible table.
 - `summary` is displayed only as supplied (never computed client-side).
 - `useChartWidth` observes content width with `ResizeObserver` cleanup; label
   density follows the reference (`showXLabel`). `disposeChart(instance)` is
@@ -240,10 +260,17 @@ trap, Escape return, validation of dates) belong to lane 1C/integration.
 
 `table → CompanyHierarchy`, `trend → TrendChart`, `composition →
 CompositionChart`, `ageing → AgeingChart`, `comparison → ComparisonChart`,
-`kpi → KpiWidget`. The panel config uses `schema: 1`; `PanelRenderer` checks
-schema, access/denied, compatibility/slice support, `supported` and kind.
-Unknown schema/kind renders an `unsupported` state; denied renders `denied`.
-See `example-fixture.js` for a synthetic config example (test/demo only).
+`kpi → KpiWidget`. The panel config uses `schema: 1`. The shared `panelGate`
+(used by both `resolvePanelRenderer` and `PanelRenderer`) rejects unknown
+schema, denied access, unknown kind, incompatible/slice-unsupported and
+`supported: false` identically; `resolvePanelRenderer` returns `null` and
+`PanelRenderer` renders the matching visible state. `panel.data` is the plain
+presentation-props object (for example `{ model }` for charts, `{ rows, mode,
+periodLabel }` for tables) already fetched by the owner; it is validated as a
+plain object, never eval'd and never treated as a URL. Explicit component
+props override `panel.data`. Invalid data renders an unsupported state. See
+`EXAMPLE_PANELS` in `example-fixture.js` (synthetic test/demo config) and the
+PanelRenderer success/rejection render tests.
 
 ## Reference fidelity and deliberate differences
 

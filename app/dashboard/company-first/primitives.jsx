@@ -13,6 +13,7 @@ import {
   currencySummaryLabel,
   defaultFormatValue,
   draftValid,
+  formatterIso,
   normalizeCell,
   normalizeState,
   permittedCompanyName,
@@ -197,16 +198,21 @@ export function KpiWidget({
   const info = normalizeCell(mergedCell);
   const exactFormatter = typeof formatExact === 'function' ? formatExact : defaultFormatValue;
   const dates = effectiveDates ?? info.source?.coverage ?? period;
-  const spokenExact = info.value !== null && info.value !== undefined
-    ? exactFormatter(info.value, { kind: info.kind, iso: info.iso, state: info.state, measure: measure || title || label || '' })
-    : '';
+  const exactState = info.value !== null && info.value !== undefined
+    ? formatterIso(
+      exactFormatter(info.value, { kind: info.kind, iso: info.iso, state: info.state, measure: measure || title || label || '' }),
+      info.iso || iso || '',
+      { isoIncluded: mergedCell.isoIncluded },
+    )
+    : { display: '', text: '', iso: '', isoIncluded: false };
+  const spokenExact = exactState.display;
   const ariaLabel = normalizedReady(info.state)
     ? amountAriaLabel({
       companyCode: company?.code || '',
       companyName: permittedCompanyName(company),
       measure: measure || title || label || '',
-      exactValue: spokenExact,
-      iso: info.iso || iso || '',
+      exactValue: exactState.isoIncluded ? exactState.display : exactState.text,
+      iso: exactState.isoIncluded ? '' : exactState.iso,
       effectiveDates: dates,
       status: info.state,
       country: country || '',
@@ -238,7 +244,7 @@ export function KpiWidget({
   return (
     <div className={`cf-kpi${className ? ` ${className}` : ''}`} aria-labelledby={title ? titleId : undefined}>
       {title ? <p id={titleId} className="cf-kpi-label">{title}</p> : null}
-      <div className="cf-kpi-value" role="group" aria-label={ariaLabel} title={spokenExact ? `${spokenExact}${info.iso ? ` ${info.iso}` : ''}` : undefined}>
+      <div className="cf-kpi-value" role="group" aria-label={ariaLabel} title={spokenExact || undefined}>
         <strong className="cf-num">{presentation.display}</strong>
         {info.iso || unit || label ? <span className="cf-kpi-unit">{unit || label || info.iso}</span> : null}
         {badge ? <span className="cf-badge cf-warn">{badge}</span> : null}

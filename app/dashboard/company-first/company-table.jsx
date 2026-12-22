@@ -11,8 +11,9 @@ import { StatePanel } from './primitives.jsx';
 import {
   amountAriaLabel, applyVisibleExpansion, authorisedFlagClass, canSortMeasure,
   cellPresentation, cellStateClass, companyIso, companyKey, companyToggleLabel,
-  defaultFormatValue, expansionIds, filterCompanies, normalizeCell, normalizeState,
-  permittedCompanyName, safeDomKey, sortCompanyRows, toExpandedSet, visibleExpansionState,
+  defaultFormatValue, expansionIds, filterCompanies, formatterIso, normalizeCell,
+  normalizeState, permittedCompanyName, safeDomKey, sortCompanyRows, toExpandedSet,
+  visibleExpansionState,
 } from './model.js';
 
 const FINANCE_COLUMNS = Object.freeze([
@@ -144,7 +145,8 @@ function MeasureCell({ row, column, code, name, formatValue, formatExact, onRetr
 }
 
 function CompanyDetail({
-  row, code, name, periodLabel, detail, metricColumn, formatExactValue, onFocus, onDrill,
+  row, code, name, periodLabel, detail, metricColumn, formatValue, formatExactValue,
+  trendRenderer, onFocus, onDrill,
 }) {
   const data = detail && typeof detail === 'object' ? detail : {};
   const primary = normalizeCell(row?.cells?.[metricColumn?.key]);
@@ -156,6 +158,16 @@ function CompanyDetail({
   const breakdown = Array.isArray(data.breakdown) ? data.breakdown : [];
   const kpis = Array.isArray(data.kpis) ? data.kpis : [];
   const trend = data.trend && typeof data.trend === 'object' ? data.trend : null;
+  const trendModel = data.trendModel && typeof data.trendModel === 'object' ? data.trendModel : null;
+  const formatItem = (item, fallbackIso = companyIso(row)) => {
+    if (item.value === null || item.value === undefined) return item.stateLabel || 'No value';
+    const iso = item.iso ?? fallbackIso ?? '';
+    return formatterIso(
+      formatExactValue(item.value, { kind: item.kind ?? 'money', iso, measure: item.label }),
+      iso,
+      { isoIncluded: item.isoIncluded ?? data.isoIncluded },
+    ).display;
+  };
   const actions = [];
 
   if (typeof onFocus === 'function') {
@@ -198,39 +210,39 @@ function CompanyDetail({
       {message ? <p className="cf-meta">{message}</p> : null}
       {breakdown.length > 0 ? (
         <div className="cf-breakdown" aria-label={`Breakdown for ${code}${name ? ` ${name}` : ''}`}>
-          {breakdown.map((item, index) => {
-            const iso = item.iso ?? companyIso(row) ?? '';
-            const kind = item.kind ?? 'money';
-            const value = item.value;
-            const display = value !== null && value !== undefined
-              ? formatExactValue(value, { kind, iso, measure: item.label })
-              : (item.stateLabel || 'No value');
-            return (
-              <div key={String(item.key ?? item.label ?? index)}>
-                <span>{item.label ?? ''}</span>
-                <b>{display}{iso ? ` ${iso}` : ''}</b>
-              </div>
-            );
+          {breakdown.map((item, index) => (
+            <div key={String(item.key ?? item.label ?? index)}>
+              <span>{item.label ?? ''}</span>
+              <b>{formatItem(item)}</b>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {trendModel && typeof trendRenderer === 'function' ? (
+        <div
+          className="cf-detail-trend"
+          role="region"
+          aria-label={`Trend for ${code}${name ? ` ${name}` : ''}`}
+        >
+          {trendRenderer(trendModel, {
+            row,
+            code,
+            name,
+            periodLabel: period,
+            formatValue,
+            formatExact: formatExactValue,
           })}
         </div>
       ) : null}
       {items.length > 0 ? (
         <div className="cf-mini">
-          {items.map((item, index) => {
-            const iso = item.iso ?? companyIso(row) ?? '';
-            const kind = item.kind ?? 'money';
-            const value = item.value;
-            const display = value !== null && value !== undefined
-              ? formatExactValue(value, { kind, iso, measure: item.label })
-              : (item.stateLabel || 'No value');
-            return (
-              <div key={String(item.key ?? item.label ?? index)} className="cf-mini-item">
-                <small>{item.label ?? ''}</small>
-                <b>{display}{iso ? ` ${iso}` : ''}</b>
-                {item.detail ? <div className="cf-meta">{item.detail}</div> : null}
-              </div>
-            );
-          })}
+          {items.map((item, index) => (
+            <div key={String(item.key ?? item.label ?? index)} className="cf-mini-item">
+              <small>{item.label ?? ''}</small>
+              <b>{formatItem(item)}</b>
+              {item.detail ? <div className="cf-meta">{item.detail}</div> : null}
+            </div>
+          ))}
         </div>
       ) : null}
       {data.note ? <p className="cf-meta">{data.note}</p> : null}
@@ -261,6 +273,7 @@ export function CompanyHierarchy({
   formatValue = defaultFormatValue,
   formatExact = formatValue,
   detailRenderer,
+  trendRenderer,
   idPrefix = 'cf',
   title,
   subtitle,
@@ -469,6 +482,8 @@ export function CompanyHierarchy({
               detailId: ids.detailId,
               formatValue: format,
               formatExact: formatExactValue,
+              detailRenderer,
+              trendRenderer,
               onFocus,
               onDrill,
               periodLabel,
@@ -537,7 +552,9 @@ export function CompanyHierarchy({
                               periodLabel={periodLabel}
                               detail={row?.detail}
                               metricColumn={measureColumns[0]}
+                              formatValue={format}
                               formatExactValue={formatExactValue}
+                              trendRenderer={trendRenderer}
                               onFocus={onFocus}
                               onDrill={onDrill}
                             />

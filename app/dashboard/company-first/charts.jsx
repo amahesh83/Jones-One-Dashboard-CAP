@@ -11,8 +11,9 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { StatePanel } from './primitives.jsx';
 import {
   barGeometry, chartCaption, compactTickLabel, comparisonGuard,
-  compositionGuard, defaultFormatValue, lineSegments, normalizeState,
-  seriesBars, showXLabel, trendGeometry, trendPointAriaLabel,
+  compositionGuard, defaultFormatValue, formattedWithIso, formatterIso,
+  formatterResult, lineSegments, normalizeState, rovingTabIndex, seriesBars,
+  showXLabel, trendGeometry, trendPointAriaLabel,
 } from './model.js';
 
 const formatFn = (fn) => (typeof fn === 'function' ? fn : defaultFormatValue);
@@ -210,19 +211,23 @@ export function TrendChart({
     : null;
   const showCompanyColumn = Boolean(data.showCompanyColumn || data.company || rows.some((row) => row && row.company));
   const summary = data.summary && typeof data.summary === 'object' ? data.summary : null;
-  const displayExact = (row, value) => formatExactValue(value, {
+  const exactResult = (row, value) => formatExactValue(value, {
     kind: data.kind ?? row?.kind ?? 'money',
     iso: row?.iso ?? data.iso ?? '',
     state: row?.status ?? state,
     measure: metaInfo.metric,
   });
+  const displayExact = (row, value) => formatterResult(exactResult(row, value)).text;
   const pointLabel = (point) => {
     const row = rowsByKey.get(String(point.key)) ?? {};
+    const exact = point.hasValue && row.value !== null && row.value !== undefined
+      ? formatterIso(exactResult(row, row.value), row.iso ?? data.iso ?? '', { isoIncluded: row.isoIncluded ?? data.isoIncluded })
+      : null;
     return trendPointAriaLabel({
       periodLabel: row.label ?? point.label ?? '',
       value: row.value ?? null,
-      display: row.value !== null && row.value !== undefined ? displayExact(row, row.value) : '',
-      iso: row.iso ?? data.iso ?? '',
+      display: exact ? (exact.isoIncluded ? exact.display : exact.text) : '',
+      iso: exact && !exact.isoIncluded ? exact.iso : '',
       unit: metaInfo.unit || data.unit || '',
       status: row.status ?? data.status ?? '',
       country: row.country ?? '',
@@ -310,6 +315,12 @@ export function TrendChart({
   const tooltipText = tooltipPoint && tooltipRow
     ? pointLabel(tooltipPoint)
     : '';
+  const singleRow = single ? rowsByKey.get(String(drawable[0].key)) ?? {} : null;
+  const singleIso = singleRow ? (singleRow.iso ?? data.iso ?? '') : '';
+  const singleExact = single
+    ? formatterIso(exactResult(singleRow, singleRow.value), singleIso, { isoIncluded: singleRow.isoIncluded ?? data.isoIncluded }).display
+    : '';
+  const activePointKey = selectedPoint ? String(selectedPoint.key) : drawableKeys[0];
   const tableRows = geo.points.map((point) => {
     const row = rowsByKey.get(String(point.key)) ?? {};
     return {
@@ -335,7 +346,7 @@ export function TrendChart({
       {summary ? (
         <div className="cf-metric">
           {summary.value !== null && summary.value !== undefined ? (
-            <strong className="cf-num">{format(summary.value, { kind: summary.kind ?? data.kind ?? 'money', iso: summary.iso ?? data.iso ?? '', measure: metaInfo.metric })}</strong>
+            <strong className="cf-num">{formatterResult(format(summary.value, { kind: summary.kind ?? data.kind ?? 'money', iso: summary.iso ?? data.iso ?? '', measure: metaInfo.metric })).text}</strong>
           ) : null}
           {summary.label || summary.unit ? <span className="cf-muted">{summary.label || summary.unit}</span> : null}
           {summary.change ? <span className="cf-badge cf-tag">{summary.change}</span> : null}
@@ -391,6 +402,7 @@ export function TrendChart({
                   style={{ left: `${point.x}%`, top: `${point.y}%` }}
                   aria-label={pointLabel(point)}
                   aria-pressed={Boolean(selectedNow)}
+                  tabIndex={rovingTabIndex(point.key, activePointKey)}
                   title={row.label ?? point.label ?? ''}
                   onClick={() => selectPoint(point.key)}
                   onMouseEnter={() => setHoverKey(String(point.key))}
@@ -423,6 +435,7 @@ export function TrendChart({
                   }}
                   aria-label={pointLabel(point)}
                   aria-pressed={Boolean(selectedNow)}
+                  tabIndex={rovingTabIndex(bar.key, activePointKey)}
                   title={row.label ?? bar.label ?? ''}
                   onClick={() => selectPoint(bar.key)}
                   onMouseEnter={() => setHoverKey(String(bar.key))}
@@ -458,8 +471,7 @@ export function TrendChart({
         </div>
         {single ? (
           <p className="cf-single-observation">
-            Single period · {rowsByKey.get(String(drawable[0].key))?.label ?? drawable[0].label} ·{' '}
-            {displayExact(rowsByKey.get(String(drawable[0].key)) ?? {}, rowsByKey.get(String(drawable[0].key))?.value)} {rowsByKey.get(String(drawable[0].key))?.iso ?? data.iso ?? ''}
+            Single period · {singleRow?.label ?? drawable[0].label} ·{' '}{singleExact}
           </p>
         ) : null}
         {selectedPoint ? (
@@ -554,7 +566,7 @@ export function CompositionChart({
     ...guard.segments.map((segment) => ({
       key: String(segment.key),
       category: segment.label,
-      exact: formatExactValue(segment.value, { kind: data.kind ?? 'count', measure: metaInfo.metric }),
+      exact: formatterResult(formatExactValue(segment.value, { kind: data.kind ?? 'count', measure: metaInfo.metric })).text,
       share: `${segment.shareLabel}%`,
       included: 'Included in share',
     })),
@@ -562,7 +574,7 @@ export function CompositionChart({
       key: `note-${String(part.key ?? part.label)}`,
       category: part.label,
       exact: part.value !== null && part.value !== undefined
-        ? formatExactValue(part.value, { kind: data.kind ?? 'count', measure: metaInfo.metric })
+        ? formatterResult(formatExactValue(part.value, { kind: data.kind ?? 'count', measure: metaInfo.metric })).text
         : 'No value',
       share: 'Not in share',
       included: part.kind === 'unresolved' ? 'Unresolved' : 'Excluded',
@@ -570,12 +582,16 @@ export function CompositionChart({
   ];
   const legend = guard.segments.map((segment, index) => {
     const part = guard.segments[index];
-    const exact = formatExactValue(part.value, { kind: data.kind ?? 'count', iso: data.iso ?? '', measure: metaInfo.metric });
-    const aria = `${part.label}: ${exact}${data.iso ? ` ${data.iso}` : ''}, ${part.shareLabel}% of ${data.denominatorLabel || 'denominator'}`;
+    const exact = formattedWithIso(
+      formatExactValue(part.value, { kind: data.kind ?? 'count', iso: data.iso ?? '', measure: metaInfo.metric }),
+      data.iso ?? '',
+      { isoIncluded: data.isoIncluded },
+    );
+    const aria = `${part.label}: ${exact}, ${part.shareLabel}% of ${data.denominatorLabel || 'denominator'}`;
     const content = (
       <>
         <small><span className={`cf-dot${index === 1 ? ' cf-c2' : index > 1 ? ' cf-c3' : ''}`} aria-hidden="true" /> {part.label}</small>
-        <b>{format(part.value, { kind: data.kind ?? 'count', iso: data.iso ?? '', measure: metaInfo.metric })} ›</b>
+        <b>{formatterResult(format(part.value, { kind: data.kind ?? 'count', iso: data.iso ?? '', measure: metaInfo.metric })).text} ›</b>
       </>
     );
     const isSelected = selectedKey !== undefined && selectedKey !== null && String(selectedKey) === String(part.key);
@@ -639,7 +655,7 @@ export function CompositionChart({
         <p className="cf-meta">
           {data.denominatorLabel
             ? `Denominator: ${data.denominatorLabel}`
-            : `Denominator: ${formatExactValue(data.denominator, { kind: data.kind ?? 'count', measure: metaInfo.metric })}`}
+            : `Denominator: ${formatterResult(formatExactValue(data.denominator, { kind: data.kind ?? 'count', measure: metaInfo.metric })).text}`}
         </p>
         {guard.excluded.length > 0 ? (
           <div className="cf-excluded">
@@ -683,16 +699,22 @@ function HorizontalBars({
       {geo.map((bar, index) => {
         const row = rows[index] ?? {};
         const fraction = bar.hasValue ? Math.max(0, Math.min(100, bar.fraction)) : 0;
-        const exact = bar.hasValue
-          ? formatExactValue(row.value, { kind: row.kind ?? dataKind, iso: row.iso ?? isoDefault, measure: data.metric })
+        const rowIso = row.iso ?? isoDefault ?? '';
+        const exactResult = bar.hasValue
+          ? formatExactValue(row.value, { kind: row.kind ?? dataKind, iso: rowIso, measure: data.metric })
           : '';
+        const exact = bar.hasValue
+          ? formatterIso(exactResult, rowIso, { isoIncluded: row.isoIncluded ?? data.isoIncluded })
+          : null;
         const visible = bar.hasValue
-          ? format(row.value, { kind: row.kind ?? dataKind, iso: row.iso ?? isoDefault, measure: data.metric })
+          ? formatterResult(format(row.value, { kind: row.kind ?? dataKind, iso: rowIso, measure: data.metric })).text
           : (row.stateLabel || 'No data');
         const aria = chartRowAria({
           label: row.label ?? bar.label ?? '',
-          exact: bar.hasValue ? exact : visible,
-          iso: row.iso ?? isoDefault ?? '',
+          exact: bar.hasValue
+            ? (exact.isoIncluded ? exact.display : exact.text)
+            : visible,
+          iso: bar.hasValue && !exact.isoIncluded ? exact.iso : '',
           status: row.status || '',
           detail: row.detail || '',
           unit: data.unit || '',
@@ -738,11 +760,14 @@ function HorizontalBars({
         ]}
         rows={geo.map((bar, index) => {
           const row = rows[index] ?? {};
+          const rowIso = row.iso ?? isoDefault ?? '';
           return {
             key: String(row.key ?? bar.key),
             label: row.label ?? bar.label ?? '',
-            exact: bar.hasValue ? formatExactValue(row.value, { kind: row.kind ?? dataKind, iso: row.iso ?? isoDefault, measure: data.metric }) : 'No data',
-            iso: row.iso ?? isoDefault ?? '',
+            exact: bar.hasValue
+              ? formatterResult(formatExactValue(row.value, { kind: row.kind ?? dataKind, iso: rowIso, measure: data.metric })).text
+              : 'No data',
+            iso: rowIso,
             status: row.status || row.stateLabel || (bar.hasValue ? 'ready' : 'missing'),
           };
         })}

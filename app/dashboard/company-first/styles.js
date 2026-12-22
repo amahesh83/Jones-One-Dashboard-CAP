@@ -258,6 +258,8 @@ export default `
 .jo-cf .cf-child td { padding: 0; white-space: normal; text-align: left; }
 .jo-cf .cf-inside { border-left: 3px solid var(--cf-accent); padding: 17px 24px 20px 55px; background: var(--cf-inside); }
 .jo-cf .cf-inside-head { flex-wrap: wrap; }
+.jo-cf .cf-detail-trend { margin-top: 14px; min-width: 0; }
+.jo-cf .cf-detail-trend .cf-panel { box-shadow: none; }
 .jo-cf .cf-mini { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .jo-cf .cf-mini button, .jo-cf .cf-mini .cf-mini-item { display: block; text-align: left; padding: 14px 16px; border: 1px solid var(--cf-line); border-radius: 9px; background: var(--cf-paper); font-weight: 600; min-width: 0; }
 .jo-cf .cf-mini button:hover { background: var(--cf-tint); }

@@ -58,7 +58,7 @@ export function timingValueProps(value, { kind = 'count', label, status, company
     }
     return {
       value: null,
-      role: kind === 'days' ? 'quantity' : 'count',
+      role: 'count',
       state: noData ? 'no-activity' : 'null',
       reason: noData ? 'No value was published for this row; this is not zero.' : 'No value was returned for this cell.',
       label,

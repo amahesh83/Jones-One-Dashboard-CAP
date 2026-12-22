@@ -36,6 +36,7 @@ export const REPORT_QUESTIONS = {
   'supplier-po-counts': 'Which suppliers receive the most orders?',
   'invoiced-by-company': 'How much was invoiced in each company?',
   'fiscal-trend': 'How did spend change through the year?',
+  allocation: 'Which account assignments receive each planned order?',
 };
 
 export const AREAS = [
@@ -162,7 +163,7 @@ export const AREAS = [
     question: 'How much was invoiced in each company, and how did spend change through the year?',
     dateBasis: 'Invoiced by company applies the dashboard date range to invoice posting date; Fiscal Trend uses company fiscal periods and service publication (periods 1–12 follow the company calendar, special periods 13–16 have no dates).',
     order: 5,
-    reportIds: ['invoiced-by-company', 'fiscal-trend'],
+    reportIds: ['invoiced-by-company', 'fiscal-trend', 'allocation'],
     reads: [
       { call: 'invoiced-summary', label: 'Invoiced summary (invoiced/summary)' },
       { call: 'fiscal-periods', label: 'Fiscal periods (fiscal-periods/Periods)' },
@@ -179,13 +180,6 @@ export const AREAS = [
         title: 'Invoiced by month and monthly average',
         status: 'unavailable',
         reason: 'Unavailable: calendar-month invoiced totals and a contract-approved monthly average are not published. Fiscal Trend publishes fiscal-period totals only; special periods 13–16 stay separate and are never drawn as calendar months.',
-      },
-      {
-        id: 'allocation',
-        title: 'Allocation',
-        status: 'upcoming',
-        reason: 'An AllocationService read service and an Allocation report page are not published yet; the allocation measure is synthetic only and its SAP EKKN mapping is not certified.',
-        owner: 'owner assignment pending',
       },
     ],
   },

@@ -695,7 +695,7 @@ test('Suppliers distinguishes no matching rows, a narrow date range and unpublis
     .getByRole('button', { name: 'S001 · V001: 4 POs. Open the Suppliers by PO count report.' })).toBeVisible();
 });
 
-test('Group finance shows currency chips, separated basis charts, fiscal trend, Group EUR unavailable and Allocation upcoming', async ({ page }) => {
+test('Group finance shows currency chips, separated basis charts, fiscal trend, Group EUR unavailable and the Allocation report link', async ({ page }) => {
   const record = await routes(page);
   await openArea(page, 'group-finance');
   await expect(page.getByRole('heading', { level: 1, name: 'Group finance' })).toBeVisible();
@@ -762,16 +762,12 @@ test('Group finance shows currency chips, separated basis charts, fiscal trend, 
   await expect(eur.getByText('1200.00')).toHaveCount(0);
   await expect(eur.getByText(/EUR\s*-?\d/)).toHaveCount(0);
 
-  const allocation = page.getByRole('group', { name: 'Allocation: Upcoming' });
-  await expect(allocation.getByRole('heading', { name: 'Allocation' })).toBeVisible();
-  await expect(allocation.getByText('Upcoming', { exact: true })).toBeVisible();
-  await expect(allocation).toContainText('AllocationService read service and an Allocation report page are not published yet');
-  await expect(allocation).toContainText('owner assignment pending');
-  await expect(allocation.getByRole('button', { name: /Open upcoming destination/ })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Allocation: Upcoming' })).toHaveCount(0);
 
   const reports = page.getByRole('region', { name: 'Group finance reports' });
   await expect(reports.getByRole('button', { name: 'Open Invoiced by company report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Fiscal Trend report' })).toBeVisible();
+  await expect(reports.getByRole('button', { name: 'Open Allocation report' })).toBeVisible();
   await documentChart.getByRole('button', { name: 'S001 · PO: 1200.00 BHD. Open the Invoiced by company report.' }).click();
   await expect(page).toHaveURL(/#\/report\/invoiced-by-company/);
   await expect(page.locator('.scope-summary')).toContainText('S001');

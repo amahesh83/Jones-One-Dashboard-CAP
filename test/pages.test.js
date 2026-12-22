@@ -64,6 +64,7 @@ const EXPECTED_PAGES = {
   'supplier-po-counts': { area: 'suppliers', kind: 'report' },
   'fiscal-trend': { area: 'group-finance', kind: 'report' },
   'invoiced-by-company': { area: 'group-finance', kind: 'report' },
+  allocation: { area: 'group-finance', kind: 'report' },
   information: { area: null, kind: 'reference' },
   'data-feeds': { area: null, kind: 'admin' },
   snapshots: { area: null, kind: 'admin' },

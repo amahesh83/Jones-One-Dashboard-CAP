@@ -1,6 +1,6 @@
 # Planned allocation and saved account scopes (B5, B12)
 
-Status: **synthetic calculation plus EKKN account-assignment mapping evidence (QAS client 300, 22 Dec 2026); reference rounding and saved-scope grammar are proposed, not approved for live use; no SAP amount reconciliation yet.**
+Status: **synthetic calculation, read-only OData service and Allocation dashboard report plus EKKN account-assignment mapping evidence (QAS client 300, 22 Dec 2026); owner accepted Option A for non-positive shares and EKKN unassigned lines; reference rounding and saved-scope grammar remain proposed, not approved for live use; no SAP amount reconciliation yet.**
 
 ## Definition
 
@@ -83,6 +83,10 @@ share; a **positive weight that rounds to `0.00`** (such as `1` share of `0.01` 
 positive-weight rounding, not a zero share; a **negative signed PO amount** with positive shares keeps the
 pinned reference half-even/remainder behavior (individual sign flip remains proposed only); a **zero
 signed amount** with positive shares yields zero amounts as today.
+
+## Read service and dashboard report
+
+`AllocationService` (`srv/allocation-service.cds`/`.ts`) exposes read-only `Coverage`, `Groups` and `Lines` projections of the published `jod.mart.Allocation*` views plus `summary(companies)` totals per company, basis and currency and `filterOptions(companies)` distinct scoped filter values from every published group. Company scope, live-version pinning, shared read guards and audit apply on every read; amounts are exact decimal strings and totals are never combined across currencies, bases or companies. Exports are capped at 5,000 rows. The `#/report/allocation` page shows coverage, summary totals, groups, share lines with assignment fields and data-quality notes. This service and screen are read-only; no SAP write path exists and saved scope documents are not applied by the service.
 
 ## Parity and evidence
 

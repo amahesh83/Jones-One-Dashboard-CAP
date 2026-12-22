@@ -52,6 +52,7 @@ export const REPORT_DEFINITIONS = {
   'supplier-po-counts': 'Distinct ordered purchase orders counted separately for each company, supplier and currency.',
   'fiscal-trend': 'Invoiced amounts assigned to each company fiscal period by its own fiscal calendar, with currencies compared separately and missing prior periods left unknown.',
   'invoiced-by-company': 'Invoiced totals for each company from the invoiced summary, one bar set per currency with PO and No PO origins kept separate.',
+  allocation: 'Selected planned purchase order line amounts split across their planned account lines once, with exact shares, assignment keys and unassigned rows kept visible.',
 };
 
 // The decision question shown beside each report in All reports and My favourites. Wording
@@ -74,6 +75,7 @@ export const REPORT_QUESTIONS = {
   'supplier-po-counts': 'Which suppliers receive the most orders?',
   'invoiced-by-company': 'How much was invoiced in each company?',
   'fiscal-trend': 'How did spend change through the year?',
+  allocation: 'Which account assignments receive each planned order?',
 };
 
 // Approved order inside each area (brief section 7). Unknown ids sort after known ones by
@@ -83,7 +85,7 @@ export const REPORT_ORDER = {
   payables: ['invoiced', 'payables-ageing', 'invoice-timing', 'paid'],
   projects: ['down-payment-summary', 'dpc-chain-list'],
   suppliers: ['supplier-classes', 'supplier-po-counts'],
-  'group-finance': ['invoiced-by-company', 'fiscal-trend'],
+  'group-finance': ['invoiced-by-company', 'fiscal-trend', 'allocation'],
 };
 
 // Upcoming parent group -> library area id. Groups absent from this map (operations and

@@ -175,6 +175,15 @@ export const REPORT_NOTES = {
       asOf: 'Published data version; the summary returns covered_from and covered_to for the covered posting dates.',
     },
   },
+  allocation: {
+    definition: 'Selected planned purchase order line amounts split across their planned account lines once, with exact shares, assignment keys and unassigned rows kept visible.',
+    calculation: {
+      valuation: 'Published shares are exact decimal strings from the allocation build; each line amount is split once in proportion to positive account-line shares using half-even rounding at the currency precision, with any remainder assigned to the largest share (first account line on a tie). Companies, bases and currencies stay separate and no total is combined across them.',
+      exclusions: 'A line with no account lines is published once as an unassigned row carrying its full amount; a G/L account line with no account-assignment object is conserved with blank assignment keys and counted as the unassigned_account_line exception; a line without a G/L account is refused before publication. Account lines with zero or negative chosen weights are refused under the accepted Option A strict rule.',
+      dateRule: 'No date dimension: allocation shares come from the planned purchase order lines and the dashboard date range is not applied.',
+      asOf: 'Published data version only; the allocation views have no as-of date or covered date range.',
+    },
+  },
   information: {
     definition: 'Measure definitions, worked examples and the currency policy: how each figure is counted and what the app does with currencies today.',
     calculation: {

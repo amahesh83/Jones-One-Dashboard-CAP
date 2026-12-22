@@ -22,6 +22,7 @@
 // marks a name, which is left out of the file unless the user's role may see names (scope.ts).
 import { Readable } from 'node:stream';
 import cds from '@sap/cds';
+import { accessMode, heldCompanies, roleOf, rolesFor } from './access.ts';
 import { recordExport } from './audit.ts';
 import { toCsv, toXlsx, type Kind, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
@@ -154,6 +155,21 @@ export function noStore(): void {
   res.setHeader('Expires', '0');
 }
 
+// Access is read again once the file is built, just before it is recorded and sent: a company, the account or a
+// role taken away while the rows were being read refuses the whole export. It is never narrowed instead, as a
+// smaller file would pass for the one asked for. Access added in the meantime changes nothing.
+async function checkStillAllowed(db: any, user: any, companies: string[]): Promise<void> {
+  const held = await heldCompanies(db, user.id);
+  let lost = !companies.every((code) => held.includes(code));
+  // In table mode the request's roles came from the access table when it arrived, so they are read again too.
+  if (accessMode() === 'table' && !user._is_privileged) {
+    const now = rolesFor(await roleOf(db, user.id));
+    // rolesFor('admin') lists every role there is.
+    lost ||= !now.length || rolesFor('admin').some((role) => user.is(role) && !now.includes(role));
+  }
+  if (lost) refuse(403, 'Your access changed while the export was being prepared; no file was made');
+}
+
 export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string }) {
   // The rows are read straight from the table, so the only role check is the calling service's own: it may
   // export its own entities and no other's.
@@ -250,6 +266,7 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
     ],
   };
   const file = format === 'csv' ? toCsv(sheet) : toXlsx(sheet);
+  await checkStillAllowed(db, user, companies);
   // If this fails, the request fails and no file is sent.
   // The full name: two services may each have an entity called Rows.
   await recordExport(db, user.id, entityName,

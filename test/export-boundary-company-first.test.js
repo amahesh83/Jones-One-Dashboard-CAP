@@ -9,9 +9,9 @@ import cds from '@sap/cds';
 import { buildAllocation } from '../srv/core-allocation.ts';
 import { publishAllocation as publishAllocationVersion, stageAllocation } from '../srv/allocation-publish.ts';
 import { exportRows } from '../srv/export.ts';
-import { grant, startServer } from './server.js';
+import { addUser, grant, startServer } from './server.js';
 
-const { SELECT, INSERT, DELETE } = cds.ql;
+const { SELECT, INSERT, UPDATE, DELETE } = cds.ql;
 
 function parseCsv(text) {
   assert.ok(text.startsWith('\uFEFF'), 'UTF-8 BOM');
@@ -474,9 +474,129 @@ test('a publish during export cannot mix versions; stale failure cannot overwrit
     'the stale failure leaves no audit row and no overwrite');
 });
 
-test('mid-export company scope revocation after the scope read fails closed', {
-  todo: 'Unmet (tracked as issue #408; filed by platform owner from PR #405): exportRows reads chosenCompanies once at request start (srv/export.ts:170) and does not re-check after the bounded row read, so a grant removed mid-request still yields a file (reproduced in this run). Pre-scope revocation is covered by the test below.',
-}, () => {});
+// A database that runs `change` once, just after the first read of `table` has answered: access changing while
+// the export is under way. `jod.access.UserCompanies` is the scope read; `jod.raw.TCURX` is read after the rows.
+function changingAfter(db, table, change) {
+  const seen = { changed: false };
+  const wrapped = Object.assign(Object.create(db), {
+    run: async (query) => {
+      const result = await db.run(query);
+      if (!seen.changed && query?.SELECT?.from?.ref?.[0] === table) {
+        seen.changed = true;
+        await change();
+      }
+      return result;
+    },
+  });
+  return { wrapped, seen };
+}
+
+// Runs one export over OData with that change in the middle of it.
+async function exportDuring(app, user, path, table, change) {
+  const { wrapped, seen } = changingAfter(app.db, table, change);
+  cds.db = wrapped;
+  try {
+    const response = await app.call(user, path);
+    assert.equal(seen.changed, true, `the change after ${table} ran`);
+    return response;
+  } finally {
+    cds.db = app.db;
+  }
+}
+
+function assertNoFile(response, label) {
+  assert.equal(response.status, 403, `${label}: ${JSON.stringify(response.body)}`);
+  assert.match(response.body.error?.message ?? '', /access changed/, label);
+  assert.equal(response.headers.get('content-disposition'), null, `${label}: no file`);
+  assert.equal(response.bytes.includes(Buffer.from('company_code')), false, `${label}: no partial CSV`);
+  assert.notEqual(response.bytes.subarray(0, 2).toString('latin1'), 'PK', `${label}: no XLSX archive`);
+}
+
+const twoCompanies = () => {
+  const lines = ['C001', 'C002'].map((company_code) => ({
+    company_code, document_key: 'P1', line_key: '10', basis: 'DOCUMENT', currency: 'EUR', amount: '12.34', category: 'PO',
+  }));
+  return {
+    lines,
+    accounts: lines.map((line) => account(line)),
+    companies: lines.map(({ company_code }) => ({ company_code, source_line_count: 1, account_row_count: 1 })),
+    totals: lines.map(({ company_code }) =>
+      ({ company_code, period: 'ALL', basis: 'DOCUMENT', currency: 'EUR', lines: 1, total: '12.34' })),
+  };
+};
+
+test('mid-export company scope revocation after the scope read fails closed', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const { db } = app;
+  const { version } = await publishFixture(db, twoCompanies());
+  const path = (companies, format = 'csv') =>
+    `allocation/exportLines(companies='${companies}',format='${format}',expected_version=${version})`;
+  const regrant = async (...companies) => {
+    await db.run(DELETE.from('jod.access.UserCompanies').where({ user_id: 'viewer' }));
+    await grant(db, 'viewer', ...companies);
+  };
+  const revoke = (company_code) => () =>
+    db.run(DELETE.from('jod.access.UserCompanies').where({ user_id: 'viewer', company_code }));
+  await clearExportEvents(db);
+
+  // Refused whole, whether the grant goes right after the scope read or after the rows have been read, and an
+  // `all` request is never quietly narrowed to what is left.
+  for (const table of ['jod.access.UserCompanies', 'jod.raw.TCURX']) {
+    for (const [companies, format] of [['all', 'csv'], ['all', 'xlsx'], ['C001,C002', 'csv'], ['C002', 'xlsx']]) {
+      await regrant('C001', 'C002');
+      const response = await exportDuring(app, 'viewer', path(companies, format), table, revoke('C002'));
+      assertNoFile(response, `${companies} ${format} after ${table}`);
+    }
+  }
+  await regrant('C001', 'C002');
+  const everything = await exportDuring(app, 'viewer', path('all'), 'jod.raw.TCURX',
+    () => db.run(DELETE.from('jod.access.UserCompanies').where({ user_id: 'viewer' })));
+  assertNoFile(everything, 'every grant removed');
+  assert.equal((await exportEvents(db)).length, 0, 'a refused export writes no audit row');
+
+  // What does not take away anything in the file does not refuse it.
+  await regrant('C001', 'C002');
+  const other = await exportDuring(app, 'viewer', path('C001'), 'jod.raw.TCURX', revoke('C002'));
+  assert.equal(other.status, 200, JSON.stringify(other.body));
+  assert.equal(parseCsv(other.bytes.toString('utf8')).notes.get('companies'), 'C001');
+  await regrant('C001', 'C002');
+  const added = await exportDuring(app, 'viewer', path('all'), 'jod.raw.TCURX', () => grant(db, 'viewer', 'C003'));
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  assert.equal(parseCsv(added.bytes.toString('utf8')).notes.get('companies'), 'C001 C002');
+  assert.equal((await exportEvents(db)).length, 2);
+});
+
+test('table mode: the account or a role taken away mid-export fails closed', async (t) => {
+  // The mocked sign-ins are those of this file's first server; in table mode the roles they claim are ignored.
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } }, { access: 'table' });
+  t.after(app.stop);
+  const { db } = app;
+  const { version } = await publishFixture(db, twoCompanies());
+  await grant(db, 'viewer', 'C001', 'C002');
+  await addUser(db, 'viewer', 'admin');
+  const path = `allocation/exportLines(companies='all',format='csv',expected_version=${version})`;
+  const access = (entry) => () => db.run(UPDATE('jod.access.AppUsers').set(entry).where({ user_id: 'viewer' }));
+  await clearExportEvents(db);
+
+  for (const [label, change] of [
+    ['disabled', access({ enabled: false })],
+    ['removed', () => db.run(DELETE.from('jod.access.AppUsers').where({ user_id: 'viewer' }))],
+    // The file was built with company names, which a viewer may not see.
+    ['admin made a viewer', access({ role: 'viewer' })],
+  ]) {
+    await db.run(DELETE.from('jod.access.AppUsers').where({ user_id: 'viewer' }));
+    await addUser(db, 'viewer', 'admin');
+    assertNoFile(await exportDuring(app, 'viewer', path, 'jod.raw.TCURX', change), label);
+  }
+  assert.equal((await exportEvents(db)).length, 0, 'a refused export writes no audit row');
+
+  await access({ role: 'viewer' })();
+  const raised = await exportDuring(app, 'viewer', path, 'jod.raw.TCURX', access({ role: 'admin' }));
+  assert.equal(raised.status, 200, JSON.stringify(raised.body));
+  assert.equal(parseCsv(raised.bytes.toString('utf8')).notes.get('company_names'), 'withheld');
+  assert.equal((await exportEvents(db)).length, 1);
+});
 
 test('revocation that lands while an export request is waiting before its scope read fails closed with no file or audit', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });

@@ -514,7 +514,11 @@ test('Saving Numbers & Currency leaves theme, menu, header, chart, spacing and a
     .getByRole('button', { name: 'Compact', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('Corrupt stored preferences do not crash Settings and leave defaults visible and the payload untouched', async ({ page }) => {
+test('Unscoped mount ignores an unreachable corrupt scoped key, shows defaults and leaves the payload untouched', async ({ page }) => {
+  // main.jsx does not pass a user/workspace scope yet, so this mounted card
+  // never reads the scoped key: a corrupt payload cannot leak, crash or be
+  // overwritten here, and defaults stay visible. The real scoped corrupt
+  // fallback is asserted in test/settings-numbers-ui.test.js.
   await mockSettingsRoutes(page);
   const key = 'jod-number-format:v1:jod-dev.example.test:alice%40example.test';
   await page.addInitScript((storageKey) => {
@@ -527,13 +531,15 @@ test('Corrupt stored preferences do not crash Settings and leave defaults visibl
   await expect(card.getByRole('combobox', { name: 'Grouping', exact: true })).toHaveValue('comma');
   await expect(card.getByRole('combobox', { name: 'Decimal places', exact: true })).toHaveValue('2');
   await expectPreviewDefaults(card);
-  // The corrupt payload was not overwritten merely by opening the page.
+  // Neither opening nor saving in the unscoped mount rewrites the key.
+  await card.getByRole('combobox', { name: 'Grouping', exact: true }).selectOption('indian');
+  await expect(outputFor(card, 'Positive amount · AED')).toHaveText('AED 43,07,094.84');
+  await card.getByRole('button', { name: 'Save number format', exact: true }).click();
+  await expect(statusFor(card))
+    .toHaveText('Applied in this tab. Sign-in and workspace scope are needed before this device can store it.');
   expect(await page.evaluate(
     (storageKey) => globalThis.localStorage.getItem(storageKey), key,
   )).toBe('{not json');
-  // The preview still works from defaults.
-  await card.getByRole('combobox', { name: 'Grouping', exact: true }).selectOption('indian');
-  await expect(outputFor(card, 'Positive amount · AED')).toHaveText('AED 43,07,094.84');
 });
 
 test('Blocked browser storage still renders Numbers & Currency defaults and an in-tab preview', async ({ page }) => {

@@ -205,6 +205,7 @@ test('acceptance examples and preview samples match the approved Numbers & Curre
   // Acceptance examples from 03-REPORTS-AND-NUMBERS.md.
   assert.equal(formatAmount('4307094.84').text, '4,307,094.84');
   assert.equal(formatAmount('4307094.84', { grouping: 'point' }).text, '4.307.094,84');
+  assert.equal(formatAmount('100100100').text, '100,100,100.00');
   assert.equal(formatAmount('-155245.800000').text, '(155,245.80)');
   assert.equal(formatAmount('-155245.800000', { negativeStyle: 'minus' }).text, '-155,245.80');
   const carry = formatAmount('999.999');

@@ -103,6 +103,33 @@ a.admin-home-result:hover {
   font-size: .8rem;
   font-weight: 650;
 }
+.admin-home-result-secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 4px;
+  color: var(--ad-blue, #295adc);
+  font-size: .84rem;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.admin-home-rules-search {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--ad-line, #e1e7f0);
+  border-radius: 10px;
+  background: var(--ad-paper, #ffffff);
+  color: var(--ad-blue, #295adc);
+  font-size: .88rem;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
 .admin-home-empty {
   margin: 0;
   padding: 12px 14px;
@@ -175,10 +202,26 @@ a.admin-home-card:hover {
   line-height: 1.5;
 }
 .admin-home-card-action {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 44px;
   padding-top: 2px;
   color: var(--ad-blue, #295adc);
   font-size: .88rem;
   font-weight: 680;
+}
+a.admin-home-card-action { text-decoration: underline; text-underline-offset: 2px; }
+.admin-home-card-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 44px;
+  color: var(--ad-blue, #295adc);
+  font-size: .84rem;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .admin-home-card-included {
   display: grid;
@@ -236,6 +279,9 @@ a.admin-home-card:hover {
   .admin-home .btn,
   .admin-home-card,
   .admin-home-result,
+  .admin-home-result-secondary,
+  .admin-home-rules-search,
+  .admin-home-card-secondary,
   .admin-home-later .admin-hub-list button { transition: none !important; }
 }
 `;

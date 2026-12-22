@@ -306,7 +306,7 @@ const adminStyles = `
 }
 `;
 
-const ADMIN_ORDER = ['data-feeds', 'snapshots', 'admin-settings', 'users-access'];
+const ADMIN_ORDER = ['admin-rules', 'data-feeds', 'snapshots', 'admin-settings', 'users-access'];
 
 export default function AdminHub({ pageId, pagesById, roles, accessError = null, comingLater = [], onNavigate }) {
   const loading = !accessError && !Array.isArray(roles);

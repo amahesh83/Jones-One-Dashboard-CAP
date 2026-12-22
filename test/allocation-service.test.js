@@ -92,6 +92,7 @@ test('Allocation service enforces company scope, blocks mixed-currency totals, f
     'allocation/Groups?companies=C001',
     'allocation/Lines?companies=C001',
     "allocation/summary(companies='C001')",
+    "allocation/filterOptions(companies='C001')",
   ]) {
     const unpublished = await app.call('viewer', path);
     assert.equal(unpublished.status, 424, `${path}: ${JSON.stringify(unpublished.body)}`);
@@ -175,11 +176,31 @@ test('Allocation service enforces company scope, blocks mixed-currency totals, f
     ['C002', 'DOCUMENT', 'EUR', 1, 1, 0, '5.000000000', '5.000000000'],
   ], 'categories sum only within one company, basis and currency; currencies and companies stay separate');
 
+  const options = await app.call('viewer', "allocation/filterOptions(companies='C001,C002,C003')");
+  assert.equal(options.status, 200, JSON.stringify(options.body));
+  assert.deepEqual({
+    version: options.body.version,
+    companies: options.body.companies,
+    bases: options.body.bases,
+    currencies: options.body.currencies,
+    categories: options.body.categories,
+  }, {
+    version: 1,
+    companies: ['C001', 'C002'],
+    bases: ['DOCUMENT', 'LOCAL'],
+    currencies: ['BHD', 'EUR', 'JPY'],
+    categories: ['CONTRACT', 'PO'],
+  }, 'distinct filter options cover every published scoped group row');
+
   const limited = await app.call('limited', 'allocation/Lines?companies=all');
   assert.equal(limited.status, 200);
   assert.deepEqual([...new Set(limited.body.value.map(({ company_code }) => company_code))], ['C001']);
   assert.equal((await app.call('limited', 'allocation/Groups?companies=C002')).status, 403);
   assert.equal((await app.call('limited', "allocation/summary(companies='C002')")).status, 403);
+  assert.equal((await app.call('limited', "allocation/filterOptions(companies='C002')")).status, 403);
+  const limitedOptions = await app.call('limited', "allocation/filterOptions(companies='C001')");
+  assert.equal(limitedOptions.status, 200);
+  assert.deepEqual(limitedOptions.body.companies, ['C001']);
 
   const filteredGroups = await app.call('viewer',
     "allocation/Groups?companies=C001&$filter=company_code eq 'C001' and basis eq 'DOCUMENT' and currency eq 'EUR' and category eq 'PO'");
@@ -223,6 +244,42 @@ test('Allocation service enforces company scope, blocks mixed-currency totals, f
   const trail = await auditRows();
   assert.ok(trail.some((event) => event.user_id === 'viewer' && event.subject === 'AllocationService.Allocation'));
   assert.ok(trail.some((event) => event.user_id === 'viewer' && event.subject === 'AllocationService.summary'));
+  assert.ok(trail.some((event) => event.user_id === 'viewer' && event.subject === 'AllocationService.filterOptions'));
+});
+
+test('Allocation filterOptions reads distinct values from every scoped published group, not the first 200 rows', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'C001');
+  const load_id = await seedLoad(app.db);
+  const lineCount = 201;
+  const bulkLines = Array.from({ length: lineCount }, (_, index) => ({
+    company_code: 'C001', document_key: `PO${String(index).padStart(3, '0')}`, line_key: '10',
+    basis: 'DOCUMENT', currency: 'EUR', amount: '1.00', category: `CAT${String(index).padStart(3, '0')}`,
+  }));
+  const bulkAccounts = bulkLines.map((line) => ({
+    company_code: 'C001', document_key: line.document_key, line_key: line.line_key,
+    account_line: '001', distribution: 'SINGLE', share: '1', cost_center: 'CC01', wbs_element: '', gl_account: '600000',
+  }));
+  const bulkControls = {
+    companies: [{ company_code: 'C001', source_line_count: lineCount, account_row_count: lineCount }],
+    source_totals: [{ company_code: 'C001', period: 'ALL', basis: 'DOCUMENT', currency: 'EUR', lines: lineCount, total: '201.00' }],
+  };
+  const built = await buildAllocation(app.db, load_id, bulkLines, bulkAccounts, options, bulkControls);
+  const staged = await stageAllocation(app.db, load_id, built);
+  assert.equal(staged.status, 'checked', staged.problem);
+  await publishAllocation(app.db, staged.version);
+
+  const groups = await app.call('viewer', 'allocation/Groups?companies=C001&$select=version,company_code,basis,currency,category&$top=200&$skip=0');
+  assert.equal(groups.status, 200);
+  assert.equal(groups.body.value.length, 200, 'the first page holds only 200 group rows');
+  const optionsResponse = await app.call('viewer', "allocation/filterOptions(companies='C001')");
+  assert.equal(optionsResponse.status, 200, JSON.stringify(optionsResponse.body));
+  assert.equal(optionsResponse.body.categories.length, lineCount, 'all distinct categories are returned');
+  assert.equal(optionsResponse.body.categories[0], 'CAT000');
+  assert.equal(optionsResponse.body.categories.at(-1), 'CAT200');
+  assert.deepEqual([optionsResponse.body.version, optionsResponse.body.companies, optionsResponse.body.bases, optionsResponse.body.currencies],
+    [1, ['C001'], ['DOCUMENT'], ['EUR']]);
 });
 
 test('Allocation service exports are scoped, version-pinned and carry exact decimal text', async (t) => {

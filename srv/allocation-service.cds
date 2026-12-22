@@ -26,7 +26,16 @@ service AllocationService {
     totals        : many Total; // one row per company, basis and currency; categories summed only inside that group
   }
 
+  type FilterOptions {
+    version    : Integer;
+    companies  : many String;
+    bases      : many String;
+    currencies : many String;
+    categories : many String;
+  }
+
   function summary(companies : String) returns Summary;
+  function filterOptions(companies : String) returns FilterOptions;
 
   function exportCoverage(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;

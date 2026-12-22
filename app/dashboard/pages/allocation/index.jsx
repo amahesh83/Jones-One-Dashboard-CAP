@@ -8,14 +8,13 @@ import {
   classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
 } from '../../service-state.js';
 import {
-  COVERAGE_FIELDS, COVERAGE_COLUMNS, GROUP_COLUMNS, GROUP_FIELDS, GROUP_SORT, LINE_COLUMNS, LINE_FIELDS,
-  LINE_SORT, allocationFilterFields, dataQualityNotes, rowsVersion,
+  BOOTSTRAP_PAGE_SIZE, COVERAGE_COLUMNS, GROUP_COLUMNS, GROUP_FIELDS, GROUP_SORT, LINE_COLUMNS, LINE_FIELDS,
+  LINE_SORT, allocationFilterFields, dataQualityNotes, readAllocation,
 } from './logic.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/allocation/';
 const ALLOCATION_NOTES = notesFor('allocation');
-const PAGE_SIZE = 200;
 const TOTAL_COLUMNS = [
   { key: 'company_code', label: 'Company' },
   { key: 'basis', label: 'Basis' },
@@ -39,40 +38,6 @@ function companyScopeText(companies) {
 }
 
 const cellText = (value) => (value === null || value === undefined || value === '' ? '—' : String(value));
-
-function entityUrl(entity, companies, version, fields, order) {
-  const pin = version === null || version === undefined ? '' : `&expected_version=${encodeURIComponent(version)}`;
-  return `${SERVICE}${entity}?companies=${encodeURIComponent(companies)}${pin}`
-    + `&$select=${fields.join(',')}&$orderby=${order.join(',')}&$top=${PAGE_SIZE}&$skip=0`;
-}
-
-async function readAllocation(view, signal) {
-  const summary = await json(`${SERVICE}summary(companies=${text(view.companies)})`, { signal });
-  const version = summary?.version ?? null;
-  const read = async (entity, fields, order) => {
-    const body = await json(entityUrl(entity, view.companies, version, fields, order), { signal });
-    const rows = Array.isArray(body?.value) ? body.value : null;
-    if (rows === null) throw new Error(`The service returned an invalid ${entity} response.`);
-    const rowVersion = rowsVersion(rows, entity);
-    if (rowVersion !== null && version !== null && rowVersion !== version) {
-      throw Object.assign(new Error(`The ${entity} rows are from a different publication version than the summary.`), {
-        code: 'VersionChanged',
-      });
-    }
-    return rows;
-  };
-  const [coverage, groups, lines] = await Promise.all([
-    read('Coverage', COVERAGE_FIELDS, ['company_code']),
-    read('Groups', GROUP_FIELDS, ['company_code', 'basis', 'currency', 'category']),
-    read('Lines', LINE_FIELDS, ['company_code', 'document_key', 'line_key', 'basis', 'account_line']),
-  ]);
-  return {
-    summary: summary ?? null, version, coverage, groups, lines,
-    coverageMore: coverage.length === PAGE_SIZE,
-    groupsMore: groups.length === PAGE_SIZE,
-    linesMore: lines.length === PAGE_SIZE,
-  };
-}
 
 function scrollTableWithKeyboard(event) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -189,7 +154,7 @@ function Page({ view }) {
     setData(null);
     setError(null);
     setExportError(null);
-    readAllocation(view, controller.signal).then((result) => {
+    readAllocation(view, controller.signal, json).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) setError(failure);
@@ -268,17 +233,11 @@ function Page({ view }) {
     groups: data.groups, lines: data.lines, linesIncomplete: data.linesMore,
   }) : [];
   const options = data ? {
-    companies: [...new Set([
-      ...data.coverage.map((row) => row.company_code), ...data.groups.map((row) => row.company_code),
-      ...data.lines.map((row) => row.company_code),
-    ].filter(Boolean))].sort(),
-    currencies: [...new Set([
-      ...data.groups.map((row) => row.currency), ...data.lines.map((row) => row.currency),
-    ].filter(Boolean))].sort(),
-    categories: [...new Set([
-      ...data.groups.map((row) => row.category), ...data.lines.map((row) => row.category),
-    ].filter(Boolean))].sort(),
-  } : { companies: [], currencies: [], categories: [] };
+    companies: data.filterOptions?.companies ?? [],
+    bases: data.filterOptions?.bases ?? ['DOCUMENT', 'LOCAL'],
+    currencies: data.filterOptions?.currencies ?? [],
+    categories: data.filterOptions?.categories ?? [],
+  } : { companies: [], bases: ['DOCUMENT', 'LOCAL'], currencies: [], categories: [] };
   const filterFields = allocationFilterFields(options);
 
   const overview = (
@@ -317,7 +276,7 @@ function Page({ view }) {
           <section className="allocation-section" aria-label="Groups by company, basis, currency and category">
             <h2>Groups by company, basis, currency and category</h2>
             <p className="allocation-section-note">
-              Showing the first loaded page of published groups. The Rows tab has the full server-paged table with filters and sort.
+              Showing the first loaded page of published groups. The Rows tab has the full server-paged table with filters and sort. Filter options cover every scoped published group, not only this page.
             </p>
             <SimpleTable columns={GROUP_COLUMNS} rows={data.groups}
               label="Allocation groups table"
@@ -325,7 +284,7 @@ function Page({ view }) {
               rowKey={(row) => `${row.company_code}|${row.basis}|${row.currency}|${row.category}`}
               emptyMessage="No Allocation groups were returned for this company scope. Empty does not mean zero." />
             {data.groupsMore && (
-              <p className="allocation-section-note">More group rows exist beyond the first {PAGE_SIZE} loaded here; open Rows for paging.</p>
+              <p className="allocation-section-note">More group rows exist beyond the first {BOOTSTRAP_PAGE_SIZE} loaded here; open Rows for paging. Filter options still cover every scoped published group.</p>
             )}
           </section>
           <QualityNotes notes={notes} />
@@ -361,7 +320,7 @@ function Page({ view }) {
               entity="Groups"
               params={groupParams}
               filterFields={filterFields}
-              filterHint="Company, basis, currency and category are sent to the server as allow-listed $filter predicates. No date dimension applies."
+              filterHint="Filter options come from every scoped published group (AllocationService.filterOptions), not from the loaded page rows. Company, basis, currency and category are sent to the server as allow-listed $filter predicates; no date dimension applies and saved scope documents are not applied."
               showFilters
               sortSpec={GROUP_SORT}
               paged
@@ -391,7 +350,7 @@ function Page({ view }) {
               entity="Lines"
               params={lineParams}
               filterFields={filterFields}
-              filterHint="Company, basis, currency and category are sent to the server as allow-listed $filter predicates. Loaded-row search narrows only the current page."
+              filterHint="Filter options come from every scoped published group, not from the loaded share rows. Company, basis, currency and category are sent to the server as allow-listed $filter predicates; loaded-row search narrows only the current page and saved scope documents are not applied."
               showFilters
               sortSpec={LINE_SORT}
               paged

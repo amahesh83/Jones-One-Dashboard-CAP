@@ -45,7 +45,7 @@ Definitions used in the table:
 | Supplier classes | `InvoicedService.supplierSpend()` (no separate service/entity or export) | `SupplierGroup.basis='LOCAL'` + `currency` + `invoiced` + `buckets[].amount` | `basis='DOCUMENT'` same fields | **No** | Inherits Invoiced rows; `date_from`/`date_to` filter on `posting_date` | `srv/invoiced-service.cds:28-51`; `srv/invoiced-service.ts:10-40`; `docs/measures/supplier-classes.md:7-8,24-27,43-44` |
 | Fiscal periods | `FiscalPeriodService.Periods`; `compare()`; `exportPeriods()` | `basis='LOCAL'` + `currency` + `total`; `compare()` requires explicit basis | `basis='DOCUMENT'` same fields | **No** | `fiscal_year` + `fiscal_period` (mapped from posting date through the company fiscal calendar; calendar boundaries in `FiscalPeriodCalendar.start_date/end_date`; special periods 13-16 keyed only) | `srv/fiscal-service.cds:6-42`; `srv/fiscal-service.ts:25-30,68,87-90`; `db/core-fiscal.cds:3-22`; `db/mart-fiscal.cds:7-19`; `srv/core-fiscal.ts:40-49`; `docs/measures/fiscal-periods.md:7,21-23,34` |
 | Allocation (planned) | `AllocationService.Coverage`, `Groups`, `Lines`; `summary(companies)`; `exportCoverage/Groups/Lines()` | `basis='LOCAL'` + `currency`; `source_total`, `allocated_total`; `amount` per share | `basis='DOCUMENT'` same fields | **No** | No date field in allocation views; shares come from planned PO-line amounts | `srv/allocation-service.cds`; `srv/allocation-service.ts`; `db/core-allocation.cds:3-41`; `db/mart-allocation.cds:7-71`; `srv/allocation-publish.ts`; `srv/measures/allocation.ts`; `docs/measures/allocation.md:7,15-38` |
-| Payables ageing (supplier invoice ageing) | `PayablesAgeingService.Coverage`, `Groups` (no export function) | `basis='LOCAL'` + `currency` + `total_text` (coverage per company/basis/currency) | `basis='DOCUMENT'` same fields | **No** | `as_of` (as-of date) and `age_basis` (required setting, only `posting_date` supported now; invoice posting date); no due-date basis | `srv/payables-ageing-service.cds:6-24`; `srv/payables-ageing-service.ts`; `db/core-payables-ageing.cds:4-22`; `db/mart-payables-ageing.cds:7-30`; `srv/payables-ageing-publish.ts`; `srv/measures/payablesAgeing.ts:3,59-85`; `docs/measures/payables-ageing.md:14-16,48-51` |
+| Payables ageing (supplier invoice ageing) | **No OData service today** — MART views `mart.PayablesAgeGroups/PayablesAgeCoverage` only; publish via `srv/payables-ageing-publish.ts` | `basis='LOCAL'` + `currency` + `total_text` (coverage per company/basis/currency) | `basis='DOCUMENT'` same fields | **No** | `as_of` (as-of date) and `age_basis` (required setting, only `posting_date` supported now; invoice posting date); no due-date basis | `db/core-payables-ageing.cds:4-22`; `db/mart-payables-ageing.cds:7-30`; `srv/payables-ageing-publish.ts`; `srv/measures/payablesAgeing.ts:3,59-85`; `docs/measures/payables-ageing.md:14-16,48-51` |
 
 Not money measures, for completeness: PO counts carry counts, and vendor counts carry currency but
 no amount (`srv/po-counts-service.cds:6-42`); invoice timing carries days and counts
@@ -59,8 +59,8 @@ no amount (`srv/po-counts-service.cds:6-42`); invoice timing carries days and co
   people).
 - Company-local basis exposed: **11** (all except DPC, lifecycle, people).
 - Document currency exposed: **14** (all).
-- Served by an OData service/function today: **14**; published to MART only, no service:
-  **0**.
+- Served by an OData service/function today: **13**; published to MART only, no service:
+  **1** (payables ageing).
 - Measures with any `LOCAL`/`DOCUMENT` exchange-rate conversion today: **0** for Group EUR.
   Received's LOCAL leg is an intra-measure conversion from PO currency to company currency using
   the PO's own rate (`docs/measures/received.md:7,16`), not reporting-currency conversion.

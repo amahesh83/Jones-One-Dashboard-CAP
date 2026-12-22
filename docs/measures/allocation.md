@@ -86,7 +86,7 @@ signed amount** with positive shares yields zero amounts as today.
 
 ## Read service and dashboard report
 
-`AllocationService` (`srv/allocation-service.cds`/`.ts`) exposes read-only `Coverage`, `Groups` and `Lines` projections of the published `jod.mart.Allocation*` views plus `summary(companies)` totals per company, basis and currency. Company scope, live-version pinning, shared read guards and audit apply on every read; amounts are exact decimal strings and totals are never combined across currencies, bases or companies. Exports are capped at 5,000 rows. The `#/report/allocation` page shows coverage, summary totals, groups, share lines with assignment fields and data-quality notes. This service and screen are read-only; no SAP write path exists and saved scope documents are not applied by the service.
+`AllocationService` (`srv/allocation-service.cds`/`.ts`) exposes read-only `Coverage`, `Groups` and `Lines` projections of the published `jod.mart.Allocation*` views plus `summary(companies)` totals per company, basis and currency and `filterOptions(companies)` distinct scoped filter values from every published group. Company scope, live-version pinning, shared read guards and audit apply on every read; amounts are exact decimal strings and totals are never combined across currencies, bases or companies. Exports are capped at 5,000 rows. The `#/report/allocation` page shows coverage, summary totals, groups, share lines with assignment fields and data-quality notes. This service and screen are read-only; no SAP write path exists and saved scope documents are not applied by the service.
 
 ## Parity and evidence
 

@@ -1,6 +1,9 @@
 // Pure logic for the Allocation report page: allow-listed server filters, exact-decimal
-// checks, table columns and data-quality notes. No React, DOM, fetch or service calls, so
-// Node tests can import it directly.
+// checks, table columns and data-quality notes. No React, DOM or service calls, so Node
+// tests can import it directly. The bootstrap reader takes the JSON reader as a parameter.
+
+export const ALLOCATION_SERVICE = 'odata/v4/allocation/';
+export const BOOTSTRAP_PAGE_SIZE = 200;
 
 export const ACCOUNT_ASSIGNMENT_FIELDS = [
   'anln1', 'anln2', 'aufnr', 'nplnr', 'prctr', 'kokrs', 'kblnr', 'kblpos', 'projn', 'kstrg',
@@ -157,7 +160,12 @@ export function allocationFilterPredicates(filters) {
   return parts;
 }
 
-export function allocationFilterFields({ companies = [], currencies = [], categories = [] } = {}) {
+export function allocationFilterFields(options = {}) {
+  const { companies = [], currencies = [], categories = [] } = options;
+  const bases = Array.isArray(options.bases)
+    ? options.bases.filter((value) => value === 'DOCUMENT' || value === 'LOCAL')
+    : ['DOCUMENT', 'LOCAL'];
+  const basisLabel = (value) => (value === 'DOCUMENT' ? 'Document' : 'Local');
   return [
     {
       key: 'company_code',
@@ -170,7 +178,7 @@ export function allocationFilterFields({ companies = [], currencies = [], catego
     {
       key: 'basis',
       label: 'Basis',
-      options: [{ value: 'DOCUMENT', label: 'Document' }, { value: 'LOCAL', label: 'Local' }],
+      options: [...new Set(bases)].map((value) => ({ value, label: basisLabel(value) })),
       test: (value) => value === 'DOCUMENT' || value === 'LOCAL',
       predicate: (value) => `basis eq ${literal(value)}`,
     },
@@ -193,24 +201,6 @@ export function allocationFilterFields({ companies = [], currencies = [], catego
   ];
 }
 
-export function filterOptionsFromRows(...rowLists) {
-  const companies = new Set();
-  const currencies = new Set();
-  const categories = new Set();
-  for (const rows of rowLists) {
-    for (const row of Array.isArray(rows) ? rows : []) {
-      if (row?.company_code) companies.add(row.company_code);
-      if (row?.currency) currencies.add(row.currency);
-      if (row?.category) categories.add(row.category);
-    }
-  }
-  return {
-    companies: [...companies].sort(),
-    currencies: [...currencies].sort(),
-    categories: [...categories].sort(),
-  };
-}
-
 // Every row of one view must carry the same publication version; empty responses carry null.
 export function rowsVersion(rows, label = 'rows') {
   if (!Array.isArray(rows)) throw new Error(`The service returned an invalid ${label} response.`);
@@ -222,6 +212,62 @@ export function rowsVersion(rows, label = 'rows') {
     });
   }
   return version;
+}
+
+const queryText = (value) => `'${encodeURIComponent(String(value).replaceAll("'", "''"))}'`;
+
+export function summaryUrl(companies) {
+  return `${ALLOCATION_SERVICE}summary(companies=${queryText(companies)})`;
+}
+
+export function filterOptionsUrl(companies) {
+  return `${ALLOCATION_SERVICE}filterOptions(companies=${queryText(companies)})`;
+}
+
+export function entityUrl(entity, companies, version, fields, order) {
+  const pin = version === null || version === undefined ? '' : `&expected_version=${encodeURIComponent(version)}`;
+  return `${ALLOCATION_SERVICE}${entity}?companies=${encodeURIComponent(companies)}${pin}`
+    + `&$select=${fields.join(',')}&$orderby=${order.join(',')}&$top=${BOOTSTRAP_PAGE_SIZE}&$skip=0`;
+}
+
+// The page's bootstrap read: summary totals and full distinct filter options first, then one
+// version-pinned first page of Coverage, Groups and Lines. Every response must describe the
+// same publication version; a mixed version is refused with VersionChanged.
+export async function readAllocation(view, signal, readJson) {
+  const companies = view?.companies;
+  const [summary, filterOptions] = await Promise.all([
+    readJson(summaryUrl(companies), { signal }),
+    readJson(filterOptionsUrl(companies), { signal }),
+  ]);
+  const version = summary?.version ?? null;
+  if ((filterOptions?.version ?? null) !== version) {
+    throw Object.assign(new Error('The Allocation filter options are from a different publication version than the summary.'), {
+      code: 'VersionChanged',
+    });
+  }
+  const read = async (entity, fields, order) => {
+    const body = await readJson(entityUrl(entity, companies, version, fields, order), { signal });
+    const rows = Array.isArray(body?.value) ? body.value : null;
+    if (rows === null) throw new Error(`The service returned an invalid ${entity} response.`);
+    const rowVersion = rowsVersion(rows, entity);
+    if (rowVersion !== null && version !== null && rowVersion !== version) {
+      throw Object.assign(new Error(`The ${entity} rows are from a different publication version than the summary.`), {
+        code: 'VersionChanged',
+      });
+    }
+    return rows;
+  };
+  const [coverage, groups, lines] = await Promise.all([
+    read('Coverage', COVERAGE_FIELDS, ['company_code']),
+    read('Groups', GROUP_FIELDS, ['company_code', 'basis', 'currency', 'category']),
+    read('Lines', LINE_FIELDS, ['company_code', 'document_key', 'line_key', 'basis', 'account_line']),
+  ]);
+  return {
+    summary: summary ?? null, filterOptions: filterOptions ?? null, version, coverage, groups, lines,
+    coverageMore: coverage.length === BOOTSTRAP_PAGE_SIZE,
+    groupsMore: groups.length === BOOTSTRAP_PAGE_SIZE,
+    linesMore: lines.length === BOOTSTRAP_PAGE_SIZE,
+  };
 }
 
 export const COVERAGE_COLUMNS = [

@@ -43,6 +43,22 @@ async function summariseAllocation(db: any, companies: string[]) {
   };
 }
 
+// Distinct filter values from every published group row in the live version and chosen
+// companies, never from a truncated line page. Each dimension is a small grouped query.
+async function filterOptionsFor(db: any, companies: string[]) {
+  const { SELECT } = (cds as any).ql;
+  const live = await liveVersion(db, companies, 'allocation');
+  const scope = { version: live.version, company_code: { in: live.published } };
+  const distinct = async (column: 'company_code' | 'basis' | 'currency' | 'category'): Promise<string[]> => {
+    const rows = await db.run(SELECT.from(GROUPS).columns(column).where(scope).groupBy(column).orderBy(column));
+    return rows.map((row: any) => row[column]).filter((value: unknown) => typeof value === 'string' && value !== '');
+  };
+  const [companyCodes, bases, currencies, categories] = await Promise.all([
+    distinct('company_code'), distinct('basis'), distinct('currency'), distinct('category'),
+  ]);
+  return { version: live.version, companies: companyCodes, bases, currencies, categories };
+}
+
 export default class AllocationService extends (cds as any).ApplicationService {
   init(): Promise<void> {
     scopeReads(this, 'allocation', 'Allocation');
@@ -51,6 +67,13 @@ export default class AllocationService extends (cds as any).ApplicationService {
       const companies = await chosenCompanies(db, req.user.id, req.data.companies);
       const answer = await summariseAllocation(db, companies);
       await recordQuery(db, req.user.id, 'AllocationService.summary', JSON.stringify(req.data));
+      return answer;
+    });
+    (this as any).on('filterOptions', async (req: any) => {
+      const db = (cds as any).db;
+      const companies = await chosenCompanies(db, req.user.id, req.data.companies);
+      const answer = await filterOptionsFor(db, companies);
+      await recordQuery(db, req.user.id, 'AllocationService.filterOptions', JSON.stringify(req.data));
       return answer;
     });
     for (const entity of ['Coverage', 'Groups', 'Lines']) {

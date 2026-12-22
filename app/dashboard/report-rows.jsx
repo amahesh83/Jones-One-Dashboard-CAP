@@ -16,9 +16,11 @@
 //         companyField, company, stateField, state, datesField,
 //         effectiveDates, mixed, label }
 //     using resolveTypedColumn from report-values.js (number-format.js exact
-//     formatter). Typed cells keep the exact source in title/aria-label, show
-//     partial/stale limitation + effective dates, and never render missing,
-//     blank, invalid, loading or withheld states as zero.
+//     formatter). Typed cells render through ReportNumber: exact source in
+//     title, full accessible text as visually hidden content (not a bare
+//     aria-label on a generic td/span), partial/stale limitation + effective
+//     dates, and missing/blank/invalid/loading/withheld states never show as
+//     zero.
 //   numberPreferences: optional number-format.js preferences for typed columns;
 //     falls back to ReportNumberProvider context and NUMBER_FORMAT_DEFAULTS.
 //   rowKey, sortSpec ({ allowed, tieBreakers, defaultField, defaultDirection,
@@ -51,7 +53,7 @@ import {
   sortOptionsFor,
   toggleSort,
 } from './report-rows.js';
-import { REPORT_NUMBER_STYLES, useReportNumberPreferences } from './report-values.jsx';
+import { REPORT_NUMBER_STYLES, ReportNumber, useReportNumberPreferences } from './report-values.jsx';
 import { resolveTypedColumn } from './report-values.js';
 
 const ROWS_STYLES = `
@@ -98,8 +100,6 @@ const ROWS_STYLES = `
 .report-rows .report-rows-table-wrap tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid); }
 .report-rows-loading-skeleton { display: grid; gap: 8px; margin: 10px 0; min-height: 112px; }
 .report-rows-loading-skeleton span { display: block; height: 28px; border-radius: 6px; background: var(--panel2, var(--mist, #edf2f8)); }
-.report-rows-exact, .report-rows-limitation { display: block; margin-top: 2px; font-size: 10px; line-height: 1.35; font-weight: 400; color: var(--text-muted-strong, var(--muted)); white-space: normal; }
-.report-rows-state { color: var(--text-muted-strong, var(--muted)); font-weight: 500; }
 .report-rows td[data-state="error"], .report-rows td[data-state="denied"] { color: var(--bad, var(--danger, #b42318)); }
 ${REPORT_NUMBER_STYLES}
 @media (max-width: 680px) {
@@ -376,24 +376,8 @@ export function ReportRows({
     onOpenRow?.(row);
   }
 
-  function renderCell(row, column, typed) {
-    if (!typed) return column.render ? column.render(row) : row[column.key];
-    if (typed.ok) {
-      const showExact = typed.compactApplied || typed.residualNonZero || typed.roundedToZero;
-      return (
-        <>
-          {typed.display}
-          {showExact && <span className="report-rows-exact">exact {typed.sourceValue}</span>}
-          {(typed.state === 'partial' || typed.state === 'stale') && (
-            <span className="report-rows-limitation">
-              {typed.state === 'partial' ? 'Partial data' : 'Stale data'}: {typed.limitation}
-              {' · '}{typed.effectiveDates || 'effective dates not supplied'}
-            </span>
-          )}
-        </>
-      );
-    }
-    return <span className="report-rows-state">{typed.stateWord}</span>;
+  function renderLegacyCell(row, column) {
+    return column.render ? column.render(row) : row[column.key];
   }
 
   return (
@@ -529,11 +513,9 @@ export function ReportRows({
                       <td
                         key={column.key}
                         className={column.amount ? 'amount' : undefined}
-                        aria-label={typed?.ariaLabel || undefined}
-                        title={typed?.title || undefined}
                         data-state={typed?.state}
                       >
-                        {renderCell(row, column, typed)}
+                        {typed ? <ReportNumber result={typed} /> : renderLegacyCell(row, column)}
                       </td>
                     );
                   })}

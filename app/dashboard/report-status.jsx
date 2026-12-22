@@ -27,6 +27,7 @@
 //     changing scope. All text is rendered as React text, never server HTML.
 //   CoverageList      per-company coverage list for the coverage dialog
 import { coverageStateLabel, serviceStateFor } from './report-notes.js';
+import { safeReportHref } from './report-slice.js';
 
 // A service explicitly reports that no publication exists for this selection.
 export function UnpublishedStatus() {
@@ -174,12 +175,28 @@ export function ReportStatePanel({
   const retry = id === 'error' && typeof onRetry === 'function';
   const nextAction = id === 'truncated' && typeof onNextStep === 'function';
   const altAction = id === 'unsupported' && typeof onAlternative === 'function';
-  const safeAltHref = id === 'unsupported' && typeof alternativeHref === 'string' && /^(#\/|\/)/.test(alternativeHref)
-    ? alternativeHref
-    : '';
+  const safeAltHref = id === 'unsupported' ? safeReportHref(alternativeHref) : null;
   const showBox = !['ready', 'zero', 'partial', 'stale', 'truncated'].includes(id);
   const showNote = ['partial', 'stale', 'truncated'].includes(id);
   const settledText = `${label}. ${reasonText || hintText || info.text}${id === 'truncated' && nextText ? ` Next step: ${nextText}` : ''}`.trim();
+  const actions = (retry || nextAction || altAction || safeAltHref) ? (
+    <div className="report-state-panel-actions">
+      {retry && <button type="button" className="linkish" onClick={onRetry}>{retryLabel}</button>}
+      {nextAction && (
+        <button type="button" className="linkish" onClick={onNextStep}>
+          {nextStepLabel || nextText || 'Next step'}
+        </button>
+      )}
+      {altAction && (
+        <button type="button" className="linkish" onClick={onAlternative}>
+          {alternativeLabel || altText || 'Open alternative'}
+        </button>
+      )}
+      {safeAltHref && (
+        <a className="linkish" href={safeAltHref}>{alternativeLabel || altText || 'Open alternative'}</a>
+      )}
+    </div>
+  ) : null;
 
   return (
     <div className={rootClass} data-state={id} data-tone={info.tone}>
@@ -190,33 +207,18 @@ export function ReportStatePanel({
           <span className="report-state-panel-reason">{reasonText || info.text}</span>
           {hintText && <span className="report-state-panel-hint">{hintText}</span>}
           {altText && id === 'unsupported' && <span className="report-state-panel-hint">Alternative: {altText}</span>}
-          {nextText && id === 'truncated' && <span className="report-state-panel-hint">Next step: {nextText}</span>}
-          {(retry || nextAction || altAction || safeAltHref) && (
-            <div className="report-state-panel-actions">
-              {retry && <button type="button" className="linkish" onClick={onRetry}>{retryLabel}</button>}
-              {nextAction && (
-                <button type="button" className="linkish" onClick={onNextStep}>
-                  {nextStepLabel || nextText || 'Next step'}
-                </button>
-              )}
-              {altAction && (
-                <button type="button" className="linkish" onClick={onAlternative}>
-                  {alternativeLabel || altText || 'Open alternative'}
-                </button>
-              )}
-              {safeAltHref && (
-                <a className="linkish" href={safeAltHref}>{alternativeLabel || altText || 'Open alternative'}</a>
-              )}
-            </div>
-          )}
+          {actions}
         </div>
       )}
       {showNote && children}
       {showNote && (
-        <div className="report-state-panel-note" role="status" aria-live={live} aria-atomic="true">
-          <strong>{label}.</strong> {reasonText || hintText || info.text}
-          {id === 'truncated' && nextText ? ` Next step: ${nextText}.` : ''}
-          {facts && <span className="report-state-panel-source">{facts}</span>}
+        <div className="report-state-panel-note">
+          <div role="status" aria-live={live} aria-atomic="true">
+            <strong>{label}.</strong> {reasonText || hintText || info.text}
+            {id === 'truncated' && nextText ? ` Next step: ${nextText}.` : ''}
+            {facts && <span className="report-state-panel-source">{facts}</span>}
+          </div>
+          {actions}
         </div>
       )}
       {!showBox && !showNote && children}

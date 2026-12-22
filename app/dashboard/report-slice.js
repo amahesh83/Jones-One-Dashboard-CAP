@@ -238,6 +238,31 @@ export function routeTabToHashPart(value) {
   return value === 'rows' || value === 'exports' ? value : null;
 }
 
+function hasUnsafeHrefChar(href) {
+  for (let index = 0; index < href.length; index += 1) {
+    const code = href.charCodeAt(index);
+    if (code <= 0x20 || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
+/**
+ * Allow only safe in-app destinations for shell-generated links: hash routes
+ * (`#/...`) and single-slash relative paths (`/report/...`). Rejects
+ * protocol-relative (`//host`), backslash variants (`/\host`), absolute or
+ * off-origin URLs (`https://...`), `javascript:`, `data:` and any value with
+ * whitespace, control characters or backslashes. The caller trims text first;
+ * invalid destinations render as non-interactive text, never an anchor.
+ */
+export function safeReportHref(value) {
+  if (typeof value !== 'string') return null;
+  const href = value.trim();
+  if (!href || hasUnsafeHrefChar(href)) return null;
+  if (href.startsWith('#/')) return href;
+  if (href.startsWith('/') && !href.startsWith('//')) return href;
+  return null;
+}
+
 /**
  * Disclose what a destination report cannot carry from a source slice before
  * navigation instead of offering an inert or silently broader slice link.

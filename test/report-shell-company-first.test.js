@@ -21,6 +21,7 @@ import {
 import {
   routeTabFromValue,
   routeTabToHashPart,
+  safeReportHref,
   sliceDifferenceNotice,
 } from '../app/dashboard/report-slice.js';
 
@@ -284,6 +285,17 @@ test('route tab and slice difference helpers document the page/router binding', 
   assert.deepEqual(notice.dropped, ['month', 'origin']);
   assert.match(notice.notice, /Not carried to this report: Month, Origin\. The destination shows a wider selection\./);
   assert.equal(sliceDifferenceNotice({ company: 'S001' }, ['company']).notice, '');
+
+  assert.equal(safeReportHref('#/report/invoiced'), '#/report/invoiced');
+  assert.equal(safeReportHref('#/report/invoiced/rows?slice=month%3D2026-01'), '#/report/invoiced/rows?slice=month%3D2026-01');
+  assert.equal(safeReportHref('  /report/invoiced  '), '/report/invoiced');
+  for (const unsafe of [
+    null, undefined, '', 42, '//evil.example', ' /\\evil', '/\\evil', '\\\\evil', '///evil.example',
+    'javascript:alert(1)', 'data:text/html,x', 'https://evil.example', 'http://evil.example',
+    '#/report/a b', '/report/\nevil', 'evil.example/path',
+  ]) {
+    assert.equal(safeReportHref(unsafe), null, JSON.stringify(unsafe));
+  }
 });
 
 test('report shell sources never render server HTML and typed money never uses Number or parseFloat', () => {
@@ -359,8 +371,11 @@ test('ReportNumber renders exact value, title, accessible name and distinct stat
     value: '4307094.84', role: 'amount', iso: 'EUR', company: 'IE01', effectiveDates: '2025-01-01 to 2025-12-31',
   }));
   assert.match(ready, /EUR 4,307,094\.84/);
-  assert.match(ready, /aria-label="[^"]*company IE01/);
-  assert.match(ready, /aria-label="[^"]*exact source 4307094\.84/);
+  assert.doesNotMatch(ready, /aria-label=/, 'no bare aria-label on a generic span');
+  assert.match(ready, /<span class="visually-hidden">[^<]*currency EUR/);
+  assert.match(ready, /<span class="visually-hidden">[^<]*company IE01/);
+  assert.match(ready, /<span class="visually-hidden">[^<]*exact source 4307094\.84/);
+  assert.match(ready, /<span class="report-number-visible" aria-hidden="true">/);
   assert.match(ready, /title="[^"]*exact source 4307094\.84/);
 
   const point = render(h(shell.ReportNumberProvider, {
@@ -395,6 +410,8 @@ test('ReportNumber renders exact value, title, accessible name and distinct stat
   const loading = render(h(shell.ReportNumber, { value: '10.00', role: 'amount', iso: 'EUR', state: 'loading' }));
   assert.match(loading, /aria-busy="true"/);
   assert.match(loading, /report-number-skeleton/);
+  assert.match(loading, /<span class="visually-hidden" role="status"/);
+  assert.doesNotMatch(loading, /aria-label=/);
   assert.doesNotMatch(loading, /10\.00|0\.00/);
 
   const denied = render(h(shell.ReportNumber, {
@@ -409,6 +426,26 @@ test('ReportNumber renders exact value, title, accessible name and distinct stat
   assert.match(truncated, /Incomplete results/);
   assert.match(truncated, /Narrow dates/);
   assert.doesNotMatch(truncated, /10\.00/);
+  assert.doesNotMatch(truncated, /aria-label=/);
+
+  // Typed column results reuse the same accessible markup; no aria-label on
+  // a generic span or table cell, visible text is aria-hidden once.
+  const resolved = resolveTypedColumn({
+    net_document: '-155245.800000', currency_document: 'BHD', company_code: 'S001',
+    basis: 'DOCUMENT', posting_range: '2026-01-01 to 2026-01-31',
+  }, {
+    key: 'net_document', label: 'Document amount', amount: true,
+    typed: {
+      isoField: 'currency_document', basisField: 'basis',
+      companyField: 'company_code', datesField: 'posting_range',
+    },
+  });
+  const typed = render(h(shell.ReportNumber, { result: resolved }));
+  assert.match(typed, /BHD \(155,245\.80\)/);
+  assert.match(typed, /<span class="visually-hidden">[^<]*company S001/);
+  assert.match(typed, /<span class="visually-hidden">[^<]*exact source -155245\.800000/);
+  assert.match(typed, /<span class="report-number-visible" aria-hidden="true">/);
+  assert.doesNotMatch(typed, /aria-label=/);
 });
 
 test('ReportStatePanel words every state distinctly, hides children when withheld and escapes text', () => {
@@ -477,6 +514,97 @@ test('ReportStatePanel words every state distinctly, hides children when withhel
   assert.doesNotMatch(zero, /No matching data/);
 });
 
+function collectTree(node, out = []) {
+  if (node === null || node === undefined || typeof node === 'boolean') return out;
+  if (Array.isArray(node)) {
+    for (const child of node) collectTree(child, out);
+    return out;
+  }
+  if (typeof node === 'object' && node.props) {
+    out.push(node);
+    collectTree(node.props.children, out);
+  }
+  return out;
+}
+
+function textOf(node) {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (node && typeof node === 'object') return textOf(node.props?.children);
+  return '';
+}
+
+function controlByText(element, tag, text) {
+  return collectTree(element).find((node) => node.type === tag && textOf(node).trim() === text);
+}
+
+test('ReportStatePanel truncated next step, error retry and unsupported alternative are clickable controls', () => {
+  let nextCalls = 0;
+  const truncatedElement = shell.ReportStatePanel({
+    state: 'truncated',
+    reason: 'First 500 rows',
+    nextStep: 'Narrow the dates',
+    onNextStep: () => { nextCalls += 1; },
+  });
+  const truncatedMarkup = render(truncatedElement);
+  assert.match(truncatedMarkup, /Incomplete results/);
+  assert.match(truncatedMarkup, /Next step: Narrow the dates\./);
+  assert.match(truncatedMarkup, /<button type="button" class="linkish">Narrow the dates<\/button>/);
+  const nextButton = controlByText(truncatedElement, 'button', 'Narrow the dates');
+  assert.ok(nextButton, 'truncated renders a real next-step button');
+  assert.equal(nextButton.props.type, 'button');
+  assert.equal(nextButton.props.disabled, undefined);
+  assert.equal(nextButton.props.tabIndex, undefined);
+  nextButton.props.onClick();
+  assert.equal(nextCalls, 1);
+
+  let labelCalls = 0;
+  const labelElement = shell.ReportStatePanel({
+    state: 'truncated',
+    nextStep: 'Narrow scope',
+    nextStepLabel: 'Change scope',
+    onNextStep: () => { labelCalls += 1; },
+  });
+  assert.match(render(labelElement), /<button type="button" class="linkish">Change scope<\/button>/);
+  controlByText(labelElement, 'button', 'Change scope').props.onClick();
+  assert.equal(labelCalls, 1);
+
+  let retryCalls = 0;
+  const errorElement = shell.ReportStatePanel({
+    state: 'error', reason: 'Boom', retryLabel: 'Retry report', onRetry: () => { retryCalls += 1; },
+  });
+  const errorMarkup = render(errorElement);
+  assert.match(errorMarkup, /<button type="button" class="linkish">Retry report<\/button>/);
+  const retryButton = controlByText(errorElement, 'button', 'Retry report');
+  assert.ok(retryButton, 'error renders a real retry button');
+  retryButton.props.onClick();
+  assert.equal(retryCalls, 1);
+
+  let altCalls = 0;
+  const altElement = shell.ReportStatePanel({
+    state: 'unsupported',
+    reason: 'No dated series',
+    alternative: 'Open PO Overview',
+    onAlternative: () => { altCalls += 1; },
+  });
+  const altMarkup = render(altElement);
+  assert.match(altMarkup, /<button type="button" class="linkish">Open PO Overview<\/button>/);
+  const altButton = controlByText(altElement, 'button', 'Open PO Overview');
+  assert.ok(altButton, 'unsupported renders a real alternative button');
+  altButton.props.onClick();
+  assert.equal(altCalls, 1);
+
+  // Alternative links obey the same safe in-app rule as explore links.
+  const badAlt = render(h(shell.ReportStatePanel, {
+    state: 'unsupported', reason: 'No series', alternative: 'Bad', alternativeHref: '//evil.example',
+  }));
+  assert.doesNotMatch(badAlt, /href=/);
+  const goodAlt = render(h(shell.ReportStatePanel, {
+    state: 'unsupported', reason: 'No series', alternative: 'Good', alternativeHref: '#/report/po-overview',
+  }));
+  assert.match(goodAlt, /href="#\/report\/po-overview"/);
+});
+
 test('ReportFrame renders allowlisted tabs, honest missing panels and non-inert explore items', () => {
   const options = {
     ariaLabel: 'Synthetic report',
@@ -508,12 +636,25 @@ test('ReportFrame renders allowlisted tabs, honest missing panels and non-inert 
     explore: [
       { key: 'inert', label: 'Inert item', description: 'No destination' },
       { key: 'link', label: 'Linked item', href: '#/report/invoiced' },
+      { key: 'path', label: 'Path item', href: '/report/invoiced' },
       { key: 'bad', label: 'Unsafe item', href: 'javascript:alert(1)' },
+      { key: 'proto', label: 'Protocol relative', href: '//evil.example/x' },
+      { key: 'slash', label: 'Backslash host', href: '/\\evil.example/x' },
+      { key: 'abs', label: 'Absolute host', href: 'https://evil.example/x' },
+      { key: 'data', label: 'Data link', href: 'data:text/html,evil' },
     ],
   }));
   assert.match(explore, /<span class="btn report-frame-explore-item"><span>Inert item<\/span><small>No destination<\/small><\/span>/);
   assert.match(explore, /href="#\/report\/invoiced"/);
-  assert.doesNotMatch(explore, /javascript:alert/);
+  assert.match(explore, /href="\/report\/invoiced"/);
+  for (const hostile of [
+    'javascript:alert(1)', '//evil.example/x', '/\\evil.example/x', 'https://evil.example/x', 'data:text/html,evil',
+  ]) {
+    assert.ok(!explore.includes(`href="${hostile}"`), `no href for ${hostile}`);
+  }
+  for (const label of ['Unsafe item', 'Protocol relative', 'Backslash host', 'Absolute host', 'Data link']) {
+    assert.match(explore, new RegExp(`<span class="btn report-frame-explore-item"><span>${label}</span></span>`));
+  }
 
   const titled = render(h(shell.ReportFrame, { ...options, title: 'Owned heading' }));
   assert.equal((titled.match(/<h1/g) || []).length, 1);

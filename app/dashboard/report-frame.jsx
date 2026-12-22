@@ -86,7 +86,7 @@ import {
   shareWidthPercent,
 } from './report-notes.js';
 import { CoverageList, ReportStatePanel } from './report-status.jsx';
-import { captureDetailReturn, planDetailRestore } from './report-slice.js';
+import { captureDetailReturn, planDetailRestore, safeReportHref } from './report-slice.js';
 import { REPORT_NUMBER_STYLES, ReportNumberProvider } from './report-values.jsx';
 
 export const REPORT_TABS = [
@@ -500,6 +500,7 @@ export function ReportChart({
               key={item.key ?? index}
               className={`rank insightBar report-chart-bar${item.selected ? ' active' : ''}`}
               aria-label={itemLabel(item)}
+              role="img"
             >
               {content}
             </div>
@@ -1101,7 +1102,7 @@ export function ReportFrame({
                   {description && <small>{description}</small>}
                 </>
               );
-              const safeHref = typeof item.href === 'string' && /^(#\/|\/)/.test(item.href) ? item.href : null;
+              const safeHref = safeReportHref(item.href);
               const handler = typeof item.onSelect === 'function' ? item.onSelect : (typeof item.onClick === 'function' ? item.onClick : null);
               if (safeHref) {
                 return (

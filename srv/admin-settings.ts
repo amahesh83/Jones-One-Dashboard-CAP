@@ -7,6 +7,9 @@ import { refuse } from './scope.ts';
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+// A change to a setting nothing reads would look as if it had taken effect, so it is refused here, for every caller.
+const refuseUnused = (): never => refuse(409, 'This setting is not currently applied to reports.', 'SettingNotEditable');
+
 async function stored(db: any, name: string): Promise<any | undefined> {
   const [row] = await db.run((cds as any).ql.SELECT.from('jod.settings.Values').where({ name }));
   return row;
@@ -25,6 +28,7 @@ export interface SettingView {
   name: string; group: string; label: string; help: string;
   value: string; default_value: string; // JSON text, so one column holds a number or a list
   is_default: boolean; changed_by: string | null; changed_at: string | null;
+  editable: boolean; consumer_status: 'verified' | 'no_active_consumer';
 }
 
 export async function listSettings(db: any): Promise<SettingView[]> {
@@ -36,6 +40,7 @@ export async function listSettings(db: any): Promise<SettingView[]> {
       name: def.name, group: def.group, label: def.label, help: def.help,
       value: row ? row.value : JSON.stringify(def.default), default_value: JSON.stringify(def.default),
       is_default: !row, changed_by: row?.changed_by ?? null, changed_at: row?.changed_at ?? null,
+      editable: !def.noConsumer, consumer_status: def.noConsumer ? 'no_active_consumer' : 'verified',
     };
   });
 }
@@ -44,6 +49,7 @@ export async function setSetting(db: any, actor: string, name: unknown, valueTex
   const { UPSERT } = (cds as any).ql;
   const def = settingDef(name);
   if (!def) return refuse(404, 'No such setting');
+  if (def.noConsumer) return refuseUnused();
   if (typeof valueText !== 'string' || valueText.length > 800) return refuse(400, 'The value must be JSON text of up to 800 characters');
   let parsed: unknown;
   try { parsed = JSON.parse(valueText); } catch { return refuse(400, 'The value is not valid JSON'); }
@@ -62,6 +68,7 @@ export async function setSetting(db: any, actor: string, name: unknown, valueTex
 export async function resetSetting(db: any, actor: string, name: unknown): Promise<void> {
   const def = settingDef(name);
   if (!def) return refuse(404, 'No such setting');
+  if (def.noConsumer) return refuseUnused();
   const row = await stored(db, def.name);
   if (!row) return;
   await db.run((cds as any).ql.DELETE.from('jod.settings.Values').where({ name: def.name }));

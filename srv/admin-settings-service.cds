@@ -13,9 +13,11 @@ service SettingsService {
     is_default    : Boolean;
     changed_by    : String(255);
     changed_at    : Timestamp;
+    editable        : Boolean;    // false: set and reset are refused (409 SettingNotEditable)
+    consumer_status : String(30); // verified, or no_active_consumer: nothing that runs reads it
   }
 
-  // Every setting there is, with its value now and its default.
+  // Every setting there is, with its stored value or else the default, and the default.
   function list() returns many Setting;
 
   // Sets one setting. `value` is JSON text, for example `5` or `["PO","SCHEDULING_AGREEMENT"]`. A value the measure

@@ -10,6 +10,8 @@ export interface SettingDef {
   label: string; // plain English, for the settings screen
   help: string;
   default: unknown;
+  // Nothing that runs reads it (E-1, E-2): it is listed with what is stored, and cannot be set or reset.
+  noConsumer?: true;
   // Returns the value in its one canonical form, or throws a message that says what is wrong.
   check(value: unknown): unknown;
 }
@@ -35,6 +37,7 @@ export const REGISTRY: SettingDef[] = [
     name: 'timing.overdue_tolerance_days', group: 'Delivery timing', label: 'Days a delivery may be late before it counts as overdue',
     help: 'A delivery is overdue only when it is later than this many whole days. Equal is not overdue. 0 to 30.',
     default: 3, // `config/timing-settings.json`; a test keeps the two equal (that file is not part of the deployed service)
+    noConsumer: true,
     check: (value) => (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 30
       ? value : bad('The tolerance must be a whole number of days from 0 to 30')),
   },
@@ -42,12 +45,14 @@ export const REGISTRY: SettingDef[] = [
     name: 'committed.categories', group: 'Committed', label: 'Order types that count as committed',
     help: 'Purchase orders always make sense here; scheduling agreements can be added. Contracts and quotations are never committed.',
     default: ['PO'],
+    noConsumer: true,
     check: oneOf(['PO', 'SCHEDULING_AGREEMENT'], 'Committed categories'),
   },
   {
     name: 'committed.included_states', group: 'Committed', label: 'Order line states that count as committed',
     help: 'Active lines always count. Blocked and not yet released lines can be added.',
     default: ['ACTIVE'],
+    noConsumer: true,
     check: oneOf(['ACTIVE', 'BLOCKED', 'UNRELEASED'], 'Committed states', 'ACTIVE'),
   },
   {

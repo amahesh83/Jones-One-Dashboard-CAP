@@ -27,6 +27,7 @@ import {
   procurementCompanyRows, procurementTableState, reportedCompanyCount,
 } from './area-company-first.js';
 import styles from './area-page-styles.js';
+import { resolveTabTarget } from './focus-trap.js';
 
 const PAGE_TOP = 200;
 const AGEING_GROUP_COLUMNS = 'version,company_code,basis,currency,bucket,age_basis,as_of,total_text,line_count';
@@ -1398,6 +1399,20 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
       document.documentElement.style.overflow = previousOverflow;
       if (dialog.open) dialog.close();
     };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.defaultPrevented || event.key !== 'Tab') return;
+      const dialog = dialogRef.current;
+      if (!dialog?.open) return;
+      const action = resolveTabTarget(dialog, document.activeElement, event.shiftKey);
+      if (!action?.preventDefault) return;
+      event.preventDefault();
+      if (action.target && action.target !== document.activeElement) action.target.focus?.();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
   useEffect(() => {

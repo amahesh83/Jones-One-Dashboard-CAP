@@ -18,7 +18,7 @@ const ROUTES = [
   { id: 'po-counts', path: '#/report/po-counts', title: 'PO counts', exports: ['csv', 'xlsx'], question: 'How many orders and lines were placed?' },
   { id: 'po-overview', path: '#/report/po-overview', title: 'PO Overview', exports: ['csv', 'xlsx'], question: 'Where are orders getting stuck?' },
   { id: 'people', path: '#/report/people', title: 'People', exports: [], question: 'Who is creating the orders?' },
-  { id: 'down-payment-summary', path: '#/report/down-payment-summary', title: 'Down Payment Chains', exports: ['csv', 'xlsx'], question: 'How much certified work is still unpaid?' },
+  { id: 'down-payment-summary', path: '#/report/down-payment-summary', title: 'Down Payment Chains — FY2025 activity', exports: ['csv', 'xlsx'], question: 'How much certified work is still unpaid?' },
   { id: 'dpc-chain-list', path: '#/report/dpc-chain-list', title: 'Down Payment Chain List', exports: ['csv', 'xlsx'], question: 'Which contracts explain the balance?' },
   { id: 'supplier-classes', path: '#/report/supplier-classes', title: 'Spend by supplier class', exports: [], question: 'Which supplier groups account for spend?' },
   { id: 'supplier-po-counts', path: '#/report/supplier-po-counts', title: 'Suppliers by PO count', exports: ['csv', 'xlsx'], question: 'Which suppliers receive the most orders?' },

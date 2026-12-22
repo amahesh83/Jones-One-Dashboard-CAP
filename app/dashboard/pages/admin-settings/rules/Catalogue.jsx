@@ -4,13 +4,14 @@ import Field from './Field.jsx';
 import AppliedRule from './AppliedRule.jsx';
 import {
   canonicalCurrent, display, editorFor, editorIdFor, filterSettings, groupHeadingId,
-  initialDraft, isChanged, isQuarantined, lastChange, metaFor, QUARANTINE_NOTICE,
-  QUARANTINE_REASON, searchSummary, settingState, validateDraft,
+  initialDraft, isChanged, isUnused, lastChange, metaFor, QUARANTINE_NOTICE,
+  readableSettingValue, searchSummary, settingState, statusLabel, validateDraft,
 } from './rules-client.js';
 
 export function SettingCard({ setting, onSet, onReset }) {
   const state = settingState(setting.is_default);
-  const quarantined = isQuarantined(setting.name);
+  const unused = isUnused(setting);
+  const editable = setting.editable === true;
   const meta = metaFor(setting);
   const editor = editorFor(setting);
   const controlId = editorIdFor(setting);
@@ -38,7 +39,10 @@ export function SettingCard({ setting, onSet, onReset }) {
     setBusy(true);
     setError(null);
     try {
-      await action();
+      const result = await action();
+      if (mounted.current && result?.settingNotEditable) {
+        setError({ message: result.message, field: false });
+      }
     } catch (actionError) {
       if (mounted.current) {
         setError({ message: `Could not update ${label}: ${actionError.message}`, field: false });
@@ -76,47 +80,48 @@ export function SettingCard({ setting, onSet, onReset }) {
     const target = globalThis.document.getElementById(controlId);
     if (target) target.focus();
   };
+  const cardClass = editable ? 'is-editable' : unused ? 'is-quarantined' : 'is-readonly';
+  const badgeClass = editable ? 'is-editable' : unused ? 'is-quarantined' : 'is-readonly';
+  const valueLabel = unused ? 'Stored value' : 'Current value';
 
   return (
     <article
-      className={`admin-setting-card ${quarantined ? 'is-quarantined' : 'is-editable'}`}
+      className={`admin-setting-card ${cardClass}`}
       data-setting-name={setting.name ?? ''}
     >
       <div className="admin-setting-heading">
         <div>
           <h3>{label}</h3>
-          <code>{display(setting.name)}</code>
         </div>
         <div className="admin-setting-badges">
           <span className={`admin-setting-state ${setting.is_default === true ? 'is-default' : setting.is_default === false ? 'is-changed' : 'is-unknown'}`}>
             <span className={`dot ${setting.is_default === false ? 'warn' : ''}`} aria-hidden="true" />{state}
           </span>
-          <span className={`admin-setting-c2v ${quarantined ? 'is-quarantined' : 'is-editable'}`}>
-            {meta.statusLabel}
+          <span className={`admin-setting-c2v ${badgeClass}`}>
+            {statusLabel(setting)}
           </span>
         </div>
       </div>
       <p className="admin-setting-help">{display(setting.help)}</p>
-      {quarantined ? (
+      {unused ? (
         <div className="admin-setting-quarantine" role="note" aria-label={`Read-only notice for ${label}`}>
           <p className="admin-setting-quarantine-title">{QUARANTINE_NOTICE}</p>
-          <p className="admin-setting-quarantine-reason">{QUARANTINE_REASON}</p>
-          <p className="admin-setting-quarantine-note">
-            Read-only: no active runtime consumer reads this setting. Its stored value and metadata are shown
-            for compatibility; no save or reset controls are offered.
-          </p>
         </div>
-      ) : (
+      ) : editable ? (
         <p className="admin-setting-timing">
-          <strong>Effect and timing:</strong> {meta.timingShort}
+          <strong>Effect and timing:</strong> {setting.effective_timing ? setting.effective_timing : 'Effect timing is not available.'}
         </p>
+      ) : (
+        <div className="admin-setting-quarantine is-readonly" role="note" aria-label={`Read-only notice for ${label}`}>
+          <p className="admin-setting-quarantine-title">{setting.read_only_note || 'This setting is read-only.'}</p>
+        </div>
       )}
       <dl className="admin-setting-values">
-        <div><dt>Current value</dt><dd><code>{display(setting.value)}</code></dd></div>
-        <div><dt>Default value</dt><dd><code>{display(setting.default_value)}</code></dd></div>
+        <div><dt>{valueLabel}</dt><dd>{readableSettingValue(setting, setting.value)}</dd></div>
+        <div><dt>Default value</dt><dd>{readableSettingValue(setting, setting.default_value)}</dd></div>
         <div><dt>Last change</dt><dd>{lastChange(setting)}</dd></div>
       </dl>
-      {!quarantined && (
+      {editable && (
         <div className="admin-setting-editor">
           <Field
             setting={setting}
@@ -177,12 +182,20 @@ export function SettingCard({ setting, onSet, onReset }) {
           )}
         </div>
       )}
-      {quarantined && (
-        <p className="admin-setting-readonly-meta">
-          <strong>Read-only metadata:</strong> stored value, default, last change and default flag come from
-          the settings service. This setting is not used when reports are built or read.
-        </p>
-      )}
+      <details className="admin-setting-technical">
+        <summary>Technical reference</summary>
+        <dl className="admin-setting-technical-list">
+          <div><dt>Setting ID</dt><dd><code>{display(setting.name)}</code></dd></div>
+          <div><dt>{unused ? 'Stored value' : 'Current value'} (JSON)</dt><dd><code>{display(setting.value)}</code></dd></div>
+          <div><dt>Default value (JSON)</dt><dd><code>{display(setting.default_value)}</code></dd></div>
+          <div><dt>Changed at</dt><dd><code>{display(setting.changed_at)}</code></dd></div>
+          <div><dt>Changed by</dt><dd><code>{display(setting.changed_by)}</code></dd></div>
+          <div><dt>Server editable</dt><dd><code>{setting.server_editable === null || setting.server_editable === undefined ? 'Not available' : String(setting.server_editable)}</code></dd></div>
+          <div><dt>Consumer status</dt><dd><code>{display(setting.consumer_status)}</code></dd></div>
+          {setting.consumer_files && <div><dt>Consumer files</dt><dd><code>{setting.consumer_files}</code></dd></div>}
+          {setting.consumer_symbols && <div><dt>Consumer symbols</dt><dd><code>{setting.consumer_symbols}</code></dd></div>}
+        </dl>
+      </details>
       <AppliedRule setting={setting} meta={meta} panelId={`${controlId}-explanation`} />
     </article>
   );

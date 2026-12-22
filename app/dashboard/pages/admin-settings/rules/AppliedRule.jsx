@@ -1,13 +1,12 @@
-// Accessible "How this applies" disclosure for one setting. Explains the
-// consumer and effective timing in plain English without claiming an effect
-// the repository does not prove.
+// Accessible "How this applies" disclosure for one setting. Shows the server
+// consumer status, effective timing and consumer summary; local metadata is
+// used only for the optional privacy warning.
 import { useState } from 'react';
-import { display, isQuarantined, QUARANTINE_REASON } from './rules-client.js';
+import { consumerStatusText, display, readableSettingValue } from './rules-client.js';
 
 export default function AppliedRule({ setting, meta, panelId }) {
   const [open, setOpen] = useState(false);
   const label = display(setting.label);
-  const quarantined = isQuarantined(setting.name);
   return (
     <div className="admin-setting-explanation">
       <button
@@ -30,19 +29,19 @@ export default function AppliedRule({ setting, meta, panelId }) {
         <dl className="admin-setting-explanation-list">
           <div>
             <dt>Status</dt>
-            <dd>{meta.statusDetail}</dd>
+            <dd>{consumerStatusText(setting.consumer_status)}</dd>
           </div>
           <div>
             <dt>When it takes effect</dt>
-            <dd>{quarantined ? QUARANTINE_REASON : meta.timing}</dd>
+            <dd>{setting.effective_timing || 'Effect timing is not available.'}</dd>
           </div>
           <div>
             <dt>What reads it</dt>
-            <dd>{meta.consumer}</dd>
+            <dd>{setting.consumer_summary || 'Consumer details are not available.'}</dd>
           </div>
           <div>
-            <dt>Default and override</dt>
-            <dd>{meta.defaultText}</dd>
+            <dt>Default</dt>
+            <dd>{readableSettingValue(setting, setting.default_value)}</dd>
           </div>
           {meta.privacyNote && (
             <div>
@@ -51,11 +50,6 @@ export default function AppliedRule({ setting, meta, panelId }) {
             </div>
           )}
         </dl>
-        {quarantined && (
-          <p className="admin-setting-explanation-caveat">
-            Read-only for compatibility. No report reads this setting, and no edit control is shown.
-          </p>
-        )}
       </section>
     </div>
   );

@@ -53,6 +53,8 @@ export default `
 .admin-settings-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 11px 14px; border: 1px solid color-mix(in srgb, var(--ad-blue, #295adc) 20%, var(--ad-line, #e1e7f0)); border-radius: 10px; background: var(--ad-shade, #e8efff); color: var(--ad-blue, #295adc); }
 .admin-settings-notice .admin-settings-action-notice { color: var(--ad-blue, #295adc); }
 .admin-settings-notice .btn { min-height: 36px; }
+.admin-settings-refusal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 11px 14px; border: 1px solid color-mix(in srgb, var(--ad-danger, #b42318) 35%, var(--ad-line, #e1e7f0)); border-radius: 10px; background: color-mix(in srgb, var(--ad-danger, #b42318) 8%, var(--ad-paper, #ffffff)); color: var(--ad-danger, #b42318); font-size: .86rem; line-height: 1.5; }
+.admin-settings-refusal .btn { min-height: 36px; }
 @media (max-width: 630px) {
   .admin-settings-intro, .admin-settings-group { padding: 16px; }
   .admin-hub .admin-settings-page .admin-setting-card { padding: 13px 0; }

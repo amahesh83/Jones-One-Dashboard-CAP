@@ -2,7 +2,7 @@
 // aria-describedby links are derived from the setting name so the error
 // summary can focus the invalid field.
 import {
-  canonicalList, display, editorRows, parseBoolean, parseList, rangeText,
+  canonicalList, display, editorRows, optionLabel, parseBoolean, parseList, rangeText,
 } from './rules-client.js';
 
 export default function Field({
@@ -13,16 +13,24 @@ export default function Field({
   const examplesId = `${controlId}-examples`;
   const errorId = `${controlId}-error`;
   const privacyId = `${controlId}-privacy`;
-  const describedBy = [hintId, editor.kind === 'boolean' ? privacyId : null, examplesId, fieldError ? errorId : null]
+  const describedBy = [
+    hintId,
+    editor.kind === 'boolean' && meta.privacyNote ? privacyId : null,
+    examplesId,
+    fieldError ? errorId : null,
+  ]
     .filter(Boolean).join(' ');
 
   if (editor.kind === 'number') {
     const range = rangeText(editor);
     const unit = editor.unit ?? 'units';
-    const labelText = range ? `New value (whole number, ${range} ${unit})` : `New value (whole number of ${unit})`;
+    const title = `New value (${unit})`;
+    const hint = meta.rangeHint ?? (range
+      ? `Enter a whole number from ${range} ${unit}.`
+      : `Enter a whole number of ${unit}.`);
     return (
       <div className="admin-setting-field">
-        <label htmlFor={controlId}>{labelText}</label>
+        <label htmlFor={controlId}>{title}</label>
         <div className="admin-setting-number-row">
           <input
             id={controlId}
@@ -31,19 +39,15 @@ export default function Field({
             min={Number.isInteger(editor.min) ? editor.min : undefined}
             max={Number.isInteger(editor.max) ? editor.max : undefined}
             inputMode="numeric"
-            aria-label={`New value for ${label}`}
+            aria-label={`${title} for ${label}`}
             aria-describedby={describedBy}
             aria-invalid={invalid ? 'true' : undefined}
             value={draft}
             onChange={(event) => onChange(event.target.value)}
             disabled={disabled}
           />
-          <span className="admin-setting-unit" aria-hidden="true">{unit}</span>
         </div>
-        <p id={hintId} className="admin-setting-field-hint">
-          {meta.rangeHint ?? (range ? `Enter a whole number of ${unit} from ${range} inclusive.` : `Enter a whole number of ${unit}.`)}
-          {range ? ` Allowed range: ${range} ${unit} inclusive.` : ''}
-        </p>
+        <p id={hintId} className="admin-setting-field-hint">{hint}</p>
         {(meta.examples ?? []).length > 0 && (
           <ul id={examplesId} className="admin-setting-examples">
             {meta.examples.map((example) => <li key={example}>{example}</li>)}
@@ -86,13 +90,15 @@ export default function Field({
                     aria-describedby={describedBy}
                     onChange={() => toggle(option)}
                   />
-                  <span>{option}</span>
+                  <span>{optionLabel(setting.name, option)}</span>
                 </label>
               );
             })}
           </div>
           <p className="admin-setting-choice-note">
-            {draftList.length} selected{editor.required.length > 0 ? `. ${editor.required.join(', ')} must stay selected.` : '.'}
+            {draftList.length} selected{editor.required.length > 0
+              ? `. ${editor.required.map((option) => optionLabel(setting.name, option)).join(', ')} must stay selected.`
+              : '.'}
           </p>
         </fieldset>
         <p id={hintId} className="admin-setting-field-hint">
@@ -149,9 +155,9 @@ export default function Field({
           </div>
         </fieldset>
         <p id={hintId} className="admin-setting-field-hint">
-          {meta.rangeHint} Default is No.
+          {meta.rangeHint ?? 'Choose Yes or No.'}
         </p>
-        <p id={privacyId} className="admin-setting-privacy-note">{meta.privacyNote}</p>
+        {meta.privacyNote && <p id={privacyId} className="admin-setting-privacy-note">{meta.privacyNote}</p>}
         {(meta.examples ?? []).length > 0 && (
           <ul id={examplesId} className="admin-setting-examples">
             {meta.examples.map((example) => <li key={example}>{example}</li>)}

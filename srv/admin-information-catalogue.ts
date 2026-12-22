@@ -48,7 +48,7 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
   {
     "sheet": "incomplete-origin",
     "title": "Incomplete invoice origin",
-    "status": "synthetic calculation and CORE/MART publication; not reconciled to SAP or exposed through a service.",
+    "status": "synthetic-only calculation, CORE/MART publication, read-only `IncompleteOriginService` and Action-centre/Area-page read path; not reconciled to SAP; no real-source build or run-now job; no dedicated report route or export.",
     "definition": "For each observed DOCUMENT/LOCAL basis, company and currency group, report it only when an origin explicitly required by Finance is absent. The required-origin setting has no default until Finance records step 0.9. An absent origin and the combined total are `null`; an observed zero remains zero. No global or cross-currency total is produced.",
     "tooltip": null
   },
@@ -83,14 +83,14 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
   {
     "sheet": "payables-ageing",
     "title": "Supplier invoice ageing (Payables)",
-    "status": "buildable from the load's real RAW SAP tables (BSIK, BSAK, BKPF, T001, TCURX) and wired into the run-now job pipeline, alongside the unchanged synthetic contract path. Age is posting age only and is labelled \"Invoice age\" / \"Open since posting date\", never \"overdue\". Finance's step 0.9 age-basis setting remains required at runtime with no default. SAP field mapping is not certified and no SAP reconciliation has been performed.",
+    "status": "real RAW rebuild (BSIK, BSAK, BKPF, T001, TCURX) wired into the run-now job, alongside the unchanged synthetic contract path; posting-age only, labelled \"Invoice age\" / \"Open since posting date\", never \"overdue\". Owner decisions 32 and 33 recorded; Finance's step 0.9 age-basis setting is still required with no default. SAP mapping uncertified; no SAP reconciliation or live publication; read-only Coverage/Groups service, no export.",
     "definition": "The pinned reference's ADR-0023 is **proposed, not final** (`docs/adr/0023-report-date-semantics.md:1-3`). Its AP/AR ageing row describes a position at the as-of date, aged from invoice posting date, net of cash and credits through that date, in 0–30, 31–60, 61–90 and 91+ day buckets (`docs/adr/0023-report-date-semantics.md:100`). The same ADR leaves the reconstruction window and whether AR is in the first finance pack open (`:154-155`).\n\nOwner decision Q5 option A permits invoice posting date only when labelled `Invoice age` or `Open since posting date`; it forbids presenting that date as due, overdue or a payment deadline (`docs/decisions/register.md:401-418`). The 4.18 build-plan row also depends on Finance batch 0.9 (`docs/build-plan.md:122,203`); per the Stage 2 task, `age_basis` is a required runtime setting with no default. The only supported value here is `posting_date`; if Finance chooses another basis, this code and its tests must change before use. Without the 0.9 setting, the calculation refuses with an explanation.\n\nAge is whole calendar days from `posting_date` to the supplied as-of date, following ADR-0023. Cleared items do not contribute. Normal vendor items form the payable (matching FBL1N); standard SAP special G/L items are shown separately and never counted in the payable total. An absent ageing group is absent, not zero; explicitly controlled empty company/basis/currency slices remain coverage only. Publication stores aggregate buckets and count coverage, never invoice-item keys, vendor numbers or vendor names. Amounts preserve their input sign and exact currency precision; currencies and amount bases are never combined.\n\n**Posting age is not due date.** Due-date ageing, the word \"overdue\", and payment-blocked amount are **not delivered**. SAP payment-terms, baseline-date, net-due-date and payment-block fields (ZFBDT, ZTERM, T052 and the payment block) are not in the RAW allow-list, so net-due-date ageing is unavailable until the owner approves a wider source allow-list and Finance confirms the rule.",
     "tooltip": null
   },
   {
     "sheet": "people",
     "title": "People (B11)",
-    "status": "synthetic implementation; SAP source mapping unverified; not reconciled to SAP.",
+    "status": "synthetic contract (`parity/people`) plus real-source PO activity build, publisher and `people` run-now job in code; SAP source mapping unverified; not reconciled to SAP; no live publication evidenced; creator display is admin-controlled (`people.show_creator`, default false).",
     "definition": "For explicit companies and inclusive creation dates, count PR/PO documents and sum exact document-currency amounts by company, document kind, creator class and currency. Classes are technical, business and unclassified. Business is a floor; unmatched creators stay unclassified. Without a technical key in the identity map or A65 list, return only an unavailable state and the in-scope document count.",
     "tooltip": "PR and PO documents created in the selected period, grouped by technical, business and unclassified creator. Business figures are a floor. Amounts stay in document currency."
   },

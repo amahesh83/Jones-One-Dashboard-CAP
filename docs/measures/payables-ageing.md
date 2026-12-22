@@ -1,14 +1,6 @@
 # Supplier invoice ageing (Payables)
 
-Status: **buildable from the load's real RAW SAP tables (BSIK, BSAK, BKPF, T001, TCURX) and
-wired into the run-now job pipeline, alongside the unchanged synthetic contract path. Age is
-posting age only and is labelled "Invoice age" / "Open since posting date", never "overdue".
-Owner decision 32 (21 Dec 2026) records posting-date ageing for the first Finance pack and does not
-replace Finance's step 0.9 sign-off; owner decision 33 (21 Dec 2026) records normal vendor items vs
-standard SAP special G/L. Finance's step 0.9 age-basis setting remains required at runtime with no
-default. SAP field mapping is not certified and no SAP reconciliation or live publication has been
-performed. Read-only service (`PayablesAgeingService`) exposes aggregate Coverage/Groups; no export
-function exists.**
+Status: **real RAW rebuild (BSIK, BSAK, BKPF, T001, TCURX) wired into the run-now job, alongside the unchanged synthetic contract path; posting-age only, labelled "Invoice age" / "Open since posting date", never "overdue". Owner decisions 32 and 33 recorded; Finance's step 0.9 age-basis setting is still required with no default. SAP mapping uncertified; no SAP reconciliation or live publication; read-only Coverage/Groups service, no export.**
 
 ## Definition
 

@@ -1,8 +1,8 @@
 # People (B11)
 
-Status: **synthetic contract (`parity/people`) plus real-source PO activity build, publisher and
-`people` run-now job in code; SAP source mapping unverified; not reconciled to SAP; no live
-publication evidenced; creator display is admin-controlled (`people.show_creator`, default false).**
+Status: **synthetic contract (`parity/people`) plus real-source PO activity build, publisher and `people` run-now job in code; SAP source mapping unverified; not reconciled to SAP; no live publication evidenced; creator display is admin-controlled (`people.show_creator`, default false).**
+
+Status (real source): **supported PO header activity is built from RAW; creator classification stays `not_available` until an approved identity input is supplied.**
 The supported activity is per-company distinct PO header counts on the **document-date basis**
 (`EKKO.BEDAT`, explicitly not a creation date). On the owner's instruction EKKO-ERNAM (creator ID)
 and EKKO-EKGRP (purchasing group) are now loaded into RAW. The run-now job calls

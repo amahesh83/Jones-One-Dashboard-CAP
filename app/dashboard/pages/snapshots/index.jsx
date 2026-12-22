@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { actionWithCsrf, text } from '../../api.js';
+import { resolveTabTarget } from '../../focus-trap.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/snapshots/';
@@ -165,6 +166,21 @@ function Page() {
       if (refocus.current) overviewTitle.current?.focus();
       refocus.current = false;
     }
+  }, [confirmation]);
+
+  useEffect(() => {
+    if (!confirmation) return undefined;
+    const onKeyDown = (event) => {
+      if (event.defaultPrevented || event.key !== 'Tab') return;
+      const node = dialog.current;
+      if (!node?.open) return;
+      const action = resolveTabTarget(node, document.activeElement, event.shiftKey);
+      if (!action?.preventDefault) return;
+      event.preventDefault();
+      if (action.target && action.target !== document.activeElement) action.target.focus?.();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, [confirmation]);
 
   useEffect(() => {

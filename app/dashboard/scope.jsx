@@ -15,6 +15,7 @@ import {
   validIsoDate,
 } from './contracts.js';
 import { reportingSummaryLabel } from './company-first/model.js';
+import { resolveTabTarget } from './focus-trap.js';
 
 const FY2025_FROM = '2025-01-01';
 const FY2025_TO = '2025-12-31';
@@ -464,6 +465,20 @@ function FilterDialog({
     (focusTarget ?? dialog.querySelector('button, input, select'))?.focus();
     return () => { if (dialog.open) dialog.close(); };
   }, [initialFocus]);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.defaultPrevented || event.key !== 'Tab') return;
+      const dialog = dialogRef.current;
+      if (!dialog?.open) return;
+      const action = resolveTabTarget(dialog, document.activeElement, event.shiftKey);
+      if (!action?.preventDefault) return;
+      event.preventDefault();
+      if (action.target && action.target !== document.activeElement) action.target.focus?.();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   function update(patch) {
     setFormError('');

@@ -3,6 +3,7 @@
 // the scope band. No data fetching and no fabricated values.
 import { useEffect, useId, useRef } from 'react';
 import { isUnpublishedError, isVersionError, summaryReadinessText } from './compare-model.js';
+import { resolveTabTarget } from './focus-trap.js';
 
 export const ICON_PATHS = {
   orders: 'M5 3h14v19l-4-2-3 2-3-2-4 2zM9 8h6M9 12h6M9 16h3',
@@ -74,6 +75,19 @@ export function JoDialog({
       if (dialog.open) dialog.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
+  }, []);
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.defaultPrevented || event.key !== 'Tab') return;
+      const dialog = ref.current;
+      if (!dialog?.open) return;
+      const action = resolveTabTarget(dialog, document.activeElement, event.shiftKey);
+      if (!action?.preventDefault) return;
+      event.preventDefault();
+      if (action.target && action.target !== document.activeElement) action.target.focus?.();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
   return (
     <dialog

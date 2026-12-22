@@ -11,6 +11,7 @@
 // adds one only in its checking, error and no-access states, never beside a
 // page. The shell likewise renders no report-page heading on admin routes.
 import { useRef } from 'react';
+import AdminHome from './admin-home.jsx';
 
 // Data Feeds is Technical or Admin; every other admin page is Admin only.
 // Unknown admin page ids fail closed to Admin only.
@@ -317,8 +318,11 @@ export default function AdminHub({ pageId, pagesById, roles, accessError = null,
       || (a.order ?? 0) - (b.order ?? 0)
       || String(a.title).localeCompare(String(b.title));
   });
+  const isLanding = !pageId;
   const selected = pageOf(pagesById, pageId);
   const Page = !loading && !accessError && selected && adminPageAllowed(selected.id, roles) ? selected.Page : null;
+  const showLanding = !loading && !accessError && isLanding && permitted.length > 0;
+  const showHubNav = loading || Boolean(accessError) || !isLanding || (!showLanding && permitted.length === 0);
   const tabRefs = useRef([]);
   const activeIndex = permitted.findIndex((page) => page.id === pageId);
   const tabStop = activeIndex >= 0 ? activeIndex : 0;
@@ -346,40 +350,42 @@ export default function AdminHub({ pageId, pagesById, roles, accessError = null,
           <small>Run data, snapshots, settings and access are global; company and date selections do not apply.</small>
         </div>
       </div>
-      <nav className="admin-hub-nav" aria-label="Admin sections">
-        {accessError && <p className="admin-hub-error">Admin access could not be checked. Admin pages are not shown until access can be checked.</p>}
-        {loading && <p className="muted">Checking admin access…</p>}
-        {!accessError && !loading && (
-          <>
-            <div className="admin-hub-tabs">
-              {permitted.map((page, index) => (
-                <button
-                  key={page.id}
-                  ref={(element) => { tabRefs.current[index] = element; }}
-                  type="button"
-                  className={page.id === pageId ? 'active' : undefined}
-                  aria-current={page.id === pageId ? 'page' : undefined}
-                  tabIndex={index === tabStop ? 0 : -1}
-                  onKeyDown={(event) => onTabKeyDown(event, index)}
-                  onClick={() => onNavigate(page.id)}
-                >{page.title}</button>
-              ))}
-            </div>
-            {canSeeAdminPages && comingLater.length > 0 && (
-              <section className="admin-hub-tools" aria-label="Additional tools">
-                <h2 className="admin-hub-subtitle">Coming later</h2>
-                <ul className="admin-hub-list admin-hub-upcoming">
-                  {comingLater.map((entry) => (
-                    <li key={entry.id}>
-                      <button type="button" onClick={() => onNavigate(entry.id)}>{entry.title}</button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-          </>
-        )}
-      </nav>
+      {showHubNav && (
+        <nav className="admin-hub-nav" aria-label="Admin sections">
+          {accessError && <p className="admin-hub-error">Admin access could not be checked. Admin pages are not shown until access can be checked.</p>}
+          {loading && <p className="muted">Checking admin access…</p>}
+          {!accessError && !loading && !isLanding && (
+            <>
+              <div className="admin-hub-tabs">
+                {permitted.map((page, index) => (
+                  <button
+                    key={page.id}
+                    ref={(element) => { tabRefs.current[index] = element; }}
+                    type="button"
+                    className={page.id === pageId ? 'active' : undefined}
+                    aria-current={page.id === pageId ? 'page' : undefined}
+                    tabIndex={index === tabStop ? 0 : -1}
+                    onKeyDown={(event) => onTabKeyDown(event, index)}
+                    onClick={() => onNavigate(page.id)}
+                  >{page.title}</button>
+                ))}
+              </div>
+              {canSeeAdminPages && comingLater.length > 0 && (
+                <section className="admin-hub-tools" aria-label="Additional tools">
+                  <h2 className="admin-hub-subtitle">Coming later</h2>
+                  <ul className="admin-hub-list admin-hub-upcoming">
+                    {comingLater.map((entry) => (
+                      <li key={entry.id}>
+                        <button type="button" onClick={() => onNavigate(entry.id)}>{entry.title}</button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </>
+          )}
+        </nav>
+      )}
       <div className="admin-hub-content">
         {accessError && (
           <section className="panel admin-hub-message">
@@ -394,13 +400,20 @@ export default function AdminHub({ pageId, pagesById, roles, accessError = null,
             <p className="muted" role="status">Checking admin access…</p>
           </section>
         )}
-        {!accessError && !loading && Page && (
+        {showLanding && (
+          <AdminHome
+            roles={roles}
+            comingLater={canSeeAdminPages ? comingLater : []}
+            onNavigate={onNavigate}
+          />
+        )}
+        {!accessError && !loading && !isLanding && Page && (
           <>
             {selected.scopeOptional && <p className="muted admin-hub-scope-note">Works without a company scope: the run panel and catalogue are not company data.</p>}
             <Page key={selected.id} onNavigate={onNavigate} />
           </>
         )}
-        {!accessError && !loading && !Page && (
+        {!accessError && !loading && !Page && !showLanding && (
           <section className="panel admin-hub-message">
             <h1>Admin</h1>
             <p className="muted">No admin pages are available for your signed-in roles.</p>

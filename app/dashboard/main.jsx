@@ -491,15 +491,17 @@ function App({ pages }) {
   const showAdminEntry = Boolean(access.error) || permittedAdminPages.length > 0;
   const navItems = [...NAV, ...(showAdminEntry ? [{ id: 'admin', label: 'Administration', icon: 'shield' }] : [])];
   const pagesById = new Map(registered.map((page) => [page.id, page]));
-  // Bare #/admin opens the first permitted admin page in registered order
-  // (Data Feeds, order 90, is first for both Technical and Admin). While the
-  // gate is loading, fall back to the first registered admin page so the hub
-  // can show its checking state instead of flashing not-found; the hub mounts
-  // no page until the gate resolves.
-  const firstAdmin = permittedAdminPages[0] ?? registered.find((page) => page.kind === 'admin');
+  // Bare #/admin renders the Admin home landing inside the hub (no page id);
+  // #/admin/<id> keeps opening that admin page. While the gate is loading or
+  // after an access error, the landing route stays with the hub so it can show
+  // its checking/error state instead of flashing not-found; no page mounts
+  // until the gate resolves. Viewer-only roles still fall through to not-found.
+  const adminLanding = route.name === 'admin' && !route.id;
+  const adminLandingAllowed = adminLanding
+    && (gateLoading || Boolean(access.error) || permittedAdminPages.length > 0);
   const routePageId = route.name === 'report' ? route.id
     : route.name === 'information' ? 'information'
-      : route.name === 'admin' ? (route.id ?? firstAdmin?.id ?? null) : null;
+      : route.name === 'admin' ? (route.id ?? null) : null;
   const foundPage = routePageId ? registered.find((page) => page.id === routePageId) : undefined;
   // Route ids are kind-checked: #/report/<admin-id> and #/admin/<report-id>
   // are not found, rather than rendering the page under the wrong route. The
@@ -518,8 +520,9 @@ function App({ pages }) {
   const isNotFound = route.name === 'notFound'
     || (route.name === 'area' && !routeArea)
     || (route.name === 'report' && !selectedPage)
-    || (route.name === 'admin' && !selectedPage)
+    || (route.name === 'admin' && !selectedPage && !adminLandingAllowed)
     || (route.name === 'upcoming' && !selectedUpcoming);
+  const showAdminHub = route.name === 'admin' && (Boolean(selectedPage) || adminLandingAllowed);
   // Home, area and Needs you pages fetch scoped data themselves, so the
   // scope controls work there too; suppression stays for not-found,
   // upcoming, scope-free, admin and Reports library pages. Admin pages are
@@ -589,13 +592,16 @@ function App({ pages }) {
   const recentPages = recentIds
     .map((id) => treePages.find((page) => page.id === id))
     .filter(Boolean);
+  const adminBreadcrumbReady = route.name === 'admin' && !isNotFound && !gateLoading && !access.error
+    && (Boolean(selectedPage) || adminLanding);
   const breadcrumbArea = route.name === 'report' && selectedPage?.kind === 'report' && areaById.get(selectedPage.area)
     ? { label: areaLabel(areaById.get(selectedPage.area)), href: hashForArea(selectedPage.area) }
-    : route.name === 'admin' && selectedPage && !gateLoading && !access.error
+    : adminBreadcrumbReady
       ? { label: 'Administration', href: '#/admin' } : null;
   const crumbTitle = isNotFound ? 'Page not found'
     : routeArea ? areaLabel(routeArea) : selectedUpcoming?.title
-      || (route.name === 'admin' && (gateLoading || access.error) ? 'Administration' : selectedPage?.title)
+      || (route.name === 'admin' && (gateLoading || access.error) ? 'Administration'
+        : adminLanding && adminBreadcrumbReady ? 'Admin home' : selectedPage?.title)
       || navItems.find((item) => item.id === route.name)?.label || 'Overview';
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Administration'
     : selectedPage?.kind === 'report' ? areaLabel(areaById.get(selectedPage.area)) || 'REPORT' : 'REFERENCE';
@@ -1674,8 +1680,8 @@ function App({ pages }) {
               the mounted admin page's own h1 is the only h1 on the screen.
               Non-admin pages keep the focusable shell heading (tabIndex -1
               plus reportHeadingRef) that library navigation focuses. */}
-          {route.name === 'admin' && selectedPage ? (
-            <AdminHub pageId={selectedPage.id} pagesById={pagesById} roles={roles}
+          {showAdminHub ? (
+            <AdminHub pageId={selectedPage?.id ?? null} pagesById={pagesById} roles={roles}
               accessError={access.error} comingLater={adminUpcoming} onNavigate={navigateById} />
           ) : selectedPage && <div className="report-page" ref={reportPageRef}>{filterBar}<div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <div className="report-title-line">

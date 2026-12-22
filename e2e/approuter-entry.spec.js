@@ -109,12 +109,12 @@ test('protected App Router entry loads every tree report from approuter resource
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Information' }).click();
   await expect(page.getByRole('heading', { name: 'Information', exact: true })).toBeVisible();
 
-  // Non-tree pages are not in the rail by design: reference pages and the
-  // first admin page are reached by hash here (their remaining admin pages
-  // are covered by their own specs), so "every page" is no longer claimed
-  // for the tree loop alone.
+  // Non-tree pages are not in the rail by design: reference pages and an
+  // admin page are reached by hash here (the Admin home landing and remaining
+  // admin pages are covered by their own specs), so "every page" is no longer
+  // claimed for the tree loop alone.
   for (const [hash, title] of [
-    ['#/admin', 'Data Feeds'],
+    ['#/admin/data-feeds', 'Data Feeds'],
   ]) {
     await page.evaluate((nextHash) => { globalThis.location.hash = nextHash; }, hash);
     // Level-1 heading: the shell page heading for reports, the page's own h1
@@ -165,7 +165,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
 
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
-  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Snapshots', exact: true }).click();
+  await page.getByRole('link', { name: /History & recovery/ }).click();
   await expect(page.getByText(/Rollback.*Unavailable until/)).toBeVisible();
   await expect(page.getByText(/Not loaded yet.*no published-version rows/)).toBeVisible();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);

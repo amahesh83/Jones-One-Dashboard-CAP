@@ -46,6 +46,7 @@ async function openFeeds(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
   await page.getByRole('tab', { name: 'Data catalogue' }).click();
   await expect(page.getByRole('tab', { name: 'Data catalogue' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('region', { name: 'Data Feeds catalogue' })).toBeVisible();
@@ -147,6 +148,7 @@ test('loading and empty catalogue states do not fabricate table availability or 
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
   await page.getByRole('tab', { name: 'Data catalogue' }).click();
   const panel = page.getByRole('region', { name: 'Data Feeds catalogue' });
   await expect(panel.getByRole('status')).toHaveText('Loading feed catalogue…');
@@ -220,6 +222,7 @@ async function openExceptions(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
   await page.getByRole('tab', { name: 'Exceptions' }).click();
   await expect(page.getByRole('tab', { name: 'Exceptions' })).toHaveAttribute('aria-selected', 'true');
   return page.getByRole('region', { name: 'Run diagnostics and exceptions' });
@@ -272,6 +275,7 @@ test('a role the D5 setting does not allow sees no diagnostics panel, no Excepti
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
   await expect(page.getByRole('tab', { name: 'Exceptions' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Run diagnostics and exceptions' })).toHaveCount(0);
   await expect(page.getByText(/Diagnostics could not be read/)).toHaveCount(0);
@@ -316,6 +320,7 @@ async function openRunPanel(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
   await page.getByRole('tab', { name: 'Run & publish' }).click();
   return page.getByRole('region', { name: 'Run now and progress' });
 }
@@ -373,6 +378,7 @@ test('source health counts real catalogue states, links to the filtered catalogu
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
 
   const health = page.getByRole('region', { name: 'Source health' });
   await expect(health.getByRole('button', { name: /^Ready: 1 feed\. Loaded from a real load\./ })).toBeVisible();
@@ -432,6 +438,7 @@ test('run outcome, affected measures and current run identity sit above the butt
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
   await page.getByRole('tab', { name: 'Run & publish' }).click();
 
   const panel = page.getByRole('region', { name: 'Run now and progress' });

@@ -82,7 +82,7 @@ async function openUsers(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
-  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Users & Access', exact: true }).click();
+  await page.getByRole('link', { name: /People & access/ }).click();
   const panel = page.getByRole('region', { name: 'Users & Access admin page' });
   await expect(panel).toBeVisible();
   return panel;

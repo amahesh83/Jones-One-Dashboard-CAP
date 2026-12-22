@@ -174,7 +174,7 @@ test('Snapshots rollback dialog traps Tab/Shift+Tab and Escape returns focus to 
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
-  await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('button', { name: 'Snapshots', exact: true }).click();
+  await page.getByRole('link', { name: /History & recovery/ }).click();
   const panel = page.getByRole('region', { name: 'Snapshots history' });
   const invoker = panel.getByRole('button', { name: 'Roll back invoiced to version 6' });
   await expect(invoker).toBeVisible();

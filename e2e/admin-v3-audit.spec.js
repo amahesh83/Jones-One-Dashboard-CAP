@@ -33,6 +33,9 @@ async function openAdmin(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  // Bare #/admin is the Admin home landing; open Data Feeds from its card.
+  await page.getByRole('link', { name: /Data & coverage/ }).click();
+  await expect(page.getByRole('heading', { name: 'Data Feeds', exact: true, level: 1 })).toBeVisible();
 }
 
 test('admin hub horizontal navigation aligns with the page content', async ({ page }) => {

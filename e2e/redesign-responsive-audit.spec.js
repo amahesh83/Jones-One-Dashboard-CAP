@@ -36,7 +36,7 @@ const SCREENS = [
   { hash: '#/area/group-finance', heading: 'Group finance', showFilter: true },
   { hash: '#/reports', heading: 'Reports', showFilter: false },
   { hash: '#/report/invoiced', heading: 'Invoiced', showFilter: true },
-  { hash: '#/admin', heading: 'Data Feeds', showFilter: false },
+  { hash: '#/admin/data-feeds', heading: 'Data Feeds', showFilter: false },
 ];
 
 async function mockAdminAccess(page) {
@@ -409,7 +409,7 @@ test('admin hub sections stay reachable at desktop, tablet and phone widths in b
     await page.setViewportSize({ width: 1440, height: 900 });
     await setTheme(page, theme);
     for (const viewport of [{ width: 1440, height: 900 }, { width: 768, height: 1024 }, { width: 390, height: 844 }, { width: 320, height: 844 }]) {
-      await openScreen(page, { hash: '#/admin', heading: 'Data Feeds' });
+      await openScreen(page, { hash: '#/admin/data-feeds', heading: 'Data Feeds' });
       await assertLayout(page, viewport, { showFilter: false }, `Admin ${theme} theme, ${viewport.width}x${viewport.height}`);
       const sections = page.getByRole('navigation', { name: 'Admin sections' });
       for (const title of ['Data Feeds', 'Snapshots', 'Admin Settings', 'Users & Access']) {
@@ -562,7 +562,7 @@ test('1440x900 at 200% zoom reflow (720x450 CSS px) keeps key screens inside the
   await chooseScope(page, { companies: ['S001'] });
 
   const zoomScreens = SCREENS.filter((screen) => [
-    '#/home', '#/area/payables', '#/reports', '#/report/invoiced', '#/admin',
+    '#/home', '#/area/payables', '#/reports', '#/report/invoiced', '#/admin/data-feeds',
   ].includes(screen.hash));
   for (const theme of ['light', 'dark']) {
     await setTheme(page, theme);

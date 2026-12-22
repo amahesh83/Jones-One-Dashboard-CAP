@@ -40,4 +40,8 @@ export default `
   .people-table th, .people-table td { padding: 7px; }
 }
 @media (max-width: 1100px) { .people-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
+
+/* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */
+.people .report-rows-table-wrap, .people .people-table-wrap, .people .po-overview-table-wrap { position: relative; }
+.people { min-width: 0; max-width: 100%; }
 `;

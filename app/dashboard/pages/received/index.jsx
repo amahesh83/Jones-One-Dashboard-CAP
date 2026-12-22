@@ -2,7 +2,9 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
+import { panelStateForFailure, receivedEventKind } from '../po-overview/procurement-cf.js';
 // The Received page inside ReportFrame: the events table is the shared
 // ReportRows component on both Overview (first page) and Rows (full paged
 // table), with exports on their own tab. One view stays on one data version;
@@ -40,11 +42,21 @@ const EVENTS_COLUMNS = [
   { key: 'receipt_key', label: 'Receipt document' },
   { key: 'receipt_line', label: 'Receipt line' },
   { key: 'account_assignment', label: 'Account assignment' },
-  { key: 'amount_document', label: 'Document amount', amount: true },
+  { key: 'amount_document', label: 'Document amount', amount: true, typed: { role: 'amount', isoField: 'currency_document', companyField: 'company_code', basis: 'DOCUMENT', datesField: 'posting_date' } },
   { key: 'currency_document', label: 'Document currency' },
-  { key: 'amount_local', label: 'Local amount', amount: true },
+  { key: 'amount_local', label: 'Local amount', amount: true, typed: { role: 'amount', isoField: 'currency_local', companyField: 'company_code', basis: 'LOCAL', datesField: 'posting_date' } },
   { key: 'currency_local', label: 'Local currency' },
 ];
+// Derived presentation-only column (not an OData field, not sortable server-side).
+const EVENT_TYPE_COLUMN = {
+  key: 'event_type',
+  label: 'Event type',
+  sortable: false,
+  render: (row) => {
+    const kind = receivedEventKind(row);
+    return <span data-event-kind={kind.key}>{kind.label}</span>;
+  },
+};
 // Server-side sort allow-list: only Events fields, with the stable key as tie-break.
 const EVENTS_SORT = {
   allowed: EVENTS_COLUMNS.map(({ key }) => key),
@@ -164,7 +176,7 @@ function RowsVersionWatch({ onConflict, children }) {
 }
 
 function eventsColumns(onOpenRow, onSlice, onObserve) {
-  return EVENTS_COLUMNS.map((column) => {
+  const mapped = EVENTS_COLUMNS.map((column) => {
     if (column.key === 'company_code') {
       return {
         ...column,
@@ -203,21 +215,27 @@ function eventsColumns(onOpenRow, onSlice, onObserve) {
     }
     return column;
   });
+  // Event type sits next to the posting date so movements and reversals/credits
+  // are distinct at a glance; references stay in the PO/receipt document columns.
+  mapped.splice(2, 0, EVENT_TYPE_COLUMN);
+  return mapped;
 }
 
 function RowDrawer({ row, onClose, onSlice }) {
-  const amount = (value, currency) => (value === undefined || value === null || value === '' || !currency ? '—' : `${value} ${currency}`);
+  const kind = receivedEventKind(row);
+  const amountNode = (value, currency, basis, label) => (currency
+    ? <ReportNumber value={value === null || value === undefined || value === '' ? null : String(value)} role="amount" iso={currency} company={row.company_code ?? undefined} basis={basis} label={label} />
+    : '—');
   const facts = [
     ['Company', row.company_code ?? '—'],
     ['Posting date', row.posting_date ?? '—'],
+    ['Event type', kind.label],
     ['PO document', row.document_key ?? '—'],
     ['PO line', row.line_key ?? '—'],
     ['Year', row.year_key ?? '—'],
     ['Receipt document', row.receipt_key ?? '—'],
     ['Receipt line', row.receipt_line ?? '—'],
     ['Account assignment', row.account_assignment ?? '—'],
-    ['Document amount', amount(row.amount_document, row.currency_document)],
-    ['Local amount', amount(row.amount_local, row.currency_local)],
   ];
   const canSlice = Boolean(row.company_code && row.currency_document);
   return (
@@ -235,8 +253,10 @@ function RowDrawer({ row, onClose, onSlice }) {
           {facts.map(([label, value]) => (
             <div key={label}><span>{label}</span><b>{value}</b></div>
           ))}
+          <div><span>Document amount</span><b>{amountNode(row.amount_document, row.currency_document, 'DOCUMENT', 'Document amount')}</b></div>
+          <div><span>Company local amount</span><b>{amountNode(row.amount_local, row.currency_local, 'LOCAL', 'Company local amount')}</b></div>
         </div>
-        <p className="received-drawer-note">Values are shown exactly as returned for this event. Document and local currency amounts stay separate; nothing is converted or combined here.</p>
+        <p className="received-drawer-note">Values are shown exactly as returned for this {kind.label.toLowerCase()} receipt event. Document and local currency amounts stay separate; nothing is converted or combined here. Received events are movements of goods value, not payments or paid invoices.</p>
         {canSlice && (
           <button
             type="button"
@@ -286,7 +306,8 @@ function AppliedScope({ view, version }) {
     <section className="received-applied-scope panel" aria-label="Applied scope">
       <p className="received-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
       <p>Applied scope: <strong>{scopeDescription(view)}</strong></p>
-      <p>Received values are shown as individual events. Document currency and local currency stay separate; amounts are exact service strings.</p>
+      <p>Posting basis: receipt events by effective posting date. Positive amounts are receipt movements; negative amounts are reversals or credits. These are goods receipt movements, not payments, and Received is never relabelled as Paid.</p>
+      <p>Received values are shown as individual events. Document currency and local currency stay separate and are never added together. Receipt valuation uses receipt quantity and the current PO price; values are exact service strings.</p>
       <p><strong>Data version:</strong> {version ?? '—'}</p>
     </section>
   );
@@ -297,7 +318,7 @@ function Headline({ ready, error }) {
     return (
       <span className="txt">
         <span className="cap">Received</span>
-        <span className="big">—</span>
+        <span className="big">{error ? 'Unavailable' : 'Loading…'}</span>
         <span className="cap">{error ? 'No values are shown until the report loads.' : 'Loading received events…'}</span>
       </span>
     );
@@ -305,8 +326,8 @@ function Headline({ ready, error }) {
   return (
     <span className="txt">
       <span className="cap">Received events</span>
-      <span className="big">—</span>
-      <span className="cap">Individual receipt events as returned, by company and posting date. Document and local currency stay separate; no combined figure is returned.</span>
+      <span className="big">Events</span>
+      <span className="cap">Individual receipt events as returned, by company and posting date. Movements and reversals are distinct events; document and local currency stay separate; no combined figure is returned. Received is not Paid.</span>
     </span>
   );
 }
@@ -416,21 +437,30 @@ function Page({ view }) {
     </p>
   ) : null;
 
-  // One status block, rendered at the top of the active panel only, so its
-  // worded state (loading, not published, version changed, error) is distinct
-  // and each carries a way to recover.
-  const status = error?.code === 'SourceNotPublished' ? (
-    <>
-      <UnpublishedStatus />
-      <p>Choose a different company scope or posting dates, then choose Show again.</p>
-    </>
-  ) : error ? (
-    <p role="alert" className="received-error">
-      {versionChanged ? 'The data version changed while this report was loading or exporting. Previous values are withheld. ' : `Received events could not be loaded: ${error.message}. Change the scope and choose Show again, or refresh the page. `}
-      {versionChanged && <button type="button" onClick={refresh}>Refresh report</button>}
-    </p>
+  // Shared state panel: one distinct worded state at the top of the active
+  // panel only; missing/unpublished/version-changed/error are never shown as zero.
+  const failurePanel = error
+    ? panelStateForFailure(error, {
+      subject: 'Received events',
+      versionMessage: 'The data version changed while this report was loading or exporting. Previous values are withheld.',
+      fallback: `Received events could not be loaded: ${error.message}. Change the scope and choose Show again, or refresh the page.`,
+      retryLabel: 'Refresh report',
+    })
+    : null;
+  const status = failurePanel ? (
+    <ReportStatePanel
+      state={failurePanel.state}
+      title={failurePanel.title}
+      reason={failurePanel.reason}
+      hint={failurePanel.state === 'unpublished'
+        ? 'Choose a different company scope or posting dates, then choose Show again.'
+        : undefined}
+      onRetry={failurePanel.retryLabel ? refresh : undefined}
+      retryLabel={failurePanel.retryLabel}
+      skeleton="panel"
+    />
   ) : probe.status === 'loading' ? (
-    <p role="status" className="received-status">Loading received events… If this does not finish, change the scope and choose Show again.</p>
+    <ReportStatePanel state="loading" skeleton="table" />
   ) : null;
 
   const basePredicates = postingPredicates(view);
@@ -487,10 +517,13 @@ function Page({ view }) {
     </>
   );
   const rowsConflictNotice = rowsConflict && !error ? (
-    <p role="alert" className="received-error">
-      The data version changed while this report was loading, paging or exporting. Previous values are withheld.{' '}
-      <button type="button" onClick={refresh}>Refresh report</button>
-    </p>
+    <ReportStatePanel
+      state="error"
+      title="Version changed"
+      reason="The data version changed while this report was loading, paging or exporting. Previous values are withheld."
+      retryLabel="Refresh report"
+      onRetry={refresh}
+    />
   ) : null;
   const exportsPanel = (
     <>
@@ -522,7 +555,7 @@ function Page({ view }) {
     : 'Source: ReceivedService · Read only · subject to reconciliation';
 
   return (
-    <>
+    <div className="received-page">
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Received report"
@@ -546,7 +579,7 @@ function Page({ view }) {
         drawerLabel="Received event details"
         footNote={footNote}
       />
-    </>
+    </div>
   );
 }
 

@@ -85,4 +85,8 @@ export default `
 .commitment-ageing-export-menu-body { position: absolute; right: 0; z-index: 6; display: grid; gap: 8px; width: min(420px, 86vw); max-height: min(420px, 70vh); overflow: auto; margin-top: 6px; padding: 12px; text-align: left; }
 .report-frame-results-head .report-frame-result-count { min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
 .report-frame-controls .report-frame-period { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+
+/* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */
+.commitment-ageing .report-rows-table-wrap, .commitment-ageing .people-table-wrap, .commitment-ageing .po-overview-table-wrap { position: relative; }
+.commitment-ageing { min-width: 0; max-width: 100%; }
 `;

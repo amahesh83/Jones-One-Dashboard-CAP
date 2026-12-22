@@ -2,21 +2,28 @@
 // top-bar scope popover: Company · Period · Currency. The reviewed
 // CompanyPicker (company search/checkboxes, explicit All companies, paired
 // posting dates) is reused by the top-bar popover; the compact bar opens the
-// V3 modal dialog with the same shared draft. Currency is a view choice,
-// never a conversion: Company currency is the selected company's own local
-// currency; Group EUR is unavailable until an approved server-side
-// conversion contract exists; Document currency is only offered inside
-// individual reports; nothing is converted or summed here.
+// V3 modal dialog with its own local draft copied from the applied view.
+// Currency is a view choice, never a conversion: Company currency is the
+// selected company's own local currency; Group EUR is unavailable until an
+// approved server-side conversion contract exists; Document currency is only
+// offered inside individual reports; nothing is converted or summed here.
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import {
-  GROUP_EUR,
+  canonicalCompanyCodes,
   companyMatches,
   countByCurrency,
   validIsoDate,
 } from './contracts.js';
+import { reportingSummaryLabel } from './company-first/model.js';
 
 const FY2025_FROM = '2025-01-01';
 const FY2025_TO = '2025-12-31';
+
+export function periodPresetDates(period) {
+  if (period === 'FY2025') return { from: FY2025_FROM, to: FY2025_TO };
+  if (period === 'All dates') return { from: '', to: '' };
+  return null;
+}
 
 function currencyCountText(companies, chosen, all) {
   if (!Array.isArray(companies) || !companies.some((company) => company.currency)) return '';
@@ -44,7 +51,7 @@ function CompanyOption({ company, checked, disabled, onChange, describedBy }) {
   );
 }
 
-function periodPresetOf(from, to) {
+export function periodPresetOf(from, to) {
   if (!from && !to) return 'All dates';
   if (from === FY2025_FROM && to === FY2025_TO) return 'FY2025';
   return 'Custom';
@@ -76,69 +83,148 @@ export function dateRangeError(from, to) {
   return '';
 }
 
+function readChosen(chosen) {
+  if (!Array.isArray(chosen)) return { codes: [], valid: false };
+  const codes = [];
+  for (const item of chosen) {
+    if (typeof item !== 'string' || item.trim() === '') return { codes: [], valid: false };
+    const code = item.trim();
+    if (!codes.includes(code)) codes.push(code);
+  }
+  return { codes, valid: true };
+}
+
 // Shared Apply gate for the popover picker and the V3 dialog: a draft with no
 // company (and no explicit All companies), or an invalid custom date range,
 // cannot be applied. The returned reason is used for the disabled state and
 // the submit guard, so a click, Enter key or programmatic submit cannot bypass it.
 export function applyBlockReason({ all = false, chosen = [], dateError = '' } = {}) {
-  if (!all && !(Array.isArray(chosen) ? chosen.length : 0)) {
+  const { codes, valid } = readChosen(chosen);
+  if (!all && (!valid || codes.length === 0)) {
     return 'Choose at least one company, or choose All companies, to apply filters.';
   }
   return dateError || '';
 }
 
+// Resolve one submitted draft to the four approved scope keys. Returns null
+// for an empty selection, invalid/half/reversed dates or a company outside
+// the freshly loaded authorised list; an empty selection never becomes All.
+// Currency is a view choice only and document currency needs report support.
+export function nextScopeView(draft, { allowDocument = false, companies = null } = {}) {
+  if (!draft || typeof draft !== 'object') return null;
+  const all = draft.all === true;
+  const { codes, valid } = readChosen(draft.chosen);
+  if (!all && (!valid || codes.length === 0)) return null;
+  const preset = periodPresetDates(draft.period);
+  const from = preset ? preset.from : (typeof draft.from === 'string' ? draft.from.trim() : '');
+  const to = preset ? preset.to : (typeof draft.to === 'string' ? draft.to.trim() : '');
+  if (dateRangeError(from, to)) return null;
+  if (Array.isArray(companies)) {
+    const available = new Set(canonicalCompanyCodes(companies.map((company) => company?.code)));
+    if (all) {
+      if (available.size === 0) return null;
+    } else if (codes.some((code) => !available.has(code.toUpperCase()))) {
+      return null;
+    }
+  }
+  return {
+    companies: all ? 'all' : codes.join(','),
+    from,
+    to,
+    currency: allowDocument && draft.currency === 'document' ? 'document' : 'company',
+  };
+}
+
+function currencyCountForView(view, companies) {
+  if (!Array.isArray(companies) || !view?.companies) return null;
+  const wanted = view.companies === 'all'
+    ? null
+    : new Set(String(view.companies).split(',').map((code) => code.trim().toUpperCase()).filter(Boolean));
+  const selected = wanted === null
+    ? companies
+    : companies.filter((company) => wanted.has(String(company?.code ?? '').trim().toUpperCase()));
+  if (selected.length === 0) return null;
+  const counts = countByCurrency(selected);
+  if (counts.length === 0) return null;
+  return { count: counts.length };
+}
+
+function companyCurrencySummary(view, companies, { singleNote, multiNote }) {
+  const info = currencyCountForView(view, companies);
+  if (info && info.count > 1) {
+    return {
+      value: `Company currencies · ${info.count} currencies kept separate`,
+      note: multiNote,
+    };
+  }
+  return { value: 'Company currency', note: singleNote };
+}
+
 // Plain reasons and summaries for the filter bar. Views must never present an
-// unsupported filter as applied: a date-free or as-of report says Not applied,
-// and Group EUR is always unavailable (no approved server-side conversion).
-export function currencySummary(view, meta) {
+// unsupported filter as applied, but a working company-currency selection is
+// never called "Not applied": multiple currencies are named and kept separate.
+// The segment title carries only one concise explanation; the dialog keeps the
+// fuller accessible Group EUR explanation.
+export function currencySummary(view, meta, companies = null) {
   const mode = view?.currency === 'document' ? 'document' : 'company';
   const context = meta?.context ?? 'general';
   const modes = meta?.currencyModes ?? ['DOCUMENT', 'LOCAL'];
-  const groupReason = GROUP_EUR.reason;
   if (context === 'report') {
     if (modes.length === 0) {
-      return { value: 'Not applied — this report has no currency amounts', note: groupReason };
+      return {
+        value: 'Not applied — this report has no currency amounts',
+        note: 'Group EUR unavailable; this report has no currency amounts.',
+      };
     }
     if (mode === 'document') {
       return modes.includes('DOCUMENT')
         ? {
           value: 'Document currency',
-          note: `Document currency stays inside this report; currencies stay separate and no total is built across currencies. ${groupReason}`,
+          note: 'Document currency stays inside this report; currencies stay separate.',
         }
-        : { value: 'Not applied — document currency is not published for this report', note: groupReason };
+        : {
+          value: 'Not applied — document currency is not published for this report',
+          note: 'Group EUR unavailable; document currency is not published for this report.',
+        };
     }
     return modes.includes('LOCAL')
-      ? {
-        value: 'Company currency',
-        note: `The selected company's own local currency, shown per company and currency; never relabelled as Group EUR. ${groupReason}`,
-      }
-      : { value: 'Not applied — only document currency is published for this report', note: groupReason };
+      ? companyCurrencySummary(view, companies, {
+        singleNote: "Each company's own local currency; Group EUR is unavailable.",
+        multiNote: 'Company currencies stay separate; Group EUR is unavailable.',
+      })
+      : {
+        value: 'Not applied — only document currency is published for this report',
+        note: 'Group EUR unavailable; only document currency is published for this report.',
+      };
   }
   if (context === 'home') {
     if (mode === 'document') {
       return {
         value: 'Not applied — Document currency is an option inside individual reports',
-        note: groupReason,
+        note: 'Document currency is an option inside individual reports.',
       };
     }
     if (!view?.companies) {
-      return { value: 'Not applied — no company selected', note: groupReason };
-    }
-    if (view.companies !== 'all' && String(view.companies).split(',').filter(Boolean).length === 1) {
       return {
-        value: 'Company currency',
-        note: `The selected company's own local currency, never relabelled as Group EUR. ${groupReason}`,
+        value: 'Not applied — no company selected',
+        note: 'No company is selected; Group EUR is unavailable.',
       };
     }
-    return {
-      value: 'Not applied — Group EUR unavailable',
-      note: `Company currencies stay separate per company; nothing is pooled. ${groupReason}`,
-    };
+    // A working company-currency selection is never reported as Not applied:
+    // single/one-ISO selections stay "Company currency"; distinct currencies
+    // are named and kept separate.
+    return companyCurrencySummary(view, companies, {
+      singleNote: "Each company's own local currency; Group EUR is unavailable.",
+      multiNote: 'Company currencies stay separate; Group EUR is unavailable.',
+    });
   }
-  return {
-    value: mode === 'document' ? 'Document currency' : 'Company currency',
-    note: groupReason,
-  };
+  if (mode === 'document') {
+    return { value: 'Document currency', note: 'Document currency stays inside supported reports.' };
+  }
+  return companyCurrencySummary(view, companies, {
+    singleNote: "Each company's own local currency; Group EUR is unavailable.",
+    multiNote: 'Company currencies stay separate; Group EUR is unavailable.',
+  });
 }
 
 export function periodSummary(view, meta) {
@@ -235,13 +321,16 @@ export function CompanyPicker({
       setFormError(blockedReason);
       return;
     }
-    setFormError('');
-    onApply({
-      companies: all ? 'all' : chosen.join(','),
-      from,
-      to,
-      currency: allowDocument && draft.currency === 'document' ? 'document' : 'company',
+    const next = nextScopeView({ ...draft, period: '', from, to }, {
+      allowDocument,
+      companies,
     });
+    if (!next) {
+      setFormError(blockedReason || 'Choose at least one company, or choose All companies, to apply filters.');
+      return;
+    }
+    setFormError('');
+    onApply(next);
   };
 
   return (
@@ -307,10 +396,7 @@ export function CompanyPicker({
           )}
         </div>
         <p id={groupReasonId} className="filter-hint currency-reason">
-          Group EUR unavailable: no approved server-side conversion contract is available.
-        </p>
-        <p className="filter-hint">
-          Currency is a view choice, not a conversion. No amounts are converted or summed in the browser.
+          Group EUR unavailable: no approved server-side conversion contract.
         </p>
       </fieldset>
       <button className="button button-primary apply-scope" type="submit"
@@ -334,11 +420,11 @@ function companySummary(view) {
 
 // The V3 filter dialog: two columns (company list left, period and currency
 // right), one capped scrolling list, presets that fill the dates and visible
-// Apply filters / Cancel actions. The dialog edits the shared draft only;
-// Apply hands the normalized values to the shell, while Cancel, Close and
-// Escape discard the draft (FilterBar resets it from the applied view).
+// Apply filters / Cancel actions. It edits only the local draft; Apply hands
+// the normalized values to the shell, while Cancel, Close and Escape discard
+// the draft and return focus to the trigger.
 function FilterDialog({
-  id, companies, error, draft, onDraftChange, onApply, onRetry, meta, onClose, initialFocus,
+  id, companies, error, draft, draftTouched = false, onDraftChange, onApply, onRetry, meta, onClose, initialFocus,
 }) {
   const dialogRef = useRef(null);
   const searchRef = useRef(null);
@@ -400,21 +486,18 @@ function FilterDialog({
       setFormError(blockedReason);
       return;
     }
+    const next = nextScopeView({ ...draft, period }, { allowDocument, companies: list });
+    if (!next) {
+      setFormError(blockedReason || 'Choose at least one company, or choose All companies, to apply filters.');
+      return;
+    }
     setFormError('');
-    let applyFrom = from;
-    let applyTo = to;
-    if (period === 'FY2025') { applyFrom = FY2025_FROM; applyTo = FY2025_TO; }
-    if (period === 'All dates') { applyFrom = ''; applyTo = ''; }
-    onApply?.({
-      companies: all ? 'all' : chosen.join(','),
-      from: applyFrom,
-      to: applyTo,
-      currency: allowDocument && currency === 'document' ? 'document' : 'company',
-    });
+    onApply?.(next);
   }
 
   return (
     <dialog id={id} ref={dialogRef} className="filter-dialog" aria-labelledby={titleId}
+      data-draft-touched={draftTouched ? 'true' : undefined}
       onCancel={(event) => { event.preventDefault(); onClose?.(); }}>
       <form className="filter-dialog-form" onSubmit={submit} noValidate>
         <div className="filter-dialog-head">
@@ -554,20 +637,37 @@ function FilterDialog({
 }
 
 // The visible compact filter bar: Company · Period · Currency. It shows only
-// the applied view. Activating a segment or Edit filters opens the modal
-// dialog; the editable draft lives in the shell until Apply updates the
-// applied scope and data together, and Cancel / Close / Escape discard it.
+// the applied view. Activating a segment or Edit filters copies the applied
+// view into a local dialog draft; the draft is separate from the applied state
+// and from the shell's async saved-scope restore, so a restore or an unrelated
+// rerender never replaces an open draft or closes the dialog. Apply updates
+// the applied scope and data together; Cancel / Close / Escape discard the
+// draft and return focus to the trigger. Optional reporting and coverage props
+// render the approved Company First summary without adding another fetch.
 export function FilterBar({
-  companies, error, view, draft, onDraftChange, onApply, onRetry, meta, openSignal = 0,
+  companies, error, view, draft: draftProp, onDraftChange, onApply, onRetry, meta, openSignal = 0,
+  reporting = null, coverage = null, onReviewCoverage,
 }) {
-  const currency = currencySummary(view, meta);
-  const period = periodSummary(view, meta);
-  const company = companySummary(view);
+  const controlled = draftProp !== undefined && draftProp !== null;
+  const [dialogDraft, setDialogDraft] = useState(() => scopeDraftFromView(view));
+  const [dialogTouched, setDialogTouched] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogFocus, setDialogFocus] = useState('company');
   const openerRef = useRef(null);
   const editRef = useRef(null);
   const dialogId = useId();
+  const draft = controlled ? draftProp : dialogDraft;
+  const currency = currencySummary(view, meta, companies);
+  const period = periodSummary(view, meta);
+  const company = companySummary(view);
+  const reportingInfo = reporting ?? meta?.reporting ?? null;
+  const reportingLabel = reportingInfo && Number.isInteger(reportingInfo.count) && reportingInfo.count >= 0
+    ? reportingSummaryLabel(reportingInfo)
+    : '';
+  const partial = Boolean(coverage && coverage.partial);
+  const coverageLabel = partial
+    ? (coverage.label || `${coverage.missingCount ?? 'Some'} ${coverage.missingCount === 1 ? 'company is' : 'companies are'} missing data`)
+    : '';
 
   // The palette's "Choose report scope" action opens this same compact dialog
   // on Home, where there is no top-bar scope trigger to compete with the bar.
@@ -575,23 +675,49 @@ export function FilterBar({
     if (!openSignal) return;
     openerRef.current = editRef.current;
     setDialogFocus('company');
+    if (!dialogOpen) {
+      const next = scopeDraftFromView(view);
+      setDialogDraft(next);
+      setDialogTouched(false);
+      if (controlled) onDraftChange?.(next);
+    }
     setDialogOpen(true);
   }, [openSignal]);
 
   function openDialog(focus, event) {
     openerRef.current = event?.currentTarget ?? openerRef.current;
+    if (!dialogOpen) {
+      // Opening always starts from the applied state, never a stale draft.
+      const next = scopeDraftFromView(view);
+      setDialogDraft(next);
+      setDialogTouched(false);
+      if (controlled) onDraftChange?.(next);
+    }
     setDialogFocus(focus);
     setDialogOpen(true);
   }
 
+  function changeDraft(next) {
+    setDialogTouched(true);
+    if (controlled) onDraftChange?.(next);
+    else setDialogDraft(next);
+  }
+
   function closeDialog() {
     setDialogOpen(false);
-    onDraftChange?.(scopeDraftFromView(view));
+    setDialogTouched(false);
+    const reset = scopeDraftFromView(view);
+    if (controlled) onDraftChange?.(reset);
+    else setDialogDraft(reset);
     requestAnimationFrame(() => openerRef.current?.focus());
   }
 
   function handleApply(next) {
+    const nextDraft = scopeDraftFromView(next);
     setDialogOpen(false);
+    setDialogTouched(false);
+    if (controlled) onDraftChange?.(nextDraft);
+    else setDialogDraft(nextDraft);
     onApply?.(next);
     requestAnimationFrame(() => openerRef.current?.focus());
   }
@@ -623,6 +749,12 @@ export function FilterBar({
             <span className="filter-segment-label">Currency</span>
             <span className="filter-segment-value">{currency.value}</span>
           </button>
+          {reportingLabel && (
+            <div className="filter-segment">
+              <span className="filter-segment-label">Reporting</span>
+              <span className="filter-segment-value">{reportingLabel}</span>
+            </div>
+          )}
         </div>
         <button ref={editRef} type="button" className="btn sm filter-bar-toggle"
           aria-haspopup="dialog" aria-expanded={dialogOpen}
@@ -632,7 +764,13 @@ export function FilterBar({
         </button>
       </div>
       {meta?.context !== 'home' && (
-        <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract is available. Currency is a view choice, not a conversion.</p>
+        <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract.</p>
+      )}
+      {partial && (
+        <p className="filter-bar-note filter-bar-warning" role="status">
+          {coverageLabel}
+          {typeof onReviewCoverage === 'function' && <> <button type="button" className="btn sm" onClick={onReviewCoverage}>Review coverage</button></>}
+        </p>
       )}
       {period.value.startsWith('Not applied') && <p className="filter-bar-note">{period.note}</p>}
       {dialogOpen && (
@@ -641,7 +779,8 @@ export function FilterBar({
           companies={companies}
           error={error}
           draft={draft}
-          onDraftChange={onDraftChange}
+          draftTouched={dialogTouched}
+          onDraftChange={changeDraft}
           onApply={handleApply}
           onRetry={onRetry}
           meta={meta}

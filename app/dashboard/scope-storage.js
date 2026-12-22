@@ -112,6 +112,20 @@ export function clearStoredScope(storage) {
   return false;
 }
 
+// Revalidate an already-applied view against the currently authorised company
+// list (for example after access changes or a retry). Returns '' while the
+// view still fits access, or the same reason codes as validateStoredScope.
+// An explicit saved/restored selection never becomes "all" here.
+export function scopeAccessError(view, { authorizedCodes = [] } = {}) {
+  const normalized = normalizeScopeView(view);
+  if (!normalized) return 'invalid';
+  const available = new Set(canonicalCompanyCodes(authorizedCodes));
+  if (normalized.companies === 'all') {
+    return available.size === 0 ? 'no-companies' : '';
+  }
+  return normalized.companies.split(',').some((code) => !available.has(code)) ? 'revoked' : '';
+}
+
 // Validate a saved scope against freshly loaded authorised companies and
 // access. A saved "all" choice is restored only when it was explicitly saved
 // and access is confirmed; an explicit selection with a revoked/unavailable

@@ -101,9 +101,9 @@ test('Chain rows keep their identity, separate measures, version and version-pin
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText('Data version 11 · first page bounded to 200 rows')).toBeVisible();
   await expect(panel.getByText('3 chains currently loaded; not a total.')).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001 EUR C100 4500001 10 V001 100\.000000 165\.000000 15\.250000 90\.000000 80\.000000 10\.000000 40\.000000 40\.000000/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001 EUR C101 4500002 10 V001 0\.000000 165\.000000 .* -2\.500000/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S002 JPY C200 4500100 10 V001 -2\.000000 5\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 EUR C100 4500001 10 V001 .*Certified this period: EUR 100\.00;.*exact source 100\.000000.*Certified running total: EUR 165\.00;.*exact source 165\.000000.*Awaiting release: EUR 15\.25;.*exact source 15\.250000.*Released: EUR 90\.00;.*exact source 90\.000000.*Payable: EUR 80\.00;.*exact source 80\.000000.*Retention held: EUR 10\.00;.*exact source 10\.000000.*Paid: EUR 40\.00;.*exact source 40\.000000.*Still to pay: EUR 40\.00;.*exact source 40\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 EUR C101 4500002 10 V001 .*Certified this period: EUR 0\.00;.*status Published zero;.*exact source 0\.000000.*Certified running total: EUR 165\.00;.*Still to pay: EUR \(2\.50\);.*exact source -2\.500000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S002 JPY C200 4500100 10 V001 .*Certified this period: JPY \(2\.00\);.*exact source -2\.000000.*Certified running total: JPY 5\.00;.*exact source 5\.000000/ })).toBeVisible();
   await expect(panel.getByText('Restricted synthetic name')).toHaveCount(0);
   const firstRow = panel.getByRole('row', { name: /S001 EUR C100/ });
   await firstRow.locator('details').nth(0).locator('summary').click();
@@ -162,7 +162,7 @@ test('Chain rows keep their identity, separate measures, version and version-pin
 
   // A chart bar sets a slice and re-queries Chains on the server with $filter;
   // clearing the slice restores the unfiltered read. (Back on Overview after axe.)
-  await panel.getByRole('button', { name: /S001 · EUR · C100 100\.000000, Certified this period\. Filter rows/ }).click();
+  await panel.getByRole('button', { name: /S001 · EUR · C100 · EUR 100\.00, Certified this period\..*Filter rows by this company and currency/ }).click();
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.locator('.report-frame-slice-chip')).toContainText('S001 · EUR');
   await expect(panel.getByRole('row', { name: /S001 EUR C100/ })).toBeVisible();
@@ -214,7 +214,7 @@ test('An unpublished source says Not published for this selection and offers no 
   await mockChains(page, { unpublished: true });
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
-  await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Not published for this selection\. Missing publication is not an empty result and does not mean zero\./)).toBeVisible();
   await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
   await expect(panel.getByText(/shared with the Down Payment Chains summary/)).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
@@ -246,7 +246,7 @@ test('An unpublished export withdraws the rows rather than showing a stale list'
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: 'CSV' }).click();
-  await expect(panel.getByText('Not published for this selection', { exact: true }).last()).toBeVisible();
+  await expect(panel.getByText(/Not published for this selection\. Missing publication is not an empty result and does not mean zero\./).last()).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Refresh list' })).toBeVisible();
@@ -258,7 +258,7 @@ test('A failed export keeps the loaded rows visible', async ({ page }) => {
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: 'Excel' }).click();
-  await expect(panel.getByRole('alert')).toContainText('The export failed: Synthetic export failure');
+  await expect(panel.getByRole('alert')).toContainText(/The export failed: .*The rows loaded from this version remain displayed/);
   await panel.getByRole('button', { name: 'Dismiss' }).click();
   await expect(panel.getByRole('alert')).toHaveCount(0);
   // The loaded rows remain behind the Exports tab; show them on Rows.

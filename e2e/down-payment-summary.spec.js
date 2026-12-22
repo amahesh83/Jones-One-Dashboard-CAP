@@ -118,7 +118,10 @@ const violations = (panel) => panel.evaluate(async (el) => (await el.ownerDocume
 test('Coverage and Groups preserve exact windows, measures, diagnostics and version-pinned exports', async ({ page }) => {
   const mock = await mockDpc(page, { holdCoverage: true }); await openDpc(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
-  await mock.loadingCoverage.started; await expect(panel.getByRole('status')).toContainText('Checking Down Payment Chains summary'); mock.loadingCoverage.release();
+  await mock.loadingCoverage.started;
+  await expect(panel.locator('.report-state-panel[data-state="loading"]')).toBeVisible();
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  mock.loadingCoverage.release();
   await expect(panel.getByText('Synthetic summary · source mapping unverified · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/Dashboard dates \(2026-01-01 to 2026-03-31\) are not applied/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
@@ -127,12 +130,12 @@ test('Coverage and Groups preserve exact windows, measures, diagnostics and vers
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'false');
   await expect(panel.getByRole('group', { name: /Export Down Payment Chains/ })).toHaveCount(0);
   await expect(panel.getByText(/focus each table and use the arrow keys to reach every column/)).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S001 2026-01-01 2026-03-31 2026-01-01 2026-03-31 4 7 13' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'S002 2026-04-01 2026-06-30 2026-01-01 2026-06-30 4 7 13' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001 EUR 100\.000000 165\.000000 15\.250000 90\.000000 80\.000000 10\.000000 40\.000000 40\.000000/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001 USD 0\.000000 125\.000000/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S002 JPY -2\.000000 5\.000000/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001 EUR mismatch 15\.250000 Not available Not available not_available -10\.000000 -9\.000000 -1\.000000 mismatch/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 2026-01-01 2026-03-31 2026-01-01 2026-03-31 Chains: 4;.*Documents: 7;.*Segments: 13;/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S002 2026-04-01 2026-06-30 2026-01-01 2026-06-30 Chains: 4;.*Documents: 7;.*Segments: 13;/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 EUR .*Certified this period: EUR 100\.00;.*exact source 100\.000000.*Certified running total: EUR 165\.00;.*exact source 165\.000000.*Awaiting release: EUR 15\.25;.*exact source 15\.250000.*Released: EUR 90\.00;.*exact source 90\.000000.*Payable: EUR 80\.00;.*exact source 80\.000000.*Retention held: EUR 10\.00;.*exact source 10\.000000.*Paid: EUR 40\.00;.*exact source 40\.000000.*Still to pay: EUR 40\.00;.*exact source 40\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 USD .*Certified this period: USD 0\.00;.*status Published zero;.*exact source 0\.000000.*Certified running total: USD 125\.00;.*exact source 125\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S002 JPY .*Certified this period: JPY \(2\.00\);.*exact source -2\.000000.*Certified running total: JPY 5\.00;.*exact source 5\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 EUR mismatch .*Awaiting ledger: EUR 15\.25;.*exact source 15\.250000.*Awaiting control: No value was returned for this figure\. This is not zero\..*Retention ledger: EUR \(10\.00\);.*exact source -10\.000000.*Retention control: EUR \(9\.00\);.*exact source -9\.000000.*Retention difference: EUR \(1\.00\);.*exact source -1\.000000.*mismatch$/ })).toBeVisible();
   await expect(panel.getByText('Restricted synthetic name')).toHaveCount(0);
   await panel.getByRole('region', { name: 'Down Payment Chains reconciliation diagnostics table' }).locator('details summary').first().click();
   await expect(panel.getByRole('region', { name: 'Down Payment Chains reconciliation diagnostics table' }).getByRole('row', { name: /S001 EUR/ }).getByRole('code')).toHaveText('["D1/1","D1/2"]');
@@ -169,7 +172,7 @@ test('Coverage and Groups preserve exact windows, measures, diagnostics and vers
   // A chart bar sets a slice and re-queries Groups on the server with $filter;
   // clearing the slice restores the unfiltered read.
   await panel.getByRole('tab', { name: 'Overview' }).click();
-  await panel.getByRole('button', { name: /S001 · EUR 100\.000000, Certified this period\. Filter rows/ }).click();
+  await panel.getByRole('button', { name: /S001 · EUR 100\.00, Certified this period\..*Filter rows by this company and currency/ }).click();
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.locator('.report-frame-slice-chip')).toContainText('S001 · EUR');
   await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' }).getByRole('row', { name: /S001 EUR/ })).toBeVisible();

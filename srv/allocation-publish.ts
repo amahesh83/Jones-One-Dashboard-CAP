@@ -1,13 +1,19 @@
 import cds from '@sap/cds';
 import { sameAmount, type ControlTotal } from './invoiced.ts';
+import { parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import type { AllocationPublication } from './core-allocation.ts';
 
-function rowsMatch(actual: any[], expected: any[], numbers: string[] = [], amounts: string[] = []): boolean {
+export function rowsMatch(actual: any[], expected: any[], numbers: string[] = [], amounts: string[] = []): boolean {
   const normalize = (rows: any[]) => rows.map((row) => {
     const { load_id: _load, ...fields } = row;
-    const normalized = { ...fields };
-    for (const name of numbers) normalized[name] = Number(normalized[name]);
+    const normalized: Record<string, any> = {};
+    for (const key of Object.keys(fields).sort()) {
+      const value = fields[key];
+      normalized[key] = amounts.includes(key)
+        ? toFixedDecimal(parseDecimal(String(value)), 9)
+        : numbers.includes(key) ? Number(value) : value;
+    }
     return normalized;
   }).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
   const left = normalize(actual);

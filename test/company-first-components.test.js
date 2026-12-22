@@ -37,6 +37,17 @@ import {
   trendPointAriaLabel,
   visibleExpansionState,
 } from '../app/dashboard/company-first/model.js';
+import {
+  EXAMPLE_AGEING_MODEL,
+  EXAMPLE_COMPANY_ROWS,
+  EXAMPLE_COMPARISON_MODEL,
+  EXAMPLE_COMPOSITION_MODEL,
+  EXAMPLE_FILTER_APPLIED,
+  EXAMPLE_FILTER_DRAFT,
+  EXAMPLE_KPI_CELL,
+  EXAMPLE_PANELS,
+  EXAMPLE_TREND_MODEL,
+} from '../app/dashboard/company-first/example-fixture.js';
 
 const row = (key, label, value, extra = {}) => ({ key, label, value, ...extra });
 const cell = (value, extra = {}) => ({ state: 'ready', value, ...extra });
@@ -400,3 +411,27 @@ test('comparisonGuard accepts a single model ISO when rows omit per-row ISO', ()
   assert.equal(comparisonGuard([{ key: 'a', value: '10', iso: 'GBP' }], { kind: 'money', iso: 'EUR' }).ok, false);
 });
 
+test('synthetic example fixtures are internally consistent and clearly demo-only', () => {
+  const composition = compositionGuard(EXAMPLE_COMPOSITION_MODEL);
+  assert.equal(composition.ok, true);
+  assert.equal(composition.segments[0].shareLabel, '77.0');
+  assert.equal(composition.segments[1].shareLabel, '23.0');
+  assert.equal(composition.excluded.length, 1);
+  assert.equal(comparisonGuard(EXAMPLE_AGEING_MODEL.buckets, { kind: 'money', iso: EXAMPLE_AGEING_MODEL.iso }).ok, true);
+  assert.equal(comparisonGuard(EXAMPLE_COMPARISON_MODEL.rows, { kind: EXAMPLE_COMPARISON_MODEL.kind }).ok, true);
+  const trend = trendGeometry(EXAMPLE_TREND_MODEL.rows);
+  assert.equal(trend.points.some((point) => !point.hasValue), true);
+  assert.equal(trend.points.some((point) => point.zero), true);
+  assert.equal(trend.points.some((point) => point.negative), true);
+  assert.equal(EXAMPLE_COMPANY_ROWS.length, 3);
+  assert.equal(EXAMPLE_COMPANY_ROWS[2].published, false);
+  assert.equal(scopeSummaryLabel(EXAMPLE_FILTER_APPLIED.companies), 'All authorised companies');
+  assert.equal(draftValid(EXAMPLE_FILTER_DRAFT), true, 'example draft has a valid multi-company selection');
+  assert.equal(draftValid({ companies: [] }), false, 'empty draft stays invalid');
+  assert.equal(EXAMPLE_KPI_CELL.state, 'partial');
+  assert.equal(EXAMPLE_PANELS.every((panel) => panel.schema === 1), true);
+  assert.deepEqual(
+    EXAMPLE_PANELS.map((panel) => panel.kind).sort(),
+    ['ageing', 'comparison', 'composition', 'kpi', 'table', 'trend'],
+  );
+});

@@ -9,10 +9,10 @@ import { Fragment, useId, useState } from 'react';
 import { Icon } from '../ui.jsx';
 import { StatePanel } from './primitives.jsx';
 import {
-  amountAriaLabel, applyVisibleExpansion, canSortMeasure, cellPresentation,
-  cellStateClass, companyIso, companyKey, companyToggleLabel, defaultFormatValue,
-  expansionIds, filterCompanies, normalizeCell, normalizeState, permittedCompanyName,
-  safeDomKey, sortCompanyRows, toExpandedSet, visibleExpansionState,
+  amountAriaLabel, applyVisibleExpansion, authorisedFlagClass, canSortMeasure,
+  cellPresentation, cellStateClass, companyIso, companyKey, companyToggleLabel,
+  defaultFormatValue, expansionIds, filterCompanies, normalizeCell, normalizeState,
+  permittedCompanyName, safeDomKey, sortCompanyRows, toExpandedSet, visibleExpansionState,
 } from './model.js';
 
 const FINANCE_COLUMNS = Object.freeze([
@@ -54,11 +54,6 @@ function resolveColumns(columns, mode) {
     });
   }
   return (mode === 'procurement' ? PROCUREMENT_COLUMNS : FINANCE_COLUMNS).slice();
-}
-
-function flagClassFor(row) {
-  const candidate = row?.flagClass ?? row?.flag;
-  return typeof candidate === 'string' && /^cf-flag-[a-z0-9-]+$/.test(candidate) ? candidate : '';
 }
 
 function coverageTone(label, explicit) {
@@ -464,7 +459,7 @@ export function CompanyHierarchy({
             const iso = companyIso(row);
             const ids = expansionIds(code, idPrefix);
             const opened = expandedSet.has(code);
-            const flagClass = flagClassFor(row);
+            const flagClass = authorisedFlagClass(row);
             const cover = coverageView(row);
             const helpers = {
               code,

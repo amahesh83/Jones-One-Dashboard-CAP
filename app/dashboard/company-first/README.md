@@ -19,7 +19,9 @@ Nothing here fetches data, calculates a financial measure, formats money with
 | `example-fixture.js` | Clearly synthetic test/integration fixtures only — never import into production |
 | `index.js` | Public re-exports |
 
-Tests: `test/company-first-components.test.js` (Node `node:test`).
+Tests: `test/company-first-components.test.js` (Node `node:test`; pure
+helpers plus esbuild/ReactDOMServer render checks for primitives, charts,
+CompanyHierarchy and PanelRenderer).
 
 ## Integration shape
 
@@ -59,6 +61,17 @@ text (no `dangerouslySetInnerHTML`).
 
 ### Money and formatting
 
+### Flags and unvetted names
+
+The `.cf-flag-*` swatch rules in `styles.js` are additive presentation only.
+A flag is rendered only when the caller supplies explicit, trusted metadata in
+`row.flagClass` and `authorisedFlagClass(row)` accepts it; ISO currency,
+country text and company code never infer a flag. `permittedCompanyName(row)`
+returns only an explicitly supplied `permittedName` and never falls back to an
+unvetted `row.name`; `nameWithheld: true` or `permittedName: null` yields an
+empty name. Tests in `test/company-first-components.test.js` prove no name or
+flag appears without that authorised metadata.
+
 Money and counts arrive as exact decimal strings (`"4307094.84"`, `"0.00"`,
 `"727"`). The library never parses money with `Number`, never sums rows, never
 converts currencies and never creates a multi-currency total. Formatting is
@@ -87,7 +100,7 @@ turned into a dash; `empty`, `unpublished`, `denied`, `unsupported`, `error`,
 
 // Company row
 { code: 'SY01', permittedName: 'Synthetic Alpha Ltd', iso: 'EUR',
-  country: 'IE', flagClass: 'cf-flag-ie', // optional; only supplied metadata is shown
+  country: 'IE', flagClass: 'cf-flag-ie', // optional; authorised metadata only, never inferred
   coverage: { label: 'Reported', tone: 'good' }, // or row.cells.coverage
   cells: { invoiced, paid, committed, openCommitment, poCount, coverage },
   detail: { periodLabel, effectivePeriods, status, breakdown: [{ label, value, iso }],
@@ -96,10 +109,13 @@ turned into a dash; `empty`, `unpublished`, `denied`, `unsupported`, `error`,
   drill: { /* identifiers only; never raw business values or names in URLs */ } }
 ```
 
-`nameWithheld: true` or `name: null` hides the name; only code and ISO remain
-searchable. Search matches code, permitted name and ISO only, filtering
-locally without changing global KPIs or expansions. Expansion state is never
-mutated by search, so clearing search restores prior expansions.
+Only an explicitly supplied `permittedName` is displayed or searchable;
+`permittedCompanyName(row)` never falls back to an unvetted `name`.
+`nameWithheld: true`, `permittedName: null` or a missing `permittedName` hides
+the name; only code and ISO remain searchable. Search matches code, permitted
+name and ISO only, filtering locally without changing global KPIs or
+expansions. Expansion state is never mutated by search, so clearing search
+restores prior expansions.
 
 ## Components
 
@@ -262,8 +278,10 @@ Deliberate content/contract differences from the standalone preview:
 - Composition and order-status slices render only when props confirm they are
   supported; unresolved/excluded buckets stay visible and denominator is
   labelled.
-- Flag gradients render only when trusted metadata supplies a `cf-flag-*`
-  class; no flag is inferred from a company code.
+- Flag gradients render only when trusted metadata supplies an authorised
+  `flagClass` accepted by `authorisedFlagClass`; no flag is inferred from ISO,
+  country or company code. Only `permittedName` is displayed; unvetted `name`
+  is never used.
 - Charts use React/SVG with real buttons, tooltips and accessible tables;
   ECharts/TanStack dependencies were not added.
 - Focus trap/Escape return for dialogs, URL/back/reload restoration and

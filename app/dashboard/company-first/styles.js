@@ -237,6 +237,9 @@ export default `
 .jo-cf .cf-toggle { display: inline-flex; align-items: center; gap: 12px; background: transparent; padding: 0; border: none; font-weight: 600; text-align: left; color: var(--cf-ink); min-width: 0; }
 .jo-cf .cf-toggle .cf-name { color: var(--cf-muted); font-weight: 400; text-align: left; font-size: 13px; overflow-wrap: anywhere; white-space: normal; }
 .jo-cf .cf-toggle:hover .cf-code { text-decoration: underline; }
+/* Flag swatches are additive presentation only. They are never selected from
+   ISO, country or company code; the caller must supply explicit authorised
+   metadata (flagClass) that authorisedFlagClass() accepts. */
 .jo-cf .cf-flag { width: 26px; height: 18px; border: 1px solid #0001; box-shadow: 0 1px 3px #17305413; border-radius: 4px; display: inline-block; flex-shrink: 0; background: var(--cf-chip); }
 .jo-cf .cf-flag.cf-flag-ae { background: linear-gradient(90deg, #ef3340 26%, transparent 26%), linear-gradient(#009b60 33%, #fff 33% 66%, #182338 66%); }
 .jo-cf .cf-flag.cf-flag-be { background: linear-gradient(90deg, #191c24 33%, #ffde39 33% 66%, #e73d43 66%); }

@@ -313,10 +313,23 @@ export function companyKey(row) {
   return typeof code === 'string' || typeof code === 'number' ? String(code) : '';
 }
 
+// Only an explicitly supplied permittedName is displayable. An unvetted
+// `name` field is never used as a fallback; withheld names stay empty.
 export function permittedCompanyName(row) {
-  if (row?.permittedName === null || row?.nameWithheld === true) return '';
-  if (typeof row?.permittedName === 'string') return row.permittedName;
-  return typeof row?.name === 'string' ? row.name : '';
+  if (!row || typeof row !== 'object') return '';
+  if (row.permittedName === null || row.nameWithheld === true) return '';
+  return typeof row.permittedName === 'string' ? row.permittedName : '';
+}
+
+const AUTHORISED_FLAG_CLASS = /^cf-flag-[a-z0-9-]+$/;
+
+// Flags are shown only when the caller supplies explicit authorised metadata
+// in `flagClass` (for example from reliable country metadata). ISO, country
+// and company code never infer a flag.
+export function authorisedFlagClass(row) {
+  if (!row || typeof row !== 'object') return '';
+  const candidate = row.flagClass;
+  return typeof candidate === 'string' && AUTHORISED_FLAG_CLASS.test(candidate) ? candidate : '';
 }
 
 export function companyIso(row) {

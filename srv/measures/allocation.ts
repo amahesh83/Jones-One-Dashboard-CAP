@@ -37,6 +37,36 @@ export function hasAccountAssignment(source: Partial<Record<'cost_center' | 'wbs
     || present(source.aufnr) || present(source.nplnr);
 }
 
+/**
+ * Whether the line names an asset main number (ANLN1 nonblank and not all zeros). In SAP account
+ * assignment category A the G/L account is derived from the asset master and SAKTO may be blank
+ * legitimately (fresh DEV load d2a85eeb), so an asset line is valid without a G/L account. Other
+ * assignment objects (cost centre, order, network) still require a G/L account.
+ */
+export function hasAssetMainNumber(source: Partial<Record<'anln1', unknown>>): boolean {
+  const value = source.anln1;
+  return typeof value === 'string' ? !sapBlank(value, { allZeroIsBlank: true }) : Boolean(value);
+}
+
+/**
+ * Whether the line names a WBS element (PS_PSP_PNR nonblank and not all zeros). In SAP project/WBS
+ * account assignment the G/L account is likewise derived from the master and SAKTO may be blank
+ * legitimately (fresh DEV load d2a85eeb).
+ */
+export function hasWbsElement(source: Partial<Record<'wbs_element', unknown>>): boolean {
+  const value = source.wbs_element;
+  return typeof value === 'string' ? !sapBlank(value, { allZeroIsBlank: true }) : Boolean(value);
+}
+
+/**
+ * Whether a line with a blank G/L account is accepted: its account-assignment object must be an
+ * asset main number (ANLN1) or a WBS element (PS_PSP_PNR), each nonblank and not all zeros. Other
+ * assignment objects (cost centre, order, network) and no object still require a G/L account.
+ */
+export function acceptsBlankGlAccount(source: Partial<Record<'anln1' | 'wbs_element', unknown>>): boolean {
+  return hasAssetMainNumber(source) || hasWbsElement(source);
+}
+
 export interface AllocationShare extends AccountAssignment {
   account_line: string; distribution: 'SINGLE'|'PERCENT'|'QUANTITY'|'VALUE'; share: string;
   cost_center: string; wbs_element: string; gl_account: string;
@@ -83,7 +113,7 @@ export function allocatePlanned(lines: PlannedLine[], options: AllocationOptions
       line_key: line.line_key, basis: line.basis, currency: line.currency, account_line: '', cost_center: '',
       wbs_element: '', gl_account: '', ...accountAssignment(), amount: toFixedDecimal(amount, places) }); continue; }
     const ordered = [...line.shares].sort((a,b) => cmpText(a.account_line,b.account_line));
-    if (ordered.some(s => !s.account_line || !s.gl_account) || new Set(ordered.map(s => s.account_line)).size !== ordered.length) fail('invalid account line');
+    if (ordered.some(s => !s.account_line || (!s.gl_account && !acceptsBlankGlAccount(s))) || new Set(ordered.map(s => s.account_line)).size !== ordered.length) fail('invalid account line');
     const distribution = ordered[0]!.distribution;
     if (!distributions.includes(distribution) || ordered.some(s => s.distribution !== distribution)) fail('account split distribution required and consistent');
     const shares = ordered.map(s => parseDecimal(s.share));

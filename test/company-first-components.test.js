@@ -399,4 +399,3 @@ test('comparisonGuard accepts a single model ISO when rows omit per-row ISO', ()
   assert.equal(comparisonGuard([{ key: 'a', value: '10' }], { kind: 'money', iso: '' }).ok, false);
   assert.equal(comparisonGuard([{ key: 'a', value: '10', iso: 'GBP' }], { kind: 'money', iso: 'EUR' }).ok, false);
 });
-

@@ -82,35 +82,33 @@ test('catalogue shows returned setting groups, exact values and scoped editors',
   await expect(changed.locator('.admin-setting-values div').nth(1).locator('dd')).toHaveText('3');
   await expect(changed.getByText('Changed', { exact: true })).toBeVisible();
   await expect(changed.getByText('2026-12-01T09:00:00Z')).toBeVisible();
+  await expect(changed.getByText('This setting is not currently applied to reports.', { exact: true })).toBeVisible();
+  await expect(changed.getByRole('spinbutton')).toHaveCount(0);
+  await expect(changed.getByRole('button', { name: /Save change|Reset to default|Cancel changes/ })).toHaveCount(0);
 
   const defaulted = panel.locator('.admin-setting-card').filter({ hasText: 'committed.categories' });
   await expect(defaulted.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('["PO"]');
   await expect(defaulted.locator('.admin-setting-values div').nth(1).locator('dd')).toHaveText('["PO"]');
   await expect(defaulted.getByText('Using default', { exact: true })).toBeVisible();
   await expect(defaulted.getByText('Not available', { exact: true })).toBeVisible();
+  await expect(defaulted.getByText('This setting is not currently applied to reports.', { exact: true })).toBeVisible();
   await expect(changed.getByText('PRIVATE-SYNTHETIC-CHANGED-BY · 2026-12-01T09:00:00Z')).toBeVisible();
   await expect(panel.getByRole('textbox', { name: /New value \(JSON text\) for/ })).toHaveCount(0);
-  await expect(panel.getByRole('spinbutton')).toHaveCount(2);
-  await expect(panel.getByRole('button', { name: /^Save change — / })).toHaveCount(4);
-  await expect(panel.getByRole('button', { name: /^Reset to default — / })).toHaveCount(4);
-  await expect(panel.getByRole('button', { name: /^Cancel changes — / })).toHaveCount(4);
+  await expect(panel.getByRole('spinbutton')).toHaveCount(1);
+  await expect(panel.getByRole('button', { name: /^Save change — / })).toHaveCount(1);
+  await expect(panel.getByRole('button', { name: /^Reset to default — / })).toHaveCount(1);
+  await expect(panel.getByRole('button', { name: /^Cancel changes — / })).toHaveCount(1);
   for (const setting of settings) {
-    await expect(panel.getByRole('button', { name: `Save change — ${setting.label}`, exact: true })).toHaveCount(1);
-    await expect(panel.getByRole('button', { name: `Reset to default — ${setting.label}`, exact: true })).toHaveCount(1);
+    const card = panel.locator('.admin-setting-card').filter({ hasText: setting.name });
+    const quarantined = ['timing.overdue_tolerance_days', 'committed.categories', 'committed.included_states'].includes(setting.name);
+    await expect(card.getByRole('button', { name: `Save change — ${setting.label}`, exact: true })).toHaveCount(quarantined ? 0 : 1);
+    await expect(card.getByRole('button', { name: `Reset to default — ${setting.label}`, exact: true })).toHaveCount(quarantined ? 0 : 1);
   }
 
-  const overdueEditor = panel.getByRole('spinbutton', { name: 'New value for Days a delivery may be late before it counts as overdue', exact: true });
-  await expect(overdueEditor).toHaveValue('5');
-  await expect(overdueEditor).toHaveAttribute('min', '0');
-  await expect(overdueEditor).toHaveAttribute('max', '30');
-  const categoriesChoices = panel.getByRole('group', { name: 'New value for Order types that count as committed', exact: true });
-  await expect(categoriesChoices.getByRole('checkbox', { name: 'PO', exact: true })).toBeChecked();
-  await expect(categoriesChoices.getByRole('checkbox', { name: 'SCHEDULING_AGREEMENT', exact: true })).not.toBeChecked();
-  const stateChoices = panel.getByRole('group', { name: 'New value for Order line states that count as committed', exact: true });
-  await expect(stateChoices.getByRole('checkbox', { name: 'ACTIVE', exact: true })).toBeChecked();
-  await expect(stateChoices.getByRole('checkbox', { name: 'ACTIVE', exact: true })).toBeDisabled();
-  await expect(stateChoices.getByRole('checkbox', { name: 'BLOCKED', exact: true })).not.toBeChecked();
-  await expect(stateChoices.getByRole('checkbox', { name: 'UNRELEASED', exact: true })).not.toBeChecked();
+  const categoriesChoices = panel.locator('.admin-setting-card').filter({ hasText: 'committed.categories' });
+  await expect(categoriesChoices.getByRole('checkbox')).toHaveCount(0);
+  const stateChoices = panel.locator('.admin-setting-card').filter({ hasText: 'committed.included_states' });
+  await expect(stateChoices.getByRole('checkbox')).toHaveCount(0);
   const rollbackEditor = panel.getByRole('spinbutton', { name: 'New value for How many earlier versions an admin can go back to', exact: true });
   await expect(rollbackEditor).toHaveValue('2');
   await expect(rollbackEditor).toHaveAttribute('min', '1');
@@ -192,22 +190,22 @@ test('set fetches a same-origin CSRF token, posts exact JSON text, then refreshe
   });
 
   const panel = await openAdminSettings(page);
-  const card = panel.locator('.admin-setting-card').filter({ hasText: 'committed.categories' });
-  await card.getByRole('checkbox', { name: 'SCHEDULING_AGREEMENT', exact: true }).check();
-  const save = panel.getByRole('button', { name: 'Save change — Order types that count as committed', exact: true });
+  const card = panel.locator('.admin-setting-card').filter({ hasText: 'snapshots.rollback_steps' });
+  const editor = card.getByRole('spinbutton', { name: 'New value for How many earlier versions an admin can go back to', exact: true });
+  await editor.fill('3');
+  const save = panel.getByRole('button', { name: 'Save change — How many earlier versions an admin can go back to', exact: true });
   await save.focus();
   await page.keyboard.press('Enter');
   await refreshStarted;
   await expect(panel.locator('.admin-settings-status')).toHaveText('Loading settings…');
   await expect(panel.getByRole('button', { name: 'Refresh settings' })).toBeFocused();
   releaseRefresh();
-  await expect(panel.locator('.admin-settings-action-notice')).toContainText('Order types that count as committed was saved');
-  const updated = panel.locator('.admin-setting-card').filter({ hasText: 'committed.categories' });
-  await expect(updated.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('["PO","SCHEDULING_AGREEMENT"]');
+  await expect(panel.locator('.admin-settings-action-notice')).toContainText('How many earlier versions an admin can go back to was saved');
+  const updated = panel.locator('.admin-setting-card').filter({ hasText: 'snapshots.rollback_steps' });
+  await expect(updated.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('3');
   await expect(updated.getByText('Changed', { exact: true })).toBeVisible();
-  await expect(updated.getByRole('checkbox', { name: 'PO', exact: true })).toBeChecked();
-  await expect(updated.getByRole('checkbox', { name: 'SCHEDULING_AGREEMENT', exact: true })).toBeChecked();
-  await expect(updated.getByRole('checkbox', { name: 'PO', exact: true })).toBeFocused();
+  await expect(updated.getByRole('spinbutton', { name: /New value for/ })).toHaveValue('3');
+  await expect(updated.getByRole('spinbutton', { name: /New value for/ })).toBeFocused();
 
   expect(listCount).toBe(2);
   expect(tokenCount).toBe(1);
@@ -216,11 +214,13 @@ test('set fetches a same-origin CSRF token, posts exact JSON text, then refreshe
   expect(posts[0].headers['x-csrf-token']).toBe('SYNTHETIC-CSRF-TOKEN');
   expect(posts[0].headers.cookie).toContain('settings-session=synthetic-cookie');
   expect(posts[0].headers['content-type']).toContain('application/json');
-  expect(posts[0].body).toEqual({ name: 'committed.categories', value: '["PO","SCHEDULING_AGREEMENT"]' });
+  expect(posts[0].body).toEqual({ name: 'snapshots.rollback_steps', value: '3' });
 });
 
 test('reset requires confirmation and refreshes the exact returned default; dismissal sends no action', async ({ page }) => {
-  let rows = settings.map((setting) => ({ ...setting }));
+  let rows = settings.map((setting) => setting.name === 'snapshots.rollback_steps'
+    ? { ...setting, value: '4', is_default: false, changed_by: 'synthetic-admin', changed_at: '2026-12-14T17:00:00Z' }
+    : ({ ...setting }));
   const posts = [];
   const postHeaders = [];
   await page.route(/\/odata\/v4\/settings\/list\(\)$/, async (route) => {
@@ -241,23 +241,23 @@ test('reset requires confirmation and refreshes the exact returned default; dism
   });
 
   const panel = await openAdminSettings(page);
-  const card = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
-  const reset = panel.getByRole('button', { name: 'Reset to default — Days a delivery may be late before it counts as overdue', exact: true });
+  const card = panel.locator('.admin-setting-card').filter({ hasText: 'snapshots.rollback_steps' });
+  const reset = panel.getByRole('button', { name: 'Reset to default — How many earlier versions an admin can go back to', exact: true });
   page.once('dialog', (dialog) => dialog.dismiss());
   await reset.click();
   await expect(card.getByRole('spinbutton', { name: /New value for/ })).toBeVisible();
   expect(posts).toHaveLength(0);
 
   page.once('dialog', async (dialog) => {
-    expect(dialog.message()).toContain('Reset “Days a delivery may be late before it counts as overdue” to its service default?');
+    expect(dialog.message()).toContain('Reset “How many earlier versions an admin can go back to” to its service default?');
     await dialog.accept();
   });
   await reset.click();
-  await expect(panel.locator('.admin-settings-action-notice')).toContainText('Days a delivery may be late before it counts as overdue was reset');
-  const refreshed = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
-  await expect(refreshed.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('3');
+  await expect(panel.locator('.admin-settings-action-notice')).toContainText('How many earlier versions an admin can go back to was reset');
+  const refreshed = panel.locator('.admin-setting-card').filter({ hasText: 'snapshots.rollback_steps' });
+  await expect(refreshed.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('2');
   await expect(refreshed.getByText('Using default', { exact: true })).toBeVisible();
-  expect(posts).toEqual([{ name: 'timing.overdue_tolerance_days' }]);
+  expect(posts).toEqual([{ name: 'snapshots.rollback_steps' }]);
   expect(postHeaders[0]['x-csrf-token']).toBe('SYNTHETIC-CSRF-TOKEN');
 });
 
@@ -273,25 +273,25 @@ test('draft validation keeps the entered number without sending, and a service r
   });
   await page.route(/\/odata\/v4\/settings\/set$/, async (route) => {
     posts.push(route.request().postDataJSON());
-    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: 'The tolerance must be a whole number of days from 0 to 30' } }) });
+    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: 'The number of versions must be a whole number from 1 to 5' } }) });
   });
 
   const panel = await openAdminSettings(page);
-  const card = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
+  const card = panel.locator('.admin-setting-card').filter({ hasText: 'snapshots.rollback_steps' });
   const editor = card.getByRole('spinbutton', { name: /New value for/ });
-  await editor.fill('-1');
-  await panel.getByRole('button', { name: 'Save change — Days a delivery may be late before it counts as overdue', exact: true }).click();
-  await expect(card.getByRole('alert')).toHaveText('The tolerance must be a whole number of days from 0 to 30');
-  await expect(editor).toHaveValue('-1');
-  await expect(card.getByText('5', { exact: true })).toBeVisible();
+  await editor.fill('0');
+  await panel.getByRole('button', { name: 'Save change — How many earlier versions an admin can go back to', exact: true }).click();
+  await expect(card.getByRole('alert')).toHaveText('The number of versions must be a whole number from 1 to 5');
+  await expect(editor).toHaveValue('0');
+  await expect(card.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('2');
   expect(posts).toHaveLength(0);
 
-  await editor.fill('6');
-  await panel.getByRole('button', { name: 'Save change — Days a delivery may be late before it counts as overdue', exact: true }).click();
-  await expect(card.getByRole('alert')).toHaveText('Could not update Days a delivery may be late before it counts as overdue: The tolerance must be a whole number of days from 0 to 30');
-  await expect(editor).toHaveValue('6');
-  await expect(card.getByText('5', { exact: true })).toBeVisible();
-  expect(posts).toEqual([{ name: 'timing.overdue_tolerance_days', value: '6' }]);
+  await editor.fill('3');
+  await panel.getByRole('button', { name: 'Save change — How many earlier versions an admin can go back to', exact: true }).click();
+  await expect(card.getByRole('alert')).toHaveText('Could not update How many earlier versions an admin can go back to: The number of versions must be a whole number from 1 to 5');
+  await expect(editor).toHaveValue('3');
+  await expect(card.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('2');
+  expect(posts).toEqual([{ name: 'snapshots.rollback_steps', value: '3' }]);
   expect(listCount).toBe(1);
 });
 
@@ -307,16 +307,21 @@ test('does not send an action when the CSRF token is missing', async ({ page }) 
   });
 
   const panel = await openAdminSettings(page);
-  const card = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
-  await card.getByRole('spinbutton', { name: /New value for/ }).fill('6');
-  await panel.getByRole('button', { name: 'Save change — Days a delivery may be late before it counts as overdue', exact: true }).click();
-  await expect(card.getByRole('alert')).toContainText('Could not update Days a delivery may be late before it counts as overdue: The service did not return a CSRF token. No setting change was sent.');
-  await expect(card.getByRole('spinbutton', { name: /New value for/ })).toHaveValue('6');
+  const card = panel.locator('.admin-setting-card').filter({ hasText: 'snapshots.rollback_steps' });
+  await card.getByRole('spinbutton', { name: /New value for/ }).fill('3');
+  await panel.getByRole('button', { name: 'Save change — How many earlier versions an admin can go back to', exact: true }).click();
+  await expect(card.getByRole('alert')).toContainText('Could not update How many earlier versions an admin can go back to: The service did not return a CSRF token. No setting change was sent.');
+  await expect(card.getByRole('spinbutton', { name: /New value for/ })).toHaveValue('3');
   expect(posts).toHaveLength(0);
 });
 
 test('a successful change preserves another setting draft and its delayed validation error', async ({ page }) => {
-  let rows = settings.map((setting) => ({ ...setting }));
+  const retentionRow = {
+    name: 'diagnostics.retention_days', group: 'Diagnostics', label: 'Days to keep run problems and run logs',
+    help: 'Run problems and run logs older than this many days are removed by the retention clean-up. 1 to 365.',
+    value: '30', default_value: '30', is_default: true, changed_by: null, changed_at: null,
+  };
+  let rows = [...settings.map((setting) => ({ ...setting })), retentionRow];
   let listCalls = 0;
   let releaseRollback;
   let markRollbackStarted;
@@ -351,34 +356,34 @@ test('a successful change preserves another setting draft and its delayed valida
 
   const panel = await openAdminSettings(page);
   const rollbackEditor = panel.getByRole('spinbutton', { name: 'New value for How many earlier versions an admin can go back to', exact: true });
-  const deliveryEditor = panel.getByRole('spinbutton', { name: 'New value for Days a delivery may be late before it counts as overdue', exact: true });
+  const retentionEditor = panel.getByRole('spinbutton', { name: 'New value for Days to keep run problems and run logs', exact: true });
   await rollbackEditor.fill('4');
   await panel.getByRole('button', { name: 'Save change — How many earlier versions an admin can go back to', exact: true }).click();
   await rollbackStarted;
 
-  await deliveryEditor.fill('6');
-  await panel.getByRole('button', { name: 'Save change — Days a delivery may be late before it counts as overdue', exact: true }).click();
+  await retentionEditor.fill('45');
+  await panel.getByRole('button', { name: 'Save change — Days to keep run problems and run logs', exact: true }).click();
   await expect(panel.locator('.admin-settings-action-notice')).toContainText('was updated, but settings could not be refreshed');
   await expect(panel.getByRole('alert')).toContainText('Showing the last successfully loaded values');
-  await expect(panel.locator('.admin-setting-card')).toHaveCount(4);
+  await expect(panel.locator('.admin-setting-card')).toHaveCount(5);
   await expect(rollbackEditor).toHaveValue('4');
-  const deliveryCard = panel.locator('.admin-setting-card').filter({ hasText: 'timing.overdue_tolerance_days' });
-  await expect(deliveryCard.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('5');
+  const retentionCard = panel.locator('.admin-setting-card').filter({ hasText: 'diagnostics.retention_days' });
+  await expect(retentionCard.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('30');
 
   await panel.getByRole('button', { name: 'Retry' }).click();
   await expect(panel.getByRole('alert')).toHaveCount(0);
-  await expect(panel.locator('.admin-setting-card')).toHaveCount(4);
-  await expect(deliveryCard.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('6');
+  await expect(panel.locator('.admin-setting-card')).toHaveCount(5);
+  await expect(retentionCard.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('45');
   await expect(rollbackEditor).toHaveValue('4');
 
   releaseRollback();
   await expect(panel.getByRole('alert')).toHaveText('Could not update How many earlier versions an admin can go back to: The number of versions must be a whole number from 1 to 5');
   await expect(rollbackEditor).toHaveValue('4');
-  await expect(deliveryCard.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('6');
+  await expect(retentionCard.locator('.admin-setting-values div').nth(0).locator('dd')).toHaveText('45');
   expect(listCalls).toBe(3);
   expect(posts).toEqual([
     { name: 'snapshots.rollback_steps', value: '4' },
-    { name: 'timing.overdue_tolerance_days', value: '6' },
+    { name: 'diagnostics.retention_days', value: '45' },
   ]);
 });
 
@@ -402,11 +407,19 @@ test('all six registry definitions render purpose-built editors grouped by their
   await expect(panel.getByRole('heading', { name: 'Diagnostics', exact: true })).toBeVisible();
   await expect(panel.locator('.admin-setting-card')).toHaveCount(6);
   await expect(panel.getByRole('textbox', { name: /JSON text/ })).toHaveCount(0);
+  await expect(panel.getByRole('spinbutton')).toHaveCount(2);
+  await expect(panel.locator('.admin-setting-card.is-quarantined')).toHaveCount(3);
+  await expect(panel.getByText('This setting is not currently applied to reports.', { exact: true })).toHaveCount(3);
 
   const retention = panel.getByRole('spinbutton', { name: 'New value for Days to keep run problems and run logs', exact: true });
   await expect(retention).toHaveValue('30');
   await expect(retention).toHaveAttribute('min', '1');
   await expect(retention).toHaveAttribute('max', '365');
+
+  const rollback = panel.getByRole('spinbutton', { name: 'New value for How many earlier versions an admin can go back to', exact: true });
+  await expect(rollback).toHaveValue('2');
+  await expect(rollback).toHaveAttribute('min', '1');
+  await expect(rollback).toHaveAttribute('max', '5');
 
   const roles = panel.getByRole('group', { name: 'New value for Roles that may see record-level run problems and download the run log', exact: true });
   for (const role of ['viewer', 'analyst', 'technical', 'admin']) {
@@ -419,7 +432,13 @@ test('all six registry definitions render purpose-built editors grouped by their
 });
 
 test('empty list validation keeps the draft, Cancel restores it, and a saved result can be cleared', async ({ page }) => {
-  let rows = settings.map((setting) => ({ ...setting }));
+  const rolesRow = {
+    name: 'diagnostics.record_detail_roles', group: 'Diagnostics',
+    label: 'Roles that may see record-level run problems and download the run log',
+    help: 'App roles (viewer, analyst, technical, admin) allowed to see document-level run problems and download the run log.',
+    value: '["technical","admin"]', default_value: '["technical","admin"]', is_default: true, changed_at: null,
+  };
+  let rows = [...settings.map((setting) => ({ ...setting })), rolesRow];
   const posts = [];
   await page.route(/\/odata\/v4\/settings\/list\(\)$/, async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: rows }) });
@@ -437,41 +456,46 @@ test('empty list validation keeps the draft, Cancel restores it, and a saved res
   });
 
   const panel = await openAdminSettings(page);
-  const card = panel.locator('.admin-setting-card').filter({ hasText: 'committed.categories' });
-  const po = card.getByRole('checkbox', { name: 'PO', exact: true });
-  const scheduling = card.getByRole('checkbox', { name: 'SCHEDULING_AGREEMENT', exact: true });
-  const save = panel.getByRole('button', { name: 'Save change — Order types that count as committed', exact: true });
-  const cancel = panel.getByRole('button', { name: 'Cancel changes — Order types that count as committed', exact: true });
+  const card = panel.locator('.admin-setting-card').filter({ hasText: 'diagnostics.record_detail_roles' });
+  const technical = card.getByRole('checkbox', { name: 'technical', exact: true });
+  const admin = card.getByRole('checkbox', { name: 'admin', exact: true });
+  const analyst = card.getByRole('checkbox', { name: 'analyst', exact: true });
+  const save = panel.getByRole('button', { name: 'Save change — Roles that may see record-level run problems and download the run log', exact: true });
+  const cancel = panel.getByRole('button', { name: 'Cancel changes — Roles that may see record-level run problems and download the run log', exact: true });
 
-  await po.uncheck();
+  await technical.uncheck();
+  await admin.uncheck();
   await save.click();
-  await expect(card.getByRole('alert')).toHaveText('Committed categories must be a non-empty list of words');
-  await expect(po).not.toBeChecked();
+  await expect(card.getByRole('alert')).toHaveText('Record-detail roles must be a non-empty list of words');
+  await expect(technical).not.toBeChecked();
   await expect(cancel).toBeEnabled();
   expect(posts).toHaveLength(0);
 
   await cancel.click();
   await expect(card.getByRole('alert')).toHaveCount(0);
-  await expect(po).toBeChecked();
+  await expect(technical).toBeChecked();
+  await expect(admin).toBeChecked();
   await expect(cancel).toBeDisabled();
 
-  await scheduling.check();
+  await analyst.check();
   await save.click();
-  await expect(panel.locator('.admin-settings-action-notice')).toContainText('Order types that count as committed was saved');
-  expect(posts).toEqual([{ name: 'committed.categories', value: '["PO","SCHEDULING_AGREEMENT"]' }]);
+  await expect(panel.locator('.admin-settings-action-notice')).toContainText('Roles that may see record-level run problems and download the run log was saved');
+  expect(posts).toEqual([{ name: 'diagnostics.record_detail_roles', value: '["analyst","technical","admin"]' }]);
 
   await panel.getByRole('button', { name: 'Clear message', exact: true }).click();
   await expect(panel.locator('.admin-settings-action-notice')).toHaveCount(0);
 
-  const updated = panel.locator('.admin-setting-card').filter({ hasText: 'committed.categories' });
-  await updated.getByRole('checkbox', { name: 'PO', exact: true }).uncheck();
-  await updated.getByRole('checkbox', { name: 'SCHEDULING_AGREEMENT', exact: true }).uncheck();
+  const updated = panel.locator('.admin-setting-card').filter({ hasText: 'diagnostics.record_detail_roles' });
+  await updated.getByRole('checkbox', { name: 'analyst', exact: true }).uncheck();
+  await updated.getByRole('checkbox', { name: 'technical', exact: true }).uncheck();
+  await updated.getByRole('checkbox', { name: 'admin', exact: true }).uncheck();
   await save.click();
-  await expect(updated.getByRole('alert')).toHaveText('Committed categories must be a non-empty list of words');
+  await expect(updated.getByRole('alert')).toHaveText('Record-detail roles must be a non-empty list of words');
   expect(posts).toHaveLength(1);
-  await updated.getByRole('button', { name: 'Cancel changes — Order types that count as committed', exact: true }).click();
-  await expect(updated.getByRole('checkbox', { name: 'PO', exact: true })).toBeChecked();
-  await expect(updated.getByRole('checkbox', { name: 'SCHEDULING_AGREEMENT', exact: true })).toBeChecked();
+  await updated.getByRole('button', { name: 'Cancel changes — Roles that may see record-level run problems and download the run log', exact: true }).click();
+  await expect(updated.getByRole('checkbox', { name: 'analyst', exact: true })).toBeChecked();
+  await expect(updated.getByRole('checkbox', { name: 'technical', exact: true })).toBeChecked();
+  await expect(updated.getByRole('checkbox', { name: 'admin', exact: true })).toBeChecked();
   await expect(updated.getByRole('alert')).toHaveCount(0);
 });
 

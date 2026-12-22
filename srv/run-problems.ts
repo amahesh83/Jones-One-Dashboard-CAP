@@ -176,6 +176,12 @@ export const PROBLEM_CATALOGUE: Record<string, ProblemDef> = {
     fix: 'The line stays visible as a data-quality exception. Check the account assignment in SAP (ME23N) if the split needs correcting.',
     owner: 'SAP data',
   },
+  unassigned_account_line: {
+    code: 'unassigned_account_line',
+    plain: 'A purchase order account line has a G/L account but no account-assignment object, so its share stays unassigned and listed.',
+    fix: 'Check the account assignment in SAP (ME23N): set the cost centre, WBS element, asset, order or network, or confirm the line is intentionally unassigned.',
+    owner: 'SAP data',
+  },
   unclassified_fallback: {
     code: 'unclassified_fallback',
     plain: 'The build stopped with a problem that has no catalogue code yet.',

@@ -105,6 +105,8 @@ export interface LedgerExclusion {
   return_item?: 'Y' | 'N';
   /** For zero_value_split: the EKKN field that held the chosen split weight (MENGE, VPROZ or NETWR). */
   account_field?: string;
+  /** For an account-line exception (unassigned_account_line): the EKKN account line (ZEKKN). */
+  account_line?: string;
   /** What the line would add to the DOCUMENT/LOCAL controls, when that can be worked out exactly. */
   document?: LedgerExclusionAmount;
   local?: LedgerExclusionAmount;

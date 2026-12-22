@@ -47,9 +47,10 @@ export function lit(value: unknown): string {
 }
 /** Raise this whenever the planner's slice rules change in a way that makes a half-finished load unsafe to carry on. It is part of the
  *  load-plan signature, so a load cut off by an older planner (for example the first HANA run, whose key slices were all 'undefined') can
- *  never be resumed. Bumped to 3 for the SAPPCE_TDPC21 AMT_DOCCUR_GROSS RAW column: planSignature hashes only the table list, so this
- *  version bump stops a net-only load from being resumed as gross-capable. */
-export const PLANNER_VERSION = 3;
+ *  never be resumed. Bumped to 3 for the SAPPCE_TDPC21 AMT_DOCCUR_GROSS RAW column, and to 4 for the EKKN
+ *  account-assignment RAW columns: planSignature hashes only the table list, so the bump stops a load
+ *  without those columns from being resumed or reused. */
+export const PLANNER_VERSION = 4;
 export const rawTable = (table: string): string => `jod_raw_${table}`;
 
 /** A key value read back from RAW. A missing one (a column the read did not return) must stop the load: `String(undefined)` is the text

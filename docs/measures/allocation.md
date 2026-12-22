@@ -1,6 +1,6 @@
 # Planned allocation and saved account scopes (B5, B12)
 
-Status: **synthetic calculation only; reference rounding and saved-scope grammar are proposed, not approved for live use; SAP mapping and actual allocation evidence absent.**
+Status: **synthetic calculation plus EKKN account-assignment mapping evidence (QAS client 300, 22 Dec 2026); reference rounding and saved-scope grammar are proposed, not approved for live use; no SAP amount reconciliation yet.**
 
 ## Definition
 
@@ -19,6 +19,19 @@ Tooltip: “Planned amounts shared across purchase order account assignments exa
 | S1 | Saved scopes use exact cost centre, WBS and G/L keys, versioned `scope-v1` document, and a positive safe-integer version. Empty dimensions are ignored; at least one criterion is required. | `datastore/scopes.py` `Scope`, `account_scope` |
 | S2 | `ALL` matches every listed dimension; `ANY` matches at least one. Unassigned rows match none. | `datastore/scopes.py` `Scope.matches`; `tests/test_scopes.py` |
 | S3 | Apply scope only after allocation, returning unchanged allocated shares. | `datastore/scopes.py` `apply_scope`; `tests/test_scopes.py` `test_filters_return_only_matched_shares` |
+
+## EKKN account-assignment fields (owner decision 22 Dec 2026: Option A + widen EKKN)
+
+Live `EKKN` assignment fields are loaded as SAP text and carried with each allocated share:
+`ANLN1`, `ANLN2`, `AUFNR`, `NPLNR`, `PRCTR`, `KOKRS`, `KBLNR`, `KBLPOS`, `PROJN`, `KSTRG`, `FIPOS`,
+`FISTL`, `GEBER`, `GRANT_NBR`, `FKBER`, `LSTAR`, `VBELN`, `VBELP`, `PRZNR`. An account line with a
+G/L account is assigned when it has at least one of cost centre, WBS element, asset main number
+(`ANLN1`), order (`AUFNR`) or network (`NPLNR`). A line with a G/L account but none of those
+objects is still accepted: its amount is conserved with blank assignment keys and it is counted
+and listed as the data-quality exception `unassigned_account_line` (counts only; never guessed,
+never dropped, never clamped). An account line with no G/L account (NOGL) stays refused exactly
+as before, naming the count. Evidence: `docs/field-evidence.md` section 4.12 (QAS client 300,
+22 Dec 2026, metadata/aggregate counts only).
 
 ## Saved scope settings requiring owner/Finance confirmation
 
@@ -59,7 +72,7 @@ diagnostic refuses a zero weight before the pure measure is called.
 | Z4 Carry and rounding | The embedded line's signed amount `A` at currency precision `p` is split half-even per positive share: `round_half_even(A * w / W, p)` where `W` is the positive total weight. A zero share contributes exactly `0` at `p` decimals. The residue `R = A - sum(parts)` is added to the largest raw share (first `account_line` on a tie), which is positive, so a zero share never receives residue. Sum of emitted share amounts equals signed `A` exactly. |
 | Z5 No workaround | Full value is carried by the positive shares; no normalization, equal split, dropped row or move to Unassigned. Line and group `source_total` equal `allocated_total`. |
 | Z6 Visibility | Every account line of the split is emitted once in `account_line` order, including the zero-share row, with its `account_line`, cost centre/WBS, G/L account and category. Its amount is zero text at `p` decimals (`0.000` BHD, `0` JPY). It counts in `account_row_count` and `allocated_share_count`, not `unassigned_line_count`. Saved scopes match it like any row: a matching scope returns the zero-amount row, it is never silently hidden. |
-| Z7 Unchanged refusals | Blank chosen weight stays the named `blank_amount_text` problem on EKKN; malformed stays `malformed_value`; account lines lacking G/L or cost centre/WBS, inconsistent distributions, duplicate lines/accounts and control-count/source-total mismatches refuse as before. |
+| Z7 Unchanged refusals | Blank chosen weight stays the named `blank_amount_text` problem on EKKN; malformed stays `malformed_value`; account lines lacking a G/L account (NOGL), inconsistent distributions, duplicate lines/accounts and control-count/source-total mismatches refuse as before. A G/L line with no assignment object is conserved blank and listed as `unassigned_account_line` (owner decision 22 Dec), never refused. |
 
 Edge cases: **all-zero shares** refuse (Z2; no equal split); **mixed zero+positive** admits only the zero
 rows with evidence, zero carries zero and positives carry all of `A` (for example QUANTITY `0`, `33.375`,

@@ -1,12 +1,54 @@
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './decimal.ts';
+import { sapBlank } from '../source-values.ts';
+
+export const ACCOUNT_ASSIGNMENT_FIELDS = [
+  'anln1', 'anln2', 'aufnr', 'nplnr', 'prctr', 'kokrs', 'kblnr', 'kblpos', 'projn', 'kstrg',
+  'fipos', 'fistl', 'geber', 'grant_nbr', 'fkber', 'lstar', 'vbeln', 'vbelp', 'prznr',
+] as const;
+export type AccountAssignmentField = (typeof ACCOUNT_ASSIGNMENT_FIELDS)[number];
+export type AccountAssignment = { [field in AccountAssignmentField]: string };
+
+// All-zero text is "not set" for these assignment keys, consistent with PS_PSP_PNR (blankAccountKey, DQ-10).
+// ANLN2 is carried as text (its valid '0000' asset subnumber is kept) and is not used for presence.
+const ZERO_BLANK_ASSIGNMENT_FIELDS = new Set<AccountAssignmentField>(['anln1', 'aufnr', 'nplnr', 'prctr']);
+
+/** The carried SAP assignment fields, with any missing or non-string input as a blank text key. */
+export function accountAssignment(source?: Partial<Record<AccountAssignmentField, unknown>>): AccountAssignment {
+  return Object.fromEntries(ACCOUNT_ASSIGNMENT_FIELDS.map((field) => {
+    const value = source?.[field];
+    if (typeof value !== 'string') return [field, ''];
+    if (ZERO_BLANK_ASSIGNMENT_FIELDS.has(field) && sapBlank(value, { allZeroIsBlank: true })) return [field, ''];
+    return [field, value];
+  })) as AccountAssignment;
+}
+
+/**
+ * Whether the account line names an account-assignment object. Only these five object fields
+ * decide validity (owner decision 22 Dec 2026, widen EKKN): cost centre, WBS, asset main number,
+ * internal order and network. Other EKKN keys (KOKRS, PRCTR, ...) are carried but never guessed
+ * as an object. A G/L account with none of them stays a conserved unassigned share. Blank and
+ * all-zero text (for example '000000000000') count as unset, consistent with PS_PSP_PNR.
+ */
+export function hasAccountAssignment(source: Partial<Record<'cost_center' | 'wbs_element' | 'anln1' | 'aufnr' | 'nplnr', unknown>>): boolean {
+  const present = (value: unknown): boolean => typeof value === 'string'
+    ? !sapBlank(value, { allZeroIsBlank: true })
+    : Boolean(value);
+  return present(source.cost_center) || present(source.wbs_element) || present(source.anln1)
+    || present(source.aufnr) || present(source.nplnr);
+}
+
+export interface AllocationShare extends AccountAssignment {
+  account_line: string; distribution: 'SINGLE'|'PERCENT'|'QUANTITY'|'VALUE'; share: string;
+  cost_center: string; wbs_element: string; gl_account: string;
+}
 
 export interface PlannedLine {
   company_code: string; document_key: string; line_key: string;
   basis: 'DOCUMENT' | 'LOCAL'; currency: string; amount: string;
-  shares: Array<{ account_line: string; distribution: 'SINGLE'|'PERCENT'|'QUANTITY'|'VALUE'; share: string; cost_center: string; wbs_element: string; gl_account: string }>;
+  shares: AllocationShare[];
 }
 export interface AllocationOptions { currency_decimals: Record<string, number>; rounding: 'HALF_EVEN'; }
-export interface AllocatedShare { company_code: string; document_key: string; line_key: string; basis: 'DOCUMENT' | 'LOCAL'; currency: string; account_line: string; cost_center: string; wbs_element: string; gl_account: string; amount: string; }
+export interface AllocatedShare extends AccountAssignment { company_code: string; document_key: string; line_key: string; basis: 'DOCUMENT' | 'LOCAL'; currency: string; account_line: string; cost_center: string; wbs_element: string; gl_account: string; amount: string; }
 const fail = (reason: string): never => { throw new Error(`Allocation input rejected: ${reason}`); };
 const zero = (): Decimal => parseDecimal('0');
 const cmpText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
@@ -39,9 +81,9 @@ export function allocatePlanned(lines: PlannedLine[], options: AllocationOptions
     if (!Array.isArray(line.shares)) fail('account shares required');
     if (line.shares.length === 0) { result.push({ company_code: line.company_code, document_key: line.document_key,
       line_key: line.line_key, basis: line.basis, currency: line.currency, account_line: '', cost_center: '',
-      wbs_element: '', gl_account: '', amount: toFixedDecimal(amount, places) }); continue; }
+      wbs_element: '', gl_account: '', ...accountAssignment(), amount: toFixedDecimal(amount, places) }); continue; }
     const ordered = [...line.shares].sort((a,b) => cmpText(a.account_line,b.account_line));
-    if (ordered.some(s => !s.account_line || !s.gl_account || !(s.cost_center || s.wbs_element)) || new Set(ordered.map(s => s.account_line)).size !== ordered.length) fail('invalid account line');
+    if (ordered.some(s => !s.account_line || !s.gl_account) || new Set(ordered.map(s => s.account_line)).size !== ordered.length) fail('invalid account line');
     const distribution = ordered[0]!.distribution;
     if (!distributions.includes(distribution) || ordered.some(s => s.distribution !== distribution)) fail('account split distribution required and consistent');
     const shares = ordered.map(s => parseDecimal(s.share));
@@ -52,10 +94,14 @@ export function allocatePlanned(lines: PlannedLine[], options: AllocationOptions
     const parts = shares.map(s => roundedRatio(amount, s, total, places));
     const largest = shares.reduce((best, cur, i) => compareDecimal(cur, shares[best]!) > 0 ? i : best, 0);
     parts[largest] = addDecimal(parts[largest]!, subtractDecimal(amount, parts.reduce(addDecimal, zero())));
-    ordered.forEach((share, i) => result.push({ company_code: line.company_code, document_key: line.document_key,
-      line_key: line.line_key, basis: line.basis, currency: line.currency, account_line: share.account_line,
-      cost_center: share.cost_center, wbs_element: share.wbs_element, gl_account: share.gl_account,
-      amount: toFixedDecimal(parts[i]!, places) }));
+    ordered.forEach((share, i) => {
+      const assigned = hasAccountAssignment(share);
+      result.push({ company_code: line.company_code, document_key: line.document_key,
+        line_key: line.line_key, basis: line.basis, currency: line.currency, account_line: share.account_line,
+        cost_center: assigned ? share.cost_center : '', wbs_element: assigned ? share.wbs_element : '',
+        gl_account: share.gl_account, ...(assigned ? accountAssignment(share) : accountAssignment()),
+        amount: toFixedDecimal(parts[i]!, places) });
+    });
   }
   return result.sort((a,b) => cmpText(a.company_code,b.company_code) || cmpText(a.document_key,b.document_key) || cmpText(a.line_key,b.line_key) || cmpText(a.basis,b.basis) || cmpText(a.account_line,b.account_line));
 }

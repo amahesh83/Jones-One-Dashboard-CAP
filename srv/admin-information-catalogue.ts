@@ -6,7 +6,7 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
   {
     "sheet": "allocation",
     "title": "Planned allocation and saved account scopes (B5, B12)",
-    "status": "synthetic calculation only; reference rounding and saved-scope grammar are proposed, not approved for live use; SAP mapping and actual allocation evidence absent.",
+    "status": "synthetic calculation plus EKKN account-assignment mapping evidence (QAS client 300, 22 Dec 2026); reference rounding and saved-scope grammar are proposed, not approved for live use; no SAP amount reconciliation yet.",
     "definition": "Split selected planned PO-line amounts across their planned account lines once in proportion to positive shares. Each share is rounded to the currency precision using half-even; any difference is assigned to the largest share (first account line on a tie). The shares reconcile exactly to the signed PO-line amount, but an individual rounded share can have the opposite sign: the pinned reference gives `+0.01, -0.01, -0.01, -0.01, -0.01` for `-0.03 EUR` over five equal shares. This legacy behavior is proposed for synthetic parity and is not approved as the live-use sign rule. A line without account lines remains wholly unassigned. Scopes filter the already allocated shares and never restore or split the original line amount.",
     "tooltip": "Planned amounts shared across purchase order account assignments exactly once. Saved scopes keep matching allocated shares; actual invoices and payments remain unassigned until actual split evidence is verified."
   },

@@ -1,0 +1,87 @@
+{
+  "schema": "age-bands-wave2-golden-v1",
+  "status": "proposed-awaiting-owner-financial-rule-approval",
+  "note": "Synthetic preparation fixture only. No calculation change is made. Owner approval of the age.bands financial rule contract is required before any calculator, configuration or publication change.",
+  "business_date": "2026-02-15",
+  "time_zone": "Europe/London",
+  "currency_decimals": {
+    "AED": 2,
+    "EUR": 2,
+    "BHD": 3
+  },
+  "rule": {
+    "rule_id": "age.bands",
+    "current_upper_days": [30, 60, 90],
+    "proposed_upper_days": [20, 60, 90],
+    "proposed_change": "first upper bound 30 -> 20; labels become 0-20, 21-60, 61-90, 91+",
+    "inclusive_upper_limits": true,
+    "final_interval_automatic": true,
+    "max_lookback_days": 730
+  },
+  "ae01": {
+    "company_code": "AE01",
+    "currency": "AED",
+    "currency_decimals": 2,
+    "lines": [
+      { "age_days": 8, "amount": "150000.00" },
+      { "age_days": 19, "amount": "82000.00" },
+      { "age_days": 28, "amount": "23000.00" },
+      { "age_days": 30, "amount": "45000.00" },
+      { "age_days": 42, "amount": "30000.00" },
+      { "age_days": 96, "amount": "70000.00" }
+    ],
+    "before": {
+      "upper_days": [30, 60, 90],
+      "buckets": ["0-30", "31-60", "61-90", "91+"],
+      "amounts": ["300000.00", "30000.00", "0.00", "70000.00"]
+    },
+    "after": {
+      "upper_days": [20, 60, 90],
+      "buckets": ["0-20", "21-60", "61-90", "91+"],
+      "amounts": ["232000.00", "98000.00", "0.00", "70000.00"]
+    },
+    "delta": ["-68000.00", "68000.00", "0.00", "0.00"],
+    "total": "400000.00",
+    "lines_moved": [28, 30]
+  },
+  "ie01": {
+    "company_code": "IE01",
+    "currency": "EUR",
+    "currency_decimals": 2,
+    "before_total": "156000.00",
+    "after_total": "156000.00",
+    "total": "156000.00",
+    "delta": "0.00",
+    "change": "unchanged"
+  },
+  "bh02": {
+    "company_code": "BH02",
+    "currency": "BHD",
+    "published": false,
+    "status": "unpublished/missing",
+    "total": null,
+    "note": "No published version for this sample; do not fabricate a total and do not show zero."
+  },
+  "no_common_cross_currency_total": true,
+  "cross_currency_total": null,
+  "boundaries": [
+    { "age_days": -1, "before": "outside", "after": "outside", "in_window": false },
+    { "age_days": 0, "before": "0-30", "after": "0-20", "in_window": true },
+    { "age_days": 20, "before": "0-30", "after": "0-20", "in_window": true },
+    { "age_days": 21, "before": "0-30", "after": "21-60", "in_window": true },
+    { "age_days": 30, "before": "0-30", "after": "21-60", "in_window": true },
+    { "age_days": 31, "before": "31-60", "after": "21-60", "in_window": true },
+    { "age_days": 60, "before": "31-60", "after": "21-60", "in_window": true },
+    { "age_days": 61, "before": "61-90", "after": "61-90", "in_window": true },
+    { "age_days": 90, "before": "61-90", "after": "61-90", "in_window": true },
+    { "age_days": 91, "before": "91+", "after": "91+", "in_window": true },
+    { "age_days": 730, "before": "91+", "after": "91+", "in_window": true },
+    { "age_days": 731, "before": "outside", "after": "outside", "in_window": false }
+  ],
+  "bhd_precision_example": {
+    "currency": "BHD",
+    "places": 3,
+    "amount": "1000.125",
+    "note": "Synthetic precision illustration only; not a company total."
+  }
+}

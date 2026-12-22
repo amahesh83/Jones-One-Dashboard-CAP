@@ -475,7 +475,7 @@ test('a publish during export cannot mix versions; stale failure cannot overwrit
 });
 
 test('mid-export company scope revocation after the scope read fails closed', {
-  todo: 'Unmet: exportRows reads chosenCompanies once at request start (srv/export.ts:170) and does not re-check after the bounded row read, so a grant removed mid-request still yields a file (reproduced in this run). Platform owner fix requested; pre-scope revocation is covered by the test below.',
+  todo: 'Unmet (tracked as issue #408; filed by platform owner from PR #405): exportRows reads chosenCompanies once at request start (srv/export.ts:170) and does not re-check after the bounded row read, so a grant removed mid-request still yields a file (reproduced in this run). Pre-scope revocation is covered by the test below.',
 }, () => {});
 
 test('revocation that lands while an export request is waiting before its scope read fails closed with no file or audit', async (t) => {

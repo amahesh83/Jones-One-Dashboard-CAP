@@ -35,13 +35,27 @@
 //   signDisplay: 'auto' | 'always' (plus sign on positive values)
 //   percentDigits: 0 | 1 | 2 | 3 (or precision for percent roles)
 //   compactDigits: 0..6 (compact fractional digits; defaults to the chosen dp)
-//   mixed: true keeps ISO visible instead of a symbol in mixed views
+//   mixed: true, or context: 'mixed', or metadata: { role: 'mixed' } keeps ISO
+//     visible in mixed-currency views: symbol and plain requests fall back to
+//     iso-before (iso-after stays after); no symbol is guessed without an ISO.
+//   Role defaults: amount (2 dp, currency label, accounting negatives);
+//     quantity (2 dp, no currency label, minus negatives, compact allowed);
+//     rate (original source precision unless precision/decimalPlaces is given,
+//     no currency label, minus negatives, exact only); ratio (value x 100 with
+//     percentDigits and '%'); percentage (as returned with '%');
+//     percentagePoints (as returned with ' pp'); count (whole integer only);
+//     identifier/fiscalYear/companyKey (verbatim text, never grouped).
 //
 // Result fields on success: { ok: true, status: 'ok' | 'zero', role, text,
 //   accessibleText, fullText, exactText, sourceValue, unrounded, precision,
 //   displayPrecision, grouping, displayMode, compactApplied, compactSuffix,
 //   negative, sourceNegative, isZero, roundedToZero, residualNonZero, iso,
 //   basis, company, sourceScale, reason: null }.
+//   text is the displayed value, rounded once to the chosen precision (or
+//   compact). fullText and exactText are the exact unrounded source value at
+//   its original scale for tooltips and detail; sourceValue/unrounded keep the
+//   input string verbatim. accessibleText is text, plus " (exact <value>)"
+//   whenever display rounding or compacting changed the value.
 // Null, blank and invalid inputs return { ok: false, status: 'null' | 'blank' |
 //   'invalid', text: null, reason, ...metadata } so they never render as zero.
 
@@ -163,6 +177,14 @@ function numericCore(magnitude, scale, style) {
   return fraction ? `${grouped}${separators.decimal}${fraction}` : grouped;
 }
 
+// Compact mantissas are never thousands-grouped (for example 1000.00B, not
+// 1,000.00B); the chosen style's decimal separator is still applied.
+function compactCore(magnitude, scale, style) {
+  const { whole, fraction } = scaledDigits(magnitude, scale);
+  const separators = GROUP_SEPARATORS[style] ?? GROUP_SEPARATORS.comma;
+  return fraction ? `${whole}${separators.decimal}${fraction}` : whole;
+}
+
 function composeDisplay(coreWithUnit, {
   negative, showPlus, negativeStyle, currencyMode, iso, symbol,
 }) {
@@ -218,11 +240,24 @@ function normalizeCurrencyDisplay(value, fallback) {
   return CURRENCY_DISPLAYS.includes(value) ? value : fallback;
 }
 
+function isMixedContext(source) {
+  if (source.mixed === true || source.context === 'mixed' || source.view === 'mixed') return true;
+  const metadata = source.metadata && typeof source.metadata === 'object' ? source.metadata
+    : source.meta && typeof source.meta === 'object' ? source.meta : null;
+  return Boolean(metadata && (metadata.role === 'mixed' || metadata.context === 'mixed'));
+}
+
 function resolveCurrencyDisplay(requested, iso, mixed) {
   const display = normalizeCurrencyDisplay(requested, NUMBER_FORMAT_DEFAULTS.currencyDisplay);
-  if (display === 'plain' || !iso) return { mode: 'plain', symbol: null };
+  if (!iso) return { mode: 'plain', symbol: null };
+  if (mixed) {
+    // Mixed-currency contexts never hide the ISO code: symbol and plain
+    // requests fall back to iso-before (iso-after stays after).
+    return { mode: display === 'iso-after' ? 'iso-after' : 'iso-before', symbol: null };
+  }
+  if (display === 'plain') return { mode: 'plain', symbol: null };
   if (display === 'symbol') {
-    if (!mixed && Object.hasOwn(CURRENCY_SYMBOLS, iso)) {
+    if (Object.hasOwn(CURRENCY_SYMBOLS, iso)) {
       return { mode: 'symbol', symbol: CURRENCY_SYMBOLS[iso] };
     }
     return { mode: 'iso-before', symbol: null };
@@ -366,7 +401,7 @@ export function formatNumber(value, options = {}) {
 
   const iso = meta.iso;
   const grouping = normalizeGroupingOption(source);
-  const mixed = source.mixed === true;
+  const mixed = isMixedContext(source);
   const currency = resolveCurrencyDisplay(source.currencyDisplay, iso, mixed);
   const currencyMode = role === 'amount' ? currency.mode : 'plain';
   const symbol = role === 'amount' ? currency.symbol : null;
@@ -453,8 +488,8 @@ export function formatNumber(value, options = {}) {
   if (compact) {
     compactSuffix = compact.suffix;
     const compactNegative = parsed.negative && compact.rounded !== 0n;
-    const compactCore = numericCore(compact.rounded, compact.compactDigits, grouping);
-    compactDisplay = composeDisplay(`${compactCore}${compact.suffix}`, {
+    const compactDigitsText = compactCore(compact.rounded, compact.compactDigits, grouping);
+    compactDisplay = composeDisplay(`${compactDigitsText}${compact.suffix}`, {
       negative: compactNegative,
       showPlus: signDisplay === 'always' && !compactNegative && compact.rounded !== 0n,
       negativeStyle,
@@ -498,7 +533,7 @@ export function formatNumber(value, options = {}) {
     status: isZero ? 'zero' : 'ok',
     text,
     accessibleText,
-    fullText: exactDisplay,
+    fullText: originalText,
     exactText: originalText,
     sourceValue: value,
     unrounded: value,

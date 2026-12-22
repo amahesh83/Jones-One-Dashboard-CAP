@@ -26,10 +26,19 @@ test('acceptance examples under defaults', () => {
   assert.equal(tiny.status, 'ok');
   assert.notEqual(tiny.status, 'zero');
   assert.equal(tiny.exactText, '0.004');
+  assert.equal(tiny.fullText, '0.004');
   assert.equal(tiny.sourceValue, '0.004');
   assert.equal(tiny.unrounded, '0.004');
   assert.equal(tiny.residualNonZero, true);
   assert.equal(tiny.accessibleText, '0.00 (exact 0.004)');
+  const roundedMore = formatAmount('4307094.8456');
+  assert.equal(roundedMore.text, '4,307,094.85');
+  assert.equal(roundedMore.fullText, '4,307,094.8456');
+  assert.equal(roundedMore.exactText, '4,307,094.8456');
+  assert.equal(roundedMore.accessibleText, '4,307,094.85 (exact 4,307,094.8456)');
+  const hugeFull = formatAmount('9007199254740993.01');
+  assert.equal(hugeFull.fullText, '9,007,199,254,740,993.01');
+  assert.equal(hugeFull.accessibleText, '9,007,199,254,740,993.01');
   assert.equal(formatIdentifier('00010').text, '00010');
   assert.equal(formatNumber('00010', { role: 'fiscalYear' }).text, '00010');
   assert.equal(formatNumber('00010', { role: 'companyKey' }).text, '00010');
@@ -126,6 +135,21 @@ test('ISO before/after, unambiguous symbol and mixed-context ISO visibility', ()
     'AED 1,234.50');
   assert.equal(formatAmount('1234.5', { iso: 'USD', currencyDisplay: 'symbol', mixed: true }).text,
     'USD 1,234.50');
+  assert.equal(formatAmount('1234.5', { iso: 'USD', currencyDisplay: 'plain', mixed: true }).text,
+    'USD 1,234.50');
+  assert.equal(formatAmount('1234.5', { iso: 'EUR', currencyDisplay: 'symbol', context: 'mixed' }).text,
+    'EUR 1,234.50');
+  assert.equal(formatAmount('1234.5', {
+    iso: 'USD', currencyDisplay: 'symbol', metadata: { role: 'mixed' },
+  }).text, 'USD 1,234.50');
+  assert.equal(formatAmount('1234.5', {
+    iso: 'USD', currencyDisplay: 'plain', metadata: { role: 'mixed' },
+  }).text, 'USD 1,234.50');
+  assert.equal(formatAmount('1234.5', { iso: 'USD', currencyDisplay: 'iso-after', mixed: true }).text,
+    '1,234.50 USD');
+  assert.equal(formatAmount('1234.5', {
+    currencyDisplay: 'symbol', metadata: { role: 'mixed' },
+  }).text, '1,234.50');
   assert.equal(formatAmount('1234.5', { currencyDisplay: 'symbol' }).text, '1,234.50');
   assert.equal(Object.keys(CURRENCY_SYMBOLS).every((code) => /^[A-Z]{3}$/.test(code)), true);
 });
@@ -221,8 +245,14 @@ test('Exact, Compact and Automatic modes with K/M/B, full text and carry promoti
   assert.equal(formatAmount('4307094.84', { display: 'automatic' }).text, '4.31M');
   assert.equal(formatAmount('999999.99', { display: 'automatic' }).text, '999,999.99');
   assert.equal(formatAmount('1000000', { display: 'automatic' }).text, '1.00M');
+  assert.equal(formatAmount('4307094.8456', { display: 'compact' }).text, '4.31M');
+  assert.equal(formatAmount('4307094.8456', { display: 'compact' }).fullText, '4,307,094.8456');
+  assert.equal(formatAmount('4307094.8456', { display: 'compact' }).accessibleText,
+    '4.31M (exact 4,307,094.8456)');
   assert.equal(formatAmount('999999.99', { display: 'compact' }).text, '1.00M');
-  assert.equal(formatAmount('999999999999', { display: 'compact' }).text, '1,000.00B');
+  assert.equal(formatAmount('999999999999', { display: 'compact' }).text, '1000.00B');
+  assert.equal(formatAmount('999999999999', { display: 'compact', grouping: 'point' }).text,
+    '1000,00B');
   assert.equal(formatAmount('1000', { display: 'compact' }).text, '1.00K');
   assert.equal(formatAmount('999.99', { display: 'compact' }).text, '999.99');
   assert.equal(formatAmount('1500', { display: 'compact', decimalPlaces: 0 }).text, '2K');
@@ -290,6 +320,21 @@ test('metadata is echoed without changing values and defaults are exposed', () =
   const snapshot = JSON.stringify(prefs);
   formatAmount('1234.5', prefs);
   assert.equal(JSON.stringify(prefs), snapshot);
+});
+
+test('quantity and rate roles have distinct documented defaults', () => {
+  assert.equal(formatNumber('1234.5', { role: 'quantity' }).text, '1,234.50');
+  assert.equal(formatNumber('1234.5', { role: 'quantity', precision: 'original' }).text, '1,234.5');
+  assert.equal(formatNumber('1234.5', { role: 'quantity', iso: 'EUR' }).text, '1,234.50');
+  assert.equal(formatNumber('1234.5', { role: 'quantity', display: 'compact' }).text, '1.23K');
+  assert.equal(formatNumber('-1234.5', { role: 'quantity' }).text, '-1,234.50');
+  assert.equal(formatNumber('1234.56789', { role: 'rate' }).text, '1,234.56789');
+  assert.equal(formatNumber('1234.56789', { role: 'rate', decimalPlaces: 4 }).text, '1,234.5679');
+  assert.equal(formatNumber('1234.56789', { role: 'rate', grouping: 'point', iso: 'EUR' }).text,
+    '1.234,56789');
+  assert.equal(formatNumber('1234.5', { role: 'rate', display: 'compact' }).text, '1,234.5');
+  assert.equal(formatNumber('-0.1234', { role: 'rate' }).text, '-0.1234');
+  assert.equal(formatNumber('-0.1234', { role: 'rate', negativeStyle: 'accounting' }).text, '-0.1234');
 });
 
 test('settings preview samples cover draft changes immediately across all roles', () => {

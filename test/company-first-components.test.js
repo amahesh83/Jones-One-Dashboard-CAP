@@ -454,11 +454,12 @@ function loadPrimitivesForRender() {
     import { TrendChart, CompositionChart, AgeingChart, ComparisonChart } from './app/dashboard/company-first/charts.jsx';
     import { CompanyHierarchy } from './app/dashboard/company-first/company-table.jsx';
     import { PanelRenderer, resolvePanelRenderer, panelGate, readPanelData, PANEL_RENDERERS } from './app/dashboard/company-first/renderers.jsx';
+    import * as publicIndex from './app/dashboard/company-first/index.js';
     import * as fixtures from './app/dashboard/company-first/example-fixture.js';
     export {
       createElement, renderToStaticMarkup, StatePanel, KpiWidget, FinancialTable, FilterBar,
       TrendChart, CompositionChart, AgeingChart, ComparisonChart, CompanyHierarchy, PanelRenderer,
-      resolvePanelRenderer, panelGate, readPanelData, PANEL_RENDERERS, fixtures,
+      resolvePanelRenderer, panelGate, readPanelData, PANEL_RENDERERS, publicIndex, fixtures,
     };
   `;
   const built = buildSync({
@@ -1066,4 +1067,44 @@ test('CompanyHierarchy formats detail ISO once and supports trendRenderer/detail
   }));
   assert.match(custom, /data-cf="custom-detail"/);
   assert.match(custom, /Custom SY01 undefined/);
+});
+
+test('CompositionChart excluded list handles structured formatter results and ISO once', () => {
+  const baseModel = { ...fixtures.EXAMPLE_COMPOSITION_MODEL, iso: 'EUR' };
+  const withIso = render(h(primitives.CompositionChart, {
+    model: baseModel,
+    formatValue: (value) => ({ text: `EUR ${value}`, isoIncluded: true }),
+    formatExact: (value) => ({ text: `EUR ${value}`, isoIncluded: true }),
+  }));
+  assert.match(withIso, /Unresolved origin:(?:<!-- -->|\s)*EUR 40/);
+  assert.doesNotMatch(withIso, /EUR 40 EUR/);
+  assert.doesNotMatch(withIso, /\[object Object\]/);
+
+  const addsIso = render(h(primitives.CompositionChart, {
+    model: baseModel,
+    formatValue: (value) => ({ text: `${value}`, isoIncluded: false }),
+    formatExact: (value) => ({ text: `${value}`, isoIncluded: false }),
+  }));
+  assert.match(addsIso, /Unresolved origin:(?:<!-- -->|\s)*40 EUR/);
+  assert.doesNotMatch(addsIso, /40 EUR EUR/);
+  assert.doesNotMatch(addsIso, /\[object Object\]/);
+});
+
+test('public index exports panelGate and readPanelData for integration', () => {
+  const index = primitives.publicIndex;
+  assert.equal(typeof index.panelGate, 'function');
+  assert.equal(typeof index.readPanelData, 'function');
+  assert.equal(index.panelGate, primitives.panelGate);
+  assert.equal(index.readPanelData, primitives.readPanelData);
+  assert.equal(index.resolvePanelRenderer, primitives.resolvePanelRenderer);
+  assert.equal(index.PANEL_SCHEMA, 1);
+  assert.equal(index.CompanyHierarchy, primitives.CompanyHierarchy);
+  assert.equal(index.TrendChart, primitives.TrendChart);
+  assert.equal(index.CompositionChart, primitives.CompositionChart);
+  assert.equal(index.AgeingChart, primitives.AgeingChart);
+  assert.equal(index.ComparisonChart, primitives.ComparisonChart);
+  assert.equal(index.KpiWidget, primitives.KpiWidget);
+  assert.equal(index.resolvePanelRenderer({ schema: 1, kind: 'trend', supported: false }), null);
+  assert.equal(index.panelGate({ schema: 1, kind: 'trend', supported: false }).ok, false);
+  assert.equal(index.readPanelData({ schema: 1, kind: 'trend', data: { model: { state: 'ready' } } }).model.state, 'ready');
 });

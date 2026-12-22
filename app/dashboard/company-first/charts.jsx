@@ -562,6 +562,13 @@ export function CompositionChart({
 
   const metaLine = chartCaption(metaInfo);
   const segmentClass = (index) => `cf-ring-seg-${Math.min(index, 2)}`;
+  const excludedText = (part) => {
+    if (part.value === null || part.value === undefined) return 'No value';
+    const formatted = formatterResult(format(part.value, {
+      kind: data.kind ?? 'count', iso: data.iso ?? '', measure: metaInfo.metric,
+    }));
+    return formattedWithIso(formatted, data.iso ?? '', { isoIncluded: data.isoIncluded });
+  };
   const tableRows = [
     ...guard.segments.map((segment) => ({
       key: String(segment.key),
@@ -663,9 +670,7 @@ export function CompositionChart({
             <ul>
               {guard.excluded.map((part) => (
                 <li key={String(part.key ?? part.label)}>
-                  {part.label}: {part.value !== null && part.value !== undefined
-                    ? format(part.value, { kind: data.kind ?? 'count', iso: data.iso ?? '', measure: metaInfo.metric })
-                    : 'No value'}
+                  {part.label}: {excludedText(part)}
                   {part.kind === 'unresolved' ? ' (Unresolved)' : part.kind === 'excluded' ? ' (Excluded)' : ''}
                 </li>
               ))}

@@ -7,4 +7,6 @@ export {
 } from './primitives.jsx';
 export { AgeingChart, ChartDataTable, ComparisonChart, CompositionChart, TrendChart, disposeChart, useChartWidth } from './charts.jsx';
 export { CompanyHierarchy, CompanyTable } from './company-table.jsx';
-export { PANEL_RENDERERS, PANEL_SCHEMA, PanelRenderer, resolvePanelRenderer } from './renderers.jsx';
+export {
+  PANEL_RENDERERS, PANEL_SCHEMA, PanelRenderer, panelGate, readPanelData, resolvePanelRenderer,
+} from './renderers.jsx';

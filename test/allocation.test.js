@@ -377,6 +377,35 @@ test('a GL-only account line with no assignment object is conserved blank and li
     .where({ load_id, measure: 'allocation', reason: 'unclassified_fallback' })), []);
 });
 
+test('all-zero assignment keys are blank, not an assignment object: GL-only is unassigned and NOGL still refuses', async (t) => {
+  for (const [column, value, field] of [
+    ['ANLN1', '000000000000', 'anln1'],
+    ['AUFNR', '000000000000', 'aufnr'],
+    ['NPLNR', '000000000000', 'nplnr'],
+    ['PRCTR', '0000000000', 'prctr'],
+  ]) {
+    const { db, load_id } = await purchasingEkkn(t, { set: { KOSTL: '', PS_PSP_PNR: '00000000', [column]: value }, zekkn: '01' });
+    const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+    const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+    const row = built.lines.find((r) => r.document_key === '4500000001' && r.line_key === '00010'
+      && r.account_line === '01' && r.basis === 'DOCUMENT');
+    assert.ok(row, column);
+    assert.equal(row.amount, '33.375', column);
+    assert.equal(row[field], '', `${column} all-zero is blank`);
+    assert.deepEqual([row.cost_center, row.wbs_element, row.gl_account], ['', '', '600000'], column);
+    const ledgerNotes = await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+      .where({ load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
+    assert.deepEqual(ledgerNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
+      [['S001', 'unassigned_account_line', 1]], `${column} is not accepted as an assignment object`);
+    for (const group of built.groups) assert.equal(group.source_total, group.allocated_total, column);
+  }
+  const { db, load_id } = await purchasingEkkn(t, { set: { KOSTL: '', PS_PSP_PNR: '00000000',
+    ANLN1: '000000000000', ANLN2: '0000', AUFNR: '000000000000', NPLNR: '000000000000', PRCTR: '0000000000',
+    SAKTO: '' }, zekkn: '01' });
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+  assert.equal(error.message, 'Allocation: 1 account lines have no G/L account');
+});
+
 test('a NOGL account line is still refused, naming the count and writing nothing', async (t) => {
   const { db, load_id } = await purchasingEkkn(t, { set: { SAKTO: '' }, zekkn: '01' });
   const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));

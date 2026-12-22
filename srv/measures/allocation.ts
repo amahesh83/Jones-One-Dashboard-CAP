@@ -1,4 +1,5 @@
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './decimal.ts';
+import { sapBlank } from '../source-values.ts';
 
 export const ACCOUNT_ASSIGNMENT_FIELDS = [
   'anln1', 'anln2', 'aufnr', 'nplnr', 'prctr', 'kokrs', 'kblnr', 'kblpos', 'projn', 'kstrg',
@@ -7,11 +8,17 @@ export const ACCOUNT_ASSIGNMENT_FIELDS = [
 export type AccountAssignmentField = (typeof ACCOUNT_ASSIGNMENT_FIELDS)[number];
 export type AccountAssignment = { [field in AccountAssignmentField]: string };
 
+// All-zero text is "not set" for these assignment keys, consistent with PS_PSP_PNR (blankAccountKey, DQ-10).
+// ANLN2 is carried as text (its valid '0000' asset subnumber is kept) and is not used for presence.
+const ZERO_BLANK_ASSIGNMENT_FIELDS = new Set<AccountAssignmentField>(['anln1', 'aufnr', 'nplnr', 'prctr']);
+
 /** The carried SAP assignment fields, with any missing or non-string input as a blank text key. */
 export function accountAssignment(source?: Partial<Record<AccountAssignmentField, unknown>>): AccountAssignment {
   return Object.fromEntries(ACCOUNT_ASSIGNMENT_FIELDS.map((field) => {
     const value = source?.[field];
-    return [field, typeof value === 'string' ? value : ''];
+    if (typeof value !== 'string') return [field, ''];
+    if (ZERO_BLANK_ASSIGNMENT_FIELDS.has(field) && sapBlank(value, { allZeroIsBlank: true })) return [field, ''];
+    return [field, value];
   })) as AccountAssignment;
 }
 
@@ -19,10 +26,15 @@ export function accountAssignment(source?: Partial<Record<AccountAssignmentField
  * Whether the account line names an account-assignment object. Only these five object fields
  * decide validity (owner decision 22 Dec 2026, widen EKKN): cost centre, WBS, asset main number,
  * internal order and network. Other EKKN keys (KOKRS, PRCTR, ...) are carried but never guessed
- * as an object. A G/L account with none of them stays a conserved unassigned share.
+ * as an object. A G/L account with none of them stays a conserved unassigned share. Blank and
+ * all-zero text (for example '000000000000') count as unset, consistent with PS_PSP_PNR.
  */
 export function hasAccountAssignment(source: Partial<Record<'cost_center' | 'wbs_element' | 'anln1' | 'aufnr' | 'nplnr', unknown>>): boolean {
-  return Boolean(source.cost_center || source.wbs_element || source.anln1 || source.aufnr || source.nplnr);
+  const present = (value: unknown): boolean => typeof value === 'string'
+    ? !sapBlank(value, { allZeroIsBlank: true })
+    : Boolean(value);
+  return present(source.cost_center) || present(source.wbs_element) || present(source.anln1)
+    || present(source.aufnr) || present(source.nplnr);
 }
 
 export interface AllocationShare extends AccountAssignment {

@@ -266,18 +266,21 @@ categories observed: `A` Asset, `F` Order, `K` Cost center, `N` Network, `P` Pro
 55 (with `ANLN1`/`ANLN2`, `PRCTR`, `KOKRS` populated), `W` 67 (only `KOKRS`), `P` 14 (only 1 with
 `NPLNR`/`PRCTR`), `Q` 4 (none populated). `EKPO` carries no assignment object. These prove the
 fields exist and the assignment categories occur; they do not prove allocation amounts or
-reconcile the measure to SAP.
+reconcile the measure to SAP. Declared RAW widths in `db/raw.cds` (String lengths from the SAP
+metadata): `ANLN1` 12, `ANLN2` 4, `AUFNR` 12, `NPLNR` 12, `PRCTR` 10, `KOKRS` 4, `KBLNR` 10,
+`KBLPOS` 3, `PROJN` 24, `KSTRG` 12, `FIPOS` 14, `FISTL` 16, `GEBER` 10, `GRANT_NBR` 20,
+`FKBER` 16, `LSTAR` 6, `VBELN` 10, `VBELP` 6, `PRZNR` 12.
 
 | Table-field | System, client | Proves | Evidence |
 |---|---|---|---|
-| `EKKN-ANLN1`, `EKKN-ANLN2` | QAS 300 | exists; asset main/subnumber populated on category A | QAS client 300 read-only metadata `SYS.TABLE_COLUMNS`/SE16, 2026-12-22; aggregate counts only |
-| `EKKN-AUFNR` | QAS 300 | exists; order account-assignment field | same |
-| `EKKN-NPLNR` | QAS 300 | exists; network account-assignment field | same |
-| `EKKN-PRCTR`, `EKKN-KOKRS` | QAS 300 | exists; partner profit centre and controlling area, populated on some categories | same |
-| `EKKN-KBLNR`, `EKKN-KBLPOS` | QAS 300 | exists; commitment document and item fields | same |
-| `EKKN-PROJN`, `EKKN-KSTRG`, `EKKN-PRZNR` | QAS 300 | exists; project, cost object and WBS/network hierarchy keys | same |
-| `EKKN-FIPOS`, `EKKN-FISTL`, `EKKN-GEBER`, `EKKN-GRANT_NBR`, `EKKN-FKBER` | QAS 300 | exists; funds commitment, funds centre, fund, grant and functional area fields | same |
-| `EKKN-LSTAR`, `EKKN-VBELN`, `EKKN-VBELP` | QAS 300 | exists; activity type, sales document and item fields | same |
+| `EKKN-ANLN1` String(12), `EKKN-ANLN2` String(4) | QAS 300 | exists; asset main/subnumber populated on category A | QAS client 300 read-only metadata `SYS.TABLE_COLUMNS`/SE16, 2026-12-22; aggregate counts only |
+| `EKKN-AUFNR` String(12) | QAS 300 | exists; order account-assignment field | same |
+| `EKKN-NPLNR` String(12) | QAS 300 | exists; network account-assignment field | same |
+| `EKKN-PRCTR` String(10), `EKKN-KOKRS` String(4) | QAS 300 | exists; partner profit centre and controlling area, populated on some categories | same |
+| `EKKN-KBLNR` String(10), `EKKN-KBLPOS` String(3) | QAS 300 | exists; commitment document and item fields | same |
+| `EKKN-PROJN` String(24), `EKKN-KSTRG` String(12), `EKKN-PRZNR` String(12) | QAS 300 | exists; project, cost object and WBS/network hierarchy keys | same |
+| `EKKN-FIPOS` String(14), `EKKN-FISTL` String(16), `EKKN-GEBER` String(10), `EKKN-GRANT_NBR` String(20), `EKKN-FKBER` String(16) | QAS 300 | exists; funds commitment, funds centre, fund, grant and functional area fields | same |
+| `EKKN-LSTAR` String(6), `EKKN-VBELN` String(10), `EKKN-VBELP` String(6) | QAS 300 | exists; activity type, sales document and item fields | same |
 | `T163K`/`T163I` categories `A`, `F`, `K`, `N`, `P`, `Q`, `W` (plus others) | QAS 300 | meaning of the observed account-assignment category codes | same |
 
 `SAKTO` blank (NOGL) rows stay refused by the allocation build; rows with `SAKTO` and none of

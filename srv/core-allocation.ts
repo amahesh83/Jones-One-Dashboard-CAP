@@ -318,8 +318,9 @@ export async function buildAllocationFromLoad(
   // An unused account field is blank or, for the numeric WBS key, all zeros ('00000000'); both mean "not set".
   // The rule lives in srv/source-values.ts (`blankAccountKey`, DQ-10) so every build shares it.
   const blank = blankAccountKey;
-  // The widened EKKN assignment keys are plain text: trim and blank only null/empty/all-spaces. All-zero is
-  // a real value here (for example the asset subnumber ANLN2 '0000'), never blanked as an account key.
+  // The widened EKKN assignment keys are plain text: trim and blank null/empty/all-spaces. All-zero is
+  // retained here as text (for example the asset subnumber ANLN2 '0000'); accountAssignment blanks
+  // all-zero for the named object keys (ANLN1/AUFNR/NPLNR/PRCTR).
   const textKey = (value: unknown): string => {
     const text = String(value ?? '').trim();
     return sapBlank(text) ? '' : text;

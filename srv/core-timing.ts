@@ -1,7 +1,7 @@
 import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
 import { distinctNumbers, inBlocks } from './raw-blocks.ts';
-import { calculateInvoiceTiming, MAX_INVOICE_ROWS } from './measures/timing.ts';
+import { calculateInvoiceTiming } from './measures/timing.ts';
 import { addTo } from './group.ts';
 
 export type TimingPairInput = {
@@ -53,11 +53,10 @@ async function writeTiming(db: any, load: any, pairs: TimingPairInput[], control
       !Number.isSafeInteger(control.ambiguous_invoices) || control.ambiguous_invoices < 0 ||
       control.ambiguous_invoices > control.source_invoice_count) throw new Error('Invalid Timing source control');
     sourceTotal += control.source_invoice_count;
-    if (sourceTotal > MAX_INVOICE_ROWS) throw new Error('Timing source population exceeds the row limit');
     controlByCompany.set(control.company_code, control);
   }
-  if (pairs.length > MAX_INVOICE_ROWS || pairs.length > sourceTotal) {
-    throw new Error('Timing pair rows exceed the declared source population or row limit');
+  if (pairs.length > sourceTotal) {
+    throw new Error('Timing pair rows exceed the declared source population');
   }
   const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, source: load.source, MANDT: load.client }));
   const available = new Set<string>(companies.map((row: any) => String(row.BUKRS)));

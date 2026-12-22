@@ -6,8 +6,6 @@ import {
   creatorSplit, type CreatorGroup, type CreatorRow, type CreatorList, type IdentityMap,
 } from './measures/people.ts';
 
-export const MAX_PEOPLE_ROWS = 100_000;
-
 export type PeopleInput = {
   rows: readonly CreatorRow[];
   identities: IdentityMap;
@@ -106,8 +104,8 @@ export async function buildPeople(db: any, load_id: string, input: PeopleInput):
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (load?.source !== 'synthetic') throw new Error('People publication requires a synthetic load');
-  if (!Array.isArray(input?.rows) || input.rows.length > MAX_PEOPLE_ROWS) {
-    throw new Error('People source is required and bounded');
+  if (!Array.isArray(input?.rows)) {
+    throw new Error('People source is required');
   }
 
   // Call once for the entire scope: exact Decimal output precision depends on all in-scope rows.

@@ -72,7 +72,7 @@ interface Job {
 }
 // The ageing settings of config/commitment-ageing.json, written out here because the load code does not read config files.
 // A test keeps the two the same; change both together.
-export const AGEING_SETTINGS = { metric_revision: 'commitment-ageing-v1', bucket_upper_days: [30, 60, 90], max_lookback_days: 730, row_cap: 5000 };
+export const AGEING_SETTINGS = { metric_revision: 'commitment-ageing-v1', bucket_upper_days: [30, 60, 90], max_lookback_days: 730 };
 
 export const JOBS: Job[] = [
   {

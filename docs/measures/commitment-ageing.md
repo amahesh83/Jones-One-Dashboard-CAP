@@ -4,7 +4,7 @@ Status: **synthetic calculation and publication; source mapping is partially own
 
 ## Definition
 
-Age each positive open PO commitment line by whole calendar days from its PO document date to the configured workspace business date. Group signed open commitment by document/local basis, company, currency, category and bucket. The 730-day look-back counts older and future-dated open lines separately; it never silently drops them. The 5,000-row cap bounds only the optional line list, never bucket amounts or counts.
+Age each positive open PO commitment line by whole calendar days from its PO document date to the configured workspace business date. Group signed open commitment by document/local basis, company, currency, category and bucket. The 730-day look-back counts older and future-dated open lines separately; it never silently drops them. The complete sorted line list is returned and published.
 
 ## Tooltip
 
@@ -17,7 +17,7 @@ Age each positive open PO commitment line by whole calendar days from its PO doc
 | `document_date`, `company_code`, `document_key`, `line_key`, `document_category`, `item_state`, `return_item` | Canonical PO line ledger v2 | Date basis, scope, grouping, and line identity |
 | `net_*`, `received_*`, `invoiced_*`, `delivery_completed`, `final_invoice`, `invoice_expected` | Canonical PO line ledger v2 | Reuse 4.4 open-commitment decision table |
 | `business_date`, `time_zone` | Workspace configuration | As-of date in the configured business zone; never the host clock |
-| Bucket, look-back and row cap | `config/commitment-ageing.json` | Bounds: 0–30, 31–60, 61–90, 91+; 730 days; 5,000 line rows |
+| Bucket and look-back | `config/commitment-ageing.json` | Bounds: 0–30, 31–60, 61–90, 91+; 730 days |
 
 ## Rules
 
@@ -26,7 +26,7 @@ Age each positive open PO commitment line by whole calendar days from its PO doc
 | A1 | Reuse the 4.4 open commitment rule per line: closed/deleted lines are zero; completed delivery uses received less invoiced, otherwise net less invoiced; floor per currency basis then negate returns. | `srv/measures/openCommitment.ts`; pinned reference `datastore/committed.py`, `datastore/ageing.py` |
 | A2 | Age is the UTC calendar-day difference between canonical `YYYY-MM-DD` PO date and configured workspace business date. The workspace time zone and date are required; host clock is never read. | Pinned reference `tests/test_ageing.py`; workspace configuration contract |
 | A3 | Bounds are inclusive: 0–30, 31–60, 61–90, 91+. The fixed 730-day window excludes negative ages and ages over 730, and reports both as outside-window lines. | Pinned reference `config/ageing-settings.json`; `datastore/ageing.py` |
-| A4 | A line is open when either basis has a positive unsigned open value. Every in-window open line counts once in `included_lines` and adds both its signed basis amounts (zero included) to the matching DOCUMENT and LOCAL groups, so for in-window lines (the build compares only when no open line is outside the look-back window) the bucket sums equal the source's open commitment per company, basis and currency. Aggregate every in-window line; cap only the sorted drill-through line list at 5,000. Never sum currencies or bases. | Pinned reference `datastore/ageing.py`; `backend/ageing_overview.py`; issue #58 source-open check (`srv/core-commitment-ageing.ts`, `srv/measures/openCommitment.ts`) |
+| A4 | A line is open when either basis has a positive unsigned open value. Every in-window open line counts once in `included_lines` and adds both its signed basis amounts (zero included) to the matching DOCUMENT and LOCAL groups, so for in-window lines (the build compares only when no open line is outside the look-back window) the bucket sums equal the source's open commitment per company, basis and currency. Aggregate every in-window line and retain the complete sorted drill-through line list without a row cap. Never sum currencies or bases. | Pinned reference `datastore/ageing.py`; `backend/ageing_overview.py`; issue #58 source-open check (`srv/core-commitment-ageing.ts`, `srv/measures/openCommitment.ts`) |
 
 ## Sign and currency basis
 
@@ -34,7 +34,7 @@ Open commitment follows 4.4's per-line floor and then return sign. Document and 
 
 ## Parity
 
-`parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; line samples assert negative return values and preserve document/local currency identity. Tests cover every bucket edge, old/future out-of-window counts, and a 5,000-line cap that leaves aggregates complete. Synthetic publication preserves per-company coverage and the capped sorted line prefix; the line list is read or exported one company at a time. No SAP data or reconciliation is included.
+`parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; line samples assert negative return values and preserve document/local currency identity. Tests cover every bucket edge, old/future out-of-window counts, and an uncapped line list that leaves aggregates complete. Synthetic publication preserves per-company coverage and the complete sorted line list (Coverage keeps `lines_truncated` as always false for the published contract); the line list is read or exported one company at a time. No SAP data or reconciliation is included.
 
 ## Reconciliation test
 

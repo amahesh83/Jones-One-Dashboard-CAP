@@ -167,7 +167,7 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   await expect(detail.getByText('Valuation', { exact: true })).toBeVisible();
   await expect(detail.getByText(/inclusive buckets 0-30, 31-60, 61-90 and 91\+/)).toBeVisible();
   await expect(detail.getByText(/older than 730 days or dated in the future are counted outside the look-back window/)).toBeVisible();
-  await expect(detail.getByText(/5,000-row cap applies only to the optional line list/)).toBeVisible();
+  await expect(detail.getByText(/Closed or deleted lines are zero/)).toBeVisible();
   await detail.locator('summary').click();
   await expect(panel.getByText(/5,000-row limit applies only to line detail/)).toHaveCount(0);
   const reads = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));

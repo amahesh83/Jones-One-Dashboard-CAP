@@ -1500,7 +1500,7 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
             <div className="area-pager" role="group" aria-label="Ageing line pages">
               <button type="button" className="area-mini-btn" disabled={state.loading || currentPage === 0}
                 onClick={() => setPage(currentPage - 1)}>Previous page</button>
-              <span>Page {currentPage + 1} of {pageCount} · lines {start}–{end} of {total}{data.truncated ? ' (published list capped)' : ''}</span>
+              <span>Page {currentPage + 1} of {pageCount} · lines {start}–{end} of {total}</span>
               <button type="button" className="area-mini-btn" disabled={state.loading || currentPage >= pageCount - 1}
                 onClick={() => setPage(currentPage + 1)}>Next page</button>
             </div>
@@ -1532,7 +1532,7 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
                 </table>
               </div>
             ) : (
-              <p role="status" className="area-state">No matching published lines were returned for this group. Absence is not shown as zero; the published line list may be capped.</p>
+              <p role="status" className="area-state">No matching published lines were returned for this group. Absence is not shown as zero.</p>
             )}
             <p className="area-footnote">{footnoteText({
               version: data.version,

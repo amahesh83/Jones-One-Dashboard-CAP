@@ -91,8 +91,29 @@ test('source controls and explicit 0.9 basis are required before CORE writes', a
   await assert.rejects(buildPayablesAgeing(db, load_id, rows, controls.slice(1), options), /do not cover/);
   await assert.rejects(buildPayablesAgeing(db, load_id, rows, controls, { ...options, settings: {} }), /must explicitly set/);
   await assert.rejects(buildPayablesAgeing(db, load_id, rows, controls.map((row) => ({ ...row, as_of: '2026-06-29' })), options), /Invalid Payables ageing source control/);
-  await assert.rejects(buildPayablesAgeing(db, load_id, [], Array(5_001).fill(controls[0]), options), /source controls/);
+  await assert.rejects(buildPayablesAgeing(db, load_id, rows, [], options), /requires rows and explicit source controls/);
   assert.equal((await db.run(SELECT.from('jod.core.PayablesAgeGroups').where({ load_id }))).length, 0);
+});
+
+test('payables ageing accepts more than the former 5,000 source controls', async () => {
+  const db = await database();
+  const load_id = await syntheticLoad(db);
+  const currencyAt = (index) => {
+    let n = index;
+    let text = '';
+    for (let i = 0; i < 3; i += 1) {
+      text = String.fromCharCode(65 + (n % 26)) + text;
+      n = Math.floor(n / 26);
+    }
+    return text;
+  };
+  const extraControls = Array.from({ length: 5_001 }, (_, index) => ({
+    company_code: 'S009', basis: 'DOCUMENT', currency: currencyAt(index), as_of: options.as_of,
+    source_rows: 0, open_rows: 0, cleared_rows: 0,
+  }));
+  const publication = await buildPayablesAgeing(db, load_id, rows, [...controls, ...extraControls], options);
+  assert.deepEqual(publication.groups, expected.groups);
+  assert.equal(publication.coverage.length, controls.length + 5_001);
 });
 
 test('calculator date errors are sanitized and a changed CORE group cannot be staged', async () => {

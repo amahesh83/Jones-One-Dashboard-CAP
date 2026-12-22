@@ -9,7 +9,6 @@ import {
   encodeGroupKey,
   validateGroupKey,
 } from '../app/dashboard/po-ageing-key.js';
-import { LINE_ROW_CAP } from '../srv/po-ageing-service.ts';
 
 const group = {
   measure: 'commitment-ageing',
@@ -133,10 +132,6 @@ import { grant, startServer } from './server.js';
 const scenario = JSON.parse(readFileSync(new URL('../parity/open-commitment/input/scenario.json', import.meta.url), 'utf8'));
 const expectedAgeing = JSON.parse(readFileSync(new URL('../parity/commitment-ageing/expected.json', import.meta.url), 'utf8'));
 const ageingConfig = JSON.parse(readFileSync(new URL('../config/commitment-ageing.json', import.meta.url), 'utf8'));
-
-test('PO ageing service row cap matches config/commitment-ageing.json row_cap', () => {
-  assert.equal(LINE_ROW_CAP, ageingConfig.row_cap);
-});
 
 function ageingOptions(overrides = {}) {
   return {

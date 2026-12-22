@@ -113,7 +113,7 @@ stage PO and PR counts side by side.
 | # | Rule | Reference |
 |---|---|---|
 | 1 | Require company scope and ordered inclusive dates; preserve printable, unpadded company/document keys exactly and treat `r1` and `R1` as distinct. Bound and validate the complete ledger and reject duplicates/invalid values. | `backend/creator_overview.py:282–305,429–438`; `datastore/imports.py:54–65` |
-| 2 | Bound A65 to 5,000 nonblank rows and 256 KiB of UTF-8; accept CR, LF or CRLF. Audit stores counts only. Invalid/duplicate rows are count-rejected; conflicting classes for one key are refused. | `backend/creator_list.py:32–35,100–115,137–218` |
+| 2 | Limit A65 text to 256 KiB of UTF-8 with no row-count cap; accept CR, LF or CRLF. Audit stores counts only. Invalid/duplicate rows are count-rejected; conflicting classes for one key are refused. | `backend/creator_list.py:32–35,100–115,137–218` |
 | 3 | Technical comes from the A65 technical list or identity-map technical users. Business comes from the A65 business list or requester-alias targets. Input disagreement in either direction is refused. | `backend/creator_overview.py:151–210` |
 | 4 | Keep unmatched creators separate. Without any technical key, report state, reason and document count only; do not emit zero class figures. | `backend/creator_overview.py:20–38,445–473` |
 | 5 | Group by company, kind, currency and class; add exact decimals only within a group, supporting 80-digit operands and bounded exponents. Parse Decimal-compatible whitespace/Unicode digits and serialize like Python Decimal. Business is a floor; other class totals are exact. | `backend/creator_overview.py:211–237,317–417` |

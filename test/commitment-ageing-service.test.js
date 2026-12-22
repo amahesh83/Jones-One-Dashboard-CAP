@@ -35,7 +35,7 @@ async function seedLoad(db, { companies = scenario.company_currencies, omitCompa
   return load_id;
 }
 
-test('commitment ageing publishes complete groups and company coverage, reads and exports capped lines', async (t) => {
+test('commitment ageing publishes complete groups and company coverage, reads and exports lines', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   await grant(app.db, 'viewer', 'S001', 'S002');
@@ -69,7 +69,7 @@ test('commitment ageing publishes complete groups and company coverage, reads an
   assert.equal(lineExport.status, 200, JSON.stringify(lineExport.body));
   assert.match(lineExport.bytes.toString('utf8'), /S001,5000000008,00010,PO,2026-01-17,29,0-30,-20\.000,BHD,-2000,JPY/);
 
-  // The capped line list is one company only: `all` and multi-company selections are refused with 400.
+  // The line list is one company only: `all` and multi-company selections are refused with 400.
   assert.equal((await app.call('viewer', 'commitment-ageing/Lines?companies=all')).status, 400);
   for (const companies of ['all', 'ALL', 'S001,S002']) {
     const refused = await app.call('viewer',
@@ -81,7 +81,7 @@ test('commitment ageing publishes complete groups and company coverage, reads an
   assert.equal(allGroups.status, 200, JSON.stringify(allGroups.body));
 });
 
-test('commitment ageing preserves one 5,000-row prefix per company after multi-company calculation', async (t) => {
+test('commitment ageing preserves every line per company after multi-company calculation', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   await grant(app.db, 'viewer', 'S001', 'S002');
@@ -102,10 +102,10 @@ test('commitment ageing preserves one 5,000-row prefix per company after multi-c
   const s001 = result.coverage.find(({ company_code }) => company_code === 'S001');
   const s002 = result.coverage.find(({ company_code }) => company_code === 'S002');
   assert.equal(s001.included_lines, 5_007);
-  assert.equal(s001.lines_truncated, true);
+  assert.equal(s001.lines_truncated, false);
   assert.equal(s002.included_lines, 1);
   assert.equal(s002.lines_truncated, false);
-  assert.equal(result.lines.filter(({ company_code }) => company_code === 'S001').length, 5_000);
+  assert.equal(result.lines.filter(({ company_code }) => company_code === 'S001').length, 5_007);
   assert.equal(result.lines.filter(({ company_code }) => company_code === 'S002').length, 1);
   const staged = await stageCommitmentAgeing(app.db, load_id, result);
   assert.equal(staged.status, 'checked');
@@ -114,12 +114,12 @@ test('commitment ageing preserves one 5,000-row prefix per company after multi-c
   assert.equal(s002Lines.status, 200);
   assert.equal(s002Lines.body.value.length, 1);
   assert.equal(s002Lines.body.value[0].company_code, 'S002');
-  const s001Lines = await app.call('viewer', 'commitment-ageing/Lines?companies=S001&$top=5000');
+  const s001Lines = await app.call('viewer', 'commitment-ageing/Lines?companies=S001&$top=1000');
   assert.equal(s001Lines.status, 200);
   assert.equal(s001Lines.body.value.length, 1_000);
   const s001Export = await app.call('viewer', "commitment-ageing/exportLines(companies='S001',format='csv',expected_version=1)?$format=json");
-  assert.equal(s001Export.status, 200, JSON.stringify(s001Export.body));
-  assert.match(s001Export.bytes.toString('utf8'), /# row_count,5000/);
+  assert.equal(s001Export.status, 422, JSON.stringify(s001Export.body));
+  assert.equal(s001Export.body.error?.code, 'TooManyRows');
 });
 
 test('commitment ageing publishes controlled outside-window counts with no bucket or line rows', async (t) => {

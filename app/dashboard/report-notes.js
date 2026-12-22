@@ -71,7 +71,7 @@ export const REPORT_NOTES = {
     definition: 'Open commitment aged by whole days since the purchase order document date, grouped by bucket with document and local currencies kept separate.',
     calculation: {
       valuation: 'Open commitment per PO line from the open commitment rule, grouped by document or local basis, company, currency, category and age bucket; returns are negative and currencies are never combined or converted.',
-      exclusions: 'Closed or deleted lines are zero; open lines older than 730 days or dated in the future are counted outside the look-back window and reported separately; the 5,000-row cap applies only to the optional line list.',
+      exclusions: 'Closed or deleted lines are zero; open lines older than 730 days or dated in the future are counted outside the look-back window and reported separately.',
       dateRule: 'Whole UTC calendar days from the PO document date to the configured workspace business date, in inclusive buckets 0-30, 31-60, 61-90 and 91+.',
       asOf: 'Workspace business_date snapshot, with time_zone and max_lookback_days in Coverage; the host clock is never used.',
     },

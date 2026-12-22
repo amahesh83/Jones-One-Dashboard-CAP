@@ -19,7 +19,7 @@ service CommitmentAgeingService {
 annotate CommitmentAgeingService.Coverage with @(
   jod.export.measure   : 'commitment-ageing',
   jod.export.view      : 'Commitment ageing coverage by company',
-  jod.export.definition: 'Business date, time zone, selected categories and states, and uncapped included/outside counts. Line truncation applies only to the optional single-company line list.',
+  jod.export.definition: 'Business date, time zone, selected categories and states, and uncapped included/outside counts.',
   jod.export.file      : 'commitment-ageing-coverage',
   jod.export.order     : ['company_code'],
   jod.export.columns   : ['company_code', 'business_date', 'time_zone', 'metric_revision', 'max_lookback_days', 'categories', 'included_states', 'included_lines', 'lines_outside_window', 'lines_truncated']
@@ -47,8 +47,8 @@ annotate CommitmentAgeingService.Groups with @(
 
 annotate CommitmentAgeingService.Lines with @(
   jod.export.measure   : 'commitment-ageing',
-  jod.export.view      : 'Capped commitment-ageing line list for one company',
-  jod.export.definition: 'Sorted canonical line prefix capped at 5,000 rows for the selected company; bucket aggregates and coverage counts are uncapped.',
+  jod.export.view      : 'Commitment-ageing line list for one company',
+  jod.export.definition: 'Complete sorted canonical line list for the selected company; bucket aggregates and coverage counts are uncapped.',
   jod.export.file      : 'commitment-ageing-lines',
   jod.export.date      : 'document_date',
   jod.export.order     : ['company_code', 'document_key', 'line_key'],

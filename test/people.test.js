@@ -14,7 +14,9 @@ test('A65 audits counts only, canonicalizes valid keys, bounds input and refuses
   for (const id of ['BATCH01', 'U0009']) assert.equal(JSON.stringify(parsed.audit).includes(id), false);
   assert.throws(() => parseCreatorList('U0001,technical\nU0001,business'), /two classes/);
   assert.throws(() => parseCreatorList('x'.repeat(256 * 1024 + 1)), /size limit/);
-  assert.throws(() => parseCreatorList(Array(5_001).fill('U0001,technical').join('\n')), /row limit/);
+  const manyRows = parseCreatorList(Array(5_001).fill('U0001,technical').join('\n'));
+  assert.deepEqual([manyRows.audit.offered, manyRows.audit.accepted, manyRows.audit.rejected, manyRows.audit.duplicates],
+    [5_001, 1, 5_000, 5_000]);
   assert.equal(parseCreatorList('BATCH01,technical\rU0009,business').audit.accepted, 2);
   const prefix = 'U0001,technical\n';
   const boundary = prefix + 'é'.repeat((256 * 1024 - Buffer.byteLength(prefix)) / 2);

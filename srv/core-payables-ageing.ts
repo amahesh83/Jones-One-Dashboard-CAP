@@ -8,8 +8,6 @@ import {
   assertIndicator, compositeValue, dateProblem, loadYearFor, parseRawAmount, rawCurrencyPlaces, stopped, type RawContext,
 } from './problem-values.ts';
 
-export const MAX_PAYABLES_AGE_ROWS = 100_000;
-export const MAX_PAYABLES_AGE_CONTROLS = 5_000;
 const BASES = new Set(['DOCUMENT', 'LOCAL']);
 const marker = (company_code: string, basis: string, currency: string) => JSON.stringify([company_code, basis, currency]);
 
@@ -420,9 +418,8 @@ export async function buildPayablesAgeing(
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (load?.source !== 'synthetic') throw new Error('Payables ageing accepts synthetic loads only');
-  if (!Array.isArray(rows) || rows.length > MAX_PAYABLES_AGE_ROWS || !Array.isArray(controls) ||
-    !controls.length || controls.length > MAX_PAYABLES_AGE_CONTROLS) {
-    throw new Error('Payables ageing requires bounded rows and explicit source controls');
+  if (!Array.isArray(rows) || !Array.isArray(controls) || !controls.length) {
+    throw new Error('Payables ageing requires rows and explicit source controls');
   }
   if (options?.settings?.age_basis !== 'posting_date') {
     throw new Error('Finance decision 0.9 must explicitly set age_basis to posting_date');
@@ -441,8 +438,8 @@ export async function buildPayablesAgeing(
     controlByKey.set(key, control);
     controlledRows += control.source_rows;
   }
-  if (controlledRows !== rows.length || controlledRows > MAX_PAYABLES_AGE_ROWS) {
-    throw new Error('Payables ageing source controls do not cover the bounded input');
+  if (controlledRows !== rows.length) {
+    throw new Error('Payables ageing source controls do not cover the input');
   }
 
   const observed = new Map<string, { source_rows: number; open_rows: number; cleared_rows: number }>();

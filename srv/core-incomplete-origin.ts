@@ -2,10 +2,6 @@ import cds from '@sap/cds';
 import { calculateIncompleteOrigin, type IncompleteOriginOptions } from './measures/incomplete-origin.ts';
 import type { InvoiceRow } from './invoiced.ts';
 
-export const MAX_INCOMPLETE_ORIGIN_ROWS = 100_000;
-export const MAX_INCOMPLETE_ORIGIN_CONTROLS = 5_000;
-export const MAX_INCOMPLETE_ORIGIN_DETAILS = 200_000;
-
 export type IncompleteOriginGroup = {
   company_code: string; basis: 'DOCUMENT' | 'LOCAL'; currency: string;
   metric_revision: string; expected_origins: string; po_total: string | null; non_po_total: string | null;
@@ -34,10 +30,10 @@ export async function buildIncompleteOrigin(
   if (options.date_from !== undefined || options.date_to !== undefined) {
     throw new Error('Incomplete origin publication requires a full snapshot without date bounds');
   }
-  if (!Array.isArray(rows) || rows.length > MAX_INCOMPLETE_ORIGIN_ROWS || !Array.isArray(options?.companies) ||
+  if (!Array.isArray(rows) || !Array.isArray(options?.companies) ||
     !options.companies.length || options.companies.length > 5_000 || options.companies.some((company) => !/^[A-Z0-9]{1,4}$/.test(company)) ||
-    !Array.isArray(options?.controls) || !options.controls.length || options.controls.length > MAX_INCOMPLETE_ORIGIN_CONTROLS) {
-    throw new Error('Incomplete origin requires bounded rows, company scope and source controls');
+    !Array.isArray(options?.controls) || !options.controls.length) {
+    throw new Error('Incomplete origin requires rows, company scope and source controls');
   }
   if (!options.settings || options.settings.metric_revision !== 'incomplete-origin-v1' ||
     !Array.isArray(options.settings.expected_origins) || options.settings.expected_origins.length === 0) {
@@ -60,8 +56,8 @@ export async function buildIncompleteOrigin(
   if (options.companies.some((company) => !controlledCompanies.has(company))) {
     throw new Error('Incomplete origin source controls must cover every declared company');
   }
-  if ([...controlledRows.values()].some((count) => count !== rows.length || count > MAX_INCOMPLETE_ORIGIN_ROWS)) {
-    throw new Error('Incomplete origin source controls do not cover the bounded input');
+  if ([...controlledRows.values()].some((count) => count !== rows.length)) {
+    throw new Error('Incomplete origin source controls do not cover the input');
   }
 
   let calculated: ReturnType<typeof calculateIncompleteOrigin>;
@@ -82,8 +78,8 @@ export async function buildIncompleteOrigin(
       company_code: group.company_code, basis: group.basis, currency: group.currency,
       origin: contribution.origin, row_key,
     }))));
-  if (details.length > MAX_INCOMPLETE_ORIGIN_DETAILS || details.some((row) => row.row_key.length > 128)) {
-    throw new Error('Incomplete origin details exceed the row or key limit');
+  if (details.some((row) => row.row_key.length > 128)) {
+    throw new Error('Incomplete origin details exceed the key limit');
   }
   const coverage: IncompleteOriginCoverage[] = options.controls.map(([basis, company_code, currency, source_rows, source_total_text]) => ({
     company_code, basis, currency, metric_revision: options.settings.metric_revision,

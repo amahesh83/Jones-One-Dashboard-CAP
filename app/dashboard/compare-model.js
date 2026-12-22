@@ -15,6 +15,12 @@ import {
   monthWithinRange,
 } from './home-drill.js';
 import { parseSlice, serializeSlice, sliceMonthRange } from './report-slice.js';
+import {
+  NUMBER_FORMAT_DEFAULTS,
+  formatNumber,
+  parseExactDecimal,
+} from './number-format.js';
+import { normalizeNumberPreferences } from './preferences.js';
 
 export const THRESHOLDS = Object.freeze({
   overduePct: 8,
@@ -50,60 +56,94 @@ export function explicitCodes(view) {
 
 // --- exact decimal display -------------------------------------------------
 
-const EXACT = /^(-?)(\d+)(?:\.(\d+))?$/;
-
 export function parseExact(value) {
-  if (typeof value !== 'string') return null;
-  const match = EXACT.exec(value);
-  if (!match) return null;
-  const fraction = match[3] ?? '';
-  const magnitude = BigInt(`${match[2]}${fraction}`);
-  return { negative: match[1] === '-' && magnitude !== 0n, magnitude, scale: fraction.length };
+  return parseExactDecimal(value);
 }
 
-// Same display-only rule as the shared contracts: half-up to two decimals at
-// k/m scale, but a non-zero value that would round to 0.00 keeps its exact
-// string so a small signed amount never looks like zero.
+// Shared exact monetary formatter (number-format.js). Money is never coerced
+// through Number: grouping, rounding, accounting negatives, compact K/M/B and
+// the unrounded source value all come from the typed shared renderer. Display
+// mode follows the caller's preferences (default exact grouped, two decimals).
+export function compareNumberPreferences(preferences) {
+  return normalizeNumberPreferences(preferences ?? NUMBER_FORMAT_DEFAULTS);
+}
+
+export function formatMoneyResult(value, options = {}) {
+  const preferences = compareNumberPreferences(options.preferences);
+  const display = options.display ?? (options.exact ? 'exact' : preferences.display);
+  return formatNumber(value, {
+    ...preferences,
+    role: 'amount',
+    iso: options.currency ?? undefined,
+    display,
+    currencyDisplay: options.currencyDisplay ?? 'iso-before',
+  });
+}
+
+export function formatMoney(value, exact = false, options = {}) {
+  const result = formatMoneyResult(value, {
+    ...options,
+    exact,
+    preferences: options.preferences ?? NUMBER_FORMAT_DEFAULTS,
+    currencyDisplay: options.currencyDisplay ?? 'plain',
+  });
+  return result.ok ? result.text : null;
+}
+
 export function formatCompactMoney(value) {
-  const parsed = parseExact(value);
-  if (!parsed) return null;
-  if (parsed.magnitude === 0n) return '0.00';
-  const baseScale = 10n ** BigInt(parsed.scale);
-  const roundHundredths = (divisor) => {
-    const numerator = parsed.magnitude * 100n;
-    const denominator = baseScale * divisor;
-    const quotient = numerator / denominator;
-    return (numerator % denominator) * 2n >= denominator ? quotient + 1n : quotient;
-  };
-  let suffix = '';
-  let divisor = 1n;
-  if (parsed.magnitude >= 1000000n * baseScale) {
-    suffix = 'm';
-    divisor = 1000000n;
-  } else if (parsed.magnitude >= 1000n * baseScale) {
-    suffix = 'k';
-    divisor = 1000n;
-  }
-  let rounded = roundHundredths(divisor);
-  while (rounded >= 100000n && suffix !== 'm') {
-    suffix = suffix === '' ? 'k' : 'm';
-    divisor *= 1000n;
-    rounded = roundHundredths(divisor);
-  }
-  if (rounded === 0n) return value;
-  const sign = parsed.negative ? '-' : '';
-  return `${sign}${rounded / 100n}.${String(rounded % 100n).padStart(2, '0')}${suffix}`;
+  const result = formatCompactMoneyResult(value);
+  return result.ok ? result.text : null;
 }
 
-export function formatMoney(value, exact = false) {
-  if (typeof value !== 'string') return null;
-  if (exact) return value;
-  return formatCompactMoney(value) ?? value;
+export function formatCompactMoneyResult(value) {
+  return formatNumber(value, {
+    ...NUMBER_FORMAT_DEFAULTS,
+    role: 'amount',
+    display: 'compact',
+    currencyDisplay: 'plain',
+  });
+}
+
+export function formatCountDisplay(value, preferences) {
+  const source = typeof value === 'bigint' ? value.toString() : value;
+  const result = formatNumber(source, {
+    ...compareNumberPreferences(preferences),
+    role: 'count',
+  });
+  return result.ok ? result.text : null;
+}
+
+export function formatCountLocale(value, preferences) {
+  return formatCountDisplay(value, preferences) ?? '—';
+}
+
+// A published ratio/rate string is already a percentage value (for example
+// "50.0" from ratioPercent, or "50.0" stored as a percentage). Format it with
+// the typed percentage renderer at the one-decimal KPI precision.
+export function formatRateDisplay(rate, preferences) {
+  if (typeof rate !== 'string' || rate === '') return null;
+  const result = formatNumber(rate, {
+    ...compareNumberPreferences(preferences),
+    role: 'percentage',
+    percentDigits: 1,
+  });
+  return result.ok ? result.text : null;
+}
+
+export function formatRatioDisplay(ratio, preferences) {
+  if (typeof ratio !== 'string' || ratio === '') return null;
+  const result = formatNumber(ratio, {
+    ...compareNumberPreferences(preferences),
+    role: 'ratio',
+    percentDigits: 1,
+  });
+  return result.ok ? result.text : null;
 }
 
 export function basisLabel(basis) {
   if (basis === 'LOCAL') return 'Local';
   if (basis === 'DOCUMENT') return 'Document';
+  if (basis === 'MIXED') return 'Mixed (per company)';
   return basis ? String(basis) : '—';
 }
 
@@ -340,25 +380,29 @@ export function summaryReadinessText(data) {
   return '';
 }
 
-// Invoice posting-line counts by company from the Invoiced summary. One basis
-// is used at a time so the same rows are never counted twice across bases.
-// The Home dashboard is a company-currency view, so LOCAL (the company's own
-// currency) is preferred and DOCUMENT is only the fallback when no LOCAL row
-// was returned; callers name the basis shown. The counts are posting lines,
-// not distinct invoice documents; labels say so.
+// Invoice posting-line counts by company from the Invoiced summary. Basis is
+// chosen per company: LOCAL (the company's own currency) when that company has
+// LOCAL rows, otherwise that company's DOCUMENT rows. A single global basis
+// choice dropped a selected company that only published DOCUMENT rows and then
+// reported a confident rate. `byBasis` keeps every basis so aggregates can
+// refuse to combine across bases; `byCompany` holds each company's chosen entry
+// (with its `basis`). The counts are posting lines, not distinct invoice
+// documents; labels say so.
 export function invoiceCounts(invoicedData) {
   const totals = Array.isArray(invoicedData?.totals) ? invoicedData.totals : [];
-  if (totals.length === 0) return { basis: null, byCompany: new Map(), invalid: false, hasRows: false };
-  const basis = totals.some((row) => row?.basis === 'LOCAL') ? 'LOCAL'
-    : totals.some((row) => row?.basis === 'DOCUMENT') ? 'DOCUMENT' : null;
-  if (!basis) return { basis: null, byCompany: new Map(), invalid: true, hasRows: false };
-  const byCompany = new Map();
+  const byBasis = new Map();
+  if (totals.length === 0) {
+    return { basis: null, byCompany: new Map(), byBasis, mixed: false, invalid: false, hasRows: false };
+  }
   let invalid = false;
   for (const row of totals) {
-    if (row?.basis !== basis) continue;
+    const basis = row?.basis;
+    if (basis !== 'LOCAL' && basis !== 'DOCUMENT') { invalid = true; continue; }
     const code = typeof row.company_code === 'string' ? row.company_code : '';
     if (!code) continue;
-    const entry = byCompany.get(code) ?? { code, total: 0n, po: 0n, nonPo: 0n, other: 0n };
+    if (!byBasis.has(basis)) byBasis.set(basis, new Map());
+    const map = byBasis.get(basis);
+    const entry = map.get(code) ?? { code, basis, total: 0n, po: 0n, nonPo: 0n, other: 0n };
     const lines = countOf(row.lines);
     if (lines === null) {
       invalid = true;
@@ -368,14 +412,37 @@ export function invoiceCounts(invoicedData) {
       else if (row.origin === 'NON_PO') entry.nonPo += lines;
       else entry.other += lines;
     }
-    byCompany.set(code, entry);
+    map.set(code, entry);
   }
-  return { basis, byCompany, invalid, hasRows: true };
+  if (byBasis.size === 0) {
+    return { basis: null, byCompany: new Map(), byBasis, mixed: false, invalid, hasRows: false };
+  }
+  const codes = new Set();
+  for (const map of byBasis.values()) for (const code of map.keys()) codes.add(code);
+  const byCompany = new Map();
+  for (const code of codes) {
+    const local = byBasis.get('LOCAL')?.get(code);
+    const document = byBasis.get('DOCUMENT')?.get(code);
+    const chosen = local ?? document;
+    if (chosen) byCompany.set(code, { ...chosen, basis: local ? 'LOCAL' : 'DOCUMENT' });
+  }
+  const basesUsed = new Set([...byCompany.values()].map((entry) => entry.basis));
+  const basis = basesUsed.size === 1 ? [...basesUsed][0] : null;
+  return {
+    basis,
+    byCompany,
+    byBasis,
+    mixed: basesUsed.size > 1,
+    invalid,
+    hasRows: byCompany.size > 0,
+  };
 }
 
 // "Invoices without PO" indicator from the Invoiced summary totals: no-PO
-// posting lines divided by all posting lines on one basis, over the selected
-// scope. Never labels a legitimate direct invoice as an error.
+// posting lines divided by all posting lines on one company-chosen basis.
+// When selected companies publish on different bases (Local and Document) no
+// combined rate is invented: the mixed state carries each basis separately and
+// marks the figure partial. Never labels a legitimate direct invoice an error.
 export function noPoIndicator(invoicedState, selectedCodesList) {
   if (!invoicedState || invoicedState.loading) {
     return { state: 'loading', reason: 'Checking Invoiced summary…' };
@@ -394,29 +461,70 @@ export function noPoIndicator(invoicedState, selectedCodesList) {
   if (data.readiness === 'wrong-period') {
     return { state: 'unavailable', reason: 'No Invoiced data for the selected dates.' };
   }
+  if (data.version === null || data.version === undefined) {
+    return { state: 'stale', reason: 'Invoiced summary did not return a publication version; refresh to continue.' };
+  }
   const counts = invoiceCounts(data);
-  if (!counts.basis || counts.byCompany.size === 0) {
+  if (counts.byCompany.size === 0) {
     return { state: 'no-activity', reason: 'No invoice posting lines in the published selection.' };
   }
   const wanted = selectedCodesList && selectedCodesList.length
     ? (() => {
-      const allowed = new Set(selectedCodesList);
+      const allowed = new Set(canonicalCodes(selectedCodesList));
       return [...counts.byCompany.values()].filter((entry) => allowed.has(entry.code));
     })()
     : [...counts.byCompany.values()];
-  let total = 0n;
-  let nonPo = 0n;
-  for (const entry of wanted) { total += entry.total; nonPo += entry.nonPo; }
-  const rate = ratioPercent(nonPo, total);
   const notPublished = canonicalCodes(data.not_published);
+  if (wanted.length === 0) {
+    return {
+      state: 'no-activity',
+      reason: 'No invoice posting lines were returned for the selected companies.',
+      partial: notPublished.length > 0 || data.readiness === 'partial',
+      notPublished,
+      invalid: counts.invalid,
+    };
+  }
+  const groups = new Map();
+  for (const entry of wanted) {
+    const group = groups.get(entry.basis) ?? { basis: entry.basis, numerator: 0n, denominator: 0n, codes: [] };
+    group.numerator += entry.nonPo;
+    group.denominator += entry.total;
+    group.codes.push(entry.code);
+    groups.set(entry.basis, group);
+  }
+  const groupList = [...groups.values()].sort((left, right) => left.basis.localeCompare(right.basis));
+  if (groupList.length > 1) {
+    return {
+      state: 'mixed',
+      numerator: null,
+      denominator: null,
+      rate: null,
+      basis: null,
+      byBasis: groupList.map((group) => ({
+        basis: group.basis,
+        numerator: group.numerator.toString(),
+        denominator: group.denominator.toString(),
+        rate: ratioPercent(group.numerator, group.denominator),
+        codes: group.codes.sort(),
+        text: `${group.numerator.toString()} of ${group.denominator.toString()} invoice lines`,
+      })),
+      text: 'Companies report on different invoice bases',
+      reason: 'Selected companies report invoice lines on different bases (Local and Document); no combined rate is calculated. Each company row names its own basis.',
+      partial: true,
+      notPublished,
+      invalid: counts.invalid,
+    };
+  }
+  const only = groupList[0];
+  const rate = ratioPercent(only.numerator, only.denominator);
   return {
     state: 'ready',
-    numerator: nonPo.toString(),
-    denominator: total.toString(),
+    numerator: only.numerator.toString(),
+    denominator: only.denominator.toString(),
     rate,
-    basis: counts.basis,
-    text: `${nonPo.toString()} of ${total.toString()} invoice lines`,
-    partial: notPublished.length > 0 || data.readiness === 'partial',
+    basis: only.basis,
+    text: `${only.numerator.toString()} of ${only.denominator.toString()} invoice lines`,
+    partial: notPublished.length > 0 || data.readiness === 'partial' || counts.invalid,
     notPublished,
     invalid: counts.invalid,
   };
@@ -424,7 +532,7 @@ export function noPoIndicator(invoicedState, selectedCodesList) {
 
 // Per-company rows for one measure on the preferred basis and currency. LOCAL
 // is preferred (the company's own currency); DOCUMENT is used only when no
-// LOCAL row was returned, and the basis is named in the UI.
+// LOCAL row was returned for that company, and the basis is named in the UI.
 export function rowsForCompany(summaryData, code, currency = null, preferredBasis = null) {
   const totals = Array.isArray(summaryData?.totals) ? summaryData.totals : [];
   const bases = preferredBasis ? [preferredBasis] : ['LOCAL', 'DOCUMENT'];
@@ -437,18 +545,31 @@ export function rowsForCompany(summaryData, code, currency = null, preferredBasi
   return { basis: null, rows: [] };
 }
 
-export function figureOfRows(rows, exact = false) {
+export function figureOfRows(rows, exact = false, options = {}) {
   if (!Array.isArray(rows) || rows.length === 0) return null;
   const origins = new Set(rows.map((row) => row.origin).filter(Boolean));
+  const preferences = compareNumberPreferences(options.preferences);
+  const display = options.display ?? (exact ? 'exact' : preferences.display);
   return rows.map((row) => {
-    const amount = formatMoney(row.total, exact);
+    const result = formatNumber(row.total, {
+      ...preferences,
+      role: 'amount',
+      iso: row.currency || undefined,
+      display,
+      currencyDisplay: 'iso-before',
+      basis: row.basis,
+      company: row.company_code,
+    });
+    const amount = result.ok ? result.text : null;
     const origin = origins.size > 1 && row.origin ? ` (${originLabel(row.origin)})` : '';
     return {
       key: `${row.company_code}|${row.basis}|${row.currency}|${row.origin ?? ''}`,
       currency: row.currency,
       exactAmount: typeof row.total === 'string' ? row.total : null,
       amount,
-      text: amount ? `${row.currency} ${amount}${origin}` : '—',
+      fullText: result.ok ? result.fullText : null,
+      accessibleText: result.ok ? result.accessibleText : null,
+      text: amount ? `${amount}${origin}` : '—',
       lines: row.lines ?? null,
       origin: row.origin ?? null,
     };
@@ -492,6 +613,15 @@ export function measureCoverage(state, groupCodes) {
       coveredFrom: data.covered_from ?? null, coveredTo: data.covered_to ?? null,
     };
   }
+  if (data.version === null || data.version === undefined) {
+    return {
+      status: 'unknown', total, reported: null, missing: [], partial: false,
+      refreshRequired: true,
+      label: 'Version unavailable · refresh required',
+      version: null,
+      coveredFrom: data.covered_from ?? null, coveredTo: data.covered_to ?? null,
+    };
+  }
   const notPublished = canonicalCodes(data.not_published);
   const missing = codes.filter((code) => notPublished.includes(code)).sort();
   const reported = total - missing.length;
@@ -509,6 +639,164 @@ export function measureCoverage(state, groupCodes) {
     coveredFrom: data.covered_from ?? null,
     coveredTo: data.covered_to ?? null,
     label: `${reported} of ${total} reporting${partial ? ' · Partial coverage' : ''}`,
+  };
+}
+
+// PO counts have their own service coverage dates per company and a row
+// version. Missing rows mean no eligible PO count was returned for that
+// company (not an invented zero); a missing version is never treated as
+// published and asks for a refresh, matching the other measures.
+export function poCountsCoverage(state, groupCodes) {
+  const codes = Array.isArray(groupCodes) ? groupCodes : [];
+  const total = codes.length;
+  const base = { key: 'po', measure: 'PO counts', dateBasis: 'service coverage dates (dashboard period not applied)' };
+  if (!total) return { ...base, status: 'none', total: 0, reported: 0, missing: [], partial: false, label: 'No companies selected' };
+  if (!state || state.loading) {
+    return { ...base, status: 'loading', total, reported: null, missing: [], partial: false, label: 'Checking publication…' };
+  }
+  if (state.error) {
+    if (isUnpublishedError(state.error)) {
+      return { ...base, status: 'unpublished', total, reported: 0, missing: [...codes], partial: true, label: `0 of ${total} published · Not published` };
+    }
+    if (isVersionError(state.error)) {
+      return { ...base, status: 'stale', total, reported: null, missing: [], partial: false, label: 'Version changed · refresh required' };
+    }
+    return { ...base, status: 'error', total, reported: null, missing: [], partial: false, label: 'Could not be loaded' };
+  }
+  const data = state.data;
+  if (!data) return { ...base, status: 'unknown', total, reported: null, missing: [], partial: false, label: 'Status unavailable' };
+  if (data.version === null || data.version === undefined) {
+    return {
+      ...base, status: 'unknown', total, reported: null, missing: [], partial: false,
+      refreshRequired: true, label: 'Version unavailable · refresh required',
+      detail: 'PO counts did not return a publication version; refresh before relying on counts or coverage dates.',
+    };
+  }
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  const byCode = new Map(rows.filter((row) => typeof row?.company_code === 'string').map((row) => [row.company_code, row]));
+  const covered = codes.filter((code) => byCode.has(code));
+  const missing = codes.filter((code) => !byCode.has(code)).sort();
+  const ranges = [...new Set(covered.map((code) => {
+    const row = byCode.get(code);
+    return row.date_from && row.date_to ? `${row.date_from} to ${row.date_to}` : null;
+  }).filter(Boolean))].sort();
+  const zero = covered.filter((code) => countOf(byCode.get(code).po_headers) === 0n).sort();
+  const partial = covered.length < total;
+  const status = covered.length === 0 ? 'empty' : partial ? 'partial' : 'ready';
+  const label = covered.length === 0
+    ? `No PO counts returned · 0 of ${total}`
+    : `${covered.length} of ${total} with published PO counts${partial ? ' · Partial coverage' : ''}`;
+  const detail = [
+    ranges.length ? `Service coverage ${ranges.join(' · ')}` : 'Service coverage dates unavailable',
+    `Version ${data.version}`,
+    zero.length ? `Published zero PO counts: ${zero.join(', ')}` : null,
+    missing.length ? `No PO counts returned for: ${missing.join(', ')}` : null,
+  ].filter(Boolean).join(' · ');
+  return {
+    ...base,
+    status,
+    total,
+    reported: covered.length,
+    missing,
+    partial,
+    noActivity: covered.length === 0,
+    zero,
+    ranges,
+    version: data.version,
+    coverageText: ranges.join(' · ') || null,
+    label,
+    detail,
+  };
+}
+
+function summaryChipPresentation(key, measure, coverage, state, dateBasis) {
+  const versionText = state?.data?.version !== null && state?.data?.version !== undefined
+    ? `Version ${state.data.version}` : null;
+  const covered = state?.data?.covered_from && state?.data?.covered_to
+    ? `Coverage ${state.data.covered_from} to ${state.data.covered_to}` : null;
+  let statusKey = coverage.status === 'ready' && coverage.noActivity ? 'empty'
+    : coverage.status === 'ready' && coverage.partial ? 'partial'
+      : coverage.status;
+  let label;
+  let tone = '';
+  if (coverage.status === 'loading') label = 'Checking…';
+  else if (coverage.status === 'unpublished') { label = 'Not published'; tone = 'warn'; }
+  else if (coverage.status === 'stale') { label = 'Version changed · refresh required'; tone = 'warn'; }
+  else if (coverage.status === 'error') { label = 'Unavailable'; tone = 'warn'; }
+  else if (coverage.status === 'outside') { label = 'Outside published period'; tone = 'warn'; }
+  else if (coverage.status === 'unknown') { label = coverage.refreshRequired ? 'Version unavailable · refresh required' : 'Unknown'; tone = coverage.refreshRequired ? 'warn' : ''; }
+  else if (coverage.status === 'ready' && coverage.noActivity) { label = `No reported activity · ${coverage.reported} of ${coverage.total} reporting`; tone = ''; }
+  else if (coverage.status === 'ready' && coverage.partial) { label = `Partial · ${coverage.reported} of ${coverage.total} reporting`; tone = 'warn'; }
+  else if (coverage.status === 'ready') { label = `Published · ${coverage.reported} of ${coverage.total} reporting`; tone = 'good'; }
+  else label = coverage.label ?? 'Unknown';
+  const detail = [
+    dateBasis,
+    versionText,
+    covered,
+    coverage.missing?.length ? `Not published: ${coverage.missing.join(', ')}` : null,
+  ].filter(Boolean).join(' · ');
+  return {
+    key,
+    measure,
+    status: statusKey,
+    statusLabel: label,
+    tone,
+    total: coverage.total,
+    reported: coverage.reported,
+    partial: Boolean(coverage.partial),
+    missing: coverage.missing ?? [],
+    version: state?.data?.version ?? null,
+    coverageText: covered ?? null,
+    dateBasis,
+    refreshRequired: Boolean(coverage.refreshRequired),
+    detail,
+  };
+}
+
+// Per-measure coverage chips for Compare. There is deliberately no single
+// 'Complete' summary: each measure can be published, partial, empty, zero,
+// stale, unpublished or unavailable on its own version and date basis.
+export function compareCoverageChips({ companies, states = {}, poState = null }) {
+  const codes = (Array.isArray(companies) ? companies : []).map((company) => company.code).filter(Boolean);
+  const defs = [
+    ['invoiced', 'Invoiced', states.invoiced, 'Posting dates'],
+    ['paid', 'Paid', states.paid, 'Event month'],
+    ['committed', 'Committed', states.committed, 'PO document date'],
+    ['open', 'Open commitment', states.open, 'No date range applies'],
+  ];
+  const chips = defs.map(([key, measure, state, dateBasis]) => summaryChipPresentation(
+    key, measure, measureCoverage(state, codes), state, dateBasis,
+  ));
+  const po = poCountsCoverage(poState, codes);
+  const poChip = {
+    key: 'po',
+    measure: 'PO counts',
+    status: po.status === 'ready' && po.noActivity ? 'empty' : po.status,
+    statusLabel: po.status === 'partial'
+      ? `Partial · ${po.reported} of ${po.total} with published PO counts`
+      : po.status === 'ready'
+        ? `${po.reported} of ${po.total} with published PO counts`
+        : po.status === 'empty' ? `No PO counts returned · 0 of ${po.total}`
+          : po.label,
+    tone: po.status === 'ready' ? 'good' : po.status === 'empty' || po.status === 'loading' ? '' : po.status === 'none' ? '' : 'warn',
+    total: po.total,
+    reported: po.reported,
+    partial: Boolean(po.partial),
+    missing: po.missing ?? [],
+    version: po.version ?? null,
+    coverageText: po.coverageText ?? null,
+    dateBasis: po.dateBasis,
+    refreshRequired: Boolean(po.refreshRequired),
+    detail: po.detail ?? [
+      po.dateBasis,
+      po.version !== null && po.version !== undefined ? `Version ${po.version}` : null,
+    ].filter(Boolean).join(' · '),
+  };
+  chips.push(poChip);
+  return {
+    chips,
+    refreshRequired: chips.some((chip) => chip.refreshRequired),
+    partial: chips.some((chip) => chip.partial || ['partial', 'stale', 'unpublished', 'error', 'unknown'].includes(chip.status)),
   };
 }
 
@@ -678,6 +966,11 @@ export function supplierRankUrl(servicePath, companies, page = 200) {
 // vendor/company/currency row is shown, never joined across companies. The
 // caller reads the server-ranked top rows so the winner is over the full
 // published population; ties use the same numeric-aware order as the report.
+//
+// A share is only a PO header count share of the same company and the same
+// publication version; it is not a spend share. When the two published reads
+// disagree on version, omit a version, or would produce a share above 100%,
+// the count is returned count-only with a reason and never a percent.
 export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }) {
   if (!vendorState || vendorState.loading || !poCompaniesState || poCompaniesState.loading) {
     return { state: 'loading', reason: 'Checking supplier PO counts…' };
@@ -686,11 +979,28 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
     if (isUnpublishedError(vendorState.error)) {
       return { state: 'unavailable', reason: 'Supplier PO counts not published for this selection.' };
     }
+    if (isVersionError(vendorState.error)) {
+      return { state: 'unavailable', reason: 'Supplier PO counts version changed; refresh to continue.' };
+    }
     return { state: 'unavailable', reason: 'Supplier PO counts could not be loaded.' };
   }
-  const vendors = Array.isArray(vendorState.data?.rows) ? vendorState.data.rows : [];
+  if (poCompaniesState.error) {
+    if (isUnpublishedError(poCompaniesState.error)) {
+      return { state: 'unavailable', reason: 'Company PO counts not published for this selection.' };
+    }
+    if (isVersionError(poCompaniesState.error)) {
+      return { state: 'unavailable', reason: 'Company PO counts version changed; refresh to continue.' };
+    }
+    return { state: 'unavailable', reason: 'Company PO counts could not be loaded; no supplier share is calculated.' };
+  }
+  const vendorData = vendorState.data;
+  const companiesData = poCompaniesState.data;
+  if (!vendorData || !companiesData) {
+    return { state: 'unavailable', reason: 'Supplier PO counts or company PO counts are unavailable.' };
+  }
+  const vendors = Array.isArray(vendorData.rows) ? vendorData.rows : [];
   if (vendors.length === 0) return { state: 'no-activity', reason: 'No supplier PO counts in the published selection.' };
-  const wanted = selectedCodesList && selectedCodesList.length ? new Set(selectedCodesList) : null;
+  const wanted = selectedCodesList && selectedCodesList.length ? new Set(canonicalCodes(selectedCodesList)) : null;
   const candidates = sortRecords(
     vendors.filter((row) => row && typeof row.company_code === 'string'
       && (!wanted || wanted.has(row.company_code))
@@ -700,13 +1010,16 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
   if (candidates.length === 0) return { state: 'no-activity', reason: 'No supplier PO counts in the published selection.' };
   const top = candidates[0];
   const poCount = countOf(top.po_count);
-  const companies = Array.isArray(poCompaniesState.data?.rows) ? poCompaniesState.data.rows : [];
+  const vendorVersion = vendorData.version ?? null;
+  const companyVersion = companiesData.version ?? null;
+  const versionComplete = vendorVersion !== null && vendorVersion !== undefined
+    && companyVersion !== null && companyVersion !== undefined;
+  const versionMatches = versionComplete && vendorVersion === companyVersion;
+  const companies = Array.isArray(companiesData.rows) ? companiesData.rows : [];
   const companyRow = companies.find((row) => row?.company_code === top.company_code);
-  const headers = companyRow ? countOf(companyRow.po_headers) : null;
-  const rate = headers && headers > 0n ? ratioPercent(poCount, headers) : null;
+  const headers = companyRow && versionMatches ? countOf(companyRow.po_headers) : null;
   const named = typeof top.vendor_name === 'string' && top.vendor_name.trim() ? top.vendor_name : null;
-  return {
-    state: 'ready',
+  const base = {
     vendorName: named,
     roleSafeLabel: named ?? 'Supplier name withheld for your role',
     vendorCode: top.vendor_code ?? null,
@@ -714,19 +1027,73 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
     currency: top.currency ?? null,
     poCount: poCount.toString(),
     companyHeaders: headers === null ? null : headers.toString(),
-    rate,
-    text: headers && headers > 0n
-      ? `${poCount.toString()} of ${headers.toString()} POs for ${top.company_code}`
-      : `${poCount.toString()} POs · company PO total unavailable`,
     partial: vendors.length >= 200,
     coverage: companyRow ? { from: companyRow.date_from ?? null, to: companyRow.date_to ?? null } : null,
+    version: versionMatches ? vendorVersion : null,
+    vendorVersion,
+    companyVersion,
+  };
+  if (!versionComplete) {
+    return {
+      ...base,
+      state: 'count-only',
+      rate: null,
+      text: `${poCount.toString()} POs · PO header total unavailable (publication version missing)`,
+      reason: 'The supplier PO counts or company PO counts response did not include a publication version, so no PO count share is calculated. PO count only.',
+    };
+  }
+  if (!versionMatches) {
+    return {
+      ...base,
+      state: 'count-only',
+      rate: null,
+      text: `${poCount.toString()} POs · PO header total withheld (versions differ)`,
+      reason: `Supplier PO counts (version ${vendorVersion}) and company PO counts (version ${companyVersion}) come from different publications, so no PO count share is calculated. PO count only.`,
+    };
+  }
+  if (!companyRow || headers === null) {
+    return {
+      ...base,
+      state: 'count-only',
+      rate: null,
+      text: `${poCount.toString()} POs · company PO total unavailable`,
+      reason: `Company PO headers are not published for ${top.company_code} in this version, so no PO count share is calculated. PO count only.`,
+    };
+  }
+  if (headers === 0n) {
+    return {
+      ...base,
+      state: 'count-only',
+      rate: null,
+      text: `${poCount.toString()} POs · company PO headers report zero`,
+      reason: 'The supplier PO count cannot be divided by zero company PO headers; no share is shown.',
+    };
+  }
+  if (poCount > headers) {
+    return {
+      ...base,
+      state: 'count-only',
+      rate: null,
+      text: `${poCount.toString()} POs · exceeds ${headers.toString()} company PO headers`,
+      reason: 'The supplier PO count exceeds the published company PO headers, so the populations are not compatible and no share is shown.',
+    };
+  }
+  const rate = ratioPercent(poCount, headers);
+  return {
+    ...base,
+    state: 'ready',
+    rate,
+    text: `${poCount.toString()} of ${headers.toString()} POs for ${top.company_code}`,
+    shareNote: 'PO count share of the company’s eligible PO headers, not spend or spend share.',
   };
 }
 
 export function performanceRows({ companies, invoicedState, poCompaniesState }) {
   const list = Array.isArray(companies) ? companies : [];
   const invoicedData = invoicedState?.data ?? null;
-  const counts = invoicedData ? invoiceCounts(invoicedData) : { basis: null, byCompany: new Map(), hasRows: false };
+  const counts = invoicedData
+    ? invoiceCounts(invoicedData)
+    : { basis: null, byCompany: new Map(), byBasis: new Map(), mixed: false, invalid: false, hasRows: false };
   const invoiceMissing = new Set(canonicalCodes(invoicedData?.not_published));
   const invoiceUnavailable = Boolean(invoicedState?.error)
     && !isUnpublishedError(invoicedState.error);
@@ -736,10 +1103,15 @@ export function performanceRows({ companies, invoicedState, poCompaniesState }) 
   const poError = Boolean(poCompaniesState?.error);
   const poLoading = Boolean(poCompaniesState?.loading);
   const invoiceLoading = Boolean(invoicedState?.loading);
+  const invoiceVersionMissing = Boolean(invoicedData
+    && (invoicedData.version === null || invoicedData.version === undefined));
+  const poVersionMissing = Boolean(poCompaniesState?.data
+    && (poCompaniesState.data.version === null || poCompaniesState.data.version === undefined));
 
   const rows = list.map((company) => {
     const code = company.code;
     const invoiceRow = counts.byCompany.get(code);
+    const invoiceBasis = invoiceRow?.basis ?? null;
     const totalLines = invoiceRow?.total ?? null;
     const nonPoLines = invoiceRow?.nonPo ?? null;
     const rate = totalLines !== null && nonPoLines !== null ? ratioPercent(nonPoLines, totalLines) : null;
@@ -748,8 +1120,9 @@ export function performanceRows({ companies, invoicedState, poCompaniesState }) 
     const poLines = poRow ? countOf(poRow.po_lines) : null;
     const invoicesMissing = invoiceNotPublished || invoiceMissing.has(code)
       || (Boolean(invoicedData) && invoicedData.readiness === 'wrong-period');
-    let status = 'Complete';
-    let statusDetail = 'PO counts and Invoiced summary are published for this company.';
+    const basisText = invoiceBasis ? ` on the ${basisLabel(invoiceBasis)} invoice basis` : '';
+    let status = 'PO + Invoiced';
+    let statusDetail = `PO counts and the Invoiced summary are published${basisText}. This column checks PO counts and Invoiced only; Paid, Committed and Open commitment have separate coverage.`;
     if (invoiceLoading || poLoading) {
       status = 'Checking';
       statusDetail = 'Checking the published PO counts and Invoiced summary.';
@@ -763,12 +1136,17 @@ export function performanceRows({ companies, invoicedState, poCompaniesState }) 
     } else if (invoicesMissing) {
       status = 'Partial';
       statusDetail = 'Invoices are not published for this company; PO counts are available.';
-    } else if (poCount === 0n && totalLines !== null && totalLines === 0n) {
-      status = 'Published zero';
-      statusDetail = 'Both sources are published and report zero activity for this company.';
     } else if (!invoicedData) {
       status = 'Partial';
       statusDetail = 'Invoiced summary is unavailable; PO counts are available.';
+    } else if (invoiceVersionMissing || poVersionMissing) {
+      status = 'Refresh required';
+      statusDetail = 'A source did not return a publication version; refresh before relying on these figures.';
+    } else if (poCount === 0n && totalLines !== null && totalLines === 0n) {
+      status = 'Published zero';
+      statusDetail = `Both sources are published${basisText} and report zero activity for this company.`;
+    } else if (totalLines === null) {
+      statusDetail = `PO counts and the Invoiced summary are published${basisText}, but the Invoiced summary returned no posting lines for this company; the rate is unavailable, not zero. Paid, Committed and Open commitment have separate coverage.`;
     }
     return {
       code,
@@ -780,6 +1158,7 @@ export function performanceRows({ companies, invoicedState, poCompaniesState }) 
       nonPoLines: nonPoLines === null ? null : nonPoLines.toString(),
       totalLines: totalLines === null ? null : totalLines.toString(),
       invoiceRate: rate,
+      invoiceBasis,
       marginPp: null,
       marginReason: 'Project forecast data is not published or certified.',
       poCount: poCount === null ? null : poCount.toString(),
@@ -790,8 +1169,15 @@ export function performanceRows({ companies, invoicedState, poCompaniesState }) 
       poMissing: !poRow || poError,
     };
   });
+  // Overdue count is not published; never rank on an unavailable field. The
+  // stable company-code order is used and the UI says so.
   rows.sort((left, right) => compareDescThenCode(left.overdue, right.overdue, left.code, right.code));
-  return { rows, basis: counts.basis, invoicePartial: invoiceMissing.size > 0 };
+  return {
+    rows,
+    basis: counts.basis,
+    mixedBasis: counts.mixed,
+    invoicePartial: invoiceMissing.size > 0 || counts.invalid,
+  };
 }
 
 // --- order volume ----------------------------------------------------------
@@ -811,7 +1197,16 @@ export function orderVolumeModel({ companies, poState }) {
     if (isVersionError(poState.error)) return { status: 'stale', rows: [], reason: 'PO counts version changed; refresh to continue.' };
     return { status: 'error', rows: [], reason: 'PO counts could not be loaded.' };
   }
-  const poRows = Array.isArray(poState.data?.rows) ? poState.data.rows : [];
+  if (!poState.data) return { status: 'unknown', rows: [], reason: 'PO counts status unavailable; refresh to check again.' };
+  if (poState.data.version === null || poState.data.version === undefined) {
+    return {
+      status: 'stale',
+      rows: [],
+      refreshRequired: true,
+      reason: 'PO counts did not return a publication version; refresh before relying on counts or coverage dates.',
+    };
+  }
+  const poRows = Array.isArray(poState.data.rows) ? poState.data.rows : [];
   const byCode = new Map(poRows.filter((row) => row?.company_code).map((row) => [row.company_code, row]));
   const ranges = new Set();
   const rows = list.map((company) => {
@@ -834,7 +1229,7 @@ export function orderVolumeModel({ companies, poState }) {
   return {
     status: 'ready',
     rows,
-    version: poState.data?.version ?? null,
+    version: poState.data.version,
     coverageText: ranges.size ? [...ranges].sort().join(' · ') : null,
   };
 }
@@ -869,7 +1264,8 @@ export function rankedOrderVolume(rows, metricKey) {
     }
     return {
       ...row,
-      countText: row.value.toString(),
+      countText: formatCountDisplay(row.value.toString()) ?? row.value.toString(),
+      countExact: row.value.toString(),
       width,
     };
   });
@@ -940,11 +1336,25 @@ export function activityModel({
   }
   const wantedOrigin = mode === 'exceptions' ? 'NON_PO' : (originChoice === 'PO' ? 'PO' : null);
   const matchesOrigin = (row) => !wantedOrigin || row.origin === wantedOrigin;
-  const localRows = inScope.filter((row) => row.basis === 'LOCAL' && matchesOrigin(row));
-  const documentRows = inScope.filter((row) => row.basis === 'DOCUMENT' && matchesOrigin(row));
-  const basis = localRows.length > 0 ? 'LOCAL' : 'DOCUMENT';
-  const originRows = basis === 'LOCAL' ? localRows : documentRows;
-  const basisRows = inScope.filter((row) => row.basis === basis);
+  // Choose the basis per company (LOCAL when that company has LOCAL rows,
+  // otherwise its DOCUMENT rows). A single global basis dropped months that a
+  // selected company published only in DOCUMENT while the chart was labelled
+  // LOCAL.
+  const originInScope = inScope.filter(matchesOrigin);
+  const companiesInScope = [...new Set(originInScope.map((row) => row.company_code).filter(Boolean))];
+  const basisByCompany = new Map();
+  for (const code of companiesInScope) {
+    const rows = originInScope.filter((row) => row.company_code === code);
+    basisByCompany.set(code, rows.some((row) => row.basis === 'LOCAL') ? 'LOCAL' : 'DOCUMENT');
+  }
+  const usesChosenBasis = (row) => basisByCompany.has(row.company_code)
+    && row.basis === basisByCompany.get(row.company_code);
+  const originRows = originInScope.filter(usesChosenBasis);
+  const basesUsed = new Set(originRows.map((row) => row.basis));
+  const chosenBasis = basesUsed.size > 0 ? [...basesUsed][0] : 'DOCUMENT';
+  const mixedBasis = basesUsed.size > 1;
+  const basis = mixedBasis ? 'MIXED' : chosenBasis;
+  const basisRows = inScope.filter(usesChosenBasis);
   const specialExcluded = originRows.filter((row) => fiscalPeriodMonth(row.fiscal_year, row.fiscal_period) === null).length;
   const from = typeof view?.from === 'string' ? view.from : '';
   const to = typeof view?.to === 'string' ? view.to : '';
@@ -956,7 +1366,7 @@ export function activityModel({
   const dated = originRows.filter(inRange);
   if (dated.length === 0) {
     return {
-      status: 'empty', rows: [], basis, currency: selectedCurrency, specialExcluded,
+      status: 'empty', rows: [], basis, mixedBasis, currency: selectedCurrency, specialExcluded,
       reason: 'No published fiscal periods fall in the selected date range.',
       ordersUnavailable,
     };
@@ -975,7 +1385,7 @@ export function activityModel({
   }
   const months = [...buckets.keys()].sort();
   if (months.length === 0) {
-    return { status: 'empty', rows: [], basis, currency: selectedCurrency, specialExcluded, reason: 'No calendar-month periods returned.', ordersUnavailable };
+    return { status: 'empty', rows: [], basis, mixedBasis, currency: selectedCurrency, specialExcluded, reason: 'No calendar-month periods returned.', ordersUnavailable };
   }
   // Align the bucket span to the published basis rows in the selected range,
   // so switching Volume/Exceptions keeps the same month slots and missing
@@ -1008,6 +1418,7 @@ export function activityModel({
     status: 'ready',
     rows,
     basis,
+    mixedBasis,
     currency: selectedCurrency,
     origin: wantedOrigin,
     mode,
@@ -1069,11 +1480,12 @@ export function sliceHashForInvoiced(slice) {
 
 // --- company table amounts ------------------------------------------------
 
-export function companyTableRow({ company, currency, states, poState, exact = false }) {
+export function companyTableRow({ company, currency, states, poState, exact = false, format = {} }) {
   const invoicedData = states?.invoiced?.data ?? null;
   const { basis: invoicedBasis, rows: invoiceRows } = rowsForCompany(invoicedData, company.code, currency);
   const invoicePo = invoiceRows.filter((row) => row.origin === 'PO');
   const invoiceNonPo = invoiceRows.filter((row) => row.origin === 'NON_PO');
+  const paid = rowsForCompany(states?.paid?.data, company.code, currency);
   const committed = rowsForCompany(states?.committed?.data, company.code, currency);
   const open = rowsForCompany(states?.open?.data, company.code, currency);
   const poRows = Array.isArray(poState?.data?.rows) ? poState.data.rows : [];
@@ -1082,20 +1494,26 @@ export function companyTableRow({ company, currency, states, poState, exact = fa
   const countEntry = counts.byCompany.get(company.code) ?? null;
   const nonPo = countEntry ? countEntry.nonPo : null;
   const totalLines = countEntry ? countEntry.total : null;
+  const options = { ...format, exact };
   return {
     code: company.code,
     name: company.name,
     nameWithheld: company.nameWithheld,
     currency: company.currency,
     invoicedBasis,
-    invoicedPo: figureOfRows(invoicePo, exact),
-    invoicedNonPo: figureOfRows(invoiceNonPo, exact),
+    invoicedPo: figureOfRows(invoicePo, exact, options),
+    invoicedNonPo: figureOfRows(invoiceNonPo, exact, options),
     invoicedPoValue: invoicePo[0]?.total ?? null,
     invoicedNonPoValue: invoiceNonPo[0]?.total ?? null,
-    committed: figureOfRows(committed.rows, exact),
+    paid: figureOfRows(paid.rows, exact, options),
+    paidValue: paid.rows[0]?.total ?? null,
+    paidBasis: paid.basis,
+    committed: figureOfRows(committed.rows, exact, options),
     committedValue: committed.rows[0]?.total ?? null,
-    open: figureOfRows(open.rows, exact),
+    committedBasis: committed.basis,
+    open: figureOfRows(open.rows, exact, options),
     openValue: open.rows[0]?.total ?? null,
+    openBasis: open.basis,
     poCount: poRow ? countOf(poRow.po_headers) : null,
     poLines: poRow ? countOf(poRow.po_lines) : null,
     nonPoRate: nonPo !== null && totalLines !== null ? ratioPercent(nonPo, totalLines) : null,
@@ -1104,9 +1522,9 @@ export function companyTableRow({ company, currency, states, poState, exact = fa
   };
 }
 
-export function companyTableRows({ companies, currency, states, poState, exact = false }) {
+export function companyTableRows({ companies, currency, states, poState, exact = false, format = {} }) {
   const group = (Array.isArray(companies) ? companies : []).filter((company) => company.currency === currency);
-  return group.map((company) => companyTableRow({ company, currency, states, poState, exact }));
+  return group.map((company) => companyTableRow({ company, currency, states, poState, exact, format }));
 }
 
 // Presentation-only bar width for one exact decimal amount against the largest

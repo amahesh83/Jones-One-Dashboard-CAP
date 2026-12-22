@@ -13,6 +13,7 @@ import {
   currencyGroups,
   exactBarWidth,
   formatCompactMoney,
+  formatCompactMoneyResult,
   formatMoney,
   initialCurrency,
   invoiceCounts,
@@ -36,18 +37,28 @@ const summary = (overrides = {}) => ({
   not_published: [], totals: [], ...overrides,
 });
 
-test('compact money uses exact BigInt rounding and never turns a small signed value into zero', () => {
+test('compare money formatting delegates to the shared exact formatter with K/M/B and accounting negatives', () => {
   assert.equal(formatCompactMoney('100'), '100.00');
-  assert.equal(formatCompactMoney('1004.9995'), '1.00k');
-  assert.equal(formatCompactMoney('1234999.995'), '1.23m');
-  assert.equal(formatCompactMoney('999995'), '1.00m');
-  assert.equal(formatCompactMoney('999994.995'), '999.99k');
-  assert.equal(formatCompactMoney('-0.004'), '-0.004');
+  assert.equal(formatCompactMoney('1004.9995'), '1.00K');
+  assert.equal(formatCompactMoney('1234999.995'), '1.23M');
+  assert.equal(formatCompactMoney('999995'), '1.00M');
+  assert.equal(formatCompactMoney('999994.995'), '999.99K');
+  // A tiny signed value suppresses negative rounded zero; the exact residual
+  // stays available through the shared formatter's result object.
+  assert.equal(formatCompactMoney('-0.004'), '0.00');
+  assert.equal(formatCompactMoneyResult('-0.004').accessibleText, '0.00 (exact -0.004)');
+  assert.equal(formatCompactMoneyResult('-0.004').residualNonZero, true);
   assert.equal(formatCompactMoney('0'), '0.00');
-  assert.equal(formatCompactMoney('9007199254740993.125'), '9007199254.74m');
+  assert.equal(formatCompactMoney('9007199254740993.125'), '9007199.25B');
   assert.equal(formatCompactMoney('not a number'), null);
-  assert.equal(formatMoney('100.0000', true), '100.0000');
+  // Exact is grouped, two decimals and accounting negatives, never raw text.
+  assert.equal(formatMoney('100.0000', true), '100.00');
   assert.equal(formatMoney('100.0000', false), '100.00');
+  assert.equal(formatMoney('4307094.84', true), '4,307,094.84');
+  assert.equal(formatMoney('-155245.800000', true), '(155,245.80)');
+  assert.equal(formatMoney('999.999', true), '1,000.00');
+  assert.equal(formatMoney('9007199254740993.01', true), '9,007,199,254,740,993.01');
+  assert.equal(formatMoney('100.0000', true, { preferences: { grouping: 'point' } }), '100,00');
 });
 
 test('ratioPercent is a BigInt ratio over the same population and needs a denominator', () => {
@@ -295,7 +306,11 @@ test('performance rows never fabricate overdue or margin, use count context and 
   assert.equal(ie.nonPoLines, '1');
   assert.equal(ie.totalLines, '2');
   assert.equal(ie.invoiceRate, '50.0');
-  assert.equal(ie.status, 'Complete');
+  assert.equal(ie.invoiceBasis, 'LOCAL');
+  // Never "Complete": this column checks PO counts and Invoiced only.
+  assert.equal(ie.status, 'PO + Invoiced');
+  assert.doesNotMatch(ie.status, /^Complete$/);
+  assert.match(ie.statusDetail, /Paid, Committed and Open commitment have separate coverage/);
   const ae = rows.find((row) => row.code === 'AE01');
   assert.equal(ae.invoiceRate, '100.0');
   const missing = rows.find((row) => row.code === 'EU04');
@@ -356,23 +371,36 @@ test('top supplier uses a role-safe label and never joins supplier identity acro
   const poCompaniesState = {
     loading: false,
     error: null,
-    data: { rows: [
+    data: { version: 8, rows: [
       { company_code: 'IE01', po_headers: 10, date_from: '2026-01-01', date_to: '2026-02-28' },
       { company_code: 'AE01', po_headers: 4, date_from: '2026-01-01', date_to: '2026-02-28' },
     ] },
   };
   const top = topSupplier({ vendorState, poCompaniesState, selectedCodesList: null });
-  assert.equal(top.state, 'ready');
-  // AE01 vendor 0001 leads by count; the service withheld its name, so no name is guessed.
+  // AE01 vendor 0001 leads by count; its 9 POs exceed the 4 published company
+  // PO headers, so the incompatible share is withheld and returned count-only.
+  assert.equal(top.state, 'count-only');
   assert.equal(top.companyCode, 'AE01');
   assert.equal(top.vendorName, null);
   assert.equal(top.roleSafeLabel, 'Supplier name withheld for your role');
   assert.equal(top.poCount, '9');
-  assert.equal(top.rate, '225.0');
+  assert.equal(top.rate, null);
+  assert.match(top.reason, /exceeds the published company PO headers/i);
   const scoped = topSupplier({ vendorState, poCompaniesState, selectedCodesList: ['IE01'] });
+  assert.equal(scoped.state, 'ready');
   assert.equal(scoped.companyCode, 'IE01');
   assert.equal(scoped.vendorName, 'Synthetic Supplier 01');
   assert.equal(scoped.rate, '70.0');
+  assert.match(scoped.shareNote, /not spend/i);
+  // Different publication versions never combine into a percent.
+  const mismatched = topSupplier({
+    vendorState: { ...vendorState, data: { ...vendorState.data, version: 8 } },
+    poCompaniesState: { ...poCompaniesState, data: { ...poCompaniesState.data, version: 7 } },
+    selectedCodesList: ['IE01'],
+  });
+  assert.equal(mismatched.state, 'count-only');
+  assert.equal(mismatched.rate, null);
+  assert.match(mismatched.reason, /different publications/);
   const unavailable = topSupplier({
     vendorState: { loading: false, error: { status: 424 }, data: null },
     poCompaniesState,
@@ -412,7 +440,7 @@ test('top supplier tie order matches the supplier PO counts report (numeric-awar
   const poCompaniesState = {
     loading: false,
     error: null,
-    data: { rows: [{ company_code: 'IE01', po_headers: 10, date_from: '2026-01-01', date_to: '2026-02-28' }] },
+    data: { version: 8, rows: [{ company_code: 'IE01', po_headers: 10, date_from: '2026-01-01', date_to: '2026-02-28' }] },
   };
   const top = topSupplier({ vendorState, poCompaniesState, selectedCodesList: null });
   assert.equal(top.state, 'ready');

@@ -21,9 +21,12 @@ import {
 } from './compare-model.js';
 import {
   BusinessActivityPanel, FinancialsPanel, IndicatorCards, NeedsAttentionPanel,
-  PerformancePanel, PinnedReportsPanel, PublicationCoveragePanel, SelectionScopeBand,
+  PerformancePanel, PinnedReportsPanel, PublicationCoveragePanel,
   SingleCompanyDetail, TopBusinessExceptions,
 } from './compare-panels.jsx';
+import {
+  CompanyFirstHome, useHomeCompanyUi, useHomeNumberPreferences,
+} from './home-company-first.jsx';
 import { isSignInFailure, sanitizeServiceError } from './service-state.js';
 import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, DisplaySettingsDialog, ThresholdsDialog,
@@ -453,9 +456,10 @@ function scopedStateMap(data) {
 
 export function HomePage({
   view, onNavigate, areas, needsYouCount, filterBar, onOpenScope, onSelectCompany, pinnedReports,
-  amountMode, onAmountModeChange, chartMode: chartModeProp, onChartModeChange,
+  amountMode, onAmountModeChange, chartMode: chartModeProp, onChartModeChange, numberPreferences,
 }) {
   const data = useHomeOverviewData(view);
+  const platformPreferences = useHomeNumberPreferences(numberPreferences);
   const panel = useMemo(() => scopedStateMap(data), [
     data.invoiced, data.paid, data.committed, data.open, data.fiscal, data.poCompanies, data.poVendors,
   ]);
@@ -520,11 +524,26 @@ export function HomePage({
     invoiced: panel.invoiced, paid: panel.paid, committed: panel.committed, open: panel.open,
     fiscal: panel.fiscal, poCompanies: panel.poCompanies, poVendors: panel.poVendors,
   }), [panel.invoiced, panel.paid, panel.committed, panel.open, panel.fiscal, panel.poCompanies, panel.poVendors]);
-  const performance = useMemo(() => performanceRows({
-    companies,
-    invoicedState: panel.invoiced,
-    poCompaniesState: panel.poCompanies,
-  }), [companies, panel.invoiced, panel.poCompanies]);
+  const performance = useMemo(() => {
+    const result = performanceRows({
+      companies,
+      invoicedState: panel.invoiced,
+      poCompaniesState: panel.poCompanies,
+    });
+    const scopeNote = 'This table checks only PO counts and the Invoiced summary; Paid, Committed and Open commitment are not checked here.';
+    return {
+      ...result,
+      rows: result.rows.map((row) => {
+        if (row.status === 'Complete') {
+          return { ...row, status: 'PO counts + Invoiced published', statusDetail: `${row.statusDetail} ${scopeNote}` };
+        }
+        if (row.status === 'Published zero') {
+          return { ...row, status: 'PO counts + Invoiced published zero', statusDetail: `${row.statusDetail} ${scopeNote}` };
+        }
+        return { ...row, statusDetail: `${row.statusDetail} ${scopeNote}` };
+      }),
+    };
+  }, [companies, panel.invoiced, panel.poCompanies]);
   const gaps = useMemo(() => publicationGaps(states), [states]);
   const narrowSuggestion = useMemo(
     () => supplierNarrowSuggestion(panel.fiscal.data?.rows ?? [], view),
@@ -558,6 +577,14 @@ export function HomePage({
   }
   const retryFiscal = () => data.refreshKeys(['fiscal']);
   const retrySource = (key) => data.refreshKeys([key]);
+  const retryCell = (key) => {
+    const sourceKey = {
+      invoiced: 'invoiced', paid: 'paid', committed: 'committed',
+      openCommitment: 'open', open: 'open', fiscal: 'fiscal',
+    }[key];
+    if (sourceKey) data.refreshKeys([sourceKey]);
+  };
+  const companyUi = useHomeCompanyUi({ scopeKey: data.scopeKey, companies });
   useEffect(() => {
     setCompareExpanded(false);
   }, [view?.companies, view?.from, view?.to]);
@@ -662,7 +689,6 @@ export function HomePage({
     if (id === 'financials') {
       return (
         <div data-home-section="financials" key={id} className="jo-stack-tight">
-          <SourceErrorNotices sources={financialErrorSources} onRetry={retrySource} />
           <FinancialsPanel
             companies={companies}
             groups={groups}
@@ -855,14 +881,19 @@ export function HomePage({
           <AccessDeniedPanel onRetry={() => data.refreshKeys(HOME_SOURCE_KEYS)} />
         ) : (
           <>
-            <SelectionScopeBand
+            <CompanyFirstHome
               companies={companies}
-              groups={groups}
-              selectedCurrency={selectedCurrency}
               view={view}
+              states={states}
               companyList={data.companies}
-              onOpenHelp={() => setCurrencyHelpOpen(true)}
+              platformPreferences={platformPreferences}
+              chartMode={chartMode}
+              onChartModeChange={setChartMode}
               onOpenCoverage={() => setCoverageFocus(null)}
+              onSelectCompany={handleSelectCompany}
+              onRetryCell={retryCell}
+              errorNotices={<SourceErrorNotices sources={financialErrorSources} onRetry={retrySource} />}
+              uiState={companyUi}
             />
             <div className="jo-stack">
               {effectiveOrder.map((id) => renderSection(id))}

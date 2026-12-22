@@ -329,4 +329,56 @@ export default `
   .jo-tag { border: 1px solid CanvasText; }
   .jo-gframe svg { forced-color-adjust: none; }
 }
+
+/* Company First Home integration (lane F). Scoped to .home .home-cf; the
+   company-first library stylesheet supplies the reference tokens, panel
+   geometry and container queries. */
+.home .jo-cf.home-cf {
+  margin-top: 14px;
+  background: transparent;
+  width: 100%;
+  min-width: 0;
+}
+.home .jo-cf.home-cf .cf-canvas { width: 100%; padding: 0; }
+.home .home-cf .cf-filterbar { margin-top: 0; }
+.home .home-cf .cf-panels { margin: 14px 0 18px; }
+.home-cf-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 12px;
+  min-width: 0;
+}
+.home-cf-focus-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-muted, #586b84);
+  max-width: 100%;
+  min-width: 0;
+}
+.home-cf-focus-select select { min-width: 0; max-width: 100%; }
+.home-cf-scoping { font-size: 13px; font-weight: 600; color: var(--cf-ink, #132641); }
+.home .home-cf .cf-plot { padding-left: 44px; }
+.home .home-cf .cf-charthead h2 { font-size: 18px; }
+.home-cf .cf-periods.home-cf-sources { display: grid; gap: 5px; }
+.home-cf .home-cf-source { font-size: 12px; line-height: 1.5; color: var(--cf-muted, #586b84); overflow-wrap: anywhere; }
+.home-cf .home-cf-source strong { color: var(--cf-ink, #132641); }
+.home-cf .cf-detail-trend .cf-panel { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.home-cf .cf-detail-trend .cf-charthead h2 { font-size: 15px; }
+.home-cf .cf-detail-trend .cf-plot-surface { height: 150px; }
+.home-cf .cf-detail-trend .cf-plot { padding-left: 40px; }
+.home-cf-month-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.home-cf-month-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--cf-line, #e1e8f2); font-size: 13px; }
+.home-cf-month-list b { font-variant-numeric: tabular-nums lining-nums; text-align: right; overflow-wrap: anywhere; }
+.home-cf .jo-dialog .cf-link { color: var(--cf-accent, #235eeb); font-weight: 600; text-decoration: none; }
+.home-cf .jo-dialog .cf-link:hover { text-decoration: underline; }
+@container (max-width: 590px) {
+  .home .home-cf .cf-plot { padding-left: 40px; }
+  .home-cf-controls { gap: 8px; }
+  .home-cf .cf-detail-trend .cf-plot { padding-left: 36px; }
+}
 `;

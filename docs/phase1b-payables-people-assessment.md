@@ -4,7 +4,7 @@ Date: 2026-12-21. Baseline: `main` at `a9ce9ae` (the reported baseline). No SAP 
 for this assessment; it reads this repository's source contracts, measure sheets, field evidence
 and the previous project's records.
 
-> **Superseded / current-state note (updated 22 Dec 2026, `main` at `7fa50ca`).** This assessment is
+> **Superseded / current-state note (updated 22 Dec 2026, `main` at `e72479a`).** This assessment is
 > kept as history. Since it was written, both slices merged and later changes landed:
 >
 > - **Payables Ageing:** real RAW reconstruction, publisher and run-now job now exist

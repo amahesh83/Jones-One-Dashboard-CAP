@@ -1,6 +1,6 @@
 # Nightly run: what exists and what is missing (build plan 3.3, 7.6)
 
-Read from `main` at `7fa50ca` (22 Dec 2026; first written against `45d6746`). Document only.
+Read from `main` at `e72479a` (22 Dec 2026; first written against `45d6746`). Document only.
 **There is no deployed scheduler or launcher**: nothing on `main` loads, checks or publishes on a
 schedule by itself. The loader, run-now, rebuild and task code now exist on `main`
 (`load/loader.ts`, `load/plan.ts`, `load/run-now.ts`, `load/task.ts`, `load/rebuild.ts`,

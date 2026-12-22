@@ -2,7 +2,7 @@
 
 Paper work only. **Nothing here was run.** No agent deploys to, connects to or loads from production
 (`AGENTS.md`, "Owner only"). Every value is a placeholder: no real host, id, user, password or key is
-written anywhere in this pack. State re-read from `main` at `7fa50ca` (22 Dec 2026); the gaps were
+written anywhere in this pack. State re-read from `main` at `e72479a` (22 Dec 2026); the gaps were
 first found at `fc59c08` (14 Dec 2026). Re-read `main` before you rely on any "state" column.
 
 | Part | File | Use it to |
@@ -67,7 +67,7 @@ Nothing here was decided by this pack. Each row says what is needed and a sugges
 
 ## Gaps found while writing this pack
 
-Facts read from `main` at `7fa50ca` (22 Dec 2026; first draft at `fc59c08`), not guesses, but a branch
+Facts read from `main` at `e72479a` (22 Dec 2026; first draft at `fc59c08`), not guesses, but a branch
 or PR not yet merged may close some of them. A row marked implemented in code is not production
 evidence. Check the PR list before acting. None is changed by this PR.
 

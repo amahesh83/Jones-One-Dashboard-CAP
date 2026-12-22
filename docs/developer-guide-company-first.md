@@ -1,6 +1,6 @@
 # Developer guide: Company First (Option 2 architecture)
 
-Builder: OpenCode (`opencode-go/deepseek-v4.1-flash`). Sources checked on `main` at `7fa50ca` (22 Dec
+Builder: OpenCode (`opencode-go/deepseek-v4.1-flash`). Sources checked on `main` at `e72479a` (22 Dec
 2026). This guide covers the **merged** Company First building blocks and how to integrate them. It
 does not decide business rules or change any measure. Where a component prop is not listed here, the
 full contract is in `app/dashboard/company-first/README.md` and the source files it names.
@@ -12,12 +12,12 @@ scripts or sample data in production.
 
 ## What is on `main` and what is not yet wired
 
-| Area | Source | State at `7fa50ca` |
+| Area | Source | State at `e72479a` |
 |---|---|---|
 | Exact formatter | `app/dashboard/number-format.js` | Merged and tested (`test/number-format.test.js`) |
 | Scoped Numbers & Currency preferences | `app/dashboard/preferences.js`, `settings.jsx` card | Merged; storage/validation/preview tested (`test/preferences-numbers.test.js`); **not wired in `main.jsx` yet** |
 | Company First component library | `app/dashboard/company-first/` (`styles.js`, `model.js`, `primitives.jsx`, `charts.jsx`, `company-table.jsx`, `renderers.jsx`, `example-fixture.js`, `index.js`) | Merged; render tests in `test/company-first-components.test.js` |
-| Report shell and slice helpers | `report-frame.jsx`, `report-slice.js`, `router.js`, `main.jsx` | Merged; route binding in `main.jsx`; remaining report pages still use local tab/slice state in places |
+| Report shell and slice helpers | `report-frame.jsx`, `report-slice.js`, `report-values.js/.jsx`, `router.js`, `main.jsx` | Merged (PR #404 added typed report values, `numberPreferences`/`tabs` props and tab/slice binding helpers); route binding in `main.jsx`; remaining report pages still use local tab/slice state in places |
 | Home, Compare, Areas and report pages consuming the library | `home.jsx`, `compare-*.jsx`, `area-page.jsx`, pages | **Not wired on `main`**: no `.jo-cf` / `data-company-first` outside `company-first/`; `e2e/company-first-acceptance.spec.js` gates that selector |
 
 Do not treat an open draft integration PR as merged; check the branch you build on.
@@ -57,7 +57,7 @@ source value at its original scale**; `accessibleText` adds ` (exact <value>)` w
 compacting changed it. Use these for tooltips, accessible names, detail rows and exports; keep the
 source string unchanged for API arguments/CSV contracts.
 
-Acceptance examples (defaults, verified on `7fa50ca`):
+Acceptance examples (defaults, verified on `e72479a`):
 
 | Call | `text` | `fullText` / `exactText` |
 |---|---|---|
@@ -169,41 +169,64 @@ and `EXAMPLE_PANELS` (one panel per kind, each `{ schema: 1, id, kind, sourceId,
 
 ## 5. Report shell, deep links and slice interface
 
-- `ReportFrame` (`report-frame.jsx`) renders slots only and fetches nothing. Existing props
-  (`ariaLabel`, `eyebrow`, `title`, `definition`, `backLabel`/`backHref`/`onBack`, `scopeBar`,
-  `headline`, `tab`/`onTabChange`/`defaultTab`, `slice`/`onSliceChange`, `sliceLabel`, `filterBar`,
-  `overview`, `rows`, `exports`, `drawer`, `calculation`, `footNote`) plus target additions
-  (pinning, definition details, date/version/service state, company/period/basis controls,
-  coverage, chips/search, chart/figure, export action, explore links, drawer footer and
-  `fullPageDetail`) are listed at the top of the file and in `REPORT_TABS`/`ReportSegmented`/
-  `ReportChart`. Tabs are `overview`, `rows`, `exports`. When mounted under the shell, reports omit
-  `title` because the shell owns the single `<h1>`.
+- `ReportFrame` (`report-frame.jsx`) renders slots only and fetches nothing. Existing props:
+  `ariaLabel`, `eyebrow`, `title`, `definition`, `backLabel`, `backHref`, `onBack`, `scopeBar`,
+  `headline`, `tab`, `onTabChange`, `defaultTab` (`'overview'`), `slice`, `onSliceChange`,
+  `sliceLabel`, `filterBar`, `overview`, `rows`, `exports`, `drawer`, `onCloseDrawer`, `drawerLabel`
+  (default `'Row details'`), `calculation`, `footNote`. `drawer` opens a modal `role="dialog"`
+  (`aria-modal="true"`, labelled by `drawerLabel`) only when it is neither `null` nor `undefined`,
+  and is hidden while a supported `fullPageDetail` is open; clicking the backdrop or pressing Escape
+  calls `onCloseDrawer`, focus moves into the dialog on open, Tab stays inside and focus returns to
+  the opener on close. Target/additions listed at the top of the file: `reportTitle`,
+  `pinned`/`onTogglePin`, `definitionDetails`/`availableFilters`,
+  `dateSemantics`/`asOf`/`from`/`to`/`fiscalYear`,
+  `serviceState`/`serviceMessage`/`dataVersion`/`lastGoodVersion`/`lastGoodAt`,
+  `companySelector`/`companyLabel`/`onOpenCompanyPicker`, `periodControl`/`periodLabel`,
+  `basis`/`onBasisChange`/`currencyModes`, `question`/`explanation`/`coverage`/`reporting`,
+  `chips`/`sliceChips`/`search`/`onClearFilters`, `chart`/`figure`/`resultCount`/`exportAction`,
+  `explore`, `drawerFooter`/`onOpenFullPage`/`drawerFullPageLabel`, `fullPageDetail`,
+  `numberPreferences` (optional typed preferences from `number-format.js`, defaults
+  `NUMBER_FORMAT_DEFAULTS`, provided through `ReportNumberProvider` to `ReportRows` and
+  `ReportNumber`) and `tabs` (optional allowlisted subset of `REPORT_TABS` as `[id, label]`,
+  `{ id, label }` or id strings; unsupported ids are ignored, an included tab with no supplied panel
+  renders an honest `ReportStatePanel` state `unsupported`, and a tab left out is not shown). Tabs
+  default to `overview`, `rows`, `exports` (`REPORT_TABS`); export helpers are `REPORT_TABS`,
+  `ReportSegmented` and `ReportChart`. When mounted under the shell, reports omit `title` because the
+  shell owns the single `<h1>`.
 - `report-slice.js` is pure. `SLICE_KEYS` is the allowlist: `month`, `company`, `basis`, `currency`,
   `origin`, `bucket`, `ageGroup`, each with a strict validator. API: `parseSlice(text)` (`k=v;k=v`,
   invalid/unknown keys dropped, last valid wins), `serializeSlice`, `clearSliceKey`, `mergeSlice`,
   `carrySlice(source, supportedKeys)` (returns `{ slice, dropped }` so an incompatible scope change
   can be disclosed), `describeSlice`, `sliceSummary`, `sliceMonthRange`, `sliceMonthLabel`,
-  `sliceValueLabel`, `isValidDetailKey` (opaque `[A-Za-z0-9_-]{1,512}` key), `captureDetailReturn` and
-  `planDetailRestore`. Only identifiers/codes go in the hash — never names, amounts or raw rows.
+  `sliceValueLabel`, `routeTabFromValue` (`'overview' | 'rows' | 'exports'`), `routeTabToHashPart`
+  (`null | 'rows' | 'exports'`), `safeReportHref` (accepts only `#/...` or single-slash `/...`;
+  returns `null` for protocol-relative, backslash, absolute/off-origin, `javascript:`, `data:` or
+  values with whitespace/control characters; `ReportFrame` explore items with no safe href and no
+  handler render as non-interactive text), `sliceDifferenceNotice` (returns
+  `{ slice, dropped, notice }`), `isValidDetailKey` (opaque `[A-Za-z0-9_-]{1,512}` key),
+  `captureDetailReturn` and `planDetailRestore`. Only identifiers/codes go in the hash — never
+  names, amounts or raw rows.
 - Router (`router.js`): `#/report/<id>` with optional `/rows` or `/exports` and optional
   `?slice=<encoded>`; `parseHash` returns `{ name: 'report', id, tab, slice }`; `buildHash` rebuilds
   it. The company scope is shell state and is never in the hash.
 - `main.jsx` already passes `routeTab`, `routeSlice` and `onRouteState` to every report page
   (`updateReportRoute` accepts tab `rows|exports` or null and a string slice or null; a no-op never
-  writes the hash). At `7fa50ca`, 11 pages consume `routeTab` (`down-payment-summary`,
+  writes the hash). At `e72479a`, 11 pages consume `routeTab` (`down-payment-summary`,
   `dpc-chain-list`, `fiscal-trend`, `invoiced-by-company`, `invoiced`, `paid`, `payables-ageing`,
   `po-overview`, `supplier-classes`, `supplier-po-counts`, `timing`) and 3 consume `routeSlice`
   (`invoiced`, `po-overview`, `timing`). `committed`, `commitment-ageing`, `open-commitment`,
   `received`, `po-counts`, `people` and `allocation` still keep local tab state; slice pages beyond
   the three still keep local slice state. Bind them by initialising state from the route props,
-  syncing on prop change, and calling `onRouteState({ tab, slice })` on user change (existing pattern
-  in `pages/invoiced/index.jsx:810-890`). Report Back must restore scope, page, focus, search,
-  expansion, sort, selected point and scroll anchor; refuse stale/revoked context and never create
-  inert slice links.
+  syncing on prop change, passing controlled `tab` from `routeTabFromValue(routeTab)`, and calling
+  `onRouteState({ tab: routeTabToHashPart(nextTab), slice: serializeSlice(nextSlice) || null })` on
+  user change (existing pattern in `pages/invoiced/index.jsx:810-890`). Report Back must restore
+  scope, page, focus, search, expansion, sort, selected point and scroll anchor; refuse
+  stale/revoked context and never create inert slice links (use `sliceDifferenceNotice` to disclose
+  a wider destination slice first).
 
 ## 6. Integrating Home, Compare, Areas and reports
 
-At `7fa50ca` these pages do not yet import the library. When wiring them:
+At `e72479a` these pages do not yet import the library. When wiring them:
 
 1. **Keep data where it is.** Reuse each page's existing bounded service reads and version pinning
    (`api.js`, `request-guard.js`, `service-state.js`, `report-rows.js`, `scope-storage.js`). Pass
@@ -231,7 +254,7 @@ At `7fa50ca` these pages do not yet import the library. When wiring them:
 
 ## 7. Pending platform requests (main.jsx / user & workspace keys)
 
-These are not yet in source at `7fa50ca`; the contracts above were written for them:
+These are not yet in source at `e72479a`; the contracts above were written for them:
 
 1. **Supply scoped identity to the client.** `companies/myAccess()` currently returns `{ roles }`
    only and `main.jsx` comments that a profile/name payload is future. The host/platform must provide
@@ -276,3 +299,8 @@ npx playwright test e2e/company-first-acceptance.spec.js
 - `app/dashboard/company-first/example-fixture.js`: synthetic component/demo/panel fixtures (never
   production data). `e2e/v3-fixtures.js` and the acceptance specs use synthetic route-mocked data;
   no SAP evidence, real credential or business row belongs in any fixture.
+- `e2e/settings-numbers.spec.js` (added by PR #406) covers the Settings Numbers & Currency card on
+  the mounted app with synthetic mocks; while `main.jsx` wiring is pending it records the unscoped
+  in-tab behaviour, and `test/settings-numbers-ui.test.js` covers scoped rendering, payload,
+  isolation and corrupt fallback. `test/report-shell-company-first.test.js` and
+  `e2e/report-shell-company-first.spec.js` cover the PR #404 report shell and typed values.

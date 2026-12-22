@@ -2,7 +2,7 @@
 
 Status: **synthetic calculation, read-only OData service and Allocation dashboard report plus EKKN account-assignment mapping evidence (QAS client 300, 22 Dec 2026); owner accepted Option A for non-positive shares and EKKN unassigned lines; reference rounding and saved-scope grammar remain proposed, not approved for live use; no SAP amount reconciliation yet.**
 
-> **OPEN DECISION — rule vs code conflict on zero shares (flagged 22 Dec 2026, `main` at `7fa50ca`).**
+> **OPEN DECISION — rule vs code conflict on zero shares (flagged 22 Dec 2026, `main` at `e72479a`).**
 > `docs/decisions.md` records no owner/Finance decision on zero shares. The rule sections below state
 > the strict rule A4 refusal and keep the conditional zero-share Option B design "not approved, not
 > implemented". The current load path in `srv/core-allocation.ts` (commits `730d0d6` and `0edb676`,

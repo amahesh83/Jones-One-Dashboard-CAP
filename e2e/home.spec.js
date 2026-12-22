@@ -184,11 +184,13 @@ for (const theme of ['light', 'dark']) {
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
 
     await expect(page.getByText(/Period 2026-01-01 to 2026-03-31/).first()).toBeVisible();
-    const band = page.locator('.scopeband');
-    await expect(band).toContainText('S001 · JPY');
-    await expect(band).toContainText('Group EUR unavailable');
-    await expect(band).toContainText(/no approved server-side conversion contract/i);
-    await expect(band).toContainText(/never converted or combined/i);
+    const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
+    await expect(appliedScope).toContainText('S001 · Synthetic Company 01');
+    await expect(appliedScope).toContainText('Company currency · JPY');
+    await expect(appliedScope).toContainText('1 of 1 companies reporting');
+    await expect(appliedScope).toContainText('Group EUR unavailable');
+    await expect(appliedScope).toContainText(/no approved server-side conversion contract/i);
+    await expect(appliedScope).toContainText(/never converted or combined/i);
 
     for (const label of ['Overdue orders', 'Invoices without PO', 'Margin at risk', 'Top supplier share']) {
       await expect(page.locator('.jo-cards')).toContainText(label);
@@ -446,9 +448,9 @@ test('multi-company and All scopes show Group EUR unavailable and never pool cur
   await routes(page, { summary: multiInvoice, companyRows: multiCompanies });
   for (const scope of [{ companies: ['S001', 'S002'] }, { all: true }]) {
     await openHome(page, scope);
-    const band = page.locator('.scopeband');
-    await expect(band).toContainText('2 currencies · amounts kept separate');
-    await expect(band).toContainText('Group EUR unavailable');
+    const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
+    await expect(appliedScope).toContainText('Company currencies · 2 currencies kept separate');
+    await expect(appliedScope).toContainText('Group EUR unavailable');
     await expect(finance(page)).toContainText('Financials by currency');
     await expect(finance(page)).toContainText('AED 1');
     await expect(finance(page)).toContainText('EUR 1');
@@ -557,10 +559,18 @@ test('compact figures round once at exact boundaries without Number coercion', a
   await expect(details).toContainText('1.005');
 });
 
-test('1440x900 fits four indicator cards and 1024/390 stack cleanly without page overflow', async ({ page }) => {
+test('1440x900 keeps the Company First primary layout and indicator cards responsive at 1024/390 without page overflow', async ({ page }) => {
   await routes(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openHome(page, { companies: ['S001', 'S002'] });
+  const primary = page.getByRole('region', { name: 'Company overview' });
+  await expect(primary).toBeVisible();
+  const trendBox = await page.getByRole('region', { name: 'Invoice trend' }).boundingBox();
+  const mixBox = await page.getByRole('region', { name: 'Invoice mix' }).boundingBox();
+  expect(trendBox.x).toBeLessThan(mixBox.x);
+  expect(Math.abs(trendBox.y - mixBox.y)).toBeLessThan(2);
+  expect(trendBox.width).toBeGreaterThan(mixBox.width);
+  expect(trendBox.y).toBeLessThan(900);
   const cards = page.locator('.jo-cards .jo-card');
   await expect(cards).toHaveCount(4);
   const boxes = await cards.evaluateAll((elements) => elements.map((element) => {
@@ -571,11 +581,8 @@ test('1440x900 fits four indicator cards and 1024/390 stack cleanly without page
   for (const box of boxes) {
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.right).toBeLessThanOrEqual(1440);
-    expect(box.bottom).toBeLessThanOrEqual(900);
   }
   expect(Math.max(...boxes.map((box) => Math.abs(box.width - boxes[0].width)))).toBeLessThan(1);
-  const activityBox = await page.getByRole('region', { name: 'Business activity' }).boundingBox();
-  expect(activityBox.y).toBeLessThan(900);
   const performance = page.getByRole('region', { name: 'Company performance' });
   await expect(performance.locator('tbody tr')).toHaveCount(2);
   await page.setViewportSize({ width: 1024, height: 768 });

@@ -138,7 +138,10 @@ test('View only S002 from the Home company drawer narrows scope, keeps period an
   await expect(bar.locator('.filter-segment-button').nth(1).locator('.filter-segment-value'))
     .toHaveText('2026-01-01 to 2026-01-31 (inclusive)');
   await expect(bar.locator('.filter-segment-button').nth(2).locator('.filter-segment-value')).toHaveText('Company currency');
-  await expect(page.locator('.scopeband')).toContainText('S002 · BHD');
+  await expect(page.getByRole('region', { name: 'Applied scope and filters' }))
+    .toContainText('S002');
+  await expect(page.getByRole('region', { name: 'Applied scope and filters' }))
+    .toContainText('Company currency · BHD');
   await expect(page.getByRole('region', { name: 'Company detail' })).toContainText('S002 · BHD');
   await expect.poll(() => record.summaryUrls.some((url) => url.includes("companies='S002'")
     && url.includes('date_from=2026-01-01') && url.includes('date_to=2026-01-31'))).toBe(true);
@@ -318,7 +321,7 @@ test('single-company Home shows one clear Group EUR unavailable explanation and 
 
   const homeText = await page.locator('.home').innerText();
   expect((homeText.match(/Group EUR unavailable/gi) ?? [])).toHaveLength(1);
-  const band = page.locator('.scopeband');
+  const band = page.getByRole('region', { name: 'Applied scope and filters' });
   await expect(band).toContainText('Group EUR unavailable');
   await expect(band).toContainText('no approved server-side conversion contract');
   await expect(band).toContainText('never converted or combined');

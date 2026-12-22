@@ -88,10 +88,13 @@ test('Home filter keeps company-code currency, offers no Group EUR conversion an
   await expect(home).toBeVisible();
   await expect(page.getByRole('region', { name: 'Report filters' }).locator('.filter-segment-button').nth(2))
     .toContainText('Company currency');
-  await expect(page.locator('.scopeband')).toContainText('S001 · JPY');
-  await expect(page.locator('.scopeband')).toContainText('Company code currency · Period All dates');
+  const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
+  await expect(appliedScope).toContainText('S001');
+  await expect(appliedScope).toContainText('Company currency · JPY');
+  await expect(appliedScope).toContainText('Period');
+  await expect(appliedScope).toContainText('All dates');
   await expect(home).toContainText('Period All dates · Project forecast as-of: not published · Company code currency only');
-  await expect(page.locator('.scopeband')).toContainText('Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.');
+  await expect(appliedScope).toContainText('Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.');
 
   await financeRegion(page).getByRole('button', { name: 'How totals work' }).click();
   const help = page.getByRole('dialog', { name: 'Which currency am I seeing?' });
@@ -164,8 +167,10 @@ test('named single company shows a concise summary and exact compact/normal figu
   await expect(bar.locator('.filter-segment-button').nth(2)).toContainText('Company currency');
   await expect(page.getByRole('region', { name: 'Business overview' }))
     .toContainText('Period 2026-01-01 to 2026-01-31 · Project forecast as-of: not published · Company code currency only');
-  await expect(page.locator('.scopeband')).toContainText('S001 · EUR');
-  await expect(page.locator('.scopeband')).toContainText('Company code currency · Period 2026-01-01 to 2026-01-31');
+  const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
+  await expect(appliedScope).toContainText('S001');
+  await expect(appliedScope).toContainText('Company currency · EUR');
+  await expect(appliedScope).toContainText('2026-01-01 to 2026-01-31');
 
   const finance = financeRegion(page);
   await expect(finance).toContainText('Synthetic Euro Co · S001 · EUR — Invoiced across all origins');
@@ -211,7 +216,9 @@ test('same-currency companies show common currency, coverage n/N, comparisons an
   await applyHomeScope(page, { codes: ['EU02', 'EU03', 'EU04'] });
 
   const finance = financeRegion(page);
-  await expect(page.locator('.scopeband')).toContainText('EUR · same currency');
+  const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
+  await expect(appliedScope).toContainText('3 companies selected · EU02, EU03, EU04');
+  await expect(appliedScope).toContainText('Company currency · EUR');
   await expect(finance.getByRole('heading', { name: 'Financials', exact: true })).toBeVisible();
   await expect(finance).toContainText('Selected companies · EUR · same currency · separate reported amounts');
   await expect(finance).toContainText('2 of 3 reporting · Partial coverage · Not published: EU04');
@@ -266,7 +273,9 @@ test('different currencies stay separate by ISO chip, never total, compare rates
   await applyHomeScope(page, { codes: ['S001', 'S002', 'S003'] });
 
   const finance = financeRegion(page);
-  await expect(page.locator('.scopeband')).toContainText('2 currencies · amounts kept separate');
+  const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
+  await expect(appliedScope).toContainText('3 companies selected · S001, S002, S003');
+  await expect(appliedScope).toContainText('Company currencies · 2 currencies kept separate');
   await expect(finance.getByRole('heading', { name: 'Financials by currency' })).toBeVisible();
   await expect(finance).toContainText('Select a currency to compare companies on the same scale. Company amounts stay separate.');
   const chips = finance.locator('.jo-moneytabs button');
@@ -369,7 +378,9 @@ test('All companies groups by ISO currency, reveals companies progressively and 
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   const finance = financeRegion(page);
-  await expect(page.locator('.scopeband')).toContainText('5 currencies · amounts kept separate');
+  const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
+  await expect(appliedScope).toContainText('All authorised companies (8)');
+  await expect(appliedScope).toContainText('Company currencies · 5 currencies kept separate');
   await expect(finance.getByRole('heading', { name: 'Financials by currency' })).toBeVisible();
   const chips = finance.locator('.jo-moneytabs button');
   await expect(chips).toHaveText(['EUR 3', 'BHD 2', 'AED 1', 'JPY 1', 'USD 1']);
@@ -448,7 +459,8 @@ test('role-based scope reads only granted companies and refuses a forbidden comp
   const finance = financeRegion(page);
   const chips = finance.locator('.jo-moneytabs button');
   await expect(chips).toHaveText(['BHD 1', 'JPY 1']);
-  await expect(page.locator('.scopeband')).toContainText('2 currencies · amounts kept separate');
+  await expect(page.getByRole('region', { name: 'Applied scope and filters' }))
+    .toContainText('Company currencies · 2 currencies kept separate');
   const table = finance.getByRole('region', { name: 'Company amounts by currency' });
   await expect(chips.nth(1)).toHaveAttribute('aria-pressed', 'true');
   await expect(table.locator('caption')).toContainText('showing JPY companies selected by the ISO currency chip');

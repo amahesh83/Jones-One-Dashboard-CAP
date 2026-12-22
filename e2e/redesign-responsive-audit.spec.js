@@ -279,10 +279,10 @@ test('Overview default, single, multi and All scopes keep layout and scope evide
   await openApp(page);
 
   const scopes = [
-    { name: 'default', apply: null, filterText: 'Not selected', bandText: null },
-    { name: 'single', apply: { companies: ['S001'] }, filterText: 'S001', bandText: 'S001' },
-    { name: 'multi', apply: { companies: ['S002'] }, filterText: 'S001, S002', bandText: '2 currencies · amounts kept separate' },
-    { name: 'all', apply: { all: true }, filterText: 'All companies I can access', bandText: '2 currencies · amounts kept separate' },
+    { name: 'default', apply: null, filterText: 'Not selected' },
+    { name: 'single', apply: { companies: ['S001'] }, filterText: 'S001', scopeText: 'S001', currencyText: 'Company currency ·' },
+    { name: 'multi', apply: { companies: ['S002'] }, filterText: 'S001, S002', scopeText: '2 companies selected · S001, S002', currencyText: 'Company currencies · 2 currencies kept separate' },
+    { name: 'all', apply: { all: true }, filterText: 'All companies I can access', scopeText: 'All authorised companies (2)', currencyText: 'Company currencies · 2 currencies kept separate' },
   ];
 
   for (const scope of scopes) {
@@ -294,8 +294,10 @@ test('Overview default, single, multi and All scopes keep layout and scope evide
     if (scope.name === 'default') {
       await expect(page.getByRole('region', { name: 'Choose a scope' })).toBeVisible();
     } else {
-      await expect(page.locator('.jo-scopeband')).toContainText(scope.bandText);
-      await expect(page.locator('.jo-scopeband')).toContainText('Group EUR unavailable');
+      const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
+      await expect(appliedScope).toContainText(scope.scopeText);
+      await expect(appliedScope).toContainText(scope.currencyText);
+      await expect(appliedScope).toContainText('Group EUR unavailable');
     }
     for (const viewport of VIEWPORTS) {
       await assertLayout(

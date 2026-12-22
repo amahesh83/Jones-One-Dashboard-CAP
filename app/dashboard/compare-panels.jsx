@@ -281,13 +281,13 @@ export function IndicatorCards({
       ? `${supplier.roleSafeLabel} · ${supplier.text}`
       : supplier.reason ?? 'Unavailable',
     detail: supplier.state === 'ready'
-      ? `Top supplier PO count within ${supplier.companyCode}${supplier.currency ? ` in ${supplier.currency}` : ''}, ranked by the service by PO count over every published supplier group for this scope.${supplier.partial ? ' More than 200 groups exist; the top 200 ranked groups were loaded.' : ''} Supplier identity is not joined across companies.`
+      ? `Top supplier PO count within ${supplier.companyCode}${supplier.currency ? ` in ${supplier.currency}` : ''}, ranked by the service by PO count over every published supplier group for this scope.${supplier.partial ? ' The top 200 service-ranked supplier groups were loaded; more groups may exist.' : ''} Supplier identity is not joined across companies.`
       : supplier.reason ?? 'Unavailable',
     action: () => (typeof onOpenSupplier === 'function' ? onOpenSupplier() : goHash('#/report/supplier-po-counts')),
     actionLabel: 'Open supplier PO counts',
   });
   if (cards[3]?.sub && supplier.state === 'ready' && supplier.partial) {
-    cards[3].sub += ' · top 200 ranked supplier groups';
+    cards[3].sub += ' · top 200 ranked supplier groups loaded';
   }
   return (
     <div className="jo-cards" role="group" aria-label="Business indicators">

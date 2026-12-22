@@ -19,4 +19,8 @@ export default `
 .received-drawer-slice { margin-top: 12px; }
 .received-drawer-subheading { margin: var(--s5) 0 var(--s3); color: var(--sub); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
 .received-drawer-subheading:first-child { margin-top: 0; }
+
+/* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */
+.received-page .report-rows-table-wrap, .received-page .people-table-wrap, .received-page .po-overview-table-wrap { position: relative; }
+.received-page { min-width: 0; max-width: 100%; }
 `;

@@ -132,7 +132,7 @@ test('published coverage and groups keep exact amount text, scope and no combine
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText('Synthetic calculation · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/dashboard date range \(none selected\) does not filter this publication/)).toBeVisible();
-  await expect(panel.getByText(/PR and PO documents created in the selected period/)).toBeVisible();
+  await expect(panel.getByText(/PR and PO documents counted separately on the published document-date basis/)).toBeVisible();
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
@@ -152,10 +152,10 @@ test('published coverage and groups keep exact amount text, scope and no combine
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const groupTable = panel.getByRole('region', { name: 'People groups table' });
   for (const name of [
-    'S001 PO BUSINESS EUR 12345678901234567890.123456 1',
-    'S001 PR TECHNICAL EUR 1E-7 1',
-    'S001 PR UNCLASSIFIED JPY 1E+50 1',
-    'S002 PO TECHNICAL USD 12.50 1',
+    /S001.*PO.*BUSINESS.*EUR.*12345678901234567890\.123456.*1$/,
+    /S001.*PR.*TECHNICAL.*EUR.*0\.0000001.*1$/,
+    /S001.*PR.*UNCLASSIFIED.*JPY.*1[0]{50}.*1$/,
+    /S002.*PO.*TECHNICAL.*USD.*12\.50.*1$/,
   ]) await expect(groupTable.getByRole('row', { name })).toBeVisible();
   await expect(groupTable.locator('tbody tr')).toHaveCount(4);
   await expect(groupTable.getByRole('rowheader', { name: 'S001' }).first()).toBeVisible();
@@ -218,7 +218,8 @@ test('a not_available company shows coverage counts only and no class figures', 
   await expect(unavailable).toContainText('not_available');
   await expect(unavailable).toContainText('classification not available');
   await expect(unavailable).toContainText('5');
-  await expect(unavailable).toContainText('Not available');
+  await expect(unavailable).toContainText('No value');
+  await expect(unavailable).toContainText('This is not zero');
   await expect(unavailable).toContainText('creator classification not available: no technical-creator list supplied');
   await expect(panel.getByText(/Classification is not available for S002/)).toBeVisible();
   await expect(panel.getByText(/Only coverage counts are shown for that company/)).toBeVisible();

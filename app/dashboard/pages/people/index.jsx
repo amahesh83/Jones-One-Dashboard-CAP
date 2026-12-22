@@ -6,6 +6,8 @@
 // the response version back to the page before its first request).
 import { ReportFrame } from '../../report-frame.jsx';
 import { ReportRows } from '../../report-rows.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import {
   DEFAULT_PAGE_SIZE,
@@ -20,21 +22,25 @@ import {
   sortOptionsFor,
   toggleSort,
 } from '../../report-rows.js';
-import { UnpublishedState } from '../../report-unpublished.jsx';
-import {
-  classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
-} from '../../service-state.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
+} from '../../service-state.js';
+import { canonicalDecimalText, panelStateForFailure } from '../po-overview/procurement-cf.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/people/';
 const PEOPLE_NOTES = notesFor('people');
+// The shared note still says "created in the selected period"; the supported
+// source basis is the PO document date (EKKO-BEDAT), explicitly not a creation
+// date, so the page states the supported basis and keeps the limitation visible.
+const PEOPLE_DEFINITION = 'PR and PO documents counted separately on the published document-date basis (not a creation date), grouped by company, document kind, creator classification and document currency; business classification figures are a floor and amounts stay in the document currency.';
 const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'reason'];
 const GROUP_SELECT = ['version', 'company_code', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
 
 const COVERAGE_FIELDS = [
   { key: 'company_code', label: 'Company' },
-  { key: 'date_from', label: 'Period' },
+  { key: 'date_from', label: 'Period', render: (row) => periodText(row) },
   { key: 'state', label: 'State' },
   { key: 'documents', label: 'Documents', amount: true },
   { key: 'unclassified_documents', label: 'Unclassified documents', amount: true },
@@ -47,7 +53,7 @@ const GROUP_FIELDS = [
   { key: 'classification', label: 'Classification' },
   { key: 'currency_code', label: 'Currency' },
   { key: 'amount_text', label: 'Amount (document currency)', amount: true },
-  { key: 'documents', label: 'Documents', amount: true },
+  { key: 'documents', label: 'Documents', amount: true, render: (row) => <ReportNumber value={row.documents === null || row.documents === undefined ? null : String(row.documents)} role="count" company={row.company_code} label="Documents" /> },
 ];
 
 // Server-side sort allow-lists: real OData fields only, with the old default order kept as
@@ -95,10 +101,6 @@ function stateText(row) {
   return row.state === 'available' ? state : `${state} · classification not available`;
 }
 
-function amountText(value) {
-  return value === null || value === undefined ? 'Not available' : String(value);
-}
-
 function countTextFor(info, paged) {
   if (info.totalKnown) {
     if (info.total === 0) return '0 rows in this selection.';
@@ -117,8 +119,14 @@ function coverageCell(row, key) {
     case 'company_code': return valueText(row.company_code);
     case 'date_from': return periodText(row);
     case 'state': return stateText(row);
-    case 'documents': return valueText(row.documents);
-    case 'unclassified_documents': return valueText(row.unclassified_documents);
+    case 'documents':
+      return row.documents === null || row.documents === undefined
+        ? <ReportNumber value={null} role="count" company={row.company_code} label="Documents" />
+        : <ReportNumber value={String(row.documents)} role="count" company={row.company_code} label="Documents" />;
+    case 'unclassified_documents':
+      return row.unclassified_documents === null || row.unclassified_documents === undefined
+        ? <ReportNumber value={null} role="count" company={row.company_code} label="Unclassified documents" />
+        : <ReportNumber value={String(row.unclassified_documents)} role="count" company={row.company_code} label="Unclassified documents" />;
     case 'reason': return row.reason ? String(row.reason) : '—';
     default: return valueText(row[key]);
   }
@@ -209,20 +217,23 @@ function CoverageRows({
           </table>
         </div>
       )}
-      {status === 'loading' && <p role="status" className="people-status">Loading coverage rows…</p>}
+      {status === 'loading' && <ReportStatePanel state="loading" skeleton="table" />}
       {status === 'error' && (
-        <p role="alert" className="report-rows-error">
-          {errorText}{' '}
-          {versionChanged && onRefreshReport
-            ? <button type="button" className="linkish" onClick={onRefreshReport}>Refresh report</button>
-            : <button type="button" className="linkish" onClick={onRetry}>Retry coverage</button>}
-        </p>
+        <ReportStatePanel
+          state="error"
+          title={versionChanged ? 'Version changed' : 'Could not load coverage'}
+          reason={errorText}
+          onRetry={versionChanged && onRefreshReport
+            ? onRefreshReport
+            : onRetry}
+          retryLabel={versionChanged && onRefreshReport ? 'Refresh report' : 'Retry coverage'}
+        />
       )}
       {status === 'ready' && (
         <p className="report-rows-count" role="status">{countTextFor(info, true)}</p>
       )}
       {status === 'ready' && rows.length === 0 && (
-        <p role="status" className="people-status">No coverage rows were returned for this company scope. Publication state is unknown.</p>
+        <ReportStatePanel state="empty" title="No coverage rows" reason="No coverage rows were returned for this company scope. Publication state is unknown." />
       )}
       {status === 'ready' && rows.length > 0 && (
         <div className="report-rows-pager">
@@ -278,8 +289,20 @@ function groupColumns(onVersion) {
     if (column.key === 'company_code') {
       return { ...column, render: (row) => <GroupCompanyCell row={row} onVersion={onVersion} /> };
     }
+    if (column.typed) return column;
     if (column.key === 'amount_text') {
-      return { ...column, render: (row) => amountText(row.amount_text) };
+      return {
+        ...column,
+        render: (row) => (
+          <ReportNumber
+            value={row.amount_text === null || row.amount_text === undefined ? null : canonicalDecimalText(String(row.amount_text))}
+            role="amount"
+            iso={row.currency_code}
+            company={row.company_code}
+            label="Document currency amount"
+          />
+        ),
+      };
     }
     return { ...column, render: (row) => valueText(row[column.key]) };
   });
@@ -376,28 +399,24 @@ function Page({ view }) {
     ? coverageState
     : { key: coverageUrl, status: 'loading', rows: [], total: null, more: false, error: null };
   const initialError = !loaded ? activeCoverage.error : null;
-  const versionChanged = isVersionConflict(initialError);
-  const initialFailureKind = initialError ? classifyServiceFailure(initialError) : null;
-  const companyScope = view.companies === 'all' ? 'all accessible companies' : String(view.companies).split(',').join(', ');
-  const status = isUnpublishedFailure(initialError) ? (
-    <UnpublishedState
-      service="People"
-      companies={companyScope}
-      error={initialError}
-      detail={`People has no active publication for this company scope. Missing publication is not an empty result and does not mean zero.`}
+  const failurePanel = initialError
+    ? panelStateForFailure(initialError, {
+      subject: 'People',
+      versionMessage: 'The publication version changed while this report was loading. Previous values are withheld.',
+      retryLabel: 'Refresh report',
+    })
+    : null;
+  const status = failurePanel ? (
+    <ReportStatePanel
+      state={failurePanel.state}
+      title={failurePanel.title}
+      reason={failurePanel.reason}
+      onRetry={failurePanel.state === 'error' ? refreshReport : undefined}
+      retryLabel={failurePanel.retryLabel}
+      skeleton="panel"
     />
-  ) : initialError && (
-    <p role="alert" className="people-error">
-      {versionChanged ? 'The publication version changed while this report was loading. Previous values are withheld. '
-        : `${failureMessageFor(initialError, 'People')} `}
-      {versionChanged
-        ? <button type="button" onClick={() => refreshReport()}>Refresh report</button>
-        : initialFailureKind !== 'access-denied' && initialFailureKind !== 'sign-in'
-          ? <button type="button" onClick={() => refreshReport()}>Retry report</button>
-          : null}
-    </p>
-  );
-  const loading = !loaded && !initialError ? <p role="status" className="people-status">Checking People aggregates…</p> : null;
+  ) : null;
+  const loading = !loaded && !initialError ? <ReportStatePanel state="loading" skeleton="table" /> : null;
   // Coverage is server-paged, so this warning names only the unavailable
   // companies visible on the current Coverage page, not the whole scope.
   const unavailable = activeCoverage.status === 'ready'
@@ -466,8 +485,7 @@ function Page({ view }) {
     <>
       <p className="people-note" role="note">
         <span className="people-synthetic">Synthetic calculation · not reconciled or certified to SAP</span>
-        {' '}PR and PO documents are grouped by company, document kind, creator classification and document currency.
-        Business classification figures are a floor; amounts stay in the document currency.
+        {' '}PR and PO documents are counted separately by document kind and never added into one count. Creator classifications are technical, business and unclassified: business is a floor, unmatched creators stay unclassified, and unknowns remain visible. Amounts stay in the document currency and are never converted or summed here. Date basis: PO activity uses PO document dates (EKKO-BEDAT), not a creation date; PR activity and creator detail beyond PO headers are not published in this scope. Privacy: no creator IDs or names are requested or shown; purchasing-group breakdown is not published by the People service in this scope, so none is shown or inferred; and no individual performance ranking is shown or inferred.
       </p>
       {status}
       {loading}
@@ -501,13 +519,16 @@ function Page({ view }) {
       {status}
       {loading}
       {loaded && <>
-        <p className="people-legend">Amounts are shown exactly as published in the document currency. Rows are not rounded, converted, or summed across rows or currencies; no combined total is shown. Business classification figures are a floor: creators the identity map does not name as a person stay unclassified and are not counted in business.</p>
         {groupVersionError && (
-          <p role="alert" className="people-error">
-            The publication version changed while this report was loading. Previous values are withheld.{' '}
-            <button type="button" onClick={refreshReport}>Refresh report</button>
-          </p>
+          <ReportStatePanel
+            state="error"
+            title="Version changed"
+            reason="The publication version changed while this report was loading. Previous values are withheld."
+            onRetry={refreshReport}
+            retryLabel="Refresh report"
+          />
         )}
+        <p className="people-legend">Amounts are shown exactly as published in the document currency. Rows are not rounded, converted, or summed across rows or currencies; no combined total is shown. Business classification figures are a floor: creators the identity map does not name as a person stay unclassified and are not counted in business. PR and PO document counts stay separate by document kind. Purchasing-group breakdown is not published by the People service in this scope, so none is shown or inferred; creator IDs and names are not requested or displayed, and no individual performance ranking is offered.</p>
         <ReportRows
           ariaLabel="People groups rows"
           heading={null}
@@ -578,10 +599,10 @@ function Page({ view }) {
       <ReportFrame
         ariaLabel="People report"
         eyebrow="Procurement / report"
-        definition={PEOPLE_NOTES.definition}
+        definition={PEOPLE_DEFINITION}
         question="Who is creating the orders?"
         calculation={calculationLines(PEOPLE_NOTES)}
-        scopeBar={<AppliedScope view={view} version={version} loaded={loaded} />}
+        scopeBar={failurePanel?.state === 'denied' ? null : <AppliedScope view={view} version={version} loaded={loaded} />}
         headline={headline}
         tab={tab}
         onTabChange={setTab}

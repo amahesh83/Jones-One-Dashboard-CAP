@@ -732,6 +732,35 @@ test('real-source DPC refuses a gross difference of one minor unit and leaves th
   assert.equal(await activeVersion(db, 'down-payment-chains'), 1, 'the active version did not move');
 });
 
+test('real-source DPC refuses an identity-break adjusted gross mismatch when raw gross lines reconcile, and leaves the active version alone', async (t) => {
+  const db = await database(t);
+  const good = await loadSynthetic(db, 'down-payments');
+  await realSource(db, good);
+  const published = await dpcJob.run(db, good, jobControls(source_counts, reconciledFi), jobCtx(db, good));
+  await publishDpc(db, published.version);
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1);
+
+  const bad = await loadSynthetic(db, 'down-payments');
+  // Chain 11 stays healthy with zero gross for its K and J segments, so the raw gross ledger is zero for both accounts.
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_GROSS: '0.00' }).where({
+    load_id: bad, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DPCPT: 'G', SP_GL_IND: 'K',
+  }));
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_GROSS: '0.00' }).where({
+    load_id: bad, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DPCPT: 'F', SP_GL_IND: 'J',
+  }));
+  // Break chain 10 (certified 900 != awaiting 0 + released 1000): it is zeroed and its J gross 61.73 is listed.
+  await db.run(cds.ql.UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '900.00' }).where({
+    load_id: bad, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001', DPNRS: '0001',
+  }));
+  await realSource(db, bad);
+  const zeroK = { BUKRS: 'S003', CURRENCY: 'EUR', POSTING_KEY: '39', SP_GL_IND: 'K', SHKZG: 'H', AMT_DOCCUR_NET: '0.00' };
+  const zeroJ = { ...zeroK, SP_GL_IND: 'J' };
+  await assert.rejects(dpcJob.run(db, bad, jobControls(source_counts, [zeroK, zeroJ]), jobCtx(db, bad)),
+    /DPC gross FI totals differ for: S003\/EUR\/retention_held \(J\)/);
+  assert.equal((await versionsFor(db, bad)).length, 0, 'nothing is staged for the refused load');
+  assert.equal(await activeVersion(db, 'down-payment-chains'), 1, 'the active version did not move');
+});
+
 test('a missing gross on an eligible K or J segment is an error, never zero', () => {
   for (const measureCode of ['G', 'F']) {
     const data = activityInputs();

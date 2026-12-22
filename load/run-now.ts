@@ -232,10 +232,9 @@ export const JOBS: Job[] = [
       const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));
       // The publication gate certifies the gross bridge only. The dashboard measures stay net; a net difference
       // against the gross FI control is a basis difference, recorded as an uncertified diagnostic, never a refusal.
-      const grossDiffering = calculated.groups.filter((g) => g.gross_reconciliation.verdict === 'mismatch')
-        .flatMap((g) => (['awaiting_release', 'retention_held'] as const)
-          .filter((account) => g.gross_reconciliation[account].verdict === 'mismatch')
-          .map((account) => `${g.company}/${g.currency}/${account} (${account === 'awaiting_release' ? 'K' : 'J'})`));
+      const grossDiffering = calculated.gross_adjusted_controls
+        .filter((row) => row.verdict === 'mismatch')
+        .map((row) => `${row.company}/${row.currency}/${row.account} (${row.account === 'awaiting_release' ? 'K' : 'J'})`);
       const netUncertified = calculated.groups.filter((g) => g.reconciliation.verdict !== 'reconciled'
         && g.gross_reconciliation.verdict === 'reconciled');
       if (netUncertified.length) {

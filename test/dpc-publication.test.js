@@ -4,7 +4,7 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { JOBS } from '../load/run-now.ts';
-import { buildDpc } from '../srv/core-dpc.ts';
+import { buildDpc, canonicalDpcSegment } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { calculateDownPaymentChains, DPC_CARD_TEXT } from '../srv/measures/downPaymentChains.ts';
@@ -115,6 +115,28 @@ test('DPC RAW amounts are shifted by TCURX before exact calculation', async (t) 
   const result = await buildDpc(db, load_id, { windows, source_counts, fi_controls: [] });
   assert.equal(result.groups[0].currency, 'JPY');
   assert.equal(result.groups[0].certified_period, '200000');
+});
+
+test('DPC canonicalizes gross with the same TCURX shift as net and keeps a missing gross missing', async (t) => {
+  const db = await database(t);
+  const load_id = await loadSynthetic(db, 'down-payments');
+  const [bhd] = await db.run(cds.ql.SELECT.from('jod.raw.TCURX').where({ load_id, CURRKEY: 'BHD' }));
+  assert.equal(Number(bhd.CURRDEC), 3, 'BHD is the existing three-decimal test currency');
+  const [segment] = await db.run(cds.ql.SELECT.from('jod.raw.SAPPCE_TDPC21').where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001', DPNRS: '0002',
+  }));
+  assert.equal(segment.AMT_DOCCUR_GROSS, '1234.56');
+  const context = (field) => ({ company_code: 'S003', table_name: 'SAPPCE_TDPC21', field_name: field,
+    document: '0000000001', item: '0002' });
+  const canonical = canonicalDpcSegment(segment, Number(bhd.CURRDEC), context);
+  assert.equal(canonical.AMT_DOCCUR_NET, '100.000');
+  assert.equal(canonical.AMT_DOCCUR_GROSS, '123.456');
+
+  const [certified] = await db.run(cds.ql.SELECT.from('jod.raw.SAPPCE_TDPC21').where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001', DPNRS: '0001',
+  }));
+  const missing = canonicalDpcSegment(certified, Number(bhd.CURRDEC), (field) => ({ ...context(field), item: '0001' }));
+  assert.equal(missing.AMT_DOCCUR_GROSS, null, 'missing gross stays missing, never 0');
 });
 
 test('DPC keeps parked NULL amounts excluded and still refuses selected NULL amounts', async (t) => {

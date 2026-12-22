@@ -117,6 +117,14 @@ retained here.
 
 ## Later measures
 
+### Down-payment chains (DPC) — `/SAPPCE/TDPC21`
+
+| Table-field | System, client | Proves | Evidence |
+|---|---|---|---|
+| `SAPPCE_TDPC21.AMT_DOCCUR_GROSS` | TST 300 | exists; meaning: “Gross Amount in Document Currency”, a separate field from `AMT_DOCCUR_NET` | `/SAPPCE/TDPC21`, TST client 300, metadata export 2026-12-21 (metadata only; no business rows or document keys recorded) |
+
+Gross must never be substituted by net, zero or a VAT percentage.
+
 Add rows when each measure starts. Remaining evidence gaps include QAS verification and measure
 use for payment clearing fields, the EKBE receipt-to-EKET schedule-line relationship, live exchange
 rate configuration and measure-specific rate dates, DPC amount reconciliation and TDPC22

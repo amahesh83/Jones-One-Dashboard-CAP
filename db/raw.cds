@@ -166,4 +166,5 @@ entity SAPPCE_TDPC21 : Loaded {
   key MANDT : String(3); key BUKRS : String(4); key DPCNR : String(10); key DCPNR : String(10); key DPNRB : String(4);
   key DPNRS : String(4);
   DPCPT : String(1); SHKZG : String(1); SP_GL_IND : String(1); CURRENCY : String(5); AMT_DOCCUR_NET : Amount;
+  AMT_DOCCUR_GROSS : Amount;
 }

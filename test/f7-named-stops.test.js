@@ -149,6 +149,38 @@ test('core-dpc: a blank selected segment amount stops; a parked segment amount i
   assert.ok(Array.isArray(built.groups), 'the parked blank is skipped, not refused');
 });
 
+test('core-dpc: a blank gross on an eligible K or J segment is a named STOP naming SAPPCE_TDPC21/AMT_DOCCUR_GROSS', async (t) => {
+  for (const [label, where] of [
+    ['K', { DPCNR: '10', DCPNR: '0000000001', DPNRS: '0002' }],
+    ['J', { DPCNR: '10', DCPNR: '0000000002', DPNRS: '0003' }],
+  ]) {
+    const { db, load_id } = await scenario(t, 'down-payments');
+    await db.run(UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_GROSS: null })
+      .where({ load_id, MANDT: '300', BUKRS: 'S003', DPNRB: '0001', ...where }));
+    const problem = await problemOf(buildDpc(db, load_id, { ...dpcInputs, fi_controls: [] }));
+    assert.equal(problem.code, 'blank_amount_text', label);
+    oneRecord(problem, {
+      company_code: 'S003', table_name: 'SAPPCE_TDPC21', field_name: 'AMT_DOCCUR_GROSS',
+      document: where.DCPNR, item: where.DPNRS, currency_document: 'EUR', value: 'blank',
+    });
+  }
+});
+
+test('core-dpc: a parked or excluded segment with blank gross does not stop', async (t) => {
+  const { db, load_id } = await scenario(t, 'down-payments');
+  // Status 2 parked, a rule-excluded segment and a certified segment (gross is not required for any of them).
+  await db.run(UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_GROSS: null }).where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DCPNR: '0000000005', DPNRB: '0001', DPNRS: '0001',
+  }));
+  await db.run(UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_GROSS: null })
+    .where({ load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '10', DCPNR: '0000000001', DPNRB: '0001', DPNRS: '0001' }));
+  await db.run(UPDATE('jod.raw.SAPPCE_TDPC21').set({ DPCPT: 'X', AMT_DOCCUR_GROSS: null }).where({
+    load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '11', DCPNR: '0000000003', DPNRB: '0001', DPNRS: '0002',
+  }));
+  const built = await buildDpc(db, load_id, { ...dpcInputs, fi_controls: [] });
+  assert.ok(Array.isArray(built.groups), 'blank gross on parked, excluded and non-gross segments is skipped');
+});
+
 test('core-invoiced: raw amounts are prevalidated, and a null tax keeps its SAP default of zero', async (t) => {
   const { db, load_id } = await scenario(t, 'invoiced');
   // A null tax is the one null-only default kept: the build succeeds, the line is counted.

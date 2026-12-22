@@ -26,6 +26,18 @@ const json = (value: unknown, width: number, field: string): string => {
   if (Buffer.byteLength(result, 'utf8') > width) throw new Error(`DPC ${field} exceeds storage width`);
   return result;
 };
+const grossRequired = (measure: string | undefined): boolean =>
+  measure === 'awaiting_release' || measure === 'retention_held';
+/** Converts one counted segment with the TCURX shift: net always, and gross only where it is present. */
+export function canonicalDpcSegment(row: any, precision: number, context: (field: string) => any): any {
+  const net = shiftDecimal(parseRawAmount(row.AMT_DOCCUR_NET, context('AMT_DOCCUR_NET')), 2 - precision);
+  const canonical: any = { ...row, AMT_DOCCUR_NET: toFixedDecimal(net, precision), AMT_DOCCUR_GROSS: row.AMT_DOCCUR_GROSS ?? null };
+  if (!sapBlank(row.AMT_DOCCUR_GROSS)) {
+    const gross = shiftDecimal(parseRawAmount(row.AMT_DOCCUR_GROSS, context('AMT_DOCCUR_GROSS')), 2 - precision);
+    canonical.AMT_DOCCUR_GROSS = toFixedDecimal(gross, precision);
+  }
+  return canonical;
+}
 
 function validateWindows(windows: DpcWindow): void {
   const { period, running_total: running } = windows;
@@ -138,13 +150,15 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
     // A blank or malformed amount on a selected (counted) segment is a named STOP; a parked or
     // otherwise excluded segment is never parsed (§12 D1: parked stays excluded).
     parseRawAmount(row.AMT_DOCCUR_NET, { ...segmentCtx(row, 'AMT_DOCCUR_NET'), currency_document: currency });
+    if (grossRequired(measure)) {
+      parseRawAmount(row.AMT_DOCCUR_GROSS, { ...segmentCtx(row, 'AMT_DOCCUR_GROSS'), currency_document: currency });
+    }
     countedRows.add(segmentKey(row));
   }
   const canonicalSegments = segments.map((row) => {
     if (!countedRows.has(segmentKey(row))) return row;
     const precision = placesOf(String(row.CURRENCY).trim(), segmentCtx(row, 'CURRENCY'));
-    const amount = shiftDecimal(parseRawAmount(row.AMT_DOCCUR_NET, segmentCtx(row, 'AMT_DOCCUR_NET')), 2 - precision);
-    return { ...row, AMT_DOCCUR_NET: toFixedDecimal(amount, precision) };
+    return canonicalDpcSegment(row, precision, (field) => segmentCtx(row, field));
   });
   let result: ReturnType<typeof calculateDownPaymentChains>;
   try {

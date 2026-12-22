@@ -62,6 +62,7 @@
 //         props) identifies the signed-in user and workspace. Both are needed
 //         to persist under jod-number-format:v1:<workspace>:<user>; without
 //         them Save applies in the tab only and never stores a shared key.
+//         No hostname or window location fallback is used for workspace scope.
 //       numberPreferences: optional applied preferences object (controlled).
 //         When omitted the component reads the scoped versioned payload
 //         (migrating legacy jod-amount-mode once) and keeps its own applied
@@ -71,9 +72,13 @@
 //         preferences. Save also writes storage (when scoped) and calls
 //         notifyNumberPreferencesChanged so subscribed screens update without
 //         refetching; other tabs receive the normal storage event.
-//     Draft preview changes immediately; Cancel/Escape restores applied;
+//     Draft preview changes immediately; Cancel/Escape restores applied
+//     (Escape inside a native select closes its list without cancelling);
 //     Reset shows defaults pending Save. Existing theme/menu/header/amount/
 //     chart/density preferences above stay unchanged.
+//     Integration follow-up (integration lane): wire main.jsx to read and
+//     subscribe to these preferences and pass numberPreferencesScope; that
+//     subscriber wiring is not part of this screen slice yet.
 //
 // The page owns the single <h1>Settings</h1>: the shell settings branch no
 // longer renders its own heading, and on settings routes the shell scope
@@ -89,8 +94,8 @@ import {
 import { DECIMAL_PLACE_OPTIONS, numberFormatPreview } from './number-format.js';
 import {
   NUMBER_PREFERENCES_DEFAULTS, inspectNumberPreferences, normalizeNumberPreferences,
-  normalizeNumberScope, numberPreferencesFromStorageEvent, saveNumberPreferences,
-  subscribeNumberPreferences,
+  numberPreferencesFromStorageEvent, resolveNumberPreferenceScope, saveNumberPreferences,
+  shouldCancelNumberDraftOnEscape, subscribeNumberPreferences,
 } from './preferences.js';
 import styles from './settings-styles.js';
 
@@ -435,20 +440,6 @@ function NotificationsSection() {
 
 // --- Numbers & Currency (Preferences -> Appearance) -------------------------
 
-function resolveNumberPreferenceScope(scope, userKey, workspaceKey) {
-  let host = 'local';
-  try {
-    if (typeof window !== 'undefined' && window.location?.hostname) host = window.location.hostname;
-  } catch {
-    // Keep the local workspace token when the host cannot be read.
-  }
-  const explicit = scope && typeof scope === 'object' ? scope : {};
-  return normalizeNumberScope({
-    user: explicit.user ?? explicit.userKey ?? userKey,
-    workspace: explicit.workspace ?? explicit.workspaceKey ?? workspaceKey ?? host,
-  });
-}
-
 function NumbersCurrencyCard({
   appliedProp, scopeProp, userKey, workspaceKey, onChange,
 }) {
@@ -538,7 +529,7 @@ function NumbersCurrencyCard({
   };
 
   const onKeyDown = (event) => {
-    if (event.key !== 'Escape' || !dirty) return;
+    if (!shouldCancelNumberDraftOnEscape(event, dirty)) return;
     event.preventDefault();
     event.stopPropagation();
     cancel();

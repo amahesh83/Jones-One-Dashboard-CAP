@@ -2,15 +2,19 @@
 // legacy migration, corrupt/blocked storage fallback, per-user/workspace
 // isolation, live save notifications and preservation of existing preferences.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   NUMBER_PREFERENCES_DEFAULTS, NUMBER_PREFERENCES_VERSION, clearNumberPreferences,
   inspectNumberPreferences, migrateNumberPreferences, normalizeNumberPreferences,
   normalizeNumberScope, notifyNumberPreferencesChanged, numberPreferencesFromStorageEvent,
   numberPreferencesStorageKey, readLegacyNumberPreferences, readNumberPreferences,
-  readPreferences, saveNumberPreferences, serializeNumberPreferences,
-  subscribeNumberPreferences, writeNumberPreferences, writePreference,
+  readPreferences, resolveNumberPreferenceScope, saveNumberPreferences,
+  serializeNumberPreferences, shouldCancelNumberDraftOnEscape, subscribeNumberPreferences,
+  writeNumberPreferences, writePreference,
 } from '../app/dashboard/preferences.js';
+
+const SETTINGS_SOURCE = readFileSync(new URL('../app/dashboard/settings.jsx', import.meta.url), 'utf8');
 
 const ALICE = Object.freeze({ user: 'alice@example.test', workspace: 'jod-dev.example.test' });
 const BOB = Object.freeze({ user: 'bob@example.test', workspace: 'jod-dev.example.test' });
@@ -270,6 +274,63 @@ test('save notifies mounted subscribers once and survives blocked storage or fai
   notifyNumberPreferencesChanged(FULL);
   assert.equal(events.length, 3);
   assert.equal(subscribeNumberPreferences('not a function') instanceof Function, true);
+});
+
+test('scope uses only explicit user/workspace tokens; hostname is never a fallback', () => {
+  const storage = memoryStorage();
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', {
+    value: { hostname: 'jod-dev.example.test' }, configurable: true, writable: true,
+  });
+  try {
+    assert.equal(resolveNumberPreferenceScope(null, 'alice'), null);
+    assert.equal(resolveNumberPreferenceScope({ user: 'alice' }), null);
+    assert.equal(resolveNumberPreferenceScope({ user: 'alice', workspace: '' }, 'alice', ''), null);
+    assert.equal(resolveNumberPreferenceScope({ workspace: 'site' }), null);
+    const scope = resolveNumberPreferenceScope(null, 'alice');
+    assert.equal(numberPreferencesStorageKey(scope), null);
+    assert.equal(inspectNumberPreferences(storage, scope).status, 'unscoped');
+    assert.deepEqual(writeNumberPreferences(storage, FULL, scope), {
+      written: false, preferences: FULL, reason: 'unscoped',
+    });
+    assert.equal(saveNumberPreferences(storage, FULL, scope).written, false);
+    assert.equal(storage.keys().length, 0);
+    assert.deepEqual(resolveNumberPreferenceScope({ user: 'alice', workspace: 'site' }),
+      { user: 'alice', workspace: 'site' });
+    assert.deepEqual(resolveNumberPreferenceScope(null, 'alice', 'site'),
+      { user: 'alice', workspace: 'site' });
+    assert.equal(/function resolveNumberPreferenceScope/.test(SETTINGS_SOURCE), false);
+    assert.match(SETTINGS_SOURCE, /resolveNumberPreferenceScope/);
+    assert.equal(/workspaceKey\s*\?\?\s*host/.test(SETTINGS_SOURCE), false);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'location', descriptor);
+    else delete globalThis.location;
+  }
+});
+
+test('Escape cancels drafts except inside a native select', () => {
+  assert.equal(shouldCancelNumberDraftOnEscape(
+    { key: 'Escape', target: { tagName: 'SELECT' } }, true,
+  ), false);
+  assert.equal(shouldCancelNumberDraftOnEscape(
+    { key: 'Escape', target: { tagName: 'select' } }, true,
+  ), false);
+  assert.equal(shouldCancelNumberDraftOnEscape(
+    { key: 'Escape', target: { tagName: 'INPUT' } }, true,
+  ), true);
+  assert.equal(shouldCancelNumberDraftOnEscape(
+    { key: 'Escape', target: { tagName: 'BUTTON' } }, true,
+  ), true);
+  assert.equal(shouldCancelNumberDraftOnEscape({ key: 'Escape' }, true), true);
+  assert.equal(shouldCancelNumberDraftOnEscape(
+    { key: 'Escape', target: { tagName: 'DIV' } }, false,
+  ), false);
+  assert.equal(shouldCancelNumberDraftOnEscape(
+    { key: 'Enter', target: { tagName: 'INPUT' } }, true,
+  ), false);
+  assert.equal(shouldCancelNumberDraftOnEscape(null, true), false);
+  assert.match(SETTINGS_SOURCE, /shouldCancelNumberDraftOnEscape\(event, dirty\)/);
+  assert.match(SETTINGS_SOURCE, /onKeyDown=\{onKeyDown\}/);
 });
 
 test('serialized payload is rebuilt with only approved fields', () => {

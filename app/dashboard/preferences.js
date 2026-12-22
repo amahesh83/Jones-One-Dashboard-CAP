@@ -124,6 +124,11 @@ export function applyPreferencesToDocument(doc, preferences) {
 //     untouched. When the versioned payload is missing, a valid legacy
 //     jod-amount-mode (compact/exact) seeds the display choice once; the
 //     legacy jod-chart-mode value is reported for callers and remains valid.
+//   * Integration follow-up (owned by the integration lane): main.jsx has not
+//     yet been wired to read/subscribe to these preferences or to pass
+//     numberPreferencesScope, and report screens keep their existing format
+//     paths until it is. The integration caller must supply the signed-in
+//     user and workspace tokens explicitly; no hostname fallback is used.
 // No amounts, rows, names, keys, tokens or other business data are stored here.
 
 export const NUMBER_PREFERENCES_VERSION = 1;
@@ -165,6 +170,26 @@ export function numberPreferencesStorageKey(scope, fallback = {}) {
   if (!normalized) return null;
   return `${NUMBER_PREFERENCES_KEY_PREFIX}:v${NUMBER_PREFERENCES_VERSION}`
     + `:${encodeURIComponent(normalized.workspace)}:${encodeURIComponent(normalized.user)}`;
+}
+
+// Resolve the Settings Numbers & Currency scope from explicitly supplied
+// tokens only. There is deliberately no hostname/location fallback: an absent
+// workspace token stays unscoped, so Save applies in-tab only and writes no
+// shared key.
+export function resolveNumberPreferenceScope(scope, userKey, workspaceKey) {
+  const explicit = scope && typeof scope === 'object' ? scope : {};
+  return normalizeNumberScope({
+    user: explicit.user ?? explicit.userKey ?? userKey,
+    workspace: explicit.workspace ?? explicit.workspaceKey ?? workspaceKey,
+  });
+}
+
+// Escape cancels the draft except inside an open native select, where Escape
+// closes the option list rather than discarding the whole preferences draft.
+export function shouldCancelNumberDraftOnEscape(event, dirty) {
+  if (!dirty || !event || event.key !== 'Escape') return false;
+  const tagName = event.target?.tagName;
+  return !(typeof tagName === 'string' && tagName.toUpperCase() === 'SELECT');
 }
 
 function normalizeGroupingValue(value) {

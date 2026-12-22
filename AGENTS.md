@@ -67,6 +67,17 @@ Merge with a merge commit pinned to the head: `gh pr merge <n> --merge --match-h
 Never squash, never force-push, never bypass branch protection. Ask the owner before closing a
 PR or removing a feature, and list what the removal loses.
 
+A branch does not have to be up to date with `main` to merge (owner, 2026-12-22); catch up to
+resolve a conflict.
+
+**Auto-merge** is allowed (owner, 2026-12-22), as a way for the approving reviewer to merge.
+GitHub requires no approvals on `main`, so auto-merge would merge an unreviewed PR as soon as
+`verify` is green. Turn it on only after an independent `APPROVE` for that exact head, when
+conditions 1 and 3 hold: `gh pr merge <n> --auto --merge --match-head-commit <sha>`.
+A new commit does **not** turn auto-merge off when the pusher has write access, so whoever
+pushes to a PR, a catch-up included, turns it off **first**: `gh pr merge <n> --disable-auto`.
+Turn it off too if the verdict changes or an owner question opens.
+
 ## Numbers
 
 - A measure is built from its rule sheet in `docs/measures/`. Synthetic work may start before
@@ -117,7 +128,7 @@ reviews and merges its own PRs by the rules in this file.
 - Keep going from `docs/build-plan.md`. While a PR waits for a review, start the next step in your lane.
   When your lane has nothing left, say so once in a PR comment and take free work only as listed in your prompt.
 - The project manager is one session on a timer. It reads GitHub and the plan, finds stalled work
-  (a PR waiting for a review or behind `main`, a unit with nothing in progress, a missed hand-off),
+  (a PR waiting for a review or in conflict with `main`, a unit with nothing in progress, a missed hand-off),
   nudges the unit, and may run a missing review as a tracked job and post that reviewer's verdict
   unchanged. It tells the owner only about owner-only steps, decisions only the owner can make, and
   exhausted usage. It does not build, merge, or change the plan's scope.

@@ -5,6 +5,7 @@ import Catalogue from './rules/Catalogue.jsx';
 import {
   display, editorIdFor, isSettingNotEditable, mergeSettings, QUARANTINE_NOTICE,
 } from './rules/rules-client.js';
+import { consumeSettingHandoff } from '../admin-rules/handoff.js';
 import { actionWithCsrf } from '../../api.js';
 
 const SETTINGS_URL = 'odata/v4/settings/list()';
@@ -104,6 +105,13 @@ function Page() {
   const catalogue = useRuleCatalogue();
   const [actionNotice, setActionNotice] = useState(null);
   const [actionRefusal, setActionRefusal] = useState(null);
+  // One-use, validated handoff from the rules catalogue. The ID never enters
+  // the URL; it is consumed once on mount and only used to reveal a control
+  // that is already rendered and editable by the server response.
+  const [handoffId] = useState(() => consumeSettingHandoff());
+  const [handoffNotice, setHandoffNotice] = useState(null);
+  const handoffDone = useRef(false);
+  const handoffNoticeRef = useRef(null);
   const refreshButton = useRef(null);
   const focusSetting = useRef(null);
   useEffect(() => {
@@ -117,6 +125,31 @@ function Page() {
     catalogueLoaded: Array.isArray(catalogue.rows) && !catalogue.error,
     catalogueError: catalogue.error,
   }), [settings.rows, catalogue.rows, catalogue.error]);
+
+  // Reveal and focus the handed-off setting after its list and catalogue have
+  // loaded. Read-only or missing settings explain the state and focus stays on
+  // the notice; no save, reset or submit is ever triggered here.
+  useEffect(() => {
+    if (!handoffId || handoffDone.current) return;
+    if (settings.rows === null || catalogue.loading) return;
+    handoffDone.current = true;
+    const row = mergedRows.find((setting) => setting.name === handoffId);
+    const controlId = editorIdFor(handoffId);
+    const target = globalThis.document.getElementById(controlId);
+    const usable = Boolean(row && row.editable === true && target && !target.disabled
+      && target.getClientRects().length > 0);
+    if (usable) {
+      target.scrollIntoView?.({ block: 'center' });
+      target.focus();
+      setHandoffNotice(null);
+      return;
+    }
+    const message = row
+      ? 'That setting is read-only, so no edit field was opened. Its value is shown read-only here.'
+      : 'That setting is not available in Admin Settings. No edit field was opened.';
+    setHandoffNotice(message);
+    requestAnimationFrame(() => handoffNoticeRef.current?.focus?.());
+  }, [handoffId, settings.rows, catalogue.loading, mergedRows]);
 
   const refreshSettings = async () => {
     try {
@@ -196,6 +229,16 @@ function Page() {
           Rule details could not be loaded, so effective timing and consumer details may be unavailable. {catalogue.error.message}.{' '}
           <button type="button" className="btn" onClick={refreshCatalogue}>Retry rule details</button>
         </p>}
+        {handoffNotice && (
+          <p
+            ref={handoffNoticeRef}
+            tabIndex={-1}
+            role="status"
+            className="admin-settings-handoff-notice"
+          >
+            {handoffNotice}
+          </p>
+        )}
         {actionNotice && (
           <div className="admin-settings-notice" role="status">
             <span className="admin-settings-action-notice">{actionNotice}</span>

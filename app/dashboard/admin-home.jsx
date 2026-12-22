@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import {
   adminHomeCards, adminHomeSearchPlaceholder, normalizeAdminSearch, searchAdminHome, stepSearchIndex,
 } from './admin-home.js';
+import { queueRuleSearch } from './pages/admin-rules/handoff.js';
 import styles from './admin-home-styles.js';
 
 export default function AdminHome({ roles, comingLater = [], onNavigate }) {
@@ -14,6 +15,8 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
   const searchActive = normalizeAdminSearch(query) !== '';
   const results = useMemo(() => searchAdminHome(query, roles), [query, roles]);
   const placeholder = adminHomeSearchPlaceholder(roles);
+  const canSearchRules = Array.isArray(roles) && roles.includes('DASH_Admin');
+  const trimmedQuery = query.trim();
 
   const clearSearch = () => {
     setQuery('');
@@ -106,22 +109,33 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
                 {results.map((result) => (
                   <li key={result.id}>
                     {result.href ? (
-                      <a
-                        className="admin-home-result"
-                        data-admin-result={result.id}
-                        href={result.href}
-                        onKeyDown={onResultKeyDown}
-                      >
-                        <span className="admin-home-result-title">{result.title}</span>
-                        <span className="admin-home-result-detail">
-                          {result.matchedSubsections.length > 0
-                            ? `Matches: ${result.matchedSubsections.join(' · ')}`
-                            : result.task}
-                        </span>
-                        <span className="admin-home-result-action">
-                          {result.actionLabel} <span aria-hidden="true">→</span>
-                        </span>
-                      </a>
+                      <>
+                        <a
+                          className="admin-home-result"
+                          data-admin-result={result.id}
+                          href={result.href}
+                          onKeyDown={onResultKeyDown}
+                        >
+                          <span className="admin-home-result-title">{result.title}</span>
+                          <span className="admin-home-result-detail">
+                            {result.matchedSubsections.length > 0
+                              ? `Matches: ${result.matchedSubsections.join(' · ')}`
+                              : result.task}
+                          </span>
+                          <span className="admin-home-result-action">
+                            {result.actionLabel} <span aria-hidden="true">→</span>
+                          </span>
+                        </a>
+                        {result.secondaryHref && (
+                          <a
+                            className="admin-home-result-secondary"
+                            data-admin-result-secondary={result.id}
+                            href={result.secondaryHref}
+                          >
+                            {result.secondaryLabel}
+                          </a>
+                        )}
+                      </>
                     ) : (
                       <div
                         className="admin-home-result is-unavailable"
@@ -136,6 +150,16 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
                 ))}
               </ul>
             )}
+            {canSearchRules && trimmedQuery !== '' && (
+              <a
+                className="admin-home-rules-search"
+                data-admin-rules-search="true"
+                href="#/admin/admin-rules"
+                onClick={() => queueRuleSearch(trimmedQuery)}
+              >
+                Search report rules for “{trimmedQuery}”
+              </a>
+            )}
           </div>
         )}
       </section>
@@ -144,7 +168,28 @@ export default function AdminHome({ roles, comingLater = [], onNavigate }) {
         <section className="admin-home-cards-section" aria-labelledby="admin-home-cards-heading">
           <h2 id="admin-home-cards-heading">Manage your workspace</h2>
           <div className="admin-home-cards">
-            {cards.map((card) => (card.action ? (
+            {cards.map((card) => (card.action && card.secondaryAction ? (
+              <article
+                key={card.id}
+                className="admin-home-card"
+                data-admin-card={card.id}
+                aria-labelledby={`admin-home-card-title-${card.id}`}
+              >
+                <h3 id={`admin-home-card-title-${card.id}`}>{card.title}</h3>
+                <p className="admin-home-card-task">{card.task}</p>
+                <a className="admin-home-card-action" href={card.action.href}>
+                  {card.action.label} <span aria-hidden="true">→</span>
+                </a>
+                <a className="admin-home-card-secondary" href={card.secondaryAction.href}>
+                  {card.secondaryAction.label}
+                </a>
+                <div className="admin-home-card-included">
+                  <p className="admin-home-card-included-title">What’s included</p>
+                  <p className="admin-home-card-subsections">{card.subsections.join(' · ')}</p>
+                  {card.note && <p className="admin-home-card-note">{card.note}</p>}
+                </div>
+              </article>
+            ) : card.action ? (
               <a
                 key={card.id}
                 className="admin-home-card"

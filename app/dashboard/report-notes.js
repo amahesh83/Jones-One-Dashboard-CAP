@@ -211,6 +211,15 @@ export const REPORT_NOTES = {
       asOf: 'live_since, staged_at and loaded_at in version history rows.',
     },
   },
+  'admin-rules': {
+    definition: 'The read-only report rules catalogue: every registered rule with its area, report or topic, type, use, responsible team and plain-English meaning, with eligible existing settings linked to Admin Settings.',
+    calculation: {
+      valuation: 'Catalogue metadata only: each rule is shown from the rules catalogue response with its ID, class, area, group, steward, label, summary, help, consumer status, editable flag and, for existing settings, current and default JSON values; no report figure is calculated.',
+      exclusions: 'Global read-only catalogue for admins only; dashboard company and posting-date selections do not filter it, and register prose (status, disposition and consumer summary) appears only as notes that may be out of date rather than current status or action. Missing or contradictory eligibility stays read-only, and unsupported values are shown as unavailable.',
+      dateRule: 'No company or date filter applies to the catalogue; the rules list has no as-of date, and existing setting values are shown as returned when the catalogue was loaded.',
+      asOf: NOT_AVAILABLE,
+    },
+  },
   'admin-settings': {
     definition: 'The registered settings catalogue: every setting with its current value, default, who changed it and when, and editors to set or reset it.',
     calculation: {

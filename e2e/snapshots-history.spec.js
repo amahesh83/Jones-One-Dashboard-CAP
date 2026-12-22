@@ -49,7 +49,7 @@ test('shows global publication summary and only loads history for the selected m
 
   const panel = await openSnapshots(page);
   const sections = page.getByRole('navigation', { name: 'Admin sections' });
-  expect(await sections.locator('.admin-hub-tabs button').allTextContents()).toEqual(['Data Feeds', 'Snapshots', 'Admin Settings', 'Users & Access']);
+  expect(await sections.locator('.admin-hub-tabs button').allTextContents()).toEqual(['Report rules', 'Data Feeds', 'Snapshots', 'Admin Settings', 'Users & Access']);
   const snapshotsSection = sections.getByRole('button', { name: 'Snapshots', exact: true });
   await expect(snapshotsSection).toHaveAttribute('aria-current', 'page');
   await expect(snapshotsSection).toHaveAttribute('tabindex', '0');

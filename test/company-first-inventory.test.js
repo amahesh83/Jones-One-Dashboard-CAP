@@ -1,6 +1,6 @@
 // Company First inventory acceptance guard (lane D / package 0).
-// Asserts the frozen baseline contract: 23 registered entries (18 business
-// reports including the 18th route Allocation, one reference page and four
+// Asserts the frozen baseline contract: 24 registered entries (18 business
+// reports including the 18th route Allocation, one reference page and five
 // admin pages), the Allocation metadata/route/navigation wiring and that
 // admin/reference routes are preserved with no duplicate routes.
 import assert from 'node:assert/strict';
@@ -24,13 +24,13 @@ const REPORT_IDS = [
   'fiscal-trend', 'invoiced-by-company', 'allocation',
 ];
 const REFERENCE_IDS = ['information'];
-const ADMIN_IDS = ['data-feeds', 'snapshots', 'admin-settings', 'users-access'];
+const ADMIN_IDS = ['data-feeds', 'snapshots', 'admin-rules', 'admin-settings', 'users-access'];
 
 const pageSource = (folder) => readFileSync(join(pagesDir, folder, 'index.jsx'), 'utf8');
 
-test('registry freezes 23 entries: 18 business reports including Allocation, one reference and four admin pages', () => {
-  assert.equal(entries.length, 23);
-  assert.equal(registryById.size, 23);
+test('registry freezes 24 entries: 18 business reports including Allocation, one reference and five admin pages', () => {
+  assert.equal(entries.length, 24);
+  assert.equal(registryById.size, 24);
   assert.deepEqual(entries.filter((entry) => entry.kind === 'report').map((entry) => entry.id), REPORT_IDS);
   assert.deepEqual(entries.filter((entry) => entry.kind === 'reference').map((entry) => entry.id), REFERENCE_IDS);
   assert.deepEqual(entries.filter((entry) => entry.kind === 'admin').map((entry) => entry.id), ADMIN_IDS);

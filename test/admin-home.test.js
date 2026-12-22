@@ -44,17 +44,21 @@ test('the six approved cards are in order with one task and one real action or h
   }
 });
 
-test('Report rules points to Admin Settings until the rules catalogue exists', () => {
+test('Report rules points to the catalogue with a separate Admin Settings shortcut', () => {
   const card = ADMIN_HOME_CARDS.find((entry) => entry.id === 'report-rules');
   assert.equal(card.title, 'Report rules');
-  assert.equal(card.action.label, 'View Admin Settings');
-  assert.equal(card.action.href, '#/admin/admin-settings');
+  assert.equal(card.action.label, 'Find a rule');
+  assert.equal(card.action.href, '#/admin/admin-rules');
+  assert.equal(card.secondaryAction.label, 'Admin Settings');
+  assert.equal(card.secondaryAction.href, '#/admin/admin-settings');
   assert.equal(card.note, undefined, 'no obsolete catalogue-not-available note');
   for (const query of ['rules', 'report rules', 'settings', 'ageing']) {
     const result = searchAdminHome(query, ADMIN).find((entry) => entry.id === 'report-rules');
     assert.ok(result, `${query}: Report rules result`);
-    assert.equal(result.href, '#/admin/admin-settings', `${query}: destination`);
-    assert.equal(result.actionLabel, 'View Admin Settings', `${query}: action label`);
+    assert.equal(result.href, '#/admin/admin-rules', `${query}: destination`);
+    assert.equal(result.actionLabel, 'Find a rule', `${query}: action label`);
+    assert.equal(result.secondaryHref, '#/admin/admin-settings', `${query}: settings shortcut`);
+    assert.equal(result.secondaryLabel, 'Admin Settings', `${query}: settings label`);
     assert.equal(result.note, null, `${query}: no obsolete note`);
   }
 });
@@ -72,7 +76,7 @@ test('search placeholder is role-appropriate and never leaks to unauthorized rol
 
 test('available cards point at the existing admin/settings destinations only', () => {
   const expected = {
-    'report-rules': '#/admin/admin-settings',
+    'report-rules': '#/admin/admin-rules',
     'data-coverage': '#/admin/data-feeds',
     'people-access': '#/admin/users-access',
     'history-recovery': '#/admin/snapshots',

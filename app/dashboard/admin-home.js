@@ -31,7 +31,8 @@ export const ADMIN_HOME_CARDS = Object.freeze([
       'po', 'purchase order', 'purchase orders', 'order', 'orders',
       'ageing', 'aging', 'aged', 'fx', 'currency', 'currencies', 'exchange rate',
     ]),
-    action: Object.freeze({ label: 'View Admin Settings', href: '#/admin/admin-settings' }),
+    action: Object.freeze({ label: 'Find a rule', href: '#/admin/admin-rules' }),
+    secondaryAction: Object.freeze({ label: 'Admin Settings', href: '#/admin/admin-settings' }),
     availability: 'available',
     availabilityLabel: 'Available',
   }),
@@ -214,6 +215,7 @@ function cardSearchText(card) {
     card.note ?? '',
     card.availabilityLabel ?? '',
     card.action?.label ?? '',
+    card.secondaryAction?.label ?? '',
     ...card.subsections,
     ...card.keywords,
   ].join(' ');
@@ -250,6 +252,8 @@ export function searchAdminHome(query, roles) {
       // The search result keeps the card's own destination and action label.
       href: card.action?.href ?? null,
       actionLabel: card.action?.label ?? null,
+      secondaryHref: card.secondaryAction?.href ?? null,
+      secondaryLabel: card.secondaryAction?.label ?? null,
       availability: card.availability,
       availabilityLabel: card.availabilityLabel,
       matchedSubsections: card.subsections.filter((subsection) => matchesText(subsection, normalizedQuery)),

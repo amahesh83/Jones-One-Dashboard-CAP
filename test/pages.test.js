@@ -68,6 +68,7 @@ const EXPECTED_PAGES = {
   information: { area: null, kind: 'reference' },
   'data-feeds': { area: null, kind: 'admin' },
   snapshots: { area: null, kind: 'admin' },
+  'admin-rules': { area: null, kind: 'admin' },
   'admin-settings': { area: null, kind: 'admin' },
   'users-access': { area: null, kind: 'admin' },
 };

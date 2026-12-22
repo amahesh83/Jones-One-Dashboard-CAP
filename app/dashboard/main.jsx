@@ -755,7 +755,13 @@ function App({ pages }) {
   // company list so the applied scope is revalidated without closing or
   // replacing an open draft; the server remains the access authority.
   useEffect(() => {
-    const onAccessChanged = () => { loadCompanies(); };
+    const onAccessChanged = (event) => {
+      // A page-level announcement with explicit roles lets the mounted page
+      // present its own denial state; the host still sends a plain event to
+      // request a full access re-read.
+      if (Array.isArray(event?.detail?.roles)) return;
+      loadCompanies();
+    };
     window.addEventListener('jod:access-changed', onAccessChanged);
     return () => window.removeEventListener('jod:access-changed', onAccessChanged);
   }, [loadCompanies]);

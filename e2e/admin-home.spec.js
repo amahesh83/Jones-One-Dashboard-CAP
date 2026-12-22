@@ -31,6 +31,7 @@ async function mockAdminRoutes(page, { roles = ADMIN_ROLES } = {}) {
   await page.route(/\/odata\/v4\/run\/runs\(\)/, (route) => route.fulfill(json({ value: [] })));
   await page.route(/\/odata\/v4\/diagnostics\/diagnosticsSummary\(\)/, (route) => route.fulfill(json({ run_id: null, measures: [] })));
   await page.route(/\/odata\/v4\/snapshots\/overview\(\)/, (route) => route.fulfill(json({ value: [] })));
+  await page.route(/\/odata\/v4\/rules\/catalogue\(\)/, (route) => route.fulfill(json({ value: [] })));
   await page.route(/\/odata\/v4\/access-admin\/Users(?:\?|$)/, (route) => route.fulfill(json({ value: [] })));
   await page.route(/\/odata\/v4\/access-admin\/Companies(?:\?|$)/, (route) => route.fulfill(json({ value: [] })));
   return requests;
@@ -72,23 +73,25 @@ test('Admin role sees the Admin home landing: breadcrumb, heading, six cards in 
     await expect(page.getByRole('heading', { name: title, exact: true, level: 3 })).toBeVisible();
   }
   for (const [id, href] of [
-    ['report-rules', '#/admin/admin-settings'],
+    ['report-rules', '#/admin/admin-rules'],
     ['data-coverage', '#/admin/data-feeds'],
     ['people-access', '#/admin/users-access'],
     ['history-recovery', '#/admin/snapshots'],
     ['display-defaults', '#/settings/appearance'],
   ]) {
-    const link = card(page, id);
+    const link = id === 'report-rules' ? card(page, id).locator('a.admin-home-card-action') : card(page, id);
     await expect(link).toHaveRole('link');
     await expect(link).toHaveAttribute('href', href);
   }
-  // Report rules keeps its title but labels the current Admin Settings action,
-  // with no obsolete catalogue note, and the included inventory sits after it.
+  // Report rules now opens the rules catalogue, with a separate Admin Settings shortcut.
   const reportRules = card(page, 'report-rules');
   await expect(reportRules).toContainText('Report rules');
-  await expect(reportRules.locator('.admin-home-card-action')).toContainText('View Admin Settings');
+  await expect(reportRules.locator('a.admin-home-card-action')).toContainText('Find a rule');
+  await expect(reportRules.locator('a.admin-home-card-action')).toHaveAttribute('href', '#/admin/admin-rules');
+  await expect(reportRules.locator('a.admin-home-card-secondary')).toContainText('Admin Settings');
+  await expect(reportRules.locator('a.admin-home-card-secondary')).toHaveAttribute('href', '#/admin/admin-settings');
+  await expect(reportRules).not.toContainText('View Admin Settings');
   await expect(reportRules).not.toContainText('catalogue');
-  await expect(reportRules).not.toContainText('Find a rule');
   const reportOrder = await reportRules.evaluate((element) => {
     const action = element.querySelector('.admin-home-card-action');
     const included = element.querySelector('.admin-home-card-included');
@@ -121,13 +124,14 @@ test('card actions reach the existing admin and settings destinations', async ({
   await openAdminHome(page);
 
   const journeys = [
-    ['Report rules', /#\/admin\/admin-settings$/, 'Admin Settings', '#/admin/admin-settings'],
+    ['Report rules', /#\/admin\/admin-rules$/, 'Report rules', '#/admin/admin-rules'],
     ['Data & coverage', /#\/admin\/data-feeds$/, 'Data Feeds', '#/admin/data-feeds'],
     ['People & access', /#\/admin\/users-access$/, 'Users & Access', '#/admin/users-access'],
     ['History & recovery', /#\/admin\/snapshots$/, 'Snapshots', '#/admin/snapshots'],
   ];
   for (const [title, url, heading, hash] of journeys) {
-    await page.getByRole('link', { name: new RegExp(title) }).click();
+    if (title === 'Report rules') await card(page, 'report-rules').locator('a.admin-home-card-action').click();
+    else await page.getByRole('link', { name: new RegExp(title) }).click();
     await expect(page).toHaveURL(url);
     await expect(page.getByRole('heading', { name: heading, exact: true, level: 1 })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
@@ -155,8 +159,11 @@ test('search updates live, uses approved synonyms and clears with keyboard or bu
   const reportResult = page.locator('#admin-home-search-results a[data-admin-result="report-rules"]');
   await expect(reportResult).toBeVisible();
   await expect(reportResult).toContainText('Report rules');
-  await expect(reportResult).toContainText('View Admin Settings');
-  await expect(reportResult).toHaveAttribute('href', '#/admin/admin-settings');
+  await expect(reportResult).toContainText('Find a rule');
+  await expect(reportResult).toHaveAttribute('href', '#/admin/admin-rules');
+  const reportSecondary = page.locator('#admin-home-search-results a[data-admin-result-secondary="report-rules"]');
+  await expect(reportSecondary).toContainText('Admin Settings');
+  await expect(reportSecondary).toHaveAttribute('href', '#/admin/admin-settings');
 
   for (const [query, title] of [
     ['vendor', 'Report rules'],
@@ -169,7 +176,11 @@ test('search updates live, uses approved synonyms and clears with keyboard or bu
     ['currency', 'Report rules'],
   ]) {
     await input.fill(query);
-    await expect(page.getByRole('link', { name: new RegExp(title) }).first(), `${query} -> ${title}`).toBeVisible();
+    if (title === 'Report rules') {
+      await expect(page.locator('#admin-home-search-results a[data-admin-result="report-rules"]'), `${query} -> ${title}`).toBeVisible();
+    } else {
+      await expect(page.getByRole('link', { name: new RegExp(title) }).first(), `${query} -> ${title}`).toBeVisible();
+    }
   }
 
   // Live count matches the number of result rows.
@@ -218,7 +229,7 @@ test('keyboard arrows and Enter open a result, Escape clears, and unavailable re
   const input2 = searchInput(page);
   await input2.fill('report');
   await input2.press('ArrowDown');
-  const report = page.getByRole('link', { name: /Report rules/ }).first();
+  const report = page.locator('#admin-home-search-results a[data-admin-result="report-rules"]');
   await expect(report).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(input2).toHaveValue('');
@@ -227,8 +238,8 @@ test('keyboard arrows and Enter open a result, Escape clears, and unavailable re
   // Enter from the input opens the first available result directly.
   await input2.fill('payable');
   await input2.press('Enter');
-  await expect(page).toHaveURL(/#\/admin\/admin-settings$/);
-  await expect(page.getByRole('heading', { name: 'Admin Settings', exact: true, level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/#\/admin\/admin-rules$/);
+  await expect(page.getByRole('heading', { name: 'Report rules', exact: true, level: 1 })).toBeVisible();
 
   // The Report rules search result follows the same label and destination as its card.
   await page.goBack();
@@ -236,11 +247,11 @@ test('keyboard arrows and Enter open a result, Escape clears, and unavailable re
   const reportSearch = searchInput(page);
   await reportSearch.fill('rules');
   const reportLink = page.locator('#admin-home-search-results a[data-admin-result="report-rules"]');
-  await expect(reportLink).toContainText('View Admin Settings');
-  await expect(reportLink).toHaveAttribute('href', '#/admin/admin-settings');
+  await expect(reportLink).toContainText('Find a rule');
+  await expect(reportLink).toHaveAttribute('href', '#/admin/admin-rules');
   await reportLink.click();
-  await expect(page).toHaveURL(/#\/admin\/admin-settings$/);
-  await expect(page.getByRole('heading', { name: 'Admin Settings', exact: true, level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/#\/admin\/admin-rules$/);
+  await expect(page.getByRole('heading', { name: 'Report rules', exact: true, level: 1 })).toBeVisible();
 
   // Unavailable section appears as honest information with no dead control.
   await page.goBack();

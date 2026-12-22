@@ -135,7 +135,7 @@ async function openAdminSettings(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
-  await page.getByRole('link', { name: /Report rules/ }).click();
+  await page.getByRole('link', { name: 'Admin Settings', exact: true }).click();
   return page.getByRole('region', { name: 'Admin Settings catalogue' });
 }
 

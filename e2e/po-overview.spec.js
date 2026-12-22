@@ -144,7 +144,7 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await expect(panel.getByRole('region', { name: 'Receipt activity', exact: true }).getByRole('link', { name: 'Open the Received report' })).toHaveAttribute('href', '#/report/received');
   await expect(panel.getByRole('heading', { name: 'Age of open POs', exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/PO document date, not the promised delivery date/).first()).toBeVisible();
-  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/capped per-company line list|capped published prefix/).first()).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/published per-company line list/).first()).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByRole('button', { name: /View those POs for S001 DOCUMENT EUR PO 0-30/ })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByRole('button', { name: /View those POs/ })).toHaveCount(3);
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/As of 2026-12-10/)).toBeVisible();

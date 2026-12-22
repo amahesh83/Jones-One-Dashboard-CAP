@@ -38,8 +38,6 @@ export function sumExactAmounts(amounts: readonly string[]): string {
 const KINDS = new Set(['PR', 'PO']);
 const USER_ID = /^[A-Z0-9._-]{1,12}$/;
 const CURRENCY = /^[A-Z]{3}$/;
-const MAX_LEDGER_ROWS = 100_000;
-const MAX_LIST_ROWS = 5_000;
 const MAX_LIST_BYTES = 256 * 1024;
 const MAX_AMOUNT_DIGITS = 80;
 const MAX_AMOUNT_EXPONENT = 1_000;
@@ -194,7 +192,6 @@ export function parseCreatorList(text: string): ParsedCreatorList {
   }
   const rows = text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/).map((row) => row.trim()).filter(Boolean);
   if (!rows.length) refuse('Creator list is empty');
-  if (rows.length > MAX_LIST_ROWS) refuse('Creator list row limit exceeded');
   const choices = new Map<string, string>();
   let rejected = 0;
   let duplicates = 0;
@@ -243,13 +240,12 @@ export function parseCreatorList(text: string): ParsedCreatorList {
 
 function validateRows(rows: readonly CreatorRow[]): ValidDocument[] {
   if (!Array.isArray(rows)) refuse('Creator rows required');
-  if (rows.length > MAX_LEDGER_ROWS) refuse('Creator row shape or limit rejected');
   const seen = new Set<string>();
   return rows.map((row) => {
     const columns = ['company_code', 'document_kind', 'document_key', 'created_on', 'currency_code', 'amount', 'creator_id'];
     if (!row || typeof row !== 'object' || Object.keys(row).length !== columns.length ||
       columns.some((column) => typeof row[column as keyof CreatorRow] !== 'string')) {
-      refuse('Creator row shape or limit rejected');
+      refuse('Creator row shape rejected');
     }
     const company = row.company_code;
     const kind = row.document_kind;

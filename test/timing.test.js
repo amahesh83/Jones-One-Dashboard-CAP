@@ -5,7 +5,7 @@ import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { buildTiming } from '../srv/core-timing.ts';
 import { coverageHints, publishTiming, stageTiming } from '../srv/timing-publish.ts';
-import { calculateInvoiceTiming, invoiceLag, isOverdue, MAX_INVOICE_ROWS, parseTimingSettings } from '../srv/measures/timing.ts';
+import { calculateInvoiceTiming, invoiceLag, isOverdue, parseTimingSettings } from '../srv/measures/timing.ts';
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const input = json('../parity/timing/input/pairs.json');
@@ -84,17 +84,15 @@ test('invoice timing takes the size of the real FY2025 population (373,185 invoi
   const pairs = Array.from({ length: 373_185 - 53_705 }, () => ['2026-01-01', '2026-01-04']);
   const result = calculateInvoiceTiming(pairs, 53_705);
   assert.deepEqual([result.status, result.measured, result.ambiguous_invoices, result.median_days], ['available', 319_480, 53_705, '3']);
-  assert.ok(MAX_INVOICE_ROWS >= 2 * 373_185, 'room for the real population');
 });
 
-test('invoice timing refuses more than 1,000,000 rows including ambiguous invoices', () => {
-  function* tooManyPairs() {
-    for (let index = 0; index <= MAX_INVOICE_ROWS; index += 1) yield ['2026-01-01', '2026-01-01'];
-  }
-  assert.throws(() => calculateInvoiceTiming(tooManyPairs(), 0), /1,000,000|bound|limit/i);
+test('invoice timing accepts counts above the former 1,000,000-row limit', () => {
+  const ambiguous = calculateInvoiceTiming([], 1_000_001);
+  assert.deepEqual([ambiguous.status, ambiguous.ambiguous_invoices, ambiguous.measured], ['no_data', 1_000_001, 0]);
+  const mixed = calculateInvoiceTiming([['2026-01-01', '2026-01-01']], 1_000_000);
+  assert.deepEqual([mixed.status, mixed.ambiguous_invoices, mixed.measured], ['available', 1_000_000, 1]);
   assert.throws(() => calculateInvoiceTiming([], -1), /ambiguous invoice count/i);
   assert.throws(() => calculateInvoiceTiming([], 1.5), /ambiguous invoice count/i);
-  assert.throws(() => calculateInvoiceTiming([['2026-01-01', '2026-01-01']], MAX_INVOICE_ROWS), /row limit/i);
 });
 
 test('overdue uses a strict whole-day tolerance from the shipped timing settings', () => {
@@ -183,18 +181,26 @@ test('Timing publication preserves 00000000 as an unknown source date', async (t
   assert.equal(staged.status, 'checked');
 });
 
-test('Timing rejects pair counts above the declared population before storing rows', async (t) => {
+test('Timing accepts declared source populations above the former row limit before storing rows', async (t) => {
   const model = await cds.load(['db', 'srv']);
   const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
   db.model = cds.compile.for.nodejs(model);
   t.after(() => db.disconnect());
   const load_id = await loadSynthetic(db, 'invoiced');
-  const pairs = Array.from({ length: MAX_INVOICE_ROWS + 1 }, (_, index) => ({ company_code: 'S001',
-    pair_key: `I${index}`, received_date: '2026-01-01', invoice_date: '2026-01-01' }));
-  await assert.rejects(buildTiming(db, load_id, pairs, await companyControls(db, load_id, {
-    S001: { source_invoice_count: MAX_INVOICE_ROWS, ambiguous_invoices: 0 },
-  })), /row limit/);
-  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.TimingCoverage').where({ load_id }))).length, 0);
+  const pairs = [
+    { company_code: 'S001', pair_key: 'I1', received_date: '2026-01-01', invoice_date: '2026-01-01' },
+    { company_code: 'S001', pair_key: 'I2', received_date: '2026-01-02', invoice_date: '2026-01-02' },
+  ];
+  const sourceTotal = 1_500_000;
+  const ambiguous = sourceTotal - pairs.length;
+  const built = await buildTiming(db, load_id, pairs, await companyControls(db, load_id, {
+    S001: { source_invoice_count: sourceTotal, ambiguous_invoices: ambiguous },
+  }));
+  const coverage = built.coverage.find((row) => row.company_code === 'S001');
+  assert.deepEqual([coverage.source_invoice_count, coverage.pair_rows, coverage.ambiguous_invoices], [sourceTotal, 2, ambiguous]);
+  const group = built.groups.find((row) => row.company_code === 'S001');
+  assert.deepEqual([group.measured, group.ambiguous_invoices], [2, ambiguous]);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.TimingCoverage').where({ load_id }))).length, built.coverage.length);
 });
 
 test('Timing staging detects a changed CORE summary before creating a checked version', async (t) => {

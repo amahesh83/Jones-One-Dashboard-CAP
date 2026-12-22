@@ -14,7 +14,7 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
     "sheet": "commitment-ageing",
     "title": "Commitment ageing",
     "status": "synthetic calculation and publication; source mapping is partially owner-confirmed; not reconciled to SAP.",
-    "definition": "Age each positive open PO commitment line by whole calendar days from its PO document date to the configured workspace business date. Group signed open commitment by document/local basis, company, currency, category and bucket. The 730-day look-back counts older and future-dated open lines separately; it never silently drops them. The 5,000-row cap bounds only the optional line list, never bucket amounts or counts.",
+    "definition": "Age each positive open PO commitment line by whole calendar days from its PO document date to the configured workspace business date. Group signed open commitment by document/local basis, company, currency, category and bucket. The 730-day look-back counts older and future-dated open lines separately; it never silently drops them. The complete sorted line list is returned and published.",
     "tooltip": "Open PO commitment by days since the PO document date, as of the workspace business date. Returns are negative. Lines outside the 730-day look-back are counted separately. Document and local currencies stay separate."
   },
   {

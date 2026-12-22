@@ -68,7 +68,7 @@ function syntheticDataset(count, companyCount) {
       controls, progress_controls: progressControls,
       settings: { metric_revision: 'committed-v1', categories: ['PO', 'SCHEDULING_AGREEMENT'], included_states: ['ACTIVE'] },
       companies: [...companies], business_date: BUSINESS_DATE, time_zone: 'Europe/London',
-      ageing: { metric_revision: 'commitment-ageing-v1', bucket_upper_days: [30, 60, 90], max_lookback_days: 730, row_cap: 5000 },
+      ageing: { metric_revision: 'commitment-ageing-v1', bucket_upper_days: [30, 60, 90], max_lookback_days: 730 },
     },
   };
 }
@@ -76,7 +76,7 @@ function syntheticDataset(count, companyCount) {
 // The documented rule (A1-A4) worked out independently of the measure: per-line floor at zero
 // per basis (received limit for completed delivery, otherwise net; less invoiced), return items
 // negated, age in whole days to the business date, 730-day window counted outside, buckets
-// 0-30 / 31-60 / 61-90 / 91+, and only the sorted line list capped at 5,000.
+// 0-30 / 31-60 / 61-90 / 91+, and the complete sorted line list.
 function expectedFromRule(rows, companies) {
   const utc = (value) => Date.UTC(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8, 10)));
   const groups = new Map();
@@ -132,12 +132,12 @@ function expectedFromRule(rows, companies) {
     included_lines: included,
     lines_outside_window: outside,
     groups: sortedGroups,
-    lines: allLines.sort(byLine).slice(0, 5000),
+    lines: allLines.sort(byLine),
     companies: companies.map((company_code) => {
       const company = byCompany.get(company_code);
       const lines = [...company.lines].sort(byLine);
       return { company_code, included_lines: company.included, lines_outside_window: company.outside,
-        lines_truncated: lines.length > 5000, lines: lines.slice(0, 5000) };
+        lines_truncated: false, lines };
     }),
   };
 }

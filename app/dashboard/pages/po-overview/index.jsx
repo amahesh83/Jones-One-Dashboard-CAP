@@ -683,7 +683,7 @@ function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, on
                     <ReportNumber value={row.open_commitment === null || row.open_commitment === undefined ? null : String(row.open_commitment)} role="amount" iso={row.currency} company={row.company_code} basis={row.basis} label="Open commitment" />
                     {' '}on {valueText(row.basis)} basis.
                   </p>
-                  <p>Detail shows the matching published line list for this company. PO item text, supplier, quantities and invoice/receipt history are not published in this mart, and the per-company line list is capped.</p>
+                  <p>Detail shows the matching published line list for this company. PO item text, supplier, quantities and invoice/receipt history are not published in this mart.</p>
                 </div>
               </td>
             </tr>}
@@ -1314,7 +1314,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const countsContent = (data) => rowsFor('counts', data.version);
   const commitmentContent = (data) => rowsFor('commitment', data.version);
   const ageingContent = (data) => <>
-    <p className="po-overview-hint">Outside-window lines may be older or future-dated. Amounts and counts remain separate by company, basis, currency, category, and bucket. Each group can open its matching published PO lines; the line list is the capped published prefix per company, not the full PO line record.</p>
+    <p className="po-overview-hint">Outside-window lines may be older or future-dated. Amounts and counts remain separate by company, basis, currency, category, and bucket. Each group can open its matching published PO lines; the line list is the published per-company line list, not the full PO line record.</p>
     <h3>Snapshot coverage</h3>
     {rowsFor('ageingCoverage', data.version)}
     <h3>Open commitment by age bucket</h3>
@@ -1371,7 +1371,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   </Card>;
 
   const ageingCard = <Card name="Age of open POs" title="Age of open POs" level={3}
-    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. Each group opens its matching published PO lines from the capped per-company line list. Unknown or other buckets stay visible and sort last; in-window bucket amounts tie to Open Commitment on the same company, basis and currency.`}
+    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. Each group opens its matching published PO lines from the per-company line list. Unknown or other buckets stay visible and sort last; in-window bucket amounts tie to Open Commitment on the same company, basis and currency.`}
     asOf={ageingAsOf} calculation={CALC.ageing} state={states.ageing} retry={retry}
     preview={(data) => `Coverage: ${firstPage(data.coverage.rows, 'company row', 'company rows')} Groups: ${firstPage(data.groups.rows, 'age group', 'age groups')}`}
     rowCounts={(data) => data.coverage.rows.length + data.groups.rows.length} slice={slice}>

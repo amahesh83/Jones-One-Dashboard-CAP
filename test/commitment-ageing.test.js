@@ -65,7 +65,7 @@ test('the 730-day edge is included, while day 731 is counted outside the window'
   assert.ok(!result.lines.some(({ document_key }) => document_key === '5000000002'));
 });
 
-test('5,000 line-list cap never trims ageing aggregates or included counts', () => {
+test('a line list longer than the former 5,000-row cap is returned in full without trimming aggregates or included counts', () => {
   const rows = [...scenario.rows];
   const first = scenario.rows.find(({ document_key }) => document_key === '5000000001');
   for (let i = 0; i < 5_001; i += 1) rows.push({ ...first, document_key: String(6000000000 + i) });
@@ -78,12 +78,12 @@ test('5,000 line-list cap never trims ageing aggregates or included counts', () 
     control.currency === (control.basis === 'DOCUMENT' ? 'BHD' : 'JPY')
     ? { ...control, received: control.basis === 'DOCUMENT' ? '401480.000' : '40150000',
       invoiced: control.basis === 'DOCUMENT' ? '150204.000' : '15020900' } : control);
-  const capped = calculateCommitmentAgeing(rows, options({ ageing: { ...config, row_cap: 5000 }, controls, progress_controls }));
-  assert.equal(capped.included_lines, 5_008);
-  assert.equal(capped.lines.length, 5_000);
-  assert.equal(capped.lines_truncated, true);
-  assert.equal(capped.groups.find(({ basis, bucket }) => basis === 'DOCUMENT' && bucket === '31-60').lines, 5_003);
-  assert.equal(capped.groups.find(({ basis, bucket }) => basis === 'DOCUMENT' && bucket === '31-60').open_commitment,
+  const uncapped = calculateCommitmentAgeing(rows, options({ controls, progress_controls }));
+  assert.equal(uncapped.included_lines, 5_008);
+  assert.equal(uncapped.lines.length, 5_008);
+  assert.equal(uncapped.lines_truncated, false);
+  assert.equal(uncapped.groups.find(({ basis, bucket }) => basis === 'DOCUMENT' && bucket === '31-60').lines, 5_003);
+  assert.equal(uncapped.groups.find(({ basis, bucket }) => basis === 'DOCUMENT' && bucket === '31-60').open_commitment,
     '350795.250');
 });
 
@@ -170,7 +170,7 @@ test('configuration requires the workspace business date, valid time zone, and f
   assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ time_zone: 'Not/AZone' })), /time zone/);
   assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ business_date: '2026-02-30' })), /business date/);
   assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ business_date: undefined })), /business date/);
-  assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ ageing: { ...config, row_cap: 1 } })), /settings/);
+  assert.throws(() => calculateCommitmentAgeing(scenario.rows, options({ ageing: { ...config, max_lookback_days: 365 } })), /settings/);
   assert.throws(() => calculateCommitmentAgeing(scenario.rows,
     options({ date_from: '2026-02-01', date_to: '2026-02-15' })), /date ranges are not supported/);
 });

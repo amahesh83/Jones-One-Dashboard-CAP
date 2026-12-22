@@ -1,6 +1,3 @@
-// The most invoice rows (pairs plus ambiguous invoices) one Timing build takes. FY2025 on QAS has 373,185 (53,705 ambiguous), so 1,000,000
-// leaves room for about 2.7 times that. A bound is kept so a runaway source cannot fill the memory of the build.
-export const MAX_INVOICE_ROWS = 1_000_000;
 const DAY_MILLISECONDS = 86_400_000;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const EMPTY_SAP_DATE = '00000000';
@@ -93,15 +90,12 @@ export function calculateInvoiceTiming(pairs: Iterable<unknown>, ambiguousInvoic
     return reject('invoice timing pairs required');
   }
   if (typeof ambiguousInvoices !== 'number' || !Number.isInteger(ambiguousInvoices) ||
-    ambiguousInvoices < 0 || ambiguousInvoices > MAX_INVOICE_ROWS) {
-    return reject('ambiguous invoice count must be a whole number within the row limit');
+    ambiguousInvoices < 0) {
+    return reject('ambiguous invoice count must be a whole number');
   }
   const lags: number[] = [];
   let unknown = 0;
-  let seen = 0;
   for (const pair of pairs) {
-    seen += 1;
-    if (seen + ambiguousInvoices > MAX_INVOICE_ROWS) return reject('invoice timing row limit exceeded');
     if (!Array.isArray(pair) || pair.length !== 2) return reject('invoice timing pair must have two dates');
     const [received, invoiced] = pair as [unknown, unknown];
     const receivedDay = dateDay(received);

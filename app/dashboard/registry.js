@@ -179,7 +179,7 @@ export const entries = [
     asOf: 'business_date snapshot (time_zone and max_lookback_days in Coverage)',
     currencyModes: ['DOCUMENT', 'LOCAL'],
     snapshot: true,
-    grain: 'Coverage per company_code (version, business_date, time_zone, metric_revision, max_lookback_days, categories, states, included line counts, truncation); Groups by company_code, basis, currency, category and whole-day age bucket with open_commitment and lines; Lines entity exists but the page exposes only Coverage and Groups.',
+    grain: 'Coverage per company_code (version, business_date, time_zone, metric_revision, max_lookback_days, categories, states, included and outside-window line counts); Groups by company_code, basis, currency, category and whole-day age bucket with open_commitment and lines; Lines entity exists but the page exposes only Coverage and Groups.',
     pagingSort: 'Coverage and Groups each $top=200 with Load more; $orderby Coverage company_code and Groups company_code,basis,currency,category,bucket; preview 10 rows; slice filters company_code,basis,currency,category,bucket on Groups; no text search; export covers the full snapshot scope.',
     coverage: 'Sources: commitment-ageing/Coverage, Groups, exportCoverage, exportGroups (CommitmentAgeingService; Lines and exportLines exist but are not shown; parity/commitment-ageing). Controls: company scope, snapshot version pins Coverage, Groups and exports, 409 VersionChanged, 424 SourceNotPublished, exports capped at 5000 rows; as-of business_date and look-back window shown in Coverage. Gaps: Lines entity/export not exposed on the page; no row drawer; /rows, /exports and ?slice= deep links not bound; no Group EUR.',
     drill: { overview: true, chart: true, rowDetail: false },

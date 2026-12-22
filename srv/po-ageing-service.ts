@@ -8,8 +8,6 @@ import { chosenCompanies, namesAllowed, refuse } from './scope.ts';
 import { checkVersion, liveVersion } from './summary.ts';
 
 const MEASURE = 'commitment-ageing';
-// config/commitment-ageing.json row_cap; test/po-ageing-key.test.js keeps the two equal.
-export const LINE_ROW_CAP = 5000;
 export const DEFAULT_LINE_PAGE_SIZE = 50;
 export const MAX_LINE_PAGE_SIZE = 100;
 const NOT_FOUND = 'Ageing group not found';
@@ -112,7 +110,7 @@ function pageInteger(value: unknown, fallback: number): number {
 
 function boundedSkip(value: unknown): number {
   const requested = pageInteger(value, 0);
-  return requested < 0 ? 0 : Math.min(requested, LINE_ROW_CAP);
+  return requested < 0 ? 0 : requested;
 }
 
 function boundedTop(value: unknown): number {
@@ -168,8 +166,7 @@ async function detail(db: any, req: any) {
     .columns('count(*) as total')
     .where(lineWhere));
   const counted = integerOf(countRow?.total);
-  // The published per-company line list is already capped; the total never exceeds that cap.
-  const totalLines = Number.isFinite(counted) ? Math.min(Math.max(0, counted), LINE_ROW_CAP) : 0;
+  const totalLines = Number.isFinite(counted) ? Math.max(0, counted) : 0;
   const lineRows = await db.run(SELECT.from('jod.mart.CommitmentAgeingLines')
     .columns('document_key', 'line_key', 'document_date', 'age_days',
       'open_document', 'currency_document', 'open_local', 'currency_local')

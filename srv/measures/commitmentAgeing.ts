@@ -7,7 +7,6 @@ export interface CommitmentAgeingSettings {
   metric_revision: string;
   bucket_upper_days: number[];
   max_lookback_days: number;
-  row_cap: number;
 }
 
 export interface CommitmentAgeingOptions extends Omit<OpenCommitmentOptions, 'date_from' | 'date_to'> {
@@ -53,7 +52,7 @@ export interface CommitmentAgeingResult {
   lines_truncated: boolean;
 }
 
-/** One selected company's slice of the same single pass: its counts and its own capped line list. */
+/** One selected company's slice of the same single pass: its counts and its own line list. */
 export interface CommitmentAgeingCompanyResult {
   company_code: string;
   business_date: string;
@@ -110,8 +109,7 @@ function validateAgeing(options: CommitmentAgeingOptions): string[] {
     ageing.bucket_upper_days.some((bound, i) => !Number.isInteger(bound) || bound < 1 ||
       (i > 0 && bound <= ageing.bucket_upper_days[i - 1])) ||
     ageing.bucket_upper_days.join(',') !== '30,60,90' ||
-    !Number.isInteger(ageing.max_lookback_days) || ageing.max_lookback_days !== 730 ||
-    !Number.isInteger(ageing.row_cap) || ageing.row_cap !== 5000) {
+    !Number.isInteger(ageing.max_lookback_days) || ageing.max_lookback_days !== 730) {
     fail('invalid configured ageing settings');
   }
   return labels(ageing.bucket_upper_days);
@@ -123,7 +121,7 @@ function compareText(a: string, b: string): number {
 
 const ZERO: Decimal = { coefficient: 0n, scale: 0 };
 
-/** A line before its amounts are formatted: formatting is deferred until after the cap, so discarded lines never pay for it. */
+/** A line before its amounts are formatted. */
 interface AgeingLineDraft {
   company_code: string;
   document_key: string;
@@ -237,12 +235,12 @@ function calculateAgeing(
       category: group.category, bucket: group.bucket,
       open_commitment: toFixedDecimal(group.total, options.currency_decimals[group.currency]), lines: group.lines,
     }));
-  // Counted line totals above always include every in-window item; only this drill-through list is capped.
+  // Counted line totals above always include every in-window item; the drill-through list is complete too.
   const full: CommitmentAgeingResult = { metric_revision: 'commitment-ageing-v1', business_date: options.business_date,
     time_zone: options.time_zone, buckets, max_lookback_days: options.ageing.max_lookback_days,
     included_lines: included, lines_outside_window: outside, groups: sortedGroups,
-    lines: formatLines(lineRows.slice(0, options.ageing.row_cap), options),
-    lines_truncated: lineRows.length > options.ageing.row_cap };
+    lines: formatLines(lineRows, options),
+    lines_truncated: false };
   return { full, byCompany };
 }
 
@@ -251,8 +249,8 @@ export function calculateCommitmentAgeing(rows: OpenCommitmentRow[], options: Co
 }
 
 /**
- * The full result plus, from the same pass, each selected company's counts and its own capped
- * (sorted) line list — exactly what re-running {@link calculateCommitmentAgeing} per company used
+ * The full result plus, from the same pass, each selected company's counts and its own sorted
+ * line list — exactly what re-running {@link calculateCommitmentAgeing} per company used
  * to produce, at one pass over the ledger instead of one per company.
  */
 export function calculateCommitmentAgeingByCompany(
@@ -268,8 +266,8 @@ export function calculateCommitmentAgeingByCompany(
         company_code, business_date: full.business_date, time_zone: full.time_zone,
         metric_revision: full.metric_revision, max_lookback_days: full.max_lookback_days,
         included_lines: company.included, lines_outside_window: company.outside,
-        lines_truncated: company.lines.length > options.ageing.row_cap,
-        lines: formatLines(sorted.slice(0, options.ageing.row_cap), options),
+        lines_truncated: false,
+        lines: formatLines(sorted, options),
       };
     }),
   };

@@ -879,7 +879,7 @@ function Page({ view }) {
       definition={COMMITMENT_AGEING_NOTES.definition}
       definitionDetails={[
         { label: 'Currency basis', text: 'Document and company local currency stay separate by company, basis, currency and category. Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined in the browser.' },
-        { label: 'Snapshot', text: 'Coverage returns business_date, time_zone, max_lookback_days and truncation; Groups hold open_commitment and lines by whole-day age bucket. The Lines entity exists but is not exposed on this page.' },
+        { label: 'Snapshot', text: 'Coverage returns business_date, time_zone and max_lookback_days; Groups hold open_commitment and lines by whole-day age bucket. The Lines entity exists but is not exposed on this page.' },
       ]}
       availableFilters={['company_code', 'basis', 'currency', 'category', 'bucket']}
       calculation={calculationLines(COMMITMENT_AGEING_NOTES)}

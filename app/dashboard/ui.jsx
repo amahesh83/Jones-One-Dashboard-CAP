@@ -2,6 +2,7 @@
 // stroke icons and modal shell. Pure presentation (no data, no fabricated
 // records); the shell and later lanes reuse these exports.
 import { useEffect, useId, useRef } from 'react';
+import { resolveTabTarget } from './focus-trap.js';
 
 // Stroke icons from the approved reference (24px grid, stroke 1.75, round caps).
 export const ICON_PATHS = {
@@ -149,8 +150,10 @@ export function NavPair({
 
 // Shared modal shell matching the approved dialog geometry: max width
 // min(520px, 94vw), max height 92dvh, scrollable body and a footer that stays
-// put. Native <dialog> supplies the focus trap, Escape handling, inert
-// background and focus return; the html class stops background scrolling.
+// put. Native <dialog> supplies Escape handling, inert background and focus
+// return; the shared focus-trap helpers harden Tab/Shift+Tab at the dialog
+// boundaries (Chromium leaves a native modal for document.body on Shift+Tab
+// from the first control). The html class stops background scrolling.
 export function Modal({ title, onClose, children, footer, className = '', returnFocusRef }) {
   const ref = useRef(null);
   const titleId = useId();
@@ -160,7 +163,19 @@ export function Modal({ title, onClose, children, footer, className = '', return
     const opener = document.activeElement;
     if (!dialog.open) dialog.showModal();
     document.documentElement.classList.add('modal-open');
+    const onKeyDown = (event) => {
+      if (event.defaultPrevented) return;
+      if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+      const action = resolveTabTarget(dialog, document.activeElement, event.shiftKey);
+      if (!action?.preventDefault) return;
+      event.preventDefault();
+      if (action.target && action.target !== document.activeElement) {
+        action.target.focus?.();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
     return () => {
+      document.removeEventListener('keydown', onKeyDown);
       document.documentElement.classList.remove('modal-open');
       if (dialog.open) dialog.close();
       const target = returnFocusRef?.current ?? opener;
@@ -171,7 +186,9 @@ export function Modal({ title, onClose, children, footer, className = '', return
     <dialog
       ref={ref}
       className={`modal${className ? ` ${className}` : ''}`}
+      aria-modal="true"
       aria-labelledby={titleId}
+      tabIndex={-1}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
     >

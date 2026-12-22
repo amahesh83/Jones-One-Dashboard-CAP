@@ -9,21 +9,45 @@ export interface DpcStageOptions {
   run_id?: string;
 }
 
-const equalRows = (actual: any[], expected: any[], decimalFields: string[]): boolean => {
-  const sort = (a: any, b: any) => JSON.stringify(a).localeCompare(JSON.stringify(b));
-  if (actual.length !== expected.length) return false;
-  const left = actual.map(({ load_id: _load, ...row }) => row).sort(sort);
-  const right = expected.map(({ load_id: _load, ...row }) => row).sort(sort);
-  return left.every((row, index) => {
-    const other = right[index];
-    const fields = Object.keys(other);
-    if (fields.length !== Object.keys(row).length) return false;
-    return fields.every((field) => decimalFields.includes(field)
-      ? row[field] == null || other[field] == null ? row[field] == null && other[field] == null
-        : sameAmount(String(row[field]), String(other[field]))
-      : String(row[field] ?? '') === String(other[field] ?? ''));
-  });
-};
+const withoutLoad = (row: any): any => { const { load_id: _load, ...rest } = row; return rest; };
+const rowKeyOf = (row: any, keyFields: string[]): string => keyFields.map((field) => String(row[field] ?? '')).join('\u0000');
+const rowLabel = (row: any): string => [row.company_code, row.currency].filter((part) => part != null && part !== '').join('/') || '(row)';
+
+/**
+ * Compares stored rows with the calculated rows by their key fields, never by serialized order: a
+ * database may return the same columns in another order (HANA does), and a JSON sort then misaligns
+ * identical rows. Returns null when equal, else a plain description naming only row labels, field
+ * names and counts - never amounts or source keys.
+ */
+export function compareRows(actual: any[], expected: any[], decimalFields: string[], keyFields: string[]): string | null {
+  if (actual.length !== expected.length) return `row count differs (stored ${actual.length}, calculated ${expected.length})`;
+  const stored = new Map<string, any>();
+  for (const raw of actual) {
+    const row = withoutLoad(raw); const key = rowKeyOf(row, keyFields);
+    if (stored.has(key)) return `duplicate stored row for ${rowLabel(row)}`;
+    stored.set(key, row);
+  }
+  const fieldsDiffer = new Map<string, number>();
+  for (const raw of expected) {
+    const row = withoutLoad(raw); const key = rowKeyOf(row, keyFields); const other = stored.get(key);
+    if (!other) return `stored rows are missing ${rowLabel(row)}`;
+    stored.delete(key);
+    const expectedFields = Object.keys(row).sort(); const storedFields = Object.keys(other).sort();
+    if (expectedFields.length !== storedFields.length || expectedFields.some((field, index) => field !== storedFields[index])) {
+      return `field set differs for ${rowLabel(row)}`;
+    }
+    for (const field of expectedFields) {
+      const same = decimalFields.includes(field)
+        ? row[field] == null || other[field] == null ? row[field] == null && other[field] == null
+          : sameAmount(String(other[field]), String(row[field]))
+        : String(other[field] ?? '') === String(row[field] ?? '');
+      if (!same) fieldsDiffer.set(field, (fieldsDiffer.get(field) ?? 0) + 1);
+    }
+  }
+  if (stored.size) return `stored rows contain ${stored.size} unexpected row(s)`;
+  if (fieldsDiffer.size) return `fields differ: ${[...fieldsDiffer].map(([field, count]) => `${field} (${count})`).join(', ')}`;
+  return null;
+}
 
 function totals(source: DpcPublication['source_counts'], period: string): ControlTotal[] {
   return source.map((row) => ({ company_code: row.company_code, period, basis: 'COVERAGE',
@@ -96,24 +120,21 @@ export async function stageDpc(db: any, load_id: string, expected: DpcPublicatio
         period_from: String(row.period_from).slice(0, 10), period_through: String(row.period_through).slice(0, 10),
         running_from: String(row.running_from).slice(0, 10), running_through: String(row.running_through).slice(0, 10),
         chain_rows: Number(row.chain_rows), document_rows: Number(row.document_rows), segment_rows: Number(row.segment_rows) }));
-      if (!equalRows(actualCoverage, expectedCoverage, [])) throw new Error('DPC source coverage or windows do not match');
-      if (!equalRows(groups, expectedGroups(load_id, expected.groups, expected.adjusted_controls), ['certified_period', 'certified_running_total',
+      const coverageProblem = compareRows(actualCoverage, expectedCoverage, [], ['company_code']);
+      if (coverageProblem) throw new Error(`DPC source coverage or windows do not match: ${coverageProblem}`);
+      const groupsProblem = compareRows(groups, expectedGroups(load_id, expected.groups, expected.adjusted_controls), ['certified_period', 'certified_running_total',
         'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay', 'awaiting_ledger',
         'awaiting_control', 'awaiting_difference', 'awaiting_adjustment', 'awaiting_adjusted_control', 'awaiting_adjusted_difference',
         'retention_ledger', 'retention_control', 'retention_difference', 'retention_adjustment', 'retention_adjusted_control',
-        'retention_adjusted_difference'])) {
-        throw new Error('DPC groups or reconciliation diagnostics do not match the calculated result');
-      }
-      if (!equalRows(chains, expectedChains(load_id, expected.chains), ['certified_period', 'certified_running_total',
-        'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay'])) {
-        throw new Error('DPC chain rows do not match the calculated result');
-      }
-      if (!equalRows(groupKeys, expectedGroupKeys(load_id, expected.groups), [])) {
-        throw new Error('DPC group contributing row keys do not match the calculated result');
-      }
-      if (!equalRows(chainKeys, expectedChainKeys(load_id, expected.chains), [])) {
-        throw new Error('DPC chain contributing row keys do not match the calculated result');
-      }
+        'retention_adjusted_difference'], ['company_code', 'currency']);
+      if (groupsProblem) throw new Error(`DPC groups or reconciliation diagnostics do not match the calculated result: ${groupsProblem}`);
+      const chainsProblem = compareRows(chains, expectedChains(load_id, expected.chains), ['certified_period', 'certified_running_total',
+        'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay'], ['company_code', 'currency', 'chain_id']);
+      if (chainsProblem) throw new Error(`DPC chain rows do not match the calculated result: ${chainsProblem}`);
+      const groupKeysProblem = compareRows(groupKeys, expectedGroupKeys(load_id, expected.groups), [], ['company_code', 'currency', 'row_key']);
+      if (groupKeysProblem) throw new Error(`DPC group contributing row keys do not match the calculated result: ${groupKeysProblem}`);
+      const chainKeysProblem = compareRows(chainKeys, expectedChainKeys(load_id, expected.chains), [], ['company_code', 'currency', 'chain_id', 'row_key']);
+      if (chainKeysProblem) throw new Error(`DPC chain contributing row keys do not match the calculated result: ${chainKeysProblem}`);
       const actualTotals = totals(coverage.map((row: any) => ({ company_code: row.company_code, chain_rows: Number(row.chain_rows),
         document_rows: Number(row.document_rows), segment_rows: Number(row.segment_rows) })),
       String(coverage[0]?.period_from ?? expected.windows.period.from).slice(0, 7));

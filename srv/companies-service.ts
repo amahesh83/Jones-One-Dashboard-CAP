@@ -1,9 +1,21 @@
+import { createHash } from 'node:crypto';
 import cds from '@sap/cds';
-import { ROLES, accessMode, roleOf, rolesFor } from './access.ts';
+import { ROLES, accessMode, normalizeId, roleOf, rolesFor } from './access.ts';
 import { chosenCompanies, companyCurrencies, companyNames } from './scope.ts';
 
 // The four dashboard role names in hierarchy order, as rolesFor orders them.
 const DASH_ROLES = ROLES.map((role) => `DASH_${role[0].toUpperCase()}${role.slice(1)}`);
+
+// One deployment is one workspace, so its key is a constant.
+export const WORKSPACE_KEY = 'jones-one';
+
+// The key a person's saved preferences are filed under (#417): a one-way digest of the signed-in id, matched as
+// the access table matches it, so the page and its storage never hold the id or an e-mail address. It is not a
+// secret or a credential: anyone who already knows a sign-in id can work it out, and it opens nothing.
+export function userKey(user: any): string | null {
+  if (!user?.id || user._is_anonymous || user._is_privileged) return null;
+  return createHash('sha256').update(`jod-user-key:v1\n${WORKSPACE_KEY}\n${normalizeId(user.id)}`).digest('hex').slice(0, 32);
+}
 
 export default class CompaniesService extends (cds as any).ApplicationService {
   init(): Promise<void> {
@@ -36,10 +48,10 @@ export default class CompaniesService extends (cds as any).ApplicationService {
     // applyTable leaves them. Like myCompanies, no audit record: the caller's own
     // roles only, and the service's @requires DASH_Viewer gate has already refused anyone with none.
     (this as any).on('myAccess', async (req: any) => {
-      if (accessMode() === 'table' && !req.user._is_privileged) {
-        return { roles: rolesFor(await roleOf((cds as any).db, req.user.id)) };
-      }
-      return { roles: DASH_ROLES.filter((role) => req.user.is(role)) };
+      const roles = accessMode() === 'table' && !req.user._is_privileged
+        ? rolesFor(await roleOf((cds as any).db, req.user.id))
+        : DASH_ROLES.filter((role) => req.user.is(role));
+      return { roles, userKey: userKey(req.user), workspaceKey: WORKSPACE_KEY };
     });
     return super.init();
   }

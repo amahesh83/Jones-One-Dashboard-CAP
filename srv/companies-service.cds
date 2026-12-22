@@ -9,9 +9,12 @@ service CompaniesService {
     name     : String;
     currency : String(3); // local ISO currency from the published load; null when unavailable
   }
-  // The caller's dashboard roles (full DASH_* names, in hierarchy order), for the UI admin gate.
+  // The caller's dashboard roles (full DASH_* names, in hierarchy order), for the UI admin gate, and the two
+  // keys the screen files that person's saved preferences under. The keys grant nothing and no route reads them.
   type MyAccess {
-    roles : many String;
+    roles        : many String;
+    userKey      : String(32); // the same for the same signed-in person, null when there is no person
+    workspaceKey : String;     // fixed: a deployment is one workspace
   }
   function myCompanies() returns many Company;
   function myAccess() returns MyAccess;

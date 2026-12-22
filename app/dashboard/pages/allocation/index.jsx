@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { json, request, text } from '../../api.js';
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
@@ -8,36 +8,33 @@ import {
   classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
 } from '../../service-state.js';
 import {
-  BOOTSTRAP_PAGE_SIZE, COVERAGE_COLUMNS, GROUP_COLUMNS, GROUP_FIELDS, GROUP_SORT, LINE_COLUMNS, LINE_FIELDS,
-  LINE_SORT, allocationFilterFields, dataQualityNotes, readAllocation,
+  BOOTSTRAP_PAGE_SIZE, COVERAGE_COLUMNS, EXPORT_ENTITIES, EXPORT_ROW_CAP, EXPORT_ROW_CAP_TEXT,
+  GROUP_COLUMNS, GROUP_FIELDS, GROUP_SORT, LINE_COLUMNS, LINE_FIELDS, LINE_SORT,
+  allocationConservationNote, allocationCoverageInfo, allocationFilterFields, companyScopeText,
+  dataQualityNotes, exportDisclosure, exportFileName, presentAllocationCell, readAllocation,
+  resolveNumberPreferences,
 } from './logic.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/allocation/';
 const ALLOCATION_NOTES = notesFor('allocation');
+const ROUTE_TABS = new Set(['rows', 'exports']);
+const routeTabOf = (value) => (ROUTE_TABS.has(value) ? value : null);
 const TOTAL_COLUMNS = [
-  { key: 'company_code', label: 'Company' },
-  { key: 'basis', label: 'Basis' },
-  { key: 'currency', label: 'Currency' },
-  { key: 'source_line_count', label: 'Source lines', amount: true },
-  { key: 'allocated_share_count', label: 'Allocated shares', amount: true },
-  { key: 'unassigned_line_count', label: 'Unassigned lines', amount: true },
-  { key: 'source_total', label: 'Source total', amount: true },
-  { key: 'allocated_total', label: 'Allocated total', amount: true },
+  { key: 'company_code', label: 'Company', kind: 'companyKey' },
+  { key: 'basis', label: 'Basis', kind: 'identifier' },
+  { key: 'currency', label: 'Currency', kind: 'identifier' },
+  { key: 'source_line_count', label: 'Source lines', amount: true, kind: 'count' },
+  { key: 'allocated_share_count', label: 'Allocated shares', amount: true, kind: 'count' },
+  { key: 'unassigned_line_count', label: 'Unassigned lines', amount: true, kind: 'count' },
+  { key: 'source_total', label: 'Source total', amount: true, kind: 'amount' },
+  { key: 'allocated_total', label: 'Allocated total', amount: true, kind: 'amount' },
 ];
 
 function openScopePicker() {
   if (typeof document === 'undefined') return;
   document.querySelector('.topbar .scope-summary, .topbar .scope-prompt')?.click();
 }
-
-function companyScopeText(companies) {
-  if (companies === 'all') return 'All companies I can access';
-  if (!companies) return 'No company selected';
-  return String(companies).split(',').filter(Boolean).join(', ');
-}
-
-const cellText = (value) => (value === null || value === undefined || value === '' ? '—' : String(value));
 
 function scrollTableWithKeyboard(event) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -47,35 +44,85 @@ function scrollTableWithKeyboard(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function SimpleTable({ columns, rows, label, caption, emptyMessage, rowKey }) {
+// One typed cell through the shared exact formatter. The visible text follows the
+// number preferences; the exact published source value and precision stay in the
+// title, data attribute and visually hidden exact text whenever display differs.
+function AllocationCell({ column, row, preferences }) {
+  const cell = presentAllocationCell(column, row, preferences);
+  if (!cell.ok) {
+    return <span className="allocation-missing" title={cell.title}>—</span>;
+  }
+  const classes = ['allocation-value'];
+  if (cell.numeric) classes.push('allocation-num');
+  if (cell.isZero) classes.push('is-zero');
+  if (cell.negative) classes.push('is-negative');
+  return (
+    <span
+      className={classes.join(' ')}
+      title={cell.title}
+      data-status={cell.status}
+      data-exact={cell.sourceValue ?? undefined}
+    >
+      {cell.text}
+      {cell.hiddenExact ? <span className="visually-hidden"> {cell.hiddenExact}</span> : null}
+    </span>
+  );
+}
+
+function columnsWithRenderer(columns, preferences) {
+  return columns.map((column) => ({
+    ...column,
+    render: (row) => <AllocationCell column={column} row={row} preferences={preferences} />,
+  }));
+}
+
+function SimpleTable({ columns, rows, label, caption, emptyMessage, rowKey, preferences, cue }) {
+  const cueId = useId();
   if (!rows.length) {
     return <p role="status" className="allocation-status">{emptyMessage}</p>;
   }
   return (
-    <div className="allocation-table-wrap" role="region" aria-label={label} tabIndex={0}
-      onKeyDown={scrollTableWithKeyboard}>
-      <table className="allocation-table">
-        <caption className="visually-hidden">{caption}</caption>
-        <thead>
-          <tr>{columns.map((column) => <th key={column.key} scope="col">{column.label}</th>)}</tr>
-        </thead>
-        <tbody>
-          {rows.map((row, index) => (
-            <tr key={rowKey(row, index)}>
-              {columns.map((column, columnIndex) => (
-                columnIndex === 0
-                  ? <th key={column.key} scope="row">{cellText(row[column.key])}</th>
-                  : <td key={column.key} className={column.amount ? 'amount' : undefined}>{cellText(row[column.key])}</td>
+    <div className="allocation-table-block">
+      <p className="allocation-scroll-cue" id={cueId}>
+        {cue ?? 'Wide table: focus the table region and use the Left and Right arrow keys to scroll sideways.'}
+      </p>
+      <div className="allocation-table-wrap" role="region" aria-label={label} aria-describedby={cueId} tabIndex={0}
+        onKeyDown={scrollTableWithKeyboard}>
+        <table className="allocation-table">
+          <caption className="visually-hidden">{caption}</caption>
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th key={column.key} scope="col" className={column.amount ? 'amount' : undefined}>{column.label}</th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={rowKey(row, index)}>
+                {columns.map((column, columnIndex) => (
+                  columnIndex === 0
+                    ? (
+                      <th key={column.key} scope="row">
+                        <AllocationCell column={column} row={row} preferences={preferences} />
+                      </th>
+                    )
+                    : (
+                      <td key={column.key} className={column.amount ? 'amount' : undefined}>
+                        <AllocationCell column={column} row={row} preferences={preferences} />
+                      </td>
+                    )
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
 
-function QualityNotes({ notes }) {
+function QualityNotes({ notes, conservationNote, totalsConservationNote }) {
   return (
     <section className="allocation-section" aria-label="Data quality notes">
       <h2>Data quality notes</h2>
@@ -83,6 +130,8 @@ function QualityNotes({ notes }) {
         Counts only, derived from the published rows already loaded. No amount is guessed, moved or inferred;
         each group keeps its own company, basis, currency and category.
       </p>
+      <p className="allocation-conservation" role="note">{conservationNote}</p>
+      <p className="allocation-conservation" role="note">{totalsConservationNote}</p>
       {notes.length === 0 ? (
         <p role="status" className="allocation-status">No data quality notes in the loaded rows.</p>
       ) : (
@@ -104,49 +153,110 @@ function QualityNotes({ notes }) {
   );
 }
 
-function DownloadButtons({ companies, version, generationRef, onError }) {
-  async function download(entity, format) {
-    const startedGeneration = generationRef.current;
-    try {
-      const response = await request(`${SERVICE}export${entity}(companies=${text(companies)},format='${format}',expected_version=${version})`);
-      if (generationRef.current !== startedGeneration) return;
-      const blob = await response.blob();
-      if (generationRef.current !== startedGeneration) return;
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `jod_allocation-${entity.toLowerCase()}_v${version}.${format}`;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (failure) {
-      if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
-    }
-  }
-  const groups = [
-    ['Coverage', 'Coverage'],
-    ['Groups', 'Groups'],
-    ['Lines', 'Share lines'],
-  ];
+function DownloadButtons({ onRequestExport }) {
   return (
     <div className="allocation-exports">
-      {groups.map(([entity, label]) => (
+      {EXPORT_ENTITIES.map(({ entity, label }) => (
         <div className="allocation-export-group" role="group" aria-label={`Export Allocation ${label.toLowerCase()}`} key={entity}>
           <span>{label}</span>
-          <button type="button" onClick={() => download(entity, 'csv')}>Export CSV</button>
-          <button type="button" onClick={() => download(entity, 'xlsx')}>Export Excel</button>
+          <div className="allocation-export-actions">
+            <button type="button" onClick={(event) => onRequestExport(entity, 'csv', event.currentTarget)}>Export CSV</button>
+            <button type="button" onClick={(event) => onRequestExport(entity, 'xlsx', event.currentTarget)}>Export Excel</button>
+          </div>
         </div>
       ))}
     </div>
   );
 }
 
-function Page({ view }) {
+// Accessible export confirmation dialog: names the real entity, applied company
+// scope, displayed live version, row cap, precision and file name before download.
+function ExportDialog({ disclosure, onCancel, onConfirm, returnFocusRef }) {
+  const dialogRef = useRef(null);
+  const titleId = useId();
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  useEffect(() => {
+    const opener = returnFocusRef?.current ?? (typeof document !== 'undefined' ? document.activeElement : null);
+    dialogRef.current?.focus();
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelRef.current?.();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const controls = [...(dialogRef.current?.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])') || [])];
+      if (controls.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const active = document.activeElement;
+      const dialog = dialogRef.current;
+      const onBoundary = active === dialog || !dialog?.contains(active);
+      if (onBoundary || (event.shiftKey && active === first) || (!event.shiftKey && active === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      opener?.focus?.();
+    };
+  }, [returnFocusRef]);
+  return (
+    <>
+      <div className="allocation-dialog-backdrop" aria-hidden="true" onClick={onCancel} />
+      <div className="allocation-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={dialogRef}>
+        <h2 id={titleId}>Export {disclosure.entityLabel} · {disclosure.formatLabel}</h2>
+        <p className="allocation-section-note">Review the export scope, version and precision before downloading.</p>
+        <dl className="allocation-dialog-facts">
+          <div><dt>Report</dt><dd>Allocation · {disclosure.entityLabel}</dd></div>
+          <div><dt>Applied company scope</dt><dd>{disclosure.scope}</dd></div>
+          <div><dt>Publication version</dt><dd>Version {disclosure.version}</dd></div>
+          <div><dt>Row limit</dt><dd>Up to {disclosure.capText} rows; a larger result is refused with no partial file.</dd></div>
+          <div><dt>Precision</dt><dd>{disclosure.precision}</dd></div>
+          <div><dt>File name</dt><dd><code>{disclosure.fileName}</code></dd></div>
+          <div><dt>Scope note</dt><dd>Filters, sort and loaded-row search do not change the export; it covers the full applied company scope at the displayed live version.</dd></div>
+        </dl>
+        <div className="allocation-dialog-actions">
+          <button type="button" className="allocation-button" onClick={onCancel}>Cancel</button>
+          <button type="button" className="allocation-button allocation-primary" onClick={onConfirm}>Download {disclosure.formatLabel}</button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
+  const preferences = resolveNumberPreferences(numberPreferences);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTabState] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [exportError, setExportError] = useState(null);
+  const [pendingExport, setPendingExport] = useState(null);
+  const exportTriggerRef = useRef(null);
   const generationRef = useRef(0);
+  const lastRouteRef = useRef(routeTabOf(routeTab));
+
+  useEffect(() => {
+    const next = routeTabOf(routeTab);
+    if (lastRouteRef.current === next) return;
+    lastRouteRef.current = next;
+    setTabState(next ?? 'overview');
+  }, [routeTab]);
+
+  function changeTab(next) {
+    const normalized = routeTabOf(next);
+    if (lastRouteRef.current === normalized && tab === (normalized ?? 'overview')) return;
+    lastRouteRef.current = normalized;
+    setTabState(normalized ?? 'overview');
+    onRouteState?.({ tab: normalized, slice: null });
+  }
 
   useEffect(() => {
     generationRef.current += 1;
@@ -154,6 +264,7 @@ function Page({ view }) {
     setData(null);
     setError(null);
     setExportError(null);
+    setPendingExport(null);
     readAllocation(view, controller.signal, json).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
@@ -177,6 +288,41 @@ function Page({ view }) {
       return;
     }
     setExportError(failure);
+  }
+
+  async function runExport(entity, format) {
+    const version = data?.version;
+    if (version === null || version === undefined) return;
+    const startedGeneration = generationRef.current;
+    try {
+      const response = await request(`${SERVICE}export${entity}(companies=${text(view.companies)},format='${format}',expected_version=${version})`);
+      if (generationRef.current !== startedGeneration) return;
+      const blob = await response.blob();
+      if (generationRef.current !== startedGeneration) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = exportFileName(entity, version, format);
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (failure) {
+      if (generationRef.current === startedGeneration) handleError(failure, startedGeneration);
+    }
+  }
+
+  function requestExport(entity, format, trigger) {
+    if (!EXPORT_ENTITIES.some((item) => item.entity === entity)) return;
+    if (format !== 'csv' && format !== 'xlsx') return;
+    exportTriggerRef.current = trigger ?? null;
+    setExportError(null);
+    setPendingExport({ entity, format });
+  }
+
+  function confirmExport() {
+    const pending = pendingExport;
+    setPendingExport(null);
+    if (!pending) return;
+    runExport(pending.entity, pending.format);
   }
 
   const companies = companyScopeText(view.companies);
@@ -219,8 +365,10 @@ function Page({ view }) {
   const scopeBar = (
     <section className="allocation-intro panel" aria-label="Applied scope">
       <p className="allocation-synthetic">Synthetic calculation plus EKKN account-assignment mapping evidence · not reconciled to SAP</p>
-      <p>The global dashboard date range ({dashboardDates}) does not filter this publication.</p>
-      <p>Applied company scope: <strong>{companies}</strong></p>
+      <p className="allocation-scope-line">
+        Applied company scope: <strong>{companies}</strong>
+        {' · '}Scope change applies here and to every tab and export below; the global dashboard date range ({dashboardDates}) does not filter this publication.
+      </p>
       {data && (
         <p className="allocation-version">{data.version === null
           ? 'No data version was returned for this company scope.'
@@ -232,6 +380,11 @@ function Page({ view }) {
   const notes = data ? dataQualityNotes({
     groups: data.groups, lines: data.lines, linesIncomplete: data.linesMore,
   }) : [];
+  const conservationNote = data ? allocationConservationNote(data.groups, 'loaded groups') : '';
+  const totalsConservationNote = data ? allocationConservationNote(data.summary?.totals ?? [], 'summary totals') : '';
+  const coverageInfo = data && data.version !== null
+    ? allocationCoverageInfo(data.summary, data.coverage, preferences)
+    : null;
   const options = data ? {
     companies: data.filterOptions?.companies ?? [],
     bases: data.filterOptions?.bases ?? ['DOCUMENT', 'LOCAL'],
@@ -239,6 +392,8 @@ function Page({ view }) {
     categories: data.filterOptions?.categories ?? [],
   } : { companies: [], bases: ['DOCUMENT', 'LOCAL'], currencies: [], categories: [] };
   const filterFields = allocationFilterFields(options);
+  const groupColumns = columnsWithRenderer(GROUP_COLUMNS, preferences);
+  const lineColumns = columnsWithRenderer(LINE_COLUMNS, preferences);
 
   const overview = (
     <>
@@ -257,6 +412,7 @@ function Page({ view }) {
               Source planned PO lines and account rows counted per company as published. Counts only.
             </p>
             <SimpleTable columns={COVERAGE_COLUMNS} rows={data.coverage}
+              preferences={preferences}
               label="Allocation coverage table"
               caption="Allocation coverage by company with source line and account row counts"
               rowKey={(row) => row.company_code}
@@ -268,6 +424,7 @@ function Page({ view }) {
               Server totals across categories inside one company, basis and currency only. Currencies, bases and companies are never combined.
             </p>
             <SimpleTable columns={TOTAL_COLUMNS} rows={data.summary?.totals ?? []}
+              preferences={preferences}
               label="Allocation summary totals table"
               caption="Allocation totals by company, basis and currency as returned by the summary"
               rowKey={(row) => `${row.company_code}|${row.basis}|${row.currency}`}
@@ -279,6 +436,7 @@ function Page({ view }) {
               Showing the first loaded page of published groups. The Rows tab has the full server-paged table with filters and sort. Filter options cover every scoped published group, not only this page.
             </p>
             <SimpleTable columns={GROUP_COLUMNS} rows={data.groups}
+              preferences={preferences}
               label="Allocation groups table"
               caption="Allocation groups by company, basis, currency and category with exact totals and counts"
               rowKey={(row) => `${row.company_code}|${row.basis}|${row.currency}|${row.category}`}
@@ -287,7 +445,7 @@ function Page({ view }) {
               <p className="allocation-section-note">More group rows exist beyond the first {BOOTSTRAP_PAGE_SIZE} loaded here; open Rows for paging. Filter options still cover every scoped published group.</p>
             )}
           </section>
-          <QualityNotes notes={notes} />
+          <QualityNotes notes={notes} conservationNote={conservationNote} totalsConservationNote={totalsConservationNote} />
         </>
       )}
     </>
@@ -309,12 +467,15 @@ function Page({ view }) {
             <p className="allocation-section-note">
               Server-paged exact groups returned by AllocationService.Groups. Filters and sorting are sent to the server; no amount is summed in the browser.
             </p>
+            <p className="allocation-scroll-cue">
+              Wide rows table: focus the table region and use the Left and Right arrow keys to scroll sideways.
+            </p>
             <ReportRows
               ariaLabel="Allocation groups rows"
               heading=""
               tableLabel="Allocation groups rows table"
               tableClassName="allocation-table"
-              columns={GROUP_COLUMNS}
+              columns={groupColumns}
               rowKey={(row) => `${row.company_code}|${row.basis}|${row.currency}|${row.category}`}
               service={SERVICE}
               entity="Groups"
@@ -337,14 +498,17 @@ function Page({ view }) {
           <section className="allocation-section" aria-label="Allocation share lines rows">
             <h2>Share lines and account-assignment fields</h2>
             <p className="allocation-section-note">
-              One row per published share with the carried EKKN account-assignment keys. Blank keys stay blank; unassigned rows stay visible and are never dropped or moved. Filters and sorting are sent to the server; loaded-row search covers only this page.
+              One row per published share with the carried EKKN account-assignment keys. Blank keys show —; unassigned rows stay visible and are never dropped or moved. Filters and sorting are sent to the server; loaded-row search covers only this page.
+            </p>
+            <p className="allocation-scroll-cue">
+              Wide rows table: focus the table region and use the Left and Right arrow keys to scroll sideways.
             </p>
             <ReportRows
               ariaLabel="Allocation share lines rows"
               heading=""
               tableLabel="Allocation share lines table"
               tableClassName="allocation-table"
-              columns={LINE_COLUMNS}
+              columns={lineColumns}
               rowKey={(row) => `${row.company_code}|${row.document_key}|${row.line_key}|${row.basis}|${row.account_line}`}
               service={SERVICE}
               entity="Lines"
@@ -383,10 +547,9 @@ function Page({ view }) {
         <>
           <p className="allocation-section-note">
             Exports cover the full applied company scope and the displayed live version. Filters, sort and loaded-row search do not change the export.
-            The service caps each export at 5,000 rows; a larger result is refused.
+            The service caps each export at {EXPORT_ROW_CAP_TEXT} rows; a larger result is refused.
           </p>
-          <DownloadButtons companies={view.companies} version={data.version}
-            generationRef={generationRef} onError={handleError} />
+          <DownloadButtons companies={view.companies} version={data.version} onRequestExport={requestExport} />
         </>
       )}
       {data && data.version === null && (
@@ -394,6 +557,10 @@ function Page({ view }) {
       )}
     </>
   );
+
+  const pendingDisclosure = pendingExport && data && data.version !== null
+    ? exportDisclosure({ ...pendingExport, companies: view.companies, version: data.version })
+    : null;
 
   return (
     <div className="allocation">
@@ -410,6 +577,9 @@ function Page({ view }) {
         dateSemantics="none"
         from={view.from}
         to={view.to}
+        serviceState={data && data.version !== null ? 'ready' : undefined}
+        dataVersion={data?.version ?? undefined}
+        coverage={coverageInfo}
         companyLabel={companies}
         onOpenCompanyPicker={openScopePicker}
         currencyModes={['DOCUMENT', 'LOCAL']}
@@ -417,7 +587,7 @@ function Page({ view }) {
         explanation="Selected planned purchase order lines split once across their planned account lines. Amounts and assignment keys are shown as published; currencies, companies and bases stay separate, and no browser total is calculated."
         scopeBar={scopeBar}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={changeTab}
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}
@@ -425,6 +595,14 @@ function Page({ view }) {
           ? <>Source: AllocationService · Coverage: the applied company scope · Version {data.version} · Read only · synthetic calculation not reconciled to SAP</>
           : 'Source: AllocationService · Coverage: the applied company scope · Read only · synthetic calculation not reconciled to SAP'}
       />
+      {pendingDisclosure && (
+        <ExportDialog
+          disclosure={pendingDisclosure}
+          returnFocusRef={exportTriggerRef}
+          onCancel={() => setPendingExport(null)}
+          onConfirm={confirmExport}
+        />
+      )}
     </div>
   );
 }

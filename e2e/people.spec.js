@@ -137,6 +137,12 @@ test('published coverage and groups keep exact amount text, scope and no combine
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
   await expect(panel.getByText(/Without any technical key/)).toBeVisible();
+  const calculation = panel.locator('.report-frame-calculation');
+  await expect(calculation.getByText('Date rule', { exact: true })).toBeVisible();
+  await expect(calculation).toContainText('PO document date (EKKO.BEDAT)');
+  await expect(calculation).toContainText(/document[- ]date/i);
+  await expect(calculation).not.toContainText('Creation date');
+  await expect(calculation).not.toContainText('creation date');
 
   const coverageTable = panel.getByRole('region', { name: 'People coverage table' });
   await expect(coverageTable.getByRole('row', { name: /S001.*2026-01-01.*2026-01-31.*available.*3.*1/ })).toBeVisible();

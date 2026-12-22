@@ -35,6 +35,17 @@ const PEOPLE_NOTES = notesFor('people');
 // source basis is the PO document date (EKKO-BEDAT), explicitly not a creation
 // date, so the page states the supported basis and keeps the limitation visible.
 const PEOPLE_DEFINITION = 'PR and PO documents counted separately on the published document-date basis (not a creation date), grouped by company, document kind, creator classification and document currency; business classification figures are a floor and amounts stay in the document currency.';
+// Page-local override of the shared People note: the shared report-notes
+// wording still says "Creation date", which contradicts the supported PO
+// document-date basis (EKKO-BEDAT). Replace only the Date rule line here so
+// the opened calculation disclosure matches the page without editing the
+// shared notes module.
+const PEOPLE_CALCULATION = calculationLines(PEOPLE_NOTES).map((line) => (line.label === 'Date rule'
+  ? {
+    ...line,
+    text: 'Date basis: PO document date (EKKO.BEDAT), ordered inclusive; the measure groups by the company publication period date_from to date_to. The dashboard date range is ignored, and no creation timestamp or last-change date is used.',
+  }
+  : line));
 const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'reason'];
 const GROUP_SELECT = ['version', 'company_code', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
 
@@ -601,7 +612,7 @@ function Page({ view }) {
         eyebrow="Procurement / report"
         definition={PEOPLE_DEFINITION}
         question="Who is creating the orders?"
-        calculation={calculationLines(PEOPLE_NOTES)}
+        calculation={PEOPLE_CALCULATION}
         scopeBar={failurePanel?.state === 'denied' ? null : <AppliedScope view={view} version={version} loaded={loaded} />}
         headline={headline}
         tab={tab}

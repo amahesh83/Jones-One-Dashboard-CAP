@@ -212,7 +212,11 @@ test('page-specific Company First content contracts are present in source', () =
   }
   assert.doesNotMatch(received, /\bpaid total\b/i, 'Received never labels its values as paid');
   const people = readPage('people');
-  for (const text of ['document-date basis', 'not a creation date', 'PR and PO documents are counted separately', 'Purchasing-group breakdown is not published', 'no individual performance ranking', 'creator IDs and names are not requested or displayed', 'canonicalDecimalText']) {
+  for (const text of ['document-date basis', 'not a creation date', 'PR and PO documents are counted separately', 'Purchasing-group breakdown is not published', 'no individual performance ranking', 'creator IDs and names are not requested or displayed', 'canonicalDecimalText', 'PEOPLE_CALCULATION', 'PO document date (EKKO.BEDAT)', 'calculation={PEOPLE_CALCULATION}']) {
     assert.ok(people.includes(text), `People: ${text}`);
   }
+  assert.ok(!people.includes('calculation={calculationLines(PEOPLE_NOTES)}'), 'People never passes the unmodified shared creation-date calculation');
+  assert.ok(people.includes("line.label === 'Date rule'"), 'People overrides only the Date rule line');
+  const peopleCode = people.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  assert.ok(!peopleCode.includes('Creation date'), 'People page code never renders the shared Creation date wording');
 });

@@ -1,10 +1,12 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
 import { useEffect, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
 import SortByControl from '../../sort-control.jsx';
 import { sortRecords } from '../../sort-utils.js';
+import { poCount, serviceCoverage } from './present.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/po-counts/';
@@ -163,12 +165,13 @@ function countInteger(value) {
   return null;
 }
 
-function countText(value) {
-  return countInteger(value) === null ? '—' : String(value);
+function CountValue({ value, label }) {
+  return <ReportNumber result={poCount(value, { label })} />;
 }
 
 function coverageText(row) {
-  return row.date_from && row.date_to ? `${row.date_from} – ${row.date_to}` : '—';
+  const range = serviceCoverage(row);
+  return range ? range.replace(' to ', ' – ') : '—';
 }
 
 function scrollTable(event) {
@@ -211,16 +214,18 @@ function CountChart({ rows, currency }) {
           const width = count !== null && max !== null && max > 0n && count > 0n
             ? Math.max(Number((count * 10000n) / max) / 100, 0.5) : 0;
           const label = `${row.company_code ?? '—'} ${row.vendor_code ?? '—'}`;
+          const resolved = poCount(row.po_count, { label: 'Distinct ORDERED POs' });
+          const display = resolved.ok ? resolved.display : resolved.stateWord;
           const titleParts = [row.company_code, row.vendor_code, row.vendor_name, row.currency]
             .filter((part) => part !== null && part !== undefined && part !== '');
           return (
             <div className="supplier-po-bar-row" key={`${row.company_code}|${row.vendor_code}|${row.currency}|${index}`}
-              title={`${titleParts.join(' · ')}: ${countText(row.po_count)} purchase orders`}>
+              title={`${titleParts.join(' · ')}: ${resolved.ok ? resolved.accessibleText : resolved.ariaLabel} purchase orders`}>
               <span className="supplier-po-bar-label">{label}</span>
               <span className="supplier-po-track" aria-hidden="true">
                 <span className="supplier-po-fill" style={{ width: `${width}%` }} />
               </span>
-              <span className="supplier-po-bar-value">{countText(row.po_count)}</span>
+              <span className="supplier-po-bar-value">{display}</span>
             </div>
           );
         })}
@@ -254,7 +259,7 @@ function CountsTable({ rows, showVendorName }) {
                 {showVendorName && <td>{row.vendor_name ?? '—'}</td>}
                 <td>{row.currency ?? '—'}</td>
                 <td>{coverageText(row)}</td>
-                <td className="amount">{countText(row.po_count)}</td>
+                <td className="amount"><CountValue value={row.po_count} label="Distinct ORDERED POs" /></td>
               </tr>
             ))}
           </tbody>
@@ -312,6 +317,7 @@ function AppliedScope({ view, data }) {
       <p className="supplier-po-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
       <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
       <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
+      <p>Order status: ORDERED only. The service returns the full returned population highest PO count first before paging; the table defaults to that order, and the sort control changes display order only. Ties are stable by company, vendor code and currency. Counts are never spend or share claims without a validated denominator.</p>
       {data && (
         <p className="supplier-po-version">
           {data.version === null
@@ -414,28 +420,39 @@ function Page({ view, routeTab = null, onRouteState }) {
     setWindowState({ key: windowKey, page: next });
   }
 
-  // One status block, rendered in the active tab panel, so each worded state
-  // (loading, not published, version changed, error) stays distinct and offers
-  // a way to recover.
+  // Shared state panels rendered in the active tab panel, so each worded state
+  // (loading, unpublished, version changed, denied, error) stays distinct and
+  // offers a way to recover. Missing publication and empty results never show 0.
+  const sourceFacts = {
+    id: 'PoCountsService',
+    version: data?.version ?? undefined,
+    dateBasis: 'Service publication coverage per row',
+  };
+  const denied = error && (error.status === 403 || error.code === 'AccessDenied');
   const status = error && isUnpublished(error) ? (
-    <UnpublishedStatus />
+    <ReportStatePanel state="unpublished" />
+  ) : error && denied ? (
+    <ReportStatePanel state="denied" />
   ) : error ? (
-    <p role="alert" className="supplier-po-error">
-      {isVersionChanged(error)
-        ? 'The data version changed while this report was loading or exporting. The previous values are withheld. '
-        : `Suppliers by PO count could not be loaded: ${error.message}. `}
-      <button className="btn sm" type="button" onClick={refresh}>
-        {isVersionChanged(error) ? 'Refresh counts' : 'Retry counts'}
-      </button>
-    </p>
+    <ReportStatePanel
+      state="error"
+      reason={isVersionChanged(error)
+        ? 'The data version changed while this report was loading or exporting. The previous values are withheld.'
+        : `Suppliers by PO count could not be loaded: ${error.message}.`}
+      source={sourceFacts}
+      onRetry={refresh}
+      retryLabel={isVersionChanged(error) ? 'Refresh counts' : 'Retry counts'}
+    />
   ) : !data ? (
-    <p role="status" className="supplier-po-status">Loading suppliers by PO count…</p>
+    <ReportStatePanel state="loading" skeleton="panel" />
   ) : null;
 
   const emptyStatus = data && rows.length === 0 ? (
-    <p role="status" className="supplier-po-status">
-      No vendor count groups in this published scope. An empty result does not establish a zero count.
-    </p>
+    <ReportStatePanel
+      state="empty"
+      reason="No vendor count groups in this published scope. An empty result does not establish a zero count."
+      source={sourceFacts}
+    />
   ) : null;
 
   const rowCount = data && rows.length > 0 ? (
@@ -514,9 +531,10 @@ function Page({ view, routeTab = null, onRouteState }) {
           <Exports companies={view.companies} version={data.version} onError={handleError} />
         </section>
       ) : data ? (
-        <p role="status" className="supplier-po-status">
-          Exports are available when vendor count rows are shown for this scope. Publication state is unknown.
-        </p>
+        <ReportStatePanel
+          state="unsupported"
+          reason="Exports are available when vendor count rows are shown for this scope. Publication state is unknown."
+        />
       ) : null}
     </>
   );

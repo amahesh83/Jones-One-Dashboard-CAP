@@ -97,6 +97,8 @@ test('classifySupplierSpendError handles current and nested error shapes distinc
   assert.equal(classifySupplierSpendError({ statusCode: 424 }).kind, 'unpublished');
   assert.equal(classifySupplierSpendError({ status: 409, code: 'VersionChanged' }).kind, 'version-changed');
   assert.equal(classifySupplierSpendError({ status: 409 }).kind, 'version-changed');
+  assert.equal(classifySupplierSpendError({ status: 403 }).status, 403);
+  assert.equal(classifySupplierSpendError({ status: 403 }).kind, 'error');
   assert.equal(classifySupplierSpendError({ status: 503, code: 'Unavailable', message: 'Service temporarily unavailable' }).kind, 'error');
   assert.equal(classifySupplierSpendError(new Error('Request failed (500)')).kind, 'error');
 });

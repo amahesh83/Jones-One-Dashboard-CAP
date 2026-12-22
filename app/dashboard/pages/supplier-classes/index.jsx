@@ -1,6 +1,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
 // Spend by supplier class inside ReportFrame: the applied scope, the selected
 // group (chips, class bars and exact table) with its concise figure on
 // Overview, the same exact class rows grouped and labelled on Rows, and an
@@ -20,20 +21,12 @@ import {
 } from '../../supplier-spend-window.js';
 import SortByControl from '../../sort-control.jsx';
 import { sortRecords } from '../../sort-utils.js';
+import { classLabel, postingDates, supplierAmount } from './present.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const SUPPLIER_CLASSES_NOTES = notesFor('supplier-classes');
 const PINS_KEY = 'jod-pinned-reports';
-
-const SUPPLIER_CLASSES = [
-  ['CREDITOR', 'Creditor'],
-  ['SUBCONTRACTOR', 'Subcontractor'],
-  ['INTERNAL_EMPLOYEE', 'Internal employee'],
-  ['INTERCOMPANY', 'Intercompany'],
-  ['PROVISIONAL_OTHER', 'Provisional other'],
-  ['UNCLASSIFIED', 'Unclassified'],
-];
 
 const DEFAULT_GROUP_SORT = { field: 'invoiced', direction: 'desc' };
 const GROUP_SORT_OPTIONS = [
@@ -83,8 +76,19 @@ function basisLabel(basis) {
 }
 
 function bucketLabel(bucket) {
-  const entry = SUPPLIER_CLASSES.find(([key]) => key === bucket);
-  return entry ? entry[1] : String(bucket ?? '—');
+  return classLabel(bucket);
+}
+
+function AmountValue({ value, group, effectiveDates, label, state, reason }) {
+  return <ReportNumber result={supplierAmount(value, {
+    iso: group.currency,
+    basis: group.basis,
+    company: group.company_code,
+    effectiveDates,
+    label,
+    state,
+    reason,
+  })} />;
 }
 
 function groupKey(group) {
@@ -176,7 +180,7 @@ function scrollTable(event) {
   event.currentTarget.scrollLeft += event.key === 'ArrowRight' ? step : -step;
 }
 
-function SupplierClassChart({ group, buckets: providedBuckets }) {
+function SupplierClassChart({ group, buckets: providedBuckets, effectiveDates }) {
   const buckets = providedBuckets ?? group.buckets ?? [];
   let scale = 0;
   for (const bucket of buckets) {
@@ -209,18 +213,22 @@ function SupplierClassChart({ group, buckets: providedBuckets }) {
             aria-label={`Supplier class amounts for ${group.company_code}, ${basisLabel(group.basis)} basis, ${group.currency}`}>
             {buckets.map((bucket, index) => {
               const label = bucketLabel(bucket.bucket);
-              const amount = bucket.amount ?? '—';
+              const resolved = supplierAmount(bucket.amount, {
+                iso: group.currency, basis: group.basis, company: group.company_code,
+                effectiveDates, label,
+              });
+              const display = resolved.ok ? resolved.display : resolved.stateWord;
               const magnitude = magnitudes[index];
               const width = barWidth(magnitude, maxMagnitude);
               return (
                 <div className="supplier-classes-bar-row" key={`${bucket.bucket}|${index}`} data-bucket={bucket.bucket}
-                  title={`${label}: ${amount} ${group.currency ?? ''}`}>
+                  title={resolved.ok ? `${resolved.display} · exact source ${resolved.sourceValue}` : resolved.ariaLabel}>
                   <span className="supplier-classes-bar-label">{label}</span>
                   <span className="supplier-classes-track" aria-hidden="true">
                     <span className={`supplier-classes-fill${magnitude !== null && magnitude < 0n ? ' negative' : ''}`}
                       style={{ width: `${width}%` }} />
                   </span>
-                  <span className="supplier-classes-bar-value">{amount}</span>
+                  <span className="supplier-classes-bar-value">{display}</span>
                 </div>
               );
             })}
@@ -229,7 +237,7 @@ function SupplierClassChart({ group, buckets: providedBuckets }) {
             {buckets.map((bucket, index) => (
               <li key={`${bucket.bucket}|${index}`}>
                 <span>{bucketLabel(bucket.bucket)}</span>
-                <b>{bucket.amount ?? '—'} {group.currency ?? ''}</b>
+                <b><AmountValue value={bucket.amount} group={group} effectiveDates={effectiveDates} label={bucketLabel(bucket.bucket)} /></b>
               </li>
             ))}
           </ul>
@@ -239,7 +247,7 @@ function SupplierClassChart({ group, buckets: providedBuckets }) {
   );
 }
 
-function SupplierClassTable({ group, regionLabel = 'Supplier class amounts table', rows, buckets: providedBuckets }) {
+function SupplierClassTable({ group, regionLabel = 'Supplier class amounts table', rows, buckets: providedBuckets, effectiveDates }) {
   const buckets = providedBuckets ?? rows ?? (group.buckets ?? []);
   if (buckets.length === 0) return null;
   return (
@@ -260,12 +268,12 @@ function SupplierClassTable({ group, regionLabel = 'Supplier class amounts table
           <tbody>
             {buckets.map((bucket, index) => (
               <tr key={`${bucket.bucket}|${index}`} data-bucket={bucket.bucket}>
-                <td>{group.company_code}</td>
+                <td>{group.company_code ?? '—'}</td>
                 <td>{group.basis ?? '—'}</td>
                 <td>{group.currency ?? '—'}</td>
                 <td>{bucketLabel(bucket.bucket)}</td>
-                <td className="amount">{bucket.amount ?? '—'}</td>
-                <td className="amount">{group.invoiced ?? '—'}</td>
+                <td className="amount"><AmountValue value={bucket.amount} group={group} effectiveDates={effectiveDates} label={bucketLabel(bucket.bucket)} /></td>
+                <td className="amount"><AmountValue value={group.invoiced} group={group} effectiveDates={effectiveDates} label="Invoiced group total" /></td>
               </tr>
             ))}
           </tbody>
@@ -443,20 +451,36 @@ function Page({ view, routeTab = null, onRouteState }) {
     setSelected(groupKey(first));
   }
 
-  // Shared status and notes, shown at the top of whichever tab is active so a
-  // loading, not-published, version-changed or error state is never hidden.
+  // The supplierSpend read uses the panel's effective windowRange (global range
+  // intersected with any local narrowing), so accessible dates must match it.
+  // The summary coverage is only a fallback when the request has no dates.
+  const effectiveDates = postingDates(windowRange, summary);
+  const summarySource = {
+    id: 'InvoicedService',
+    version: summary?.version,
+    dateBasis: 'Invoice posting date',
+    coverage: coverage !== 'unavailable' ? coverage : undefined,
+  };
+  // Shared state panels, shown at the top of whichever tab is active so a
+  // loading, unpublished, partial, truncated, version-changed, denied or error
+  // state stays distinct. Values render only for ready/partial data.
+  const denied = error && classifySupplierSpendError(error).status === 403;
   const statusBlock = (
     <>
-      {loading && <p role="status" className="supplier-classes-status">Loading spend by supplier class…</p>}
+      {loading && <ReportStatePanel state="loading" skeleton="panel" />}
 
-      {!loading && error && isUnpublished(error) && <UnpublishedStatus />}
-      {!loading && error && !isUnpublished(error) && (
-        <p role="alert" className="supplier-classes-error">
-          {isVersionChanged(error)
-            ? 'The data version changed before this breakdown loaded. Previous values are withheld. '
-            : `Spend by supplier class could not be loaded: ${error.message}. `}
-          <button className="btn sm" type="button" onClick={refresh}>Refresh report</button>
-        </p>
+      {!loading && error && isUnpublished(error) && <ReportStatePanel state="unpublished" />}
+      {!loading && error && !isUnpublished(error) && denied && <ReportStatePanel state="denied" />}
+      {!loading && error && !isUnpublished(error) && !denied && (
+        <ReportStatePanel
+          state="error"
+          reason={isVersionChanged(error)
+            ? 'The data version changed before this breakdown loaded. Previous values are withheld.'
+            : `Spend by supplier class could not be loaded: ${error.message}.`}
+          source={summarySource}
+          onRetry={refresh}
+          retryLabel="Refresh report"
+        />
       )}
 
       {!loading && !error && summary && (
@@ -468,38 +492,48 @@ function Page({ view, routeTab = null, onRouteState }) {
             <p role="note" className="supplier-classes-hint">Supplier classes not published for: {spend.not_published.join(', ')}.</p>
           )}
           {summary.readiness === 'partial' && (
-            <p role="status" className="supplier-classes-hint">
-              Partial: the data covers {coverage}, and you asked for {view.from && view.to ? `${view.from} to ${view.to}` : 'all posting dates'}.
-              The amounts below are for the covered dates only.
-            </p>
+            <ReportStatePanel
+              state="partial"
+              reason={`Partial: the data covers ${coverage}, and you asked for ${view.from && view.to ? `${view.from} to ${view.to}` : 'all posting dates'}. The amounts below are for the covered dates only.`}
+              source={summarySource}
+            />
           )}
           {summary.readiness === 'wrong-period' && (
-            <p role="status" className="supplier-classes-hint">
-              No data for these dates. The data covers {coverage}.
-            </p>
+            <ReportStatePanel
+              state="empty"
+              reason={`No data for these dates. The data covers ${coverage}.`}
+              source={summarySource}
+            />
           )}
           {summary.readiness === 'no-data' && (
-            <p role="status" className="supplier-classes-hint">No invoices in this selection.</p>
+            <ReportStatePanel state="no-activity" reason="No invoices in this selection." source={summarySource} />
           )}
 
           {tooManyRows && (
-            <p role="alert" className="supplier-classes-error">
-              The supplier-class request exceeds the service row limit (100,000 Invoiced rows). Invoiced summary totals are unchanged.
-              Narrow the supported posting-date range and retry with the supplier-class dates controls; the dashboard scope is not changed.
-            </p>
+            <ReportStatePanel
+              state="truncated"
+              reason="The supplier-class request exceeds the service row limit (100,000 Invoiced rows). Invoiced summary totals are unchanged. Narrow the supported posting-date range and retry with the supplier-class dates controls; the dashboard scope is not changed."
+              nextStep="Use the supplier-class dates controls to narrow the posting-date range; the dashboard scope is not changed."
+              source={summarySource}
+            />
           )}
-          {!tooManyRows && spendError && spendErrorInfo?.kind === 'unpublished' && <UnpublishedStatus />}
+          {!tooManyRows && spendError && spendErrorInfo?.kind === 'unpublished' && <ReportStatePanel state="unpublished" />}
           {!tooManyRows && spendError && spendErrorInfo?.kind !== 'unpublished' && (
-            <p role="alert" className="supplier-classes-error">
-              Supplier-class breakdown could not be loaded: {spendErrorInfo?.message ?? spendError.message}. The scope and version above are from the Invoiced summary.{' '}
-              <button className="btn sm" type="button" onClick={refresh}>Refresh report</button>
-            </p>
+            <ReportStatePanel
+              state="error"
+              reason={`Supplier-class breakdown could not be loaded: ${spendErrorInfo?.message ?? spendError.message}. The scope and version above are from the Invoiced summary.`}
+              source={summarySource}
+              onRetry={refresh}
+              retryLabel="Refresh report"
+            />
           )}
 
           {!spendError && spend && groups.length === 0 && (
-            <p role="status" className="supplier-classes-status">
-              No supplier class amounts in this scope. An empty result does not establish a zero amount.
-            </p>
+            <ReportStatePanel
+              state="empty"
+              reason="No supplier class amounts in this scope. An empty result does not establish a zero amount."
+              source={summarySource}
+            />
           )}
         </>
       )}
@@ -519,7 +553,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         <p role="status" className="supplier-classes-status">No loaded groups match this search. Search loaded rows only.</p>
       )}
       {!loading && !error && summary && !spendError && selectedGroup && (
-        <SupplierClassTable group={selectedGroup} buckets={selectedBuckets} />
+        <SupplierClassTable group={selectedGroup} buckets={selectedBuckets} effectiveDates={effectiveDates} />
       )}
     </>
   );
@@ -541,11 +575,12 @@ function Page({ view, routeTab = null, onRouteState }) {
               <div className="supplier-classes-row-group" key={groupKey(group)}>
                 <h3>{group.company_code} <span aria-hidden="true">·</span> {basisLabel(group.basis)} · {group.currency}</h3>
                 <p className="supplier-classes-hint">
-                  Invoiced in this group: <strong>{group.invoiced ?? '—'}</strong> {group.currency}
+                  Invoiced in this group: <strong><AmountValue value={group.invoiced} group={group} effectiveDates={effectiveDates} label="Invoiced group total" /></strong>
                 </p>
                 <SupplierClassTable
                   group={group}
                   buckets={buckets}
+                  effectiveDates={effectiveDates}
                   regionLabel={`Supplier class rows for ${group.company_code}, ${basisLabel(group.basis)} basis, ${group.currency}`}
                 />
               </div>
@@ -597,7 +632,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     <div className="supplier-classes-figure">
       <p className="eyebrow">Invoiced total · {selectedGroup.company_code} · {basisLabel(selectedGroup.basis)} · {selectedGroup.currency}</p>
       <p className="supplier-classes-figure-big">
-        {selectedGroup.invoiced ?? '—'}{selectedGroup.currency ? ` ${selectedGroup.currency}` : ''}
+        <AmountValue value={selectedGroup.invoiced} group={selectedGroup} effectiveDates={effectiveDates} label="Invoiced total" />
       </p>
       <p className="muted">
         {basisLabel(selectedGroup.basis)} basis in {selectedGroup.currency} for {selectedGroup.company_code},
@@ -748,7 +783,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         }}
         onClearFilters={search ? () => setSearch('') : undefined}
         chart={!loading && !error && summary && !spendError && selectedGroup
-          ? <SupplierClassChart group={selectedGroup} buckets={selectedBuckets} />
+          ? <SupplierClassChart group={selectedGroup} buckets={selectedBuckets} effectiveDates={effectiveDates} />
           : undefined}
         figure={figure}
         resultCount={resultCount}

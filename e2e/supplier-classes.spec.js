@@ -95,10 +95,11 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(panel.getByText(/supplier-class request pinned to this version/)).toBeVisible();
   await expect(panel.getByText('Published coverage: 2026-03-01 to 2026-03-31')).toBeVisible();
-  await expect(panel.getByText('1200.000000 BHD')).toBeVisible();
-  await expect(panel.getByRole('list', { name: 'Supplier class legend' }).getByText('777.123400 BHD')).toBeVisible();
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('BHD 1,200.00');
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('1200.000000');
+  await expect(panel.getByRole('list', { name: 'Supplier class legend' })).toContainText('BHD 777.12');
   await expect(panel.getByRole('region', { name: 'Supplier class amounts table' })
-    .getByRole('row', { name: 'S001 DOCUMENT BHD Creditor 777.123400 1200.000000' })).toBeVisible();
+    .getByRole('row', { name: /^S001 DOCUMENT BHD Creditor .*Creditor: BHD 777\.12.*exact source 777\.123400.*Invoiced group total: BHD 1,200\.00.*exact source 1200\.000000/ })).toBeVisible();
   await expect(panel.getByText('-125.2500 JPY')).toHaveCount(0);
   await expect(panel.locator('.supplier-classes-figure')).toContainText('BHD');
   await expect(panel.locator('.supplier-classes-figure')).not.toContainText('JPY');
@@ -112,10 +113,11 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
 
   await panel.getByRole('button', { name: 'S001 · Local · JPY' }).click();
   await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(panel.getByText('-125.2500 JPY')).toBeVisible();
-  await expect(panel.getByRole('list', { name: 'Supplier class legend' }).getByText('-100.5000 JPY')).toBeVisible();
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('JPY (125.25)');
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('-125.2500');
+  await expect(panel.getByRole('list', { name: 'Supplier class legend' })).toContainText('JPY (100.50)');
   await expect(panel.getByRole('region', { name: 'Supplier class amounts table' })
-    .getByRole('row', { name: 'S001 LOCAL JPY Creditor -100.5000 -125.2500' })).toBeVisible();
+    .getByRole('row', { name: /^S001 LOCAL JPY Creditor .*Creditor: JPY.*exact source -100\.5000.*Invoiced group total: JPY.*exact source -125\.2500/ })).toBeVisible();
   await expect(panel.getByText('777.123400 BHD')).toHaveCount(0);
   await expect(panel.getByText('1200.000000 BHD')).toHaveCount(0);
   await expect(panel.locator('.supplier-classes-figure')).toHaveCount(1);
@@ -180,7 +182,8 @@ test('Spend by supplier class sorts groups and buckets with visible controls on 
   // Lowest invoiced group first; the default selected group follows the sorted first group.
   await groupSort.selectOption('invoiced:asc');
   await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(panel.locator('.supplier-classes-figure')).toContainText('-125.2500 JPY');
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('JPY (125.25)');
+  await expect(panel.locator('.supplier-classes-figure')).toContainText('-125.2500');
   // Negative JPY amounts compare exactly: highest first puts -24.7500 before -100.5000.
   await expect(chartBars.nth(0)).toHaveAttribute('data-bucket', 'SUBCONTRACTOR');
   await expect(chartBars.nth(1)).toHaveAttribute('data-bucket', 'CREDITOR');
@@ -284,9 +287,9 @@ test('Spend by supplier class withholds values on a version change and recovers 
   const panel = await openSupplierClasses(page);
   await expect(panel.getByRole('alert')).toContainText('data version changed');
   await expect(panel.getByRole('alert')).toContainText('Previous values are withheld');
-  await expect(panel.getByText('777.123400 BHD')).toHaveCount(0);
+  await expect(panel.getByText('BHD 777.12')).toHaveCount(0);
   await panel.getByRole('alert').getByRole('button', { name: 'Refresh report' }).click();
-  await expect(panel.getByText('777.123400 BHD')).toBeVisible();
+  await expect(panel.getByRole('list', { name: 'Supplier class legend' })).toContainText('BHD 777.12');
 });
 
 test('Spend by supplier class names companies the service has not published', async ({ page }) => {
@@ -295,7 +298,7 @@ test('Spend by supplier class names companies the service has not published', as
   });
   const panel = await openSupplierClasses(page);
   await expect(panel.getByText('Supplier classes not published for: S002.')).toBeVisible();
-  await expect(panel.getByText('777.123400 BHD')).toBeVisible();
+  await expect(panel.getByRole('list', { name: 'Supplier class legend' })).toContainText('BHD 777.12');
 });
 
 test('Spend by supplier class keeps the exact class rows on Rows and points Exports at the Invoiced report', async ({ page }) => {
@@ -312,9 +315,9 @@ test('Spend by supplier class keeps the exact class rows on Rows and points Expo
   await expect(panel.getByRole('heading', { name: /S001.*Document.*BHD/ })).toBeVisible();
   await expect(panel.getByRole('heading', { name: /S001.*Local.*JPY/ })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Supplier class rows for S001, Document basis, BHD' })
-    .getByRole('row', { name: 'S001 DOCUMENT BHD Creditor 777.123400 1200.000000' })).toBeVisible();
+    .getByRole('row', { name: /^S001 DOCUMENT BHD Creditor .*Creditor: BHD 777\.12.*exact source 777\.123400.*Invoiced group total: BHD 1,200\.00.*exact source 1200\.000000/ })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Supplier class rows for S001, Local basis, JPY' })
-    .getByRole('row', { name: 'S001 LOCAL JPY Subcontractor -24.7500 -125.2500' })).toBeVisible();
+    .getByRole('row', { name: /^S001 LOCAL JPY Subcontractor .*Subcontractor: JPY.*exact source -24\.7500.*Invoiced group total: JPY.*exact source -125\.2500/ })).toBeVisible();
 
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');

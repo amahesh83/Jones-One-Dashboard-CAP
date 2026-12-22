@@ -8,25 +8,28 @@ import {
   CompanyIdentity, Icon, PanelState, goHash, openScopeDialog,
 } from './compare-common.jsx';
 import {
-  ORDER_VOLUME_METRICS, THRESHOLDS, buildCompanies, currencyGroups, initialCurrency,
-  orderVolumeModel, performanceRows, rankedOrderVolume, scopeSummary,
+  ORDER_VOLUME_METRICS, THRESHOLDS, buildCompanies, compareNumberPreferences, currencyGroups,
+  formatCountDisplay, initialCurrency, orderVolumeModel, performanceRows, rankedOrderVolume,
+  scopeSummary,
 } from './compare-model.js';
 import { useOverviewData } from './compare-data.js';
 import {
   FinancialsPanel, PerformancePanel, SelectionScopeBand, SingleCompanyDetail,
 } from './compare-panels.jsx';
+import { CompareCoverageSummary } from './compare-company-first.jsx';
 import { failureMessageFor } from './service-state.js';
 import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, ThresholdsDialog,
 } from './compare-dialogs.jsx';
 import styles from './home-styles.js';
+import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
 
 function companySelectionText(companies, view, companyList = null) {
   return scopeSummary({ companies, view, companyList }).selectionText;
 }
 
 function OrderVolumeSection({
-  companies, poState, singleCompany, onOpen, onOpenScope, onRefresh,
+  companies, poState, singleCompany, onOpen, onOpenScope, onRefresh, prefs,
 }) {
   const [metric, setMetric] = useState('po');
   const model = orderVolumeModel({ companies, poState });
@@ -61,13 +64,19 @@ function OrderVolumeSection({
             <span className="jo-tag">Scoped company</span>
           </div>
           <PanelState label="PO counts" state={poState} onRefresh={onRefresh} />
+          {model.status !== 'ready' && !poState?.loading && !poState?.error && (
+            <p role="status" className="jo-state jo-space">
+              {model.reason ?? 'PO counts are not available for this selection.'}{' '}
+              {onRefresh && <button type="button" className="jo-linkish" onClick={onRefresh}>Refresh</button>}
+            </p>
+          )}
           {model.status === 'ready' && (() => {
             const row = model.rows[0];
             return (
               <>
                 <div className="jo-field jo-between">
                   <span>Purchase orders (published PO counts)</span>
-                  <b>{row?.published ? `${row.poCount?.toString() ?? '—'} POs · ${row.poLines?.toString() ?? '—'} lines` : 'Not published'}</b>
+                  <b>{row?.published ? `${formatCountDisplay(row.poCount?.toString() ?? '', prefs) ?? '—'} POs · ${formatCountDisplay(row.poLines?.toString() ?? '', prefs) ?? '—'} lines` : 'Not published'}</b>
                 </div>
                 <div className="jo-field jo-between">
                   <span>Service coverage dates</span>
@@ -91,6 +100,12 @@ function OrderVolumeSection({
       ) : (
         <>
           <PanelState label="PO counts" state={poState} onRefresh={onRefresh} />
+          {model.status !== 'ready' && !poState?.loading && !poState?.error && (
+            <p role="status" className="jo-state jo-space">
+              {model.reason ?? 'PO counts are not available for this selection.'}{' '}
+              {onRefresh && <button type="button" className="jo-linkish" onClick={onRefresh}>Refresh</button>}
+            </p>
+          )}
           {model.status === 'ready' && ranked && (
             <>
               {ranked.unavailable ? (
@@ -119,9 +134,9 @@ function OrderVolumeSection({
                         <span className="jo-bar" aria-hidden="true">
                           <i style={{ width: `${row.width}%`, minWidth: row.value > 0n ? '2px' : '0' }} />
                         </span>
-                        <b>{row.countText}</b>
+                        <b>{formatCountDisplay(row.countExact ?? row.countText, prefs) ?? row.countText}</b>
                         <span className="visually-hidden">
-                          {' '}Rank {index + 1}. {row.countText} {metric === 'po' ? 'purchase orders' : 'PO lines'}. Open PO counts rows.
+                          {' '}Rank {index + 1}. {formatCountDisplay(row.countExact ?? row.countText, prefs) ?? row.countText} {metric === 'po' ? 'purchase orders' : 'PO lines'}. Open PO counts rows.
                         </span>
                       </button>
                     ))}
@@ -159,12 +174,14 @@ function OrderVolumeSection({
 
 export default function CompareCompaniesPage({
   view, onNavigate, filterBar, onOpenScope, onSelectCompany, onBack,
-  amountMode, onAmountModeChange,
+  amountMode, onAmountModeChange, numberPreferences = NUMBER_FORMAT_DEFAULTS,
 }) {
   const data = useOverviewData(view);
+  const prefs = useMemo(() => compareNumberPreferences(numberPreferences), [numberPreferences]);
   const [currency, setCurrency] = useState('');
-  const [localExact, setLocalExact] = useState(false);
+  const [localExact, setLocalExact] = useState(() => prefs.display !== 'compact');
   const exact = amountMode === 'exact' || amountMode === 'compact' ? amountMode === 'exact' : localExact;
+  const display = exact ? 'exact' : 'compact';
   const setExact = (next) => {
     const value = Boolean(next);
     if (typeof onAmountModeChange === 'function') onAmountModeChange(value ? 'exact' : 'compact');
@@ -174,6 +191,14 @@ export default function CompareCompaniesPage({
   const [currencyHelpOpen, setCurrencyHelpOpen] = useState(false);
   const [coverageFocus, setCoverageFocus] = useState(undefined);
   const [drawerCompany, setDrawerCompany] = useState(null);
+
+  const scopeIdentity = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
+  useEffect(() => {
+    // A scope change or revoked selection closes dialogs/drawers so no values
+    // from the previous scope can sit under new labels.
+    setDrawerCompany(null);
+    setCoverageFocus(undefined);
+  }, [scopeIdentity]);
 
   const summaryData = useMemo(() => [
     data.invoiced.data, data.paid.data, data.committed.data, data.open.data,
@@ -193,6 +218,10 @@ export default function CompareCompaniesPage({
   }, [groupsKey, companies, groups, currency]);
   const selectedCurrency = groups.some((group) => group.currency === currency)
     ? currency : initialCurrency(companies, groups);
+  const activeDrawer = drawerCompany && companies.some((company) => company.code === drawerCompany.code)
+    ? drawerCompany : null;
+  const activeCoverageFocus = coverageFocus === null || coverageFocus === undefined
+    || companies.some((company) => company.code === coverageFocus) ? coverageFocus : undefined;
   const companyListChecking = Boolean(data.companies?.loading)
     && !(Array.isArray(data.companies?.rows) && data.companies.rows.length > 0);
   const companyListSettledEmpty = !data.companies?.loading && (
@@ -302,12 +331,21 @@ export default function CompareCompaniesPage({
             </section>
           ) : (
             <>
+              <CompareCoverageSummary
+                companies={companies}
+                states={states}
+                poState={data.poCompanies}
+                onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
+                onRefresh={data.refresh}
+              />
               {singleCompany ? (
                 <SingleCompanyDetail
                   company={companies[0]}
                   states={states}
                   poState={data.poCompanies}
                   exact={exact}
+                  display={display}
+                  numberPreferences={prefs}
                   sectionLabel="Performance"
                   panelId="performance"
                   onOpen={onOpen}
@@ -320,9 +358,11 @@ export default function CompareCompaniesPage({
                   rows={performance.rows}
                   limit={0}
                   heading="Performance"
-                  subtitle="Company performance across currencies · denominators and coverage shown per company"
+                  subtitle="Company performance across currencies · denominators and basis shown per company · PO + Invoiced coverage only"
                   showCompareAll={false}
                   examineAll
+                  showColumnControls
+                  numberPreferences={prefs}
                   onOpen={onOpen}
                   onOpenCompany={setDrawerCompany}
                   onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
@@ -336,6 +376,7 @@ export default function CompareCompaniesPage({
                 onOpen={onOpen}
                 onOpenScope={openScope}
                 onRefresh={data.refresh}
+                prefs={prefs}
               />
               <FinancialsPanel
                 companies={companies}
@@ -346,6 +387,8 @@ export default function CompareCompaniesPage({
                 states={states}
                 poState={data.poCompanies}
                 exact={exact}
+                display={display}
+                numberPreferences={prefs}
                 onExactChange={setExact}
                 onOpen={onOpen}
                 onOpenCompany={setDrawerCompany}
@@ -376,22 +419,24 @@ export default function CompareCompaniesPage({
             onOpenCoverage={() => { setCurrencyHelpOpen(false); setCoverageFocus(null); }}
           />
         )}
-        {coverageFocus !== undefined && (
+        {activeCoverageFocus !== undefined && (
           <CoverageDialog
             companies={companies}
             states={states}
             poCompanies={data.poCompanies}
             fiscal={data.fiscal}
-            focusCode={coverageFocus}
+            focusCode={activeCoverageFocus}
+            numberPreferences={prefs}
             onClose={() => setCoverageFocus(undefined)}
             onOpenScope={openScope}
           />
         )}
-        {drawerCompany && (
+        {activeDrawer && (
           <CompanyDrawer
-            company={drawerCompany}
+            company={activeDrawer}
             states={states}
             poCompanies={data.poCompanies}
+            numberPreferences={prefs}
             onClose={() => setDrawerCompany(null)}
             onSelectCompany={handleSelectCompany}
             onOpenScope={openScope}

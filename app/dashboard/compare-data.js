@@ -79,18 +79,26 @@ async function readCompanies(signal) {
   return Array.isArray(data?.value) ? data.value : [];
 }
 
-const EMPTY_SUMMARY = { loading: true, data: null, error: null };
+const EMPTY_SUMMARY = { loading: true, data: null, error: null, scope: null };
+
+// A state tagged with an older scope is never rendered as current data: it is
+// treated as still loading for the new scope, so an old response can never sit
+// under new labels even for a frame.
+function forScope(state, scope, loadingFields = {}) {
+  if (!state || state.scope === scope) return state;
+  return { ...EMPTY_SUMMARY, ...loadingFields, scope };
+}
 
 export function useOverviewData(view) {
   const [reload, setReload] = useState(0);
   const [companies, setCompanies] = useState({ loading: true, rows: [], error: null });
-  const [invoiced, setInvoiced] = useState({ loading: true, data: null, spend: null, spendError: null, error: null });
+  const [invoiced, setInvoiced] = useState({ loading: true, data: null, spend: null, spendError: null, error: null, scope: null });
   const [paid, setPaid] = useState({ ...EMPTY_SUMMARY });
   const [committed, setCommitted] = useState({ ...EMPTY_SUMMARY });
   const [open, setOpen] = useState({ ...EMPTY_SUMMARY });
-  const [fiscal, setFiscal] = useState({ loading: true, loadingMore: false, data: null, error: null });
-  const [poCompanies, setPoCompanies] = useState({ loading: true, data: null, error: null });
-  const [poVendors, setPoVendors] = useState({ loading: true, data: null, error: null });
+  const [fiscal, setFiscal] = useState({ loading: true, loadingMore: false, data: null, error: null, scope: null });
+  const [poCompanies, setPoCompanies] = useState({ loading: true, data: null, error: null, scope: null });
+  const [poVendors, setPoVendors] = useState({ loading: true, data: null, error: null, scope: null });
   const [supplierRange, setSupplierRange] = useState(null);
   const fiscalController = useRef(null);
 
@@ -102,19 +110,21 @@ export function useOverviewData(view) {
   const activeSupplierRange = supplierRange?.scope === scopeKey ? supplierRange : null;
   const supplierFrom = activeSupplierRange ? activeSupplierRange.from : from;
   const supplierTo = activeSupplierRange ? activeSupplierRange.to : to;
+  const invoicedScope = `${scopeKey}|${supplierFrom}|${supplierTo}`;
   const scopeView = { companies: companiesList, from, to };
 
   // Companies are scope-free (the caller's own authorised list only) and are
   // loaded once per mount or explicit refresh, not on every scope change.
   useEffect(() => {
     const controller = new globalThis.AbortController();
+    let active = true;
     // Keep the already-loaded authorised company list visible during a refresh
     // so panels are not unmounted; replace it when the fresh read settles.
     setCompanies((current) => ({ loading: true, rows: current.rows, error: null }));
     readCompanies(controller.signal)
-      .then((rows) => { if (!controller.signal.aborted) setCompanies({ loading: false, rows, error: null }); })
-      .catch((error) => { if (!controller.signal.aborted) setCompanies({ loading: false, rows: [], error }); });
-    return () => controller.abort();
+      .then((rows) => { if (active && !controller.signal.aborted) setCompanies({ loading: false, rows, error: null }); })
+      .catch((error) => { if (active && !controller.signal.aborted) setCompanies({ loading: false, rows: [], error }); });
+    return () => { active = false; controller.abort(); };
   }, [reload]);
 
   useEffect(() => {
@@ -126,7 +136,8 @@ export function useOverviewData(view) {
   useEffect(() => {
     if (!hasScope) return undefined;
     const controller = new globalThis.AbortController();
-    setInvoiced({ loading: true, data: null, spend: null, spendError: null, error: null });
+    let active = true;
+    setInvoiced({ loading: true, data: null, spend: null, spendError: null, error: null, scope: invoicedScope });
     (async () => {
       try {
         const summary = await read(`${INVOICED}summary(companies=${text(companiesList)}${dated(scopeView)})`, controller.signal);
@@ -142,51 +153,54 @@ export function useOverviewData(view) {
         if (!spendError && spend.version !== summary.version) {
           throw Object.assign(new Error('The Invoiced and supplier-class versions differ.'), { code: 'VersionChanged' });
         }
-        if (!controller.signal.aborted) setInvoiced({ loading: false, data: summary, spend, spendError, error: null });
+        if (active && !controller.signal.aborted) setInvoiced({ loading: false, data: summary, spend, spendError, error: null, scope: invoicedScope });
       } catch (error) {
-        if (!controller.signal.aborted) setInvoiced({ loading: false, data: null, spend: null, spendError: null, error });
+        if (active && !controller.signal.aborted) setInvoiced({ loading: false, data: null, spend: null, spendError: null, error, scope: invoicedScope });
       }
     })();
-    return () => controller.abort();
-  }, [hasScope, companiesList, from, to, reload, supplierFrom, supplierTo]);
+    return () => { active = false; controller.abort(); };
+  }, [hasScope, companiesList, from, to, reload, supplierFrom, supplierTo, invoicedScope]);
 
   // Paid, Committed and Open Commitment are independent measures on their own
   // versions. Open Commitment takes no dates (its summary is date-free).
   useEffect(() => {
     if (!hasScope) return undefined;
     const controller = new globalThis.AbortController();
+    let active = true;
     const load = async (setter, url) => {
-      setter({ loading: true, data: null, error: null });
+      setter({ loading: true, data: null, error: null, scope: scopeKey });
       try {
         const data = await read(url, controller.signal);
-        if (!controller.signal.aborted) setter({ loading: false, data, error: null });
+        if (active && !controller.signal.aborted) setter({ loading: false, data, error: null, scope: scopeKey });
       } catch (error) {
-        if (!controller.signal.aborted) setter({ loading: false, data: null, error });
+        if (active && !controller.signal.aborted) setter({ loading: false, data: null, error, scope: scopeKey });
       }
     };
     load(setPaid, `${PAID}summary(companies=${text(companiesList)}${dated(scopeView)})`);
     load(setCommitted, `${COMMITTED}summary(companies=${text(companiesList)}${dated(scopeView)})`);
     load(setOpen, `${OPEN_COMMITMENT}summary(companies=${text(companiesList)})`);
-    return () => controller.abort();
-  }, [hasScope, companiesList, from, to, reload]);
+    return () => { active = false; controller.abort(); };
+  }, [hasScope, companiesList, from, to, reload, scopeKey]);
 
   useEffect(() => {
     if (!hasScope) return undefined;
     const controller = new globalThis.AbortController();
+    let active = true;
     fiscalController.current = controller;
-    setFiscal({ loading: true, loadingMore: false, data: null, error: null });
+    setFiscal({ loading: true, loadingMore: false, data: null, error: null, scope: scopeKey });
     readFiscalPage(companiesList, 0, null, controller.signal)
       .then((first) => {
-        if (!controller.signal.aborted) setFiscal({ loading: false, loadingMore: false, data: first, error: null });
+        if (active && !controller.signal.aborted) setFiscal({ loading: false, loadingMore: false, data: first, error: null, scope: scopeKey });
       })
       .catch((error) => {
-        if (!controller.signal.aborted) setFiscal({ loading: false, loadingMore: false, data: null, error });
+        if (active && !controller.signal.aborted) setFiscal({ loading: false, loadingMore: false, data: null, error, scope: scopeKey });
       });
     return () => {
+      active = false;
       controller.abort();
       if (fiscalController.current === controller) fiscalController.current = null;
     };
-  }, [hasScope, companiesList, reload]);
+  }, [hasScope, companiesList, reload, scopeKey]);
 
   // PO counts by company and vendor rows: bounded entity reads (200 rows),
   // counts only, service publication coverage dates (dashboard dates do not
@@ -195,25 +209,27 @@ export function useOverviewData(view) {
   useEffect(() => {
     if (!hasScope) return undefined;
     const controller = new globalThis.AbortController();
-    setPoCompanies({ loading: true, data: null, error: null });
+    let active = true;
+    setPoCompanies({ loading: true, data: null, error: null, scope: scopeKey });
     const url = `${PO_COUNTS}Companies?companies=${encodeURIComponent(companiesList)}`
       + `&$select=version,company_code,date_from,date_to,po_headers,po_lines`
       + `&$orderby=company_code&$top=${ENTITY_PAGE}&$skip=0`;
     readEntity(url, controller.signal)
-      .then((data) => { if (!controller.signal.aborted) setPoCompanies({ loading: false, data, error: null }); })
-      .catch((error) => { if (!controller.signal.aborted) setPoCompanies({ loading: false, data: null, error }); });
-    return () => controller.abort();
-  }, [hasScope, companiesList, reload]);
+      .then((data) => { if (active && !controller.signal.aborted) setPoCompanies({ loading: false, data, error: null, scope: scopeKey }); })
+      .catch((error) => { if (active && !controller.signal.aborted) setPoCompanies({ loading: false, data: null, error, scope: scopeKey }); });
+    return () => { active = false; controller.abort(); };
+  }, [hasScope, companiesList, reload, scopeKey]);
 
   useEffect(() => {
     if (!hasScope) return undefined;
     const controller = new globalThis.AbortController();
-    setPoVendors({ loading: true, data: null, error: null });
+    let active = true;
+    setPoVendors({ loading: true, data: null, error: null, scope: scopeKey });
     readEntity(supplierRankUrl(PO_COUNTS, companiesList, ENTITY_PAGE), controller.signal)
-      .then((data) => { if (!controller.signal.aborted) setPoVendors({ loading: false, data, error: null }); })
-      .catch((error) => { if (!controller.signal.aborted) setPoVendors({ loading: false, data: null, error }); });
-    return () => controller.abort();
-  }, [hasScope, companiesList, reload]);
+      .then((data) => { if (active && !controller.signal.aborted) setPoVendors({ loading: false, data, error: null, scope: scopeKey }); })
+      .catch((error) => { if (active && !controller.signal.aborted) setPoVendors({ loading: false, data: null, error, scope: scopeKey }); });
+    return () => { active = false; controller.abort(); };
+  }, [hasScope, companiesList, reload, scopeKey]);
 
   async function loadMoreFiscal() {
     const controller = fiscalController.current;
@@ -222,18 +238,19 @@ export function useOverviewData(view) {
     try {
       const next = await readFiscalPage(companiesList, fiscal.data.rows.length, fiscal.data.version, controller.signal);
       if (!controller.signal.aborted) {
-        setFiscal((current) => (current.data && current.data.version === next.version
+        setFiscal((current) => (current.data && current.scope === scopeKey && current.data.version === next.version
           ? { ...current, data: { ...current.data, rows: [...current.data.rows, ...next.rows], more: next.more }, loadingMore: false }
           : current));
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        setFiscal({
+        setFiscal((current) => ({
+          ...current,
           loading: false,
           loadingMore: false,
-          data: isVersionError(error) ? null : fiscal.data,
+          data: isVersionError(error) ? null : current.data,
           error,
-        });
+        }));
       }
     }
   }
@@ -250,13 +267,13 @@ export function useOverviewData(view) {
     hasScope,
     view: scopeView,
     companies,
-    invoiced,
-    paid,
-    committed,
-    open,
-    fiscal,
-    poCompanies,
-    poVendors,
+    invoiced: forScope(invoiced, invoicedScope, { spend: null, spendError: null }),
+    paid: forScope(paid, scopeKey),
+    committed: forScope(committed, scopeKey),
+    open: forScope(open, scopeKey),
+    fiscal: forScope(fiscal, scopeKey, { loadingMore: false }),
+    poCompanies: forScope(poCompanies, scopeKey),
+    poVendors: forScope(poVendors, scopeKey),
     supplierRange: activeSupplierRange,
     narrowSupplier,
     clearSupplierNarrow,

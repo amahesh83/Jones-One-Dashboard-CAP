@@ -5,10 +5,12 @@
 // states, never fabricated figures.
 import { JoDialog, Segmented, CompanyIdentity } from './compare-common.jsx';
 import {
-  THRESHOLDS, basisLabel, canonicalCodes, figureOfRows, invoiceCounts,
+  THRESHOLDS, basisLabel, canonicalCodes, compareNumberPreferences, figureOfRows,
+  formatCountDisplay, formatRateDisplay, invoiceCounts,
   isUnpublishedError, isVersionError, measureCoverage, originLabel, ratioPercent,
   rowsForCompany,
 } from './compare-model.js';
+import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
 
 export function ThresholdsDialog({ onClose }) {
   const explain = (label, value) => (
@@ -33,7 +35,9 @@ export function ThresholdsDialog({ onClose }) {
       <p className="jo-space jo-muted">
         Rates use the correct numerator and denominator over the same published population and are never averaged
         across companies. The Invoiced summary returns invoice posting-line counts, so “Invoiced without PO” counts
-        invoice lines and names that grain in every table.
+        invoice lines and names that grain in every table. The top supplier figure is a PO count share of that
+        company’s eligible PO headers, never a spend share; incompatible versions, missing totals or a share above
+        100% show the supplier PO count only with a reason.
       </p>
     </JoDialog>
   );
@@ -188,6 +192,7 @@ function sourceState(state) {
   }
   const data = state.data;
   if (!data) return { label: 'Unknown', tone: 'muted' };
+  if (data.version === null || data.version === undefined) return { label: 'Version unavailable', tone: 'warn' };
   if (data.readiness === 'wrong-period') return { label: 'Outside published period', tone: 'warn' };
   if (data.readiness === 'partial') return { label: 'Partial coverage', tone: 'warn' };
   if (data.readiness === 'no-data') return { label: 'No activity', tone: 'muted' };
@@ -246,7 +251,10 @@ export function CoverageDialog({
             {list.map((company) => {
               const poRow = (poCompanies?.data?.rows ?? []).find((row) => row?.company_code === company.code);
               const poStatus = poCompanies?.loading ? 'Loading…'
-                : poCompanies?.error ? 'Not published' : poRow ? 'Published' : 'Missing';
+                : poCompanies?.error ? (isVersionError(poCompanies.error) ? 'Version changed' : 'Not published')
+                  : poCompanies?.data && (poCompanies.data.version === null || poCompanies.data.version === undefined)
+                    ? 'Version unavailable'
+                    : poRow ? 'Published' : 'Missing';
               const fiscalStatus = fiscal?.loading ? 'Loading…'
                 : fiscal?.error ? (isUnpublishedError(fiscal.error) ? 'Not published' : 'Unavailable')
                   : fiscal?.data?.version ? `Version ${fiscal.data.version}` : 'Unknown';
@@ -296,15 +304,20 @@ export function CoverageDialog({
 
 export function CompanyDrawer({
   company, states, poCompanies, onClose, onSelectCompany, onOpenScope,
+  numberPreferences = NUMBER_FORMAT_DEFAULTS,
 }) {
   if (!company) return null;
+  const prefs = compareNumberPreferences(numberPreferences);
   const code = company.code;
   const currency = company.currency;
   const poRow = (poCompanies?.data?.rows ?? []).find((row) => row?.company_code === code);
   const invoices = states?.invoiced?.data;
-  const counts = invoices ? invoiceCounts(invoices) : { byCompany: new Map(), basis: null };
+  const counts = invoices ? invoiceCounts(invoices) : { byCompany: new Map(), basis: null, hasRows: false };
   const countEntry = counts.byCompany.get(code) ?? null;
   const nonPoRate = countEntry ? ratioPercent(countEntry.nonPo, countEntry.total) : null;
+  const nonPoRateText = nonPoRate !== null ? formatRateDisplay(nonPoRate, prefs) : null;
+  const poHeadersText = poRow ? (formatCountDisplay(String(poRow.po_headers ?? ''), prefs) ?? String(poRow.po_headers ?? '—')) : null;
+  const poLinesText = poRow ? (formatCountDisplay(String(poRow.po_lines ?? ''), prefs) ?? String(poRow.po_lines ?? '—')) : null;
   const measures = [
     ['Invoiced', states.invoiced, false, true],
     ['Paid', states.paid, false, false],
@@ -341,7 +354,7 @@ export function CompanyDrawer({
       <h3 className="jo-space">PO and invoice coverage</h3>
       <div className="jo-field jo-between">
         <span>Purchase orders</span>
-        <b>{poRow ? `${poRow.po_headers} POs · ${poRow.po_lines} lines` : 'Not published'}</b>
+        <b>{poRow ? `${poHeadersText} POs · ${poLinesText} lines` : 'Not published'}</b>
       </div>
       <div className="jo-field jo-between">
         <span>PO counts service coverage</span>
@@ -350,7 +363,7 @@ export function CompanyDrawer({
       <div className="jo-field jo-between">
         <span>Invoice lines without PO</span>
         <b>{countEntry
-          ? `${countEntry.nonPo.toString()} of ${countEntry.total.toString()} lines${nonPoRate !== null ? ` · ${nonPoRate}%` : ''} · basis ${basisLabel(counts.basis)}`
+          ? `${formatCountDisplay(countEntry.nonPo.toString(), prefs) ?? countEntry.nonPo.toString()} of ${formatCountDisplay(countEntry.total.toString(), prefs) ?? countEntry.total.toString()} lines${nonPoRateText !== null ? ` · ${nonPoRateText}` : ''} · basis ${basisLabel(countEntry.basis)}`
           : '—'}</b>
       </div>
       <div className="jo-field jo-between">
@@ -363,7 +376,7 @@ export function CompanyDrawer({
       </div>
       {measures.map(([label, state, noDates, origin]) => {
         const rows = rowsForCompany(state?.data, code, currency, null);
-        const figures = figureOfRows(rows.rows, true);
+        const figures = figureOfRows(rows.rows, true, { preferences: prefs, display: 'exact' });
         const status = sourceState(state);
         return (
           <div className="jo-space" key={label}>
@@ -376,7 +389,8 @@ export function CompanyDrawer({
                 {figures.map((figure) => (
                   <li key={figure.key}>
                     <span>{figure.origin ? `${originLabel(figure.origin)} · ` : ''}{basisLabel(rows.basis)}</span>
-                    <b>{figure.exactAmount} {figure.currency}</b>
+                    <b>{figure.text}</b>
+                    <small className="jo-meta">exact {figure.exactAmount} {figure.currency}</small>
                   </li>
                 ))}
               </ul>

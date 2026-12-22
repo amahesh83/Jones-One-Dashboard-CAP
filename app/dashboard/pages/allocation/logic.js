@@ -1,6 +1,11 @@
 // Pure logic for the Allocation report page: allow-listed server filters, exact-decimal
-// checks, table columns and data-quality notes. No React, DOM or service calls, so Node
-// tests can import it directly. The bootstrap reader takes the JSON reader as a parameter.
+// checks, table columns, typed display formatting through the shared exact formatter
+// (number-format.js; exact strings only, never Number/parseFloat for money), and
+// data-quality notes. No React, DOM or service calls, so Node tests can import it
+// directly. The bootstrap reader takes the JSON reader as a parameter.
+import {
+  NUMBER_FORMAT_DEFAULTS, formatAmount, formatCount, formatIdentifier,
+} from '../../number-format.js';
 
 export const ALLOCATION_SERVICE = 'odata/v4/allocation/';
 export const BOOTSTRAP_PAGE_SIZE = 200;
@@ -271,22 +276,281 @@ export async function readAllocation(view, signal, readJson) {
   };
 }
 
+export function companyScopeText(companies) {
+  if (companies === 'all') return 'All companies I can access';
+  if (!companies) return 'No company selected';
+  return String(companies).split(',').filter(Boolean).join(', ');
+}
+
+export function resolveNumberPreferences(preferences) {
+  const source = preferences && typeof preferences === 'object' && !Array.isArray(preferences) ? preferences : {};
+  const pick = (key, fallback) => (source[key] === undefined || source[key] === null ? fallback : source[key]);
+  return {
+    grouping: pick('grouping', NUMBER_FORMAT_DEFAULTS.grouping),
+    decimalPlaces: pick('decimalPlaces', pick('precision', NUMBER_FORMAT_DEFAULTS.decimalPlaces)),
+    display: pick('display', NUMBER_FORMAT_DEFAULTS.display),
+    currencyDisplay: pick('currencyDisplay', NUMBER_FORMAT_DEFAULTS.currencyDisplay),
+    negativeStyle: pick('negativeStyle', NUMBER_FORMAT_DEFAULTS.negativeStyle),
+    percentDigits: pick('percentDigits', NUMBER_FORMAT_DEFAULTS.percentDigits),
+  };
+}
+
+// Exact amount strings only; the ISO currency comes from the row, never inferred.
+export function formatAllocationAmount(value, { iso, company, basis, preferences } = {}) {
+  return formatAmount(value, { ...resolveNumberPreferences(preferences), iso, company, basis });
+}
+
+// Counts are whole integers; a service number that is a safe integer is converted to
+// text without arithmetic. Fractions and non-finite values are refused, never rounded.
+export function formatAllocationCount(value, preferences) {
+  const prefs = resolveNumberPreferences(preferences);
+  const source = typeof value === 'number'
+    ? (Number.isInteger(value) && Number.isFinite(value) ? String(value) : value)
+    : value;
+  return formatCount(source, prefs);
+}
+
+// Company, document, line, account-line and assignment keys are verbatim text:
+// never grouped, padded, truncated or parsed as numbers.
+export function formatAllocationIdentifier(value, preferences) {
+  return formatIdentifier(value, resolveNumberPreferences(preferences));
+}
+
+function failedAllocationCell(kind, result, sourceValue) {
+  return {
+    ok: false,
+    status: result.status,
+    kind,
+    numeric: kind === 'amount' || kind === 'count',
+    text: '—',
+    exactText: null,
+    accessibleText: null,
+    hiddenExact: null,
+    sourceValue,
+    reason: result.reason || null,
+    title: result.reason || undefined,
+    isZero: false,
+    negative: false,
+    roundedToZero: false,
+    residualNonZero: false,
+    compactApplied: false,
+  };
+}
+
+// Presentation for one table cell, keyed by the column's typed kind:
+//   amount (exact decimal string + row ISO), count (whole integer), companyKey/identifier
+//   (verbatim text). Display preferences change only the visible text; exactText and
+//   sourceValue keep the full published precision for hover, accessible text and tests.
+export function presentAllocationCell(column, row, preferences = NUMBER_FORMAT_DEFAULTS) {
+  const key = column?.key;
+  const raw = key ? row?.[key] : undefined;
+  const kind = column?.kind || 'identifier';
+  if (kind === 'amount') {
+    const result = formatAllocationAmount(raw, {
+      iso: row?.currency, company: row?.company_code, basis: row?.basis, preferences,
+    });
+    if (!result.ok) return failedAllocationCell(kind, result, typeof raw === 'string' ? raw : null);
+    const hiddenExact = result.exactText && result.exactText !== result.text
+      ? `(exact ${result.exactText})` : null;
+    return {
+      ok: true,
+      status: result.status,
+      kind,
+      numeric: true,
+      text: result.text,
+      exactText: result.exactText,
+      accessibleText: result.accessibleText,
+      hiddenExact,
+      sourceValue: result.sourceValue,
+      reason: null,
+      iso: result.iso,
+      title: `Exact source value: ${result.iso ? `${result.iso} ` : ''}${result.sourceValue}`,
+      isZero: result.isZero,
+      negative: result.negative,
+      roundedToZero: result.roundedToZero,
+      residualNonZero: result.residualNonZero,
+      compactApplied: result.compactApplied,
+    };
+  }
+  if (kind === 'count') {
+    const sourceValue = typeof raw === 'number'
+      ? (Number.isInteger(raw) && Number.isFinite(raw) ? String(raw) : null)
+      : (typeof raw === 'string' ? raw : null);
+    const result = formatAllocationCount(raw, preferences);
+    if (!result.ok) return failedAllocationCell(kind, result, sourceValue);
+    const hiddenExact = result.exactText && result.exactText !== result.text
+      ? `(exact ${result.exactText})` : null;
+    return {
+      ok: true,
+      status: result.status,
+      kind,
+      numeric: true,
+      text: result.text,
+      exactText: result.exactText,
+      accessibleText: result.accessibleText,
+      hiddenExact,
+      sourceValue: result.sourceValue,
+      reason: null,
+      iso: null,
+      title: `Source count: ${result.sourceValue}`,
+      isZero: result.isZero,
+      negative: result.negative,
+      roundedToZero: false,
+      residualNonZero: false,
+      compactApplied: false,
+    };
+  }
+  const result = formatAllocationIdentifier(raw, preferences);
+  if (!result.ok) return failedAllocationCell(kind, result, typeof raw === 'string' ? raw : null);
+  return {
+    ok: true,
+    status: 'ok',
+    kind,
+    numeric: false,
+    text: result.text,
+    exactText: result.text,
+    accessibleText: result.text,
+    hiddenExact: null,
+    sourceValue: result.sourceValue,
+    reason: null,
+    iso: null,
+    title: undefined,
+    isZero: false,
+    negative: false,
+    roundedToZero: false,
+    residualNonZero: false,
+    compactApplied: false,
+  };
+}
+
+// Exact conservation check on already-published rows: compares source_total and
+// allocated_total as canonical decimal strings. Counts only; no amount is summed or moved.
+export function conservationSummary(rows = []) {
+  const list = Array.isArray(rows) ? rows : [];
+  let conserved = 0;
+  let differing = 0;
+  let invalid = 0;
+  for (const row of list) {
+    const source = exactDecimalKey(row?.source_total);
+    const allocated = exactDecimalKey(row?.allocated_total);
+    if (source === null || allocated === null) invalid += 1;
+    else if (source === allocated) conserved += 1;
+    else differing += 1;
+  }
+  return {
+    checked: list.length,
+    conserved,
+    differing,
+    invalid,
+    ok: list.length === 0 ? true : differing === 0 && invalid === 0,
+  };
+}
+
+export function allocationConservationNote(rows = [], subject = 'loaded groups') {
+  const result = conservationSummary(rows);
+  if (result.checked === 0) {
+    return `Conservation check on ${subject}: no rows were loaded, so source_total and allocated_total cannot be compared here. This is not a zero total.`;
+  }
+  if (result.ok) {
+    return `Conservation check on ${subject}: all ${result.checked} row${result.checked === 1 ? ' has' : 's have'} source_total equal to allocated_total as exact decimals.`;
+  }
+  const parts = [];
+  if (result.differing > 0) parts.push(`${result.differing} differ`);
+  if (result.invalid > 0) {
+    parts.push(`${result.invalid} ${result.invalid === 1 ? 'is' : 'are'} not exact decimal strings`);
+  }
+  return `Conservation check on ${subject}: ${result.conserved} of ${result.checked} conserve source_total equal to allocated_total; ${parts.join(' and ')}. Neither amount is guessed or replaced here.`;
+}
+
+// Per-company reporting coverage for the shared Report coverage dialog. Only the
+// published coverage rows and the summary's not_published companies are listed;
+// missing publication is never shown as zero or empty.
+export function allocationCoverageInfo(summary, coverage, preferences = NUMBER_FORMAT_DEFAULTS) {
+  const published = new Map();
+  for (const row of Array.isArray(coverage) ? coverage : []) {
+    const code = row?.company_code;
+    if (typeof code === 'string' && code && !published.has(code)) published.set(code, row);
+  }
+  const missing = [...new Set(
+    (Array.isArray(summary?.not_published) ? summary.not_published : [])
+      .filter((code) => typeof code === 'string' && code),
+  )];
+  const codes = [...new Set([...published.keys(), ...missing])].sort();
+  if (codes.length === 0) return null;
+  const items = codes.map((code) => {
+    if (!published.has(code)) {
+      return {
+        code,
+        state: 'unpublished',
+        detail: 'No active publication for this company in the applied scope. Missing publication is not an empty result and not zero.',
+      };
+    }
+    const row = published.get(code);
+    const lines = formatAllocationCount(row.source_line_count, preferences);
+    const accounts = formatAllocationCount(row.account_row_count, preferences);
+    return {
+      code,
+      state: 'ready',
+      detail: `Published · Source lines ${lines.ok ? lines.text : '—'} · Account rows ${accounts.ok ? accounts.text : '—'}`,
+    };
+  });
+  return {
+    reporting: published.size,
+    total: codes.length,
+    note: 'Coverage counts companies with published Allocation rows in the applied company scope. Companies named as not published come from the publication summary; they are not empty and not zero.',
+    items,
+  };
+}
+
+export const EXPORT_ROW_CAP = 5000;
+export const EXPORT_ROW_CAP_TEXT = '5,000';
+export const EXPORT_ENTITIES = Object.freeze([
+  Object.freeze({ entity: 'Coverage', label: 'Coverage', description: 'Coverage counts per company' }),
+  Object.freeze({ entity: 'Groups', label: 'Groups', description: 'Groups per company, basis, currency and category' }),
+  Object.freeze({ entity: 'Lines', label: 'Share lines', description: 'Share lines with carried account-assignment keys' }),
+]);
+
+export function exportFileName(entity, version, format) {
+  return `jod_allocation-${String(entity).toLowerCase()}_v${version}.${format}`;
+}
+
+// What the export dialog names before any download starts: real entity, format,
+// applied company scope, displayed live version, exactness and the service row cap.
+export function exportDisclosure({ entity, format, companies, version }) {
+  const spec = EXPORT_ENTITIES.find((item) => item.entity === entity);
+  const formatLabel = format === 'xlsx' ? 'Excel' : String(format ?? '').toUpperCase();
+  return {
+    entity: String(entity ?? ''),
+    entityLabel: spec?.label ?? String(entity ?? ''),
+    description: spec?.description ?? '',
+    format: String(format ?? ''),
+    formatLabel,
+    scope: companyScopeText(companies),
+    version: version === undefined || version === null ? '' : String(version),
+    cap: EXPORT_ROW_CAP,
+    capText: EXPORT_ROW_CAP_TEXT,
+    fileName: exportFileName(entity, version, format),
+    precision: 'Exact published decimal strings and integer counts; display number preferences, filters, sort and loaded-row search do not change export values.',
+    endpoint: `AllocationService.export${spec?.entity ?? String(entity ?? '')}`,
+  };
+}
+
 export const COVERAGE_COLUMNS = [
-  { key: 'company_code', label: 'Company' },
-  { key: 'source_line_count', label: 'Source lines', amount: true },
-  { key: 'account_row_count', label: 'Account rows', amount: true },
+  { key: 'company_code', label: 'Company', kind: 'companyKey' },
+  { key: 'source_line_count', label: 'Source lines', amount: true, kind: 'count' },
+  { key: 'account_row_count', label: 'Account rows', amount: true, kind: 'count' },
 ];
 
 export const GROUP_COLUMNS = [
-  { key: 'company_code', label: 'Company' },
-  { key: 'basis', label: 'Basis' },
-  { key: 'currency', label: 'Currency' },
-  { key: 'category', label: 'Category' },
-  { key: 'source_line_count', label: 'Source lines', amount: true },
-  { key: 'allocated_share_count', label: 'Allocated shares', amount: true },
-  { key: 'unassigned_line_count', label: 'Unassigned lines', amount: true },
-  { key: 'source_total', label: 'Source total', amount: true },
-  { key: 'allocated_total', label: 'Allocated total', amount: true },
+  { key: 'company_code', label: 'Company', kind: 'companyKey' },
+  { key: 'basis', label: 'Basis', kind: 'identifier' },
+  { key: 'currency', label: 'Currency', kind: 'identifier' },
+  { key: 'category', label: 'Category', kind: 'identifier' },
+  { key: 'source_line_count', label: 'Source lines', amount: true, kind: 'count' },
+  { key: 'allocated_share_count', label: 'Allocated shares', amount: true, kind: 'count' },
+  { key: 'unassigned_line_count', label: 'Unassigned lines', amount: true, kind: 'count' },
+  { key: 'source_total', label: 'Source total', amount: true, kind: 'amount' },
+  { key: 'allocated_total', label: 'Allocated total', amount: true, kind: 'amount' },
 ];
 
 const assignmentLabel = (field) => ({
@@ -316,18 +580,18 @@ const assignmentLabel = (field) => ({
 
 export const ASSIGNMENT_COLUMNS = [
   'cost_center', 'wbs_element', 'gl_account', ...ACCOUNT_ASSIGNMENT_FIELDS,
-].map((key) => ({ key, label: assignmentLabel(key), render: (row) => text(row, key) }));
+].map((key) => ({ key, label: assignmentLabel(key), kind: 'identifier', render: (row) => text(row, key) }));
 
 export const LINE_COLUMNS = [
-  { key: 'company_code', label: 'Company' },
-  { key: 'document_key', label: 'Document' },
-  { key: 'line_key', label: 'Line' },
-  { key: 'account_line', label: 'Account line', render: (row) => text(row, 'account_line') },
-  { key: 'basis', label: 'Basis' },
-  { key: 'currency', label: 'Currency' },
-  { key: 'category', label: 'Category' },
+  { key: 'company_code', label: 'Company', kind: 'companyKey' },
+  { key: 'document_key', label: 'Document', kind: 'identifier' },
+  { key: 'line_key', label: 'Line', kind: 'identifier' },
+  { key: 'account_line', label: 'Account line', kind: 'identifier', render: (row) => text(row, 'account_line') },
+  { key: 'basis', label: 'Basis', kind: 'identifier' },
+  { key: 'currency', label: 'Currency', kind: 'identifier' },
+  { key: 'category', label: 'Category', kind: 'identifier' },
   ...ASSIGNMENT_COLUMNS,
-  { key: 'amount', label: 'Amount', amount: true, render: (row) => text(row, 'amount') },
+  { key: 'amount', label: 'Amount', amount: true, kind: 'amount', render: (row) => text(row, 'amount') },
 ];
 
 const sortSpec = (columns, tieBreakers, fieldTypes, defaultField = 'company_code') => ({

@@ -179,7 +179,11 @@ test('conservation check reports exact source vs allocated equality without inve
   const okNote = allocationConservationNote([
     { source_total: '160.000000', allocated_total: '160.000000' },
   ], 'loaded groups');
-  assert.match(okNote, /all 1 row has source_total equal to allocated_total as exact decimals/);
+  assert.match(okNote, /the single row has source_total equal to allocated_total as exact decimals/);
+  assert.match(allocationConservationNote([
+    { source_total: '160.000000', allocated_total: '160.000000' },
+    { source_total: '2.000000000', allocated_total: '2.000' },
+  ], 'loaded groups'), /all 2 rows have source_total equal to allocated_total as exact decimals/);
   const badNote = allocationConservationNote(rows, 'loaded groups');
   assert.match(badNote, /1 of 3 conserve source_total equal to allocated_total/);
   assert.match(badNote, /1 differ and 1 is not exact decimal strings/);

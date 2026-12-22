@@ -452,7 +452,10 @@ export function allocationConservationNote(rows = [], subject = 'loaded groups')
     return `Conservation check on ${subject}: no rows were loaded, so source_total and allocated_total cannot be compared here. This is not a zero total.`;
   }
   if (result.ok) {
-    return `Conservation check on ${subject}: all ${result.checked} row${result.checked === 1 ? ' has' : 's have'} source_total equal to allocated_total as exact decimals.`;
+    const phrase = result.checked === 1
+      ? 'the single row has'
+      : `all ${result.checked} rows have`;
+    return `Conservation check on ${subject}: ${phrase} source_total equal to allocated_total as exact decimals.`;
   }
   const parts = [];
   if (result.differing > 0) parts.push(`${result.differing} differ`);

@@ -189,6 +189,7 @@ test('Allocation edge fixtures show BHD/JPY, negatives, long keys, zero-share an
   await page.evaluate(() => { globalThis.location.hash = '#/report/allocation/rows'; });
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   const linesRegion = page.getByRole('region', { name: 'Allocation share lines table' });
+  await expect(page.locator('section.allocation-section[aria-label="Allocation share lines rows"]')).toContainText('Blank keys show —');
   await expect(linesRegion).toContainText(longKey);
   await expect(linesRegion).toContainText('00020');
   await expect(linesRegion.getByRole('cell', { name: '00010', exact: true })).toBeVisible();
@@ -221,6 +222,22 @@ test('Allocation exports dialog names scope and version before a real version-pi
   await expect(dialog).toContainText('Exact published decimal strings and integer counts');
   await expect(dialog).toContainText('Filters, sort and loaded-row search do not change the export');
   expect(state.requests.some((item) => item.path.includes('/allocation/export'))).toBe(false);
+
+  // Focus starts on the dialog container. Shift+Tab and Tab must stay inside the
+  // modal from the container and from the first and last buttons.
+  await expect(dialog).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  expect(await page.evaluate(() => Boolean(globalThis.document.activeElement?.closest('[role="dialog"]')))).toBe(true);
+  await expect(dialog.getByRole('button', { name: 'Download CSV' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.getByRole('button', { name: 'Download CSV' })).toBeFocused();
+  for (let step = 0; step < 6; step += 1) {
+    await page.keyboard.press(step % 2 === 0 ? 'Tab' : 'Shift+Tab');
+    expect(await page.evaluate(() => Boolean(globalThis.document.activeElement?.closest('[role="dialog"]'))))
+      .toBe(true);
+  }
 
   // Escape cancels without any request and restores focus to the triggering button.
   await page.keyboard.press('Escape');

@@ -193,9 +193,10 @@ function ExportDialog({ disclosure, onCancel, onConfirm, returnFocusRef }) {
       }
       const first = controls[0];
       const last = controls[controls.length - 1];
-      if (!dialogRef.current?.contains(document.activeElement)
-        || (event.shiftKey && document.activeElement === first)
-        || (!event.shiftKey && document.activeElement === last)) {
+      const active = document.activeElement;
+      const dialog = dialogRef.current;
+      const onBoundary = active === dialog || !dialog?.contains(active);
+      if (onBoundary || (event.shiftKey && active === first) || (!event.shiftKey && active === last)) {
         event.preventDefault();
         (event.shiftKey ? last : first).focus();
       }
@@ -497,7 +498,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
           <section className="allocation-section" aria-label="Allocation share lines rows">
             <h2>Share lines and account-assignment fields</h2>
             <p className="allocation-section-note">
-              One row per published share with the carried EKKN account-assignment keys. Blank keys stay blank; unassigned rows stay visible and are never dropped or moved. Filters and sorting are sent to the server; loaded-row search covers only this page.
+              One row per published share with the carried EKKN account-assignment keys. Blank keys show —; unassigned rows stay visible and are never dropped or moved. Filters and sorting are sent to the server; loaded-row search covers only this page.
             </p>
             <p className="allocation-scroll-cue">
               Wide rows table: focus the table region and use the Left and Right arrow keys to scroll sideways.

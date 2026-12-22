@@ -1,6 +1,8 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { resolveReportValue } from '../../report-values.js';
+import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 // The Invoice Timing page inside ReportFrame: the applied scope, the coverage
 // chart, the coverage/results tables and the exports on their own tab.
 //
@@ -17,6 +19,12 @@ import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import { parseSlice, serializeSlice } from '../../report-slice.js';
 import styles from './styles.js';
+import {
+  dayPreferences,
+  TIMING_EXPORT_DISCLOSURE,
+  timingFailureInfo,
+  timingValueProps,
+} from './view.js';
 
 const SERVICE = 'odata/v4/invoice-timing/';
 const TIMING_NOTES = notesFor('invoice-timing');
@@ -185,10 +193,22 @@ function scrollTableWithKeyboard(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
+function CountValue({ value, label, company, asOf, status }) {
+  const preferences = useReportNumberPreferences();
+  const props = timingValueProps(value, { kind: 'count', label, company, asOf, status });
+  return <ReportNumber {...props} preferences={preferences} />;
+}
+
+function DaysValue({ value, label, company, asOf, status }) {
+  const preferences = useReportNumberPreferences();
+  const props = timingValueProps(value, { kind: 'days', label, company, asOf, status });
+  return <ReportNumber {...props} preferences={dayPreferences(preferences)} />;
+}
+
 function CoverageTable({ rows, onOpenRow, emptyMessage }) {
-  if (!rows.length) return <p role="status" className="invoice-timing-status">{emptyMessage ?? 'No coverage rows were returned for this company scope; coverage is unknown, not zero.'}</p>;
+  if (!rows.length) return <ReportStatePanel state="empty" title="No matching data" reason={emptyMessage ?? 'No coverage rows were returned for this company scope; coverage is unknown, not zero.'} />;
   return <>
-    <p className="invoice-timing-hint">The source count is shown separately from paired rows and unscored ambiguous invoices.</p>
+    <p className="invoice-timing-hint">The source count is shown separately from paired rows and unscored ambiguous invoices. Source invoices are the coverage denominator.</p>
     <div className="invoice-timing-table-wrap" role="region" aria-label="Invoice Timing coverage table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
       <table className="invoice-timing-table">
         <caption className="visually-hidden">Invoice Timing publication coverage by company</caption>
@@ -204,19 +224,19 @@ function CoverageTable({ rows, onOpenRow, emptyMessage }) {
               {row.company_code}
             </button>
           </th><td>{valueText(row.loaded_at)}</td>
-          <td className="invoice-timing-number">{valueText(row.source_invoice_count)}</td>
-          <td className="invoice-timing-number">{valueText(row.pair_rows)}</td>
-          <td className="invoice-timing-number">{valueText(row.ambiguous_invoices)}</td>
+          <td className="invoice-timing-number"><CountValue value={row.source_invoice_count} label="Source invoices" company={row.company_code} asOf={row.loaded_at} /></td>
+          <td className="invoice-timing-number"><CountValue value={row.pair_rows} label="Date-pair rows" company={row.company_code} asOf={row.loaded_at} /></td>
+          <td className="invoice-timing-number"><CountValue value={row.ambiguous_invoices} label="Ambiguous multi-receipt invoices" company={row.company_code} asOf={row.loaded_at} /></td>
         </tr>)}</tbody>
       </table>
     </div>
   </>;
 }
 
-function GroupsTable({ rows, onOpenRow, emptyMessage }) {
-  if (!rows.length) return <p role="status" className="invoice-timing-status">{emptyMessage ?? 'No timing results were returned for this company scope; empty results do not establish a zero lag or count.'}</p>;
+function GroupsTable({ rows, onOpenRow, emptyMessage, asOf }) {
+  if (!rows.length) return <ReportStatePanel state="empty" title="No matching data" reason={emptyMessage ?? 'No timing results were returned for this company scope; empty results do not establish a zero lag or count.'} />;
   return <>
-    <p className="invoice-timing-hint">Ambiguous multi-receipt invoices are counted separately and never scored. Negative exceptions and both signed extremes are shown as returned.</p>
+    <p className="invoice-timing-hint">Ambiguous multi-receipt invoices are counted separately and never scored. Negative exceptions and both signed extremes are shown as returned. No average of company averages is calculated.</p>
     <div className="invoice-timing-table-wrap" role="region" aria-label="Invoice Timing results table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
       <table className="invoice-timing-table">
         <caption className="visually-hidden">Invoice Timing measurements, unknowns, ambiguity and signed exceptions by company</caption>
@@ -234,37 +254,40 @@ function GroupsTable({ rows, onOpenRow, emptyMessage }) {
               {row.company_code}
             </button>
           </th><td>{row.metric_revision}</td><td className="invoice-timing-definition">{row.definition}</td>
-          <td>{row.status}</td><td className="invoice-timing-number">{valueText(row.measured)}</td>
-          <td className="invoice-timing-number">{valueText(row.unknown)}</td><td className="invoice-timing-number">{valueText(row.ambiguous_invoices)}</td>
-          <td className="invoice-timing-number">{valueText(row.median_days)}</td><td className="invoice-timing-number">{valueText(row.exception_count)}</td>
-          <td className="invoice-timing-number">{valueText(row.earliest_exception_days)}</td>
-          <td className="invoice-timing-number">{valueText(row.latest_exception_days)}</td>
+          <td>{row.status}</td>
+          <td className="invoice-timing-number"><CountValue value={row.measured} label="Measured" company={row.company_code} asOf={asOf} status={row.status} /></td>
+          <td className="invoice-timing-number"><CountValue value={row.unknown} label="Unknown" company={row.company_code} asOf={asOf} status={row.status} /></td>
+          <td className="invoice-timing-number"><CountValue value={row.ambiguous_invoices} label="Ambiguous multi-receipt invoices" company={row.company_code} asOf={asOf} status={row.status} /></td>
+          <td className="invoice-timing-number"><DaysValue value={row.median_days} label="Median days" company={row.company_code} asOf={asOf} status={row.status} /></td>
+          <td className="invoice-timing-number"><CountValue value={row.exception_count} label="Negative exceptions" company={row.company_code} asOf={asOf} status={row.status} /></td>
+          <td className="invoice-timing-number"><DaysValue value={row.earliest_exception_days} label="Earliest exception (days)" company={row.company_code} asOf={asOf} status={row.status} /></td>
+          <td className="invoice-timing-number"><DaysValue value={row.latest_exception_days} label="Latest exception (days)" company={row.company_code} asOf={asOf} status={row.status} /></td>
         </tr>)}</tbody>
       </table>
     </div>
   </>;
 }
 
-function RowDrawer({ selected, onClose }) {
+function RowDrawer({ selected, onClose, asOf }) {
   const { kind, row } = selected;
   const facts = kind === 'Coverage' ? [
     ['Company', row.company_code ?? '—'],
     ['Data loaded at', valueText(row.loaded_at)],
-    ['Source invoices', valueText(row.source_invoice_count)],
-    ['Date-pair rows', valueText(row.pair_rows)],
-    ['Ambiguous multi-receipt invoices', valueText(row.ambiguous_invoices)],
+    ['Source invoices', <CountValue value={row.source_invoice_count} label="Source invoices" company={row.company_code} asOf={row.loaded_at} />],
+    ['Date-pair rows', <CountValue value={row.pair_rows} label="Date-pair rows" company={row.company_code} asOf={row.loaded_at} />],
+    ['Ambiguous multi-receipt invoices', <CountValue value={row.ambiguous_invoices} label="Ambiguous multi-receipt invoices" company={row.company_code} asOf={row.loaded_at} />],
   ] : [
     ['Company', row.company_code ?? '—'],
     ['Metric revision', row.metric_revision ?? '—'],
     ['Definition', row.definition ?? '—'],
     ['Status', row.status ?? '—'],
-    ['Measured', valueText(row.measured)],
-    ['Unknown', valueText(row.unknown)],
-    ['Ambiguous multi-receipt invoices', valueText(row.ambiguous_invoices)],
-    ['Median days', valueText(row.median_days)],
-    ['Negative exceptions', valueText(row.exception_count)],
-    ['Earliest exception (days)', valueText(row.earliest_exception_days)],
-    ['Latest exception (days)', valueText(row.latest_exception_days)],
+    ['Measured', <CountValue value={row.measured} label="Measured" company={row.company_code} asOf={asOf} status={row.status} />],
+    ['Unknown', <CountValue value={row.unknown} label="Unknown" company={row.company_code} asOf={asOf} status={row.status} />],
+    ['Ambiguous multi-receipt invoices', <CountValue value={row.ambiguous_invoices} label="Ambiguous multi-receipt invoices" company={row.company_code} asOf={asOf} status={row.status} />],
+    ['Median days', <DaysValue value={row.median_days} label="Median days" company={row.company_code} asOf={asOf} status={row.status} />],
+    ['Negative exceptions', <CountValue value={row.exception_count} label="Negative exceptions" company={row.company_code} asOf={asOf} status={row.status} />],
+    ['Earliest exception (days)', <DaysValue value={row.earliest_exception_days} label="Earliest exception (days)" company={row.company_code} asOf={asOf} status={row.status} />],
+    ['Latest exception (days)', <DaysValue value={row.latest_exception_days} label="Latest exception (days)" company={row.company_code} asOf={asOf} status={row.status} />],
   ];
   return (
     <>
@@ -282,22 +305,34 @@ function RowDrawer({ selected, onClose }) {
             <div key={label}><span>{label}</span><b>{value}</b></div>
           ))}
         </div>
-        <p className="invoice-timing-drawer-note">Values are shown exactly as returned for this company. Unknown values stay unknown, never zero; nothing is totalled here.</p>
+        <p className="invoice-timing-drawer-note">Values are shown exactly as returned for this company. Unknown values stay unknown, never zero; nothing is totalled or averaged here.</p>
       </div>
     </>
   );
 }
 
-function coverageChart(rows, slice, onSlice) {
+function TimingChart({ rows, slice, onSlice }) {
+  const preferences = useReportNumberPreferences();
   if (!rows.length) {
     return (
       <section className="report-chart panel" aria-label="Invoice Timing by company chart">
         <div className="report-chart-head"><div><h2>Source invoices by company</h2>
           <p className="muted">Counts only; no amounts or currency basis.</p></div></div>
-        <p className="report-chart-empty muted" role="status">No coverage rows were returned for this company scope; coverage is unknown, not zero.</p>
+        <ReportStatePanel state="empty" title="No matching data" reason="No coverage rows were returned for this company scope; coverage is unknown, not zero." />
       </section>
     );
   }
+  const results = rows.map((row) => ({
+    source: resolveReportValue(String(row.source_invoice_count ?? ''), {
+      role: 'count', company: row.company_code, effectiveDates: row.loaded_at, label: 'Source invoices', preferences,
+    }),
+    pairs: resolveReportValue(String(row.pair_rows ?? ''), {
+      role: 'count', company: row.company_code, effectiveDates: row.loaded_at, label: 'Date-pair rows', preferences,
+    }),
+    ambiguous: resolveReportValue(String(row.ambiguous_invoices ?? ''), {
+      role: 'count', company: row.company_code, effectiveDates: row.loaded_at, label: 'Ambiguous multi-receipt invoices', preferences,
+    }),
+  }));
   const counts = rows.map((row) => Math.max(0, Number(row.source_invoice_count) || 0));
   const max = Math.max(1, ...counts);
   return (
@@ -307,7 +342,13 @@ function coverageChart(rows, slice, onSlice) {
       <div className="report-chart-bars" role="group" aria-label="Source invoices by company bars">
         {rows.map((row, index) => {
           const active = Boolean(slice) && slice.company_code === row.company_code;
-          const ariaLabel = `${row.company_code} — Filter rows: company ${row.company_code}, source invoices ${valueText(row.source_invoice_count)}, date-pair rows ${valueText(row.pair_rows)}, ambiguous multi-receipt invoices ${valueText(row.ambiguous_invoices)}`;
+          const source = results[index].source;
+          const pairs = results[index].pairs;
+          const ambiguous = results[index].ambiguous;
+          const sourceText = source.ok ? source.display : source.stateWord;
+          const pairsText = pairs.ok ? pairs.display : pairs.stateWord;
+          const ambiguousText = ambiguous.ok ? ambiguous.display : ambiguous.stateWord;
+          const ariaLabel = `Filter rows: company ${row.company_code}, source invoices ${sourceText}, date-pair rows ${pairsText}, ambiguous multi-receipt invoices ${ambiguousText}. ${source.ok ? source.ariaLabel : source.stateWord}. Selecting this company re-queries Coverage and results on the server.`;
           const width = Math.min(100, Math.round((counts[index] / max) * 10000) / 100);
           return (
             <button
@@ -322,13 +363,13 @@ function coverageChart(rows, slice, onSlice) {
               <span className="report-chart-bar-track" aria-hidden="true">
                 <i style={{ width: `${width}%` }} />
               </span>
-              <b>{valueText(row.source_invoice_count)} source invoices</b>
-              <span className="visually-hidden"> — Filter rows: company {row.company_code}, source invoices {valueText(row.source_invoice_count)}, date-pair rows {valueText(row.pair_rows)}, ambiguous multi-receipt invoices {valueText(row.ambiguous_invoices)}</span>
+              <b>{sourceText} source invoices</b>
+              <span className="visually-hidden"> — {ariaLabel}</span>
             </button>
           );
         })}
       </div>
-      <p className="report-chart-note muted">Selecting a company applies a $filter on the server to both Coverage and results; counts and days are never totalled across companies.</p>
+      <p className="report-chart-note muted">Selecting a company applies a $filter on the server to both Coverage and results; counts and days are never totalled or averaged across companies. Ambiguous invoices are unscored, never counted as zero.</p>
     </section>
   );
 }
@@ -380,6 +421,7 @@ function sliceFromRoute(routeSlice) {
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const preferences = useReportNumberPreferences();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(null);
@@ -497,23 +539,21 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   }
 
   const versionChanged = isVersionConflict(error);
-  // One status block, rendered at the top of the active panel only, so its
-  // worded state (loading, not published, version changed, error) is distinct
-  // and each carries a way to recover.
-  const status = error?.code === 'SourceNotPublished' ? (
-    <>
-      <UnpublishedStatus />
-      <p>Choose a different company scope, then choose Show again.</p>
-    </>
-  ) : error ? (
-    <p role="alert" className="invoice-timing-error">
-      {versionChanged ? 'The publication version changed while this report was loading, paging, or exporting. Previous values and export actions are withheld. '
-        : `Invoice Timing could not be loaded or exported: ${error.message}. `}
-      {versionChanged ? <button type="button" onClick={refresh}>Refresh report</button>
-        : <>Change the scope and choose Show again, or <button type="button" onClick={refresh}>Retry report</button></>}
-    </p>
+  const failureInfo = timingFailureInfo(error);
+  // One shared state panel, rendered at the top of the active panel only:
+  // loading reserves space; unpublished, stale, denied and error stay distinct.
+  const status = failureInfo ? (
+    <ReportStatePanel
+      {...failureInfo}
+      onRetry={failureInfo.state === 'error' ? refresh : undefined}
+      retryLabel="Retry report"
+    >
+      {failureInfo.state === 'stale' && (
+        <button type="button" className="btn ghost sm" onClick={refresh}>Refresh report</button>
+      )}
+    </ReportStatePanel>
   ) : !data ? (
-    <p role="status" className="invoice-timing-status">Loading Invoice Timing publication… If this does not finish, change the scope and choose Show again.</p>
+    <ReportStatePanel state="loading" skeleton="panel" />
   ) : null;
 
   const needle = search.trim().toLowerCase();
@@ -529,6 +569,11 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const shownCoverage = sortedCoverage.filter(matches);
   const shownGroups = sortedGroups.filter(matches);
 
+  const loadedAtValues = data ? [...new Set(data.coverage
+    .map((row) => row.loaded_at).filter((value) => value !== null && value !== undefined && value !== ''))] : [];
+  const asOfDescription = loadedAtValues.length === 1
+    ? loadedAtValues[0]
+    : 'loaded_at per company (Coverage)';
   const coverageSection = (showMore) => (
     <section className="invoice-timing-section" aria-labelledby="invoice-timing-coverage-heading">
       <div className="invoice-timing-heading"><h2 id="invoice-timing-coverage-heading">Coverage</h2>
@@ -559,7 +604,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         onChange={setGroupSortChoice}
         options={GROUP_SORT_OPTIONS}
       />
-      <GroupsTable rows={shownGroups} onOpenRow={setSelectedRow}
+      <GroupsTable rows={shownGroups} onOpenRow={setSelectedRow} asOf={asOfDescription}
         emptyMessage={data.groups.length > 0 && needle ? 'No loaded result rows match this loaded-row search.' : undefined} />
     </section>
   );
@@ -594,6 +639,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         {data && data.version !== null ? (
           <>
             <p className="invoice-timing-export-note">Exports cover the company scope in the scope bar above. A Rows slice does not change the export.</p>
+            <p className="invoice-timing-export-note">{TIMING_EXPORT_DISCLOSURE}</p>
             <Exports companies={view.companies} version={data.version} generation={generationRef.current} onError={handleError} />
           </>
         ) : data ? (
@@ -606,42 +652,50 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const loadedAt = data?.coverage?.length
     ? data.coverage.map((row) => `${row.company_code} loaded at ${valueText(row.loaded_at)}`).join('; ')
     : null;
-  const calculation = data && data.version !== null ? [
+  const calculation = [
     ...calculationLines(TIMING_NOTES),
-    { label: 'Data version', text: `Data version ${data.version}${loadedAt ? `; coverage: ${loadedAt}` : ''}.` },
-  ] : undefined;
+    ...(data && data.version !== null
+      ? [{ label: 'Data version', text: `Data version ${data.version}${loadedAt ? `; coverage: ${loadedAt}` : ''}.` }]
+      : []),
+    {
+      label: 'Denominator and scoring',
+      text: 'Source invoices in Coverage are the source denominator. Measured pairs are scored; missing-date pairs stay unknown; ambiguous multi-receipt invoices are unscored and excluded. No unscored value is treated as zero days, and no average of company averages is calculated.',
+    },
+  ];
 
-  const loadedAtValues = data ? [...new Set(data.coverage
-    .map((row) => row.loaded_at).filter((value) => value !== null && value !== undefined && value !== ''))] : [];
-  const asOfDescription = loadedAtValues.length === 1
-    ? loadedAtValues[0]
-    : 'loaded_at per company (Coverage)';
   const metricRevisions = data ? [...new Set(data.groups.map((row) => row.metric_revision).filter(Boolean))] : [];
   const definitions = data ? [...new Set(data.groups.map((row) => row.definition).filter(Boolean))] : [];
   const selectedCoverage = data && slice
     ? data.coverage.find((row) => row.company_code === slice.company_code) ?? null
     : null;
+  const countDisplay = (value) => {
+    const result = resolveReportValue(String(value ?? ''), { role: 'count', preferences });
+    return result.ok ? result.display : result.stateWord;
+  };
+  const countCell = (value, label, company, asOf) => (
+    <CountValue value={value} label={label} company={company} asOf={asOf} />
+  );
   const figure = data ? (
     <div className="invoice-timing-figure">
       <p className="eyebrow">{selectedCoverage ? `${selectedCoverage.company_code} coverage` : 'Invoice Timing coverage'}</p>
       {selectedCoverage ? (
         <>
-          <p className="invoice-timing-figure-big">{valueText(selectedCoverage.source_invoice_count)} <span>source invoices</span></p>
-          <p className="muted">{valueText(selectedCoverage.pair_rows)} date-pair rows · {valueText(selectedCoverage.ambiguous_invoices)} ambiguous multi-receipt invoices</p>
+          <p className="invoice-timing-figure-big">{countCell(selectedCoverage.source_invoice_count, 'Source invoices', selectedCoverage.company_code, selectedCoverage.loaded_at)} <span>source invoices</span></p>
+          <p className="muted">{countCell(selectedCoverage.pair_rows, 'Date-pair rows', selectedCoverage.company_code, selectedCoverage.loaded_at)} date-pair rows · {countCell(selectedCoverage.ambiguous_invoices, 'Ambiguous multi-receipt invoices', selectedCoverage.company_code, selectedCoverage.loaded_at)} ambiguous multi-receipt invoices</p>
         </>
       ) : (
         <>
-          <p className="invoice-timing-figure-big">{data.coverage.length} <span>coverage rows loaded</span></p>
+          <p className="invoice-timing-figure-big">{countDisplay(data.coverage.length)} <span>coverage rows loaded</span></p>
           <p className="muted">Loaded at: {loadedAtValues.length ? loadedAtValues.join(', ') : 'Not returned'}{data.coverageMore ? ' · more coverage rows are available' : ''}</p>
         </>
       )}
-      <p className="muted">As-of snapshot · loaded_at per company in Coverage. Counts and days only; no amounts or currency basis.</p>
+      <p className="muted">As-of snapshot · loaded_at per company in Coverage. Source invoices are the coverage denominator; ambiguous invoices are unscored and excluded from lag statistics. No unscored value is zero, and no average of company averages is calculated. Counts and days only; no amounts or currency basis.</p>
     </div>
   ) : null;
 
   const resultCount = data ? [
-    `Loaded: ${shownCoverage.length}${needle ? ` of ${data.coverage.length}` : ''} coverage rows${data.coverageMore ? ' (more available)' : ''}`,
-    `${shownGroups.length}${needle ? ` of ${data.groups.length}` : ''} result rows${data.groupsMore ? ' (more available)' : ''}`,
+    `Loaded: ${countDisplay(shownCoverage.length)}${needle ? ` of ${countDisplay(data.coverage.length)}` : ''} coverage rows${data.coverageMore ? ' (more available)' : ''}`,
+    `${countDisplay(shownGroups.length)}${needle ? ` of ${countDisplay(data.groups.length)}` : ''} result rows${data.groupsMore ? ' (more available)' : ''}`,
   ].join(' · ') : null;
   const exportAction = data ? (
     data.version !== null
@@ -649,15 +703,19 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       : <span className="tag">Export unavailable</span>
   ) : null;
 
-  const coverageItems = data ? data.coverage.map((row, index) => ({
-    key: `${row.company_code}|${index}`,
-    code: row.company_code,
-    state: row.loaded_at ? (Number(row.source_invoice_count) === 0 ? 'zero' : 'ready') : 'unpublished',
-    stateLabel: row.loaded_at
-      ? (Number(row.source_invoice_count) === 0 ? 'Published zero' : 'Published')
-      : 'Loaded at not returned',
-    detail: `loaded at ${valueText(row.loaded_at)} · ${valueText(row.source_invoice_count)} source invoices · ${valueText(row.pair_rows)} date-pair rows · ${valueText(row.ambiguous_invoices)} ambiguous`,
-  })) : [];
+  const coverageItems = data ? data.coverage.map((row, index) => {
+    const source = resolveReportValue(String(row.source_invoice_count ?? ''), { role: 'count', preferences });
+    const zero = source.ok && source.isZero;
+    return {
+      key: `${row.company_code}|${index}`,
+      code: row.company_code,
+      state: row.loaded_at ? (zero ? 'zero' : 'ready') : 'unpublished',
+      stateLabel: row.loaded_at
+        ? (zero ? 'Published zero' : 'Published')
+        : 'Loaded at not returned',
+      detail: `loaded at ${valueText(row.loaded_at)} · ${countDisplay(row.source_invoice_count)} source invoices · ${countDisplay(row.pair_rows)} date-pair rows · ${countDisplay(row.ambiguous_invoices)} ambiguous`,
+    };
+  }) : [];
   const coverageReporting = data ? new Set(data.coverage.map((row) => row.company_code).filter(Boolean)).size : undefined;
   const totalCompanies = view.companies === 'all' ? accessibleTotal : String(view.companies ?? '').split(',').filter(Boolean).length;
   const coverage = data ? (data.version !== null ? {
@@ -671,9 +729,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   }) : undefined;
 
   let serviceState;
-  if (error?.code === 'SourceNotPublished' || error?.status === 424) serviceState = 'unpublished';
-  else if (error?.code === 'VersionChanged' || error?.status === 409) serviceState = 'version-changed';
-  else if (error) serviceState = 'error';
+  if (failureInfo?.state === 'unpublished') serviceState = 'unpublished';
+  else if (failureInfo?.state === 'stale') serviceState = 'version-changed';
+  else if (failureInfo?.state === 'denied') serviceState = 'access-denied';
+  else if (failureInfo) serviceState = 'error';
   else if (!data) serviceState = 'loading';
   else if (data.version === null) serviceState = 'unknown';
   else serviceState = 'ready';
@@ -700,6 +759,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       definitionDetails={[
         { label: 'Metric revision', text: metricRevisions.length === 1 ? metricRevisions[0] : (metricRevisions.length > 1 ? 'Per row as published' : 'Not returned') },
         { label: 'Measure definition', text: definitions.length === 1 ? definitions[0] : (definitions.length > 1 ? 'Per row as published' : 'Not returned') },
+        { label: 'Source denominator', text: 'Source invoices in Coverage; ambiguous multi-receipt invoices are unscored and excluded; unknown date pairs stay outside the median.' },
+        { label: 'Aggregation', text: 'Counts and days are per company only. No total and no average of company averages is calculated.' },
       ]}
       availableFilters={['company_code']}
       dateSemantics="as-of"
@@ -710,7 +771,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       onOpenCompanyPicker={openScopePicker}
       currencyModes={[]}
       question="Where are invoices taking longer to process?"
-      explanation="Days of lag between an unambiguous goods receipt posting date and the invoice posting date. Ambiguous multi-receipt invoices are unscored and counted separately; counts and days are shown per company, never totalled or given a currency basis."
+      explanation="Days of lag between an unambiguous goods receipt posting date and the invoice posting date. Ambiguous multi-receipt invoices are unscored and counted separately; missing dates stay unknown, never zero. Counts and days are shown per company against the source invoice denominator, never totalled, averaged across companies or given a currency basis."
       coverage={coverage}
       scopeBar={<AppliedScope view={view} data={data} />}
       tab={tab}
@@ -730,7 +791,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       filterBar={slice ? (
         <span className="invoice-timing-slice-note">Rows were re-queried on the server with a company filter for coverage and results. Clear the slice to restore the full scope.</span>
       ) : null}
-      chart={data ? coverageChart(sortedCoverage, slice, applySlice) : undefined}
+      chart={data ? <TimingChart rows={sortedCoverage} slice={slice} onSlice={applySlice} /> : undefined}
       figure={figure}
       resultCount={resultCount}
       exportAction={exportAction}
@@ -741,7 +802,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       overview={overview}
       rows={rowsPanel}
       exports={exportsPanel}
-      drawer={selectedRow ? <RowDrawer selected={selectedRow} onClose={() => setSelectedRow(null)} /> : null}
+      drawer={selectedRow ? <RowDrawer selected={selectedRow} onClose={() => setSelectedRow(null)} asOf={asOfDescription} /> : null}
       onCloseDrawer={() => setSelectedRow(null)}
       drawerLabel="Invoice Timing company details"
       footNote={data?.version !== null && data?.version !== undefined

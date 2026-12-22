@@ -1,14 +1,26 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedState } from '../../report-unpublished.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { resolveReportValue } from '../../report-values.js';
+import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import {
-  classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
+  classifyServiceFailure, failureMessageFor, isVersionChangedFailure, unpublishedEvidence,
 } from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json } from '../../api.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import styles from './styles.js';
+import {
+  AGEING_CONTRACT_FACTS,
+  AGEING_EXPORTS_REASON,
+  ageBasisText,
+  ageingFailureInfo,
+  asOfText,
+  countProps,
+  groupAmountProps,
+  valueText,
+} from './view.js';
 
 // Payables Ageing inside ReportFrame: published aggregate coverage on Overview, the exact
 // age-bucket groups on Rows, and an honest unsupported state on Exports (the service has no
@@ -228,20 +240,6 @@ function scrollTableWithKeyboard(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function valueText(value) {
-  return value === null || value === undefined || value === '' ? 'Not available' : String(value);
-}
-
-function ageBasisText(value) {
-  return value === null || value === undefined || value === ''
-    ? 'Finance basis decision pending'
-    : String(value);
-}
-
-function asOfText(value) {
-  return valueText(value);
-}
-
 function sanitizeAgeingFilters(filters) {
   const clean = {};
   if (typeof filters?.company_code === 'string' && COMPANY_PATTERN.test(filters.company_code)) clean.company_code = filters.company_code;
@@ -289,9 +287,19 @@ function barWidth(value, max) {
   return Number((magnitude * 5000n) / max) / 100;
 }
 
+function CountValue({ value, label, company, asOf }) {
+  const preferences = useReportNumberPreferences();
+  return <ReportNumber {...countProps(value, { label, company, asOf })} preferences={preferences} />;
+}
+
+function GroupAmount({ row }) {
+  const preferences = useReportNumberPreferences();
+  return <ReportNumber {...groupAmountProps(row)} preferences={preferences} />;
+}
+
 function CoverageTable({ rows, emptyMessage }) {
   if (!rows.length) {
-    return <p role="status" className="payables-ageing-status">{emptyMessage ?? 'No coverage rows were returned for this company scope. Empty rows do not establish a zero open position or a published age basis.'}</p>;
+    return <ReportStatePanel state="empty" title="No matching data" reason={emptyMessage ?? 'No coverage rows were returned for this company scope. Empty rows do not establish a zero open position or a published age basis.'} />;
   }
   return <>
     <div className="payables-ageing-table-wrap" role="region" aria-label="Payables Ageing coverage table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
@@ -305,11 +313,11 @@ function CoverageTable({ rows, emptyMessage }) {
           <th scope="row">{valueText(row.company_code)}</th><td>{valueText(row.basis)}</td>
           <td>{valueText(row.currency)}</td><td>{ageBasisText(row.age_basis)}</td>
           <td>{asOfText(row.as_of)}</td>
-          <td className="amount">{valueText(row.source_rows)}</td>
-          <td className="amount">{valueText(row.open_rows)}</td>
-          <td className="amount">{valueText(row.cleared_rows)}</td>
-          <td className="amount">{valueText(row.eligible_rows)}</td>
-          <td className="amount">{valueText(row.zero_open_rows)}</td>
+          <td className="amount"><CountValue value={row.source_rows} label="Source rows" company={row.company_code} asOf={row.as_of} /></td>
+          <td className="amount"><CountValue value={row.open_rows} label="Open rows" company={row.company_code} asOf={row.as_of} /></td>
+          <td className="amount"><CountValue value={row.cleared_rows} label="Cleared rows" company={row.company_code} asOf={row.as_of} /></td>
+          <td className="amount"><CountValue value={row.eligible_rows} label="Eligible rows" company={row.company_code} asOf={row.as_of} /></td>
+          <td className="amount"><CountValue value={row.zero_open_rows} label="Zero open rows" company={row.company_code} asOf={row.as_of} /></td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -318,7 +326,7 @@ function CoverageTable({ rows, emptyMessage }) {
 
 function GroupsTable({ rows, emptyMessage }) {
   if (!rows.length) {
-    return <p role="status" className="payables-ageing-status">{emptyMessage ?? 'No age-bucket groups were returned for this company scope. Empty rows do not establish a zero open amount or line count.'}</p>;
+    return <ReportStatePanel state="empty" title="No matching data" reason={emptyMessage ?? 'No age-bucket groups were returned for this company scope. Empty rows do not establish a zero open amount or line count.'} />;
   }
   return <>
     <div className="payables-ageing-table-wrap" role="region" aria-label="Payables Ageing groups table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
@@ -331,8 +339,8 @@ function GroupsTable({ rows, emptyMessage }) {
           <th scope="row">{valueText(row.company_code)}</th><td>{valueText(row.basis)}</td>
           <td>{valueText(row.currency)}</td><td>{valueText(row.bucket)}</td>
           <td>{ageBasisText(row.age_basis)}</td><td>{asOfText(row.as_of)}</td>
-          <td className="amount">{valueText(row.total_text)}</td>
-          <td className="amount">{valueText(row.line_count)}</td>
+          <td className="amount"><GroupAmount row={row} /></td>
+          <td className="amount"><CountValue value={row.line_count} label="Lines" company={row.company_code} asOf={row.as_of} /></td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -381,12 +389,13 @@ function sameSlice(filters, slice) {
 }
 
 function AgeingChart({ groups, filters, onSlice }) {
+  const preferences = useReportNumberPreferences();
   if (!groups.length) {
     return (
       <section className="report-chart panel" aria-label="Open amount by age bucket chart">
         <div className="report-chart-head"><div><h2>Open amount by age bucket</h2>
           <p className="muted">No published age-bucket groups in this selection.</p></div></div>
-        <p className="report-chart-empty muted" role="status">Empty rows do not establish a zero open amount.</p>
+        <ReportStatePanel state="empty" title="No matching data" reason="Empty rows do not establish a zero open amount." />
       </section>
     );
   }
@@ -396,31 +405,33 @@ function AgeingChart({ groups, filters, onSlice }) {
       <div className="report-chart-head">
         <div>
           <h2>Open amount by age bucket</h2>
-          <p className="muted">Exact published open amounts by company, basis, currency and age bucket. Each company, basis and currency group uses its own relative scale; currencies and amount bases are never combined.</p>
+          <p className="muted">Open since posting date (invoice age), not a due date. Exact published open amounts by company, basis, currency and age bucket. Each company, basis and currency group uses its own relative scale; currencies and amount bases are never combined.</p>
         </div>
       </div>
       {series.map((item) => {
-        const scale = Math.max(0, ...item.rows.map((row) => String(valueText(row.total_text)).split('.')[1]?.length ?? 0));
-        const magnitudes = item.rows.map((row) => exactMagnitude(valueText(row.total_text), scale));
+        const scale = Math.max(0, ...item.rows.map((row) => String(row.total_text ?? '').split('.')[1]?.length ?? 0));
+        const magnitudes = item.rows.map((row) => exactMagnitude(row.total_text ?? '0', scale));
         const max = magnitudes.reduce((largest, value) => {
           const magnitude = value < 0n ? -value : value;
           return magnitude > largest ? magnitude : largest;
         }, 0n);
+        const results = item.rows.map((row) => resolveReportValue(groupAmountProps(row), { preferences }));
         return (
           <div className="payables-ageing-chart-series" key={item.key} role="group"
             aria-label={`${valueText(item.company_code)} ${basisLabel(item.basis)} ${valueText(item.currency)} age buckets`}>
             <div className="payables-ageing-chart-series-head">
               <h3>{valueText(item.company_code)} · {basisLabel(item.basis)} · {valueText(item.currency)}</h3>
-              <p className="muted">age basis {ageBasisText(item.age_basis)} · as of {asOfText(item.as_of)} · each series uses its own relative scale</p>
+              <p className="muted">age basis {ageBasisText(item.age_basis)} · as of {asOfText(item.as_of)} · each series uses its own relative scale · open since posting date, not a due date</p>
             </div>
             <div className="report-chart-bars" role="group"
               aria-label={`${valueText(item.company_code)} ${basisLabel(item.basis)} ${valueText(item.currency)} age bucket bars`}>
               {item.rows.map((row, index) => {
-                const amount = valueText(row.total_text);
                 const magnitude = magnitudes[index];
                 const slice = exactBarSlice(row);
                 const active = slice ? sameSlice(filters, slice) : false;
-                const ariaLabel = `Filter rows by company ${valueText(row.company_code)}, basis ${basisLabel(row.basis)}, currency ${valueText(row.currency)}, age bucket ${valueText(row.bucket)}. Published ${amount} ${valueText(row.currency)}, ${valueText(row.line_count)} open lines.`;
+                const result = results[index];
+                const display = result.ok ? result.display : result.stateWord;
+                const ariaLabel = `${valueText(row.bucket)} ${display} exact ${valueText(row.total_text)}. Filter rows by company ${valueText(row.company_code)}, basis ${basisLabel(row.basis)}, currency ${valueText(row.currency)}, age bucket ${valueText(row.bucket)}. Published ${display}, ${valueText(row.line_count)} open lines. ${result.ok ? result.ariaLabel : `${result.stateWord}.`}`;
                 const unavailable = slice ? '' : ' This bar cannot filter rows because its company, basis, currency or age bucket is missing or invalid.';
                 return (
                   <button
@@ -429,15 +440,15 @@ function AgeingChart({ groups, filters, onSlice }) {
                     className={`rank insightBar report-chart-bar${active ? ' active' : ''}`}
                     aria-pressed={active}
                     disabled={!slice}
+                    aria-label={`${ariaLabel}${unavailable}`}
                     title={`${ariaLabel}${unavailable}`}
                     onClick={slice ? () => onSlice(slice) : undefined}
                   >
-                    <span>{valueText(row.bucket)}</span>
+                    <span>{valueText(row.bucket)}{' '}</span>
                     <span className="report-chart-bar-track" aria-hidden="true">
                       <i style={{ width: `${barWidth(magnitude, max)}%` }} />
                     </span>
-                    <b>{amount} {valueText(row.currency)}</b>
-                    <span className="visually-hidden"> — {ariaLabel}{unavailable}</span>
+                    <b><span className="report-number-display">{display}</span></b>
                   </button>
                 );
               })}
@@ -445,7 +456,7 @@ function AgeingChart({ groups, filters, onSlice }) {
           </div>
         );
       })}
-      <p className="report-chart-note muted">Exact aggregate totals stay separate by company, basis, currency and age bucket. Select a bucket to filter Coverage and Groups on the server by the complete supported slice; Coverage has no age-bucket field, so the bucket applies to Groups only. With an age-bucket slice active, the chart keeps the loaded pre-bucket groups so another bar replaces the slice.</p>
+      <p className="report-chart-note muted">Exact aggregate totals stay separate by company, basis, currency and age bucket. Age is invoice posting age and is never labelled overdue. Select a bucket to filter Coverage and Groups on the server by the complete supported slice; Coverage has no age-bucket field, so the bucket applies to Groups only. With an age-bucket slice active, the chart keeps the loaded pre-bucket groups so another bar replaces the slice.</p>
     </section>
   );
 }
@@ -495,6 +506,7 @@ function AgeingFilters({ draft, options, onChange, onApply, onClear }) {
 }
 
 function Page({ view, routeTab = null, onRouteState }) {
+  const preferences = useReportNumberPreferences();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(null);
@@ -631,33 +643,32 @@ function Page({ view, routeTab = null, onRouteState }) {
     clearFilters();
   }
 
-  const versionChanged = isVersionConflict(error);
   const failureKind = error ? classifyServiceFailure(error) : null;
+  const failureInfo = ageingFailureInfo(error, error ? failureMessageFor(error, 'Payables Ageing') : null);
   const companies = companyScopeText(view.companies);
   const sliceDescription = describeSlice(filters);
   const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
-  const status = isUnpublishedFailure(error)
-    ? (
-      <UnpublishedState
-        service="Payables Ageing"
-        companies={companies}
-        error={error}
-        detail="Payables Ageing has no active publication for this company scope. Missing publication is not an empty result and does not mean zero."
-      />
-    )
-    : error && <p role="alert" className="payables-ageing-error">
-      {versionChanged ? 'The publication version changed while this report was loading or paging. Previous values are withheld. '
-        : `${failureMessageFor(error, 'Payables Ageing')} `}
-      {versionChanged
-        ? <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>
-        : (failureKind !== 'access-denied' && failureKind !== 'sign-in'
-          ? <button type="button" onClick={() => setReload((value) => value + 1)}>Retry report</button>
-          : null)}
-    </p>;
+  const status = failureInfo ? (
+    <ReportStatePanel
+      {...failureInfo}
+      hint={failureInfo.state === 'unpublished' ? unpublishedEvidence(error) : failureInfo.hint}
+      onRetry={failureInfo.state === 'error' && failureKind !== 'access-denied' && failureKind !== 'sign-in'
+        ? () => setReload((value) => value + 1)
+        : undefined}
+      retryLabel="Retry report"
+    >
+      {failureInfo.state === 'stale' && (
+        <button type="button" className="btn ghost sm" onClick={() => setReload((value) => value + 1)}>Refresh report</button>
+      )}
+    </ReportStatePanel>
+  ) : !data ? (
+    <ReportStatePanel state="loading" skeleton="panel" />
+  ) : null;
   const scopeBar = (
     <section className="payables-ageing-intro scopeband panel" aria-label="Applied scope">
       <p className="payables-ageing-synthetic">Synthetic aggregate publication · not SAP-certified</p>
       <p>This publication stores synthetic aggregate age buckets only. No full as-of reconstruction from cash, credits and clearing events; no due-date ageing; whether AR is in the first finance pack is unclear. Age basis and as-of date are shown verbatim as published, never defaulted or inferred. Currencies and amount bases are never combined; no reporting-currency or group total is shown. Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+      <p>Invoice age — open since posting date; never a due date and never labelled overdue. Normal vendor items match FBL1N and form the payable; standard SAP special G/L items are shown separately and are never treated as Jones down-payment chains (/SAPPCE DPC tables). Due-date ageing is unavailable (payment terms, baseline date and net due date are not loaded). Finance decision 0.9 sets the invoice-age basis and remains pending when no age basis is published.</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this as-of publication.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       {data && <p className="payables-ageing-version">{data.version === null
@@ -665,9 +676,6 @@ function Page({ view, routeTab = null, onRouteState }) {
         : `Data version ${data.version}`}</p>}
     </section>
   );
-  const loadingStatus = !data && !error
-    ? <p role="status" className="payables-ageing-status">Loading Payables Ageing publication…</p>
-    : null;
   const hasData = Boolean(data);
   const searchNeedle = search.trim().toLowerCase();
   const matchSearch = (row) => {
@@ -734,7 +742,6 @@ function Page({ view, routeTab = null, onRouteState }) {
   const overview = (
     <>
       {status}
-      {loadingStatus}
       {data && <section className="payables-ageing-section" aria-labelledby="payables-ageing-coverage-heading">
         <div className="payables-ageing-section-heading">
           <h2 id="payables-ageing-coverage-heading">Coverage by company, basis and currency</h2>
@@ -761,7 +768,6 @@ function Page({ view, routeTab = null, onRouteState }) {
   const rowsPanel = (
     <>
       {status}
-      {loadingStatus}
       {data && <section className="payables-ageing-section" aria-labelledby="payables-ageing-groups-heading">
         <div className="payables-ageing-section-heading">
           <h2 id="payables-ageing-groups-heading">Age-bucket groups</h2>
@@ -795,7 +801,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       {status}
       <section className="payables-ageing-section" aria-label="Exports">
         <h2>Exports</h2>
-        <p role="status" className="payables-ageing-status">Exports are not available for Payables Ageing. The PayablesAgeingService declares no export functions, so no CSV or Excel file can be produced from this screen.</p>
+        <ReportStatePanel state="unsupported" title="Export not available" reason={AGEING_EXPORTS_REASON} />
         <p className="payables-ageing-table-hint">Applied export scope: company scope {companies}; report filters: {sliceDescription}. No export function exists, so no file is produced and no unfiltered or wider extract is offered.</p>
       </section>
     </>
@@ -842,28 +848,33 @@ function Page({ view, routeTab = null, onRouteState }) {
   }) : undefined;
 
   let serviceState;
-  if (isUnpublishedFailure(error)) serviceState = 'unpublished';
-  else if (isVersionConflict(error)) serviceState = 'version-changed';
-  else if (error) serviceState = 'error';
+  if (failureInfo?.state === 'unpublished') serviceState = 'unpublished';
+  else if (failureInfo?.state === 'stale') serviceState = 'version-changed';
+  else if (failureInfo?.state === 'denied') serviceState = 'access-denied';
+  else if (failureInfo) serviceState = 'error';
   else if (!data) serviceState = 'loading';
   else if (data.version === null) serviceState = 'unknown';
   else serviceState = 'ready';
 
   const figure = data ? (
     <div className="payables-ageing-figure">
-      <p className="eyebrow">Published age basis</p>
+      <p className="eyebrow">Invoice age · open since posting date</p>
       <p className="payables-ageing-figure-value">{ageBasisDescription}</p>
       <p className="muted">As of: {asOfDescription}</p>
-      <p className="muted">Aggregate groups only; no due-date implication. Amounts and bases are never combined.</p>
+      <p className="muted">Aggregate groups only; no due-date implication. Due-date ageing is unavailable and age is never labelled overdue. Normal vendor items match FBL1N; standard SAP special G/L items stay separate and are never Jones down-payment chains. Amounts and bases are never combined.</p>
     </div>
   ) : null;
 
   const coverageBucketNote = filters.bucket
     ? ' (Coverage has no age-bucket field; bucket applies to Groups only)'
     : '';
+  const countDisplay = (value) => {
+    const result = resolveReportValue(String(value ?? ''), { role: 'count', preferences });
+    return result.ok ? result.display : result.stateWord;
+  };
   const resultCount = data ? [
-    `Loaded: ${shownCoverage.length}${searchNeedle ? ` of ${data.coverage.length}` : ''} coverage rows${coverageBucketNote}${data.coverageMore ? ' (more available)' : ''}`,
-    `${shownGroups.length}${searchNeedle ? ` of ${data.groups.length}` : ''} age-bucket groups${data.groupsMore ? ' (more available)' : ''}`,
+    `Loaded: ${countDisplay(shownCoverage.length)}${searchNeedle ? ` of ${countDisplay(data.coverage.length)}` : ''} coverage rows${coverageBucketNote}${data.coverageMore ? ' (more available)' : ''}`,
+    `${countDisplay(shownGroups.length)}${searchNeedle ? ` of ${countDisplay(data.groups.length)}` : ''} age-bucket groups${data.groupsMore ? ' (more available)' : ''}`,
   ].join(' · ') : null;
 
   return <div className="payables-ageing">
@@ -877,11 +888,21 @@ function Page({ view, routeTab = null, onRouteState }) {
       backHref="#/area/payables"
       eyebrow="Payables / report"
       definition={PAYABLES_AGEING_NOTES.definition}
-      calculation={calculationLines(PAYABLES_AGEING_NOTES)}
+      calculation={[
+        ...calculationLines(PAYABLES_AGEING_NOTES),
+        { label: 'Invoice age', text: AGEING_CONTRACT_FACTS.invoiceAge },
+        { label: 'Normal and special G/L', text: AGEING_CONTRACT_FACTS.specialGl },
+        { label: 'Due-date ageing', text: AGEING_CONTRACT_FACTS.dueDate },
+        { label: 'FBL1N and Finance 0.9', text: AGEING_CONTRACT_FACTS.fbl1n },
+      ]}
       definitionDetails={[
         { label: 'Age basis', text: ageBasisDescription },
         { label: 'As of', text: asOfDefinition },
         { label: 'Publication', text: 'Synthetic aggregate publication · not SAP-certified' },
+        { label: 'Invoice age wording', text: AGEING_CONTRACT_FACTS.invoiceAge },
+        { label: 'Normal and special G/L', text: AGEING_CONTRACT_FACTS.specialGl },
+        { label: 'Due-date ageing', text: AGEING_CONTRACT_FACTS.dueDate },
+        { label: 'FBL1N relation', text: AGEING_CONTRACT_FACTS.fbl1n },
       ]}
       availableFilters={['company_code', 'basis', 'currency', 'bucket']}
       dateSemantics="as-of"
@@ -892,7 +913,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       onOpenCompanyPicker={openScopePicker}
       currencyModes={['DOCUMENT', 'LOCAL']}
       question="How long have unpaid invoices been open?"
-      explanation="Open supplier invoice balances aged by posting date into whole-day buckets. Age does not imply a missed due date. Aggregate groups only; age basis and as-of date are shown verbatim, and bases, currencies and buckets are never combined."
+      explanation="Invoice age — open since posting date. Open supplier invoice balances aged by posting date into whole-day buckets. Age does not imply a missed due date and is never labelled overdue. Normal vendor items match FBL1N and form the payable; standard SAP special G/L items are shown separately and are never Jones down-payment chains. Due-date ageing is unavailable pending source fields. Aggregate groups only; age basis and as-of date are shown verbatim, Finance decision 0.9 sets the invoice-age basis and is shown as pending when not published, and bases, currencies and buckets are never combined."
       coverage={coverage}
       scopeBar={scopeBar}
       tab={tab}

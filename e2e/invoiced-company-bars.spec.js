@@ -1,6 +1,20 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function invoicedRowName(item) {
+  const basis = item.basis === 'LOCAL' ? 'Local' : 'Document';
+  const origin = item.origin === 'PO' ? 'PO' : item.origin === 'NON_PO' ? 'No PO' : 'Unresolved origin';
+  return new RegExp(
+    `^${escapeRegExp(item.company_code)} ${escapeRegExp(basis)} ${escapeRegExp(item.currency)} ${escapeRegExp(origin)} `
+    + `Invoiced ${escapeRegExp(origin)}: .*exact source ${escapeRegExp(item.total)} `
+    + `Lines: .*exact source ${escapeRegExp(String(item.lines))}$`,
+  );
+}
+
 async function openScope(page) {
   const scopeButton = page.locator('.scope-summary');
   const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
@@ -51,9 +65,7 @@ for (const theme of ['light', 'dark']) {
     const table = chart.getByRole('table');
     await expect(table.getByRole('row')).toHaveCount(summary.totals.length + 1);
     for (const item of summary.totals) {
-      const cells = [item.company_code, item.basis === 'LOCAL' ? 'Local' : 'Document', item.currency,
-        item.origin === 'PO' ? 'PO' : 'No PO', item.total, String(item.lines)];
-      await expect(table.getByRole('row', { name: cells.join(' ') })).toBeVisible();
+      await expect(table.getByRole('row', { name: invoicedRowName(item) })).toBeVisible();
     }
 
     const overflow = await chart.evaluate((element) => element.scrollWidth > element.clientWidth);
@@ -112,7 +124,7 @@ test('company bars scale signed exact amounts without combining currencies or so
   await expect(chart.getByRole('heading', { name: 'Document · JPY' })).toBeVisible();
   await expect(chart.locator('.company-bar-row')).toHaveCount(3);
   const firstBar = chart.locator('button.company-bar-row').first();
-  await expect(firstBar).toHaveAttribute('aria-label', /^S001 · PO -9007199254740993\.125 BHD, Document basis, PO source, 1 lines$/);
+  await expect(firstBar).toHaveAttribute('aria-label', /^S001 · PO BHD \(9,007,199,254,740,993\.13\), Document basis, PO source, 1 lines\. Invoiced PO: BHD \(9,007,199,254,740,993\.13\) \(exact -BHD 9,007,199,254,740,993\.125\); currency BHD; company S001; basis DOCUMENT; effective 2026-01-01 to 2026-01-31; status Published; exact source -9007199254740993\.125 Lines: 1; company S001; effective 2026-01-01 to 2026-01-31; status Published; exact source 1\.$/);
   await firstBar.focus();
   await expect(firstBar).toBeFocused();
   const negative = chart.locator('.company-bar-row').filter({ hasText: 'S001 · PO' }).locator('.company-bar-fill');
@@ -120,9 +132,8 @@ test('company bars scale signed exact amounts without combining currencies or so
   await expect(negative).toHaveClass(/negative/);
   expect(await negative.evaluate((element) => Number.parseFloat(element.style.width))).toBeGreaterThan(0);
   expect(await positive.evaluate((element) => Number.parseFloat(element.style.width))).toBe(50);
-  await expect(chart.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' })).toBeVisible();
-
-  const exactRow = chart.getByRole('row', { name: 'S001 Document BHD PO -9007199254740993.125 1' });
+  const exactRow = chart.getByRole('row', { name: /^S001 Document BHD PO Invoiced PO: BHD \(9,007,199,254,740,993\.13\) \(exact -BHD 9,007,199,254,740,993\.125\); currency BHD; company S001; basis DOCUMENT; effective 2026-01-01 to 2026-01-31; status Published; exact source -9007199254740993\.125 Lines: 1; company S001; effective 2026-01-01 to 2026-01-31; status Published; exact source 1$/ });
+  await expect(exactRow).toBeVisible();
   const tableViewport = chart.getByRole('region', { name: 'Exact company totals table' });
   const scrollHint = chart.getByText('On narrow screens, scroll the exact totals table horizontally to read every amount.');
   await expect(tableViewport).toBeVisible();

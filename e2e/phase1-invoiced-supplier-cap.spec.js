@@ -28,6 +28,18 @@ const lines = [
   },
 ];
 
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function supplierRowName(label, amount, from, to) {
+  const display = `EUR ${amount}`;
+  return new RegExp(
+    `^${escapeRegExp(label)} ${escapeRegExp(label)}: ${escapeRegExp(display)}; currency EUR; company IE01; `
+    + `basis DOCUMENT; effective ${escapeRegExp(from)} to ${escapeRegExp(to)}; status Published; exact source ${escapeRegExp(amount)}$`,
+  );
+}
+
 function supplierGroup(amount) {
   return {
     version: VERSION,
@@ -172,7 +184,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
   await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
 
   // Only supplier classes show the limitation, in plain approved wording.
-  const alert = panel.getByRole('alert');
+  const alert = panel.locator('.report-state-panel[data-state="truncated"]');
   await expect(alert).toContainText("The supplier-class breakdown exceeds the server's 100,000-row limit for these dates.");
   await expect(alert).toContainText('Invoiced totals and rows are unchanged.');
   await expect(alert).toContainText('Narrow the supplier-class dates to load this breakdown.');
@@ -221,7 +233,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
     && decodeURIComponent(response.url()).includes('date_from=2025-06-01'));
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await clampedResponse;
-  await expect(panel.getByRole('row', { name: 'Creditor 66.00' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '66.00', '2025-06-01', '2025-12-31') })).toBeVisible();
   await expect(panel.getByText(/Supplier classes show 2025-06-01 to 2025-12-31 \(panel only\)/)).toBeVisible();
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-06-01', date_to: '2025-12-31', expected_version: String(VERSION),
@@ -240,7 +252,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await decemberResponse;
   await expect(panel.getByRole('heading', { name: /IE01.*Document.*EUR/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'Creditor 40.00' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '40.00', '2025-12-01', '2025-12-31') })).toBeVisible();
   await expect(panel.getByText(/Supplier classes show 2025-12-01 to 2025-12-31 \(panel only\)/)).toBeVisible();
   await expect(panel.getByText(/Invoiced totals, rows, exports and the dashboard scope still cover the full selected range/)).toBeVisible();
   expect(callArgs(requests.supplier.at(-1))).toEqual({
@@ -280,13 +292,13 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
     && decodeURIComponent(response.url()).includes('date_from=2025-12-01'));
   await page.getByRole('tab', { name: 'Overview' }).click();
   await remountedDecember;
-  await expect(panel.getByRole('row', { name: 'Creditor 40.00' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '40.00', '2025-12-01', '2025-12-31') })).toBeVisible();
   const restoreResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/supplierSpend(')
     && decodeURIComponent(response.url()).includes('date_from=2025-01-01'));
   await panel.getByRole('button', { name: 'Restore full range' }).click();
   await restoreResponse;
-  await expect(panel.getByRole('row', { name: 'Creditor 40.00' })).toHaveCount(0);
-  await expect(panel.getByRole('alert')).toContainText("The supplier-class breakdown exceeds the server's 100,000-row limit for these dates.");
+  await expect(panel.getByRole('row', { name: /^Creditor Creditor: EUR 40\.00;/ })).toHaveCount(0);
+  await expect(panel.locator('.report-state-panel[data-state="truncated"]')).toContainText("The supplier-class breakdown exceeds the server's 100,000-row limit for these dates.");
   await expect(panel.getByRole('button', { name: 'Narrow supplier-class dates' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Restore full range' })).toHaveCount(0);
   expect(callArgs(requests.supplier.at(-1))).toEqual({
@@ -326,14 +338,14 @@ test('a stale supplier-class response is cancelled and cannot overwrite the newe
 
   await openInvoiced(page);
   const panel = page.getByRole('region', { name: 'Supplier classes' });
-  await expect(panel.getByRole('alert')).toContainText("100,000-row limit");
+  await expect(panel.locator('.report-state-panel[data-state="truncated"]')).toContainText("100,000-row limit");
 
   await panel.getByRole('button', { name: 'Narrow supplier-class dates' }).click();
   await panel.getByLabel('Supplier-class dates from').fill('2025-12-01');
   await panel.getByLabel('Supplier-class dates to').fill('2025-12-31');
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect.poll(() => decemberStarted).toBe(true);
-  await expect(panel.getByRole('status').filter({ hasText: 'Loading supplier classes' })).toBeVisible();
+  await expect(panel.locator('.report-state-panel[data-state="loading"]')).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
 
   // A newer November range supersedes and aborts the in-flight December read.
@@ -341,14 +353,14 @@ test('a stale supplier-class response is cancelled and cannot overwrite the newe
   await panel.getByLabel('Supplier-class dates from').fill('2025-11-01');
   await panel.getByLabel('Supplier-class dates to').fill('2025-11-30');
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(panel.getByRole('row', { name: 'Creditor 77.00' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '77.00', '2025-11-01', '2025-11-30') })).toBeVisible();
   await expect(panel.getByText(/Supplier classes show 2025-11-01 to 2025-11-30 \(panel only\)/)).toBeVisible();
   await expect.poll(() => requests.failedSupplier.some((url) => decodeURIComponent(url).includes('date_from=2025-12-01'))).toBe(true);
 
   releaseDecember();
   await decemberHandlerFinished;
-  await expect(panel.getByRole('row', { name: 'Creditor 40.00' })).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: 'Creditor 77.00' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^Creditor Creditor: EUR 40\.00;/ })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '77.00', '2025-11-01', '2025-11-30') })).toBeVisible();
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-11-01', date_to: '2025-11-30', expected_version: String(VERSION),
   });
@@ -360,7 +372,7 @@ test('a global posting-date change resets the panel-only narrowing and uses the 
   await openInvoiced(page);
   const panel = page.getByRole('region', { name: 'Supplier classes' });
   const scope = page.getByRole('region', { name: 'Applied scope' });
-  await expect(panel.getByRole('alert')).toContainText("100,000-row limit");
+  await expect(panel.locator('.report-state-panel[data-state="truncated"]')).toContainText("100,000-row limit");
 
   await panel.getByRole('button', { name: 'Narrow supplier-class dates' }).click();
   await panel.getByLabel('Supplier-class dates from').fill('2025-12-01');
@@ -369,7 +381,7 @@ test('a global posting-date change resets the panel-only narrowing and uses the 
     && decodeURIComponent(response.url()).includes('date_from=2025-12-01'));
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await decemberResponse;
-  await expect(panel.getByRole('row', { name: 'Creditor 40.00' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '40.00', '2025-12-01', '2025-12-31') })).toBeVisible();
   await expect(panel.getByText(/Supplier classes show 2025-12-01 to 2025-12-31 \(panel only\)/)).toBeVisible();
 
   // Apply a narrower global posting-date range: October to December 2025.
@@ -382,7 +394,7 @@ test('a global posting-date change resets the panel-only narrowing and uses the 
   await supplierResponse;
 
   const reloadedPanel = page.getByRole('region', { name: 'Supplier classes' });
-  await expect(reloadedPanel.getByRole('row', { name: 'Creditor 88.00' })).toBeVisible();
+  await expect(reloadedPanel.getByRole('row', { name: supplierRowName('Creditor', '88.00', '2025-10-01', '2025-12-31') })).toBeVisible();
   await expect(reloadedPanel.getByText(/panel only/)).toHaveCount(0);
   await expect(reloadedPanel.getByRole('button', { name: 'Restore full range' })).toHaveCount(0);
   await expect(reloadedPanel.getByRole('button', { name: 'Narrow supplier-class dates' })).toBeVisible();

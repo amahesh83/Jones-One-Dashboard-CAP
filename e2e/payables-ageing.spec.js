@@ -4,6 +4,40 @@ import axe from 'axe-core';
 const VERSION = 12;
 const LONG_TOTAL = '12345678901234567890.123456';
 
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function countAria(label, value, company, asOf = '2026-06-30') {
+  const source = String(value);
+  const status = source === '0' ? 'Published zero' : 'Published';
+  return `${label}: ${source}; company ${company}; effective as of ${asOf}; status ${status}; exact source ${source}`;
+}
+
+function coverageRowName({ company, basis, currency, ageBasis = 'posting_date', asOf = '2026-06-30', source, open, cleared, eligible, zero }) {
+  return new RegExp('^' + [
+    company, basis, currency, ageBasis, asOf,
+    countAria('Source rows', source, company, asOf),
+    countAria('Open rows', open, company, asOf),
+    countAria('Cleared rows', cleared, company, asOf),
+    countAria('Eligible rows', eligible, company, asOf),
+    countAria('Zero open rows', zero, company, asOf),
+  ].map(escapeRegExp).join(' ') + '$');
+}
+
+function groupRowName({
+  company, basis, currency, bucket, ageBasis = 'posting_date', asOf = '2026-06-30',
+  totalText, display, lineCount,
+}) {
+  const amountAria = display ?? `${currency} ${totalText}`;
+  const status = String(totalText) === '0.00' || String(totalText) === '0' ? 'Published zero' : 'Published';
+  const lineAria = countAria('Lines', lineCount, company, asOf);
+  const text = `${company} ${basis} ${currency} ${bucket} ${ageBasis} ${asOf} `
+    + `Open amount: ${amountAria}; currency ${currency}; company ${company}; basis ${basis}; `
+    + `effective as of ${asOf}; status ${status}; exact source ${totalText} ${lineAria}`;
+  return new RegExp('^' + escapeRegExp(text) + '$');
+}
+
 const coverageRow = (company_code, more = {}) => ({
   version: VERSION, company_code, basis: 'DOCUMENT', currency: 'EUR',
   age_basis: 'posting_date', as_of: '2026-06-30',
@@ -154,9 +188,9 @@ test('ready publication shows exact coverage and age-bucket rows, verbatim basis
   await expect(panel.getByText(/Finance decision 0\.9 must set the invoice-age basis/)).toBeVisible();
 
   const coverageTable = panel.getByRole('region', { name: 'Payables Ageing coverage table' });
-  await expect(coverageTable.getByRole('row', { name: 'S001 DOCUMENT EUR posting_date 2026-06-30 3 2 1 2 0' })).toBeVisible();
-  await expect(coverageTable.getByRole('row', { name: 'S001 LOCAL EUR posting_date 2026-06-30 1 1 0 1 0' })).toBeVisible();
-  await expect(coverageTable.getByRole('row', { name: 'S002 DOCUMENT JPY posting_date 2026-06-30 1 1 0 1 0' })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: coverageRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', source: 3, open: 2, cleared: 1, eligible: 2, zero: 0 }) })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: coverageRowName({ company: 'S001', basis: 'LOCAL', currency: 'EUR', source: 1, open: 1, cleared: 0, eligible: 1, zero: 0 }) })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: coverageRowName({ company: 'S002', basis: 'DOCUMENT', currency: 'JPY', source: 1, open: 1, cleared: 0, eligible: 1, zero: 0 }) })).toBeVisible();
 
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
@@ -164,10 +198,10 @@ test('ready publication shows exact coverage and age-bucket rows, verbatim basis
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
   for (const name of [
-    `S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 ${LONG_TOTAL} 2`,
-    'S001 DOCUMENT EUR 31-60 posting_date 2026-06-30 20.00 1',
-    'S001 LOCAL EUR 91+ posting_date 2026-06-30 40.00 1',
-    'S002 DOCUMENT JPY 91+ posting_date 2026-06-30 100 1',
+    groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '0-30', totalText: LONG_TOTAL, display: 'EUR 12,345,678,901,234,567,890.12 (exact EUR 12,345,678,901,234,567,890.123456)', lineCount: 2 }),
+    groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '31-60', totalText: '20.00', display: 'EUR 20.00', lineCount: 1 }),
+    groupRowName({ company: 'S001', basis: 'LOCAL', currency: 'EUR', bucket: '91+', totalText: '40.00', display: 'EUR 40.00', lineCount: 1 }),
+    groupRowName({ company: 'S002', basis: 'DOCUMENT', currency: 'JPY', bucket: '91+', totalText: '100', display: 'JPY 100.00', lineCount: 1 }),
   ]) await expect(groupsTable.getByRole('row', { name })).toBeVisible();
   await expect(groupsTable.locator('tbody tr')).toHaveCount(4);
   await expect(groupsTable.locator('tfoot')).toHaveCount(0);
@@ -285,7 +319,7 @@ test('partial publication shows a missing age basis as pending and does not inve
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await expect(panel.getByText('Data version 12')).toBeVisible();
   const coverageTable = panel.getByRole('region', { name: 'Payables Ageing coverage table' });
-  await expect(coverageTable.getByRole('row', { name: 'S002 DOCUMENT JPY Finance basis decision pending 2026-06-30 1 0 1 0 0' })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: coverageRowName({ company: 'S002', basis: 'DOCUMENT', currency: 'JPY', ageBasis: 'Finance basis decision pending', source: 1, open: 0, cleared: 1, eligible: 0, zero: 0 }) })).toBeVisible();
   const s002 = coverageTable.getByRole('row', { name: /S002/ });
   await expect(s002).toContainText('Finance basis decision pending');
   await expect(s002).not.toContainText('posting_date');
@@ -293,7 +327,7 @@ test('partial publication shows a missing age basis as pending and does not inve
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: 'S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 10.25 1' })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '0-30', totalText: '10.25', display: 'EUR 10.25', lineCount: 1 }) })).toBeVisible();
   await expect(groupsTable.getByRole('row', { name: /S002/ })).toHaveCount(0);
   await expect(panel.getByText(/Empty rows do not establish a zero/i)).toHaveCount(0);
 });
@@ -320,11 +354,12 @@ test('409 while loading withholds the publication and refresh recovers', async (
   const mock = await mockPayablesAgeing(page, { failGroupsOnce: true });
   await openPayablesAgeing(page);
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
-  await expect(panel.getByRole('alert')).toContainText('The publication version changed while this report was loading or paging. Previous values are withheld.');
+  const stale = panel.locator('.report-state-panel[data-state="stale"]');
+  await expect(stale).toContainText('The publication version changed while this report was loading or paging. Previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
-  await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible();
+  await expect(stale.getByRole('button', { name: 'Refresh report' })).toBeVisible();
   const groupsReadsBefore = mock.requests.filter(({ path }) => path.endsWith('/Groups')).length;
-  await panel.getByRole('button', { name: 'Refresh report' }).click();
+  await stale.getByRole('button', { name: 'Refresh report' }).click();
   await expect(panel.getByText('Data version 12')).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Payables Ageing coverage table' }).getByRole('row', { name: /S001/ }).first()).toBeVisible();
   expect(mock.requests.filter(({ path }) => path.endsWith('/Groups')).length).toBeGreaterThan(groupsReadsBefore);
@@ -396,7 +431,7 @@ test('Payables Ageing filters run on the server, the chart drills to an age buck
   await expect(panel.getByText('Age bucket: 0-30')).toBeVisible();
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: `S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 ${LONG_TOTAL} 2` })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '0-30', totalText: LONG_TOTAL, display: 'EUR 12,345,678,901,234,567,890.12 (exact EUR 12,345,678,901,234,567,890.123456)', lineCount: 2 }) })).toBeVisible();
 
   const cleared = page.waitForResponse((response) => response.url().includes('/payables-ageing/Groups?')
     && !new URL(response.url()).searchParams.get('$filter'));
@@ -443,7 +478,7 @@ test('chart bar applies company, basis, currency and bucket so a shared bucket i
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: `S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 ${LONG_TOTAL} 2` })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '0-30', totalText: LONG_TOTAL, display: 'EUR 12,345,678,901,234,567,890.12 (exact EUR 12,345,678,901,234,567,890.123456)', lineCount: 2 }) })).toBeVisible();
   await expect(groupsTable.getByRole('row', { name: /S002/ })).toHaveCount(0);
 
   const coverageRequest = mock.requests.filter(({ path }) => path.endsWith('/Coverage')).at(-1);
@@ -507,7 +542,7 @@ test('same bucket stays separate for same company multiple currencies, same curr
   await Promise.all([coverageFiltered, groupsFiltered]);
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: 'S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 10.00 1' })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '0-30', totalText: '10.00', display: 'EUR 10.00', lineCount: 1 }) })).toBeVisible();
   await panel.getByRole('tab', { name: 'Overview' }).click();
   const coverageTable = panel.getByRole('region', { name: 'Payables Ageing coverage table' });
   await expect(coverageTable.locator('tbody tr')).toHaveCount(1);
@@ -539,15 +574,15 @@ test('negative and zero published amounts stay exact and slice the chart without
   await openPayablesAgeing(page);
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await expect(panel.locator('.report-chart-bar')).toHaveCount(3);
-  await expect(panel.getByText('-25.50 EUR', { exact: true })).toBeVisible();
-  await expect(panel.getByText('0.00 EUR', { exact: true })).toBeVisible();
+  await expect(panel.getByText('EUR (25.50)', { exact: true })).toBeVisible();
+  await expect(panel.getByText('EUR 0.00', { exact: true })).toBeVisible();
 
   const negativeGroups = waitFiltered(page, 'Groups', "company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'EUR' and bucket eq '0-30'");
   await chartBar(panel, 'S001', 'Document', 'EUR', '0-30').click();
   await negativeGroups;
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: 'S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 -25.50 2' })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '0-30', totalText: '-25.50', display: 'EUR (25.50)', lineCount: 2 }) })).toBeVisible();
 
   const clearedCoverage = waitFiltered(page, 'Coverage', null);
   const clearedGroups = waitFiltered(page, 'Groups', null);
@@ -559,7 +594,7 @@ test('negative and zero published amounts stay exact and slice the chart without
   await chartBar(panel, 'S001', 'Document', 'EUR', '31-60').click();
   await zeroGroups;
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: 'S001 DOCUMENT EUR 31-60 posting_date 2026-06-30 0.00 0' })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '31-60', totalText: '0.00', display: 'EUR 0.00', lineCount: 0 }) })).toBeVisible();
   await expect(panel.getByText('No age-bucket groups were returned for the applied slice.', { exact: false })).toHaveCount(0);
   await expect(panel.getByText('Age bucket: 31-60')).toBeVisible();
 });
@@ -580,7 +615,7 @@ test('a chart slice with no coverage row is shown honestly and pinned to the pub
   await Promise.all([groupsFiltered, coverageFiltered]);
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: 'S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 10.00 1' })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '0-30', totalText: '10.00', display: 'EUR 10.00', lineCount: 1 }) })).toBeVisible();
   await panel.getByRole('tab', { name: 'Overview' }).click();
   await expect(panel.getByText('No coverage rows were returned for the applied slice. Empty rows do not establish a zero open position or a published age basis.')).toBeVisible();
   await expect(panel.getByRole('button', { name: '0 / 1 reporting' })).toBeVisible();
@@ -614,7 +649,8 @@ test('a publication version change during a chart filter withholds rows and refr
   await panel.locator('.report-chart-bar').first().click();
   const conflictResponse = await conflicted;
   expect(conflictResponse.status()).toBe(409);
-  await expect(panel.getByRole('alert')).toContainText('The publication version changed while this report was loading or paging. Previous values are withheld.');
+  const conflictStale = panel.locator('.report-state-panel[data-state="stale"]');
+  await expect(conflictStale).toContainText('The publication version changed while this report was loading or paging. Previous values are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Refresh report' })).toBeVisible();
   const conflictRequest = mock.requests.filter(({ path }) => path.endsWith('/Coverage')).at(-1);
@@ -640,7 +676,7 @@ test('a publication version change during a chart filter withholds rows and refr
   await expect(panel.getByText('Age bucket: 0-30')).toBeVisible();
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: `S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 ${LONG_TOTAL} 2` })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '0-30', totalText: LONG_TOTAL, display: 'EUR 12,345,678,901,234,567,890.12 (exact EUR 12,345,678,901,234,567,890.123456)', lineCount: 2 }) })).toBeVisible();
 });
 
 test('restricted company access keeps chart and filtered requests within the chosen scope', async ({ page }) => {
@@ -686,7 +722,7 @@ test('chart slices reset paging, and removing chips or clearing all restores the
   expect(filteredRequest.query.get('$skip')).toBe('0');
   expect(filteredRequest.query.get('$top')).toBe('200');
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: 'S001 DOCUMENT EUR B000 posting_date 2026-06-30 0.00 1' })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: 'B000', totalText: '0.00', display: 'EUR 0.00', lineCount: 1 }) })).toBeVisible();
 
   for (const chip of ['Basis: Document', 'Currency: EUR']) {
     await expect(panel.locator('.report-frame-filter-chip').filter({ hasText: chip })).toBeVisible();
@@ -759,7 +795,7 @@ test('rapidly switching chart selections keeps only the final exact slice and ig
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
   await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
-  await expect(groupsTable.getByRole('row', { name: 'S001 DOCUMENT EUR 31-60 posting_date 2026-06-30 20.00 1' })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: groupRowName({ company: 'S001', basis: 'DOCUMENT', currency: 'EUR', bucket: '31-60', totalText: '20.00', display: 'EUR 20.00', lineCount: 1 }) })).toBeVisible();
   await expect(panel.getByText('Age bucket: 31-60')).toBeVisible();
   await expect(panel.getByText('Age bucket: 0-30')).toHaveCount(0);
   releaseHeld();

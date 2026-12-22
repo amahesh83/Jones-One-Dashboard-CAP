@@ -1,10 +1,22 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
-import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
+import { normalizeSort, odataLiteral, parseCount, sanitizeFilters } from '../../report-rows.js';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { resolveReportValue } from '../../report-values.js';
+import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import { useLayoutEffect, useRef, useState, useEffect } from 'react';
 import { dated, json, request, save, text } from '../../api.js';
 import paidStyles from './styles.js';
+import {
+  basisLabel,
+  monthScope,
+  paidFailureInfo,
+  paidLineColumns,
+  partialMonthNotice,
+  PAID_EXPORT_DISCLOSURE,
+  PAID_LINES_ORDER,
+} from './view.js';
 
 // The Paid page inside ReportFrame: the applied scope, the chart and concise
 // figure, the shared rows table (preview on Overview, full paged table on Rows)
@@ -31,27 +43,12 @@ const SERVICE = 'odata/v4/paid/';
 const PAID_NOTES = notesFor('paid');
 const PINS_KEY = 'jod-pinned-reports';
 
-const LINES_COLUMNS = [
-  { key: 'company_code', label: 'Company' },
-  { key: 'month', label: 'Month' },
-  { key: 'entry_class', label: 'Entry class' },
-  { key: 'basis', label: 'Basis' },
-  { key: 'currency', label: 'Currency' },
-  { key: 'source_year', label: 'Source year' },
-  { key: 'payment_key', label: 'Payment key' },
-  { key: 'line_key', label: 'Line key' },
-  { key: 'event_key', label: 'Event key' },
-  { key: 'amount', label: 'Amount', amount: true },
-];
+const LINES_COLUMNS = paidLineColumns();
 
 // Server-side sort allow-list: only Lines fields, with the stable key as tie-break.
-const LINES_ORDER = [
-  'company_code', 'month', 'basis', 'currency', 'entry_class', 'source_year',
-  'payment_key', 'line_key', 'event_key',
-];
 const LINES_SORT = {
   allowed: LINES_COLUMNS.map(({ key }) => key),
-  tieBreakers: LINES_ORDER,
+  tieBreakers: PAID_LINES_ORDER,
   defaultField: 'month',
   defaultDirection: 'desc',
   fieldTypes: { month: 'date', amount: 'amount' },
@@ -125,14 +122,6 @@ function useAccessibleTotal(companies) {
   return total;
 }
 
-const basisLabel = (basis) => (basis === 'LOCAL' ? 'Local' : basis === 'DOCUMENT' ? 'Document' : String(basis ?? ''));
-
-function monthScope(view) {
-  if (!view.from && !view.to) return null;
-  if (!view.from || !view.to || view.from > view.to) return { invalid: true };
-  return { from: view.from.slice(0, 7), to: view.to.slice(0, 7) };
-}
-
 function mergeSeen(current, rows) {
   const companies = new Set(current.companies);
   const currencies = new Set(current.currencies);
@@ -198,6 +187,30 @@ function linesFilterFields(view, seen, slice) {
 }
 
 function RowDrawer({ row, onClose }) {
+  const preferences = useReportNumberPreferences();
+  const amountNode = row.currency ? (
+    <ReportNumber
+      value={row.amount ?? null}
+      role="amount"
+      iso={row.currency}
+      basis={row.basis}
+      company={row.company_code}
+      effectiveDates={row.month}
+      label="Amount"
+      preferences={preferences}
+    />
+  ) : (
+    <ReportNumber
+      value={row.amount ?? null}
+      role="amount"
+      state={row.amount === undefined || row.amount === null ? 'null' : 'unsupported'}
+      reason={row.amount === undefined || row.amount === null ? undefined : 'Currency was not returned for this line.'}
+      basis={row.basis}
+      company={row.company_code}
+      label="Amount"
+      preferences={preferences}
+    />
+  );
   const facts = [
     ['Company', row.company_code ?? '—'],
     ['Month', row.month ?? '—'],
@@ -208,7 +221,7 @@ function RowDrawer({ row, onClose }) {
     ['Payment key', row.payment_key ?? '—'],
     ['Line key', row.line_key ?? '—'],
     ['Event key', row.event_key ?? '—'],
-    ['Amount', row.amount === undefined || row.amount === null ? '—' : `${row.amount} ${row.currency ?? ''}`.trim()],
+    ['Amount', amountNode],
   ];
   return (
     <>
@@ -226,7 +239,7 @@ function RowDrawer({ row, onClose }) {
             <div key={label}><span>{label}</span><b>{value}</b></div>
           ))}
         </div>
-        <p className="paid-drawer-note">Values are shown exactly as returned for this line. Amounts stay in their own currency and entry class; nothing is converted or totalled here.</p>
+        <p className="paid-drawer-note">Values are shown exactly as returned for this line. Amounts stay in their own currency and entry class; nothing is converted or totalled here. Invoice minus payment is never used to infer a liability.</p>
       </div>
     </>
   );
@@ -236,12 +249,13 @@ function AppliedScope({ view, period, versionText }) {
   const companies = companyScopeText(view.companies);
   const appliedMonths = period?.invalid ? 'Invalid date range'
     : period ? `${period.from} through ${period.to}` : 'All available months (no dashboard date range selected)';
+  const partialNotice = partialMonthNotice(view, period);
   return (
     <section className="paid-applied-scope scopeband panel" aria-label="Applied scope">
       <p><strong>Applied company scope:</strong> {companies}</p>
       <p><strong>Applied month scope:</strong> {appliedMonths}</p>
+      {partialNotice && <p role="note" className="paid-partial-month">{partialNotice}</p>}
       <p className="paid-scope-basis">Currency basis: Document and local stay separate, by entry class and currency. A dashboard date range applies at month granularity to the months it touches.</p>
-      <p className="paid-scope-group">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
       <p>{versionText}</p>
     </section>
   );
@@ -264,7 +278,8 @@ function Exports({ companies, period, version, onError }) {
   );
 }
 
-function PaidChart({ summaryState, summary, slice, onSlice }) {
+function PaidChart({ summaryState, summary, slice, onSlice, summaryDates }) {
+  const preferences = useReportNumberPreferences();
   if (!summary) {
     const message = summaryState.status === 'error'
       ? `Paid summary is unavailable for the chart: ${summaryState.error?.message ?? 'request failed'}. Rows remain usable.`
@@ -275,7 +290,11 @@ function PaidChart({ summaryState, summary, slice, onSlice }) {
       <section className="report-chart panel" aria-label="Paid chart">
         <div className="report-chart-head"><div><h2>Vendor payment lines by company</h2>
           <p className="muted">Paid total class only (VENDOR_PAYMENT); other entry classes stay separate.</p></div></div>
-        <p className="report-chart-empty muted" role="status">{message}</p>
+        <ReportStatePanel
+          state={summaryState.status === 'error' ? 'error' : summaryState.status === 'loading' || summaryState.status === 'idle' ? 'loading' : 'stale'}
+          title={summaryState.status === 'error' ? 'Chart unavailable' : summaryState.status === 'loading' || summaryState.status === 'idle' ? 'Loading chart' : 'Chart withheld'}
+          reason={message}
+        />
       </section>
     );
   }
@@ -286,10 +305,22 @@ function PaidChart({ summaryState, summary, slice, onSlice }) {
       <section className="report-chart panel" aria-label="Paid chart">
         <div className="report-chart-head"><div><h2>Vendor payment lines by company</h2>
           <p className="muted">Paid total class only (VENDOR_PAYMENT); other entry classes stay separate.</p></div></div>
-        <p className="report-chart-empty muted" role="status">No published Paid total-class groups {slice?.basis ? `for the ${basisLabel(slice.basis)} basis ` : ''}in this selection.</p>
+        <ReportStatePanel
+          state="empty"
+          title="No matching data"
+          reason={`No published Paid total-class groups ${slice?.basis ? `for the ${basisLabel(slice.basis)} basis ` : ''}in this selection.`}
+        />
       </section>
     );
   }
+  const countResults = visible.map((item) => resolveReportValue(String(item.lines ?? ''), {
+    role: 'count',
+    company: item.company_code,
+    basis: item.basis,
+    effectiveDates: summaryDates,
+    label: 'Vendor payment lines',
+    preferences,
+  }));
   const counts = visible.map((item) => Math.max(0, Number(item.lines) || 0));
   const max = Math.max(1, ...counts);
   return (
@@ -302,13 +333,15 @@ function PaidChart({ summaryState, summary, slice, onSlice }) {
       </div>
       <div className="report-chart-bars" role="group" aria-label="Vendor payment lines by company bars">
         {visible.map((item, index) => {
-          const lines = Math.max(0, Number(item.lines) || 0);
           const active = Boolean(slice)
             && slice.company_code === item.company_code
             && slice.basis === item.basis
             && slice.currency === item.currency;
-          const countText = `${item.lines} vendor payment line${Number(item.lines) === 1 ? '' : 's'}`;
-          const ariaLabel = `${item.company_code} · ${basisLabel(item.basis)} · ${item.currency}: ${countText} in the Paid total class. Filter rows by company, basis and currency.`;
+          const count = countResults[index];
+          const displayCount = count.ok ? count.display : count.stateWord;
+          const singular = String(item.lines) === '1';
+          const countText = `${displayCount} vendor payment line${singular ? '' : 's'}`;
+          const ariaLabel = `${item.company_code} · ${basisLabel(item.basis)} · ${item.currency}: ${countText} in the Paid total class. ${count.ok ? count.ariaLabel : `${count.stateWord}.`} Filter rows by company, basis and currency.`;
           const width = Math.min(100, Math.round((counts[index] / max) * 10000) / 100);
           return (
             <button
@@ -340,6 +373,7 @@ function PaidChart({ summaryState, summary, slice, onSlice }) {
 }
 
 function Page({ view, routeTab = null, onRouteState }) {
+  const preferences = useReportNumberPreferences();
   const [reload, setReload] = useState(0);
   const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
@@ -458,8 +492,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         }
         if (rowVersion !== null) pinRef.current = { version: rowVersion };
         setMeta({ status: 'ready', version: rowVersion, error: null });
-        const total = Number(body?.['@odata.count']);
-        setLinesCount(Number.isInteger(total) && total >= 0 ? total : null);
+        setLinesCount(parseCount(body?.['@odata.count']));
         if (value.length > 0) setSeen((current) => mergeSeen(current, value));
         return response;
       }
@@ -598,28 +631,38 @@ function Page({ view, routeTab = null, onRouteState }) {
     }
   }
 
-  const versionChanged = exportError?.code === 'VersionChanged';
   const blocked = Boolean(period?.invalid || stale);
-  const status = exportError ? (
-    <p role="alert" className="paid-error">
-      {versionChanged ? 'The data version changed while this report was loading, paging or exporting. Previous rows are withheld. ' : `Paid rows could not be loaded: ${exportError.message}. `}
-      {versionChanged
-        ? <button type="button" onClick={refreshReport}>Refresh report</button>
-        : 'Change the scope and choose Show again, or refresh the page.'}
-    </p>
-  ) : period?.invalid ? (
-    <p role="alert" className="paid-error">
-      Paid rows could not be loaded: Choose a complete, forward-moving dashboard date range to filter Paid by month. Change the scope and choose Show again, or refresh the page.
-    </p>
+  const exportErrorInfo = paidFailureInfo(exportError);
+  const invalidPeriodInfo = period?.invalid ? {
+    state: 'error',
+    title: 'Invalid date range',
+    reason: 'Paid rows could not be loaded: Choose a complete, forward-moving dashboard date range to filter Paid by month. Change the scope and choose Show again, or refresh the page.',
+    hint: 'A selected dashboard date range must have both dates and start on or before the end date.',
+  } : null;
+  const status = exportErrorInfo ? (
+    <ReportStatePanel
+      {...exportErrorInfo}
+      onRetry={exportErrorInfo.state === 'error' ? refreshReport : undefined}
+      retryLabel="Refresh"
+    >
+      {exportErrorInfo.state === 'stale' && (
+        <button type="button" className="btn ghost sm" onClick={refreshReport}>Refresh report</button>
+      )}
+    </ReportStatePanel>
+  ) : invalidPeriodInfo ? (
+    <ReportStatePanel {...invalidPeriodInfo} />
   ) : null;
-  const linesErrorStatus = meta.status === 'error' && meta.error ? (
-    <p role="alert" className="paid-error">
-      {meta.error.code === 'VersionChanged'
-        ? <>The data version changed while this report was loading, paging or exporting. Previous rows are withheld. <button type="button" onClick={refreshReport}>Refresh report</button></>
-        : meta.error.code === 'SourceNotPublished'
-          ? 'Not published for this selection. Missing publication is not an empty result and does not mean zero. Choose a different company scope or posting dates, then choose Show again.'
-          : `Paid rows could not be loaded: ${meta.error.message}. Change the scope and choose Show again, or refresh the page.`}
-    </p>
+  const linesErrorInfo = meta.status === 'error' && meta.error ? paidFailureInfo(meta.error) : null;
+  const linesErrorStatus = linesErrorInfo ? (
+    <ReportStatePanel
+      {...linesErrorInfo}
+      onRetry={linesErrorInfo.state === 'error' ? refreshReport : undefined}
+      retryLabel="Refresh"
+    >
+      {linesErrorInfo.state === 'stale' && (
+        <button type="button" className="btn ghost sm" onClick={refreshReport}>Refresh report</button>
+      )}
+    </ReportStatePanel>
   ) : null;
   const linesErrorMessage = meta.error?.code === 'SourceNotPublished'
     ? 'Not published for this selection. Missing publication is not an empty result and does not mean zero. Choose a different company scope or posting dates, then choose Show again'
@@ -677,12 +720,12 @@ function Page({ view, routeTab = null, onRouteState }) {
   } : undefined);
 
   let serviceState;
+  const activeFailure = paidFailureInfo(exportError ?? (meta.status === 'error' ? meta.error : null));
   if (period?.invalid) serviceState = 'error';
-  else if (exportError) serviceState = versionChanged ? 'version-changed' : (exportError.code === 'SourceNotPublished' ? 'unpublished' : 'error');
-  else if (meta.status === 'error' && meta.error) {
-    if (meta.error.code === 'VersionChanged' || meta.error.status === 409) serviceState = 'version-changed';
-    else if (meta.error.code === 'SourceNotPublished' || meta.error.status === 424) serviceState = 'unpublished';
-    else serviceState = 'error';
+  else if (activeFailure) {
+    serviceState = activeFailure.state === 'stale' ? 'version-changed'
+      : activeFailure.state === 'denied' ? 'access-denied'
+        : activeFailure.state;
   } else if (meta.status !== 'ready') serviceState = 'loading';
   else if (meta.version === null) serviceState = 'unknown';
   else serviceState = 'ready';
@@ -768,6 +811,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         {exportable ? (
           <>
             <p className="paid-export-note">Exports cover the company scope and month range in the scope bar above. A Rows slice does not change the export.</p>
+            <p className="paid-export-note">{PAID_EXPORT_DISCLOSURE}</p>
             <Exports companies={view.companies} period={period} version={shownVersion} onError={handleExportError} />
           </>
         ) : !stale && meta.status === 'ready' ? (
@@ -779,11 +823,22 @@ function Page({ view, routeTab = null, onRouteState }) {
     </>
   );
 
-  const calculation = shownVersion !== null ? [
+  const calculation = [
     ...calculationLines(PAID_NOTES),
-    { label: 'Data version', text: `Data version ${shownVersion}.` },
-  ] : undefined;
-  const headlineError = exportError ?? (meta.status === 'error' ? meta.error : null);
+    ...(shownVersion !== null ? [{ label: 'Data version', text: `Data version ${shownVersion}.` }] : []),
+    {
+      label: 'Event month',
+      text: 'Payment events are grouped by event month. A partial month cannot be represented; a selected dashboard date range applies to whole months.',
+    },
+    {
+      label: 'Currency',
+      text: 'Document and local currencies are kept separate. Group EUR is unavailable because no approved server-side conversion contract exists; amounts are never converted or combined in the browser.',
+    },
+    {
+      label: 'Net Paid and liability',
+      text: 'Net Paid is withheld. Invoice minus payment is never used to infer a liability.',
+    },
+  ];
   const basisValue = slice?.basis === 'DOCUMENT' ? 'document' : 'company';
   const periodControl = (
     <button type="button" className="btn ghost sm report-frame-period" onClick={openScopePicker}
@@ -794,17 +849,19 @@ function Page({ view, routeTab = null, onRouteState }) {
   const figure = (
     <div className="paid-figure">
       <p className="eyebrow">Paid total</p>
-      <p className="paid-figure-big">—</p>
-      <p className="muted">No Paid total is shown here; Net Paid is withheld. Entry classes, basis and currencies stay separate.</p>
+      <p className="paid-figure-big">Net Paid withheld</p>
+      <p className="muted">No Paid total is shown here; Net Paid is withheld. Entry classes, basis and currencies stay separate. Invoice minus payment is never used to infer a liability.</p>
       <p className="muted">{matchedSummary
         ? `Version ${matchedSummary.version} · published months ${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}`
         : 'Published month coverage is shown when the Paid summary matches the row version.'}</p>
     </div>
   );
+  const rowCountResult = resolveReportValue(String(linesCount ?? ''), { role: 'count', label: 'Payment event rows', preferences });
+  const rowCountText = rowCountResult.ok ? rowCountResult.display : rowCountResult.stateWord;
   const resultCount = period?.invalid
     ? 'Row count unavailable: invalid date range'
     : linesCount !== null
-      ? `${linesCount} payment event row${linesCount === 1 ? '' : 's'} in this selection`
+      ? `${rowCountText} payment event row${linesCount === 1 ? '' : 's'} in this selection`
       : meta.status === 'ready' ? 'Payment event row count loading…' : null;
   const exportAction = exportable ? (
     <button type="button" className="btn primary sm" onClick={() => changeTab('exports')}>Export</button>
@@ -827,6 +884,8 @@ function Page({ view, routeTab = null, onRouteState }) {
         calculation={calculation}
         definitionDetails={[
           { label: 'Published months', text: matchedSummary ? `${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}` : 'Not available until the matching Paid summary is loaded' },
+          { label: 'Partial month', text: partialMonthNotice(view, period) ?? 'The selected dates align to whole event months.' },
+          { label: 'Entry classes', text: 'VENDOR_PAYMENT is the Paid total class; NON_CASH_21, UNCLASSIFIED and DOWN_PAYMENT stay as separate classes. ZR clearing groups and open payments on account are excluded; down payments stay separate from Paid.' },
         ]}
         availableFilters={['company_code', 'month', 'basis', 'currency', 'entry_class']}
         dateSemantics="event-month"
@@ -841,7 +900,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         onBasisChange={changeBasis}
         currencyModes={['DOCUMENT', 'LOCAL']}
         question="Which payments were released?"
-        explanation="Payment events by company, event month, entry class, source year, payment, line and event identity. Entry classes, basis and currencies stay separate; no Paid total is shown and Net Paid is withheld."
+        explanation="Payment events by company, event month, entry class, source year, payment, line and event identity. Entry classes, basis and currencies stay separate; no Paid total is shown and Net Paid is withheld. Vendor payment lines are VENDOR_PAYMENT; non-cash key 21, unclassified settlements and down payments stay in their own classes and out of Paid. Invoice minus payment is never used to infer a liability."
         coverage={coverage}
         scopeBar={<AppliedScope view={view} period={period} versionText={versionText} />}
         tab={tab}
@@ -862,7 +921,8 @@ function Page({ view, routeTab = null, onRouteState }) {
           </>
         ) : null}
         chart={<PaidChart summaryState={summaryState} summary={summaryForDisplay}
-          slice={slice} onSlice={applyChartSlice} />}
+          slice={slice} onSlice={applyChartSlice}
+          summaryDates={matchedSummary ? `${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}` : undefined} />}
         figure={figure}
         resultCount={resultCount}
         exportAction={exportAction}

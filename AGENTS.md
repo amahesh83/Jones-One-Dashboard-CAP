@@ -25,7 +25,7 @@ has the answer.
 
 | Tool | Developer | Reviewer |
 |---|---|---|
-| Claude Code | `claude-sonnet-5-5`, effort high | `claude-opus-5-5`, effort medium |
+| Claude Code | `claude-sonnet-5-6`, effort high | `claude-opus-5-6`, effort medium |
 | Codex | `gpt-6-luna`, `model_reasoning_effort` high | `gpt-6.2-sol`, `model_reasoning_effort` medium |
 | OpenCode | `opencode-go/deepseek-v4.1-flash`, `#high` variant | `opencode-go/glm-5.3`, `#high` variant |
 

@@ -78,7 +78,7 @@ test('Home filter keeps company-code currency, offers no Group EUR conversion an
   await expect(dialog.getByRole('radio', { name: 'Document currency' })).toHaveCount(0);
   await expect(dialog).toContainText('Group EUR unavailable: no approved server-side conversion contract is available; amounts are never converted or combined.');
   await expect(dialog).toContainText('No amounts are converted or summed in the browser.');
-  await expect(bar).toContainText('Group EUR unavailable: no approved server-side conversion contract is available.');
+  await expect(bar).toContainText('Group EUR unavailable: no approved server-side conversion contract is available; amounts are never converted or combined.');
   await dialog.getByRole('checkbox', { name: 'S001' }).check();
   await expect(dialog.getByText('Selected by ISO currency: JPY 1')).toBeVisible();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
@@ -225,7 +225,7 @@ test('same-currency companies show common currency, coverage n/N, comparisons an
   await expect(bars.nth(1)).toContainText('EU02 · Synthetic Euro Two · PO');
   await expect(bars.nth(1)).toContainText('EUR 100.00');
   await expect(bars.nth(1)).toHaveAttribute('title', 'Exact amount as returned: 100.00 EUR');
-  await expect(finance).toContainText('No same-currency total is published by the server for this scope; separate reported companies are shown instead. The browser never adds company amounts together or averages percentages.');
+  await expect(finance).toContainText('No same-currency total is published by the server for this scope; separate reported companies are shown instead. The server also does not publish each company’s contribution share or percentage, so none is calculated here; the browser never adds company amounts together or averages percentages.');
 
   const table = finance.getByRole('region', { name: 'Company amounts by currency' });
   await expect(table.locator('thead th', { hasText: 'Total' })).toHaveCount(0);
@@ -281,13 +281,15 @@ test('different currencies stay separate by ISO chip, never total, compare rates
 
   const table = finance.getByRole('region', { name: 'Company amounts by currency' });
   await expect(table.locator('caption')).toContainText('no total row and no combined total across currencies');
+  await expect(table.locator('caption')).toContainText('showing EUR companies selected by the ISO currency chip');
   await expect(table.locator('thead th', { hasText: 'Total' })).toHaveCount(0);
-  await expect(table.locator('tbody tr')).toHaveCount(3);
+  await expect(table.locator('tbody tr')).toHaveCount(1);
   const row1 = table.getByRole('row', { name: /S001/ });
   await expect(row1).toContainText('EUR 20.22');
   await expect(row1).toContainText('EUR 5.00');
-  await expect(table.getByRole('row', { name: /S002/ })).toContainText('AED 30.00');
-  await expect(table.getByRole('row', { name: /S003/ })).toContainText('AED 50.00');
+  await expect(table).not.toContainText('S002');
+  await expect(table).not.toContainText('S003');
+  await expect(finance).toContainText('Company table shows EUR companies only; select another ISO currency chip above to see its companies.');
   await expect(page.getByText('105.22')).toHaveCount(0);
   await expect(page.getByText('100.22')).toHaveCount(0);
   await expect(finance).toContainText('Amounts stay in each company’s own code currency; there is no total column and no cross-currency sum.');
@@ -303,6 +305,11 @@ test('different currencies stay separate by ISO chip, never total, compare rates
   await expect(chips.nth(0)).toHaveAttribute('aria-pressed', 'true');
   await expect(chips.nth(1)).toHaveAttribute('aria-pressed', 'false');
   await expect(cards.filter({ hasText: 'Invoiced' })).toContainText('2 of 2 reporting');
+  await expect(table.locator('caption')).toContainText('showing AED companies selected by the ISO currency chip');
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+  await expect(table).not.toContainText('S001');
+  await expect(table.getByRole('row', { name: /S002/ })).toContainText('AED 30.00');
+  await expect(table.getByRole('row', { name: /S003/ })).toContainText('AED 50.00');
   const bars = finance.locator('.jo-rank');
   await expect(bars).toHaveCount(2);
   await expect(bars.nth(0)).toContainText('S003 · Synthetic Dirham Two · No PO');
@@ -387,7 +394,11 @@ test('All companies groups by ISO currency, reveals companies progressively and 
   await expect(bars.filter({ hasText: 'EUR' })).toHaveCount(0);
   await expect(bars.filter({ hasText: 'USD' })).toHaveCount(0);
 
+  await chips.nth(2).click();
+  await expect(chips.nth(2)).toHaveAttribute('aria-pressed', 'true');
   const table = finance.getByRole('region', { name: 'Company amounts by currency' });
+  await expect(table.locator('caption')).toContainText('showing AED companies selected by the ISO currency chip');
+  await expect(table.locator('tbody tr')).toHaveCount(1);
   const missing = table.getByRole('row', { name: /C008/ });
   await expect(missing).toContainText('Missing');
   await expect(missing.locator('td').nth(0)).toHaveText('—');
@@ -409,7 +420,10 @@ test('All companies groups by ISO currency, reveals companies progressively and 
   const attention = page.getByRole('region', { name: 'Needs attention' });
   await expect(attention).toContainText('Publication gaps');
   await expect(attention).toContainText('1 companies');
-  await expect(attention.getByRole('button', { name: /Open publication coverage/ })).toBeVisible();
+  const gapsTask = attention.getByRole('button').filter({ hasText: 'Publication gaps' });
+  await expect(gapsTask).toBeVisible();
+  await expect(gapsTask).toContainText('1 companies');
+  await expect(gapsTask).toContainText('Open publication coverage.');
 
   const pinned = page.getByRole('region', { name: 'Pinned reports' });
   await expect(pinned.getByRole('button', { name: /All reports/ })).toBeVisible();
@@ -432,13 +446,24 @@ test('role-based scope reads only granted companies and refuses a forbidden comp
   await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
 
   const finance = financeRegion(page);
-  await expect(finance.locator('.jo-moneytabs button')).toHaveText(['BHD 1', 'JPY 1']);
+  const chips = finance.locator('.jo-moneytabs button');
+  await expect(chips).toHaveText(['BHD 1', 'JPY 1']);
   await expect(page.locator('.scopeband')).toContainText('2 currencies · amounts kept separate');
   const table = finance.getByRole('region', { name: 'Company amounts by currency' });
-  await expect(table.locator('tbody tr')).toHaveCount(2);
+  await expect(chips.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(table.locator('caption')).toContainText('showing JPY companies selected by the ISO currency chip');
+  await expect(table.locator('tbody tr')).toHaveCount(1);
   await expect(table).toContainText('Name withheld for your role');
   await expect(table).toContainText('S001 · JPY');
+  await expect(table).not.toContainText('S002');
+  await expect(table.locator('thead th', { hasText: 'Total' })).toHaveCount(0);
+  await chips.nth(0).click();
+  await expect(chips.nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect(table.locator('caption')).toContainText('showing BHD companies selected by the ISO currency chip');
+  await expect(table.locator('tbody tr')).toHaveCount(1);
+  await expect(table).toContainText('Name withheld for your role');
   await expect(table).toContainText('S002 · BHD');
+  await expect(table).not.toContainText('S001');
   await expect(finance).not.toContainText('S003');
   await expect(finance).not.toContainText('S004');
 

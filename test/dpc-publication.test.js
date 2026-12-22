@@ -6,7 +6,7 @@ import { loadSynthetic } from '../load/synthetic.ts';
 import { JOBS } from '../load/run-now.ts';
 import { sink } from '../load/events.ts';
 import { buildDpc, canonicalDpcSegment } from '../srv/core-dpc.ts';
-import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
+import { compareRows, publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { calculateDownPaymentChains, DPC_CARD_TEXT } from '../srv/measures/downPaymentChains.ts';
 import { entryFor } from '../app/dashboard/registry.js';
@@ -819,4 +819,24 @@ test('a group with only the 39 half or only the 29 half of the FI control is a g
   assert.deepEqual(half29.gross_reconciliation.awaiting_release,
     { ledger: '120.00', control: '-50.00', difference: '170.00', verdict: 'mismatch' });
   assert.equal(half29.gross_reconciliation.verdict, 'mismatch');
+});
+
+test('DPC staging compares rows by key fields, not column order, and never prints amounts', () => {
+  const expected = [
+    { load_id: 'L', company_code: 'S001', currency: 'EUR', awaiting_release: '10.00', awaiting_verdict: 'reconciled' },
+    { load_id: 'L', company_code: 'S002', currency: 'USD', awaiting_release: '20.00', awaiting_verdict: 'mismatch' },
+  ];
+  // HANA may return the same columns in another order; a JSON sort would swap these two rows and fail.
+  const reordered = expected.map(({ load_id, awaiting_release, awaiting_verdict, company_code, currency }) => ({
+    awaiting_verdict, currency, company_code, awaiting_release, load_id,
+  }));
+  assert.equal(compareRows(reordered, expected, ['awaiting_release'], ['company_code', 'currency']), null);
+  const differing = reordered.map((row, index) => index === 0 ? { ...row, awaiting_release: '10.01' } : row);
+  const problem = compareRows(differing, expected, ['awaiting_release'], ['company_code', 'currency']);
+  assert.match(problem, /fields differ: awaiting_release \(1\)/);
+  assert.doesNotMatch(problem, /10\.0|10\.01|20\.00/);
+  assert.match(compareRows([], expected, ['awaiting_release'], ['company_code', 'currency']), /row count differs \(stored 0, calculated 2\)/);
+  assert.match(compareRows([reordered[0], { ...reordered[0] }], expected, ['awaiting_release'], ['company_code', 'currency']), /duplicate stored row for S001\/EUR/);
+  assert.match(compareRows([reordered[1], { ...reordered[1] }], expected, ['awaiting_release'], ['company_code', 'currency']), /duplicate stored row for S002\/USD/);
+  assert.match(compareRows([reordered[0]], expected, ['awaiting_release'], ['company_code', 'currency']), /row count differs/);
 });

@@ -411,7 +411,12 @@ test('Compare single company shows profile, Add companies and neutral Allocation
   await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Back to Overview' }).click();
   await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
-  await expect(page.locator('.scopeband')).toContainText('S001 · EUR');
+  // Company First Home shows the applied scope in its own summary region rather
+  // than the legacy Compare scope band.
+  const homeApplied = page.getByRole('region', { name: 'Applied scope and filters' });
+  await expect(homeApplied).toContainText('S001 · Synthetic Euro One');
+  await expect(homeApplied).toContainText('Company currency · EUR');
+  await expect(homeApplied).toContainText('1 of 1 companies reporting');
   await openCompare(page);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();

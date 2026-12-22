@@ -25,7 +25,6 @@ function shareFields(share: AllocationShare): Pick<AllocatedShare, 'cost_center'
     gl_account: share.gl_account, ...(assigned ? accountAssignment(share) : accountAssignment()) };
 }
 
-export const MAX_ALLOCATION_ROWS = 500_000;
 /** PO numbers per block of account-line reads. */
 export const ACCOUNT_BLOCK = 2000;
 export type AllocationSourceLine = Omit<PlannedLine, 'shares'> & { category: string };
@@ -54,7 +53,6 @@ const groupKey = (row: Pick<AllocationSourceLine, 'company_code' | 'basis' | 'cu
 function validateControls(lines: AllocationSourceLine[], accounts: AllocationAccountRow[], controls: AllocationControls): void {
   if (!Array.isArray(lines) || !Array.isArray(accounts) || !controls || !Array.isArray(controls.companies) ||
     !Array.isArray(controls.source_totals) || !lines.length) throw new Error('Allocation source lines and controls are required');
-  if (lines.length + accounts.length > MAX_ALLOCATION_ROWS) throw new Error('Allocation inputs exceed the row limit');
   const companyLines = new Map<string, Set<string>>();
   const lineKeys = new Set<string>();
   for (const line of lines) {
@@ -247,7 +245,6 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
       if (!source) throw new Error('Allocation output has no selected source line');
       return { ...row, category: source.category };
     });
-  if (allocated.length > MAX_ALLOCATION_ROWS) throw new Error('Allocation output exceeds the row limit');
   const coverage = controls.companies.map((row) => ({ load_id, ...row }))
     .sort((a, b) => a.company_code.localeCompare(b.company_code));
   const groups = aggregate(allocated, lines, load_id);

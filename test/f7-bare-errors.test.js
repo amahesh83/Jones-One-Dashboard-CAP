@@ -57,7 +57,6 @@ const ALLOWLIST = [
   ['core-dpc.ts', '`DPC adjusted control missing for ${company}/${currency}/${account}`', 'programmer'],
 
   ['core-allocation.ts', "'Allocation source lines and controls are required'", 'control'],
-  ['core-allocation.ts', "'Allocation inputs exceed the row limit'", 'control'],
   ['core-allocation.ts', "'Invalid selected allocation line'", 'control'],
   ['core-allocation.ts', "'Selected allocation line is duplicated'", 'control'],
   ['core-allocation.ts', "'Invalid canonical allocation account row'", 'control'],
@@ -72,7 +71,6 @@ const ALLOWLIST = [
   ['core-allocation.ts', "'Allocation currency precision is required'", 'control'],
   ['core-allocation.ts', "'Allocation source totals do not reconcile'", 'control'],
   ['core-allocation.ts', "'Allocation output has no selected source line'", 'programmer'],
-  ['core-allocation.ts', "'Allocation output exceeds the row limit'", 'control'],
   ['core-allocation.ts', "'Load has no recognised source label'", 'control'],
   ['core-allocation.ts', "'No PO lines to allocate'", 'control'],
   ['core-allocation.ts', '`Allocation: ${groups.join(\'; \')}`', 'control'],

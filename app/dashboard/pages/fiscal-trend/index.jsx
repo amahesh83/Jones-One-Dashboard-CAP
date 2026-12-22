@@ -2,9 +2,13 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { odataLiteral } from '../../report-rows.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { json, text } from '../../api.js';
+import {
+  FISCAL_VARIANT_LABEL, periodAmount, periodCount, periodLabelOf,
+} from './present.js';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/fiscal-periods/';
@@ -22,8 +26,24 @@ const PERIOD_COLUMNS = [
   { key: 'basis', label: 'Basis' },
   { key: 'currency', label: 'Currency' },
   { key: 'origin', label: 'Origin' },
-  { key: 'total', label: 'Amount', amount: true },
-  { key: 'lines', label: 'Lines', amount: true },
+  {
+    key: 'total',
+    label: 'Amount',
+    amount: true,
+    typed: {
+      role: 'amount',
+      isoField: 'currency',
+      basisField: 'basis',
+      companyField: 'company_code',
+      label: 'Amount',
+    },
+  },
+  {
+    key: 'lines',
+    label: 'Lines',
+    amount: true,
+    render: (row) => <ReportNumber result={periodCount(row.lines, { label: 'Lines' })} />,
+  },
 ];
 // Server-side sort allow-list for Periods rows: only columns shown in the
 // table, with the full Periods key as a stable tie-break.
@@ -247,24 +267,35 @@ function SeriesChart({ group }) {
         </div>
       );
     }
+    const resolved = periodAmount(row.total, {
+      iso: row.currency,
+      basis: row.basis,
+      company: row.company_code,
+      fiscalYear: row.fiscal_year,
+      fiscalPeriod: row.fiscal_period,
+      label: periodTitle(row),
+    });
+    const display = resolved.ok ? resolved.display : resolved.stateWord;
     const negative = String(row.total).startsWith('-') && row.total !== '0';
     const width = group.widths.get(key) ?? 0;
     const height = width === 0 ? 0 : Math.max(2, width);
     return (
       <div className="fiscal-trend-column" key={key} role="img"
-        aria-label={`${periodTitle(row)}: ${row.total} ${row.currency}${negative ? ', negative' : ''}; ${row.lines} lines`}
-        title={`${periodLabel(row)}: ${row.total} ${row.currency}`}>
+        aria-label={`${periodTitle(row)}: ${resolved.ariaLabel}; ${periodCount(row.lines, { label: 'Lines' }).display} lines`}
+        title={`${periodLabel(row)}: ${resolved.ok ? resolved.title : resolved.ariaLabel}`}>
         <span className="fiscal-trend-column-plot" aria-hidden="true">
           <span className={`fiscal-trend-column-fill${negative ? ' negative' : ''}`}
             style={{ height: `${height}%` }} />
         </span>
         <span className="fiscal-trend-column-period">{periodLabel(row)}</span>
+        <span className="fiscal-trend-column-value">{display}</span>
       </div>
     );
   }
   return (
     <article className="fiscal-trend-series">
       <h3>{group.company_code} <span aria-hidden="true">·</span> {basis} · {group.currency} · {origin}</h3>
+      <p className="fiscal-trend-variant">{FISCAL_VARIANT_LABEL} · returned periods only; fiscal and Invoiced calendars are never joined.</p>
       <div className="fiscal-trend-period-block" role="group"
         aria-label={`Returned fiscal period amounts for ${group.company_code}, ${basis} basis, ${group.currency}, ${origin}`}>
         <p className="fiscal-trend-block-label">Fiscal periods 1–12 (monthly, K4)</p>
@@ -425,18 +456,37 @@ function Page({ view, routeTab = null, onRouteState }) {
     }
   }
 
-  const versionChanged = error?.code === 'VersionChanged';
+  const versionChanged = error?.code === 'VersionChanged' || error?.status === 409;
   const series = data ? seriesFor(data.rows) : [];
-  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && (
-    <p role="alert" className="fiscal-trend-error">
-      {versionChanged ? 'The fiscal-period version changed while this report was open. Previous rows are withheld. ' : `Fiscal periods could not be loaded: ${error.message}. `}
-      {versionChanged && <button type="button" onClick={() => setReload((value) => value + 1)}>Refresh report</button>}
-    </p>
-  );
+  const sourceFacts = {
+    id: 'FiscalPeriodService',
+    version: data?.version ?? undefined,
+    dateBasis: 'Fiscal period assignment (K4)',
+  };
+  const denied = error && (error.status === 403 || error.code === 'AccessDenied');
+  const status = error?.code === 'SourceNotPublished' || error?.status === 424 ? <ReportStatePanel state="unpublished" />
+    : denied ? <ReportStatePanel state="denied" />
+      : error ? (
+        <ReportStatePanel
+          state="error"
+          reason={versionChanged
+            ? 'The fiscal-period version changed while this report was open. Previous rows are withheld.'
+            : `Fiscal periods could not be loaded: ${error.message}.`}
+          source={sourceFacts}
+          onRetry={() => setReload((value) => value + 1)}
+          retryLabel={versionChanged ? 'Refresh report' : 'Retry report'}
+        />
+      ) : null;
   const loadingOrEmpty = (
     <>
-      {!data && !error && <p role="status" className="fiscal-trend-status">Loading published fiscal periods…</p>}
-      {data && data.rows.length === 0 && <p role="status" className="fiscal-trend-status">No fiscal-period rows were returned for this scope. Amounts are unknown, not zero.</p>}
+      {!data && !error && <ReportStatePanel state="loading" skeleton="panel" />}
+      {data && data.rows.length === 0 && (
+        <ReportStatePanel
+          state={filters.year || filters.basis !== 'ALL' ? 'no-match' : 'no-activity'}
+          reason="No fiscal-period rows were returned for this scope. Amounts are unknown, not zero."
+          source={sourceFacts}
+        />
+      )}
     </>
   );
   const rowNote = data && data.rows.length > 0 ? (
@@ -525,7 +575,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         <Export view={view} version={data.version} onError={handleExportError} />
       )}
       {data && data.rows.length > 0 && (data.version === null || data.version === undefined) && (
-        <p role="status" className="fiscal-trend-status">Exports are available when a fiscal-periods version is shown for this scope.</p>
+        <ReportStatePanel state="unsupported" reason="Exports are available when a fiscal-periods version is shown for this scope." />
       )}
     </>
   );
@@ -561,9 +611,11 @@ function Page({ view, routeTab = null, onRouteState }) {
   const figure = data ? (
     <div className="fiscal-trend-figure">
       <p className="eyebrow">Fiscal periods</p>
-      <p className="fiscal-trend-figure-big">{data.rows.length}</p>
+      <p className="fiscal-trend-figure-big">
+        <ReportNumber result={periodCount(data.rows.length, { label: 'Returned fiscal-period rows' })} />
+      </p>
       <p className="muted">returned fiscal-period row{data.rows.length === 1 ? '' : 's'} at version {data.version === null || data.version === undefined ? 'unknown' : data.version}</p>
-      <p className="muted">One series per company, basis, currency and origin. Numbered periods 1–12 follow the K4 calendar mapping; special periods 13–16 are shown separately without dates. Missing periods stay gaps, not zero. No combined total is calculated.</p>
+      <p className="muted">One clear series per company, basis, currency and origin, labelled with its {FISCAL_VARIANT_LABEL}. Numbered periods 1–12 follow the K4 calendar mapping; special periods 13–16 are shown separately without dates. Returned periods only: missing periods stay gaps, not zero, and no quarter is invented. No combined total is calculated.</p>
     </div>
   ) : null;
 
@@ -608,7 +660,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         onOpenCompanyPicker={openScopePicker}
         periodLabel={periodLabel}
         question="How did spend change through the year?"
-        explanation="Monthly columns per company, basis, currency and origin from the published fiscal-period rows. Numbered periods follow the K4 calendar mapping, special periods 13–16 are kept separate without dates, and missing periods remain gaps. No combined total is calculated."
+        explanation="FY2025/monthly columns per company, basis, currency and origin from the published fiscal-period rows, labelled with the K4 fiscal variant. Numbered periods follow the K4 calendar mapping, special periods 13–16 are kept separate without dates, and missing periods remain gaps. Returned periods only; no proration, invented quarters or joined mismatched fiscal calendars, and no combined total."
         coverage={coverageInfo}
         scopeBar={<AppliedScope view={view} data={data} />}
         tab={tab}

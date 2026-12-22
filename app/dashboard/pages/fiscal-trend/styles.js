@@ -19,12 +19,14 @@ export default `
 .fiscal-trend-series h3 { margin: 0 0 12px; font-size: 12px; overflow-wrap: anywhere; }
 .fiscal-trend-period-block { min-width: 0; }
 .fiscal-trend-block-label { margin: 10px 0 6px; color: var(--text-muted-strong); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
-.fiscal-trend-columns { display: flex; align-items: stretch; gap: 8px; min-width: 0; overflow-x: auto; padding: 4px 2px 8px; border-bottom: 1px solid var(--line); }
+.fiscal-trend-columns { display: flex; align-items: stretch; gap: 8px; min-width: 0; overflow-x: auto; contain: paint; position: relative; padding: 4px 2px 8px; border-bottom: 1px solid var(--line); }
 .fiscal-trend-column { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; flex: 1 0 38px; min-width: 38px; min-height: 132px; padding: 4px 2px; border-radius: 6px; color: var(--text-muted-strong); font-size: 9px; }
 .fiscal-trend-column-plot { display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 92px; border-bottom: 1px solid var(--line); }
 .fiscal-trend-column-fill { display: block; width: 70%; max-width: 26px; min-height: 0; border-radius: 4px 4px 0 0; background: var(--accent); }
 .fiscal-trend-column-fill.negative { background: var(--amber); }
 .fiscal-trend-column-period { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fiscal-trend-column-value { max-width: 78px; color: var(--text-muted-strong); font-size: 8px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.fiscal-trend-variant { margin: 2px 0 8px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.4; }
 .fiscal-trend-gap { background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--line) 55%, transparent) 5px 7px); }
 .fiscal-trend-gap-mark { color: var(--text-muted-strong); font-size: 9px; font-style: italic; }
 .fiscal-trend-gap-label { color: var(--text-muted-strong); font-size: 8px; font-style: italic; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
@@ -34,7 +36,7 @@ export default `
 .fiscal-trend-figure .eyebrow { margin: 0 0 8px; }
 .fiscal-trend-figure-big { margin: 0 0 6px; color: var(--text); font-size: clamp(1.7rem, 3vw, 2.35rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .fiscal-trend-figure p { margin-bottom: 6px; font-size: 12px; line-height: 1.5; }
-.fiscal-trend .report-rows-table-wrap { max-width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.fiscal-trend .report-rows-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; contain: paint; position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .fiscal-trend-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 10px; }
 .fiscal-trend-table caption { padding: 10px; color: var(--text-muted-strong); text-align: left; white-space: normal; }
 .fiscal-trend-table th, .fiscal-trend-table td { padding: 9px 10px; border-top: 1px solid var(--line); text-align: left; }

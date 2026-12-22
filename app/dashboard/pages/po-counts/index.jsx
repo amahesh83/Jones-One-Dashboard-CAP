@@ -1,6 +1,9 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
+import { parseSlice, routeTabFromValue, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
+import { panelStateForFailure, typedCount } from '../po-overview/procurement-cf.js';
 // The PO counts page inside ReportFrame: a company chart and the shared
 // report rows tables for Companies and Vendors on Overview, the same shared
 // tables with server paging on Rows, and the exports on their own tab. The
@@ -79,8 +82,8 @@ function Coverage({ row }) {
 const COMPANY_COLUMNS = [
   { key: 'company_code', label: 'Company' },
   { key: 'date_from', label: 'Service coverage', render: (row) => <Coverage row={row} /> },
-  { key: 'po_headers', label: 'PO headers', amount: true },
-  { key: 'po_lines', label: 'Eligible PO lines', amount: true },
+  { key: 'po_headers', label: 'PO headers', amount: true, render: (row) => <ReportNumber value={row.po_headers === null || row.po_headers === undefined ? null : String(row.po_headers)} role="count" label="PO headers" /> },
+  { key: 'po_lines', label: 'Eligible PO lines', amount: true, render: (row) => <ReportNumber value={row.po_lines === null || row.po_lines === undefined ? null : String(row.po_lines)} role="count" label="Eligible PO lines" /> },
 ];
 
 const COMPANY_SORT = {
@@ -97,7 +100,7 @@ const VENDOR_COLUMNS = [
   { key: 'vendor_code', label: 'Vendor code' },
   { key: 'currency', label: 'Currency' },
   { key: 'date_from', label: 'Service coverage', render: (row) => <Coverage row={row} /> },
-  { key: 'po_count', label: 'Distinct ORDERED POs', amount: true },
+  { key: 'po_count', label: 'Distinct ORDERED POs', amount: true, render: (row) => <ReportNumber value={row.po_count === null || row.po_count === undefined ? null : String(row.po_count)} role="count" label="Distinct ORDERED POs" /> },
 ];
 
 const VENDOR_SORT = {
@@ -167,7 +170,7 @@ function CompanyChart({ rows, version, sliceCompany, onSlice }) {
         <span>Service version {version === null ? 'unknown' : version} · Activate a bar to filter rows by that company.</span>
       </figcaption>
       <p className="po-counts-chart-hint">Chart preview shows the first {chartRows.length} of {rows.length} loaded company rows in service order; the exact table below shows the same data with server sorting and paging. Dashboard dates are not applied; service coverage dates remain in the exact table.</p>
-      <p className="po-counts-chart-hint">Each measure uses its own relative scale. A 1px minimum mark distinguishes positive counts from zero; exact values are shown beside the bars and in the table. PO documents and PO lines are separate counts, not additive.</p>
+      <p className="po-counts-chart-hint">Each measure uses its own relative scale. A 1px minimum mark distinguishes positive counts from zero; exact values are shown beside the bars and in the table. PO documents and PO lines are separate counts, not additive. A PO with several items counts once as a distinct eligible header; its eligible lines are counted separately, and joined rows never multiply either count. Service coverage totals are not split into months.</p>
       {rows.length ? (
         <div className="po-counts-chart-grid">{CHART_MEASURES.map(({ key, label, singular, plural }) => {
           const known = chartRows.map((row) => countInteger(row[key])).filter((value) => value !== null);
@@ -176,8 +179,10 @@ function CompanyChart({ rows, version, sliceCompany, onSlice }) {
             <section className="po-counts-chart-measure" aria-label={`${label} chart`} key={key}>
               <h2 className="po-counts-chart-measure-title">{label}</h2>
               <ol>{chartRows.map((row) => {
-                const shown = row[key] === null || row[key] === undefined ? valueText(row[key]) : `${valueText(row[key])} ${valueText(row[key]) === '1' ? singular : plural}`;
-                const ariaLabel = `${row.company_code} ${shown}, ${label}, filter rows by company ${row.company_code}, service version ${version === null ? 'unknown' : version}`;
+                const count = typedCount(row[key]);
+                const countLabel = count.ok ? count.display : count.stateWord;
+                const shown = row[key] === null || row[key] === undefined ? countLabel : `${countLabel} ${row[key] === '1' || row[key] === 1 ? singular : plural}`;
+                const ariaLabel = `${row.company_code} ${shown}, ${label}, ${count.ok ? count.ariaLabel : count.stateWord}, filter rows by company ${row.company_code}, service version ${version === null ? 'unknown' : version}`;
                 return (
                   <li key={row.company_code}>
                     <button
@@ -250,7 +255,7 @@ function AppliedScope({ view, data }) {
       <p className="po-counts-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
       <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
       <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
-      <p>PO headers count distinct documents from the same eligible line population shown as eligible PO lines. Vendor ORDERED PO counts remain separate by company, vendor code and currency.</p>
+      <p>PO headers count distinct documents from the same eligible line population shown as eligible PO lines. Vendor ORDERED PO counts remain separate by company, vendor code and currency. PO documents and eligible lines are not added together, and service totals are not split into monthly counts.</p>
       <p><strong>Data version:</strong> {data?.version ?? '—'}</p>
       <p>Service publication coverage is shown per row in the tables.</p>
     </section>
@@ -258,12 +263,11 @@ function AppliedScope({ view, data }) {
 }
 
 function Headline({ data, error, slice }) {
-  const shown = (value) => (value === null || value === undefined ? 'Not available' : String(value));
   if (!data) {
     return (
       <span className="txt">
         <span className="cap">PO counts</span>
-        <span className="big">—</span>
+        <span className="big">{error ? 'Unavailable' : 'Loading…'}</span>
         <span className="cap">{error ? 'No figures are shown until the report loads.' : 'Loading PO counts…'}</span>
       </span>
     );
@@ -272,8 +276,8 @@ function Headline({ data, error, slice }) {
     return (
       <span className="txt">
         <span className="cap">PO counts</span>
-        <span className="big">—</span>
-        <span className="cap">No company count rows were returned; values are unknown.</span>
+        <span className="big">No rows</span>
+        <span className="cap">No company count rows were returned; values are unknown, not zero.</span>
       </span>
     );
   }
@@ -288,25 +292,46 @@ function Headline({ data, error, slice }) {
           className={`txt po-counts-headline-figure${slice?.company_code === row.company_code ? ' active' : ''}`}
           key={`${row.company_code}|${row.date_from}|${row.date_to}`}
         >
-          <span className="big">{shown(row.po_headers)}</span>
-          <span className="cap">{row.company_code} · PO headers · coverage {shown(row.date_from)} – {shown(row.date_to)}</span>
-          <span className="big">{shown(row.po_lines)}</span>
-          <span className="cap">{row.company_code} · eligible PO lines · coverage {shown(row.date_from)} – {shown(row.date_to)}</span>
+          <span className="big"><ReportNumber value={row.po_headers === null || row.po_headers === undefined ? null : String(row.po_headers)} role="count" company={row.company_code} label="PO headers" /></span>
+          <span className="cap">{row.company_code} · PO headers · coverage {row.date_from ?? 'not returned'} – {row.date_to ?? 'not returned'}</span>
+          <span className="big"><ReportNumber value={row.po_lines === null || row.po_lines === undefined ? null : String(row.po_lines)} role="count" company={row.company_code} label="Eligible PO lines" /></span>
+          <span className="cap">{row.company_code} · eligible PO lines · coverage {row.date_from ?? 'not returned'} – {row.date_to ?? 'not returned'}</span>
         </span>
       ))}
     </>
   );
 }
 
-function Page({ view }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
-  const [slice, setSlice] = useState(null);
+  const routeParsed = parseSlice(routeSlice ?? '');
+  const [tab, setTab] = useState(() => routeTabFromValue(routeTab));
+  const [slice, setSlice] = useState(() => (routeParsed.company
+    ? { company_code: routeParsed.company, label: `Company ${routeParsed.company}` }
+    : null));
   const [companySort, setCompanySort] = useState(() => normalizeSort(null, COMPANY_SORT));
   const [vendorSort, setVendorSort] = useState(() => normalizeSort(null, VENDOR_SORT));
   const generationRef = useRef(0);
+
+  useEffect(() => {
+    const nextTab = routeTabFromValue(routeTab);
+    const next = parseSlice(routeSlice ?? '');
+    setTab(nextTab);
+    setSlice((current) => {
+      if (!next.company) return current === null ? current : null;
+      if (current?.company_code === next.company) return current;
+      return { company_code: next.company, label: `Company ${next.company}` };
+    });
+  }, [routeTab, routeSlice]);
+
+  function updateRoute(nextTab, nextSlice) {
+    onRouteState?.({
+      tab: routeTabToHashPart(nextTab),
+      slice: serializeSlice(nextSlice?.company_code ? { company: nextSlice.company_code } : {}) || null,
+    });
+  }
 
   useEffect(() => {
     let active = true;
@@ -342,28 +367,45 @@ function Page({ view }) {
   function applySlice(next) {
     setSlice(next);
     setTab('rows');
+    updateRoute('rows', next);
   }
 
   function onSliceChange(next) {
     setSlice(next);
+    updateRoute(tab, next);
   }
 
-  const versionChanged = error?.code === 'VersionChanged';
-  // One status block, rendered at the top of the active panel only, so its
-  // worded state (loading, not published, version changed, error) is distinct
-  // and each carries a way to recover.
-  const status = error?.code === 'SourceNotPublished' ? (
+  function changeTab(next) {
+    setTab(next);
+    updateRoute(next, slice);
+  }
+
+  // Shared state panel: one distinct worded state with its own recovery; no
+  // missing value is ever shown as zero and a version conflict withholds data.
+  const failurePanel = error
+    ? panelStateForFailure(error, {
+      subject: 'Purchase order counts',
+      versionMessage: 'The data version changed while this report was loading or exporting. The previous values are withheld.',
+      fallback: `Purchase order counts could not be loaded: ${error.message}. Change the scope and choose Show again, or refresh the page.`,
+      retryLabel: 'Refresh counts',
+    })
+    : null;
+  const status = failurePanel ? (
     <>
-      <UnpublishedStatus />
-      <p>Choose a different company scope, then choose Show again.</p>
+      <ReportStatePanel
+        state={failurePanel.state}
+        title={failurePanel.title}
+        reason={failurePanel.reason}
+        hint={failurePanel.state === 'unpublished'
+          ? 'Choose a different company scope, then choose Show again.'
+          : undefined}
+        onRetry={failurePanel.retryLabel ? refresh : undefined}
+        retryLabel={failurePanel.retryLabel}
+        skeleton="panel"
+      />
     </>
-  ) : error ? (
-    <p role="alert" className="po-counts-error">
-      {versionChanged ? 'The data version changed while this report was loading or exporting. The previous values are withheld. ' : `Purchase order counts could not be loaded: ${error.message}. Change the scope and choose Show again, or refresh the page. `}
-      {versionChanged && <button type="button" onClick={refresh}>Refresh counts</button>}
-    </p>
   ) : !data ? (
-    <p role="status" className="po-counts-status">Loading purchase order counts… If this does not finish, change the scope and choose Show again.</p>
+    <ReportStatePanel state="loading" skeleton="panel" />
   ) : null;
 
   const versionLine = data ? (
@@ -464,7 +506,7 @@ function Page({ view }) {
           {vendorSection(false)}
           {data.vendors.length > 0 && <p>Overview shows the first page of vendor rows. The Rows tab pages, sorts and filters on the server.</p>}
           <div className="po-counts-overview-actions">
-            <button type="button" onClick={() => setTab('rows')}>View full rows table</button>
+            <button type="button" onClick={() => changeTab('rows')}>View full rows table</button>
           </div>
         </>
       )}
@@ -498,7 +540,7 @@ function Page({ view }) {
   );
 
   return (
-    <>
+    <div className="po-counts-page">
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Purchase order counts"
@@ -509,7 +551,7 @@ function Page({ view }) {
         scopeBar={<AppliedScope view={view} data={data} />}
         headline={<Headline data={data} error={error} slice={slice} />}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={changeTab}
         slice={slice}
         onSliceChange={onSliceChange}
         sliceLabel={slice?.label}
@@ -525,7 +567,7 @@ function Page({ view }) {
             ? 'Source: PoCountsService · version unknown · Read only · subject to reconciliation'
             : 'Source: PoCountsService · Read only · subject to reconciliation'}
       />
-    </>
+    </div>
   );
 }
 

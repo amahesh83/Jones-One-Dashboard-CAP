@@ -23,4 +23,8 @@ export default `
   .committed-table { min-width: 940px; font-size: 10px; }
   .committed-table th, .committed-table td { padding: 7px; }
 }
+
+/* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */
+.committed-report .report-rows-table-wrap, .committed-report .people-table-wrap, .committed-report .po-overview-table-wrap { position: relative; }
+.committed-report { min-width: 0; max-width: 100%; }
 `;

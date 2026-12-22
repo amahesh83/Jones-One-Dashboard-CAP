@@ -26,4 +26,8 @@ export default `
   .open-commitment-chart-row { grid-template-columns: 64px minmax(0, 1fr); gap: 5px 8px; }
   .open-commitment-chart-amount { grid-column: 1 / -1; text-align: left; }
 }
+
+/* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */
+.open-commitment-page .report-rows-table-wrap, .open-commitment-page .people-table-wrap, .open-commitment-page .po-overview-table-wrap { position: relative; }
+.open-commitment-page { min-width: 0; max-width: 100%; }
 `;

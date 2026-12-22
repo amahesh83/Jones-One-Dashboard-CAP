@@ -2,7 +2,9 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
-import { UnpublishedState } from '../../report-unpublished.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
+import { panelStateForFailure, typedCount } from './procurement-cf.js';
 import {
   classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
   safeServiceMessage,
@@ -362,6 +364,30 @@ function loadedRowSummary(states) {
   }).join(' · ');
 }
 
+// Distinct company codes present in the rows each card has loaded. This is
+// deliberately separate from the settled service count (n of 4); it is a
+// count of loaded rows only and never claims a population total.
+function distinctCoveredCompanies(states) {
+  const covered = new Set();
+  const add = (rows) => {
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const code = row && typeof row.company_code === 'string' ? row.company_code.trim() : '';
+      if (code) covered.add(code);
+    }
+  };
+  for (const key of KEYS) {
+    const state = states[key];
+    if (!state?.data || state.loading) continue;
+    if (key === 'ageing') {
+      add(state.data.coverage?.rows);
+      add(state.data.groups?.rows);
+    } else {
+      add(state.data.rows);
+    }
+  }
+  return covered.size;
+}
+
 function scrollTable(event) {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   event.preventDefault();
@@ -399,11 +425,11 @@ const ROW_TABLES = {
     },
     rowKey: (row) => `${row.company_code}|${row.date_from}|${row.date_to}`,
     columns: [
-      textColumn('company_code', 'Company'),
+      textColumn('company_code', 'Company',),
       textColumn('date_from', 'Service coverage from'),
       textColumn('date_to', 'Service coverage through'),
-      textColumn('po_headers', 'Distinct eligible PO documents', { amount: true }),
-      textColumn('po_lines', 'Eligible PO lines', { amount: true }),
+      textColumn('po_headers', 'Distinct eligible PO documents', { amount: true, render: (row) => <ReportNumber value={row.po_headers === null || row.po_headers === undefined ? null : String(row.po_headers)} role="count" company={row.company_code} label="Distinct eligible PO documents" /> }),
+      textColumn('po_lines', 'Eligible PO lines', { amount: true, render: (row) => <ReportNumber value={row.po_lines === null || row.po_lines === undefined ? null : String(row.po_lines)} role="count" company={row.company_code} label="Eligible PO lines" /> }),
     ],
   },
   commitment: {
@@ -419,12 +445,12 @@ const ROW_TABLES = {
     },
     rowKey: (row) => `${row.company_code}|${row.category}|${row.basis}|${row.currency}`,
     columns: [
-      textColumn('company_code', 'Company'),
-      textColumn('category', 'Category'),
-      textColumn('basis', 'Basis'),
-      textColumn('currency', 'Currency'),
-      textColumn('open_commitment', 'Exact open commitment', { amount: true }),
-      textColumn('line_count', 'Lines', { amount: true }),
+      textColumn('company_code', 'Company',),
+      textColumn('category', 'Category',),
+      textColumn('basis', 'Basis',),
+      textColumn('currency', 'Currency',),
+      textColumn('open_commitment', 'Exact open commitment', { amount: true, typed: { role: 'amount', isoField: 'currency', companyField: 'company_code', basisField: 'basis' } }),
+      textColumn('line_count', 'Lines', { amount: true, render: (row) => <ReportNumber value={row.line_count === null || row.line_count === undefined ? null : String(row.line_count)} role="count" company={row.company_code} label="Lines" /> }),
     ],
   },
   ageingCoverage: {
@@ -445,15 +471,15 @@ const ROW_TABLES = {
     },
     rowKey: (row) => row.company_code,
     columns: [
-      textColumn('company_code', 'Company'),
+      textColumn('company_code', 'Company',),
       textColumn('business_date', 'Business date'),
       textColumn('time_zone', 'Time zone'),
       textColumn('metric_revision', 'Revision'),
-      textColumn('max_lookback_days', 'Look-back days'),
+      textColumn('max_lookback_days', 'Look-back days', { amount: true, render: (row) => <ReportNumber value={row.max_lookback_days === null || row.max_lookback_days === undefined ? null : String(row.max_lookback_days)} role="count" company={row.company_code} label="Look-back days" /> }),
       textColumn('categories', 'Categories'),
       textColumn('included_states', 'Included states'),
-      textColumn('included_lines', 'Included lines', { amount: true }),
-      textColumn('lines_outside_window', 'Outside-window lines', { amount: true }),
+      textColumn('included_lines', 'Included lines', { amount: true, render: (row) => <ReportNumber value={row.included_lines === null || row.included_lines === undefined ? null : String(row.included_lines)} role="count" company={row.company_code} label="Included lines" /> }),
+      textColumn('lines_outside_window', 'Outside-window lines', { amount: true, render: (row) => <ReportNumber value={row.lines_outside_window === null || row.lines_outside_window === undefined ? null : String(row.lines_outside_window)} role="count" company={row.company_code} label="Outside-window lines" /> }),
       textColumn('lines_truncated', 'Line list truncated'),
     ],
   },
@@ -470,21 +496,26 @@ const ROW_TABLES = {
     },
     rowKey: (row) => `${row.company_code}|${row.group_kind}|${row.category}|${row.dimension}|${row.status}|${row.currency}`,
     columns: [
-      textColumn('company_code', 'Company'),
+      textColumn('company_code', 'Company',),
       textColumn('group_kind', 'Group'),
       textColumn('category', 'Origin / category', {
         render: (row) => `${row.group_kind === 'PAYMENT' ? 'Origin' : 'Category'}: ${valueText(row.category)}`,
       }),
       textColumn('dimension', 'Dimension'),
       textColumn('status', 'Status'),
-      textColumn('currency', 'Currency'),
+      textColumn('currency', 'Currency',),
       textColumn('line_count', 'Count and unit', {
         amount: true,
-        render: (row) => `${valueText(row.line_count)} ${row.group_kind === 'PAYMENT'
-          ? (Number(row.line_count) === 1 ? 'invoice' : 'invoices')
-          : (Number(row.line_count) === 1 ? 'line' : 'lines')}`,
+        render: (row) => {
+          const count = typedCount(row.line_count, { company: row.company_code });
+          const shown = count.ok ? count.display : count.stateWord;
+          const unit = row.group_kind === 'PAYMENT'
+            ? (String(row.line_count) === '1' ? 'invoice' : 'invoices')
+            : (String(row.line_count) === '1' ? 'line' : 'lines');
+          return `${shown} ${unit}`;
+        },
       }),
-      textColumn('document_net', 'Exact document net', { amount: true }),
+      textColumn('document_net', 'Exact document net', { amount: true, typed: { role: 'amount', isoField: 'currency', companyField: 'company_code' } }),
     ],
   },
 };
@@ -634,8 +665,8 @@ function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, on
                 onClick={() => key && onToggle(key)}>{expanded ? 'Collapse' : 'Expand'}</button></td>
               <td>{valueText(row.company_code)}</td><td>{valueText(row.basis)}</td><td>{valueText(row.currency)}</td>
               <td>{valueText(row.category)}</td><td>{valueText(row.bucket)}</td>
-              <td className="po-overview-number">{valueText(row.open_commitment)}</td>
-              <td className="po-overview-number">{valueText(row.lines)}</td>
+              <td className="po-overview-number"><ReportNumber value={row.open_commitment === null || row.open_commitment === undefined ? null : String(row.open_commitment)} role="amount" iso={row.currency} company={row.company_code} basis={row.basis} label="Exact open commitment" /></td>
+              <td className="po-overview-number"><ReportNumber value={row.lines === null || row.lines === undefined ? null : String(row.lines)} role="count" company={row.company_code} label="Lines" /></td>
               <td>{key ? <button type="button" className="po-overview-age-view"
                 aria-label={`View those POs for ${label}`}
                 data-focus-id={`po-age-view:${key}`}
@@ -657,7 +688,7 @@ function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, on
   </>;
 }
 
-function AgeingLinesTable({ rows, total, truncated, page, pageSize, disabled, onPage }) {
+function AgeingLinesTable({ rows, total, truncated, page, pageSize, disabled, onPage, company = null }) {
   const safeTotal = Number.isFinite(total) && total >= 0 ? total : rows.length;
   const pageCount = Math.max(1, Math.ceil(safeTotal / pageSize));
   const currentPage = Math.min(Math.max(0, page), pageCount - 1);
@@ -685,8 +716,8 @@ function AgeingLinesTable({ rows, total, truncated, page, pageSize, disabled, on
         <tbody>{rows.map((row) => <tr key={`${row.document_key}|${row.line_key}`}>
           <td>{valueText(row.document_key)}</td><td>{valueText(row.line_key)}</td><td>{valueText(row.document_date)}</td>
           <td className="po-overview-number">{valueText(row.age_days)}</td>
-          <td className="po-overview-number">{valueText(row.open_document)}</td><td>{valueText(row.currency_document)}</td>
-          <td className="po-overview-number">{valueText(row.open_local)}</td><td>{valueText(row.currency_local)}</td>
+          <td className="po-overview-number"><ReportNumber value={row.open_document === null || row.open_document === undefined ? null : String(row.open_document)} role="amount" iso={row.currency_document} company={company ?? undefined} basis="DOCUMENT" label="Open document" /></td><td>{valueText(row.currency_document)}</td>
+          <td className="po-overview-number"><ReportNumber value={row.open_local === null || row.open_local === undefined ? null : String(row.open_local)} role="amount" iso={row.currency_local} company={company ?? undefined} basis="LOCAL" label="Open local" /></td><td>{valueText(row.currency_local)}</td>
         </tr>)}</tbody>
       </table>
     </div> : <p role="status" className="po-overview-status">No lines are on page {currentPage + 1}; use Previous page or refresh the lines.</p>}
@@ -719,18 +750,20 @@ function CountBars({ rows, version, more, companies, onSlice, sliceCompany }) {
     <p className="po-overview-hint">Chart preview shows the first {chartRows.length} of {rows.length} company rows currently loaded in service order; the table below is the shared rows table, sorted and paged on the server, and shows one page at a time. {more
       ? `A full ${PAGE_SIZE}-row page was returned; whether another page exists is unknown until requested.`
       : 'The service has not indicated another page; values remain limited to rows returned.'} PO documents and PO lines are separate counts, not additive. Dashboard dates are not applied; service coverage dates remain in the Service coverage columns.</p>
-    <p className="po-overview-hint">Each measure uses its own relative scale. A 1px minimum mark distinguishes positive counts from zero; exact values are shown beside the bars and in the table.</p>
-    {onSlice && <p className="po-overview-hint">Activate a company to filter every service on the server by that company on the Rows tab.</p>}
+    <p className="po-overview-hint">Each measure uses its own relative scale. A 1px minimum mark distinguishes positive counts from zero; exact values are shown beside the bars and in the table. Counts are integer values and are never formatted as money.</p>
+    {onSlice && <p className="po-overview-hint">Activate a company to filter every service on the server by that company on the Rows tab. Counts here match the PO counts report for the same company scope and service version: distinct eligible headers beside eligible lines, with a PO containing several items counted once.</p>}
     {rows.length ? <div className="po-count-chart-grid">{measures.map(({ key, label, singular, plural }) => {
       const known = chartRows.map((row) => countInteger(row[key])).filter((value) => value !== null);
       const max = known.reduce((highest, value) => value > highest ? value : highest, 0n);
       return <section className="po-count-chart-measure" aria-label={`${label} chart`} key={key}>
         <h3>{label}</h3>
         <ol>{chartRows.map((row) => {
-          const shown = row[key] === null || row[key] === undefined ? valueText(row[key]) : `${valueText(row[key])} ${valueText(row[key]) === '1' ? singular : plural}`;
+          const count = typedCount(row[key], { company: row.company_code, label });
+          const countLabel = count.ok ? count.display : count.stateWord;
+          const shown = row[key] === null || row[key] === undefined ? countLabel : `${countLabel} ${String(row[key]) === '1' ? singular : plural}`;
           const company = <span className="po-count-chart-company">{row.company_code}{' '}</span>;
           const value = <span className="po-count-chart-value">{shown}</span>;
-          const ariaLabel = `${row.company_code} ${shown}, ${label}, filter rows by company ${row.company_code}`;
+          const ariaLabel = `${row.company_code} ${shown}, ${label}, ${count.ok ? count.ariaLabel : count.stateWord}, filter rows by company ${row.company_code}`;
           return <li key={`${row.company_code}|${row.date_from}|${row.date_to}`}>
             {onSlice ? (
               <button type="button" className="po-count-chart-slice" aria-label={ariaLabel} aria-pressed={sliceCompany === row.company_code} title={ariaLabel}
@@ -791,13 +824,21 @@ function EmptyNote({ slice }) {
   </p>;
 }
 
-function Card({ name, title, level = 2, note, asOf, calculation, state, retry, preview, rowCounts, slice, loadingName, children }) {
+function Card({ name, title, level = 2, note, asOf, calculation, state, retry, preview, rowCounts, slice, children }) {
   const conflict = state.error && isConflict(state.error.error);
   const unpublished = isUnpublishedFailure(state.error?.error);
-  const errorKind = state.error ? classifyServiceFailure(state.error.error) : null;
   const Heading = level === 3 ? 'h3' : 'h2';
   const asOfText = typeof asOf === 'function' ? asOf(state) : asOf;
   const data = state.data && !state.loading ? state.data : null;
+  const exportFailure = state.error?.kind === 'export';
+  const failure = state.error && !exportFailure
+    ? panelStateForFailure(state.error.error, {
+      subject: name,
+      versionMessage: 'This service version changed. Its previous values and exports are withheld.',
+      fallback: `${failureMessageFor(state.error.error, name)} `,
+      retryLabel: conflict || unpublished ? 'Refresh report' : 'Retry report',
+    })
+    : null;
   return <section className="po-overview-card" aria-label={name}>
     <div className="po-overview-card-head">
       <Heading>{title ?? name}</Heading>
@@ -805,18 +846,18 @@ function Card({ name, title, level = 2, note, asOf, calculation, state, retry, p
       {asOfText && <p className="po-overview-asof">{asOfText}</p>}
     </div>
     {calculation && <HowCalculated lines={calculation} />}
-    {state.loading && <p role="status" className="po-overview-status">Loading {loadingName ?? name.toLowerCase()}…</p>}
-    {unpublished && state.error.kind === 'load' ? (
-      <UnpublishedState service={name} error={state.error.error}
-        detail={`${name} has no active publication for the applied company scope. Missing publication is not an empty result and does not mean zero.`} />
-    ) : state.error && <p role="alert" className="po-overview-error">
-      {unpublished ? 'The publication is no longer available. Previous values and exports are withheld. '
-        : conflict ? 'This service version changed. Its previous values and exports are withheld. '
-          : state.error.kind === 'export' ? `Export failed: ${safeServiceMessage(state.error.error, 'the export failed')}. Current rows remain displayed. `
-            : errorKind === 'version-changed' ? 'This service version changed. Its previous values and exports are withheld. '
-              : errorKind === 'unpublished' ? 'The publication is no longer available. Previous values and exports are withheld. '
-                : `${failureMessageFor(state.error.error, name)} `}
-      <button type="button" onClick={retry}>{conflict || unpublished ? 'Refresh report' : 'Retry report'}</button>
+    {state.loading && <ReportStatePanel state="loading" skeleton="panel" />}
+    {failure && <ReportStatePanel
+      state={failure.state}
+      title={failure.title}
+      reason={failure.reason}
+      onRetry={retry}
+      retryLabel={failure.retryLabel}
+      skeleton="panel"
+    />}
+    {exportFailure && state.error && <p role="alert" className="po-overview-error">
+      Export failed: {safeServiceMessage(state.error.error, 'the export failed')}. Current rows remain displayed.{' '}
+      <button type="button" onClick={retry}>Retry report</button>
     </p>}
     {data && <>
       {children(data)}
@@ -913,8 +954,8 @@ function FrontDoorHeadline({ states }) {
       {!commitment.loading && !commitment.error && commitment.data && rows.length > 0 && <>
         <ul className="po-frontdoor-values">
           {rows.slice(0, 4).map((row) => <li key={`${row.company_code}|${row.category}|${row.basis}|${row.currency}`}>
-            <span className="big">{row.open_commitment} {row.currency}</span>
-            <span className="cap">{row.company_code} · {row.category} · {row.basis} basis · {row.line_count} lines</span>
+            <span className="big"><ReportNumber value={row.open_commitment === null || row.open_commitment === undefined ? null : String(row.open_commitment)} role="amount" iso={row.currency} company={row.company_code} basis={row.basis} label="Open commitment" /></span>
+            <span className="cap">{row.company_code} · {row.category} · {row.basis} basis · {typedCount(row.line_count).ok ? typedCount(row.line_count).display : typedCount(row.line_count).stateWord} lines</span>
           </li>)}
         </ul>
         {rows.length > 4 && <span className="cap">Showing the first 4 of {rows.length} returned groups; exact values are in the Open Commitment table below.</span>}
@@ -1315,7 +1356,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   </Card>;
 
   const commitmentCard = <Card name="Open Commitment" title="Open commitment groups" level={3}
-    note="Exact returned open commitment groups by company, category, basis and currency. No total is added across currencies or bases."
+    note="Exact returned open commitment groups by company, category, basis and currency. No total is added across currencies or bases. This is the current published snapshot position: the service returns no as-of date and the dashboard dates do not apply. Line-level open commitment detail is not published, so no line drill is offered."
     asOf="As of: latest published snapshot (no as-of date is returned by the service)."
     calculation={CALC.commitment} state={states.commitment} retry={retry}
     preview={(data) => firstPage(data.rows, 'commitment group', 'commitment groups')}
@@ -1324,8 +1365,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   </Card>;
 
   const ageingCard = <Card name="Age of open POs" title="Age of open POs" level={3}
-    loadingName="age of open POs"
-    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. Each group opens its matching published PO lines from the capped per-company line list.`}
+    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. Each group opens its matching published PO lines from the capped per-company line list. Unknown or other buckets stay visible and sort last; in-window bucket amounts tie to Open Commitment on the same company, basis and currency.`}
     asOf={ageingAsOf} calculation={CALC.ageing} state={states.ageing} retry={retry}
     preview={(data) => `Coverage: ${firstPage(data.coverage.rows, 'company row', 'company rows')} Groups: ${firstPage(data.groups.rows, 'age group', 'age groups')}`}
     rowCounts={(data) => data.coverage.rows.length + data.groups.rows.length} slice={slice}>
@@ -1394,22 +1434,30 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     const state = states[keyName];
     const conflict = state.error && isConflict(state.error.error);
     const unpublished = isUnpublishedFailure(state.error?.error);
-    const errorKind = state.error ? classifyServiceFailure(state.error.error) : null;
+    const exportFailure = state.error?.kind === 'export';
+    const failure = state.error && !exportFailure
+      ? panelStateForFailure(state.error.error, {
+        subject: name,
+        versionMessage: 'This service version changed. Its previous values and exports are withheld.',
+        fallback: `${failureMessageFor(state.error.error, name)} `,
+        retryLabel: conflict || unpublished ? 'Refresh report' : 'Retry report',
+      })
+      : null;
     return (
       <section className="po-overview-card po-overview-export-section" aria-label={`${name} exports`}>
         <div className="po-overview-card-head"><h3>{name} exports</h3></div>
-        {state.loading && <p role="status" className="po-overview-status">Loading {name.toLowerCase()}…</p>}
-        {unpublished && state.error.kind === 'load' ? (
-          <UnpublishedState service={name} error={state.error.error}
-            detail={`${name} has no active publication for the applied company scope. No rows or exports are available.`} />
-        ) : state.error && <p role="alert" className="po-overview-error">
-          {unpublished ? 'The publication is no longer available. Previous values and exports are withheld. '
-            : conflict ? 'This service version changed. Its previous values and exports are withheld. '
-              : state.error.kind === 'export' ? `Export failed: ${safeServiceMessage(state.error.error, 'the export failed')}. Current rows remain displayed. `
-                : errorKind === 'version-changed' ? 'This service version changed. Its previous values and exports are withheld. '
-                  : errorKind === 'unpublished' ? 'The publication is no longer available. Previous values and exports are withheld. '
-                    : `${failureMessageFor(state.error.error, name)} `}
-          <button type="button" onClick={retry}>{conflict || unpublished ? 'Refresh report' : 'Retry report'}</button>
+        {state.loading && <ReportStatePanel state="loading" skeleton="panel" />}
+        {failure && <ReportStatePanel
+          state={failure.state}
+          title={failure.title}
+          reason={failure.reason}
+          onRetry={retry}
+          retryLabel={failure.retryLabel}
+          skeleton="panel"
+        />}
+        {exportFailure && state.error && <p role="alert" className="po-overview-error">
+          Export failed: {safeServiceMessage(state.error.error, 'the export failed')}. Current rows remain displayed.{' '}
+          <button type="button" onClick={retry}>Retry report</button>
         </p>}
         {state.data && !state.loading && <>
           <p className="po-overview-version">{state.data.version === null
@@ -1486,6 +1534,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
               pageSize={DETAIL_PAGE_SIZE}
               disabled={detail.loading || Boolean(detail.error)}
               onPage={setDetailPage}
+              company={data.company_code}
             />
           </section>
         </>}
@@ -1493,10 +1542,11 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     );
   }
   const overviewStatus = serviceOverview(states);
+  const companiesCovered = distinctCoveredCompanies(states);
   const coverageInfo = {
     reporting: overviewStatus.reporting,
     total: overviewStatus.total,
-    note: `${PO_OVERVIEW_NOTES.calculation.asOf} Each service publishes independently; reporting counts cards with a returned service version, not companies. Empty or failed cards are not shown as complete, and dashboard dates are not applied.`,
+    note: `${PO_OVERVIEW_NOTES.calculation.asOf} Each service publishes independently; reporting counts cards with a returned service version, not companies. Settled services: ${overviewStatus.reporting} of ${overviewStatus.total}. Companies covered: ${companiesCovered} distinct ${companiesCovered === 1 ? 'company' : 'companies'} with returned rows in the loaded cards (not a population total, and distinct from the settled service count). Empty or failed cards are not shown as complete, and dashboard dates are not applied.`,
     items: KEYS.map((key) => {
       const info = cardCoverageState(key, states[key]);
       return {
@@ -1555,11 +1605,13 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const overviewFigure = (
     <figure className="po-overview-figure" aria-label="PO Overview figure">
       <p className="eyebrow">Four independent services</p>
+      <p className="po-overview-figure-caption">Settled services (n / 4)</p>
       {overviewStatus.state === 'loading' ? (
         <p className="po-overview-figure-value po-overview-figure-checking" role="status" data-service-state="loading">Checking services…</p>
       ) : (
         <p className="po-overview-figure-value" data-service-state={overviewStatus.state}>{overviewStatus.reporting} / {overviewStatus.total}</p>
       )}
+      <p className="po-overview-figure-companies" data-companies-covered={companiesCovered}>Companies covered: <strong>{companiesCovered}</strong> {companiesCovered === 1 ? 'company' : 'companies'} with returned rows in the loaded cards (not a population total; separate from settled services).</p>
       <p className="po-overview-figure-state" role="status" data-service-state={overviewStatus.state}>{overviewStatusLabel}</p>
       <p>
         {overviewStatus.state === 'loading'
@@ -1584,11 +1636,11 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     </figure>
   );
   if (ageGroupRaw !== null) {
-    return <><style>{styles}</style>{renderDetail()}</>;
+    return <div className="po-overview-page"><style>{styles}</style>{renderDetail()}</div>;
   }
 
   return (
-    <>
+    <div className="po-overview-page">
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="PO Overview"
@@ -1642,7 +1694,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         exports={exportsPanel}
         footNote={<>Sources: PO counts · Open Commitment · Commitment Ageing · Lifecycle, each at its own version in its scope note and section · Synthetic outputs, not reconciled or certified to SAP · Read only · subject to reconciliation</>}
       />
-    </>
+    </div>
   );
 }
 

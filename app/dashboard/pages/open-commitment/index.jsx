@@ -2,7 +2,9 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
-import { UnpublishedStatus } from '../../report-status.jsx';
+import { ReportStatePanel } from '../../report-status.jsx';
+import { ReportNumber } from '../../report-values.jsx';
+import { exactDisplay, panelStateForFailure, typedCount } from '../po-overview/procurement-cf.js';
 import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
@@ -28,8 +30,8 @@ const GROUP_COLUMNS = [
   { key: 'category', label: 'Category' },
   { key: 'basis', label: 'Basis' },
   { key: 'currency', label: 'Currency' },
-  { key: 'open_commitment', label: 'Open commitment', amount: true },
-  { key: 'line_count', label: 'Lines', amount: true },
+  { key: 'open_commitment', label: 'Open commitment', amount: true, typed: { role: 'amount', isoField: 'currency', companyField: 'company_code', basisField: 'basis' } },
+  { key: 'line_count', label: 'Lines', amount: true, render: (row) => <ReportNumber value={row.line_count === null || row.line_count === undefined ? null : String(row.line_count)} role="count" company={row.company_code} label="Lines" /> },
 ];
 
 // Server-side sort allow-list: only Groups columns, with the key columns as a
@@ -176,7 +178,7 @@ function CompanyChart({ groups, more, version, onSlice }) {
       <div><span className="dot" aria-hidden="true" />Open commitment</div>
       <div><span className="dot" aria-hidden="true" />Negative amount</div>
     </div>
-    <p className="open-commitment-chart-note">Version {version}. Showing up to six complete company, basis and currency series from the currently loaded Groups rows. Bars compare categories within one currency only; each series uses its own relative scale, and the exact signed amount and line count appear beside every bar. Exact values for every loaded group are in the table below; unrequested rows are not represented.</p>
+    <p className="open-commitment-chart-note">Version {version}. Current position, not a dated as-of position: the service returns no as-of date and the dashboard date range is not applied. Showing up to six complete company, basis and currency series from the currently loaded Groups rows. Bars compare categories within one currency only; each series uses its own relative scale, and the exact signed amount and line count appear beside every bar. Exact values for every loaded group are in the table below; unrequested rows are not represented. Line-level open commitment detail is not published by this service, so no line drill is offered.</p>
     {incomplete && <p className="open-commitment-chart-note">The final loaded series is omitted while more Groups may exist, because it could continue on the next page.</p>}
     {beyondPreview && <p className="open-commitment-chart-note">Additional complete loaded series are omitted from this compact preview and remain in the exact table.</p>}
     {!preview.length && <p role="status">No complete series is shown yet. Load more Groups to determine the final series boundary.</p>}
@@ -192,7 +194,15 @@ function CompanyChart({ groups, more, version, onSlice }) {
           <figcaption>{label}</figcaption>
           <ul>{series.rows.map((row, index) => {
             const units = values[index];
-            const ariaLabel = `Filter rows: ${series.company_code}, ${series.basis} basis, ${series.currency}, ${row.category} category, open commitment ${row.open_commitment} ${series.currency}, ${row.line_count} lines. Filter rows by this company, basis, currency and category.`;
+            const shownAmount = exactDisplay(row.open_commitment, {
+              iso: row.currency,
+              company: series.company_code,
+              basis: series.basis,
+            });
+            const shownLines = typedCount(row.line_count);
+            const amountText = shownAmount ? `${shownAmount.display} (exact ${shownAmount.sourceValue})` : (shownAmount?.stateWord ?? 'Not available');
+            const lineText = shownLines.ok ? shownLines.display : shownLines.stateWord;
+            const ariaLabel = `Filter rows: ${series.company_code}, ${series.basis} basis, ${series.currency}, category ${row.category}, open commitment ${shownAmount ? shownAmount.ariaLabel : 'No value'}, ${lineText} lines. Filter rows by this company, basis, currency and category.`;
             return (
               <li className="open-commitment-chart-row" key={row.category}>
                 <span className="open-commitment-chart-category">{row.category}</span>
@@ -200,7 +210,7 @@ function CompanyChart({ groups, more, version, onSlice }) {
                   type="button"
                   className="open-commitment-chart-bar-button"
                   aria-label={ariaLabel}
-                  title={ariaLabel}
+                  title={`${ariaLabel} · exact source ${row.open_commitment}`}
                   onClick={() => onSlice({
                     company_code: series.company_code,
                     basis: series.basis,
@@ -216,7 +226,7 @@ function CompanyChart({ groups, more, version, onSlice }) {
                     />
                   </span>
                 </button>
-                <span className="open-commitment-chart-amount">{row.open_commitment} {row.currency}</span>
+                <span className="open-commitment-chart-amount" title={`exact source ${row.open_commitment}`}>{shownAmount ? shownAmount.display : 'Not available'}</span>
               </li>
             );
           })}</ul>
@@ -380,22 +390,41 @@ function Page({ view }) {
     );
   }
 
-  const versionChanged = error?.code === 'VersionChanged';
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const status = error?.code === 'SourceNotPublished' ? <UnpublishedStatus /> : error && <p role="alert" className="open-commitment-error">
-    {versionChanged ? 'The data version changed while this report was loading or exporting. Previous values are withheld. ' : `Open Commitment groups could not be loaded: ${error.message}. `}
-    {versionChanged && <button type="button" onClick={refreshReport}>Refresh report</button>}
-  </p>;
+  const failurePanel = error
+    ? panelStateForFailure(error, {
+      subject: 'Open Commitment groups',
+      versionMessage: 'The data version changed while this report was loading or exporting. Previous values are withheld.',
+      fallback: `Open Commitment groups could not be loaded: ${error.message}.`,
+      retryLabel: 'Refresh report',
+    })
+    : null;
+  const status = failurePanel ? (
+    <ReportStatePanel
+      state={failurePanel.state}
+      title={failurePanel.title}
+      reason={failurePanel.reason}
+      onRetry={failurePanel.retryLabel ? refreshReport : undefined}
+      retryLabel={failurePanel.retryLabel}
+      skeleton="panel"
+    />
+  ) : null;
   const scopeBar = (
     <section className="open-commitment-intro" aria-label="Applied scope">
       <p className="open-commitment-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
-      <p>The global dashboard date range does not filter these groups.</p>
+      <p>The global dashboard date range does not filter these groups. This is the current published position, not a dated as-of balance: the service returns no as-of date and no coverage date range, so dashboard dates are never applied as an as-of.</p>
+      <p>Remaining value stays separate by company, category group, basis and currency; no total is formed across groups, bases or currencies. Line-level open commitment detail is not published, so no line drill is offered.</p>
       <p>Applied company scope: <strong>{appliedCompanies}</strong></p>
       {data && <p className="open-commitment-version">{data.version === null ? 'No group version was returned for this scope.' : `Data version ${data.version}`}</p>}
     </section>
   );
-  const loadingStatus = !data && !error && <p role="status" className="open-commitment-status">Loading Open Commitment groups…</p>;
-  const noGroupsStatus = <p role="status" className="open-commitment-status">No Open Commitment groups were returned for this company scope.</p>;
+  const loadingStatus = !data && !error ? <ReportStatePanel state="loading" skeleton="table" /> : null;
+  const noGroupsStatus = (
+    <ReportStatePanel
+      state="empty"
+      reason="No Open Commitment groups were returned for this company scope."
+    />
+  );
   const overview = (
     <>
       {status}
@@ -430,7 +459,7 @@ function Page({ view }) {
   );
 
   return (
-    <>
+    <div className="open-commitment-page">
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Open Commitment report"
@@ -461,7 +490,7 @@ function Page({ view }) {
           ? <>Source: OpenCommitmentService · Coverage: the applied company scope · Version {data.version} · Read only · subject to reconciliation</>
           : 'Source: OpenCommitmentService · Coverage: the applied company scope · Read only · subject to reconciliation'}
       />
-    </>
+    </div>
   );
 }
 

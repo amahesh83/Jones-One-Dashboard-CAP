@@ -1,28 +1,33 @@
 # Nightly run: what exists and what is missing (build plan 3.3, 7.6)
 
-Read from `main` at `45d6746`. Document only. **There is no running scheduler**: nothing on `main` loads,
-checks or publishes by itself, and no screen or service calls publish or rollback. Only tests do.
+Read from `main` at `e72479a` (22 Dec 2026; first written against `45d6746`). Document only.
+**There is no deployed scheduler or launcher**: nothing on `main` loads, checks or publishes on a
+schedule by itself. The loader, run-now, rebuild and task code now exist on `main`
+(`load/loader.ts`, `load/plan.ts`, `load/run-now.ts`, `load/task.ts`, `load/rebuild.ts`,
+`load/lock.ts`, `load/events.ts`, `load/progress.ts`, `srv/run-service.*`); an admin can start a run
+in the app, but a real scheduled/nightly load, push-down, timing and volume are not proven
+(`docs/loader-3-2.md`, `docs/runbooks/cf-task-run.md`).
 
 ## Map
 
 | Need | On `main` | Missing |
 |---|---|---|
-| Load from SAP | Synthetic loader only (`load/synthetic.ts`), with load id, source, client, load time | SAP loader (3.2) |
+| Load from SAP | SAP loader exists: `load/loader.ts` (`loadFromSource`), slice plan in `load/plan.ts`, one INSERT…SELECT per slice with a source count check; synthetic tests in `test/loader.test.js` | A real SAP load (push-down, timing and volume unproven) |
 | Staged batch | `stageMeasure` stores a version as `checked` or `failed` (`srv/publish.ts`) | |
-| Control totals | Compares amounts and line counts exactly by company, month, basis, currency | Totals taken from SAP itself; today tests state them by hand |
-| Publish only when checked | `publishMeasure` refuses failed and older versions; one pointer moves | Something that calls it |
-| Keep last good figures | A failed version never reaches the screen views; covered by `test/publish.test.js` | |
-| Go back | `rollbackMeasure`, one step, deletes nothing | Operator action to run it; a second step back |
-| All measures together | Each measure has its own pointer (12 today) | A rule for one night: all move, or show which lag |
-| All companies together | One version holds one load | One load for all companies, or a new publish model |
-| Schedule | None | Run time, time zone, one job at a time, cancel |
-| Re-load window | None | How far back to re-read for late postings, reversals and clearing changes |
-| Retry | Decision rule on branch `codex/batch-retry-decision`, **not merged** | Merge, then wire it to a runner |
+| Control totals | Compares amounts and line counts exactly by company, month, basis, currency (`load/controls.ts` reads the configured source relation; synthetic tests) | Production control relations configured and owner-run evidence |
+| Publish only when checked | `publishMeasure` refuses failed and older versions; one pointer moves (`srv/publish.ts`) | A scheduled caller |
+| Keep last good figures | A failed version never reaches the screen views; covered by `test/publish.test.js` and source control tests | |
+| Go back | `rollbackMeasure`, one step, deletes nothing (`srv/publish.ts`); rebuild is also available (`load/rebuild.ts`) | Operator action to run it; a second step back |
+| All measures together | 14 run-now job entries in `load/run-now.ts` (`JOBS`); each measure has its own pointer | A rule for one night: all move, or show which lag |
+| All companies together | The publish guard refuses a version that drops a live company or month group (`srv/publish.ts`); T1–T7 and T9 tests in `test/multi-company-publish.test.js`; one version holds one load | A proven all-company full-scope load (loader test T8 is still `todo`, line 148) |
+| Schedule | `load/task.ts --scheduled` can start a run when an external launcher calls it | Run time, time zone, launcher/scheduler (task mode queues and expires unclaimed requests), cancel |
+| Re-load window | None (resume within 24 hours exists for an interrupted load; that is not a nightly re-load window) | How far back to re-read for late postings, reversals and clearing changes |
+| Retry | Loader retries each slice once (`load/loader.ts`); the decision rule is on branch `codex/batch-retry-decision`, **not merged** | Merge, then wire it to a runner |
 | Missed run | Decision rule on branch `codex/missed-run-decision`, **not merged** | Merge, wire, add a grace period and a "started but never finished" case |
-| Run history | Staged versions only | A record for every attempt, including one that crashes before staging |
-| Alerts | None | Who is told, how, for failed, missed, stuck and mismatch (7.6, 0.19) |
-| "Data as of" on screen | Version number and posting dates covered; timing page shows load time | Publish time and "last run failed" on every page |
-| Bounded statements | Screen reads are capped in places | The build step reads each raw table of a load whole (`srv/core-invoiced.ts`); size this for real volumes |
+| Run history | `jod.load.Runs`, `RunMeasures`, `LoadLog`, `RunProgress` and structured event lines (`load/events.ts`); admin Data Feeds run panel / `GET /odata/v4/run/runs()` shows the 20 newest runs | A record for every attempt, including one that crashes before staging (partly covered; not complete) |
+| Alerts | None deployed; `load/events.ts` writes lines a future alert could watch and `load/task.ts` exits non-zero on failure | Who is told, how, for failed, missed, stuck and mismatch (7.6, 0.19) |
+| "Data as of" on screen | Version number and posting dates covered; run history shows load time | Publish time and "last run failed" on every page |
+| Bounded statements | The loader reads SAP in bounded slices (`load/plan.ts`, `load/loader.ts`); the measure build step still reads each RAW table of a load whole (`srv/core-invoiced.ts`; `cf-task-run.md` records Invoiced reading nine RAW tables whole, peak 1,814 MB on synthetic rows) | Size the build step for production volume and reduce its memory |
 | Raw data growth | Raw rows are kept (decision 6) | Size check and a retention rule (7.5) |
 | Database recovery | Written rule in `setup/README.md` | Drill (8.6) |
 
@@ -37,7 +42,8 @@ Both are pure functions. Neither has a clock, a schedule, storage or an alert.
 
 ## How to tell a run failed and the last good figures stayed
 
-**Today**, only by looking in the database (app's own container, administrator access):
+**Today**, through the Admin Data Feeds run panel / `GET /odata/v4/run/runs()` (the 20 newest runs
+with each measure's outcome), or directly in the database (app's own container, administrator access):
 
 ```sql
 SELECT measure, version, status, problem, staged_at FROM jod_mart_Versions ORDER BY staged_at DESC;

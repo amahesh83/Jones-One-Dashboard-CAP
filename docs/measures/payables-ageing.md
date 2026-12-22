@@ -1,10 +1,6 @@
 # Supplier invoice ageing (Payables)
 
-Status: **buildable from the load's real RAW SAP tables (BSIK, BSAK, BKPF, T001, TCURX) and
-wired into the run-now job pipeline, alongside the unchanged synthetic contract path. Age is
-posting age only and is labelled "Invoice age" / "Open since posting date", never "overdue".
-Finance's step 0.9 age-basis setting remains required at runtime with no default. SAP field
-mapping is not certified and no SAP reconciliation has been performed.**
+Status: **real RAW rebuild (BSIK, BSAK, BKPF, T001, TCURX) wired into the run-now job, alongside the unchanged synthetic contract path; posting-age only, labelled "Invoice age" / "Open since posting date", never "overdue". Owner decisions 32 and 33 recorded; Finance's step 0.9 age-basis setting is still required with no default. SAP mapping uncertified; no SAP reconciliation or live publication; read-only Coverage/Groups service, no export.**
 
 ## Definition
 
@@ -278,7 +274,8 @@ the previously published version Active, staging refusals, and the run-now job w
 
 ## Open
 
-- **Owner / Finance question:** record Finance batch 0.9's invoice-age basis. Until then
+- **Owner / Finance question:** record Finance batch 0.9's invoice-age basis. Owner decision 32
+  records posting-date ageing for the first pack but does not replace that sign-off; until then
   `age_basis` stays required with no default and the measure refuses if it is absent. Confirm the
   AP/AR reconstruction window and whether AR is in the first pack (owner decision 33 settles the
   FBL1N special-G/L rule: standard SAP special G/L is shown separately, not in the payable).

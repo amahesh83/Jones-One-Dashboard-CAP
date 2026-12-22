@@ -1,6 +1,6 @@
 # Incomplete invoice origin
 
-Status: **synthetic calculation and CORE/MART publication; not reconciled to SAP or exposed through a service.**
+Status: **synthetic-only calculation, CORE/MART publication, read-only `IncompleteOriginService` and Action-centre/Area-page read path; not reconciled to SAP; no real-source build or run-now job; no dedicated report route or export.**
 
 ## Definition
 
@@ -38,4 +38,10 @@ No SAP reconciliation is claimed. The synthetic publisher records the explicit c
 ## Open points
 
 - Finance must record step 0.9's required-origin rule. Until then, no runtime default is supplied.
-- SAP mapping, service/export and UI integration are out of scope.
+- SAP mapping and a real-source build/run-now job are not implemented: the synthetic build and
+  publisher refuse non-synthetic loads (`srv/core-incomplete-origin.ts`,
+  `srv/incomplete-origin-publish.ts`), and `incomplete-origin` is not in `load/run-now.ts` `JOBS`.
+- The read-only service and UI read path exist (`srv/incomplete-origin-service.cds/.ts` projections
+  `Coverage` and `Groups`; Action centre `app/dashboard/needs.jsx`; area page reads in
+  `app/dashboard/area-page.jsx`). There is no export function and no separate unresolved-origin
+  report route; Action centre and the area page are the read destinations.

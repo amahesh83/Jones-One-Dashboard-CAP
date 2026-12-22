@@ -2,11 +2,17 @@
 // Synthetic values only. Exact decimal strings are used for money; the tests
 // assert no Number coercion of monetary values and no mixed-currency ranking.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import Module from 'node:module';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
 import {
   COMPANY_FIRST_STATES,
   amountAriaLabel,
   applyVisibleExpansion,
+  authorisedFlagClass,
   barGeometry,
   canSortMeasure,
   cellPresentation,
@@ -25,6 +31,7 @@ import {
   normalizeCell,
   normalizeState,
   orderCompanies,
+  permittedCompanyName,
   reportingSummaryLabel,
   ringSegments,
   scopeSummaryLabel,
@@ -154,6 +161,12 @@ test('search and stable default order use permitted names, codes and ISO only', 
   assert.deepEqual(filterCompanies(rows, 'eur').map(companyKey), ['AA01', 'BB01']);
   assert.deepEqual(filterCompanies(rows, 'zz').map(companyKey), ['ZZ01']);
   assert.equal(filterCompanies(rows, '   ').length, 4);
+  // An unvetted `name` is never displayed or searchable without permittedName.
+  const unvetted = { code: 'XX01', name: 'Unvetted Secret', iso: 'EUR' };
+  assert.equal(permittedCompanyName(unvetted), '');
+  assert.equal(matchesCompany(unvetted, 'unvetted'), false);
+  assert.equal(permittedCompanyName({ code: 'XX02', permittedName: 'Permitted Name' }), 'Permitted Name');
+  assert.equal(permittedCompanyName({ code: 'XX03', permittedName: 'Permitted Name', nameWithheld: true }), '');
 });
 
 test('sortCompanyRows sorts exact decimals within one ISO and refuses cross-currency money ranking', () => {
@@ -398,4 +411,242 @@ test('comparisonGuard accepts a single model ISO when rows omit per-row ISO', ()
   assert.equal(ok.iso, 'EUR');
   assert.equal(comparisonGuard([{ key: 'a', value: '10' }], { kind: 'money', iso: '' }).ok, false);
   assert.equal(comparisonGuard([{ key: 'a', value: '10', iso: 'GBP' }], { kind: 'money', iso: 'EUR' }).ok, false);
+});
+
+test('flags require explicit authorised flagClass metadata and never infer from ISO or code', () => {
+  assert.equal(authorisedFlagClass({ code: 'IE01', iso: 'IE', country: 'IE' }), '');
+  assert.equal(authorisedFlagClass({ code: 'IE01', iso: 'IE', flag: 'cf-flag-ie' }), '');
+  assert.equal(authorisedFlagClass({ flagClass: 'cf-flag-ie' }), 'cf-flag-ie');
+  assert.equal(authorisedFlagClass({ flagClass: 'ie' }), '');
+  assert.equal(authorisedFlagClass({ flagClass: 'cf-flag-ie malicious' }), '');
+  assert.equal(authorisedFlagClass({ flagClass: 'cf-flag-xx' }), 'cf-flag-xx');
+  const styleSource = readFileSync(path.join(projectRoot, 'app/dashboard/company-first/styles.js'), 'utf8');
+  assert.match(styleSource, /\.cf-flag\.cf-flag-ie/);
+  assert.doesNotMatch(styleSource, /cf-flag[^\n]*(?:iso|country|data-code)/i);
+});
+
+// --- JSX primitive render tests (esbuild + ReactDOMServer, no new deps) -----
+
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(testDir, '..');
+
+function loadPrimitivesForRender() {
+  const entry = `
+    import { createElement } from 'react';
+    import { renderToStaticMarkup } from 'react-dom/server';
+    import { StatePanel, KpiWidget, FinancialTable, FilterBar } from './app/dashboard/company-first/primitives.jsx';
+    export { createElement, renderToStaticMarkup, StatePanel, KpiWidget, FinancialTable, FilterBar };
+  `;
+  const built = buildSync({
+    stdin: {
+      contents: entry,
+      resolveDir: projectRoot,
+      loader: 'jsx',
+      sourcefile: 'cf-primitives-render-test.jsx',
+    },
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'node',
+    jsx: 'automatic',
+    external: ['react', 'react-dom', 'react-dom/server', 'react/jsx-runtime'],
+    logLevel: 'silent',
+  });
+  const code = built.outputFiles[0].text;
+  const filename = path.join(testDir, '__cf_primitives_render_test__.cjs');
+  const mod = new Module(filename);
+  mod.filename = filename;
+  mod.paths = Module._nodeModulePaths(testDir);
+  mod._compile(code, filename);
+  return mod.exports;
+}
+
+const primitives = loadPrimitivesForRender();
+const h = (...args) => primitives.createElement(...args);
+const render = (node) => primitives.renderToStaticMarkup(node);
+const fmt = (value) => `FMT(${value})`;
+
+test('StatePanel renders loading skeleton and ready children', () => {
+  const loading = render(h(primitives.StatePanel, { state: 'loading', skeleton: 'panel' }));
+  assert.match(loading, /aria-busy="true"/);
+  assert.match(loading, /cf-skeleton-panel/);
+  assert.match(loading, /Loading/);
+  assert.doesNotMatch(loading, /cf-state-ready/);
+  const ready = render(h(primitives.StatePanel, { state: 'ready' }, h('p', null, 'Ready content')));
+  assert.match(ready, /cf-state-ready/);
+  assert.match(ready, /Ready content/);
+  assert.doesNotMatch(ready, /cf-skeleton/);
+  const error = render(h(primitives.StatePanel, { state: 'error', reason: 'Boom', onRetry: () => {} }));
+  assert.match(error, /role="alert"/);
+  assert.match(error, /Boom/);
+  assert.match(error, /Retry/);
+});
+
+test('KpiWidget renders loading, formatted zero, partial and withheld-name states', () => {
+  const loading = render(h(primitives.KpiWidget, { title: 'Invoiced', state: 'loading' }));
+  assert.match(loading, /cf-skeleton-metric/);
+  assert.match(loading, /aria-busy="true"/);
+  assert.doesNotMatch(loading, /FMT\(/);
+
+  const zero = render(h(primitives.KpiWidget, {
+    title: 'Invoiced',
+    cell: { state: 'ready', value: '0.00', iso: 'EUR', kind: 'money' },
+    company: { code: 'AA01', permittedName: 'Permitted Alpha' },
+    effectiveDates: '2025-01-01 to 2025-12-31',
+    formatValue: fmt,
+    formatExact: fmt,
+  }));
+  assert.match(zero, /FMT\(0\.00\)/);
+  assert.match(zero, /AA01 Permitted Alpha/);
+  assert.match(zero, /EUR/);
+  assert.doesNotMatch(zero, /No matching data/);
+
+  const partial = render(h(primitives.KpiWidget, {
+    title: 'Invoiced',
+    cell: {
+      state: 'partial',
+      value: '6513502.44',
+      iso: 'EUR',
+      kind: 'money',
+      reason: 'December pending',
+      source: { coverage: '2025-01-01 to 2025-11-30', version: 2 },
+    },
+    formatValue: fmt,
+    formatExact: fmt,
+  }));
+  assert.match(partial, /FMT\(6513502\.44\)/);
+  assert.match(partial, /Partial data/);
+  assert.match(partial, /December pending/);
+  assert.match(partial, /2025-01-01 to 2025-11-30/);
+  assert.match(partial, /version 2/);
+
+  const withheld = render(h(primitives.KpiWidget, {
+    title: 'Invoiced',
+    cell: { state: 'ready', value: '1.00', iso: 'EUR', kind: 'money' },
+    company: { code: 'AA01', name: 'Unvetted Secret', nameWithheld: true },
+    formatValue: fmt,
+  }));
+  assert.doesNotMatch(withheld, /Unvetted Secret/);
+  assert.match(withheld, /AA01/);
+
+  const unvetted = render(h(primitives.KpiWidget, {
+    title: 'Invoiced',
+    cell: { state: 'ready', value: '1.00', iso: 'EUR', kind: 'money' },
+    company: { code: 'AA01', name: 'Unvetted Secret' },
+    formatValue: fmt,
+  }));
+  assert.doesNotMatch(unvetted, /Unvetted Secret/);
+  assert.match(unvetted, /AA01/);
+});
+
+test('FinancialTable renders loading, ready, partial, error and denied states', () => {
+  const columns = [
+    { key: 'name', label: 'Name' },
+    { key: 'amount', label: 'Amount', align: 'right' },
+  ];
+  const rows = [{
+    key: 'r1',
+    cells: {
+      name: { state: 'ready', value: 'Alpha' },
+      amount: { state: 'ready', value: '0.00', iso: 'EUR', kind: 'money' },
+    },
+  }];
+
+  const loading = render(h(primitives.FinancialTable, { caption: 'Synthetic table', columns, rows, state: 'loading' }));
+  assert.match(loading, /cf-skeleton-row/);
+  assert.doesNotMatch(loading, /<table/);
+
+  const ready = render(h(primitives.FinancialTable, {
+    caption: 'Synthetic table', columns, rows, state: 'ready', formatValue: fmt,
+  }));
+  assert.match(ready, /<table/);
+  assert.match(ready, /Synthetic table/);
+  assert.match(ready, /FMT\(0\.00\)/);
+  assert.match(ready, /<caption/);
+
+  const partial = render(h(primitives.FinancialTable, {
+    caption: 'Synthetic table', columns, rows, state: 'partial',
+    reason: 'December pending', source: { coverage: '2025-01-01 to 2025-11-30' },
+  }));
+  assert.match(partial, /<table/);
+  assert.match(partial, /Partial data/);
+  assert.match(partial, /December pending/);
+  assert.match(partial, /2025-01-01 to 2025-11-30/);
+
+  const error = render(h(primitives.FinancialTable, {
+    caption: 'Synthetic table', columns, rows, state: 'error', reason: 'Boom', onRetry: () => {},
+  }));
+  assert.match(error, /role="alert"/);
+  assert.match(error, /Boom/);
+  assert.match(error, /Retry/);
+  assert.doesNotMatch(error, /<table/);
+
+  const denied = render(h(primitives.FinancialTable, { caption: 'Synthetic table', columns, rows, state: 'denied' }));
+  assert.match(denied, /Access denied/);
+  assert.doesNotMatch(denied, /<table/);
+
+  const truncated = render(h(primitives.FinancialTable, {
+    caption: 'Synthetic table', columns, rows, state: 'truncated', reason: 'More rows exist', onRetry: () => {},
+  }));
+  assert.match(truncated, /Results truncated/);
+  assert.match(truncated, /Next step/);
+});
+
+test('FilterBar renders applied summary once, partial warning, EUR explanation and disabled empty draft Apply', () => {
+  const bar = render(h(primitives.FilterBar, {
+    applied: {
+      companies: 'all',
+      periodLabel: 'FY 2025',
+      currency: 'company',
+      currencyCount: 10,
+      reporting: { count: 5, total: 6, measure: 'Invoice lines', currencyCount: 3 },
+      coverage: { partial: true, missingCount: 1, label: '1 company has missing data' },
+    },
+    draft: { companies: [] },
+    onApply: () => {},
+    onCancel: () => {},
+    onCurrencyChange: () => {},
+    onReviewCoverage: () => {},
+  }));
+  assert.match(bar, /All authorised companies/);
+  assert.match(bar, /FY 2025/);
+  assert.match(bar, /Company currencies · 10 currencies kept separate/);
+  assert.match(bar, /5 of 6 companies reporting · Invoice lines · 3 currencies/);
+  assert.match(bar, /1 company has missing data/);
+  assert.match(bar, /Review coverage/);
+  assert.match(bar, /EUR \(unavailable\)/);
+  assert.match(bar, /Group EUR unavailable/);
+  assert.match(bar, /No companies selected/);
+  assert.match(bar, /Select at least one company to apply/);
+  const optionsCount = (bar.match(/EUR \(unavailable\)/g) || []).length;
+  assert.equal(optionsCount, 1);
+});
+
+test('primitive hooks are declared before early returns (stable hook order)', () => {
+  const source = readFileSync(path.join(projectRoot, 'app/dashboard/company-first/primitives.jsx'), 'utf8');
+  for (const fn of ['StatePanel', 'KpiWidget', 'FinancialTable']) {
+    const start = source.indexOf(`export function ${fn}(`);
+    assert.ok(start >= 0, `missing ${fn}`);
+    const rest = source.slice(start + 1);
+    const nextBoundary = rest.search(/\n(?:export function |function |const [A-Z_]+)/);
+    const body = source.slice(start, nextBoundary >= 0 ? start + 1 + nextBoundary : source.length);
+    const boundaries = [
+      body.search(/\n\s*if\s*\(/),
+      body.search(/\n\s*return\s*\(/),
+    ].filter((index) => index >= 0);
+    assert.ok(boundaries.length > 0, `${fn} should have a branch or return`);
+    const firstBoundary = Math.min(...boundaries);
+    for (const hook of ['useId()', 'useState(', 'useRef(', 'useEffect(', 'useSettledAnnouncement(']) {
+      const position = body.indexOf(hook);
+      if (position >= 0) {
+        assert.ok(position < firstBoundary, `${fn} calls ${hook} after an early branch/return`);
+      }
+    }
+    if (fn === 'FinancialTable') {
+      const tableIdPosition = body.indexOf('useId()');
+      const tableBranchPosition = body.indexOf('if (!readyish)');
+      assert.ok(tableIdPosition >= 0 && tableBranchPosition >= 0);
+      assert.ok(tableIdPosition < tableBranchPosition, 'FinancialTable must call useId before the non-ready branch');
+    }
+  }
 });

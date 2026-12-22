@@ -15,6 +15,7 @@ import {
   draftValid,
   normalizeCell,
   normalizeState,
+  permittedCompanyName,
   reportingSummaryLabel,
   scopeSummaryLabel,
   stateClass,
@@ -202,7 +203,7 @@ export function KpiWidget({
   const ariaLabel = normalizedReady(info.state)
     ? amountAriaLabel({
       companyCode: company?.code || '',
-      companyName: company?.name || '',
+      companyName: permittedCompanyName(company),
       measure: measure || title || label || '',
       exactValue: spokenExact,
       iso: info.iso || iso || '',
@@ -275,6 +276,7 @@ export function FinancialTable({
   emptyChildren = null,
   className = '',
 }) {
+  const captionId = useId();
   const normalized = normalizeState(state) ?? 'unsupported';
   const readyish = normalized === 'ready' || normalized === 'partial' || normalized === 'stale';
   if (!readyish) {
@@ -286,7 +288,6 @@ export function FinancialTable({
   }
   const list = Array.isArray(rows) ? rows : [];
   const cols = Array.isArray(columns) ? columns : [];
-  const captionId = useId();
   const table = (
     <div className="cf-scroll" role="region" aria-label={caption || 'Financial table'} tabIndex={0}>
       <table className={`cf-datatable${className ? ` ${className}` : ''}`} aria-describedby={caption ? captionId : undefined}>

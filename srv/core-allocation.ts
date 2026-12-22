@@ -25,7 +25,7 @@ function shareFields(share: AllocationShare): Pick<AllocatedShare, 'cost_center'
     gl_account: share.gl_account, ...(assigned ? accountAssignment(share) : accountAssignment()) };
 }
 
-export const MAX_ALLOCATION_ROWS = 100_000;
+export const MAX_ALLOCATION_ROWS = 500_000;
 /** PO numbers per block of account-line reads. */
 export const ACCOUNT_BLOCK = 2000;
 export type AllocationSourceLine = Omit<PlannedLine, 'shares'> & { category: string };

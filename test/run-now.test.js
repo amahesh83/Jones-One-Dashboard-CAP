@@ -801,7 +801,22 @@ test('Allocation splits the Committed amounts over the account lines and is chec
     .where({ load_id: glOnlyResult.load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
   assert.deepEqual(unassignedNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
     [['S001', 'unassigned_account_line', 1]]);
-  // A row with no G/L account still refuses exactly as before, naming the count.
+  // A row with no G/L account and no assignment object at all is accepted the same way: its share
+  // keeps the amount, has blank assignment keys and G/L, and is listed as unassigned_account_line.
+  const noGlNoObject = await withFactor();
+  await noGlNoObject.run("UPDATE SRC_EKKN SET KOSTL = '', PS_PSP_PNR = '00000000', SAKTO = '' WHERE EBELN = '4500000008' AND ZEKKN = '01'");
+  const noGlNoObjectResult = await run(noGlNoObject, await set(noGlNoObject, figures));
+  assert.deepEqual(noGlNoObjectResult.measures.map((m) => [m.status, m.problem]), [['published', '']]);
+  const noGlUnassigned = await noGlNoObject.run(SELECT.from('jod.core.AllocationLines')
+    .where({ load_id: noGlNoObjectResult.load_id, document_key: '4500000008', account_line: '01', basis: 'DOCUMENT' }));
+  assert.equal(noGlUnassigned.length, 1);
+  assert.deepEqual([noGlUnassigned[0].cost_center, noGlUnassigned[0].wbs_element, noGlUnassigned[0].gl_account,
+    noGlUnassigned[0].anln1, noGlUnassigned[0].aufnr, noGlUnassigned[0].nplnr, Number(noGlUnassigned[0].amount)], ['', '', '', '', '', '', 15]);
+  const noGlNotes = await noGlNoObject.run(SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id: noGlNoObjectResult.load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
+  assert.deepEqual(noGlNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
+    [['S001', 'unassigned_account_line', 1]]);
+  // A row with no G/L account but a cost centre still refuses exactly as before, naming the count.
   const noGl = await withFactor();
   await noGl.run("UPDATE SRC_EKKN SET SAKTO = '' WHERE EBELN = '4500000008' AND ZEKKN = '01'");
   const refusedNoGl = await run(noGl, await set(noGl, figures));

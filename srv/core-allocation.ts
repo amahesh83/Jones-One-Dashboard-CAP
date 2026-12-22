@@ -5,7 +5,7 @@ import { knownSource } from './load-source.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
 import { ledgerDataNotes, persistLedgerProblems } from './po-reconciliation.ts';
-import { accountAssignment, acceptsBlankGlAccount, allocatePlanned, hasAccountAssignment, ACCOUNT_ASSIGNMENT_FIELDS, type AccountAssignment, type AllocatedShare, type AllocationOptions, type AllocationShare, type PlannedLine } from './measures/allocation.ts';
+import { accountAssignment, allocatePlanned, hasAccountAssignment, refusesBlankGlAccount, ACCOUNT_ASSIGNMENT_FIELDS, type AccountAssignment, type AllocatedShare, type AllocationOptions, type AllocationShare, type PlannedLine } from './measures/allocation.ts';
 import { addTo } from './group.ts';
 import { blankAccountKey, sapBlank } from './source-values.ts';
 import { parseRawAmount } from './problem-values.ts';
@@ -203,7 +203,7 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
   const zeroShareLines = planned.filter((line) => zeroShareKeys.has(baseKey(line)) && !zeroValueKeys.has(baseKey(line)));
   const orderedAccountShares = (line: PlannedLine): AccountShares => {
     const ordered = [...line.shares].sort((a, b) => a.account_line.localeCompare(b.account_line));
-    if (!ordered.length || ordered.some((share) => !share.account_line || (!share.gl_account && !acceptsBlankGlAccount(share))) ||
+    if (!ordered.length || ordered.some((share) => !share.account_line || (!share.gl_account && refusesBlankGlAccount(share))) ||
       new Set(ordered.map((share) => share.account_line)).size !== ordered.length ||
       new Set(ordered.map((share) => share.distribution)).size !== 1) {
       throw new Error('Invalid canonical allocation account row');
@@ -442,14 +442,17 @@ export async function buildAllocationFromLoad(
         wbs_element: assigned ? assignmentObject.wbs_element : '',
         ...(assigned ? assignment : accountAssignment()),
       };
-      if (!account.gl_account && !acceptsBlankGlAccount(assignmentObject)) {
+      if (!account.gl_account && refusesBlankGlAccount(assignmentObject)) {
         // SAP account assignment category A derives the G/L account from the asset master, and
         // project/WBS assignment (PS_PSP_PNR) likewise derives it, so an asset or WBS line may have
-        // blank SAKTO; every other NOGL line stays refused.
+        // blank SAKTO. A line with a cost centre, order or network only, or a blank non-asset/WBS
+        // object, stays refused. A line with SAKTO and no object, or blank SAKTO and no object,
+        // is conserved as an unassigned share below.
         missingGl += 1;
       } else if (!assigned) {
-        // A G/L account with no account-assignment object anywhere is conserved as an unassigned share:
-        // blank assignment keys, its proportion of the line still allocated, and a listed exception.
+        // No account-assignment object anywhere (with or without a G/L account): conserved as an
+        // unassigned share, blank assignment keys, its proportion of the line still allocated,
+        // and listed as a data-quality exception.
         const ledgerLine = selectedByLine.get(key);
         unassignedExceptions.push({
           company_code: companyOf.get(key)!, document_key, line_key, account_line: account.account_line,

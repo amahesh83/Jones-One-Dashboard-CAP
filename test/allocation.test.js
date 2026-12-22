@@ -377,7 +377,7 @@ test('a GL-only account line with no assignment object is conserved blank and li
     .where({ load_id, measure: 'allocation', reason: 'unclassified_fallback' })), []);
 });
 
-test('all-zero assignment keys are blank, not an assignment object: GL-only is unassigned and NOGL still refuses', async (t) => {
+test('all-zero assignment keys are blank, not an assignment object: GL-only and NOGL no-object are unassigned', async (t) => {
   for (const [column, value, field] of [
     ['ANLN1', '000000000000', 'anln1'],
     ['AUFNR', '000000000000', 'aufnr'],
@@ -399,30 +399,57 @@ test('all-zero assignment keys are blank, not an assignment object: GL-only is u
       [['S001', 'unassigned_account_line', 1]], `${column} is not accepted as an assignment object`);
     for (const group of built.groups) assert.equal(group.source_total, group.allocated_total, column);
   }
+  // All-zero assignment keys with no G/L account have no assignment object either: conserved
+  // blank and listed as the same unassigned_account_line exception.
   const { db, load_id } = await purchasingEkkn(t, { set: { KOSTL: '', PS_PSP_PNR: '00000000',
     ANLN1: '000000000000', ANLN2: '0000', AUFNR: '000000000000', NPLNR: '000000000000', PRCTR: '0000000000',
     SAKTO: '' }, zekkn: '01' });
-  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
-  assert.equal(error.message, 'Allocation: 1 account lines have no G/L account');
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts);
+  const rows = built.lines.filter((r) => r.document_key === '4500000001' && r.line_key === '00010' && r.account_line === '01');
+  assert.deepEqual(rows.map((r) => [r.basis, r.amount]), [['DOCUMENT', '33.375'], ['LOCAL', '334']]);
+  for (const row of rows) {
+    assert.deepEqual([row.cost_center, row.wbs_element, row.gl_account, row.anln1, row.anln2, row.aufnr,
+      row.nplnr, row.prctr], ['', '', '', '', '', '', '', '']);
+  }
+  for (const group of built.groups) assert.equal(group.source_total, group.allocated_total);
+  const ledgerNotes = await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+    .where({ load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
+  assert.deepEqual(ledgerNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
+    [['S001', 'unassigned_account_line', 1]]);
 });
 
-test('a NOGL account line is still refused, naming the count and writing nothing', async (t) => {
-  const { db, load_id } = await purchasingEkkn(t, { set: { SAKTO: '' }, zekkn: '01' });
-  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
-  assert.equal(error.message, 'Allocation: 1 account lines have no G/L account');
-  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id })), []);
-  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes').where({ load_id, measure: 'allocation' })), []);
+test('a NOGL account line with only a cost centre, order or network is still refused, naming the count and writing nothing', async (t) => {
+  for (const [label, fields] of [
+    ['order only', { KOSTL: '', PS_PSP_PNR: '00000000', ANLN1: '', ANLN2: '', NPLNR: '', AUFNR: '40000001', SAKTO: '' }],
+    ['cost centre only', { KOSTL: 'CC100', PS_PSP_PNR: '', ANLN1: '', ANLN2: '', NPLNR: '', AUFNR: '', SAKTO: '' }],
+    ['network only', { KOSTL: '', PS_PSP_PNR: '00000000', ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '50000001', SAKTO: '' }],
+  ]) {
+    const { db, load_id } = await purchasingEkkn(t, { set: fields, zekkn: '01' });
+    const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));
+    assert.equal(error.message, 'Allocation: 1 account lines have no G/L account', label);
+    assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id })), [], label);
+    assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes').where({ load_id, measure: 'allocation' })), [], label);
+  }
   const measure = input.lines[0];
   for (const fields of [
-    { cost_center: '', wbs_element: '', anln1: '', aufnr: '', nplnr: '' },
-    { cost_center: '', wbs_element: '', anln1: '000000000000', aufnr: '', nplnr: '' },
-    { cost_center: '', wbs_element: '000000000000', anln1: '', aufnr: '', nplnr: '' },
     { cost_center: '', wbs_element: '', anln1: '', aufnr: '40000001', nplnr: '' },
     { cost_center: 'CC10', wbs_element: '', anln1: '', aufnr: '', nplnr: '' },
     { cost_center: '', wbs_element: '', anln1: '', aufnr: '', nplnr: '50000001' },
   ]) {
     assert.throws(() => allocatePlanned([{ ...measure, shares: measure.shares.map((share, index) => (
       index === 0 ? { ...share, gl_account: '', ...fields } : share)) }], input.options), /invalid account line/);
+  }
+  for (const fields of [
+    { cost_center: '', wbs_element: '', anln1: '', aufnr: '', nplnr: '' },
+    { cost_center: '', wbs_element: '', anln1: '000000000000', aufnr: '', nplnr: '' },
+    { cost_center: '', wbs_element: '000000000000', anln1: '', aufnr: '', nplnr: '' },
+  ]) {
+    const allocated = allocatePlanned([{ ...measure, shares: measure.shares.map((share, index) => (
+      index === 0 ? { ...share, gl_account: '', ...fields } : share)) }], input.options);
+    const first = allocated.find((row) => row.account_line === '001');
+    assert.deepEqual([first.gl_account, first.cost_center, first.wbs_element, first.anln1, first.amount],
+      ['', '', '', '', '0.04']);
   }
 });
 
@@ -482,14 +509,41 @@ test('a WBS account line with blank SAKTO is accepted, conserved and carries the
   assert.equal(allocated.reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0), 10);
 });
 
-test('blank SAKTO without an asset or WBS stays refused: no object, order, cost centre, network and all-zero keys', async (t) => {
+test('blank SAKTO with no object or all-zero keys is unassigned; order, cost centre or network only still refuses', async (t) => {
   for (const [label, fields] of [
     ['no object', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '', SAKTO: '' }],
+    ['all-zero ANLN1', { ANLN1: '000000000000', ANLN2: '0000', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '', SAKTO: '' }],
+    ['all-zero WBS', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '000000000000', SAKTO: '' }],
+  ]) {
+    const { db, load_id } = await purchasingEkkn(t, { set: fields, zekkn: '01' });
+    const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+    const run_id = '00000000-0000-4000-8000-000000000021';
+    const built = await buildAllocationFromLoad(db, load_id, '2026', committed, sourceAccounts, run_id);
+    const rows = built.lines.filter((r) => r.document_key === '4500000001' && r.line_key === '00010' && r.account_line === '01');
+    assert.deepEqual(rows.map((r) => [r.basis, r.amount]), [['DOCUMENT', '33.375'], ['LOCAL', '334']], label);
+    for (const row of rows) {
+      assert.deepEqual([row.cost_center, row.wbs_element, row.gl_account, row.anln1, row.anln2, row.aufnr, row.nplnr],
+        ['', '', '', '', '', '', ''], label);
+    }
+    for (const group of built.groups) assert.equal(group.source_total, group.allocated_total, label);
+    assert.equal((await stageAllocation(db, load_id, built)).status, 'checked', label);
+    const ledgerNotes = await db.run(cds.ql.SELECT.from('jod.core.LedgerNotes')
+      .where({ load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
+    assert.deepEqual(ledgerNotes.map((n) => [n.company_code, n.reason, Number(n.items)]),
+      [['S001', 'unassigned_account_line', 1]], label);
+    const dataNotes = await db.run(cds.ql.SELECT.from('jod.core.DataNotes')
+      .where({ load_id, measure: 'allocation', reason: 'unassigned_account_line' }));
+    assert.deepEqual(dataNotes.map((n) => [n.company_code, n.table_name, n.field_name, n.outcome, Number(n.items), n.amount_document]),
+      [['S001', 'EKKN', 'SAKTO', 'LIST', 1, null]], label);
+    const problems = await db.run(cds.ql.SELECT.from('jod.load.RunProblems')
+      .where({ run_id, measure: 'allocation', code: 'unassigned_account_line' }));
+    assert.deepEqual(problems.map((p) => [p.company_code, p.table_name, p.field_name, p.document, p.item, p.outcome]),
+      [['S001', 'EKKN', 'SAKTO', '4500000001', '00010-01', 'LIST']], label);
+  }
+  for (const [label, fields] of [
     ['order only', { ANLN1: '', ANLN2: '', AUFNR: '40000001', NPLNR: '', KOSTL: '', PS_PSP_PNR: '', SAKTO: '' }],
     ['cost centre only', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOSTL: 'CC100', PS_PSP_PNR: '', SAKTO: '' }],
     ['network only', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '50000001', KOSTL: '', PS_PSP_PNR: '', SAKTO: '' }],
-    ['all-zero ANLN1', { ANLN1: '000000000000', ANLN2: '0000', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '', SAKTO: '' }],
-    ['all-zero WBS', { ANLN1: '', ANLN2: '', AUFNR: '', NPLNR: '', KOSTL: '', PS_PSP_PNR: '000000000000', SAKTO: '' }],
   ]) {
     const { db, load_id } = await purchasingEkkn(t, { set: fields, zekkn: '01' });
     const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', [], []));

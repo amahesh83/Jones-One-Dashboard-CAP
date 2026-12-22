@@ -283,16 +283,19 @@ metadata): `ANLN1` 12, `ANLN2` 4, `AUFNR` 12, `NPLNR` 12, `PRCTR` 10, `KOKRS` 4,
 | `EKKN-LSTAR` String(6), `EKKN-VBELN` String(10), `EKKN-VBELP` String(6) | QAS 300 | exists; activity type, sales document and item fields | same |
 | `T163K`/`T163I` categories `A`, `F`, `K`, `N`, `P`, `Q`, `W` (plus others) | QAS 300 | meaning of the observed account-assignment category codes | same |
 
-`SAKTO` blank (NOGL) rows stay refused by the allocation build, except lines whose assignment
-object derives the G/L account: an asset main number (`ANLN1` nonblank and not all zeros; account
-assignment category `A` derives the G/L account from the asset master) or a WBS element
-(`PS_PSP_PNR` nonblank and not all zeros; project/WBS account assignment likewise derives it).
-Those are accepted with a blank `gl_account` and carried asset/WBS fields; rows with `SAKTO` and
-none of cost centre, WBS, asset, order or network are conserved as unassigned shares and listed
-as `unassigned_account_line`. A fresh DEV client 300 load `d2a85eeb` refused with
-`Allocation: 1 account lines have no G/L account`; its 8 NOGL `EKKN` rows all had `PS_PSP_PNR`
-populated and no `ANLN1`/`AUFNR`/`NPLNR`/`KOSTL` (aggregate counts only; no row values
-recorded).
+`SAKTO` and an assignment object that derives the G/L account are accepted with a blank
+`gl_account` and carried asset/WBS fields: an asset main number (`ANLN1` nonblank and not all
+zeros; account assignment category `A` derives the G/L account from the asset master) or a WBS
+element (`PS_PSP_PNR` nonblank and not all zeros; project/WBS account assignment likewise derives
+it). A row with no cost centre, WBS, asset, order or network (no assignment object) is
+conserved as an unassigned share and listed as `unassigned_account_line`, whether or not it has
+`SAKTO`. A fresh DEV client 300 load `d2a85eeb` had 8 NOGL `EKKN` rows with no usable assignment
+object (`PS_PSP_PNR`/`ANLN1` all-zero or blank; no `KOSTL`/`AUFNR`/`NPLNR`); one was in the
+selected PO lines and it previously refused with `Allocation: 1 account lines have no G/L
+account`. Under the owner-approved Option A extension (22 Dec 2026) such a line is conserved as
+an unassigned share and listed as `unassigned_account_line`, never guessed or dropped; a NOGL row
+with only a cost centre, order or network still refuses. Aggregate counts only; no row values
+recorded.
 
 ## Cloud Foundry CLI v8 task output shapes (2026-12-17)
 

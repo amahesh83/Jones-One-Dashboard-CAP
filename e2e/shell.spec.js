@@ -465,7 +465,7 @@ test('admin gate: technical sees Admin with Data Feeds only', async ({ page }) =
   for (const title of ['Snapshots', 'Admin Settings', 'Users & Access']) {
     await expect(sections.getByRole('button', { name: title, exact: true })).toHaveCount(0);
   }
-  await expect(sections.getByRole('heading', { name: 'Coming later' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Coming later' })).toHaveCount(0);
 
   await page.evaluate(() => { globalThis.location.hash = '#/admin/snapshots'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();

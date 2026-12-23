@@ -464,7 +464,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   // Only companies whose periods are all loaded are charted (AUD-04).
   const charted = series.filter((group) => fiscalCompanyComplete(data.rows, data.more, group.company_code));
   const sourceFacts = {
-    id: 'FiscalPeriodService',
+    id: 'published fiscal periods',
     version: data?.version ?? undefined,
     dateBasis: 'Fiscal period assignment (K4)',
   };
@@ -704,8 +704,8 @@ function Page({ view, routeTab = null, onRouteState }) {
         rows={rowsPanel}
         exports={exportsPanel}
         footNote={data?.version !== null && data?.version !== undefined
-          ? <>Source: FiscalPeriodService · Data version {data.version} · Read only · subject to reconciliation</>
-          : 'Source: FiscalPeriodService · Read only · subject to reconciliation'}
+          ? <>Source: published fiscal periods · Data version {data.version} · Read only · subject to reconciliation</>
+          : 'Source: published fiscal periods · Read only · subject to reconciliation'}
       />
     </div>
   );

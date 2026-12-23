@@ -526,7 +526,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   // values; loaded rows stay visible only for paging/export failures.
   const exportedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const sourceFacts = {
-    id: 'DownPaymentChainsService',
+    id: 'published down payments',
     version: data?.version ?? undefined,
     dateBasis: DPC_ACTIVITY_LABEL,
     coverage: data && data.coverage.length
@@ -813,8 +813,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         rows={rowsPanel}
         exports={exportsPanel}
         footNote={data?.version !== null && data?.version !== undefined
-          ? <>Source: Down Payment Chains service · Data version {data.version} · Read only · subject to reconciliation</>
-          : 'Source: Down Payment Chains service · Read only · subject to reconciliation'}
+          ? <>Source: published down payments · Data version {data.version} · Read only · subject to reconciliation</>
+          : 'Source: published down payments · Read only · subject to reconciliation'}
       />
     </>
   );

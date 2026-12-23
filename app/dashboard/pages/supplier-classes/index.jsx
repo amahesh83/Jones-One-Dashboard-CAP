@@ -459,7 +459,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   // The summary coverage is only a fallback when the request has no dates.
   const effectiveDates = postingDates(windowRange, summary);
   const summarySource = {
-    id: 'InvoicedService',
+    id: 'published invoices',
     version: summary?.version,
     dateBasis: 'Invoice posting date',
     coverage: coverage !== 'unavailable' ? coverage : undefined,

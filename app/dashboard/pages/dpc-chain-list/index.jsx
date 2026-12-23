@@ -446,7 +446,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   // unpublished sources withdraw rows; paging/export failures keep loaded rows.
   const denied = failureKind === 'access-denied' || failureKind === 'sign-in';
   const sourceFacts = {
-    id: 'DownPaymentChainsService',
+    id: 'published down payments',
     version: data?.version ?? undefined,
     dateBasis: 'FY2025 DPC activity (1 January to 31 December 2025)',
   };
@@ -677,8 +677,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         rows={rowsPanel}
         exports={exportsPanel}
         footNote={data?.version !== null && data?.version !== undefined
-          ? <>Source: Down Payment Chains service · Data version {data.version} · Read only · subject to reconciliation</>
-          : 'Source: Down Payment Chains service · Read only · subject to reconciliation'}
+          ? <>Source: published down payments · Data version {data.version} · Read only · subject to reconciliation</>
+          : 'Source: published down payments · Read only · subject to reconciliation'}
       />
     </>
   );

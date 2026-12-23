@@ -45,7 +45,7 @@ test('Allocation direct URL and reload show question, scope, coverage, totals, g
 
   await expect(page.getByRole('heading', { name: 'Which account assignments receive each planned order?' })).toBeVisible();
   const main = page.locator('#main-content');
-  await expect(main).toContainText('Synthetic calculation plus EKKN account-assignment mapping evidence · not reconciled to SAP');
+  await expect(main).toContainText('Synthetic calculation with account-assignment mapping · not reconciled to SAP');
   await expect(main).toContainText('Applied company scope: IE01');
   await expect(main).toContainText('Scope change applies here and to every tab and export below');
   await expect(main).toContainText('does not filter this publication');

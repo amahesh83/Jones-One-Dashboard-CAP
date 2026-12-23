@@ -572,10 +572,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         rows={rowsPanel}
         exports={exportsPanel}
         footNote={data?.version !== null && data?.version !== undefined
-          ? <>Source: PoCountsService · version {data.version} · Read only · subject to reconciliation</>
+          ? <>Source: published PO counts · version {data.version} · Read only · subject to reconciliation</>
           : data
-            ? 'Source: PoCountsService · version unknown · Read only · subject to reconciliation'
-            : 'Source: PoCountsService · Read only · subject to reconciliation'}
+            ? 'Source: published PO counts · version unknown · Read only · subject to reconciliation'
+            : 'Source: published PO counts · Read only · subject to reconciliation'}
       />
     </div>
   );

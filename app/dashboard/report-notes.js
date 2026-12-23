@@ -28,7 +28,7 @@ export const REPORT_NOTES = {
       valuation: 'Supplier invoices signed and net of tax, with credit memos and exact linked reversals netted; PO-based and non-PO invoices are kept as separate origins. Document currency is what the supplier billed and local currency is the company\'s own; each currency is totalled on its own and nothing is converted.',
       exclusions: 'Only posted invoice documents count; down payments are not invoices, and special G/L lines never reach Invoiced. PO invoices come from purchase order history and non-PO invoices from invoice verification and finance postings; lines in another company\'s local currency or with unmatched or foreign-company receipt links are excluded and counted with a reason.',
       dateRule: 'Invoice posting date; the selected range is inclusive.',
-      asOf: 'Published data version; the summary returns covered_from and covered_to for the covered posting dates.',
+      asOf: 'Published data version; the page shows the first and last posting dates covered.',
     },
   },
   paid: {
@@ -37,7 +37,7 @@ export const REPORT_NOTES = {
       valuation: 'Gross vendor payment amounts from the source ledger, kept exactly by document and local basis and currency; each currency is grouped independently and nothing is converted or totalled across currencies. Net Paid is withheld.',
       exclusions: 'ZR clearing groups and open payments on account are excluded; down payments, posting-key-21 non-cash and unclassified settlements stay in separate classes and out of the Paid total.',
       dateRule: 'Event month: explicit partial payments use the payment posting date, ordinary cleared payments use the clearing date falling back to the payment posting date, and reversals use the linked reversal date.',
-      asOf: 'Published data version; the summary returns covered_from and covered_to as the first and last published event months.',
+      asOf: 'Published data version; the page shows the first and last published payment months.',
     },
   },
   'invoice-timing': {
@@ -46,16 +46,16 @@ export const REPORT_NOTES = {
       valuation: 'Counts and median days only: invoice lag is the invoice posting date minus the supplied unambiguous goods receipt posting date in calendar days; no amounts or currencies are calculated.',
       exclusions: 'Ambiguous multi-receipt invoices are unscored and counted separately; a pair missing either date is unknown and kept outside the median; negative lags remain signed exceptions.',
       dateRule: 'Whole UTC calendar days between valid YYYY-MM-DD dates; a missing date, including 00000000, is unknown, not zero days.',
-      asOf: 'Coverage returns loaded_at per company; the snapshot version pins Groups and exports.',
+      asOf: 'Coverage gives the load time per company; the snapshot version pins Groups and exports.',
     },
   },
   'payables-ageing': {
     definition: 'Open supplier invoice items aged by posting date into whole-day buckets, with amounts already net of cash and credits through the supplied as-of date; not certified to SAP.',
     calculation: {
-      valuation: 'Published aggregate buckets by company, basis, currency and age bucket with exact total_text and line_count; amounts preserve their input sign and exact currency precision, and currencies and amount bases are never combined. Aggregate publication only, with no reference numeric parity claim.',
+      valuation: 'Published aggregate buckets by company, basis, currency and age bucket with exact totals and line counts; amounts preserve their input sign and exact currency precision, and currencies and amount bases are never combined. Aggregate publication only, with no reference numeric parity claim.',
       exclusions: 'Cleared items do not contribute; absent ageing groups stay absent rather than zero; explicitly controlled empty company/basis/currency slices remain coverage only. Publication stores aggregate buckets and count coverage, not invoice-item keys. Full as-of reconstruction from payment, credit and clearing events is not implemented; due-date ageing is not implemented; AR scope is unclear.',
-      dateRule: 'Whole days from invoice posting date to the supplied as-of date in inclusive buckets 0-30, 31-60, 61-90 and 91+. age_basis is a required runtime setting with no default; only posting_date is supported today, and Finance decision 0.9 must set the invoice-age basis before use.',
-      asOf: 'as_of and age_basis are returned exactly as published on each coverage and group row; the service never defaults or infers them. When no age basis is published the page shows Finance basis decision pending.',
+      dateRule: 'Whole days from invoice posting date to the supplied as-of date in inclusive buckets 0-30, 31-60, 61-90 and 91+. The age basis is a required setting with no default; only posting date is supported today, and Finance decision 0.9 must set the invoice-age basis before use.',
+      asOf: 'The as-of date and age basis are shown exactly as published on each coverage and group row; neither is defaulted or inferred. When no age basis is published the page shows Finance basis decision pending.',
     },
   },
   committed: {
@@ -64,7 +64,7 @@ export const REPORT_NOTES = {
       valuation: 'Signed PO and scheduling agreement line values in document and company local currency, with returns negated; exact decimal amounts are not converted or totalled across currencies.',
       exclusions: 'Only the configured Committed categories and states are included; contracts, RFQs and held lines stay out. A deleted line contributes only the consumed value recorded before deletion, or zero when none.',
       dateRule: 'PO document date, including both boundary dates; the range does not filter posting date.',
-      asOf: 'Published data version; the summary returns covered_from and covered_to for the covered PO document dates.',
+      asOf: 'Published data version; the page shows the first and last PO document dates covered.',
     },
   },
   'commitment-ageing': {
@@ -73,7 +73,7 @@ export const REPORT_NOTES = {
       valuation: 'Open commitment per PO line from the open commitment rule, grouped by document or local basis, company, currency, category and age bucket; returns are negative and currencies are never combined or converted.',
       exclusions: 'Closed or deleted lines are zero; open lines older than 730 days or dated in the future are counted outside the look-back window and reported separately.',
       dateRule: 'Whole UTC calendar days from the PO document date to the configured workspace business date, in inclusive buckets 0-30, 31-60, 61-90 and 91+.',
-      asOf: 'Workspace business_date snapshot, with time_zone and max_lookback_days in Coverage; the host clock is never used.',
+      asOf: 'Snapshot at the workspace business date; Coverage gives the time zone and look-back days. The computer clock is never used.',
     },
   },
   'open-commitment': {
@@ -81,7 +81,7 @@ export const REPORT_NOTES = {
     calculation: {
       valuation: 'Remaining obligation per PO line and currency basis: received less invoiced when delivery is complete, otherwise net value less invoiced; each line is floored at zero then returns are negated; document and local currencies stay separate with no conversion.',
       exclusions: 'Deleted lines, lines with a final invoice and lines with no invoice expected contribute zero; an over-invoiced line is floored at zero and cannot reduce another line.',
-      dateRule: 'No date dimension: the service summary takes no date range and returns covered_from and covered_to as always null.',
+      dateRule: 'No date dimension: no date range applies and no covered dates are published.',
       asOf: 'Published data version only; open commitment has no date dimension and no covered date range.',
     },
   },
@@ -90,17 +90,17 @@ export const REPORT_NOTES = {
     calculation: {
       valuation: 'Each goods receipt event is valued at the current PO price (quantity times PO net price divided by price unit), not the SAP-posted receipt value; document and local currencies are kept separate with no fallback field or fallback rate. Credits subtract and debits add.',
       exclusions: 'A receipt that cannot be valued (blank PO currency, no usable PO rate, or receipt history currency not the company currency) is listed, never counted and never silently dropped; a line outside the PO ledger eligibility or listed as unknown category is out.',
-      dateRule: 'Posting date; the optional scope range filters posting_date inclusively, and exports use the same scope dates.',
+      dateRule: 'Posting date; the optional scope range filters the posting date inclusively, and exports use the same scope dates.',
       asOf: 'Published data version (Events.version).',
     },
   },
   'po-counts': {
     definition: 'Distinct purchase orders and their eligible lines by company, plus distinct ordered purchase orders by supplier and currency, kept separate.',
     calculation: {
-      valuation: 'Counts only: distinct PO documents (po_headers) and eligible PO ledger lines (po_lines) by company, plus distinct ORDERED PO documents by company, supplier and currency; no amounts or currency basis.',
+      valuation: 'Counts only: distinct PO documents and eligible PO ledger lines by company, plus distinct ORDERED PO documents by company, supplier and currency; no amounts or currency basis.',
       exclusions: 'Only the configured Committed categories and states count; contracts, RFQs and held lines stay out. Deleted lines remain eligible in company counts, while deleted PO items are excluded from vendor ORDERED counts.',
       dateRule: 'PO document date, inclusive bounds in the measure; the dashboard date range is ignored and the service publication coverage dates are shown per row.',
-      asOf: 'Service publication coverage date_from to date_to per row.',
+      asOf: 'Publication coverage dates, from and to, per row.',
     },
   },
   'po-overview': {
@@ -109,7 +109,7 @@ export const REPORT_NOTES = {
       valuation: 'Four independent published datasets on one screen: PO counts (counts only), open commitment, commitment ageing and lifecycle status groups; each card shows its own service\'s exact figures and no cross-service total is calculated.',
       exclusions: 'Each dataset keeps its own report\'s inclusion rules; lifecycle statuses are independent per PO line and per invoice and are never collapsed into one sequence.',
       dateRule: 'Each card follows its own date rule; the dashboard date range is not applied to any card.',
-      asOf: 'Per card: PO counts service coverage dates, commitment-ageing business_date snapshot, and open commitment and lifecycle publication-defined versions.',
+      asOf: 'Per card: PO counts coverage dates, commitment ageing business date snapshot, and open commitment and lifecycle publication-defined versions.',
     },
   },
   people: {
@@ -117,17 +117,17 @@ export const REPORT_NOTES = {
     calculation: {
       valuation: 'PR and PO document counts and exact document-currency amounts grouped by company, document kind, creator class and currency; business is a floor, other class totals are exact, and amounts are not converted or rounded.',
       exclusions: 'Without any technical key only an unavailable state and the in-scope document count are returned, with no zero class figures; unmatched creators stay unclassified; duplicate documents and conflicting classes are refused.',
-      dateRule: 'Creation date, ordered inclusive dates in the measure; the dashboard date range is ignored and the page shows the company publication period date_from to date_to.',
-      asOf: 'Company publication period date_from to date_to in Coverage.',
+      dateRule: 'Creation date, ordered inclusive dates in the measure; the dashboard date range is ignored and the page shows the company publication period.',
+      asOf: 'Company publication period, from and to, in Coverage.',
     },
   },
   'down-payment-summary': {
     definition: 'Down payment chain measures by company and currency, with the certified running total shown separately from the period measures.',
     calculation: {
       valuation: 'Seven signed period measures per subcontract chain, company and document currency, VAT excluded; amounts are exact decimal strings from the source ledger and the Certified running total is reported separately, never added to the period measures.',
-      exclusions: 'Only vendor subcontract chains count; status 2 postings are excluded; a chain failing Certified = Awaiting release + Released is flagged identity_break, excluded from aggregate measures, and shown with zero measure values and a diagnostic reason.',
-      dateRule: 'Period measures use each posting\'s own posting date inside the selected period_from to period_through window; the Certified running total runs from running_from to running_through.',
-      asOf: 'Coverage returns period_from to period_through and running_from to running_through per company; the snapshot version pins Coverage, Groups and exports.',
+      exclusions: 'Only vendor subcontract chains count; status 2 postings are excluded; a chain failing Certified = Awaiting release + Released is flagged as an identity break, excluded from aggregate measures, and shown with zero measure values and a diagnostic reason.',
+      dateRule: 'Period measures use each posting\'s own posting date inside the selected period; the Certified running total has its own from and through dates.',
+      asOf: 'Coverage gives the period dates and the running-total dates per company; the snapshot version pins Coverage, Groups and exports.',
     },
   },
   'dpc-chain-list': {
@@ -153,8 +153,8 @@ export const REPORT_NOTES = {
     calculation: {
       valuation: 'Counts only: distinct ORDERED purchase orders per company, supplier and currency from the PO counts Vendors read; no amounts are calculated.',
       exclusions: 'Deleted PO items are excluded from vendor ORDERED counts; supplier names are withheld for roles without name access.',
-      dateRule: 'Service publication coverage date_from to date_to is shown per row; the dashboard date range is ignored.',
-      asOf: 'Service publication coverage date_from to date_to per row.',
+      dateRule: 'Publication coverage dates, from and to, are shown per row; the dashboard date range is ignored.',
+      asOf: 'Publication coverage dates, from and to, per row.',
     },
   },
   'fiscal-trend': {
@@ -172,14 +172,14 @@ export const REPORT_NOTES = {
       valuation: 'Invoiced totals from the invoiced summary per company, basis, currency and origin (PO or No PO); exact amounts are shown as returned and nothing is converted or combined across companies or currencies.',
       exclusions: 'Same population as Invoiced: posted invoice documents, signed and net of tax, with credit memos and linked reversals netted; summary rows only, with no line detail.',
       dateRule: 'Invoice posting date, inclusive range; the selected date range applies to invoice posting date.',
-      asOf: 'Published data version; the summary returns covered_from and covered_to for the covered posting dates.',
+      asOf: 'Published data version; the page shows the first and last posting dates covered.',
     },
   },
   allocation: {
     definition: 'Selected planned purchase order line amounts split across their planned account lines once, with exact shares, assignment keys and unassigned rows kept visible.',
     calculation: {
       valuation: 'Published shares are exact decimal strings from the allocation build; each line amount is split once in proportion to positive account-line shares using half-even rounding at the currency precision, with any remainder assigned to the largest share (first account line on a tie). Companies, bases and currencies stay separate and no total is combined across them.',
-      exclusions: 'A line with no account lines is published once as an unassigned row carrying its full amount; a line with no account-assignment object (with or without a G/L account) is conserved with blank assignment keys and counted as the unassigned_account_line exception; a line without a G/L account that names an order, cost centre or network is refused before publication. Account lines with zero or negative chosen weights are refused under the accepted Option A strict rule.',
+      exclusions: 'A line with no account lines is published once as an unassigned row carrying its full amount; a line with no account-assignment object (with or without a G/L account) is conserved with blank assignment keys and counted as an unassigned account line exception; a line without a G/L account that names an order, cost centre or network is refused before publication. Account lines with zero or negative chosen weights are refused under the accepted Option A strict rule.',
       dateRule: 'No date dimension: allocation shares come from the planned purchase order lines and the dashboard date range is not applied.',
       asOf: 'Published data version only; the allocation views have no as-of date or covered date range.',
     },
@@ -190,7 +190,7 @@ export const REPORT_NOTES = {
       valuation: 'Reference content only: measure definitions, invented worked examples and the currency policy text; no report figure is calculated on this page, and the service says the cross-currency view is off until evidence.',
       exclusions: 'No rows are filtered or excluded here; measure status and metadata are shown as returned and missing fields are shown as Not available.',
       dateRule: 'No date or company scope applies; the page is a global reference and its metadata is not version-pinned.',
-      asOf: 'The measure list returns live_version, live_since and loaded_at, the time of the live load; metadata is not version-pinned.',
+      asOf: 'The measure list gives the live version, when it went live and the time of its load; metadata is not version-pinned.',
     },
   },
   'data-feeds': {

@@ -531,8 +531,8 @@ function Page({ view }) {
         rows={rowsPanel}
         exports={exportsPanel}
         footNote={data && data.version !== null
-          ? <>Source: OpenCommitmentService · Coverage: the applied company scope · Version {data.version} · Read only · subject to reconciliation</>
-          : 'Source: OpenCommitmentService · Coverage: the applied company scope · Read only · subject to reconciliation'}
+          ? <>Source: published open commitments · Coverage: the applied company scope · Version {data.version} · Read only · subject to reconciliation</>
+          : 'Source: published open commitments · Coverage: the applied company scope · Read only · subject to reconciliation'}
       />
     </div>
   );

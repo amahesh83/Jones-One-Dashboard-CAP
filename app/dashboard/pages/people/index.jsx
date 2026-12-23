@@ -44,7 +44,7 @@ const PEOPLE_DEFINITION = 'PR and PO documents counted separately on the publish
 const PEOPLE_CALCULATION = calculationLines(PEOPLE_NOTES).map((line) => (line.label === 'Date rule'
   ? {
     ...line,
-    text: 'Date basis: PO document date (EKKO.BEDAT), ordered inclusive; the measure groups by the company publication period date_from to date_to. The dashboard date range is ignored, and no creation timestamp or last-change date is used.',
+    text: 'Date basis: PO document date (EKKO.BEDAT), ordered inclusive; the measure groups by each company publication period, from its first to its last date. The dashboard date range is ignored, and no creation timestamp or last-change date is used.',
   }
   : line));
 const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'reason'];
@@ -623,8 +623,8 @@ function Page({ view }) {
         rows={rowsPanel}
         exports={exportsPanel}
         footNote={version !== null
-          ? <>Source: PeopleService · Version {version} · Read only · subject to reconciliation</>
-          : 'Source: PeopleService · Read only · subject to reconciliation'}
+          ? <>Source: published people activity · Version {version} · Read only · subject to reconciliation</>
+          : 'Source: published people activity · Read only · subject to reconciliation'}
       />
     </div>
   );

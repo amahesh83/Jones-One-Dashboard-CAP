@@ -670,7 +670,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     <section className="payables-ageing-intro scopeband panel" aria-label="Applied scope">
       <p className="payables-ageing-synthetic">{originText(origin, 'Synthetic aggregate publication · not SAP-certified', 'Aggregate publication · not SAP-certified')}</p>
       <p>{originText(origin, 'This publication stores synthetic aggregate age buckets only.', 'This publication stores aggregate age buckets only.', 'This publication stores aggregate age buckets only. Some data in this system is synthetic.')} No full as-of reconstruction from cash, credits and clearing events; no due-date ageing; whether AR is in the first finance pack is unclear. Age basis and as-of date are shown verbatim as published, never defaulted or inferred. Currencies and amount bases are never combined; no reporting-currency or group total is shown. Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
-      <p>Invoice age — open since posting date; never a due date and never labelled overdue. Normal vendor items match FBL1N and form the payable; standard SAP special G/L items are shown separately and are never treated as Jones down-payment chains (/SAPPCE DPC tables). Due-date ageing is unavailable (payment terms, baseline date and net due date are not loaded). Finance decision 0.9 sets the invoice-age basis and remains pending when no age basis is published.</p>
+      <p>Invoice age — open since posting date; never a due date and never labelled overdue. Normal vendor items match FBL1N and form the payable; standard SAP special G/L items are shown separately and are never treated as Jones down-payment chains. Due-date ageing is unavailable (payment terms, baseline date and net due date are not loaded). Finance decision 0.9 sets the invoice-age basis and remains pending when no age basis is published.</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this as-of publication.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       {data && <p className="payables-ageing-version">{data.version === null
@@ -704,7 +704,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     .map((row) => row.age_basis).filter((value) => value !== null && value !== undefined && value !== ''))] : [];
   const asOfDescription = asOfValues.length === 1
     ? asOfValues[0]
-    : 'as_of per coverage and group row, as published';
+    : 'as-of date per coverage and group row, as published';
   const ageBasisDescription = ageBasisValues.length > 0
     ? (ageBasisValues.length === 1 ? ageBasisValues[0] : 'Per row as published')
     : 'Finance basis decision pending (no age basis published)';
@@ -942,8 +942,8 @@ function Page({ view, routeTab = null, onRouteState }) {
       rows={rowsPanel}
       exports={exportsPanel}
       footNote={data && data.version !== null
-        ? <>Source: PayablesAgeingService · {originText(origin, 'Synthetic aggregate publication, not SAP-certified', 'Aggregate publication, not SAP-certified')} · Version {data.version} · Read only · subject to reconciliation</>
-        : `Source: PayablesAgeingService · ${originText(origin, 'Synthetic aggregate publication, not SAP-certified', 'Aggregate publication, not SAP-certified')} · Read only · subject to reconciliation`}
+        ? <>Source: published payables ageing · {originText(origin, 'Synthetic aggregate publication, not SAP-certified', 'Aggregate publication, not SAP-certified')} · Version {data.version} · Read only · subject to reconciliation</>
+        : `Source: published payables ageing · ${originText(origin, 'Synthetic aggregate publication, not SAP-certified', 'Aggregate publication, not SAP-certified')} · Read only · subject to reconciliation`}
     />
   </div>;
 }

@@ -399,8 +399,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       rows={rowsPanel}
       exports={exportsPanel}
       footNote={probe && probe.version !== null
-        ? <>Source: CommittedService · Coverage: PO document dates · {appliedDates} · Version {probe.version} · Read only · subject to reconciliation</>
-        : <>Source: CommittedService · Coverage: PO document dates · {appliedDates} · Read only · subject to reconciliation</>}
+        ? <>Source: published purchase orders · Coverage: PO document dates · {appliedDates} · Version {probe.version} · Read only · subject to reconciliation</>
+        : <>Source: published purchase orders · Coverage: PO document dates · {appliedDates} · Read only · subject to reconciliation</>}
     />
   </div>;
 }

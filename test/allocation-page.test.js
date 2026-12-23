@@ -239,7 +239,7 @@ test('Allocation page wires the shared report frame, filters, exports, states an
   assert.match(source, /filterFields=\{filterFields\}/);
   assert.match(source, /readAllocation\(view, controller\.signal, json\)/);
   assert.match(source, /data\.filterOptions/);
-  assert.match(source, /AllocationService\.filterOptions/);
+  assert.match(source, /Filter options come from every published group in your selection/);
   assert.match(source, /loadedSearch/);
   assert.match(source, /service="Allocation"/);
   assert.match(source, /Loading Allocation publication/);

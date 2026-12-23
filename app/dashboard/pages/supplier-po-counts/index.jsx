@@ -243,7 +243,7 @@ function CountsTable({ rows, showVendorName }) {
       <div className="supplier-po-table-wrap" role="region" aria-label="Supplier PO counts table" tabIndex="0" onKeyDown={scrollTable}>
         <table className="supplier-po-table">
           <caption className="visually-hidden">
-            Distinct ORDERED PO counts by company, vendor code and currency with service publication coverage
+            Distinct ORDERED PO counts by company, vendor code and currency with publication coverage
           </caption>
           <thead>
             <tr>
@@ -427,7 +427,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   // (loading, unpublished, version changed, denied, error) stays distinct and
   // offers a way to recover. Missing publication and empty results never show 0.
   const sourceFacts = {
-    id: 'PoCountsService',
+    id: 'published PO counts',
     version: data?.version ?? undefined,
     dateBasis: 'Service publication coverage per row',
   };
@@ -601,7 +601,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         definitionDetails={[
           { label: 'Service coverage', text: 'date_from to date_to per returned vendor row; the dashboard date range is not applied.' },
           { label: 'Currency', text: 'Counts only. Currency does not apply and no amount is calculated; Group EUR unavailable.' },
-          { label: 'Vendor names', text: 'Supplier names are shown only where the service returns them for the role.' },
+          { label: 'Vendor names', text: 'Supplier names are shown only where your role allows.' },
           { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP') },
         ]}
         availableFilters={['company_code']}
@@ -613,7 +613,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         periodLabel={periodLabel}
         currencyModes={[]}
         question="Which suppliers receive the most orders?"
-        explanation="Distinct ORDERED purchase orders counted separately for each company, supplier and currency, with service publication coverage shown per row. Counts are not spend and are never added into a total; supplier names are shown only where the service returns them."
+        explanation="Distinct ORDERED purchase orders counted separately for each company, supplier and currency, with publication coverage shown per row. Counts are not spend and are never added into a total; supplier names are shown only where the service returns them."
         coverage={coverageInfo}
         scopeBar={<AppliedScope view={view} data={data} />}
         tab={tab}
@@ -645,13 +645,13 @@ function Page({ view, routeTab = null, onRouteState }) {
         footNote={data
           ? (
             <>
-              <span>Source: PO counts service (Vendors)</span>
+              <span>Source: published PO counts</span>
               <span>{data.version === null ? 'Data version unknown' : `Data version ${data.version}`}</span>
-              <span>Vendor names are shown only where the service returns them</span>
+              <span>Vendor names are shown only where your role allows</span>
               <span>Read only · subject to reconciliation</span>
             </>
           )
-          : 'Source: PO counts service (Vendors) · Vendor names are shown only where the service returns them · Read only · subject to reconciliation'}
+          : 'Source: published PO counts · Vendor names are shown only where your role allows · Read only · subject to reconciliation'}
       />
     </div>
   );

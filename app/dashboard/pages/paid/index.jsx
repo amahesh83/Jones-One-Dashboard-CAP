@@ -939,8 +939,8 @@ function Page({ view, routeTab = null, onRouteState }) {
         onCloseDrawer={() => setSelectedRow(null)}
         drawerLabel="Paid line details"
         footNote={shownVersion !== null
-          ? <>Source: PaidService · version {shownVersion} · Read only · subject to reconciliation</>
-          : 'Source: PaidService · Read only · subject to reconciliation'}
+          ? <>Source: published payments · version {shownVersion} · Read only · subject to reconciliation</>
+          : 'Source: published payments · Read only · subject to reconciliation'}
       />
     </>
   );

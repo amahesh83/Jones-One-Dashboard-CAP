@@ -102,6 +102,10 @@ move `jod.mart.Active`. It is not the PO-count control: PO counts shows orders w
 `DELETED`), People every order created, so the two screens can differ by the held, blocked, unreleased, unvaluable and
 empty orders. No SAP reconciliation is claimed.
 
+Scope rule: an order with a blank company code is left out of the control. The load reads orders company by company
+(`T001`), so it can never hold one. In the FY2025 copy this leaves out **1 order** (found 2026-12-23); every company is
+still matched exactly. It is a scope rule, not a tolerance.
+
 There is no independent PR control yet; `EBAN` is now loaded, but no per-company requisition
 control is built yet. An independent PR control would need `EBAN` loaded (company, `BANFN`/`BNFPO`,
 an approved creation/posting date basis and scope flags), its own per-company requisition header

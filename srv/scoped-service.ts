@@ -105,19 +105,45 @@ function refuseMixedTotals(req: any): void {
   }
 }
 
+// Whether a column is worked out in the view it is read from or in any view below it: CAP's search leaves it out.
+const calculated = (query: any, name: string): boolean => !!query
+  && (!!query.SELECT?.columns?.some((column: any) => column.xpr && column.as === name) || calculated(query._target?.query, name));
+
+// The text columns a search may look in for a role that may not see names: CAP's own default, less the names.
+export const searchedColumns = (target: any): string[] => Object.values<any>(target.elements)
+  .filter((element) => element.type === 'cds.String' && !element['@jod.name'] && !element['@cds.api.ignore']
+    && !element.virtual && !element.value && !calculated(target.query, element.name))
+  .map((element) => element.name);
+
+// A free-text search looks in every text column. For a role that may not see names it is rewritten as a condition
+// on the other text columns (the default of CAP's own search, less the names), so a name matches nothing: not in
+// the rows, not in a count of them. A grouped query is left to CAP, which searches only the columns the query
+// itself names, and none of those is a name (checked by the caller). Any other shape of search is refused.
+function searchWithoutNames(select: any, target: any): void {
+  if (select.groupBy) return;
+  const refs = searchedColumns(target).map((name) => ({ ref: [name] }));
+  if (!refs.length) refuse(403, 'Search is not available to your role here');
+  const term = select.search.length === 1 && 'val' in select.search[0] ? select.search[0] : { xpr: select.search };
+  const found = { func: 'search', args: [refs.length === 1 ? refs[0] : { list: refs }, term] };
+  select.where = select.where?.length ? [{ xpr: select.where }, 'and', found] : [found];
+  delete select.search;
+}
+
 // Names are for the roles that may see them (scope.ts), the same rule as in the export: a column marked
 // `@jod.name` is left out of a read that asks for everything, and a read that names one is refused,
 // whether it selects, filters or sorts by it (a filter would show the value by what it matches). A free-text
-// search is refused for the same reason: it matches names too. The whole query is scanned, at any depth, so
-// a nested `$apply` is no way round it.
+// search skips the name columns. The whole query is scanned, at any depth, so a nested `$apply` is no way
+// round it.
 function withholdNames(req: any): void {
   const elements = req.target?.elements ?? {};
   const names = Object.keys(elements).filter((name) => elements[name]['@jod.name']);
   if (!names.length || namesAllowed(req.user)) return;
   const select = req.query.SELECT;
-  if (searches(select) || names.some((name) => mentioned(select).has(name))) {
+  const { search, ...rest } = select;
+  if (names.some((name) => mentioned(select).has(name)) || searches(rest) || (search && !select.from?.ref)) {
     refuse(403, 'Names are not available to your role');
   }
+  if (search) searchWithoutNames(select, req.target);
   if (!select.columns || select.columns.includes('*')) {
     // Only the wildcard is spelled out; anything listed beside it ($compute results) stays, checked above.
     const listed = new Set((select.columns ?? []).map((column: any) => column.as ?? column.ref?.[0]));

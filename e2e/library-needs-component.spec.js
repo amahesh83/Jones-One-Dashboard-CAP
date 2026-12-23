@@ -437,7 +437,7 @@ test('Preferences spacing visibly applies, persists, themes reload and service r
   await expect(reloadedLibrary).toHaveAttribute('data-density', 'compact');
   await expect(reloadedLibrary).toHaveClass(/library-dense/);
 
-  // Amounts/Charts save their keys and are honest that global reports/charts are not wired yet.
+  // Amounts/Charts save their keys and name only the screens that apply them (AUD-41).
   await page.evaluate(() => { globalThis.location.hash = '#/settings/appearance'; });
   const appearance = page.getByRole('region', { name: 'Settings' });
   await expect(appearance.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible();
@@ -447,8 +447,8 @@ test('Preferences spacing visibly applies, persists, themes reload and service r
   expect(await page.evaluate(() => localStorage.getItem('jod-chart-mode'))).toBe('bars');
   await expect(page.locator('html')).toHaveAttribute('data-amount-mode', 'exact');
   await expect(page.locator('html')).toHaveAttribute('data-chart-mode', 'bars');
-  await expect(appearance.getByText(/report figures apply it once the shared shell connects/)).toBeVisible();
-  await expect(appearance.getByText(/charts apply it once the shared shell connects/)).toBeVisible();
+  await expect(appearance.getByText(/Overview and Compare companies apply this choice/)).toBeVisible();
+  await expect(appearance.getByText(/Overview applies this choice/)).toBeVisible();
 
   // Theme applies immediately, persists across reload and passes accessibility basics.
   const themeSelect = appearance.getByLabel('Theme');

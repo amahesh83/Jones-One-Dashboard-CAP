@@ -9,6 +9,8 @@ import { useEffect, useRef, useState } from 'react';
 import { json, request, text } from '../../api.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
+import { buildHash } from '../../router.js';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
 // shared Rows table on Overview, the full paged table on Rows, and the exports
@@ -304,18 +306,75 @@ function Exports({ companies, version, generationRef, onError }) {
   );
 }
 
-function Page({ view }) {
+// Pilot U2: the address keeps the tab and the company, basis, currency and age band, and nothing else
+// (docs/drill-down-pilot-contract.md, "Address"). Only the four published age bands are accepted.
+const AGE_GROUPS = ['0-30', '31-60', '61-90', '91-plus'];
+
+const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
+
+export function selectionFromAddress(routeSlice, companies) {
+  const parsed = parseSlice(typeof routeSlice === 'string' ? routeSlice : '');
+  const picked = {};
+  if (parsed.company && (companies === 'all' || String(companies).split(',').includes(parsed.company))) {
+    picked.company_code = parsed.company;
+  }
+  if (parsed.basis) picked.basis = parsed.basis;
+  if (parsed.currency) picked.currency = parsed.currency;
+  if (!Object.keys(picked).length) return null;
+  const label = sliceLabelFor(picked);
+  if (AGE_GROUPS.includes(parsed.ageGroup)) picked.ageGroup = parsed.ageGroup;
+  return { ...picked, companies, label };
+}
+
+export function selectionAddress(slice) {
+  if (!slice) return null;
+  return serializeSlice({
+    company: slice.company_code, basis: slice.basis, currency: slice.currency,
+    ageGroup: AGE_GROUPS.includes(slice.ageGroup) ? slice.ageGroup : undefined,
+  }) || null;
+}
+
+function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const origin = useDataOrigin('open-commitment');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
   const [summary, setSummary] = useState(null);
-  const [tab, setTab] = useState('overview');
-  const [slice, setSlice] = useState(null);
+  const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
+  const [slice, setSlice] = useState(() => selectionFromAddress(routeSlice, view.companies));
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, GROUPS_SORT));
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
   const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
+
+  // Back, Forward and links: the address changes the page. A selection the address already matches is
+  // left as it is, because it may hold the category, which the address does not.
+  useEffect(() => { setTab(routeTabOf(routeTab) ?? 'overview'); }, [routeTab]);
+  useEffect(() => {
+    setSlice((current) => (selectionAddress(current) === (routeSlice ?? null)
+      ? current : selectionFromAddress(routeSlice, view.companies)));
+    // Anything the page does not accept is taken out of the address, without a new history entry.
+    const clean = selectionAddress(selectionFromAddress(routeSlice, view.companies));
+    if (clean !== (routeSlice ?? null)) {
+      globalThis.history.replaceState(globalThis.history.state, '',
+        buildHash({ name: 'report', id: 'open-commitment', tab: routeTabOf(routeTab), slice: clean }));
+    }
+  }, [routeSlice]);
+
+  // A changed company selection drops the filter, as before; it is not kept for the next companies.
+  const scopeRef = useRef(view.companies);
+  useEffect(() => {
+    if (scopeRef.current === view.companies) return;
+    scopeRef.current = view.companies;
+    choose(null);
+  }, [view.companies]);
+
+  // The page changes the address.
+  function choose(nextSlice, nextTab = tab) {
+    setSlice(nextSlice);
+    setTab(nextTab);
+    onRouteState?.({ tab: routeTabToHashPart(nextTab), slice: selectionAddress(nextSlice) });
+  }
 
   useEffect(() => {
     generationRef.current += 1;
@@ -323,7 +382,6 @@ function Page({ view }) {
     controllerRef.current = controller;
     setData(null);
     setError(null);
-    setSlice(null);
     setSummary(null);
     // A missing total only leaves the headline a dash; the groups report failures.
     json(`${SERVICE}summary(companies=${text(view.companies)})`, { signal: controller.signal })
@@ -343,7 +401,7 @@ function Page({ view }) {
 
   function refreshReport() {
     generationRef.current += 1;
-    setSlice(null);
+    choose(null);
     setReload((value) => value + 1);
   }
 
@@ -359,18 +417,17 @@ function Page({ view }) {
 
   function applySlice(partial) {
     if (data?.version === null || data?.version === undefined) return;
-    setSlice({ ...partial, version: data.version, companies: view.companies });
-    setTab('rows');
+    choose({ ...partial, version: data.version, companies: view.companies }, 'rows');
   }
 
   function onSliceChange(next) {
     if (!next) {
-      setSlice(null);
+      choose(null);
       return;
     }
     if (data?.version === null || data?.version === undefined) return;
     const normalized = { ...next, version: data.version, companies: view.companies };
-    setSlice({ ...normalized, label: normalized.label ?? sliceLabelFor(normalized) });
+    choose({ ...normalized, label: normalized.label ?? sliceLabelFor(normalized) });
   }
 
   // Quick chips edit the same slice dimensions the chart bars set, so the
@@ -380,19 +437,19 @@ function Page({ view }) {
     const picked = {};
     for (const key of SLICE_KEYS) if (clean[key]) picked[key] = clean[key];
     if (!Object.keys(picked).length) {
-      setSlice(null);
+      choose(null);
       return;
     }
     if (data?.version === null || data?.version === undefined) return;
-    setSlice({ ...picked, version: data.version, companies: view.companies, label: sliceLabelFor(picked) });
+    choose({ ...picked, version: data.version, companies: view.companies, label: sliceLabelFor(picked) });
   }
 
   function clearRowFilters() {
-    setSlice(null);
+    choose(null);
   }
 
   const filterFields = groupsFilterFields(view, data, effectiveSlice);
-  const tableVersion = effectiveSlice?.version ?? data?.version ?? null;
+  const tableVersion = data?.version ?? null;
   const appliedFilters = {
     company_code: effectiveSlice?.company_code ?? '',
     basis: effectiveSlice?.basis ?? '',
@@ -434,7 +491,7 @@ function Page({ view }) {
         loadingMessage={effectiveSlice ? 'Loading filtered groups…' : 'Loading Open Commitment groups…'}
         errorMessage="Open Commitment groups could not be loaded"
         onRefresh={refreshReport}
-        onShowAllRows={paged ? undefined : () => setTab('rows')}
+        onShowAllRows={paged ? undefined : () => choose(effectiveSlice, 'rows')}
       />
     );
   }
@@ -520,7 +577,7 @@ function Page({ view }) {
         scopeBar={scopeBar}
         headline={<Headline answer={answer} />}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={(next) => choose(effectiveSlice, next)}
         slice={effectiveSlice}
         onSliceChange={onSliceChange}
         sliceLabel={effectiveSlice?.label ?? (effectiveSlice ? sliceLabelFor(effectiveSlice) : undefined)}

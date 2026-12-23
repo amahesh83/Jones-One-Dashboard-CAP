@@ -1,6 +1,7 @@
 import cds from '@sap/cds';
 import { exportRows } from './export.ts';
 import { scopeReads } from './scoped-service.ts';
+import { refuse } from './scope.ts';
 
 function oneCompany(value: unknown): boolean {
   if (typeof value !== 'string' || value.toLowerCase() === 'all') return false;
@@ -19,7 +20,15 @@ export default class CommitmentAgeingService extends (cds as any).ApplicationSer
     }
     (this as any).on('exportLines', (req: any) => {
       if (!oneCompany(req.data.companies)) return req.reject(400, 'Choose one company for the commitment-ageing line list');
-      return exportRows((cds as any).db, req.user, req.data, 'CommitmentAgeingService.Lines', this as any);
+      // A build from before the line cap was removed kept only a company's first 5,000 lines. A file of those would
+      // pass the export limit and call itself the complete list, so none is made.
+      return exportRows((cds as any).db, req.user, req.data, 'CommitmentAgeingService.Lines', this as any,
+        async ({ version, published }) => {
+          const cut = await (cds as any).db.run((cds as any).ql.SELECT.from('jod.mart.CommitmentAgeingCoverage')
+            .columns('company_code').where({ version, company_code: { in: published }, lines_truncated: true }));
+          if (cut.length) refuse(422, 'The stored line list for this company is incomplete (first 5,000 lines only), '
+            + 'so no file is made', 'LineListIncomplete');
+        });
     });
     return super.init();
   }

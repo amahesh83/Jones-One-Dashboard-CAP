@@ -179,7 +179,8 @@ async function fetchRows(url, signal) {
   try {
     response = await fetch(url, { signal });
   } catch (error) {
-    if (error?.name === 'AbortError') throw error;
+    // The request guard's typed errors (expired session, web page) stay as they are.
+    if (error?.name === 'AbortError' || error?.name === 'ApiError') throw error;
     throw Object.assign(new Error('the service could not be reached'), { kind: 'network' });
   }
   if (!response.ok) {
@@ -191,7 +192,8 @@ async function fetchRows(url, signal) {
   let payload;
   try {
     payload = await response.json();
-  } catch {
+  } catch (error) {
+    if (error?.name === 'ApiError') throw error;
     throw Object.assign(new Error('the service returned an unexpected response instead of JSON'), {
       status: response.status, kind: 'malformed',
     });
@@ -836,8 +838,10 @@ function Card({ name, title, level = 2, note, asOf, calculation, state, retry, p
   const Heading = level === 3 ? 'h3' : 'h2';
   const asOfText = typeof asOf === 'function' ? asOf(state) : asOf;
   const data = state.data && !state.loading ? state.data : null;
-  const exportFailure = state.error?.kind === 'export';
-  const failure = state.error && !exportFailure
+  // Found by an export or a later page: the values are already gone.
+  const withdrawn = unpublished && state.error.kind !== 'load';
+  const exportFailure = state.error?.kind === 'export' && !withdrawn;
+  const failure = state.error && !exportFailure && !withdrawn
     ? panelStateForFailure(state.error.error, {
       subject: name,
       versionMessage: 'This service version changed. Its previous values and exports are withheld.',
@@ -861,6 +865,10 @@ function Card({ name, title, level = 2, note, asOf, calculation, state, retry, p
       retryLabel={failure.retryLabel}
       skeleton="panel"
     />}
+    {withdrawn && <p role="alert" className="po-overview-error">
+      The publication is no longer available. Previous values and exports are withheld.{' '}
+      <button type="button" onClick={retry}>Refresh report</button>
+    </p>}
     {exportFailure && state.error && <p role="alert" className="po-overview-error">
       Export failed: {safeServiceMessage(state.error.error, 'the export failed')}. Current rows remain displayed.{' '}
       <button type="button" onClick={retry}>Retry report</button>
@@ -1110,7 +1118,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       let body;
       try {
         body = await response.json();
-      } catch {
+      } catch (error) {
+        if (error?.name === 'ApiError') throw error;
         throw Object.assign(new Error('the service returned an unexpected response instead of JSON'), {
           status: response.status, kind: 'malformed',
         });
@@ -1440,8 +1449,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     const state = states[keyName];
     const conflict = state.error && isConflict(state.error.error);
     const unpublished = isUnpublishedFailure(state.error?.error);
-    const exportFailure = state.error?.kind === 'export';
-    const failure = state.error && !exportFailure
+    // Found by an export or a later page: the values are already gone.
+    const withdrawn = unpublished && state.error.kind !== 'load';
+    const exportFailure = state.error?.kind === 'export' && !withdrawn;
+    const failure = state.error && !exportFailure && !withdrawn
       ? panelStateForFailure(state.error.error, {
         subject: name,
         versionMessage: 'This service version changed. Its previous values and exports are withheld.',
@@ -1461,6 +1472,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           retryLabel={failure.retryLabel}
           skeleton="panel"
         />}
+        {withdrawn && <p role="alert" className="po-overview-error">
+          The publication is no longer available. Previous values and exports are withheld.{' '}
+          <button type="button" onClick={retry}>Refresh report</button>
+        </p>}
         {exportFailure && state.error && <p role="alert" className="po-overview-error">
           Export failed: {safeServiceMessage(state.error.error, 'the export failed')}. Current rows remain displayed.{' '}
           <button type="button" onClick={retry}>Retry report</button>

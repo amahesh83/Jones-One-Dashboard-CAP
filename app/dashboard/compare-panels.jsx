@@ -1522,7 +1522,7 @@ export function SingleCompanyDetail({
         <span className="jo-actions">
           <button type="button" className="jo-textbtn" onClick={() => onOpen?.('invoiced')}>Open Invoiced</button>
           <button type="button" className="jo-textbtn" onClick={() => onOpen?.('allocation')}
-            aria-label="Open the Allocation report for the current company scope">
+            aria-label="Open Allocation report for the current company scope">
             Open Allocation
           </button>
           <button type="button" className="jo-textbtn" onClick={() => onOpenCoverage?.(company.code)}>Publication coverage</button>

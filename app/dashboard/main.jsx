@@ -399,6 +399,8 @@ function App({ pages }) {
   const [companies, setCompanies] = useState(null);
   const [view, setView] = useState(null);
   const [scopeDraft, setScopeDraft] = useState(() => scopeDraftFromView(null));
+  // The last specific company selection of this page load (AUD-19).
+  const previousCompaniesRef = useRef([]);
   const [filterOpenSignal, setFilterOpenSignal] = useState(0);
   const [error, setError] = useState(null);
   // Admin gate (UI-5): roles from companies/myAccess(), fetched once after the
@@ -788,6 +790,14 @@ function App({ pages }) {
   useEffect(() => { scopePopoverOpenRef.current = scopeOpen; }, [scopeOpen]);
 
   useEffect(() => {
+    if (view?.companies && view.companies !== 'all') previousCompaniesRef.current = scopeDraftFromView(view).chosen;
+  }, [view]);
+
+  // Only companies the user can still access are offered back.
+  const previousCompanies = () => previousCompaniesRef.current
+    .filter((code) => companies?.some((company) => company.code === code));
+
+  useEffect(() => {
     applyPreferencesToDocument(document, { theme, amountMode, chartMode, density });
   }, [theme, amountMode, chartMode, density]);
   useEffect(() => { writePreference(browserStorage(), 'theme', theme); }, [theme]);
@@ -1157,7 +1167,7 @@ function App({ pages }) {
   const openScopePopover = () => {
     if (!scopeOpen) {
       scopeDraftTouchedRef.current = false;
-      setScopeDraft(scopeDraftFromView(view));
+      setScopeDraft(scopeDraftFromView(view, previousCompanies()));
     }
     scopePopoverOpenRef.current = true;
     setScopeOpen(true);
@@ -1206,7 +1216,7 @@ function App({ pages }) {
     scopePopoverOpenRef.current = false;
     setScopeRestoreNotice(null);
     setView(normalized);
-    setScopeDraft(scopeDraftFromView(normalized));
+    setScopeDraft(scopeDraftFromView(normalized, previousCompanies()));
     // Replace any earlier saved scope so a change never leaves incompatible
     // stored state behind.
     if (!writeStoredScope(browserSessionStorage(), normalized)) {
@@ -1391,6 +1401,7 @@ function App({ pages }) {
       onRetry={error && !error.requiresSignIn ? loadCompanies : undefined}
       meta={filterMeta}
       openSignal={filterOpenSignal}
+      previousCompanies={previousCompanies()}
     />
   ) : null;
 

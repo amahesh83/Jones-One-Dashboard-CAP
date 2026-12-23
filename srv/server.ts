@@ -6,11 +6,13 @@ import { logEvent } from '../load/events.ts';
 import { installCrashGuard } from './crash-guard.ts';
 import { discardOrphanLoads, expireUnclaimed, failInterruptedRuns, startSweeper } from '../load/run-now.ts';
 import { installQueryOptionGuard } from './query-options.ts';
+import { installNoStore } from './no-store.ts';
 import { startRetentionSweeper } from './diagnostics-retention.ts';
 
 (cds as any).on('bootstrap', () => {
   installAccess();
   installQueryOptionGuard();
+  installNoStore();
 });
 
 // Before the first request: with no enabled admin, make the named admins of `jod.admins` the first ones (decision 29).

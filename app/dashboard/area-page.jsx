@@ -1764,9 +1764,9 @@ function TrendNotDrawn({ status, company, onNavigate, reportTitle }) {
   return <WithheldTrend onNavigate={onNavigate} reportTitle={reportTitle} />;
 }
 
-// A chart drawn from the whole history must not say it shows the first page only.
+// Rows read from the whole history are not the area's first page, and the chart still draws one year of them.
 const trendFootnote = (meta, periods, source) => footnoteText(
-  periods.whole ? { ...meta, note: 'Complete history of the charted company' } : meta, 'Loaded', source);
+  periods.whole ? { ...meta, note: 'Read from the complete history of the charted company; one fiscal year on one basis is charted' } : meta, 'Loaded', source);
 
 function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRetry, onOpenRows }) {
   const format = useAreaFormat();

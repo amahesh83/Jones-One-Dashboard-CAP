@@ -65,10 +65,16 @@ CREATE VIEW <REF>.CTL_PO_COUNTS AS (
 -- TR_LINE_EXP: People counts every order created (B11), also one whose lines are all held, blocked, unreleased,
 -- left out by the ledger, or absent. The run keeps the months of the load's year.
 -- A table, not a view: the source copy is dropped later. It keeps the day of the copy and the day it was made apart.
+-- Scope rule: an order with a blank company code is left out. The load reads orders company by company (T001), so it can
+-- never hold one. In the FY2025 copy this leaves out 1 order (found 2026-12-23); every company is still matched exactly.
+-- Count them before creating the table, and record the number:
+--   SELECT COUNT(DISTINCT EBELN) FROM <SRC>.EKKO
+--   WHERE MANDT = '<CLIENT>' AND BSTYP = 'F' AND BEDAT LIKE '<YEAR>%' AND LENGTH(TRIM(BUKRS)) = 0;
 CREATE COLUMN TABLE <REF>.CTL_PEOPLE_ORDERS AS (
   SELECT BUKRS, SUBSTRING(BEDAT,1,6) AS PERIOD, COUNT(DISTINCT EBELN) AS H,
          TO_DATE('<COPIED>') AS COPIED_FROM_SAP_ON, CURRENT_DATE AS CREATED_ON
-  FROM <SRC>.EKKO WHERE MANDT = '<CLIENT>' AND BSTYP = 'F' GROUP BY BUKRS, SUBSTRING(BEDAT,1,6));
+  FROM <SRC>.EKKO WHERE MANDT = '<CLIENT>' AND BSTYP = 'F' AND LENGTH(TRIM(BUKRS)) > 0
+  GROUP BY BUKRS, SUBSTRING(BEDAT,1,6));
 -- map people_orders: company_code=BUKRS, period=PERIOD, po_headers=H
 
 -- allocation_accounts: per company, the EKKN account rows of the selected PO lines and how many of those lines have any

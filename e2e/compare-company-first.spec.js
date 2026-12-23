@@ -381,7 +381,7 @@ test('Compare single company shows profile, Add companies and neutral Allocation
   await expect(performance).toContainText('One company selected. Add companies to compare; no ranking is shown.');
   await expect(performance.getByRole('button', { name: 'Add companies' })).toBeVisible();
   await expect(performance.getByRole('button', { name: 'Open company details' })).toBeVisible();
-  await expect(performance.getByRole('button', { name: 'Open the Allocation report for the current company scope' })).toBeVisible();
+  await expect(performance.getByRole('button', { name: 'Open Allocation report for the current company scope' })).toBeVisible();
   await expect(performance).toContainText('Allocation opens the existing report; no cross-currency total is calculated here.');
   await expect(page.getByRole('region', { name: 'Financials', exact: true }).locator('.jo-rank')).toHaveCount(0);
   await expect(page.locator('.compare-page').getByText('Overdue: not published')).toHaveCount(0);
@@ -402,7 +402,7 @@ test('Compare single company shows profile, Add companies and neutral Allocation
   await expect(performance).toContainText('EUR 25.50 (No PO)');
 
   // Allocation opens the existing route (neutral link, no invented totals).
-  await performance.getByRole('button', { name: 'Open the Allocation report for the current company scope' }).click();
+  await performance.getByRole('button', { name: 'Open Allocation report for the current company scope' }).click();
   await expect(page.getByRole('heading', { name: 'Allocation', exact: true, level: 1 })).toBeVisible();
   await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toContain('#/report/allocation');
 

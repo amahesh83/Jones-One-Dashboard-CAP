@@ -63,7 +63,6 @@ async function paged(rows, run) {
 }
 
 test('read a few rows at a time, the file is the same as read at once: every row, once, in order', async () => {
-  process.stdout.write('TEST\n');
   const csv = await file('csv');
   assert.equal(csv.status, 200, String(csv.body));
   const whole = lines(csv.body);
@@ -79,7 +78,6 @@ test('read a few rows at a time, the file is the same as read at once: every row
 });
 
 test('the length of the file is stated, so a short one cannot pass for it', async () => {
-  process.stdout.write('TEST\n');
   for (const format of ['csv', 'xlsx']) {
     const { headers, bytes } = await file(format);
     assert.equal(headers.get('content-length'), String(bytes.length), format);
@@ -101,7 +99,6 @@ test('every exported table has keys to end the order of its file, and no order c
 });
 
 test('a download that breaks off is an error to the caller, and the export stays recorded', async (t) => {
-  process.stdout.write('TEST\n');
   const probe = join(tmpdir(), `jod-probe-${process.pid}`);
   const handle = await open(probe, 'w');
   const handles = Object.getPrototypeOf(handle);
@@ -128,7 +125,6 @@ test('a download that breaks off is an error to the caller, and the export stays
 });
 
 test('no temporary file is left, after a file is sent or after one is refused', async () => {
-  process.stdout.write('TEST\n');
   assert.equal((await file('csv')).status, 200);
   assert.deepEqual(await scratch(), []);
   // A row the export must not write, found after the file has been started.
@@ -166,14 +162,12 @@ async function closed(written, what) {
 }
 
 test('the file is closed after it is sent', async (t) => {
-  process.stdout.write('TEST\n');
   const { written } = await watchFiles(t);
   assert.equal((await file('csv')).status, 200);
   await closed(written, 'sent');
 });
 
 test('the file is closed when the person leaves while it is being made', async (t) => {
-  process.stdout.write('TEST\n');
   const gone = new AbortController();
   let release;
   const held = new Promise((done) => { release = done; });
@@ -191,7 +185,6 @@ test('the file is closed when the person leaves while it is being made', async (
 });
 
 test('the file is closed when the person leaves after it is made and before it is read', async (t) => {
-  process.stdout.write('TEST\n');
   const { handles, createReadStream, written } = await watchFiles(t);
   handles.createReadStream = function patched(options) {
     cds.context.http.res.destroy();
@@ -202,7 +195,6 @@ test('the file is closed when the person leaves after it is made and before it i
 });
 
 test('the file is closed when the export cannot be committed, and no file is sent', async (t) => {
-  process.stdout.write('TEST\n');
   const commit = db.commit;
   t.after(() => { db.commit = commit; });
   const { written } = await watchFiles(t, () => {
@@ -219,7 +211,6 @@ test('the file is closed when the export cannot be committed, and no file is sen
 });
 
 test('inside a $batch an export is refused, and the rest of the batch is answered', async () => {
-  process.stdout.write('TEST\n');
   const before = (await exports()).length;
   for (const format of ['csv', 'xlsx']) {
     const answer = await call('alice', 'invoiced/$batch', {
@@ -258,13 +249,11 @@ const narrow = () => call('alice',
 const rowCount = (csv) => Number(/^# row_count,(\d+)/m.exec(csv)[1]);
 
 test('CSV takes up to 500,000 rows and a workbook 5,000, and the router waits five minutes for the file', async () => {
-  process.stdout.write('TEST\n');
   assert.deepEqual(exportLimits, { csv: 500_000, xlsx: 5_000 });
   assert.match(await readFile(new URL('../mta.yaml', import.meta.url), 'utf8'), /forwardAuthToken: true\r?\n(\s+#.*\r?\n)?\s+timeout: 300000/);
 });
 
 test('each format is refused above its own limit', async (t) => {
-  process.stdout.write('TEST\n');
   const usual = exportLimits.csv;
   exportLimits.csv = 3;
   t.after(() => { exportLimits.csv = usual; });
@@ -277,7 +266,6 @@ test('each format is refused above its own limit', async (t) => {
 });
 
 test('only one large export is in hand at a time; small ones go on, and the next large one runs after it', async (t) => {
-  process.stdout.write('TEST\n');
   const most = rowCount((await narrow()).body);
   assert.ok(rowCount((await file('csv')).body) > most);
   let release;
@@ -311,7 +299,6 @@ test('only one large export is in hand at a time; small ones go on, and the next
 });
 
 test('a large export that fails leaves room for the next one', async () => {
-  process.stdout.write('TEST\n');
   await largeAbove(1, async () => {
     await db.run(cds.ql.UPDATE('jod.core.InvoiceLines').set({ currency_document: 'x' }).where({ load_id, line_key: 'P11' }));
     assert.equal((await file('csv')).status, 500);
@@ -323,7 +310,6 @@ test('a large export that fails leaves room for the next one', async () => {
 });
 
 test('for a person who has left, no more is read and no export is recorded', async (t) => {
-  process.stdout.write('TEST\n');
   const gone = new AbortController();
   let release;
   const held = new Promise((done) => { release = done; });
@@ -350,7 +336,6 @@ test('for a person who has left, no more is read and no export is recorded', asy
 });
 
 test('a large file is refused when a newer version was published while it was being made', async () => {
-  process.stdout.write('TEST\n');
   let published = false;
   const changing = Object.assign(Object.create(db), {
     run: async (query) => {
@@ -372,7 +357,6 @@ test('a large file is refused when a newer version was published while it was be
 });
 
 test('a file left by a process that stopped is removed, and nothing else', async () => {
-  process.stdout.write('TEST\n');
   const stale = `jod-export-${randomUUID()}.rows`;
   const left = join(tmpdir(), stale);
   const other = join(tmpdir(), `jod-export-${process.pid}.ts`);

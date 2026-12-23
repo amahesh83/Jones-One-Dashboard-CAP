@@ -43,7 +43,9 @@ project were not read (bounded method).
     caps CSV at 500,000 rows and XLSX at 5,000 (`422 TooManyRows`), runs one file over 5,000 rows at a time
     (`429 ExportBusy`), filters by the entity's `@jod.export.date` or
     `@jod.export.period`, withholds names for non-name roles, is audited before the file leaves,
-    and returns 409 on version change.
+    and returns 409 on version change. A person who leaves stops the build only if the connection to the
+    server closes. Behind the approuter it does not: the server is not told, so the build goes on, the export is
+    recorded, and the one large export is held until the file is done or the router's 5 minutes are over.
   - **S6 Query guards:** association traversal, expand/inline and unsupported ranking shapes are
     refused (400). Reads and exports leave audit rows.
 - **Authorization:** every data service has `@requires: 'DASH_Viewer'` unless noted. Role templates

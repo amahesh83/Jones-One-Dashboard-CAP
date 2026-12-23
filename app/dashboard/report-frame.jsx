@@ -132,7 +132,7 @@ const FRAME_STYLES = `
 .report-frame-explore { margin-top: var(--s5, 16px); padding: 18px 20px; min-width: 0; }
 .report-frame-explore h2 { margin: 0 0 10px; }
 .report-frame-explore-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
-.report-frame-explore-item { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
+.report-frame-explore-item { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 100%; height: auto; padding-block: 6px; text-align: left; white-space: normal; }
 .report-frame-explore-item small { color: var(--sub, var(--muted)); font-size: 11px; font-weight: 400; }
 .report-frame-drawer .drawer-body h3 { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: var(--s5) 0 var(--s3); }
 .report-frame-drawer .drawer-body h3:first-child { margin-top: 0; }

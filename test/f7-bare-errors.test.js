@@ -21,6 +21,8 @@ const ALLOWLIST = [
   ['po-ledger.ts', "'Load has no recognised source label'", 'control'],
   ['po-ledger.ts', "'PO ledger block size must be a positive whole number'", 'control'],
   ['po-ledger.ts', "'PO ledger load key is not plain'", 'control'],
+  // The caller's argument to the list-of-lines read, not a raw value.
+  ['po-ledger.ts', "'PO ledger: too many lines asked for at once'", 'control'],
   // Internal rational helper invariant: every divisor is validated nonzero before use.
   ['po-ledger.ts', "'Fraction needs a nonzero denominator'", 'programmer'],
 

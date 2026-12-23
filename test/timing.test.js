@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
-import { buildTiming } from '../srv/core-timing.ts';
+import { buildTiming, buildTimingFromLoad } from '../srv/core-timing.ts';
 import { coverageHints, publishTiming, stageTiming } from '../srv/timing-publish.ts';
 import { calculateInvoiceTiming, invoiceLag, isOverdue, parseTimingSettings } from '../srv/measures/timing.ts';
 
@@ -252,6 +252,84 @@ test('Timing staging accepts the stored rows whatever column order the database 
     const rows = await original(query, ...rest);
     return Array.isArray(rows) ? reversed(rows) : rows;
   };
-  const staged = await stageTiming(db, load_id, { coverage: [...built.coverage].reverse(), groups: [...built.groups].reverse() });
+  const staged = await stageTiming(db, load_id,
+    { coverage: [...built.coverage].reverse(), groups: [...built.groups].reverse(), pairs: [...built.pairs].reverse() });
   assert.equal(staged.status, 'checked');
+});
+
+// A load whose purchase order history is written here: one company with two currencies, a second company, a return item,
+// a reversed invoice, an invoice with no receipt, one with two receipts, and dates on both sides of the year.
+async function historyLoad(t) {
+  const model = await cds.load(['db', 'srv']);
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  db.model = cds.compile.for.nodejs(model);
+  t.after(() => db.disconnect());
+  const load_id = await loadSynthetic(db, 'invoiced');
+  const [load] = await db.run(cds.ql.SELECT.from('jod.raw.Loads').where({ load_id }));
+  const base = { load_id, source: load.source, MANDT: load.client };
+  for (const table of ['EKKO', 'EKPO', 'EKBE']) await db.run(cds.ql.DELETE.from(`jod.raw.${table}`).where({ load_id }));
+  const orders = [['4500000001', 'S001', 'EUR'], ['4500000002', 'S001', 'USD'], ['4500000003', 'S001', 'EUR'],
+    ['4500000004', 'S001', 'EUR'], ['4500000005', 'S001', 'EUR'], ['4500000006', 'S002', 'GBP']];
+  await db.run(cds.ql.INSERT.into('jod.raw.EKKO').entries(orders.map(([EBELN, BUKRS, WAERS]) => ({ ...base, EBELN, BUKRS, WAERS }))));
+  await db.run(cds.ql.INSERT.into('jod.raw.EKPO').entries(orders.map(([EBELN]) =>
+    ({ ...base, EBELN, EBELP: '00010', RETPO: EBELN === '4500000003' ? 'X' : '' }))));
+  let line = 0;
+  const event = (EBELN, VGABE, SHKZG, BUDAT) => ({ ...base, EBELN, EBELP: '00010', ZEKKN: '00', VGABE, GJAHR: BUDAT.slice(0, 4),
+    BELNR: String(5_000_000_000 + (line += 1)), BUZEI: '000001', SHKZG, BUDAT });
+  await db.run(cds.ql.INSERT.into('jod.raw.EKBE').entries([
+    event('4500000001', '1', 'S', '20260110'), event('4500000001', '2', 'S', '20260115'), event('4500000001', '2', 'H', '20260120'),
+    event('4500000002', '1', 'S', '20260220'), event('4500000002', '2', 'S', '20260215'),
+    event('4500000003', '1', 'H', '20260301'), event('4500000003', '2', 'H', '20260305'),
+    event('4500000004', '2', 'S', '20260401'),
+    event('4500000005', '1', 'S', '20260501'), event('4500000005', '1', 'S', '20260502'), event('4500000005', '2', 'S', '20260510'),
+    event('4500000006', '1', 'S', '20251228'), event('4500000006', '2', 'S', '20260102'), event('4500000006', '2', 'S', '20270102'),
+  ]));
+  const source = [{ company_code: 'S001', invoices: 4, ambiguous: 1 }, { company_code: 'S002', invoices: 1, ambiguous: 0 }];
+  return { db, load_id, built: await buildTimingFromLoad(db, load_id, '2026', source) };
+}
+
+const pairRows = (db, load_id) => db.run(cds.ql.SELECT.from('jod.core.TimingPairs').where({ load_id })
+  .orderBy('company_code', 'document_key'));
+
+test('Timing stores one row per invoice and receipt pair, and the rows add up to the published figures', async (t) => {
+  const { db, load_id, built } = await historyLoad(t);
+  const rows = await pairRows(db, load_id);
+  assert.deepEqual(rows.map((row) => [row.company_code, row.document_key, row.received_date, row.invoice_date, row.days]), [
+    ['S001', '4500000001', '2026-01-10', '2026-01-15', 5],
+    ['S001', '4500000002', '2026-02-20', '2026-02-15', -5],
+    ['S001', '4500000004', null, '2026-04-01', null],
+    ['S002', '4500000006', '2025-12-28', '2026-01-02', 5],
+  ]);
+  assert.deepEqual(rows.map((row) => [row.line_key, row.account_key, row.fiscal_year, row.document_item]),
+    rows.map(() => ['00010', '00', '2026', '000001']));
+  assert.ok(rows.every((row) => /^5\d{9}$/.test(row.document_number)));
+  const staged = await stageTiming(db, load_id, built);
+  assert.equal(staged.status, 'checked');
+  await publishTiming(db, staged.version);
+  const groups = await db.run(cds.ql.SELECT.from('jod.mart.TimingGroups').orderBy('company_code'));
+  const coverage = await db.run(cds.ql.SELECT.from('jod.mart.TimingCoverage').orderBy('company_code'));
+  for (const group of groups.filter((row) => ['S001', 'S002'].includes(row.company_code))) {
+    const own = rows.filter((row) => row.company_code === group.company_code);
+    const again = calculateInvoiceTiming(own.map((row) => [row.received_date, row.invoice_date]), Number(group.ambiguous_invoices));
+    assert.deepEqual([again.measured, again.unknown, again.exception_count, Number(again.median_days)],
+      [Number(group.measured), Number(group.unknown), Number(group.exception_count), Number(group.median_days)]);
+    assert.equal(Number(coverage.find((row) => row.company_code === group.company_code).pair_rows), own.length);
+  }
+
+  // A version published without the rows (every one before this table) reads as it did.
+  await db.run(cds.ql.DELETE.from('jod.core.TimingPairs').where({ load_id }));
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.mart.TimingGroups').orderBy('company_code')), groups);
+  assert.deepEqual(await db.run(cds.ql.SELECT.from('jod.mart.TimingCoverage').orderBy('company_code')), coverage);
+});
+
+test('Timing is not staged when a stored pair is missing or changed', async (t) => {
+  for (const [spoil, message] of [
+    [(db, where) => db.run(cds.ql.DELETE.from('jod.core.TimingPairs').where(where)), /3 stored rows, 4 calculated rows/],
+    [(db, where) => db.run(cds.ql.UPDATE('jod.core.TimingPairs').set({ days: 6 }).where(where)), /pairs differ .* company S001/],
+    [(db, where) => db.run(cds.ql.UPDATE('jod.core.TimingPairs').set({ received_date: '2026-01-09' }).where(where)), /pairs differ .* company S001/],
+  ]) {
+    const { db, load_id, built } = await historyLoad(t);
+    await spoil(db, { load_id, document_key: '4500000001' });
+    await assert.rejects(stageTiming(db, load_id, built), message);
+  }
 });

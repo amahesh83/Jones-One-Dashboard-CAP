@@ -11,13 +11,16 @@ import { SUPPLIER_CLASSES } from '../srv/measures/supplier-classes.ts';
 import { startServer } from './server.js';
 
 const viewer = { roles: ['DASH_Viewer'] };
-const { db, call, stop } = await startServer({ alice: viewer, bob: viewer, carol: viewer });
+const { db, call, stop } = await startServer({ alice: viewer, bob: viewer, carol: viewer, dave: viewer, erin: viewer });
 after(stop);
 const { SELECT, INSERT, UPDATE } = cds.ql;
 const grant = (user_id, ...codes) => db.run(INSERT.into('jod.access.UserCompanies')
   .entries(codes.map((company_code) => ({ user_id, company_code }))));
 await grant('alice', 'S001');
 await grant('bob', 'S001', 'S002', 'S003');
+// Z999 is in no load.
+await grant('dave', 'S003', 'Z999');
+await grant('erin', 'Z999');
 
 const get = (user, path) => call(user, `invoiced/${path}`);
 const summary = (user, args) => get(user, `summary(${args})`);
@@ -242,6 +245,44 @@ test('a company with invoices left out of the build is not reported as no activi
     assert.deepEqual((await summary('bob', "companies='all'")).body.no_activity, ['S003']);
   } finally {
     await db.run(cds.ql.DELETE.from('jod.core.InvoiceNotes').where({ load_id, company_code: 'S003' }));
+    await record({ plan: header.plan, state: header.state });
+  }
+});
+
+// AUD-18: chosen on its own, a company with no invoices still read as "not published". It stays 424, as there are no
+// figures, and the refusal names the companies that pass the same rule. No other company is ever named.
+test('the refusal names chosen companies with no invoices, and no company that is not proven or not visible', async () => {
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: 1 }));
+  const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id }));
+  const record = (change) => db.run(cds.ql.UPDATE('jod.load.LoadHeader').set(change).where({ load_id }));
+  const refused = async (user, path) => {
+    const { status, body } = await get(user, path);
+    return [status, body.error.code, body.error['@jod.no_activity']];
+  };
+  const unnamed = [424, 'SourceNotPublished', undefined];
+  try {
+    await record({ plan: 'loader', state: 'complete' });
+    for (const path of ["summary(companies='S003')", "headline(companies='S003')",
+      "supplierSpend(companies='S003',expected_version=1)", 'Lines?companies=S003', 'Lines/$count?companies=S003']) {
+      assert.deepEqual(await refused('bob', path), [424, 'SourceNotPublished', ['S003']], path);
+    }
+    // Beside one that was not loaded, only the one with no invoices is named; alone, the other is not.
+    assert.deepEqual(await refused('dave', "summary(companies='all')"), [424, 'SourceNotPublished', ['S003']]);
+    assert.deepEqual(await refused('dave', "summary(companies='Z999')"), unnamed);
+    // A company the caller does not hold: not named for "all", and asking for it says nothing about it.
+    assert.deepEqual(await refused('erin', "summary(companies='all')"), unnamed);
+    assert.deepEqual(await refused('erin', "summary(companies='S003')"), [403, '403', undefined]);
+    // Invoices left out by the build, or a load that did not complete: no claim.
+    const note = { load_id, company_code: 'S003', kind: 'excluded', reason: 'left out by a check', items: 1 };
+    await db.run(INSERT.into('jod.core.InvoiceNotes').entries(note));
+    try {
+      assert.deepEqual(await refused('bob', "summary(companies='S003')"), unnamed);
+    } finally {
+      await db.run(cds.ql.DELETE.from('jod.core.InvoiceNotes').where({ load_id, company_code: 'S003' }));
+    }
+    await record({ state: 'loading' });
+    assert.deepEqual(await refused('bob', "summary(companies='S003')"), unnamed);
+  } finally {
     await record({ plan: header.plan, state: header.state });
   }
 });

@@ -3,8 +3,9 @@
 import cds from '@sap/cds';
 import { heldCompanies } from './access.ts';
 
-export function refuse(status: number, message: string, code = String(status)): never {
-  throw Object.assign(new Error(message), { status, statusCode: status, code });
+// `annotations` are '@...' properties: the only extra ones an OData error body carries.
+export function refuse(status: number, message: string, code = String(status), annotations: object = {}): never {
+  throw Object.assign(new Error(message), { status, statusCode: status, code }, annotations);
 }
 
 // Read from the table on every request, so removing access takes effect at once. A super admin (decision 29) also

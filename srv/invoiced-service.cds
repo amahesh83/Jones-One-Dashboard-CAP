@@ -23,6 +23,7 @@ service InvoicedService {
     covered_from  : Date;
     covered_to    : Date;
     not_published : many String; // chosen companies the live version does not hold
+    // When none of the chosen companies is held, the 424 names them instead: error['@jod.no_activity'].
     no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     totals        : many Total;
   }

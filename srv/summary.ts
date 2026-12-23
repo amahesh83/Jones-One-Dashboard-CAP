@@ -45,11 +45,13 @@ async function leftOutSaved(db: any, measure: string, load_id: string): Promise<
   return Boolean(staged);
 }
 
-// The live version of a measure, and which of the chosen companies it holds. None of them: nothing is published.
+// The live version of a measure, and which of the chosen companies it holds. None of them: nothing is published,
+// and the refusal names those of them that are known to have no activity, when there are any (AUD-18).
 export async function liveVersion(db: any, companies: string[], measure = 'invoiced'): Promise<Live> {
   const { SELECT } = (cds as any).ql;
   const name = measure[0].toUpperCase() + measure.slice(1);
-  const notPublished = () => refuse(424, `${name} has not been published for this selection`, 'SourceNotPublished');
+  const notPublished = (noActivity: string[] = []) => refuse(424, `${name} has not been published for this selection`,
+    'SourceNotPublished', noActivity.length ? { '@jod.no_activity': noActivity } : {});
   const version = await activeVersion(db, measure);
   if (version === null) return notPublished();
   const key = { measure, version };
@@ -58,12 +60,11 @@ export async function liveVersion(db: any, companies: string[], measure = 'invoi
     .where({ ...key, company_code: { in: companies } }));
   const found = new Set(held.map((r: any) => r.company_code));
   const published = companies.filter((code) => found.has(code));
-  if (!published.length) return notPublished();
   const missing = companies.filter((code) => !found.has(code));
-  // Named beside `missing`, not taken out of it: the screens count any other company as reporting, and this zero is
-  // not yet checked against SAP (AUD-18).
+  // Named beside `missing`, not taken out of it: the screens count any other company as reporting (AUD-18).
   const noActivity = missing.length && await leftOutSaved(db, measure, batch.load_id)
     ? await quietCompanies(db, batch.load_id, missing) : [];
+  if (!published.length) return notPublished(noActivity);
   return { version, load_id: batch.load_id, published, missing, noActivity };
 }
 

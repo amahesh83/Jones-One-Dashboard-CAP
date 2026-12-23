@@ -1,25 +1,38 @@
-// Load test for AUD-24: several people at once, each in their own browser session, going round Home, Invoiced
-// and Compare. It makes the requests the screens make, because it drives the screens. Each person has chosen all
-// their companies, which is the heaviest choice, and opens Home afresh at the start of every round.
+// Load test for AUD-24: several browser sessions at once, going round Home, Invoiced and Compare. It makes the
+// requests the screens make, because it drives the screens. Each session has chosen all companies, which is the
+// heaviest choice, and opens Home afresh at the start of every round.
 //
 // Local, synthetic data:  node e2e/server.js        then, in a second terminal:  node scripts/load-test.js
 // A deployed app, only in a test window the owner has agreed:
 //   node scripts/load-test.js --base https://<router> --agreed-window --app jod-srv,<router app>
 // There a browser window opens for the tester to sign in. The session stays in memory and is never written
-// to disk or printed. Every simulated person uses that one sign-in, and every read leaves an audit record.
+// to disk or printed. Every read leaves an audit record.
+//
+// Every session uses that one sign-in, so a result is "20 sessions of one user", never "20 users". It hides:
+//   - twenty separate sign-ins, sessions and tokens in the router;
+//   - checking twenty different tokens (CAP remembers one it has checked);
+//   - different companies and roles, so twenty different questions to the database instead of the same one;
+//   - twenty names in the audit trail.
+// All the browsers run on one computer, so a slow one can look like a slow app.
 /* global setTimeout, setInterval, clearInterval */
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
-export const LIMITS = { slowMs: 5000, memoryPercent: 80, windowMs: 60_000 }; // stop the test
+export const LIMITS = { slowMs: 5000, memoryPercent: 80, windowMs: 60_000, checkMs: 15_000, cfMs: 10_000 };
 export const PASS = { p95Ms: 3000 };
 export const PAGES = ['/', '/#/report/invoiced', '/#/compare'];
 // The screen keeps the chosen companies here (app/dashboard/scope-storage.js). Without a choice it reads no figures.
 export const SCOPE = ['jod-scope-v1', JSON.stringify({ companies: 'all', from: '', to: '', currency: 'company' })];
 
-// 424 is the app saying a figure is not published: an answer, not a fault. Everything else from 400 up is one.
-export const isFailure = (status) => status >= 400 && status !== 424;
+// 424 is the app saying a figure is not published: an answer. Otherwise only data is one: a redirect is a fault,
+// and so is a web page, which is how the router answers a lapsed sign-in (with status 200).
+export const isFailure = (status, type = '') => status !== 424
+  && (!((status >= 200 && status < 300) || status === 304) || type.includes('text/html'));
+
+// What may be printed: where a request went without the brackets and the query, which hold company codes.
+export const where = (url) => new URL(url).pathname.split(/\(|%28/)[0];
+export const plain = (error) => String(error?.message ?? error).split('\n')[0].replace(/https?:\/\/\S+/g, '(address)');
 
 export function percentile(values, p) {
   if (!values.length) return 0;
@@ -49,16 +62,45 @@ export function readAppStats(text) {
     }));
 }
 
+export const cfApp = async (app, command = ['cf'], timeoutMs = LIMITS.cfMs) =>
+  (await promisify(execFile)(command[0], [...command.slice(1), 'app', app], { timeout: timeoutMs })).stdout;
+
+// Watches the apps for the whole run against one baseline, so that a restart between two steps is seen too.
+export function createMonitor(apps, read = cfApp) {
+  const state = { memoryPercent: 0, restarted: false, peakMb: {}, since: null };
+  const check = async () => {
+    const instances = [];
+    for (const app of apps) {
+      const found = readAppStats(await read(app));
+      if (!found.length) throw new Error(`no instance of ${app} in the answer`);
+      instances.push(...found.map((instance) => ({ ...instance, app })));
+    }
+    if (!instances.length) return;
+    state.memoryPercent = Math.max(...instances.map((instance) => instance.memoryPercent));
+    for (const { app, memoryMb } of instances) state.peakMb[app] = Math.max(state.peakMb[app] ?? 0, memoryMb);
+    const since = instances.map((instance) => instance.since).join();
+    state.since ??= since;
+    state.restarted ||= state.since !== since || instances.some((instance) => instance.state !== 'running');
+  };
+  return { state, check };
+}
+
 export const isLocal = (base) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(base).hostname);
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const seconds = (ms) => `${(ms / 1000).toFixed(2)} s`;
 
+// Waits, but not past a stop.
+async function pause(run, ms) {
+  const end = Date.now() + ms;
+  while (!run.stopped && Date.now() < end) await sleep(Math.min(100, end - Date.now()));
+}
+
 // Waits until the page has had no data request in flight for half a second.
-async function settle(state, limitMs = 30_000) {
+async function settle(run, state, limitMs = 30_000) {
   const end = Date.now() + limitMs;
   let quietSince = Date.now();
-  while (Date.now() < end) {
+  while (!run.stopped && Date.now() < end) {
     await sleep(100);
     if (state.pending) quietSince = Date.now();
     else if (Date.now() - quietSince >= 500) return true;
@@ -67,7 +109,7 @@ async function settle(state, limitMs = 30_000) {
 }
 
 function watch(page, run) {
-  const state = { pending: 0 };
+  const state = { pending: 0, asked: 0 };
   const started = new Map();
   const data = (request) => request.url().includes('/odata/');
   const done = (request) => {
@@ -80,96 +122,107 @@ function watch(page, run) {
   page.on('request', (request) => {
     if (!data(request)) return;
     state.pending += 1;
+    state.asked += 1;
     started.set(request, Date.now());
   });
   page.on('requestfinished', async (request) => {
     const at = done(request);
     if (!at) return;
     const ms = Date.now() - at;
-    const status = (await request.response())?.status() ?? 0;
+    const response = await request.response().catch(() => null);
+    if (run.stopped) return;
+    const status = response?.status() ?? 0;
+    const type = response?.headers()['content-type'] ?? '';
     run.samples.push({ at: Date.now(), ms });
     if (status === 424) run.notPublished += 1;
-    // The path only: a query string holds company codes and search words.
-    if (isFailure(status)) run.failures.push(`${status} ${new URL(request.url()).pathname}`);
+    if (isFailure(status, type)) run.fail(`${status}${type.includes('text/html') ? ' web page' : ''} ${where(request.url())}`);
   });
   page.on('requestfailed', (request) => {
     if (done(request) && request.failure()?.errorText !== 'net::ERR_ABORTED') {
-      run.failures.push(`${request.failure()?.errorText} ${new URL(request.url()).pathname}`);
+      run.fail(`${request.failure()?.errorText} ${where(request.url())}`);
     }
   });
   return state;
 }
 
 async function person(browser, options, run, delayMs) {
-  await sleep(delayMs);
-  const context = await browser.newContext(options.session);
+  await pause(run, delayMs);
+  if (run.stopped) return;
+  let context;
   try {
+    context = await browser.newContext(options.session);
+    run.open.add(context);
     await context.addInitScript(([key, value]) => globalThis.sessionStorage.setItem(key, value), SCOPE);
     const page = await context.newPage();
     const state = watch(page, run);
     while (!run.stopped && Date.now() < run.deadline) {
-      for (const path of PAGES) {
+      for (const path of options.pages ?? PAGES) {
         if (run.stopped || Date.now() >= run.deadline) break;
         const from = Date.now();
+        const asked = state.asked;
         await page.goto(new URL(path, options.base).href);
-        if (!(await settle(state))) run.failures.push(`no answer within 30 s on ${path}`);
+        if (!(await settle(run, state))) run.fail(`no answer within 30 s on ${path}`);
+        else if (state.asked === asked) run.fail(`no data was asked for on ${path}`);
         run.visits.push(Date.now() - from);
-        await sleep(options.thinkMs * (0.5 + Math.random()));
+        await pause(run, options.thinkMs * (0.5 + Math.random()));
       }
     }
   } catch (error) {
-    run.failures.push(String(error.message).split('\n')[0]);
+    run.fail(plain(error)); // after a stop this is only the session being closed, and is not counted
   } finally {
-    await context.close();
+    run.open.delete(context);
+    await context?.close().catch(() => {});
   }
 }
 
-async function step(browser, users, options) {
-  const run = { samples: [], failures: [], visits: [], notPublished: 0, peakMb: {}, stopped: null, since: null };
+export async function step(browser, users, options) {
+  const run = { samples: [], failures: [], visits: [], notPublished: 0, stopped: null, open: new Set() };
+  const { monitor } = options;
+  // A stop closes every session at once, so that no further request goes out.
+  const stop = (reason) => {
+    if (!reason || run.stopped) return;
+    run.stopped = reason;
+    for (const context of run.open) context.close().catch(() => {});
+  };
+  const judge = () => stop(stopReason({ samples: run.samples, failures: run.failures, ...monitor.state }, Date.now()));
+  run.fail = (message) => {
+    if (run.stopped) return;
+    run.failures.push(message);
+    judge();
+  };
+  // Not watching is not passing: a check that fails or runs out of time stops the test.
+  let checking = null;
+  const check = () => {
+    checking ??= monitor.check().then(judge, (error) => stop(`cannot check the app: ${plain(error)}`))
+      .finally(() => { checking = null; });
+    return checking;
+  };
   const from = Date.now();
   run.deadline = from + options.stepMs;
-  let memoryPercent = 0;
-  let restarted = false;
-  let checking = false;
-  let lastCheck = 0;
-  const timer = setInterval(async () => {
-    run.stopped ??= stopReason({ samples: run.samples, failures: run.failures, memoryPercent, restarted }, Date.now());
-    if (!options.apps.length || checking || Date.now() - lastCheck < 15_000) return;
-    checking = true;
+  let lastCheck = from;
+  const timer = setInterval(() => {
+    judge();
+    if (Date.now() - lastCheck < LIMITS.checkMs) return;
     lastCheck = Date.now();
-    try {
-      const instances = [];
-      for (const app of options.apps) {
-        const found = readAppStats((await promisify(execFile)('cf', ['app', app])).stdout);
-        if (!found.length) throw new Error(`no instance of ${app} in the answer`);
-        instances.push(...found.map((instance) => ({ ...instance, app })));
-      }
-      memoryPercent = Math.max(...instances.map((instance) => instance.memoryPercent));
-      for (const { app, memoryMb } of instances) run.peakMb[app] = Math.max(run.peakMb[app] ?? 0, memoryMb);
-      const since = instances.map((instance) => instance.since).join();
-      run.since ??= since;
-      restarted = run.since !== since || instances.some((instance) => instance.state !== 'running');
-    } catch (error) {
-      run.failures.push(`cannot read the app's state: ${String(error.message).split('\n')[0]}`); // not watching is not passing
-    }
-    checking = false;
-  }, 1000);
+    check();
+  }, 500);
   const stagger = Math.min(options.thinkMs, options.stepMs / 4) / users;
   await Promise.all(Array.from({ length: users }, (_, index) => person(browser, options, run, index * stagger)));
   clearInterval(timer);
-  run.stopped ??= stopReason({ samples: run.samples, failures: run.failures, memoryPercent, restarted }, Date.now());
+  await checking;
+  await check(); // once more, so that the last moments of the step are checked too
   const times = run.samples.map((sample) => sample.ms);
   // A screen that reads no figures would pass any test, so a run without them does not count.
-  if (!run.stopped && !times.length) run.stopped = 'no data request was made';
+  if (users && !times.length) stop('no data request was made');
   const summary = {
     users, visits: run.visits.length, requests: times.length, perSecond: Number((times.length / ((Date.now() - from) / 1000)).toFixed(1)),
     p50: percentile(times, 50), p95: percentile(times, 95), slowest: percentile(times, 100), screen95: percentile(run.visits, 95),
     notPublished: run.notPublished, failures: run.failures.length, stopped: run.stopped,
   };
-  console.log(`${users} user(s): ${summary.visits} screens, ${summary.requests} requests (${summary.perSecond}/s), `
+  console.log(`${users} session(s) of one user: ${summary.visits} screens, ${summary.requests} requests (${summary.perSecond}/s), `
     + `50% under ${seconds(summary.p50)}, 95% under ${seconds(summary.p95)}, slowest ${seconds(summary.slowest)}, `
     + `screens 95% under ${seconds(summary.screen95)}, not published ${summary.notPublished}, failed ${summary.failures}`
-    + `${Object.entries(run.peakMb).map(([app, mb]) => `, ${app} peak ${mb} MB`).join('')}`
+    + `${Object.entries(monitor.state.peakMb).map(([app, mb]) => `, ${app} peak ${mb} MB`).join('')}`
     + `${summary.stopped ? `. STOPPED: ${summary.stopped}` : ''}`);
   return summary;
 }
@@ -194,6 +247,12 @@ async function main() {
   const apps = (values.app ?? '').split(',').filter(Boolean);
   if (!local && !apps.length) throw new Error('Give --app, the Cloud Foundry apps to watch for memory and restarts, comma separated');
 
+  // Read before the first step: this is the state every later check is compared with.
+  const monitor = createMonitor(local ? [] : apps);
+  await monitor.check();
+  const already = stopReason({ samples: [], failures: [], ...monitor.state }, Date.now());
+  if (already) throw new Error(`Not started: ${already}`);
+
   const { chromium } = await import('playwright');
   const browser = await chromium.launch();
   try {
@@ -211,12 +270,12 @@ async function main() {
     }
     const results = [];
     for (const users of steps) {
-      results.push(await step(browser, users, { base: values.base, apps, stepMs, thinkMs, session }));
+      results.push(await step(browser, users, { base: values.base, monitor, stepMs, thinkMs, session }));
       if (results.at(-1).stopped) break;
     }
     const last = results.at(-1);
     const passed = results.length === steps.length && !last.stopped && last.p95 < PASS.p95Ms;
-    console.log(passed ? `PASS: ${last.users} user(s), no failures, 95% of responses under ${PASS.p95Ms / 1000} s` : 'NOT PASSED');
+    console.log(passed ? `PASS: ${last.users} session(s) of one user, no failures, 95% of responses under ${PASS.p95Ms / 1000} s` : 'NOT PASSED');
     process.exitCode = passed ? 0 : 1;
   } finally {
     await browser.close();

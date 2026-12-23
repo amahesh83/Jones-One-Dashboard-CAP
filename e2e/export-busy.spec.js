@@ -49,6 +49,23 @@ test('closing the dialog while the file is made keeps preparing it, and it is st
   expect((await download).suggestedFilename()).toMatch(/^jod_invoiced_v\d+\.csv$/);
 });
 
+test('a busy answer that arrives after the dialog was closed is said on the page, on whichever tab is open', async ({ page }) => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route(/\/odata\/v4\/invoiced\/exportLines/, async (route) => {
+    await held;
+    await route.fulfill(busy);
+  });
+  const dialog = await openInvoicedExport(page);
+  await dialog.getByRole('button', { name: 'Download CSV' }).click();
+  await dialog.getByRole('button', { name: 'Close and keep preparing' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  release();
+  await expect(page.getByRole('status').filter({ hasText: BUSY })).toBeVisible();
+  await expect(page.locator('.report-state-panel[data-state="error"]')).toHaveCount(0);
+});
+
 test('a report page says it is preparing the file, holds that button only, and keeps its figures when the server is busy', async ({ page }) => {
   await installAcceptanceRoutes(page);
   let release;

@@ -52,6 +52,8 @@ export function ExportDialog({
   initialFormat = 'csv',
   onDownload,
   onError,
+  // The server refused as busy after the dialog was closed, so the page has to say it.
+  onBusyAfterClose,
   onClose,
 }) {
   const controllerRef = useRef(null);
@@ -89,7 +91,7 @@ export function ExportDialog({
     } catch (error) {
       if (controller.signal.aborted || error?.name === 'AbortError') return;
       if (!mountedRef.current) {
-        if (keptRef.current && !isExportBusy(error)) onError?.(error);
+        if (keptRef.current) (isExportBusy(error) ? onBusyAfterClose : onError)?.(error);
         return;
       }
       // Another large export is in hand: the dialog stays, says so, and the person can try again.

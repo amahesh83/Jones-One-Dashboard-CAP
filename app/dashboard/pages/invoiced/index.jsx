@@ -1,5 +1,6 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { ExportDialog } from '../../export-dialog.jsx';
+import { EXPORT_BUSY_TEXT } from '../../export-limits.js';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, parseCount, sanitizeFilters } from '../../report-rows.js';
@@ -792,13 +793,14 @@ function RowDrawer({ row, onClose, basis = null, valueState = 'ready', partialRe
 }
 
 function Export({
-  view, version, onError, activeBasis = null, coverageNote, unpublishedCompanies, isoCurrencies,
+  view, version, onError, onBusy, activeBasis = null, coverageNote, unpublishedCompanies, isoCurrencies,
   appliedFilters, exclusions, rowCount,
 }) {
   const [openFormat, setOpenFormat] = useState(null);
 
   async function download(format, signal) {
     onError(null);
+    onBusy(false);
     const response = await fetch(`${SERVICE}exportLines(companies=${text(view.companies)},format='${format}',`
       + `expected_version=${version}${dated(view)})`, { signal });
     if (!response.ok) {
@@ -847,6 +849,7 @@ function Export({
           initialFormat={openFormat}
           onDownload={download}
           onError={onError}
+          onBusyAfterClose={() => onBusy(true)}
           onClose={() => setOpenFormat(null)}
         />
       )}
@@ -858,6 +861,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const preferences = useReportNumberPreferences();
   const [card, setCard] = useState(null);
   const [error, setError] = useState(null);
+  // Held here so it shows whichever tab is open when the refusal arrives.
+  const [exportBusy, setExportBusy] = useState(false);
   const [run, setRun] = useState(0);
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [slice, setSlice] = useState(() => sliceFromRoute(routeSlice));
@@ -1292,6 +1297,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           view={view}
           version={card.version}
           onError={setError}
+          onBusy={setExportBusy}
           activeBasis={activeBasis}
           coverageNote={exportCoverageNote}
           unpublishedCompanies={notPublished}
@@ -1358,7 +1364,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         question="Which invoices came through without a PO?"
         explanation="Includes PO, non-PO and unresolved origins; PO and No PO stay separate. Document and local currencies are kept separate and never converted or combined. Choosing Document currency in filters limits totals, chart, supplier classes and row columns to the Document basis; exports still contain both bases."
         coverage={coverage}
-        scopeBar={<AppliedScope view={view} activeBasis={activeBasis} />}
+        scopeBar={(
+          <>
+            <AppliedScope view={view} activeBasis={activeBasis} />
+            {exportBusy && <p className="export-run-status" role="status">{EXPORT_BUSY_TEXT}</p>}
+          </>
+        )}
         tab={tab}
         onTabChange={changeTab}
         slice={frameSlice}

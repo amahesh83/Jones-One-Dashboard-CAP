@@ -22,6 +22,31 @@ export function recordQuery(db: any, user_id: string, subject: string, filter: s
   return add(db, { user_id, action: 'query', subject, filter: filter.slice(0, 2000) });
 }
 
+// A read through OData (AUD-37). What a person filtered on (document numbers, names, key values) must not be kept, so
+// the row holds the entity, the scope (companies and version), and the names of the other options and of the filtered
+// fields. No hash of the request either: a short value such as a document number can be found again from one.
+// `url` is the request as received, still encoded: an `&` inside a value must not make a piece of it look like a name.
+const SCOPE: Record<string, RegExp> = { companies: /^(all|[A-Za-z0-9]{1,4}(,[A-Za-z0-9]{1,4})*)$/, expected_version: /^\d{1,9}$/ };
+const NAME = /^\$?[A-Za-z_]{1,30}$/;
+
+export function recordRead(db: any, user_id: string, subject: string, url: string, fields: string[]): Promise<void> {
+  const at = url.indexOf('?');
+  const path = at < 0 ? url : url.slice(0, at);
+  // Only the first name of the path: keys can follow it in brackets or as further segments.
+  const entity = /^\/[A-Za-z_]*/.exec(path)?.[0] ?? '/';
+  const rest = path.slice(entity.length);
+  const shown = rest === '' || rest === '/$count' ? rest : '/…';
+  const options = (at < 0 ? '' : url.slice(at + 1)).split('&').filter(Boolean).map((option) => {
+    const text = decodeURIComponent(option);
+    const [name, ...value] = text.split('=');
+    if (!NAME.test(name)) return '?';
+    return SCOPE[name]?.test(value.join('=')) ? text : name;
+  });
+  if (fields.length) options.push(`fields:${[...new Set(fields)].sort().join(',')}`);
+  const filter = `${entity}${shown}${options.length ? `?${options.join('&')}` : ''}`.slice(0, 2000);
+  return add(db, { user_id, action: 'query', subject, filter });
+}
+
 export function recordExport(
   db: any, user_id: string, subject: string, filter: Record<string, unknown>, row_count: number, version: number,
 ): Promise<void> {

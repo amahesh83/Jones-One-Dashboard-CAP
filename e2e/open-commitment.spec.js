@@ -361,10 +361,15 @@ test('the address keeps the tab and selection, and a reload restores them', asyn
   await mockOpenCommitment(page, { groups: createGroups(3) });
   await openReport(page);
   const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  // The click reads the slice with its category, which the address does not keep. That read is answered before the
+  // reload's own read is listened for, or it could be taken for it.
+  const filtered = () => page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && filterOf(response) !== null);
+  const clicked = filtered();
   await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, category PO/ }).click();
+  await clicked;
   await expect.poll(() => address(page)).toBe('#/report/open-commitment/rows?slice=company=S001;basis=DOCUMENT;currency=BHD');
 
-  const reread = page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && filterOf(response) !== null);
+  const reread = filtered();
   await page.reload();
   expect(filterOf(await reread)).toBe("company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'BHD'");
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');

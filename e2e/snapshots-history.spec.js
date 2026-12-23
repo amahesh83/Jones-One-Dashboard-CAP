@@ -60,7 +60,7 @@ test('shows global publication summary and only loads history for the selected m
   await expect(panel.getByText(/Dashboard company and posting-date selections do not filter/)).toBeVisible();
   await expect(panel.getByText(/not SAP or Finance certification/)).toBeVisible();
   await expect(panel.getByText(/group names, not amounts/)).toBeVisible();
-  await expect(panel.getByRole('row', { name: /invoiced 7 6 10 Dec 2026, 08:15 UTC Recovery target available \(2\) View versions for invoiced/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /invoiced 7 6 10 Dec 2026, 08:15 Recovery target available \(2\) View versions for invoiced/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /paid 2 Not available Not available No earlier version View versions for paid/ })).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Previous' })).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Eligibility' })).toBeVisible();
@@ -72,8 +72,8 @@ test('shows global publication summary and only loads history for the selected m
   await viewInvoiced.focus();
   await page.keyboard.press('Enter');
   const history = panel.getByRole('region', { name: 'invoiced version history table' });
-  await expect(history.getByRole('row', { name: /7 checked Not available 10 Dec 2026, 08:10 UTC Not available Yes No No/ })).toBeVisible();
-  await expect(history.getByRole('row', { name: /6 failed Invoiced, Paid 9 Dec 2026, 08:10 UTC 9 Dec 2026, 07:50 UTC No Yes Yes/ })).toBeVisible();
+  await expect(history.getByRole('row', { name: /7 checked Not available 10 Dec 2026, 08:10 Not available Yes No No/ })).toBeVisible();
+  await expect(history.getByRole('row', { name: /6 failed Invoiced, Paid 9 Dec 2026, 08:10 9 Dec 2026, 07:50 No Yes Yes/ })).toBeVisible();
   await expect(history.getByRole('columnheader', { name: 'Previous' })).toBeVisible();
   await expect(history.getByRole('columnheader', { name: 'Recovery target' })).toBeVisible();
   expect(requests).toHaveLength(2);

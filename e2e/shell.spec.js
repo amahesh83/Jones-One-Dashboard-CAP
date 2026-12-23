@@ -957,7 +957,7 @@ test('a report of loaded data shows its load time beside the title and marks uns
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toBeVisible();
-  await expect(page.locator('.report-title-line')).toContainText('Data loaded 12 Dec 2026, 15:45 UTC');
+  await expect(page.locator('.report-title-line')).toContainText('Data loaded 12 Dec 2026, 15:45');
   await expect(page.locator('.report-title-line')).not.toContainText('As of');
   await expect(bar).toContainText('Not applied — data as loaded');
   await expect(bar).toContainText('Not applied — this report has no currency amounts');

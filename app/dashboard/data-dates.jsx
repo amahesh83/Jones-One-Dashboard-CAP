@@ -82,8 +82,7 @@ function useDating(companies, versions) {
   return answer?.companies === companies ? answer : null;
 }
 
-export function DataDates({ pageId, companies }) {
-  const measures = PAGE_MEASURES[pageId];
+export function DataDates({ pageId, measures = PAGE_MEASURES[pageId], companies }) {
   const versions = useFigureVersions(measures);
   const answer = useDating(measures ? companies : null, versions);
   if (!answer) return null;
@@ -99,7 +98,9 @@ export function DataDates({ pageId, companies }) {
   if (mixed) summary = 'Data dates: these figures come from different loads';
   else if (rows.length === 1) {
     const only = describeDating(rows[0]);
-    summary = `Data dates: ${[only.basis, only.dates].filter(Boolean).join(' ')}, published ${only.published}`;
+    // A page of several measures says which one the dates belong to.
+    const name = measures.length > 1 ? `${only.measure}, ` : '';
+    summary = `Data dates: ${name}${[only.basis, only.dates].filter(Boolean).join(' ')}, published ${only.published}`;
   }
   return <details className="data-dates">
     <summary>{summary}</summary>

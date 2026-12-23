@@ -1,5 +1,6 @@
 // The Information page rules (plan step 7.7). The text comes from the measure sheets through the generated
-// catalogue; the only thing read from the database is which version of each measure is live and when it was loaded.
+// catalogue; the only things read from the database are which version of each measure is live, when it was loaded
+// and where that load's rows came from.
 import cds from '@sap/cds';
 import { MEASURE_SHEETS } from './admin-information-catalogue.ts';
 
@@ -14,7 +15,7 @@ export const SHEET_MEASURE: Record<string, string> = {
 
 export interface MeasureInfo {
   measure: string | null; sheet: string; title: string; status: string; definition: string; tooltip: string | null;
-  live_version: number | null; live_since: string | null; loaded_at: string | null;
+  live_version: number | null; live_since: string | null; loaded_at: string | null; source: string | null;
 }
 
 export async function measureInfo(db: any): Promise<MeasureInfo[]> {
@@ -22,9 +23,9 @@ export async function measureInfo(db: any): Promise<MeasureInfo[]> {
   const [active, versions, loads]: any[][] = await Promise.all([
     db.run(SELECT.from('jod.mart.Active')),
     db.run(SELECT.from('jod.mart.Versions').columns('measure', 'version', 'load_id')),
-    db.run(SELECT.from('jod.raw.Loads').columns('load_id', 'loaded_at')),
+    db.run(SELECT.from('jod.raw.Loads').columns('load_id', 'loaded_at', 'source')),
   ]);
-  const loadedAt = new Map<string, string>(loads.map((load) => [load.load_id, load.loaded_at]));
+  const loadOf = new Map<string, any>(loads.map((load) => [load.load_id, load]));
   return MEASURE_SHEETS.map((sheet) => {
     const measure = SHEET_MEASURE[sheet.sheet] ?? null;
     const live = measure ? active.find((row) => row.measure === measure) : undefined;
@@ -32,7 +33,8 @@ export async function measureInfo(db: any): Promise<MeasureInfo[]> {
     return {
       measure, sheet: sheet.sheet, title: sheet.title, status: sheet.status, definition: sheet.definition, tooltip: sheet.tooltip,
       live_version: live?.version ?? null, live_since: live?.changed_at ?? null,
-      loaded_at: version ? loadedAt.get(version.load_id) ?? null : null,
+      loaded_at: loadOf.get(version?.load_id)?.loaded_at ?? null,
+      source: loadOf.get(version?.load_id)?.source ?? null,
     };
   });
 }

@@ -120,6 +120,33 @@ test('supplier spend returns six exact buckets for the same Invoiced version and
   assert.equal((await get('bob', `supplierSpend(${args},expected_version=${invoice.version + 1})`)).status, 409);
 });
 
+// AUD-05: the breakdown used to read every invoice line and refuse above 100,000. It is now added up in the database.
+test('supplier spend answers for more than 100,000 invoice lines and still ties to Invoiced', async () => {
+  const args = "companies='S001'";
+  const before = (await summary('bob', args)).body;
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: before.version }));
+  // 100,001 lines of 1.25 BHD (250 JPY), spread over a subcontractor, a creditor and no supplier.
+  await db.run(`INSERT INTO jod_core_InvoiceLines (load_id, company_code, document_key, line_key, posting_date, origin,
+      event_kind, net_document, currency_document, net_local, currency_local, reversal_document, reversal_line, supplier_key)
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100001)
+    SELECT '${load_id}', 'S001', 'BULK-' || i, '001', '2026-02-10', 'PO', 'INVOICE', 1.25, 'BHD', 250, 'JPY', '', '',
+      CASE i % 3 WHEN 0 THEN '0000800001' WHEN 1 THEN '0000100001' ELSE NULL END FROM n`);
+  try {
+    const { status, body } = await get('bob', `supplierSpend(${args},expected_version=${before.version})`);
+    assert.equal(status, 200, JSON.stringify(body));
+    const after = (await summary('bob', args)).body;
+    for (const group of body.groups) {
+      const parents = after.totals.filter((t) => t.basis === group.basis && t.currency === group.currency);
+      assert.equal(parents.reduce((sum, t) => sum + Number(t.total), 0), Number(group.invoiced), group.basis);
+    }
+    const bulk = (bucket) => body.groups.find((g) => g.basis === 'LOCAL').buckets.find((b) => b.bucket === bucket).amount;
+    assert.equal(Number(bulk('UNCLASSIFIED')) >= 33333 * 250, true);
+    assert.equal(Number(bulk('SUBCONTRACTOR')) >= 33333 * 250, true);
+  } finally {
+    await db.run(`DELETE FROM jod_core_InvoiceLines WHERE load_id = '${load_id}' AND document_key LIKE 'BULK-%'`);
+  }
+});
+
 test('the card is the sum of its rows, for the caller\'s companies only', async () => {
   const { body } = await summary('alice', "companies='all'");
   assert.deepEqual([...new Set(body.totals.map((t) => t.company_code))], ['S001']);

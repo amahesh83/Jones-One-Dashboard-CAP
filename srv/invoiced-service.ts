@@ -4,9 +4,7 @@ import { exportRows } from './export.ts';
 import { chosenCompanies, refuse } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
 import { calculateSupplierClasses } from './measures/supplier-classes.ts';
-import { checkDates, checkVersion, liveVersion, summarise } from './summary.ts';
-
-const MAX_SUPPLIER_ROWS = 100_000;
+import { checkDates, checkVersion, liveVersion, money, summarise } from './summary.ts';
 
 async function supplierSpend(db: any, user: any, data: Record<string, unknown>) {
   const { SELECT } = (cds as any).ql;
@@ -23,17 +21,23 @@ async function supplierSpend(db: any, user: any, data: Record<string, unknown>) 
     company_code: { in: live.published },
   };
   if (date_from) where.posting_date = { between: date_from, and: date_to };
-  const rows = await db.run(SELECT.from('jod.core.InvoiceLines').where(where)
-    .columns('company_code', 'document_key', 'line_key', 'posting_date', 'net_document', 'currency_document',
-      'net_local', 'currency_local', 'supplier_key')
-    .limit(MAX_SUPPLIER_ROWS + 1));
-  if (rows.length > MAX_SUPPLIER_ROWS) refuse(422, 'Narrow the filter: more than 100,000 Invoiced rows', 'TooManyRows');
-  const inputs = rows.flatMap((row: any) => [
-    { basis: 'DOCUMENT' as const, company_code: row.company_code, currency: row.currency_document,
-      supplier_key: row.supplier_key ?? null, amount: String(row.net_document), row_key: `${row.document_key}/${row.line_key}` },
-    { basis: 'LOCAL' as const, company_code: row.company_code, currency: row.currency_local,
-      supplier_key: row.supplier_key ?? null, amount: String(row.net_local), row_key: `${row.document_key}/${row.line_key}` },
-  ]);
+  // Added up in the database, one row per company, currency and supplier: memory follows the number of suppliers,
+  // not of invoice lines, so no scope is too large to answer (AUD-05).
+  const inputs = [];
+  for (const [basis, currency, amount] of [
+    ['DOCUMENT', 'currency_document', 'net_document'],
+    ['LOCAL', 'currency_local', 'net_local'],
+  ] as const) {
+    const sums = await db.run(SELECT.from('jod.core.InvoiceLines').where(where)
+      .columns('company_code', 'supplier_key', { ref: [currency], as: 'currency' },
+        { func: 'sum', args: [{ ref: [amount] }], as: 'amount', cast: money })
+      .groupBy('company_code', 'supplier_key', currency));
+    for (const sum of sums) {
+      const supplier_key = sum.supplier_key ?? null;
+      inputs.push({ basis, company_code: sum.company_code, currency: sum.currency, supplier_key,
+        amount: String(sum.amount), row_key: JSON.stringify(supplier_key) });
+    }
+  }
   const groups = calculateSupplierClasses(inputs).groups.map(({ basis, company_code, currency, invoiced, buckets }) => ({
     basis, company_code, currency, invoiced,
     buckets: buckets.map(({ bucket, amount }) => ({ bucket, amount })),

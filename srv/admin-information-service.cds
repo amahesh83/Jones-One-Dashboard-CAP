@@ -14,6 +14,7 @@ service InformationService {
     live_version : Integer;       // the version now on screen, empty when none is published
     live_since   : Timestamp;     // when that version went live
     loaded_at    : Timestamp;     // when the data in it was loaded: the "data as of" time
+    source       : String(20);    // where that load's rows came from: "synthetic" is practice data, else e.g. "qas-extract"
   }
 
   type CurrencyPolicy {

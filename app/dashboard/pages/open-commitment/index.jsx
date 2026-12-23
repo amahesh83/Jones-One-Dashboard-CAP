@@ -6,7 +6,7 @@ import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 import { panelStateForFailure, typedCount, typedMoney } from '../po-overview/procurement-cf.js';
 import { useEffect, useRef, useState } from 'react';
-import { request, text } from '../../api.js';
+import { json, request, text } from '../../api.js';
 import styles from './styles.js';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
@@ -18,6 +18,7 @@ import styles from './styles.js';
 // and category, pinned to that version; clearing it re-queries the unfiltered
 // groups. No figure is summed or converted in the browser: bars scale within
 // one company, basis and currency series, and every exact amount is labelled.
+// The headline figure of a one-company scope is the service's own total.
 const SERVICE = 'odata/v4/open-commitment/';
 const OPEN_COMMITMENT_NOTES = notesFor('open-commitment');
 const SNAPSHOT_PAGE_SIZE = 200;
@@ -247,6 +248,35 @@ function CompanyChart({ groups, more, version, onSlice }) {
   </section>;
 }
 
+// AUD-16: the main answer for one company, from the service's own totals, one
+// figure per currency and never a total across currencies. The company's own
+// (local) currency leads; without it, each document currency is shown.
+export function headlineTotals(summary, version) {
+  const totals = Array.isArray(summary?.totals) ? summary.totals : [];
+  if (summary?.version !== version || (summary.not_published ?? []).length) return null;
+  if (new Set(totals.map((row) => row.company_code)).size !== 1) return null;
+  const local = totals.filter((row) => row.basis === 'LOCAL');
+  return { company: totals[0].company_code, basis: local.length ? 'LOCAL' : 'DOCUMENT', rows: local.length ? local : totals };
+}
+
+function Headline({ answer }) {
+  return (
+    <span className="txt">
+      <span className="cap">Open commitment</span>
+      {answer ? answer.rows.map((row) => (
+        <span className="big" key={row.currency}>
+          {typedMoney(row.total, { iso: row.currency, company: row.company_code, basis: row.basis }).display}
+        </span>
+      )) : <span className="big">—</span>}
+      <span className="cap">{!answer
+        ? 'Figures stay separate by company, basis, currency and category in the groups below; no combined total is calculated.'
+        : answer.basis === 'LOCAL'
+          ? `${answer.company} · local currency. Document-currency figures are in the groups below.`
+          : `${answer.company} · document currencies, each on its own; they are not added together.`}</span>
+    </span>
+  );
+}
+
 function Exports({ companies, version, generationRef, onError }) {
   async function download(format) {
     const startedGeneration = generationRef.current;
@@ -277,6 +307,7 @@ function Page({ view }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
+  const [summary, setSummary] = useState(null);
   const [tab, setTab] = useState('overview');
   const [slice, setSlice] = useState(null);
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, GROUPS_SORT));
@@ -291,6 +322,11 @@ function Page({ view }) {
     setData(null);
     setError(null);
     setSlice(null);
+    setSummary(null);
+    // A missing total only leaves the headline a dash; the groups report failures.
+    json(`${SERVICE}summary(companies=${text(view.companies)})`, { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setSummary(result); })
+      .catch(() => {});
     readSnapshot(view.companies, controller.signal).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
@@ -420,6 +456,7 @@ function Page({ view }) {
       skeleton="panel"
     />
   ) : null;
+  const answer = data ? headlineTotals(summary, data.version) : null;
   const scopeBar = (
     <section className="open-commitment-intro" aria-label="Applied scope">
       <p className="open-commitment-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
@@ -479,13 +516,7 @@ function Page({ view }) {
         question="What value is still outstanding?"
         calculation={calculationLines(OPEN_COMMITMENT_NOTES)}
         scopeBar={scopeBar}
-        headline={(
-          <span className="txt">
-            <span className="cap">Open commitment</span>
-            <span className="big">—</span>
-            <span className="cap">Figures stay separate by company, basis, currency and category in the groups below; no combined total is calculated.</span>
-          </span>
-        )}
+        headline={<Headline answer={answer} />}
         tab={tab}
         onTabChange={setTab}
         slice={effectiveSlice}

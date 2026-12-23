@@ -6,7 +6,20 @@ import { refuse } from './scope.ts';
 
 const LINES = 'jod.mart.InvoiceLines';
 
-export interface Live { version: number; load_id: string; published: string[]; missing: string[] }
+export interface Live { version: number; load_id: string; published: string[]; missing: string[]; noActivity: string[] }
+
+// A checked Invoiced version has been compared with the source's totals for every company at once, so a company its
+// load covers, with no rows and no source total, is a verified zero: published, as nothing (AUD-18). Only Invoiced;
+// the other measures have not been shown to be checked that way.
+async function quietCompanies(db: any, load_id: string, codes: string[]): Promise<string[]> {
+  if (!codes.length) return [];
+  const { SELECT } = (cds as any).ql;
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  const rows = await db.run(SELECT.from('jod.raw.T001').columns('BUKRS')
+    .where({ load_id, MANDT: load.client, BUKRS: { in: codes } }));
+  const covered = new Set(rows.map((r: any) => r.BUKRS));
+  return codes.filter((code) => covered.has(code));
+}
 
 // The live version of a measure, and which of the chosen companies it holds. None of them: nothing is published.
 export async function liveVersion(db: any, companies: string[], measure = 'invoiced'): Promise<Live> {
@@ -20,9 +33,13 @@ export async function liveVersion(db: any, companies: string[], measure = 'invoi
   const held = await db.run(SELECT.from('jod.mart.ControlTotals').columns('company_code')
     .where({ ...key, company_code: { in: companies } }));
   const found = new Set(held.map((r: any) => r.company_code));
-  const published = companies.filter((code) => found.has(code));
+  const noActivity = measure === 'invoiced'
+    ? await quietCompanies(db, batch.load_id, companies.filter((code) => !found.has(code))) : [];
+  const quiet = new Set(noActivity);
+  const published = companies.filter((code) => found.has(code) || quiet.has(code));
   if (!published.length) return notPublished();
-  return { version, load_id: batch.load_id, published, missing: companies.filter((code) => !found.has(code)) };
+  return { version, load_id: batch.load_id, published, noActivity,
+    missing: companies.filter((code) => !published.includes(code)) };
 }
 
 // A view stays on the version it started with: anything else asks the user to refresh.
@@ -45,10 +62,14 @@ export async function summarise(db: any, companies: string[], date_from?: string
   checkDates(date_from, date_to);
   const live = await liveVersion(db, companies);
   const scope = { version: live.version, company_code: { in: live.published } };
-  const [covered] = await db.run(SELECT.from(LINES)
-    .columns('min(posting_date) as first', 'max(posting_date) as last').where(scope));
+  const range = (where: Record<string, unknown>) => db.run(SELECT.from(LINES)
+    .columns('min(posting_date) as first', 'max(posting_date) as last').where(where));
+  let [covered] = await range(scope);
+  // Only companies with no activity were chosen: the dates are the version's own, which the zero was checked over.
+  if (!covered.first) [covered] = await range({ version: live.version });
   const answer = {
     version: live.version, covered_from: covered.first, covered_to: covered.last, not_published: live.missing,
+    no_activity: live.noActivity,
   };
   if (date_from && date_to && (date_to < covered.first || date_from > covered.last)) {
     return { ...answer, readiness: 'wrong-period', totals: [] };

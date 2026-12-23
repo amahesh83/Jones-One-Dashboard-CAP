@@ -23,6 +23,7 @@ service InvoicedService {
     covered_from  : Date;
     covered_to    : Date;
     not_published : many String; // chosen companies the live version does not hold
+    no_activity   : many String; // chosen companies it holds that had nothing: a verified zero, not missing data
     totals        : many Total;
   }
 
@@ -48,6 +49,7 @@ service InvoicedService {
     covered_from  : Date;
     covered_to    : Date;
     not_published : many String; // chosen companies the live version does not hold
+    no_activity   : many String; // chosen companies it holds that had nothing: a verified zero, not missing data
     totals        : many HeadlineTotal;
     notes         : many HeadlineNote; // unknown-origin rows left uncounted, never summed
   }
@@ -68,6 +70,7 @@ service InvoicedService {
   type SupplierSpend {
     version       : Integer;
     not_published : many String;
+    no_activity   : many String;
     groups        : many SupplierGroup;
   }
 

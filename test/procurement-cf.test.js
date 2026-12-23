@@ -113,7 +113,9 @@ test('failure mapping produces distinct ReportStatePanel states without denied m
   assert.equal(unpublished.state, 'unpublished');
   assert.equal(unpublished.title, UNPUBLISHED_HEADING);
   assert.match(unpublished.reason, /does not mean zero/);
-  assert.match(unpublished.reason, /SourceNotPublished/);
+  // AUD-26: the plain line, with no service code on a business screen.
+  assert.match(unpublished.reason, /Ask your dashboard administrator/);
+  assert.doesNotMatch(unpublished.reason, /SourceNotPublished/);
   assert.equal(unpublished.retryLabel, undefined);
 
   const partialEvidence = panelStateForFailure({ status: 424, code: 'SourceNotPublished' }, { includeEvidence: false });

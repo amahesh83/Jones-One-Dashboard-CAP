@@ -34,8 +34,11 @@ function mergeMeta(model, meta) {
 // ResizeObserver (or window listener fallback) on unmount.
 export function useChartWidth(ref, fallback = 640) {
   const [width, setWidth] = useState(fallback);
+  // The plot mounts only once rows have loaded, after this component's first
+  // render, so the element is re-read on every render (AUD-38).
+  const [element, setElement] = useState(null);
+  useEffect(() => { setElement(ref?.current ?? null); });
   useEffect(() => {
-    const element = ref?.current;
     if (!element) return undefined;
     const measure = () => {
       const next = typeof element.getBoundingClientRect === 'function'
@@ -54,7 +57,7 @@ export function useChartWidth(ref, fallback = 640) {
       return () => window.removeEventListener('resize', measure);
     }
     return undefined;
-  }, [ref, fallback]);
+  }, [element]);
   return width;
 }
 

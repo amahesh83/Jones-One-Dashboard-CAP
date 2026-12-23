@@ -58,6 +58,11 @@ export async function startServer(users, { port = 0, files = false, access = 'to
   if (files) app.use(express.static('app/dashboard'));
   await cds.serve('all').from(cds.model).in(app);
   const server = app.listen(port);
+  // Tests and this server share one process. A long data build can hold the event loop past the
+  // default 5 s idle timeout; the server then closes a connection the client is about to reuse and
+  // the next request fails with 'fetch failed' (ECONNRESET). Idle connections therefore stay open;
+  // close() still ends them.
+  server.keepAliveTimeout = 0;
   const base = `http://localhost:${server.address().port}/odata/v4/`;
 
   async function call(user, path, options = {}) {

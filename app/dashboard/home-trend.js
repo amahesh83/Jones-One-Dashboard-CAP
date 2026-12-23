@@ -57,7 +57,12 @@ export function useCompleteTrend(fiscalState, codes) {
     const controller = new globalThis.AbortController();
     json(url, { signal: controller.signal })
       .then((answer) => { if (!controller.signal.aborted) setResult({ url, answer }); })
-      .catch(() => { if (!controller.signal.aborted) setResult({ url, answer: null }); });
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        // One company that is not published is refused outright: say so, not "unreadable".
+        const unpublished = error?.status === 424 && codes.length === 1;
+        setResult({ url, answer: unpublished ? { rows: [], not_published: codes } : null });
+      });
     return () => controller.abort();
   }, [url]);
 

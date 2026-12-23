@@ -304,6 +304,7 @@ a.area-bar-row { text-decoration: none; }
 .area-primary-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px;
   border-radius: 10px; background: #285ae2; color: #ffffff; font-size: .8rem; font-weight: 650; }
 .area-primary-btn:hover { background: #194aca; }
+.area-primary-btn svg { width: 14px; height: 14px; }
 .area-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: .78rem; color: var(--ap-sub); }
 .area-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 1030px) {

@@ -29,3 +29,13 @@ for (const [source, label] of [['qas-extract', 'Not reconciled or certified to S
     await expect(page.locator('.open-commitment-synthetic')).toHaveText(label);
   });
 }
+
+test('the report library does not call a real publication synthetic', async ({ page }) => {
+  await publishedFrom(page, 'qas-extract');
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
+  const card = page.getByRole('region', { name: 'Reports library' }).getByRole('button', { name: /^Payables Ageing(?=$|\s)/ });
+  await expect(card).toContainText('Open supplier invoice items aged by posting date');
+  await expect(card).not.toContainText(/synthetic/i);
+});

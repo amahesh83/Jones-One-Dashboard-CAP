@@ -20,17 +20,75 @@
 // whose `measure` column the entity keeps (srv/measure-source.ts). The order must not use a `@jod.name` column.
 // and on a column: `@jod.currency: '<column>'` marks an amount in that currency column, and `@jod.name`
 // marks a name, which is left out of the file unless the user's role may see names (scope.ts).
+import { randomUUID } from 'node:crypto';
+import { open, readdir, unlink, type FileHandle } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import cds from '@sap/cds';
 import { accessMode, heldCompanies, roleOf, rolesFor } from './access.ts';
 import { recordExport } from './audit.ts';
-import { toCsv, toXlsx, type Kind, type Sheet } from './files.ts';
+import { csvHead, csvRows, toXlsx, type Kind, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
 import { boundMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
 import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts';
 import { checkDates, liveVersion } from './summary.ts';
 
 export const MAX_EXPORT_ROWS = 5000;
+/** Rows are read this many at a time, so memory does not grow with the file. Tests set it lower. */
+export const exportPaging = { rows: 5000 };
+
+// The rows that sort after `row`: equal on the first columns of the order and greater on the next one. No column of
+// an export's order can be empty (test/export-paged.test.js holds that).
+function after(order: string[], row: any): unknown[] {
+  return order.flatMap((name, i) => {
+    const same = order.slice(0, i).flatMap((prior) => [{ ref: [prior] }, '=', { val: row[prior] }, 'and']);
+    const term = { xpr: [...same, { ref: [name] }, '>', { val: row[name] }] };
+    return i ? ['or', term] : [term];
+  });
+}
+
+// The selected rows in the file's order, a page at a time, each page starting after the last row of the one before.
+// The entity's keys end the order, so that no two rows tie and none is skipped or read twice.
+async function* pages(db: any, source: string, where: object, columns: string[], order: string[]) {
+  const { SELECT } = (cds as any).ql;
+  const elements: Record<string, any> = (cds as any).model.definitions[source].elements;
+  const total = [...order,
+    ...Object.keys(elements).filter((name) => elements[name].key && !order.includes(name) && !(name in where))];
+  const selected = [...new Set([...columns, ...total])];
+  const size = exportPaging.rows;
+  let last: any;
+  for (;;) {
+    const query = SELECT.from(source).columns(...selected).where(where).orderBy(...total).limit(size);
+    if (last) query.where([{ xpr: after(total, last) }]);
+    const rows = await db.run(query);
+    if (rows.length) yield rows;
+    if (rows.length < size) return;
+    last = rows.at(-1);
+  }
+}
+
+// The whole name, so that the start-up sweep can never take another program's file.
+const SCRATCH = /^jod-export-[0-9a-f-]{36}\.rows$/;
+// Another process may have removed it first; that is what was wanted.
+const remove = (path: string) => unlink(path).catch((error: any) => { if (error.code !== 'ENOENT') throw error; });
+
+// A temporary file that has no name once it is open: nothing is left on disk when the request ends, however it ends
+// (sent, failed, or the person gone).
+async function scratchFile(): Promise<FileHandle> {
+  const path = join(tmpdir(), `jod-export-${randomUUID()}.rows`);
+  const file = await open(path, 'wx+', 0o600);
+  await remove(path);
+  return file;
+}
+
+// A file still named was left by a process that stopped between creating and removing it: removed at start-up.
+export async function sweepExports(): Promise<void> {
+  for (const name of await readdir(tmpdir())) {
+    if (SCRATCH.test(name)) await remove(join(tmpdir(), name));
+  }
+}
+(cds as any).on('served', () => sweepExports());
 const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
 const TYPES = {
   csv: 'text/csv; charset=utf-8',
@@ -175,6 +233,20 @@ export type ExportRefusal = (live: { version: number; published: string[] }) => 
 
 export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string },
   refusal?: ExportRefusal) {
+  const res = (cds as any).context?.http?.res;
+  const make = () => makeExport(db, user, data, entityName, service, refusal);
+  // CAP commits a request's transaction only after the response has been sent. The export is made in one of its own,
+  // so the audit row is committed before the first byte leaves and stays if the download breaks off, and no database
+  // connection is held while a large file travels. Outside a request, each statement already commits by itself.
+  const made = res ? await (cds as any).tx(make) : await make();
+  noStore();
+  // With its length stated, a file that arrives short is an error to the browser, never a smaller export.
+  if (res && !res.headersSent && typeof res.setHeader === 'function') res.setHeader('Content-Length', made.size);
+  return made.result;
+}
+
+async function makeExport(db: any, user: any, data: any, entityName: string, service: { name: string },
+  refusal?: ExportRefusal) {
   // The rows are read straight from the table, so the only role check is the calling service's own: it may
   // export its own entities and no other's.
   if (entityName.slice(0, entityName.lastIndexOf('.')) !== service?.name) {
@@ -207,13 +279,11 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   if (needsMeasureFilter(entity, measure)) where.measure = measure;
   const rangeColumn = setting('period') ?? setting('date');
   if (date_from) where[rangeColumn] = { between: date_from, and: date_to };
-  // One more than the limit, so "too many" is known without reading them all.
-  const found = await db.run(SELECT.from(source).where(where).orderBy(...setting('order')).limit(MAX_EXPORT_ROWS + 1));
-  if (found.length > MAX_EXPORT_ROWS) refuse(422, 'Narrow the filter: more than 5,000 rows', 'TooManyRows');
+  // Counted first, so that too large a selection is refused without reading it.
+  const [counted] = await db.run(SELECT.from(SELECT.from(source).where(where)).columns('count(*) as total'));
+  const count = Number(counted.total);
+  if (count > MAX_EXPORT_ROWS) refuse(422, 'Narrow the filter: more than 5,000 rows', 'TooManyRows');
   const periodColumn = setting('period');
-  if (periodColumn && found.some((row: any) => typeof row[periodColumn] !== 'string' || !PERIOD.test(row[periodColumn]))) {
-    throw new Error(`${periodColumn} contains a value that is not YYYY-MM`);
-  }
 
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
   const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
@@ -238,50 +308,73 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   // Every cell is a string: an unknown value is a blank cell, an amount carries its currency's places, and an
   // amount that has a value but no currency stops the export rather than showing a bare number.
   const shown = (value: unknown) => (value == null ? '' : value instanceof Date ? value.toISOString().slice(0, 10) : String(value));
-  const sheet: Sheet = {
-    columns,
-    rows: found.map((row: any) => {
-      const cells: Record<string, string> = { company_name: names.get(row.company_code) ?? '' };
-      for (const name of wanted) {
-        const currencyColumn = entity.elements[name]['@jod.currency'];
-        if (!currencyColumn || row[name] == null) {
-          cells[name] = shown(row[name]);
-        } else if (!/^[A-Z]{3,5}$/.test(String(row[currencyColumn] ?? ''))) {
-          // Before anything is written: a value that is no currency code would be rounded and shown as money.
-          throw new Error(`${name} has a value but no currency code on a row of ${entityName}`);
-        } else {
-          cells[name] = formatAmount(String(row[name]), row[currencyColumn], decimals);
-        }
+  const cellsOf = (row: any) => {
+    if (periodColumn && (typeof row[periodColumn] !== 'string' || !PERIOD.test(row[periodColumn]))) {
+      throw new Error(`${periodColumn} contains a value that is not YYYY-MM`);
+    }
+    const cells: Record<string, string> = { company_name: names.get(row.company_code) ?? '' };
+    for (const name of wanted) {
+      const currencyColumn = entity.elements[name]['@jod.currency'];
+      if (!currencyColumn || row[name] == null) {
+        cells[name] = shown(row[name]);
+      } else if (!/^[A-Z]{3,5}$/.test(String(row[currencyColumn] ?? ''))) {
+        // Before anything is written: a value that is no currency code would be rounded and shown as money.
+        throw new Error(`${name} has a value but no currency code on a row of ${entityName}`);
+      } else {
+        cells[name] = formatAmount(String(row[name]), row[currencyColumn], decimals);
       }
-      return cells;
-    }),
-    about: [
-      ['product', 'Jones One Dashboard'],
-      ['view', setting('view')],
-      ['definition', setting('definition')],
-      ['data_version', String(live.version)],
-      ['companies', live.published.join(' ')],
-      ['companies_not_published', live.missing.join(' ') || 'none'],
-      [setting('period') ? 'periods' : setting('date') ? `${setting('date')}s` : 'dates', date_from ? `${date_from} to ${date_to}` : 'all'],
-      ['company_names', named ? 'shown' : 'withheld'],
-      ['exported_at', new Date().toISOString()],
-      ['exported_by', user.id],
-      ['row_count', String(found.length)],
-      ['status', 'unaudited management information'],
-    ],
+    }
+    return cells;
   };
-  const file = format === 'csv' ? toCsv(sheet) : toXlsx(sheet);
-  await checkStillAllowed(db, user, companies);
-  // If this fails, the request fails and no file is sent.
-  // The full name: two services may each have an entity called Rows.
-  await recordExport(db, user.id, entityName,
-    { companies: live.published.join(','), date_from: date_from ?? '', date_to: date_to ?? '', format },
-    found.length, live.version);
-  noStore();
-  return {
-    value: Readable.from([file]),
-    $mediaContentType: TYPES[format as keyof typeof TYPES],
-    $mediaContentDispositionFilename: `jod_${setting('file')}_v${live.version}.${format}`,
-    $mediaContentDispositionType: 'attachment',
-  };
+  const about: Sheet['about'] = [
+    ['product', 'Jones One Dashboard'],
+    ['view', setting('view')],
+    ['definition', setting('definition')],
+    ['data_version', String(live.version)],
+    ['companies', live.published.join(' ')],
+    ['companies_not_published', live.missing.join(' ') || 'none'],
+    [setting('period') ? 'periods' : setting('date') ? `${setting('date')}s` : 'dates', date_from ? `${date_from} to ${date_to}` : 'all'],
+    ['company_names', named ? 'shown' : 'withheld'],
+    ['exported_at', new Date().toISOString()],
+    ['exported_by', user.id],
+    ['row_count', String(count)],
+    ['status', 'unaudited management information'],
+  ];
+
+  // A CSV file is written to disk page by page. A workbook is zipped as a whole, so its rows are kept until the end.
+  const file = format === 'csv' ? await scratchFile() : undefined;
+  try {
+    await file?.writeFile(csvHead({ columns, about }));
+    const kept: Sheet['rows'] = [];
+    let written = 0;
+    for await (const page of pages(db, source, where, [...wanted, 'company_code'], setting('order'))) {
+      const rows = page.map(cellsOf);
+      if (file) await file.writeFile(csvRows(columns, rows));
+      else kept.push(...rows);
+      written += rows.length;
+    }
+    // The file holds exactly the rows counted, or there is no file.
+    if (written !== count) throw new Error(`${entityName}: ${written} rows written of ${count} counted`);
+    const workbook = file ? undefined : toXlsx({ columns, about, rows: kept });
+    const size = file ? (await file.stat()).size : workbook!.length;
+    await checkStillAllowed(db, user, companies);
+    // If this fails, the request fails and no file is sent.
+    // The full name: two services may each have an entity called Rows.
+    await recordExport(db, user.id, entityName,
+      { companies: live.published.join(','), date_from: date_from ?? '', date_to: date_to ?? '', format },
+      written, live.version);
+    return {
+      size,
+      result: {
+        // The stream closes the file when it has been read, or when the download breaks off.
+        value: file ? file.createReadStream({ start: 0 }) : Readable.from([workbook]),
+        $mediaContentType: TYPES[format as keyof typeof TYPES],
+        $mediaContentDispositionFilename: `jod_${setting('file')}_v${live.version}.${format}`,
+        $mediaContentDispositionType: 'attachment',
+      },
+    };
+  } catch (error) {
+    await file?.close();
+    throw error;
+  }
 }

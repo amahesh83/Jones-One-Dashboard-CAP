@@ -22,18 +22,27 @@ function checked(value: string | null | undefined, kind: Kind): string {
 const csvField = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
 const csvText = (value: string) => csvField(FORMULA.test(value) ? `'${value}` : value);
 
-// UTF-8 with BOM, CRLF, RFC 4180 quoting; the notes come first as "# name,value" lines.
-export function toCsv({ columns, rows, about }: Sheet): Buffer {
-  const lines = [
+// UTF-8 with BOM, CRLF, RFC 4180 quoting; the notes come first as "# name,value" lines. A CSV file is its head
+// followed by its rows, so a large one can be written a page of rows at a time.
+const csvLines = (lines: string[]) => lines.map((line) => `${line}\r\n`).join('');
+
+export function csvHead({ columns, about }: Omit<Sheet, 'rows'>): string {
+  return `\uFEFF${csvLines([
     ...about.map(([name, value]) => `# ${csvField(name)},${csvText(value)}`),
     '',
     columns.map(([name]) => csvField(name)).join(','),
-    ...rows.map((row) => columns.map(([name, kind]) => {
-      const value = checked(row[name], kind);
-      return kind === 'amount' ? value : csvText(value);
-    }).join(',')),
-  ];
-  return Buffer.from(`\uFEFF${lines.join('\r\n')}\r\n`, 'utf8');
+  ])}`;
+}
+
+export function csvRows(columns: Sheet['columns'], rows: Sheet['rows']): string {
+  return csvLines(rows.map((row) => columns.map(([name, kind]) => {
+    const value = checked(row[name], kind);
+    return kind === 'amount' ? value : csvText(value);
+  }).join(',')));
+}
+
+export function toCsv(sheet: Sheet): Buffer {
+  return Buffer.from(csvHead(sheet) + csvRows(sheet.columns, sheet.rows), 'utf8');
 }
 
 function xml(value: string): string {

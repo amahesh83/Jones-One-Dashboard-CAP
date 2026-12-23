@@ -280,10 +280,14 @@ export function lineSegments(points) {
 }
 
 // X-axis label density: every label on wide plots or short series, every other
-// label on narrow plots with many months (matches the reference).
+// label on narrow plots with many months (matches the reference), and fewer
+// still when a month label would not fit its share of the width (AUD-38).
 export function showXLabel(index, count, width) {
-  if (width >= 460 || count < 5) return true;
-  return index % 2 === 0;
+  if (count < 5) return true;
+  // A "Jan 2026" label is about 52px; narrow plots keep a wider share for it.
+  const narrow = width < 460;
+  const fit = width > 0 ? Math.ceil((count * (narrow ? 60 : 50)) / width) : 1;
+  return index % Math.max(narrow ? 2 : 1, fit) === 0;
 }
 
 export function barGeometry(rows, { valueKey = 'value', topPad = 6, bottomPad = 6, leftPad = 4, rightPad = 4 } = {}) {

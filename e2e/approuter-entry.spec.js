@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const resources = fileURLToPath(new URL('../approuter/resources/', import.meta.url));
+// The same port as e2e/server.js, so the proxy never reaches another run's server.
+const upstreamPort = Number(process.env.JOD_E2E_PORT || 4321);
 const demoAuthorization = `Basic ${Buffer.from('demo:').toString('base64')}`;
 const contentTypes = {
   'index.html': 'text/html; charset=utf-8',
@@ -23,10 +25,10 @@ const approuter = createServer(async (incoming, outgoing) => {
   if (pathname.startsWith('/odata/')) {
     const upstream = request({
       hostname: '127.0.0.1',
-      port: 4321,
+      port: upstreamPort,
       path: incoming.url,
       method: incoming.method,
-      headers: { ...incoming.headers, host: 'localhost:4321' },
+      headers: { ...incoming.headers, host: `localhost:${upstreamPort}` },
     }, (response) => {
       outgoing.writeHead(response.statusCode, response.headers);
       response.pipe(outgoing);
@@ -68,11 +70,8 @@ test.afterAll(async () => new Promise((resolve, reject) => {
 }));
 
 async function openScope(page) {
-  const scopeButton = page.locator('.scope-summary');
-  const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
-  await scopeButton.click();
-  await expect(scopePopover).toBeVisible();
-  await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await expect(page.getByRole('dialog', { name: 'Dashboard filters' })).toBeVisible();
 }
 
 test('protected App Router entry loads every tree report from approuter resources', async ({ page }) => {
@@ -92,10 +91,10 @@ test('protected App Router entry loads every tree report from approuter resource
   const companies = page.getByRole('checkbox', { name: 'S001' });
   await expect(companies).toBeVisible();
   await companies.check();
-  await page.getByRole('button', { name: 'Show' }).click();
+  await page.getByRole('button', { name: 'Apply filters' }).click();
 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
-  for (const area of ['Procurement', 'Payables', 'Projects & subcontracts', 'Suppliers', 'Group finance']) {
+  for (const area of ['Procurement', 'Finance & Payables', 'Projects & Margins', 'Suppliers', 'Group finance']) {
     await page.getByRole('button', { name: `Expand ${area} reports` }).click();
   }
   const reports = reportsNav.locator('.report-link');
@@ -106,7 +105,7 @@ test('protected App Router entry loads every tree report from approuter resource
     await expect(page.getByRole('heading', { name: title, exact: true, level: 1 })).toBeVisible();
   }
 
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Information' }).click();
+  await page.getByRole('button', { name: 'Help and definitions' }).click();
   await expect(page.getByRole('heading', { name: 'Information', exact: true })).toBeVisible();
 
   // Non-tree pages are not in the rail by design: reference pages and an
@@ -156,7 +155,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
   await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
   await expect(page.getByText(/PO counts alone do not provide it/)).toBeVisible();
-  await page.getByRole('button', { name: 'Back to Reports' }).click();
+  await page.getByRole('button', { name: 'Back to All reports' }).click();
   await expect(page.getByRole('region', { name: 'Reports library' })).toBeVisible();
   await page.getByRole('button', { name: /Search/ }).click();
   await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Vendors 360');
@@ -166,7 +165,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
   await page.getByRole('link', { name: /History & recovery/ }).click();
-  await expect(page.getByText(/Rollback.*Unavailable until/)).toBeVisible();
+  await expect(page.getByText(/Move a measure back one version without deleting its history/)).toBeVisible();
   await expect(page.getByText(/Not loaded yet.*no published-version rows/)).toBeVisible();
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
 });

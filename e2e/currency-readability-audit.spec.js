@@ -187,7 +187,7 @@ test('named single company shows a concise summary and exact compact/normal figu
   const detail = page.getByRole('region', { name: 'Company detail' });
   await expect(detail).toContainText('Synthetic Euro Co');
   await expect(detail).toContainText('S001 · EUR');
-  await expect(detail).toContainText('EUR 1200.00 (PO) · EUR 25.50 (No PO)');
+  await expect(detail).toContainText('EUR 1,200.00 (PO) · EUR 25.50 (No PO)');
 
   const details = finance.locator('details.jo-details');
   await expect(details).not.toHaveAttribute('open', '');

@@ -32,6 +32,7 @@ import AdminHub, { adminPageAllowed } from './admin.jsx';
 import {
   BrandMark, BridgeArtwork, Icon, Modal, NavPair, areaIcon, areaLabel,
 } from './ui.jsx';
+import { initialsFrom } from './initials.js';
 
 const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
 // FavouritesPage lands with the reports library workstream (PR #333); this
@@ -123,23 +124,6 @@ const WORKSPACE_NAV = [
   { id: 'needs', label: 'Action centre', icon: 'alert' },
   { id: 'favourites', label: 'My favourites', icon: 'star' },
 ];
-
-// The signed-in name may be supplied by an access/profile payload in future;
-// initials fall back to the workspace mark when no name is available.
-function accessName(mine) {
-  for (const candidate of [mine?.displayName, mine?.name, mine?.user?.displayName, mine?.user?.name]) {
-    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
-  }
-  return null;
-}
-
-function userInitials(name) {
-  if (typeof name !== 'string') return 'JO';
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'JO';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
 
 // Destinations reachable from the palette and breadcrumb fallback.
 const NAV = [
@@ -410,7 +394,7 @@ function App({ pages }) {
   // entry with the hub's error state and no page usable. The shell owns this
   // single fetch (loadAccess below) and shares its settled state with the
   // Settings Access section, so visiting Settings never refetches myAccess().
-  const [access, setAccess] = useState({ roles: null, name: null, scope: null, error: null });
+  const [access, setAccess] = useState({ roles: null, initials: null, scope: null, error: null });
   const [route, setRoute] = useState(() => {
     const parsed = parseHash(window.location.hash);
     return parsed.name === 'skip' ? { name: 'home' } : parsed;
@@ -626,13 +610,13 @@ function App({ pages }) {
   const loadAccess = useCallback(async () => {
     // Keep any already-settled scope while checking so a retry does not reset
     // the display to unscoped defaults; a new identity replaces it on settle.
-    setAccess((previous) => ({ roles: null, name: null, scope: previous.scope, error: null }));
+    setAccess((previous) => ({ roles: null, initials: null, scope: previous.scope, error: null }));
     try {
       const mine = await json('odata/v4/companies/myAccess()');
       // No trailing period: the hub alert adds its own sentence break.
       if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
       const scope = scopeFromAccessPayload(mine);
-      setAccess({ roles: mine.roles, name: accessName(mine), scope, error: null });
+      setAccess({ roles: mine.roles, initials: initialsFrom(mine), scope, error: null });
       return { ok: true, roles: mine.roles };
     } catch (failure) {
       const denied = failure.status === 401 || failure.status === 403 || failure.requiresSignIn === true;
@@ -718,7 +702,7 @@ function App({ pages }) {
       // of leaving it in the perpetual checking state. The companies error
       // itself stays visible in the scope panel as before.
       setError(failure);
-      setAccess({ roles: [], name: null, scope: null, error: null });
+      setAccess({ roles: [], initials: null, scope: null, error: null });
     }
   }, [loadAccess, restoreSavedScope]);
 
@@ -1583,7 +1567,7 @@ function App({ pages }) {
             </button>
             <button ref={profileButtonRef} className="avatar" type="button" title="Profile and preferences"
               aria-haspopup="dialog" aria-expanded={profileOpen} onClick={() => setProfileOpen(true)}>
-              <span>{userInitials(access.name)}</span><span className="visually-hidden">Profile and preferences</span>
+              <span aria-hidden="true">{access.initials ?? <Icon name="user" />}</span><span className="visually-hidden">Profile and preferences</span>
             </button>
           </div>
         </header>

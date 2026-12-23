@@ -240,14 +240,14 @@ function AppearanceSection({
         </select></label>
       <div className="settings-option-row">
         <span><strong>Amounts</strong><small>Show compact figures or exact returned amounts.{amountModeWired
-          ? ' Reports apply this choice.'
+          ? ' Overview and Compare companies apply this choice.'
           : ' Saved on this device; report figures apply it once the shared shell connects this preference.'}</small></span>
         <SegmentedControl label="Amounts" value={amountMode} onChange={onAmountMode}
           options={[{ value: 'compact', label: 'Compact' }, { value: 'exact', label: 'Exact' }]} />
       </div>
       <div className="settings-option-row">
-        <span><strong>Charts</strong><small>Choose lines or bars where a report offers both.{chartModeWired
-          ? ' Charts apply this choice.'
+        <span><strong>Charts</strong><small>Choose lines or bars.{chartModeWired
+          ? ' Overview applies this choice.'
           : ' Saved on this device; charts apply it once the shared shell connects this preference.'}</small></span>
         <SegmentedControl label="Charts" value={chartMode} onChange={onChartMode}
           options={[{ value: 'line', label: 'Line' }, { value: 'bars', label: 'Bars' }]} />

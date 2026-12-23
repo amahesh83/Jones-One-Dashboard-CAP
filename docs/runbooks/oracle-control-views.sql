@@ -2,7 +2,8 @@
 -- NOT RUN: written from the oracle SQL in docs/test-evidence/sql (10 to 50), no HANA session was available. Run each CREATE
 -- on its own, then `SELECT COUNT(*) FROM <view>` and compare one group with the oracle before pointing the run at it.
 -- Placeholders: <REF> is the oracle schema (JOD_TESTREF); CTL_PEOPLE_ORDERS also uses <SRC> (the source copy the oracle
--- is built from, JOD_PILOT) and <CLIENT>, as 00-ref-tables.sql does.
+-- is built from, JOD_PILOT) and <CLIENT>, as 00-ref-tables.sql does, and <COPIED>, the day that copy was taken from SAP
+-- (2026-12-14 for the FY2025 copy: docs/qas-fy2025-source-counts-2026-12-14.md, section 5).
 --
 -- Why these and not EXP_*: the run's own checks are per company, basis and currency over *every line the ledger can
 -- value*. TR_LINE_EXP is the oracle's per-line table and already leaves out the lines the ledger excludes (unknown
@@ -63,8 +64,10 @@ CREATE VIEW <REF>.CTL_PO_COUNTS AS (
 -- people_orders: order headers (standard POs) per company and month, straight from the source's headers. Not from
 -- TR_LINE_EXP: People counts every order created (B11), also one whose lines are all held, blocked, unreleased,
 -- left out by the ledger, or absent. The run keeps the months of the load's year.
-CREATE VIEW <REF>.CTL_PEOPLE_ORDERS AS (
-  SELECT BUKRS, SUBSTRING(BEDAT,1,6) AS PERIOD, COUNT(DISTINCT EBELN) AS H
+-- A table, not a view: the source copy is dropped later. It keeps the day of the copy and the day it was made apart.
+CREATE COLUMN TABLE <REF>.CTL_PEOPLE_ORDERS AS (
+  SELECT BUKRS, SUBSTRING(BEDAT,1,6) AS PERIOD, COUNT(DISTINCT EBELN) AS H,
+         TO_DATE('<COPIED>') AS COPIED_FROM_SAP_ON, CURRENT_DATE AS CREATED_ON
   FROM <SRC>.EKKO WHERE MANDT = '<CLIENT>' AND BSTYP = 'F' GROUP BY BUKRS, SUBSTRING(BEDAT,1,6));
 -- map people_orders: company_code=BUKRS, period=PERIOD, po_headers=H
 
@@ -105,4 +108,4 @@ CREATE VIEW <REF>.CTL_PAYABLES_SPECIAL AS (
   FROM <REF>.EXP_PAYABLES_AGEING WHERE KIND = 'SPECIAL_GL' GROUP BY BUKRS, BASIS, CCY);
 
 -- Clean-up when the test is over:
--- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP VIEW <REF>.CTL_PEOPLE_ORDERS; DROP VIEW <REF>.CTL_ALLOC; DROP VIEW <REF>.CTL_LIFECYCLE; DROP VIEW <REF>.CTL_PAYABLES; DROP VIEW <REF>.CTL_PAYABLES_SPECIAL;
+-- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP TABLE <REF>.CTL_PEOPLE_ORDERS; DROP VIEW <REF>.CTL_ALLOC; DROP VIEW <REF>.CTL_LIFECYCLE; DROP VIEW <REF>.CTL_PAYABLES; DROP VIEW <REF>.CTL_PAYABLES_SPECIAL;

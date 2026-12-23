@@ -95,7 +95,7 @@ never used as one; PO activity stays on the `EKKO-BEDAT` document date.
 ## Reconciliation
 
 The control (`people_orders`) is the source's own count of standard-PO headers (`EKKO`, `BSTYP = 'F'`, `BEDAT` in the
-load year) per company, read from the reference copy (`CTL_PEOPLE_ORDERS` in
+load year) per company, read from a table of counts kept with the reference copy (`CTL_PEOPLE_ORDERS` in
 `docs/runbooks/oracle-control-views.sql`). It is compared with CORE `PeopleCoverage.documents`: an exact match stages
 `checked`; any difference, including a company the control leaves out, stages `failed`, and a failed version can never
 move `jod.mart.Active`. It is not the PO-count control: PO counts shows orders with an eligible line (`ACTIVE` or

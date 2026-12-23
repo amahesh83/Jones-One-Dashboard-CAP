@@ -17,6 +17,8 @@ const builtAt = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toUTCString();
 
 // The shared sign-in setting answers requests from inside Playwright, which turns the browser's own cache off.
 // Passing undefined would give back the config's value; only this form clears it.
+// Playwright wants the empty pattern there.
+// eslint-disable-next-line no-empty-pattern
 test.use({ httpCredentials: [async ({}, use) => use(undefined), { scope: 'test' }] });
 
 let signedIn;

@@ -113,3 +113,8 @@ test('no rule describes the supplier spend row limit the server no longer has (A
   }
   assert.doesNotMatch(rule('exports.large').files, /MAX_SUPPLIER_ROWS/);
 });
+
+test('the export safety rule no longer reports the closed access gap (AUD-23)', () => {
+  const rule = CATALOGUE_DATA.find((each) => each.id === 'export.boundary');
+  for (const field of ['status', 'consumers']) assert.doesNotMatch(rule[field], /OPEN|gap|not revalidated/, field);
+});

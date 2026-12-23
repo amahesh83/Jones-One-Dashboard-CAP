@@ -521,7 +521,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           {!tooManyRows && spendError && spendErrorInfo?.kind !== 'unpublished' && (
             <ReportStatePanel
               state="error"
-              reason={`Supplier-class breakdown could not be loaded: ${spendErrorInfo?.message ?? spendError.message}. The totals above are not affected.`}
+              reason={`Supplier-class breakdown could not be loaded: ${spendErrorInfo?.message ?? spendError.message}. The company scope and data version shown above are unchanged.`}
               source={summarySource}
               onRetry={refresh}
               retryLabel="Refresh report"

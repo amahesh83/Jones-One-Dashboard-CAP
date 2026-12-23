@@ -370,18 +370,6 @@ export default function AdminHub({ pageId, pagesById, roles, accessError = null,
                   >{page.title}</button>
                 ))}
               </div>
-              {canSeeAdminPages && comingLater.length > 0 && (
-                <section className="admin-hub-tools" aria-label="Additional tools">
-                  <h2 className="admin-hub-subtitle">Coming later</h2>
-                  <ul className="admin-hub-list admin-hub-upcoming">
-                    {comingLater.map((entry) => (
-                      <li key={entry.id}>
-                        <button type="button" onClick={() => onNavigate(entry.id)}>{entry.title}</button>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
             </>
           )}
         </nav>
@@ -420,6 +408,19 @@ export default function AdminHub({ pageId, pagesById, roles, accessError = null,
           </section>
         )}
       </div>
+      {/* Below the page, so that what does not exist yet never comes before the page itself. */}
+      {!accessError && !loading && !isLanding && canSeeAdminPages && comingLater.length > 0 && (
+        <section className="admin-hub-tools" aria-label="Additional tools">
+          <h2 className="admin-hub-subtitle">Coming later</h2>
+          <ul className="admin-hub-list admin-hub-upcoming">
+            {comingLater.map((entry) => (
+              <li key={entry.id}>
+                <button type="button" onClick={() => onNavigate(entry.id)}>{entry.title}</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

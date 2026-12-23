@@ -12,6 +12,12 @@ export default class AccessAdminService extends (cds as any).ApplicationService 
       const own = await companiesOf((cds as any).db, req.user.id);
       limit(req.query, 'company_code', own.length ? own : ['']); // no code is empty; HANA may reject an empty list
     });
+    // Only a super admin sees every company; any other admin holds the companies given to them (decision 29).
+    (this as any).after('READ', 'Users', async (result: any) => {
+      for (const row of [result].flat()) {
+        if (row?.user_id !== undefined) row.all_companies = await isSuperAdmin((cds as any).db, row.user_id);
+      }
+    });
     // The handlers run inside the request's transaction, so a change and its audit row stand or fall together.
     (this as any).on('setUser', async (req: any) => {
       await setUser((cds as any).db, req.user.id, req.data);

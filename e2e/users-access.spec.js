@@ -481,3 +481,24 @@ test('keyboard, responsive layout, and light/dark contrast remain usable', async
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to light theme' }).click();
   }
 });
+
+test('a super admin shows all companies, an ordinary admin only their grants, and no identity provider is named', async ({ page }) => {
+  await installMocks(page, {
+    users: [
+      { user_id: 'root@example.test', role: 'admin', enabled: true, all_companies: true },
+      { user_id: 'sam@example.test', role: 'admin', enabled: true, all_companies: false },
+    ],
+    grants: [],
+  });
+  const panel = await openUsers(page);
+  const superCard = panel.getByRole('article', { name: 'Access settings for root@example.test' });
+  await expect(superCard.getByRole('region', { name: 'Effective access summary for root@example.test' }))
+    .toContainText('admin role · sign-in enabled · All companies (admin)');
+  await expect(superCard.getByText('All companies (admin)', { exact: true })).toBeVisible();
+  await expect(superCard.getByText(/no visible company access|No company grants are visible/)).toHaveCount(0);
+  const plainCard = panel.getByRole('article', { name: 'Access settings for sam@example.test' });
+  await expect(plainCard.getByText('No company grants are visible to this admin.')).toBeVisible();
+  await expect(plainCard.getByText(/All companies/)).toHaveCount(0);
+  await expect(panel.getByText(/Entra/)).toHaveCount(0);
+  await expect(panel.getByText(/managed by the sign-in service/)).toBeVisible();
+});

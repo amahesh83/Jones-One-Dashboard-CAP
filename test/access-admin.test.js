@@ -316,3 +316,20 @@ test('an admin who is not on the named list cannot open the audit trail', async 
     cds.env.jod.admins = named;
   }
 });
+
+test('only an enabled super admin is marked as seeing every company (decision 29, AUD-58)', async () => {
+  await reset();
+  await setUser('root', { user_id: 'peer', role: 'viewer', enabled: true });
+  const marks = async () => Object.fromEntries((await call('root', 'access-admin/Users')).body.value
+    .map((row) => [row.user_id, row.all_companies]));
+  const before = cds.env.jod.super_admins;
+  try {
+    cds.env.jod.super_admins = ['boss', 'peer'];
+    // boss is a listed admin; peer is listed but not an admin; root is an ordinary admin.
+    assert.deepEqual(await marks(), { boss: true, peer: false, root: false });
+    await setUser('root', { user_id: 'boss', role: 'admin', enabled: false });
+    assert.equal((await marks()).boss, false);
+  } finally {
+    cds.env.jod.super_admins = before;
+  }
+});

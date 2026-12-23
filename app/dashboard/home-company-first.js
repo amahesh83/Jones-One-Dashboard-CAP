@@ -699,7 +699,9 @@ export function buildInvoiceMixModel({ invoicedState, companies = [] } = {}) {
     missing: notPublished,
     partial,
     centerKey: 'po',
-    centerLabel: 'PO linked',
+    // AUD-10: the share counts invoice lines, not value, and the ring says so. Kept
+    // short to sit inside the ring; the subtitle and legend name the PO link.
+    centerLabel: 'of lines',
   };
 }
 

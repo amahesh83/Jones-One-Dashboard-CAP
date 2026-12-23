@@ -373,6 +373,16 @@ export function inspectNumberPreferences(storage, scope, fallback = {}) {
   };
 }
 
+// What the app applies. The old jod-amount-mode key was also written with its
+// default on every load (AUD-39), so "compact" there is not evidence of a
+// choice. Only "exact", which takes a user action, is carried over. Nothing
+// stored is changed, and a saved number format still wins.
+export function inspectAppliedNumberPreferences(storage, scope, fallback = {}) {
+  const result = inspectNumberPreferences(storage, scope, fallback);
+  if (result.status !== 'migrated' || result.legacy.amountMode === 'exact') return result;
+  return { ...result, preferences: normalizeNumberPreferences(NUMBER_PREFERENCES_DEFAULTS), status: 'defaults' };
+}
+
 export function readNumberPreferences(storage, scope, fallback = {}) {
   return inspectNumberPreferences(storage, scope, fallback).preferences;
 }

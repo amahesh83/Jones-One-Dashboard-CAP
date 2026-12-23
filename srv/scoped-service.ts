@@ -105,17 +105,23 @@ function refuseMixedTotals(req: any): void {
   }
 }
 
+// Whether a column is worked out in the view it is read from or in any view below it: CAP's search leaves it out.
+const calculated = (query: any, name: string): boolean => !!query
+  && (!!query.SELECT?.columns?.some((column: any) => column.xpr && column.as === name) || calculated(query._target?.query, name));
+
+// The text columns a search may look in for a role that may not see names: CAP's own default, less the names.
+export const searchedColumns = (target: any): string[] => Object.values<any>(target.elements)
+  .filter((element) => element.type === 'cds.String' && !element['@jod.name'] && !element['@cds.api.ignore']
+    && !element.virtual && !element.value && !calculated(target.query, element.name))
+  .map((element) => element.name);
+
 // A free-text search looks in every text column. For a role that may not see names it is rewritten as a condition
 // on the other text columns (the default of CAP's own search, less the names), so a name matches nothing: not in
 // the rows, not in a count of them. A grouped query is left to CAP, which searches only the columns the query
 // itself names, and none of those is a name (checked by the caller). Any other shape of search is refused.
 function searchWithoutNames(select: any, target: any): void {
   if (select.groupBy) return;
-  const calculated = new Set((target.query?.SELECT?.columns ?? []).filter((column: any) => column.xpr).map((column: any) => column.as));
-  const refs = Object.values<any>(target.elements)
-    .filter((element) => element.type === 'cds.String' && !element['@jod.name'] && !element['@cds.api.ignore']
-      && !element.virtual && !element.value && !calculated.has(element.name))
-    .map((element) => ({ ref: [element.name] }));
+  const refs = searchedColumns(target).map((name) => ({ ref: [name] }));
   if (!refs.length) refuse(403, 'Search is not available to your role here');
   const term = select.search.length === 1 && 'val' in select.search[0] ? select.search[0] : { xpr: select.search };
   const found = { func: 'search', args: [refs.length === 1 ? refs[0] : { list: refs }, term] };

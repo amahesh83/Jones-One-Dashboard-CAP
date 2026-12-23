@@ -489,8 +489,10 @@ test('People distinguishes 424 unpublished, empty, real zero, 500 outage and HTM
   await openReport(page, '#/report/people');
   const panel = page.getByRole('region', { name: 'People report' });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
-  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toHaveCount(0);
+  // AUD-26: plain wording; no code or status on a business screen.
+  await expect(panel).toContainText('Ask your dashboard administrator');
+  await expect(panel).not.toContainText('HTTP 424');
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');
   await expect(panel.getByRole('table')).toHaveCount(0);
@@ -553,8 +555,10 @@ test('Payables Ageing distinguishes 424 unpublished, empty, real zero, 500 outag
   await openReport(page, '#/report/payables-ageing');
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
-  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toHaveCount(0);
+  // AUD-26: plain wording; no code or status on a business screen.
+  await expect(panel).toContainText('Ask your dashboard administrator');
+  await expect(panel).not.toContainText('HTTP 424');
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');
   await expect(panel.getByRole('table')).toHaveCount(0);
@@ -692,7 +696,7 @@ test('Down Payment Chain List distinguishes 424 unpublished, empty, real zero, 5
   await openReport(page, '#/report/dpc-chain-list');
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toHaveCount(0);
   await expect(panel.getByText(/shared with the Down Payment Chains summary/)).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');

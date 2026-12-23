@@ -421,8 +421,10 @@ test('Payables Ageing uses invoice age wording, exact typed totals, chart drill,
   await applyScope(page, { companies: ['S001'] });
   const unpublishedPanel = page.getByRole('region', { name: 'Payables Ageing report' });
   await expect(unpublishedPanel.locator('.report-state-panel[data-state="unpublished"]')).toContainText('Not published for this selection');
-  await expect(unpublishedPanel.locator('.report-state-panel[data-state="unpublished"]')).toContainText('SourceNotPublished');
-  await expect(unpublishedPanel.locator('.report-state-panel[data-state="unpublished"]')).toContainText('HTTP 424');
+  await expect(unpublishedPanel.locator('.report-state-panel[data-state="unpublished"]')).not.toContainText('SourceNotPublished');
+  // AUD-26: plain wording; no code or status on a business screen.
+  await expect(unpublishedPanel.locator('.report-state-panel[data-state="unpublished"]')).toContainText('Ask your dashboard administrator');
+  await expect(unpublishedPanel.locator('.report-state-panel[data-state="unpublished"]')).not.toContainText('HTTP 424');
   await expect(unpublishedPanel.getByRole('table')).toHaveCount(0);
 
   mode = 'denied';

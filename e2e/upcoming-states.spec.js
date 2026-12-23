@@ -115,7 +115,7 @@ test('PO Overview shows unpublished count coverage as Not published for this sel
   const card = page.getByRole('region', { name: 'PO count coverage' });
   const notice = card.locator('[aria-live="polite"]').filter({ hasText: 'Not published for this selection' });
   await expect(notice.first()).toContainText('Not published for this selection');
-  await expect(notice.first()).toContainText('SourceNotPublished');
+  await expect(notice.first()).not.toContainText('SourceNotPublished');
   await expect(card).not.toContainText('Not loaded yet');
   await expect(card.getByRole('alert')).toHaveCount(0);
 });

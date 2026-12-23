@@ -521,7 +521,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           {!tooManyRows && spendError && spendErrorInfo?.kind !== 'unpublished' && (
             <ReportStatePanel
               state="error"
-              reason={`Supplier-class breakdown could not be loaded: ${spendErrorInfo?.message ?? spendError.message}. The scope and version above are from the Invoiced summary.`}
+              reason={`Supplier-class breakdown could not be loaded: ${spendErrorInfo?.message ?? spendError.message}. The totals above are not affected.`}
               source={summarySource}
               onRetry={refresh}
               retryLabel="Refresh report"
@@ -779,7 +779,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           value: search,
           onChange: setSearch,
           placeholder: 'Search loaded groups or supplier classes',
-          hint: 'Searches only the groups and class buckets loaded on this page; the service has no free-text search contract.',
+          hint: 'Searches only the groups and class buckets loaded on this page.',
         }}
         onClearFilters={search ? () => setSearch('') : undefined}
         chart={!loading && !error && summary && !spendError && selectedGroup
@@ -797,7 +797,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         exports={exportsPanel}
         footNote={(
           <>
-            <span>Source: Invoiced service (summary and supplierSpend)</span>
+            <span>Source: published invoices</span>
             {summary && <span>Data version {summary.version}</span>}
             <span>Read only · subject to reconciliation</span>
           </>

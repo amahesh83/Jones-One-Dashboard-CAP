@@ -215,7 +215,7 @@ test('An unpublished source says Not published for this selection and offers no 
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await expect(panel.getByText(/Not published for this selection\. Missing publication is not an empty result and does not mean zero\./)).toBeVisible();
-  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toHaveCount(0);
   await expect(panel.getByText(/shared with the Down Payment Chains summary/)).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');

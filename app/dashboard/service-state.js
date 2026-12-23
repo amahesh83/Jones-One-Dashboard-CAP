@@ -155,17 +155,10 @@ export function sanitizeServiceError(error, fallback = 'The service could not be
   return next;
 }
 
-export function unpublishedEvidence(error) {
-  if (!error) return 'Service response: publication not available.';
-  const status = statusOf(error);
-  const code = codeOf(error);
-  const parts = [];
-  if (code) parts.push(code);
-  else if (isUnpublishedFailure(error)) parts.push('SourceNotPublished');
-  if (status) parts.push(`HTTP ${status}`);
-  return parts.length > 0
-    ? `Service response: ${parts.join(' · ')}.`
-    : 'Service response: publication not available.';
+// AUD-26: the line under "not published" on a business screen. Codes and HTTP
+// statuses are for Admin, so none is repeated here.
+export function unpublishedEvidence() {
+  return 'Ask your dashboard administrator if you expected to see it.';
 }
 
 // Complete safe sentence for page error panels. Pages keep their own wording

@@ -337,8 +337,10 @@ test('unpublished selection shows the 424 not-published state and no rows', asyn
   await openPayablesAgeing(page);
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
-  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toHaveCount(0);
+  // AUD-26: plain wording; no code or status on a business screen.
+  await expect(panel).toContainText('Ask your dashboard administrator');
+  await expect(panel).not.toContainText('HTTP 424');
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();

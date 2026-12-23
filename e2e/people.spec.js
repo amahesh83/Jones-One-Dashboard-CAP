@@ -86,8 +86,10 @@ test('an unpublished People service says Not published for this selection and of
   await openPeople(page);
   const panel = page.getByRole('region', { name: 'People report' });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
-  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
+  await expect(panel.getByText(/SourceNotPublished/)).toHaveCount(0);
+  // AUD-26: plain wording; no code or status on a business screen.
+  await expect(panel).toContainText('Ask your dashboard administrator');
+  await expect(panel).not.toContainText('HTTP 424');
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');
   await expect(panel.getByRole('table')).toHaveCount(0);

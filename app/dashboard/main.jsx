@@ -1,6 +1,7 @@
 // The shared shell discovers registered pages and keeps the user's selected scope on each page.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { DataDates } from './data-dates.jsx';
 import { json } from './api.js';
 import { installFetchGuard, subscribeAuthRequired } from './request-guard.js';
 import {
@@ -1705,7 +1706,8 @@ function App({ pages }) {
               <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1>
               {asOfPageId && <span className="report-asof" role="status">{reportAsOf ?? 'As of —'}</span>}
             </div>
-            <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p></div></div>
+            <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p>
+              <DataDates key={selectedPage.id} pageId={selectedPage.id} companies={view?.companies} /></div></div>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
               ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById}
                 routeTab={route.name === 'report' ? route.tab ?? null : null}

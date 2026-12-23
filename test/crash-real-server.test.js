@@ -18,7 +18,8 @@ test('an uncaught error in the running server leaves a short reason in the run a
     let out = '';
     let hung = '';
     let timer;
-    const limit = (ms, what) => { clearTimeout(timer); timer = setTimeout(() => { hung = what; child.kill(); }, ms); };
+    // SIGKILL: CAP handles SIGTERM itself, so on Linux a frozen server could ignore the default kill and hang the run.
+    const limit = (ms, what) => { clearTimeout(timer); timer = setTimeout(() => { hung = what; child.kill('SIGKILL'); }, ms); };
     // Starting the server is not what is tested, and a loaded machine takes many times longer to do it. So the 20 seconds
     // for the crash itself start at READY.
     limit(60000, 'the server did not start');

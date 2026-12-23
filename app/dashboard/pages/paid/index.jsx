@@ -17,6 +17,7 @@ import {
   PAID_EXPORT_DISCLOSURE,
   PAID_LINES_ORDER,
 } from './view.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 // The Paid page inside ReportFrame: the applied scope, the chart and concise
 // figure, the shared rows table (preview on Overview, full paged table on Rows)
@@ -373,6 +374,7 @@ function PaidChart({ summaryState, summary, slice, onSlice, summaryDates }) {
 }
 
 function Page({ view, routeTab = null, onRouteState }) {
+  const origin = useDataOrigin('paid');
   const preferences = useReportNumberPreferences();
   const [reload, setReload] = useState(0);
   const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
@@ -790,7 +792,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     <>
       {status}
       <div className="paid-intro">
-        <p className="paid-synthetic">Synthetic implementation · not certified or reconciled to SAP</p>
+        <p className="paid-synthetic">{originText(origin, 'Synthetic implementation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP')}</p>
         {period && !period.invalid && <p>A selected dashboard date range is applied at month granularity to the months it touches.</p>}
       </div>
       {!blocked && renderRows(false)}

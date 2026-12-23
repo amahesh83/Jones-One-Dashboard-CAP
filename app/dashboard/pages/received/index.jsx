@@ -26,6 +26,7 @@ import { panelStateForFailure, receivedEventKind } from '../po-overview/procurem
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/received/';
 const RECEIVED_NOTES = notesFor('received');
@@ -302,9 +303,10 @@ function Exports({ view, version, generationRef, onError }) {
 }
 
 function AppliedScope({ view, version }) {
+  const origin = useDataOrigin('received');
   return (
     <section className="received-applied-scope panel" aria-label="Applied scope">
-      <p className="received-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
+      <p className="received-synthetic">{originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP')}</p>
       <p>Applied scope: <strong>{scopeDescription(view)}</strong></p>
       <p>Posting basis: receipt events by effective posting date. Positive amounts are receipt movements; negative amounts are reversals or credits. These are goods receipt movements, not payments, and Received is never relabelled as Paid.</p>
       <p>Received values are shown as individual events. Document currency and local currency stay separate and are never added together. Receipt valuation uses receipt quantity and the current PO price; values are exact service strings.</p>

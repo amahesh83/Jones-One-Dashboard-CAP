@@ -1,0 +1,26 @@
+// AUD-07: practice wording follows the publication's source, never a fixed label.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { originOf, originText } from '../app/dashboard/data-origin.js';
+
+const rows = [
+  { measure: 'paid', source: 'synthetic' },
+  { measure: 'committed', source: 'qas-extract' },
+  { measure: 'received', source: null },
+];
+
+test('the source of each published measure decides the origin', () => {
+  assert.equal(originOf(rows, ['paid']), 'synthetic');
+  assert.equal(originOf(rows, ['committed']), 'real');
+  assert.equal(originOf(rows, ['paid', 'committed']), 'mixed');
+  assert.equal(originOf(rows, ['received']), 'unknown');
+  assert.equal(originOf([], ['paid']), 'unknown');
+});
+
+test('only practice data is called synthetic', () => {
+  const text = (origin) => originText(origin, 'Synthetic calculation · not reconciled', 'Not reconciled');
+  assert.equal(text('synthetic'), 'Synthetic calculation · not reconciled');
+  assert.equal(text('real'), 'Not reconciled');
+  assert.equal(text('unknown'), 'Not reconciled');
+  assert.equal(text('mixed'), 'Includes synthetic data · Not reconciled');
+});

@@ -8,6 +8,7 @@ import { panelStateForFailure, typedCount, typedMoney } from '../po-overview/pro
 import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
 // shared Rows table on Overview, the full paged table on Rows, and the exports
@@ -274,6 +275,7 @@ function Exports({ companies, version, generationRef, onError }) {
 }
 
 function Page({ view }) {
+  const origin = useDataOrigin('open-commitment');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
@@ -422,7 +424,7 @@ function Page({ view }) {
   ) : null;
   const scopeBar = (
     <section className="open-commitment-intro" aria-label="Applied scope">
-      <p className="open-commitment-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
+      <p className="open-commitment-synthetic">{originText(origin, 'Synthetic calculation · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</p>
       <p>The global dashboard date range does not filter these groups. This is the current published position, not a dated as-of balance: the service returns no as-of date and no coverage date range, so dashboard dates are never applied as an as-of.</p>
       <p>Remaining value stays separate by company, category group, basis and currency; no total is formed across groups, bases or currencies. Line-level open commitment detail is not published, so no line drill is offered.</p>
       <p>Applied company scope: <strong>{appliedCompanies}</strong></p>

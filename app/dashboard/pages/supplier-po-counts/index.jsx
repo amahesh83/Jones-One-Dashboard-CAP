@@ -8,6 +8,7 @@ import SortByControl from '../../sort-control.jsx';
 import { sortRecords } from '../../sort-utils.js';
 import { poCount, serviceCoverage } from './present.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
@@ -311,10 +312,11 @@ function Exports({ companies, version, onError }) {
 }
 
 function AppliedScope({ view, data }) {
+  const origin = useDataOrigin('po-counts');
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   return (
     <section className="supplier-po-scope scopeband panel" aria-label="Applied scope">
-      <p className="supplier-po-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
+      <p className="supplier-po-synthetic">{originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP')}</p>
       <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
       <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
       <p>Order status: ORDERED only. The service returns the full returned population highest PO count first before paging; the table defaults to that order, and the sort control changes display order only. Ties are stable by company, vendor code and currency. Counts are never spend or share claims without a validated denominator.</p>
@@ -361,6 +363,7 @@ function Headline({ data, selectedCurrency, filteredRows }) {
 }
 
 function Page({ view, routeTab = null, onRouteState }) {
+  const origin = useDataOrigin('po-counts');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -599,7 +602,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           { label: 'Service coverage', text: 'date_from to date_to per returned vendor row; the dashboard date range is not applied.' },
           { label: 'Currency', text: 'Counts only. Currency does not apply and no amount is calculated; Group EUR unavailable.' },
           { label: 'Vendor names', text: 'Supplier names are shown only where the service returns them for the role.' },
-          { label: 'Synthetic status', text: 'Synthetic calculation · not certified or reconciled to SAP' },
+          { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP') },
         ]}
         availableFilters={['company_code']}
         dateSemantics="none"

@@ -8,6 +8,7 @@ import { panelStateForFailure, scopedRouteCompany } from '../po-overview/procure
 import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 // Committed inside ReportFrame: a bounded metadata read establishes the live
 // version, the company/currency filter options and the document-date scope;
@@ -145,6 +146,7 @@ function Exports({ view, period, version, generationRef, onError }) {
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const origin = useDataOrigin('committed');
   const [probe, setProbe] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
@@ -279,7 +281,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   ) : !probe ? <ReportStatePanel state="loading" skeleton="table" /> : null;
   const scopeBar = (
     <section className="committed-intro" aria-label="Applied scope">
-      <p className="committed-synthetic">Synthetic calculation · Finance approval pending · not reconciled to SAP</p>
+      <p className="committed-synthetic">{originText(origin, 'Synthetic calculation · Finance approval pending · not reconciled to SAP', 'Finance approval pending · not reconciled to SAP')}</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <p>Applied document-date scope: <strong>{appliedDates}</strong></p>
       <p>PO document-date basis only: both boundary dates are inclusive on the PO document date. No posting date, creation date or other date adjustment is substituted.</p>

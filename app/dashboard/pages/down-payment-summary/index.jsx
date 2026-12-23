@@ -16,6 +16,7 @@ import {
   coverageDatesFor, dpcAmount, dpcCount,
 } from './present.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DOWN_PAYMENT_SUMMARY_NOTES = notesFor('down-payment-summary');
@@ -403,6 +404,7 @@ function groupSliceToRoute(slice) {
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const origin = useDataOrigin('down-payment-chains');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [errorScope, setErrorScope] = useState('load');
@@ -762,7 +764,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           { label: 'Activity window', text: `${DPC_ACTIVITY_LABEL}; ${DPC_NOT_CLOSING}. A closing balance needs a verified SAP opening balance and is out of scope for this report.` },
           { label: 'Coverage windows', text: 'Coverage returns period_from to period_through and running_from to running_through per company; the snapshot version pins Coverage, Groups and exports.' },
           { label: 'Currency basis', text: 'Document currency only, separate per company and currency. No basis column and no Group EUR.' },
-          { label: 'Synthetic status', text: 'Synthetic summary · source mapping unverified · not reconciled or certified to SAP' },
+          { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic summary · source mapping unverified · not reconciled or certified to SAP', 'Source mapping unverified · not reconciled or certified to SAP') },
         ]}
         availableFilters={['company_code', 'currency']}
         dateSemantics="none"
@@ -777,7 +779,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         coverage={coverageInfo}
         scopeBar={(
           <section className="dpc-intro scopeband panel" aria-label="Applied scope">
-            <p className="dpc-synthetic">Synthetic summary · source mapping unverified · not reconciled or certified to SAP</p>
+            <p className="dpc-synthetic">{originText(origin, 'Synthetic summary · source mapping unverified · not reconciled or certified to SAP', 'Source mapping unverified · not reconciled or certified to SAP')}</p>
             <p>FY2025 activity: 1 January to 31 December 2025. This is activity in that window, not a balance at 31 December 2025 and not a forecast.</p>
             <p>Dashboard dates ({dates}) are not applied. Coverage shows the returned period and Certified running-total windows.</p>
             <p>Certified this period and Certified running total are separate; the running total is not added to the seven period measures. Amounts stay separate by company and currency.</p>

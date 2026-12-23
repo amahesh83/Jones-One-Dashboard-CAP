@@ -11,6 +11,7 @@ import {
   FISCAL_VARIANT_LABEL, periodAmount, periodCount, periodLinesLabel,
 } from './present.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/fiscal-periods/';
 const FISCAL_TREND_NOTES = notesFor('fiscal-trend');
@@ -380,6 +381,7 @@ function Export({ view, version, onError }) {
 }
 
 function Page({ view, routeTab = null, onRouteState }) {
+  const origin = useDataOrigin('fiscal-periods');
   const [yearDraft, setYearDraft] = useState('');
   const [basisDraft, setBasisDraft] = useState('ALL');
   const [filters, setFilters] = useState({ year: '', basis: 'ALL' });
@@ -548,7 +550,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       {status}
       {loadingOrEmpty}
       <p className="fiscal-trend-note" role="note">
-        Synthetic fiscal-period totals, not certified or reconciled to SAP. The selected dashboard posting-date range does not apply.
+        {originText(origin, 'Synthetic fiscal-period totals', 'Fiscal-period totals')}, not certified or reconciled to SAP. The selected dashboard posting-date range does not apply.
         Periods without a returned row are unknown, never zero. Fiscal and Invoiced publications have independent versions.
         Fiscal period mapping K4: periods 1–12 map to calendar months January–December; special periods 13–16 have no dates.
       </p>
@@ -659,7 +661,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           { label: 'Fiscal calendar', text: 'K4 mapping: fiscal periods 1–12 map to calendar months January–December; special periods 13–16 have no dates and are displayed separately.' },
           { label: 'Gaps', text: 'A numbered period with no returned row is shown as a gap; it is unknown, not zero.' },
           { label: 'Currency basis', text: 'Document and Local bases stay separate and are chosen with the amount basis filter; Group EUR unavailable.' },
-          { label: 'Synthetic status', text: 'Synthetic fiscal-period totals, not certified or reconciled to SAP.' },
+          { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic fiscal-period totals, not certified or reconciled to SAP.', 'Fiscal-period totals, not certified or reconciled to SAP.') },
         ]}
         availableFilters={['company_code', 'fiscal_year', 'basis']}
         dateSemantics="none"

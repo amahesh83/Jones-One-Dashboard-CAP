@@ -28,6 +28,7 @@ import {
 } from '../../service-state.js';
 import { canonicalDecimalText, panelStateForFailure } from '../po-overview/procurement-cf.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/people/';
 const PEOPLE_NOTES = notesFor('people');
@@ -334,6 +335,7 @@ function AppliedScope({ view, version, loaded }) {
 }
 
 function Page({ view }) {
+  const origin = useDataOrigin('people');
   const [version, setVersion] = useState(null);
   const [loaded, setLoaded] = useState(false);
   const [pinCoverage, setPinCoverage] = useState(false);
@@ -495,7 +497,7 @@ function Page({ view }) {
   const overview = (
     <>
       <p className="people-note" role="note">
-        <span className="people-synthetic">Synthetic calculation · not reconciled or certified to SAP</span>
+        <span className="people-synthetic">{originText(origin, 'Synthetic calculation · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</span>
         {' '}PR and PO documents are counted separately by document kind and never added into one count. Creator classifications are technical, business and unclassified: business is a floor, unmatched creators stay unclassified, and unknowns remain visible. Amounts stay in the document currency and are never converted or summed here. Date basis: PO activity uses PO document dates (EKKO-BEDAT), not a creation date; PR activity and creator detail beyond PO headers are not published in this scope. Privacy: no creator IDs or names are requested or shown; purchasing-group breakdown is not published by the People service in this scope, so none is shown or inferred; and no individual performance ranking is shown or inferred.
       </p>
       {status}

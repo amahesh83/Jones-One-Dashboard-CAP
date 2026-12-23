@@ -31,6 +31,7 @@ import { request, text } from '../../api.js';
 import { decodeGroupKey, encodeGroupKey } from '../../po-ageing-key.js';
 import { parseSlice, serializeSlice } from '../../report-slice.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const PAGE_SIZE = 200;
 const CHART_PREVIEW_SIZE = 8;
@@ -981,9 +982,10 @@ function FrontDoorHeadline({ states }) {
 }
 
 function AppliedScope({ companies, dashboardDates, scopeText }) {
+  const origin = useDataOrigin('po-counts', 'open-commitment', 'commitment-ageing', 'lifecycle');
   return (
     <section className="po-overview-applied-scope panel" aria-label="Applied scope">
-      <p className="po-overview-synthetic">Synthetic service outputs · source mappings unverified · not reconciled or certified to SAP.</p>
+      <p className="po-overview-synthetic">{originText(origin, 'Synthetic service outputs · source mappings unverified · not reconciled or certified to SAP.', 'Source mappings unverified · not reconciled or certified to SAP.')}</p>
       <p>{scopeText} Selected dashboard dates: {dashboardDates}. Each service has its own independent version; versions are not compared as one shared snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <p>No dataset on this page is filtered by posting date. If a section has no matching rows, narrowing or widening the dashboard date range will not change it; change the company scope instead. On the linked Committed and Received reports, widen the date range there.</p>
@@ -994,6 +996,7 @@ function AppliedScope({ companies, dashboardDates, scopeText }) {
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const origin = useDataOrigin('po-counts', 'open-commitment', 'commitment-ageing', 'lifecycle');
   const initialRoute = parsedRoute(routeSlice);
   const initialTab = routeTab === 'rows' || routeTab === 'exports' ? routeTab : 'overview';
   const [pinned, setPinned] = useState(() => readPinned('po-overview'));
@@ -1713,7 +1716,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}
-        footNote={<>Sources: PO counts · Open Commitment · Commitment Ageing · Lifecycle, each at its own version in its scope note and section · Synthetic outputs, not reconciled or certified to SAP · Read only · subject to reconciliation</>}
+        footNote={<>Sources: PO counts · Open Commitment · Commitment Ageing · Lifecycle, each at its own version in its scope note and section · {originText(origin, 'Synthetic outputs, not reconciled or certified to SAP', 'Not reconciled or certified to SAP')} · Read only · subject to reconciliation</>}
       />
     </div>
   );

@@ -25,6 +25,7 @@ import {
   timingFailureInfo,
   timingValueProps,
 } from './view.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/invoice-timing/';
 const TIMING_NOTES = notesFor('invoice-timing');
@@ -421,6 +422,7 @@ function sliceFromRoute(routeSlice) {
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const origin = useDataOrigin('invoice-timing');
   const preferences = useReportNumberPreferences();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -613,7 +615,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     <>
       {status}
       <div className="invoice-timing-intro">
-        <p className="invoice-timing-synthetic">Synthetic publication · not reconciled or certified to SAP</p>
+        <p className="invoice-timing-synthetic">{originText(origin, 'Synthetic publication · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</p>
       </div>
       {data && coverageSection(false)}
       {data && groupsSection(false)}

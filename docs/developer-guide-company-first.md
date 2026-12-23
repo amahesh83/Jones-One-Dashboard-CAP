@@ -284,7 +284,7 @@ node --test test/number-format.test.js test/preferences-numbers.test.js \
 npm run lint
 npm run typecheck
 npm run build:app
-npm test                # full unit suite (CI is Ubuntu; on Windows the test:hana-case script uses POSIX env syntax)
+npm test                # full unit suite, then the loader and run-now tests again with HANA-style column names
 npm run e2e             # builds the app, then runs Playwright (needs a free JOD_E2E_PORT per worktree)
 npx playwright test e2e/company-first-acceptance.spec.js
 ```

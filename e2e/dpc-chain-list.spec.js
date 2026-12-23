@@ -236,6 +236,9 @@ test('A version change on the next page withholds the rows and offers a refresh'
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('group', { name: 'Export Down Payment Chain List' })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Refresh list' }).click();
+  // Wait by selector first. When a text check misses, Playwright also reads the whole page for its failure
+  // message; with 200 rows that read takes seconds and uses up the assertion's own time (AUD-25).
+  await page.locator('.dpcl-version', { hasText: 'Data version 12' }).waitFor({ timeout: 5000 });
   await expect(panel.getByText('Data version 12 · first page bounded to 200 rows')).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001 EUR C000/ })).toBeVisible();
 });

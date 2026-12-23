@@ -121,6 +121,40 @@ function compareText(a: string, b: string): number {
 
 const ZERO: Decimal = { coefficient: 0n, scale: 0 };
 
+/**
+ * What one ledger line still has to be invoiced, on each basis, with the sign of a return. `null` when the rules
+ * leave the line out: a category or state not counted, a deleted or finally invoiced line, or one with no invoice
+ * expected. A line that is zero on both bases is not open. The total, the publication checks and the drill-down rows
+ * all come through here.
+ */
+export function openOfLine(row: OpenCommitmentRow,
+  rules: { categories: readonly string[]; included_states: readonly string[] }): { document: Decimal; local: Decimal } | null {
+  if (!rules.categories.includes(row.document_category) ||
+    (row.item_state !== 'DELETED' && !rules.included_states.includes(row.item_state))) return null;
+  if (row.item_state === 'DELETED' || row.final_invoice === 'Y' || row.invoice_expected === 'N') return null;
+  const sign = row.return_item === 'Y' ? -1n : 1n;
+  // Delivery completed: nothing more is expected than what was received.
+  const completed = row.delivery_completed === 'Y';
+  const open = (limit: string, invoiced: string): Decimal => {
+    const difference = subtractDecimal(parseDecimal(limit), parseDecimal(invoiced));
+    return difference.coefficient < 0n ? ZERO : { coefficient: difference.coefficient * sign, scale: difference.scale };
+  };
+  return {
+    document: open(completed ? row.received_document : row.net_document, row.invoiced_document),
+    local: open(completed ? row.received_local : row.net_local, row.invoiced_local),
+  };
+}
+
+/** Whole days from the PO date to the business date, both as YYYY-MM-DD. */
+export function ageOfLine(document_date: string, business_date: string): number {
+  return (utcMidnightMs(business_date) - utcMidnightMs(document_date)) / 86_400_000;
+}
+
+/** An open line with an age outside the look-back is counted as outside it, and is in no band. */
+export function outsideWindow(age: number, settings: CommitmentAgeingSettings): boolean {
+  return age < 0 || age > settings.max_lookback_days;
+}
+
 /** A line before its amounts are formatted. */
 interface AgeingLineDraft {
   company_code: string;
@@ -168,10 +202,6 @@ function calculateAgeing(
   // Reuse the complete 4.4 validation and decision table before any age or scope filtering.
   calculateOpenCommitment(rows, options);
   const selected = new Set(options.companies);
-  const selectedCategories = new Set(options.settings.categories);
-  const selectedStates = new Set(options.settings.included_states);
-  const businessMs = utcMidnightMs(options.business_date);
-  const [firstBound, secondBound, thirdBound] = options.ageing.bucket_upper_days;
   const groups = new Map<string, { basis: 'DOCUMENT' | 'LOCAL'; company_code: string; currency: string;
     category: 'PO' | 'SCHEDULING_AGREEMENT'; bucket: string; total: Decimal; lines: number }>();
   const byCompany = new Map<string, { included: number; outside: number; lines: AgeingLineDraft[] }>(
@@ -180,40 +210,32 @@ function calculateAgeing(
   let included = 0;
   let outside = 0;
   for (const row of rows) {
-    if (!selected.has(row.company_code) || !selectedCategories.has(row.document_category) ||
-      (row.item_state !== 'DELETED' && !selectedStates.has(row.item_state))) continue;
-    if (row.item_state === 'DELETED' || row.final_invoice === 'Y' || row.invoice_expected === 'N') continue;
-    const age = (businessMs - utcMidnightMs(row.document_date)) / 86_400_000;
-    const documentLimit = row.delivery_completed === 'Y' ? row.received_document : row.net_document;
-    const localLimit = row.delivery_completed === 'Y' ? row.received_local : row.net_local;
-    const open = (limit: string, invoiced: string) => {
-      const difference = subtractDecimal(parseDecimal(limit), parseDecimal(invoiced));
-      return difference.coefficient < 0n ? ZERO : difference;
-    };
-    const document = open(documentLimit, row.invoiced_document);
-    const local = open(localLimit, row.invoiced_local);
+    if (!selected.has(row.company_code)) continue;
+    const amounts = openOfLine(row, options.settings);
+    if (!amounts) continue;
+    const { document, local } = amounts;
+    const age = ageOfLine(row.document_date, options.business_date);
     // Open commitment totals each basis independently, so a line whose document open value floors
     // to zero can still carry a positive local open value. Gating the whole line on the document
     // basis dropped those LOCAL amounts from the buckets (issue #58: BH02/LOCAL/BHD, DK01/LOCAL/...).
-    const openOnEitherBasis = document.coefficient > 0n || local.coefficient > 0n;
+    const openOnEitherBasis = document.coefficient !== 0n || local.coefficient !== 0n;
     const company = byCompany.get(row.company_code)!;
-    if (!openOnEitherBasis || age < 0 || age > options.ageing.max_lookback_days) {
-      if (openOnEitherBasis && (age < 0 || age > options.ageing.max_lookback_days)) {
+    if (!openOnEitherBasis || outsideWindow(age, options.ageing)) {
+      if (openOnEitherBasis) {
         outside += 1;
         company.outside += 1;
       }
       continue;
     }
-    const bucket = age <= firstBound ? buckets[0] : age <= secondBound ? buckets[1] : age <= thirdBound ? buckets[2] : buckets[3];
+    const bucket = bucketFor(age, options.ageing, buckets);
     const category = row.document_category as 'PO' | 'SCHEDULING_AGREEMENT';
-    const sign = row.return_item === 'Y' ? -1n : 1n;
     for (const [basis, currency, amount] of [
       ['DOCUMENT', row.currency_document, document], ['LOCAL', row.currency_local, local],
     ] as const) {
       const key = `${basis}\0${row.company_code}\0${currency}\0${category}\0${bucket}`;
       const group = groups.get(key) ?? { basis, company_code: row.company_code, currency, category,
         bucket, total: ZERO, lines: 0 };
-      group.total = addDecimal(group.total, { coefficient: amount.coefficient * sign, scale: amount.scale });
+      group.total = addDecimal(group.total, amount);
       group.lines += 1;
       groups.set(key, group);
     }
@@ -222,8 +244,8 @@ function calculateAgeing(
     const draft: AgeingLineDraft = { company_code: row.company_code, document_key: row.document_key, line_key: row.line_key,
       currency_document: row.currency_document, currency_local: row.currency_local,
       category, document_date: row.document_date, age_days: age, bucket,
-      open_document_amount: { coefficient: document.coefficient * sign, scale: document.scale },
-      open_local_amount: { coefficient: local.coefficient * sign, scale: local.scale } };
+      open_document_amount: document,
+      open_local_amount: local };
     lineRows.push(draft);
     company.lines.push(draft);
   }

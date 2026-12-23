@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { calculateCommitmentAgeing, commitmentAgeBucket } from '../srv/measures/commitmentAgeing.ts';
+import { ageOfLine, calculateCommitmentAgeing, commitmentAgeBucket, openOfLine, outsideWindow } from '../srv/measures/commitmentAgeing.ts';
 import { calculateOpenCommitment } from '../srv/measures/openCommitment.ts';
-import { addDecimal, compareDecimal, parseDecimal } from '../srv/measures/decimal.ts';
+import { addDecimal, compareDecimal, parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
 
 const folder = new URL('../parity/commitment-ageing/', import.meta.url);
 const scenario = JSON.parse(readFileSync(new URL('../parity/open-commitment/input/scenario.json', import.meta.url), 'utf8'));
@@ -35,6 +35,47 @@ test('commitment ageing matches reference groups and full included/outside count
     ['5000000008', '5000000012'].includes(document_key)), expected.line_samples);
   assert.equal(result.lines.length, 7);
   assert.equal(result.lines_truncated, false);
+});
+
+test('one line worked out on its own gives the amounts, age and band it has in the whole calculation', () => {
+  const result = calculateCommitmentAgeing(scenario.rows, options());
+  const places = (currency) => scenario.currency_decimals[currency];
+  const own = scenario.rows.flatMap((row) => {
+    const amounts = openOfLine(row, scenario.settings);
+    const age = ageOfLine(row.document_date, expected.business_date);
+    if (!amounts || (amounts.document.coefficient === 0n && amounts.local.coefficient === 0n) || outsideWindow(age, config)) return [];
+    return [{ document_key: row.document_key, line_key: row.line_key, age_days: age,
+      bucket: commitmentAgeBucket(age, config, expected.buckets),
+      open_document: toFixedDecimal(amounts.document, places(row.currency_document)),
+      open_local: toFixedDecimal(amounts.local, places(row.currency_local)) }];
+  });
+  const key = (line) => `${line.document_key}/${line.line_key}`;
+  assert.deepEqual(own.sort((a, b) => key(a).localeCompare(key(b))), result.lines
+    .filter((line) => scenario.companies.includes(line.company_code))
+    .map(({ document_key, line_key, age_days, bucket, open_document, open_local }) =>
+      ({ document_key, line_key, age_days, bucket, open_document, open_local }))
+    .sort((a, b) => key(a).localeCompare(key(b))));
+});
+
+test('one line: left out by its state, category or invoice flags; a return turns the sign; nothing below zero', () => {
+  const rules = { categories: ['PO'], included_states: ['ACTIVE'] };
+  const row = { document_category: 'PO', item_state: 'ACTIVE', return_item: 'N', delivery_completed: 'N', final_invoice: 'N',
+    invoice_expected: 'Y', net_document: '100.00', net_local: '200.00', received_document: '40.00', received_local: '80.00',
+    invoiced_document: '10.00', invoiced_local: '220.00' };
+  const shown = (changes) => {
+    const amounts = openOfLine({ ...row, ...changes }, rules);
+    return amounts && [toFixedDecimal(amounts.document, 2), toFixedDecimal(amounts.local, 2)];
+  };
+  assert.deepEqual(shown({}), ['90.00', '0.00']);
+  assert.deepEqual(shown({ delivery_completed: 'Y' }), ['30.00', '0.00']);
+  assert.deepEqual(shown({ return_item: 'Y' }), ['-90.00', '0.00']);
+  for (const changes of [{ item_state: 'DELETED' }, { item_state: 'BLOCKED' }, { document_category: 'CONTRACT' },
+    { final_invoice: 'Y' }, { invoice_expected: 'N' }]) {
+    assert.equal(shown(changes), null, JSON.stringify(changes));
+  }
+  assert.equal(ageOfLine('2026-01-31', '2026-03-01'), 29);
+  assert.deepEqual([outsideWindow(-1, config), outsideWindow(0, config), outsideWindow(730, config), outsideWindow(731, config)],
+    [true, false, false, true]);
 });
 
 test('all four bucket boundaries use whole calendar days', () => {

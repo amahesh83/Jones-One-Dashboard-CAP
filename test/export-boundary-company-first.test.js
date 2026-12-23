@@ -8,7 +8,7 @@ import { inflateRawSync } from 'node:zlib';
 import cds from '@sap/cds';
 import { buildAllocation } from '../srv/core-allocation.ts';
 import { publishAllocation as publishAllocationVersion, stageAllocation } from '../srv/allocation-publish.ts';
-import { exportRows } from '../srv/export.ts';
+import { exportLimits, exportRows } from '../srv/export.ts';
 import { addUser, grant, startServer } from './server.js';
 
 const { SELECT, INSERT, UPDATE, DELETE } = cds.ql;
@@ -293,6 +293,10 @@ test('Allocation export refusals: 409, 424, 403/revoked, 400 and no file or audi
 });
 
 test('Allocation export boundaries: 4,999 and 5,000 rows succeed fully; 5,001 refuses with no file, no audit and clean narrow retry', async (t) => {
+  // The limit of a CSV file is 500,000 rows (test/export-paged.test.js). The boundary is checked here at 5,000.
+  const limit = exportLimits.csv;
+  exportLimits.csv = 5000;
+  t.after(() => { exportLimits.csv = limit; });
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   const { db, call } = app;

@@ -294,10 +294,13 @@ test('exact total sorting says it covers loaded rows while more groups remain an
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(200);
+  // AUD-67: the loaded rows are drawn 50 at a time.
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(50);
+  await expect(panel.getByText('Age-bucket groups 1 to 50 of 200 loaded')).toBeVisible();
   await expect(panel.getByText('Total sorting applies to the 200 loaded group rows; more rows are available with More groups.')).toBeVisible();
   await panel.getByRole('button', { name: 'More groups' }).click();
-  await expect.poll(() => groupsTable.locator('tbody tr').count()).toBe(201);
+  await expect(panel.getByText('Age-bucket groups 201 to 201 of 201 loaded')).toBeVisible();
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
   await expect(panel.getByText(/Total sorting applies to the/)).toHaveCount(0);
 });
 
@@ -706,14 +709,16 @@ test('chart slices reset paging, and removing chips or clearing all restores the
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(200);
+  await expect(panel.getByText('Age-bucket groups 1 to 50 of 200 loaded')).toBeVisible();
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(50);
   const moreResponse = page.waitForResponse((response) => {
     if (!response.url().includes('/payables-ageing/Groups?')) return false;
     return new URL(response.url()).searchParams.get('$skip') === '200';
   });
   await panel.getByRole('button', { name: 'More groups' }).click();
   await moreResponse;
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(201);
+  // The part with the rows just loaded is the one on screen.
+  await expect(panel.getByText('Age-bucket groups 201 to 201 of 201 loaded')).toBeVisible();
 
   await panel.getByRole('tab', { name: 'Overview' }).click();
   const groupsFiltered = waitFiltered(page, 'Groups', "company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'EUR' and bucket eq 'B000'");
@@ -741,7 +746,8 @@ test('chart slices reset paging, and removing chips or clearing all restores the
   const afterCompanyChip = waitFiltered(page, 'Groups', "basis eq 'DOCUMENT' and currency eq 'EUR'");
   await panel.getByRole('button', { name: 'Remove Company filter' }).click();
   await afterCompanyChip;
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(200);
+  await expect(panel.getByText('Age-bucket groups 1 to 50 of 200 loaded')).toBeVisible();
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(50);
   await expect(panel.getByText('Company: S001')).toHaveCount(0);
 
   const clearedCoverage = waitFiltered(page, 'Coverage', null);
@@ -750,7 +756,8 @@ test('chart slices reset paging, and removing chips or clearing all restores the
   await Promise.all([clearedCoverage, clearedGroups]);
   await expect(panel.getByText('Basis: Document')).toHaveCount(0);
   await expect(panel.getByText('Currency: EUR')).toHaveCount(0);
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(200);
+  await expect(panel.getByText('Age-bucket groups 1 to 50 of 200 loaded')).toBeVisible();
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(50);
   const clearedRequest = mock.requests.filter(({ path }) => path.endsWith('/Groups')).at(-1);
   expect(clearedRequest.query.get('$filter')).toBeNull();
   expect(clearedRequest.query.get('$skip')).toBe('0');

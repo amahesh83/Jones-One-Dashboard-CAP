@@ -38,6 +38,7 @@ service FiscalPeriodService {
   type Trend {
     version       : Integer;
     not_published : many String;
+    no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     rows          : many TrendRow;
   }
   // The whole period history of the chosen companies in one answer, never a page of it: companies are added up

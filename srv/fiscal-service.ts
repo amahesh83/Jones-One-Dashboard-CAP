@@ -116,7 +116,7 @@ async function trend(db: any, user: any, data: any) {
     origin: row.origin, total: formatAmount(String(row.total), row.currency, decimals), lines: Number(row.lines),
   }));
   await recordQuery(db, user.id, 'FiscalPeriodService.trend', JSON.stringify(data));
-  return { version: live.version, not_published: live.missing, rows };
+  return { version: live.version, not_published: live.missing, no_activity: live.noActivity, rows };
 }
 
 export default class FiscalPeriodService extends (cds as any).ApplicationService {

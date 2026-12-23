@@ -196,7 +196,7 @@ test('Suppliers: ranked PO-count bars open the supplier report; no profile is sh
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('Group finance: ISO selection drives one-currency chart/average; month opens matching Invoiced rows', async ({ page }) => {
+test('Group finance: ISO selection drives one-currency chart; a fiscal period is never offered as a calendar month', async ({ page }) => {
   const state = await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['IE01', 'AE01'] });
@@ -205,9 +205,12 @@ test('Group finance: ISO selection drives one-currency chart/average; month open
   await areaLoaded(page, /Loading (invoiced by currency|invoiced by company|fiscal trend)/i);
   let text = await mainText(page);
   expect(text).toMatch(/Currency panel|Currencies|Currency/i);
-  expect(text).toMatch(/Invoiced by month|Monthly invoiced/i);
-  expect(text).toMatch(/Monthly average|average/i);
-  expect(text).toMatch(/Fiscal Trend/i);
+  // Calendar-month invoiced totals and their average are not published, and the screen spec draws fiscal periods
+  // only (ui-revamp-v2 section 4.3): the page says so, and offers nothing that would open a month's rows.
+  expect(text).toContain('Unavailable: calendar-month invoiced totals and a contract-approved monthly average are not published.');
+  expect(text).toMatch(/Fiscal Trend by fiscal period/);
+  const calendarMonth = /(January|February|March|April|Jun|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May) 20\d\d|\b20\d\d-\d\d\b/;
+  await expect(page.getByRole('button', { name: calendarMonth }).or(page.getByRole('link', { name: calendarMonth }))).toHaveCount(0);
 
   // Switch to AED: the chart/average and all amounts shown stay in one currency.
   const aed = page.getByRole('button', { name: /^AED$/ }).or(page.getByRole('tab', { name: /^AED$/ })).first();
@@ -218,16 +221,11 @@ test('Group finance: ISO selection drives one-currency chart/average; month open
   expect(text).not.toMatch(/\b300(?:\.\d+)?\b/);
   expect(text).not.toMatch(/EUR\s*[+/]\s*AED|AED\s*[+/]\s*EUR/);
 
-  // Selecting a month opens Invoiced rows scoped to that month and shell company set.
-  const month = page.getByRole('button', { name: /January 2026|Jan 2026|2026-01/ })
-    .or(page.getByRole('link', { name: /January 2026|Jan 2026|2026-01/ })).first();
-  await month.click();
-  await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('#/report/invoiced');
-  await expect(page.getByRole('heading', { name: 'Invoiced', exact: true, level: 1 })).toBeVisible();
-  await expect.poll(() => state.requests.some((request) => {
-    const url = decodeURIComponent(request.url);
-    const filter = new URL(request.url).searchParams.get('$filter') ?? '';
-    return url.includes('/invoiced/Lines') && filter.includes('posting_date ge 2026-01-01')
-      && filter.includes('posting_date le 2026-01-31') && url.includes('AE01');
-  })).toBe(true);
+  // A period column opens the Fiscal Trend report, which speaks of periods, never the Invoiced rows of a month.
+  const periods = page.getByRole('group', { name: 'Fiscal period totals' });
+  await expect(periods.getByRole('button')).toHaveCount(1);
+  await periods.getByRole('button', { name: /^2026 \/ 01: / }).click();
+  await expect(page.getByRole('heading', { name: 'Fiscal Trend', exact: true, level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => globalThis.location.hash)).toContain('#/report/fiscal-trend');
+  expect(state.requests.filter((request) => request.url.includes('/invoiced/Lines'))).toEqual([]);
 });

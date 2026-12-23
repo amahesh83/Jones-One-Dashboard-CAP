@@ -122,7 +122,7 @@ needed for S8 to S12, the owner adds and then removes it through the app so the 
 | What went wrong | Action | Data? |
 |---|---|---|
 | The new app is broken, the database is fine | Redeploy the **previous** archive's application modules only: `cf deploy <previous>.mtar -e deploy/prd.mtaext --version-rule ALL -m jod-srv -m jod-approuter` (rule from `setup/README.md`). The database is not touched | None changed |
-| Wrong numbers are live | Roll that measure back one step in the admin snapshots page or `/odata/v4/snapshots/` (`rollbackMeasure`). Nothing is deleted. Check the other measures are on the same load | Published pointer moves; raw rows stay |
+| Wrong numbers are live | Roll that measure back one step in the admin snapshots page or `/odata/v4/snapshots/` (`rollbackMeasure`). Nothing is deleted, and `republishMeasure` on the same service undoes it until another version is published. Check the other measures are on the same load | Published pointer moves; raw rows stay |
 | A load is bad and not yet published | Do not publish. Make a **new** load. A staged load cannot be staged again (`nightly-run-gaps.md`) | None live |
 | The very first deploy fails or is unsafe | Stop the apps: `cf stop jod-approuter` then `cf stop jod-srv`. Fix. Do not delete `jod-db` or `jod-uaa` without an owner decision | None |
 | Database damage or lost data | Instance recovery of the **whole** HANA Cloud instance, run by the BTP admin. It rewinds every app on the instance (open item O2). Not a one-container restore | Loses everything after the recovery point |

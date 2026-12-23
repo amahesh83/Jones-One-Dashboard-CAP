@@ -31,9 +31,12 @@ import { resolveTabTarget } from './focus-trap.js';
 import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
 import { originText, useDataOrigin } from './data-origin.js';
 import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
+import { companyCurrency, newestYearFirst, openingCurrency, scopeCurrency } from './area-currency.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
 
 const PAGE_TOP = 200;
+// The companies the caller may see, and the own currency of the chosen ones (AUD-48).
+const CompanyCurrencyContext = createContext({ companies: [], preferred: '' });
 const AGEING_GROUP_COLUMNS = 'version,company_code,basis,currency,bucket,age_basis,as_of,total_text,line_count';
 const AGE_LINE_PAGE = 50;
 const FAVOURITES_KEY = 'jod-favourite-reports';
@@ -473,7 +476,8 @@ function barsForChart(descriptor, payload, chartOptions = {}, format = DEFAULT_A
   if (!payload) return { bars: [], unit: '', extraNote: '' };
   if (descriptor.kind === 'summaryCurrency') {
     let rows = summaryRowsFor(payload, descriptor);
-    const currency = descriptor.currency || rows[0]?.currency || '';
+    const currency = descriptor.currency
+      || openingCurrency([...new Set(rows.map((row) => row.currency).filter(Boolean))], chartOptions?.preferred);
     if (descriptor.currency) rows = rows.filter((row) => row.currency === descriptor.currency);
     const bars = rows.filter((row) => !row.currency || row.currency === currency).map((row) => {
       const result = format.amountResult(row[descriptor.field ?? 'total'], { iso: row.currency ?? currency, mixed: true });
@@ -488,7 +492,7 @@ function barsForChart(descriptor, payload, chartOptions = {}, format = DEFAULT_A
     const notes = [];
     const allRows = summaryRowsFor(payload, descriptor);
     if (!descriptor.currency && allRows.some((row) => row.currency !== currency)) {
-      notes.push('Only the first currency is charted here; the other currencies are in the report.');
+      notes.push(`Only ${currency} is charted here; the other currencies are in the report.`);
     }
     const basisNote = basisOmittedNote(payload, descriptor);
     if (basisNote) notes.push(basisNote);
@@ -502,7 +506,7 @@ function barsForChart(descriptor, payload, chartOptions = {}, format = DEFAULT_A
     const sourceRows = Array.isArray(payload.rows) ? payload.rows : [];
     const rows = Array.isArray(chartOptions?.rows) ? chartOptions.rows : sourceRows;
     const currencies = sourceRows.filter((row) => row.currency).map((row) => row.currency);
-    const currency = chartOptions?.currency ?? currencies[0] ?? '';
+    const currency = chartOptions?.currency ?? openingCurrency([...new Set(currencies)], chartOptions?.preferred);
     const shown = currency ? rows.filter((row) => row.currency === currency) : rows;
     const countChart = descriptor.valueKind === 'count';
     const poCount = descriptor.field === 'po_count';
@@ -537,7 +541,7 @@ function barsForChart(descriptor, payload, chartOptions = {}, format = DEFAULT_A
       : `Amount in ${currency}`;
     const notes = [];
     if (currencies.some((value) => value !== currency)) {
-      notes.push('Only the first currency is charted here; the other currencies are in the report.');
+      notes.push(`Only ${currency} is charted here; the other currencies are in the report.`);
     }
     if (poCount && sourceRows.some((row) => row.vendor_code)) {
       notes.push('Top returned supplier groups ranked by PO count descending (service top rows), capped at the first 200 returned rows; chart order follows the selected sort. Purchase order counts are not spend; other currencies are in the report if multiple.');
@@ -549,7 +553,7 @@ function barsForChart(descriptor, payload, chartOptions = {}, format = DEFAULT_A
   }
   if (descriptor.kind === 'supplierClasses') {
     const groups = Array.isArray(payload.data?.groups) ? payload.data.groups : [];
-    const group = groups[0];
+    const group = groups.find((entry) => entry.currency === chartOptions?.preferred) ?? groups[0];
     if (!group) return { bars: [], unit: '', extraNote: '' };
     const entries = SUPPLIER_CLASSES.map(([key, label]) => {
       const bucket = (group.buckets ?? []).find((entry) => entry.bucket === key);
@@ -574,12 +578,12 @@ function barsForChart(descriptor, payload, chartOptions = {}, format = DEFAULT_A
     return {
       bars,
       unit: `${group.company_code} · ${basisLabel(group.basis)} · amount in ${group.currency}`,
-      extraNote: groups.length > 1 ? 'The first company group is charted here; the other groups are in the report.' : '',
+      extraNote: groups.length > 1 ? `${group.company_code} · ${group.currency} is charted here; the other groups are in the report.` : '',
     };
   }
   if (descriptor.kind === 'supplierCompany') {
     const groups = Array.isArray(payload.data?.groups) ? payload.data.groups : [];
-    const currency = groups[0]?.currency ?? '';
+    const currency = openingCurrency([...new Set(groups.map((group) => group.currency))], chartOptions?.preferred);
     const bars = groups.filter((group) => group.currency === currency).map((group) => {
       const result = format.amountResult(group.invoiced, { iso: group.currency ?? currency, mixed: true });
       return {
@@ -590,7 +594,7 @@ function barsForChart(descriptor, payload, chartOptions = {}, format = DEFAULT_A
         currency: '',
       };
     });
-    return { bars, unit: `Amount in ${currency}`, extraNote: groups.some((group) => group.currency !== currency) ? 'Only the first currency is charted here; the other currencies are in the report.' : '' };
+    return { bars, unit: `Amount in ${currency}`, extraNote: groups.some((group) => group.currency !== currency) ? `Only ${currency} is charted here; the other currencies are in the report.` : '' };
   }
   if (descriptor.kind === 'fiscalPeriods') {
     const rows = Array.isArray(payload.rows) ? payload.rows : [];
@@ -807,8 +811,9 @@ function ChartPanel({
   controls = null, chartOptions = undefined,
 }) {
   const format = useAreaFormat();
+  const { preferred } = useContext(CompanyCurrencyContext);
   const { bars, unit, extraNote } = result?.status === 'ready'
-    ? barsForChart(descriptor, result.payload, chartOptions, format)
+    ? barsForChart(descriptor, result.payload, { preferred, ...chartOptions }, format)
     : { bars: [], unit: '', extraNote: '' };
   const state = panelState({ hasScope, result, count: bars.length });
   const widths = state === 'ready' ? barWidths(bars) : [];
@@ -1784,7 +1789,10 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
     : (singleScope && companies.includes(singleScope) ? singleScope : (companies[0] ?? ''));
   const periods = useCompanyPeriods(rows, PAGE_TOP, chosenCompany);
   const companyRows = periods.rows.filter((row) => row.origin === 'PO' && row.company_code === chosenCompany);
-  const first = companyRows[0] ?? null;
+  const { companies: known } = useContext(CompanyCurrencyContext);
+  const own = companyCurrency(known, chosenCompany);
+  const ownRows = companyRows.filter((row) => row.currency === own);
+  const first = newestYearFirst(ownRows.length ? ownRows : companyRows)[0] ?? null;
   const sameGroup = (row) => first && row.basis === first.basis && row.currency === first.currency
     && row.fiscal_year === first.fiscal_year;
   const groupRows = first ? companyRows.filter(sameGroup) : [];
@@ -1952,7 +1960,7 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
               </table>
             </div>
             {specialRows.length > 0 && <p className="area-chart-note">Special periods 13–16 have no calendar dates and are listed separately, never drawn as calendar months.</p>}
-            {companyRows.some((row) => !sameGroup(row)) && <p className="area-chart-note">Only the first returned basis, currency and fiscal-year group for {chosenCompany} is charted; the other groups are in the Fiscal Trend report.</p>}
+            {companyRows.some((row) => !sameGroup(row)) && <p className="area-chart-note">Only one basis, currency and fiscal-year group for {chosenCompany} is charted; the other groups are in the Fiscal Trend report.</p>}
             {view.from && view.to && (
               <p className="area-chart-note">View invoice rows opens the Invoiced report under the dashboard posting-date range {view.from} to {view.to}; the fiscal-period totals above ignore the dashboard date range.</p>
             )}
@@ -2101,7 +2109,8 @@ function SuppliersDashboard({ area, results, reports, hasScope, onNavigate, onRe
   const poChart = { title: 'PO count by supplier', reportId: 'supplier-po-counts', reportTitle: 'Suppliers by PO count', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count', definitionId: 'supplier-po-counts' };
   const poPayload = poResult?.status === 'ready' ? poResult.payload : null;
   const poRows = Array.isArray(poPayload?.rows) ? poPayload.rows : [];
-  const poCurrency = poRows.find((row) => row.currency)?.currency ?? '';
+  const { preferred } = useContext(CompanyCurrencyContext);
+  const poCurrency = openingCurrency([...new Set(poRows.map((row) => row.currency).filter(Boolean))], preferred);
   const sortedPoRows = sortRecords(poRows, poSort, SUPPLIER_PO_SORT_TYPES, SUPPLIER_PO_SORT_TIES);
   const poControls = (
     <SortByControl idPrefix="suppliers-po-chart" label="Sort supplier PO chart by"
@@ -2274,7 +2283,8 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
     ...summaryRows.map((row) => row.currency),
     ...fiscalRows.map((row) => row.currency),
   ].filter(Boolean))];
-  const chosenCurrency = pick && currencies.includes(pick) ? pick : (currencies[0] ?? '');
+  const { preferred } = useContext(CompanyCurrencyContext);
+  const chosenCurrency = pick && currencies.includes(pick) ? pick : openingCurrency(currencies, preferred);
   const currencyRows = summaryRows.filter((row) => row.currency === chosenCurrency);
   const basisOrder = [...new Set(currencyRows.map((row) => row.basis).filter(Boolean))];
   const invoicedState = panelState({ hasScope, result: invoiced, count: summaryRows.length });
@@ -2289,7 +2299,7 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
   const fiscalCompany = fiscalForCurrency[0]?.company_code;
   const periods = useCompanyPeriods(fiscalRows, PAGE_TOP, fiscalCompany);
   const periodsForCurrency = periods.rows.filter((row) => row.currency === chosenCurrency && row.company_code === fiscalCompany);
-  const firstFiscal = periodsForCurrency[0] ?? null;
+  const firstFiscal = newestYearFirst(periodsForCurrency)[0] ?? null;
   const sameFiscalGroup = (row) => firstFiscal && row.company_code === firstFiscal.company_code
     && row.basis === firstFiscal.basis && row.origin === firstFiscal.origin
     && row.fiscal_year === firstFiscal.fiscal_year && row.currency === firstFiscal.currency;
@@ -2446,7 +2456,7 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
                     </tbody>
                   </table>
                 </div>
-                {[...fiscalForCurrency, ...periodsForCurrency].some((row) => !sameFiscalGroup(row)) && <p className="area-chart-note">Only the first company, basis, origin and fiscal-year group for {chosenCurrency} is charted; other groups are in the Fiscal Trend report.</p>}
+                {[...fiscalForCurrency, ...periodsForCurrency].some((row) => !sameFiscalGroup(row)) && <p className="area-chart-note">Only one company, basis, origin and fiscal-year group for {chosenCurrency} is charted; other groups are in the Fiscal Trend report.</p>}
                 <p className="area-footnote">{trendFootnote(fiscal.payload.meta, periods, 'Service: fiscal-periods/Periods')}</p>
                 <HowCalculated descriptor={{ ...fiscalDescriptor, how: 'Fiscal Trend reads its own service version and amount basis; its fiscal-period totals are never added to Invoiced by company figures.' }} />
               </>
@@ -2568,9 +2578,12 @@ function ignoresDashboardDates(area) {
 
 export function AreaPage({
   areaId, view, reports = [], comingLater = [], onNavigate, needsYou,
-  favouriteIds, onToggleFavourite, numberPreferences,
+  favouriteIds, onToggleFavourite, numberPreferences, companies = NO_ROWS,
 }) {
   const area = areaById.get(areaId);
+  const currencyContext = useMemo(
+    () => ({ companies, preferred: scopeCurrency(companies, view?.companies) }),
+    [companies, view?.companies]);
   const [results, setResults] = useState({});
   const [reload, setReload] = useState(0);
   const hasScope = Boolean(view?.companies);
@@ -2630,6 +2643,7 @@ export function AreaPage({
     <div className="area-page">
       <style>{styles}</style>
       <AreaFormatContext.Provider value={format}>
+        <CompanyCurrencyContext.Provider value={currencyContext}>
         <CompanyFirstSurface ariaLabel={title} className="area-cf">
           <div className="page-head area-head">
             <div>
@@ -2665,6 +2679,7 @@ export function AreaPage({
             favouriteIds={favouriteIds} onToggleFavourite={onToggleFavourite} />
           <CoveragePanel area={area} title={title} results={results} hasScope={hasScope} />
         </CompanyFirstSurface>
+        </CompanyCurrencyContext.Provider>
       </AreaFormatContext.Provider>
     </div>
   );

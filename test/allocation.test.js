@@ -976,3 +976,15 @@ test('a deleted proven-zero line reconciles zero consumed totals in both bases',
     ['LOCAL', '0.000000000', '0.000000000'],
   ]);
 });
+
+test('a company whose count of account-assigned lines differs from the source is refused by name and nothing is built (AUD-09)', async (t) => {
+  const { db, load_id } = await purchasingEkkn(t, []);
+  const { committed, sourceAccounts } = await allocationSourceControls(db, load_id);
+  const [first, ...others] = sourceAccounts;
+  const controls = [{ ...first, assigned_lines: first.assigned_lines + 1 }, ...others];
+  const error = await allocationRejection(buildAllocationFromLoad(db, load_id, '2026', committed, controls));
+  assert.equal(error.message, `Allocation: lines with account assignment differ from the source for: ${first.company_code}`);
+  assertNoKeysOrSharesLeak(error.message);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.AllocationLines').where({ load_id }))).length, 0);
+  assert.equal((await db.run(cds.ql.SELECT.from('jod.core.AllocationCoverage').where({ load_id }))).length, 0);
+});

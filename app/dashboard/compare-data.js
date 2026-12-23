@@ -30,7 +30,8 @@ async function read(url, signal) {
   try {
     response = await fetch(url, { signal });
   } catch (error) {
-    if (error?.name === 'AbortError') throw error;
+    // The request guard's typed errors (expired session, web page) stay as they are.
+    if (error?.name === 'AbortError' || error?.name === 'ApiError') throw error;
     throw Object.assign(new Error('the service could not be reached'), { kind: 'network' });
   }
   if (!response.ok) {
@@ -41,7 +42,8 @@ async function read(url, signal) {
   }
   try {
     return await response.json();
-  } catch {
+  } catch (error) {
+    if (error?.name === 'ApiError') throw error;
     throw Object.assign(new Error('the service returned an unexpected response instead of JSON'), {
       status: response.status, kind: 'malformed',
     });
